@@ -595,6 +595,39 @@ impl<'a> DriveClient<'a> {
         }
     }
 
+    fn read_one_range(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        offset: u64,
+        length: u64,
+        size: u64,
+        retry: Retry,
+    ) -> Result<Vec<u8>, ReadError> {
+        let last = offset + length - 1;
+        let mut all = headers.to_vec();
+        all.push(("Range".into(), format!("bytes={offset}-{last}")));
+        let response = self.send("GET", url, &all, &[], retry)?;
+        match response.status {
+            206 => {
+                let expected = format!("bytes {offset}-{last}/{size}");
+                if !response.headers.iter().any(|(key, value)| {
+                    key.eq_ignore_ascii_case("content-range") && *value == expected
+                }) {
+                    return Err(ReadError::ContentRange);
+                }
+            }
+            // The whole content, when one range covers all of it.
+            200 if offset == 0 && length == size => {}
+            200 => return Err(ReadError::NotRanged),
+            _ => return Err(ReadError::Client(ClientError::Refused(response))),
+        }
+        if response.body.len() as u64 != length {
+            return Err(ReadError::Length);
+        }
+        Ok(response.body)
+    }
+
     /// Reads `size` bytes of the content at `url` in ranges of at most 256 KiB,
     /// writing them to `output`. Every partial response must name exactly the
     /// range asked for and the total, and carry exactly its bytes.
@@ -606,34 +639,62 @@ impl<'a> DriveClient<'a> {
         retry: Retry,
         output: &mut dyn Write,
     ) -> Result<(), ReadError> {
-        let mut offset = 0;
+        if size == 0 {
+            return Ok(());
+        }
+        // Keep 1-2 chunk reads strictly sequential (no thread overhead and preserves FIFO mocks).
+        if size <= DOWNLOAD_CHUNK * 2 {
+            let mut offset = 0;
+            while offset < size {
+                let length = (size - offset).min(DOWNLOAD_CHUNK);
+                let body = self.read_one_range(url, headers, offset, length, size, retry)?;
+                output.write_all(&body).map_err(|_| ReadError::Output)?;
+                offset += length;
+            }
+            return Ok(());
+        }
+        // Read chunk 0 first to verify access and range support before fanning out.
+        let first = self.read_one_range(url, headers, 0, DOWNLOAD_CHUNK, size, retry)?;
+        output.write_all(&first).map_err(|_| ReadError::Output)?;
+        const RANGE_WINDOW: usize = 4;
+        let mut offset = DOWNLOAD_CHUNK;
         while offset < size {
-            let length = (size - offset).min(DOWNLOAD_CHUNK);
-            let last = offset + length - 1;
-            let mut all = headers.to_vec();
-            all.push(("Range".into(), format!("bytes={offset}-{last}")));
-            let response = self.send("GET", url, &all, &[], retry)?;
-            match response.status {
-                206 => {
-                    let expected = format!("bytes {offset}-{last}/{size}");
-                    if !response.headers.iter().any(|(key, value)| {
-                        key.eq_ignore_ascii_case("content-range") && *value == expected
-                    }) {
-                        return Err(ReadError::ContentRange);
-                    }
-                }
-                // The whole content, when one range covers all of it.
-                200 if offset == 0 && length == size => {}
-                200 => return Err(ReadError::NotRanged),
-                _ => return Err(ReadError::Client(ClientError::Refused(response))),
+            let mut ranges: Vec<(u64, u64)> = Vec::with_capacity(RANGE_WINDOW);
+            let mut cursor = offset;
+            while cursor < size && ranges.len() < RANGE_WINDOW {
+                let length = (size - cursor).min(DOWNLOAD_CHUNK);
+                ranges.push((cursor, length));
+                cursor += length;
             }
-            if response.body.len() as u64 != length {
-                return Err(ReadError::Length);
+            let bodies: Vec<Result<Vec<u8>, ReadError>> = if ranges.len() == 1 {
+                let (start, length) = ranges[0];
+                vec![self.read_one_range(url, headers, start, length, size, retry)]
+            } else {
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = ranges
+                        .iter()
+                        .copied()
+                        .map(|(start, length)| {
+                            scope.spawn(move || {
+                                self.read_one_range(url, headers, start, length, size, retry)
+                            })
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|handle| {
+                            handle
+                                .join()
+                                .unwrap_or(Err(ReadError::Client(ClientError::Unreadable)))
+                        })
+                        .collect()
+                })
+            };
+            for ((_, length), body) in ranges.into_iter().zip(bodies) {
+                let body = body?;
+                output.write_all(&body).map_err(|_| ReadError::Output)?;
+                offset += length;
             }
-            output
-                .write_all(&response.body)
-                .map_err(|_| ReadError::Output)?;
-            offset += length;
         }
         Ok(())
     }

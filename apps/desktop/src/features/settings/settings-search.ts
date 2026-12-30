@@ -1,5 +1,5 @@
 import { isWindowsPlatform } from "@/lib/platform";
-import { SCOPE_CAPTIONS } from "@/lib/shortcuts";
+import { SCOPE_CAPTIONS } from "@/lib/shortcuts-catalog";
 import { BUY_ME_A_COFFEE_URL } from "@/lib/support-links";
 import {
   SETTINGS_SECTIONS,

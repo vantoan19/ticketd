@@ -2,6 +2,7 @@ import { cn } from "cn";
 import { DesktopIcon } from "./desktop-icon";
 import { IconButton } from "./icon-button";
 import { useCopy } from "./use-copy";
+import "./command-block.css";
 
 /** ALL_CAPS words of three or more characters, such as PATH or PROJECT_ID. */
 const PLACEHOLDER = /\b[A-Z][A-Z0-9_]{2,}\b/g;

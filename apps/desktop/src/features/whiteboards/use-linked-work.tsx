@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { Suspense, useMemo, useRef, useState } from "react";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { DocumentEditor } from "@/features/documents/DocumentEditor";
+import { LazyDocumentEditor as DocumentEditor } from "@/features/documents/LazyDocumentEditor";
 import { requestNewTicket } from "@/features/tickets/new-ticket-request";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 import type { Note } from "./api";
@@ -77,31 +77,33 @@ export function useLinkedWork({
       setWriting((now) => ({ note, board: boardId, key: (now?.key ?? 0) + 1 }));
     },
     editor: writing && (
-      <DocumentEditor
-        key={writing.key}
-        initial={null}
-        seed={{
-          owner: `document:note:${writing.note.id}`,
-          ...fromNote(writing.note.body),
-          // Part of the save: the draft is kept until the note has its link.
-          link: async (document) => {
-            await setNoteLink(writing.note.id, document.id, true);
-            if (!made.current)
-              onMade(writing.note.id, document.id, writing.board);
-            made.current = {
-              kind: "document",
-              record_id: document.id,
-              label: document.heading ?? "",
-              title: document.heading ?? "",
-            };
-          },
-        }}
-        onClose={() => {
-          setWriting(null);
-          if (made.current)
-            said(`Created “${made.current.title}”`, made.current);
-        }}
-      />
+      <Suspense fallback={null}>
+        <DocumentEditor
+          key={writing.key}
+          initial={null}
+          seed={{
+            owner: `document:note:${writing.note.id}`,
+            ...fromNote(writing.note.body),
+            // Part of the save: the draft is kept until the note has its link.
+            link: async (document) => {
+              await setNoteLink(writing.note.id, document.id, true);
+              if (!made.current)
+                onMade(writing.note.id, document.id, writing.board);
+              made.current = {
+                kind: "document",
+                record_id: document.id,
+                label: document.heading ?? "",
+                title: document.heading ?? "",
+              };
+            },
+          }}
+          onClose={() => {
+            setWriting(null);
+            if (made.current)
+              said(`Created “${made.current.title}”`, made.current);
+          }}
+        />
+      </Suspense>
     ),
   };
 }

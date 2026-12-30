@@ -271,6 +271,31 @@ pub trait RemoteStorage: Send + Sync {
         content: &mut dyn RemoteContent,
     ) -> Result<RemoteFile, RemoteError>;
 
+    /// Like [`RemoteStorage::write`], optionally reusing a caller-provided
+    /// `(sha256_hex, size)` digest or reporting the local digest computed while
+    /// reading `content` so callers do not read and hash large files twice.
+    ///
+    /// Populates `computed` before returning `Ok` or
+    /// [`RemoteError::PreconditionFailed`].
+    // Mirrors RemoteStorage::write's five parameters plus optional precomputed/output digest hooks.
+    #[allow(clippy::too_many_arguments)]
+    fn write_with_digest(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+        name: &str,
+        expected: Option<&str>,
+        content: &mut dyn RemoteContent,
+        precomputed: Option<(&str, u64)>,
+        computed: &mut Option<(String, u64)>,
+    ) -> Result<RemoteFile, RemoteError> {
+        *computed = Some(match precomputed {
+            Some((hash, size)) => (hash.to_owned(), size),
+            None => digest(content)?,
+        });
+        self.write(folder, key, name, expected, content)
+    }
+
     /// The versions the storage still keeps, oldest first, ending with the current one.
     fn revisions(&self, folder: &str, key: &RemoteKey) -> Result<Vec<RemoteRevision>, RemoteError>;
 }

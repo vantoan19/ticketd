@@ -136,35 +136,83 @@ pub struct BlockedBy {
 /// so the result depends only on the set of edges: every device holding the
 /// same edges drops the same later ones, whatever order it learned them in.
 pub fn loop_edges(edges: &[BlockedBy]) -> Vec<BlockedBy> {
+    if edges.is_empty() {
+        return Vec::new();
+    }
     let ordered: BTreeSet<&BlockedBy> = edges.iter().collect();
-    let mut blockers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    let mut dropped = Vec::new();
+    let mut node_ids: std::collections::HashMap<&str, u32> =
+        std::collections::HashMap::with_capacity(ordered.len().min(64));
+    let mut indexed: Vec<(u32, u32, &BlockedBy)> = Vec::with_capacity(ordered.len());
+    let mut has_self_loop = false;
     for edge in ordered {
-        // ponytail: one graph walk per edge, O(E * (V + E)); keep a topological
-        // order instead if a Workspace ever holds enough dependencies to notice.
-        if reaches(&blockers, &edge.blocker, &edge.blocked) {
+        let next = node_ids.len() as u32;
+        let blocked = *node_ids.entry(edge.blocked.as_str()).or_insert(next);
+        let next = node_ids.len() as u32;
+        let blocker = *node_ids.entry(edge.blocker.as_str()).or_insert(next);
+        if blocked == blocker {
+            has_self_loop = true;
+        }
+        indexed.push((blocked, blocker, edge));
+    }
+    let n = node_ids.len();
+    // O(V + E) Kahn's DAG fast-path: common case has zero loops.
+    if !has_self_loop {
+        let mut out_edges: Vec<Vec<u32>> = vec![Vec::new(); n];
+        let mut in_degree: Vec<u32> = vec![0; n];
+        for &(blocked, blocker, _) in &indexed {
+            out_edges[blocked as usize].push(blocker);
+            in_degree[blocker as usize] += 1;
+        }
+        let mut queue: std::collections::VecDeque<u32> = (0..n as u32)
+            .filter(|&id| in_degree[id as usize] == 0)
+            .collect();
+        let mut visited = 0usize;
+        while let Some(node) = queue.pop_front() {
+            visited += 1;
+            for &next in &out_edges[node as usize] {
+                let deg = &mut in_degree[next as usize];
+                *deg -= 1;
+                if *deg == 0 {
+                    queue.push_back(next);
+                }
+            }
+        }
+        if visited == n {
+            return Vec::new();
+        }
+    }
+    // Cyclic fallback preserves exact earliest-edge-wins semantics using dense adjacency
+    // and generation-stamped reachability checks (zero per-edge heap set allocations).
+    let mut blockers: Vec<Vec<u32>> = vec![Vec::new(); n];
+    let mut seen: Vec<u32> = vec![0; n];
+    let mut generation = 0u32;
+    let mut pending: Vec<u32> = Vec::new();
+    let mut dropped = Vec::new();
+    for (blocked, blocker, edge) in indexed {
+        generation = generation.wrapping_add(1);
+        if generation == 0 {
+            seen.fill(0);
+            generation = 1;
+        }
+        pending.clear();
+        pending.push(blocker);
+        let mut closes_loop = false;
+        while let Some(ticket) = pending.pop() {
+            if ticket == blocked {
+                closes_loop = true;
+                break;
+            }
+            let slot = &mut seen[ticket as usize];
+            if *slot != generation {
+                *slot = generation;
+                pending.extend_from_slice(&blockers[ticket as usize]);
+            }
+        }
+        if closes_loop {
             dropped.push(edge.clone());
         } else {
-            blockers
-                .entry(&edge.blocked)
-                .or_default()
-                .push(&edge.blocker);
+            blockers[blocked as usize].push(blocker);
         }
     }
     dropped
-}
-
-/// Whether `target` is `from` or blocks it, directly or through other tickets.
-fn reaches(blockers: &BTreeMap<&str, Vec<&str>>, from: &str, target: &str) -> bool {
-    let mut seen = BTreeSet::new();
-    let mut pending = vec![from];
-    while let Some(ticket) = pending.pop() {
-        if ticket == target {
-            return true;
-        }
-        if seen.insert(ticket) {
-            pending.extend(blockers.get(ticket).into_iter().flatten());
-        }
-    }
-    false
 }

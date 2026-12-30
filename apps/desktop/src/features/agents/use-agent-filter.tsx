@@ -103,12 +103,21 @@ export function useAgentFilter(chats: readonly { id: string }[] | undefined) {
     </>
   );
 
+  const agentChatIds = useMemo(
+    () => (agent ? new Set(agent.chat_ids) : null),
+    [agent],
+  );
+  const matches = useCallback(
+    (chat: { id: string }) => !agentChatIds || agentChatIds.has(chat.id),
+    [agentChatIds],
+  );
+  const reset = useCallback(() => setChosen(ALL), []);
+
   return {
     control,
     active: Boolean(agent),
     identityByChat,
-    matches: (chat: { id: string }) =>
-      !agent || agent.chat_ids.includes(chat.id),
-    reset: () => setChosen(ALL),
+    matches,
+    reset,
   };
 }

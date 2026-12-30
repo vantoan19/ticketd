@@ -1,12 +1,12 @@
 import { useEffect, useRef } from "react";
 import { onAction } from "@tauri-apps/plugin-notification";
-import { z } from "zod";
+import { g } from "@/lib/wire-guard";
 
 /** What a Notify me notification carries, set where the desktop shows it. */
-const targetSchema = z.object({
-  opens: z.enum(["ticket", "run"]),
-  ticket_reference: z.string().nullable(),
-  run_id: z.string(),
+const targetSchema = g.object({
+  opens: g.enum(["ticket", "run"]),
+  ticket_reference: g.string().nullable(),
+  run_id: g.string(),
 });
 
 /**
@@ -28,10 +28,11 @@ export function useAutomationNotifications(
     let stop: (() => void) | undefined;
     onAction((event) => {
       if (event.actionId !== "tap") return;
-      const target = targetSchema.safeParse(
+      const parsed = targetSchema.safeParse(
         event.notification?.extra?.automation,
-      ).data;
-      if (!target) return;
+      );
+      if (!parsed.success) return;
+      const target = parsed.data;
       if (target.opens === "ticket" && target.ticket_reference)
         open.current.openTicket(target.ticket_reference);
       else open.current.openRun(target.run_id);

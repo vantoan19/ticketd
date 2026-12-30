@@ -1,17 +1,5 @@
 import type { ReactNode } from "react";
-import {
-  Archive,
-  ArchiveRestore,
-  ArrowUpRight,
-  Copy,
-  FileText,
-  FolderOpen,
-  FolderPlus,
-  MessageSquarePlus,
-  Pencil,
-  SquarePen,
-  Workflow,
-} from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { menuGroupSeparators, useMenuParts } from "@/components/ui/menu-parts";
 import { fileManagerName } from "@/lib/platform";
 
@@ -61,7 +49,7 @@ export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
     <>
       {actions.open && (
         <Item onSelect={actions.open.run}>
-          <ArrowUpRight aria-hidden />
+          <DesktopIcon name="ArrowUpRight" size={14} />
           Open
           {actions.open.key && <Shortcut>↵</Shortcut>}
         </Item>
@@ -74,7 +62,7 @@ export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
           })}
           onSelect={actions.showInFinder.run}
         >
-          <FolderOpen aria-hidden />
+          <DesktopIcon name="FolderOpen" size={14} />
           Show in {fileManagerName()}
         </Item>
       )}
@@ -87,39 +75,39 @@ export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
           })}
           onSelect={actions.newTicket.run}
         >
-          <SquarePen aria-hidden />
+          <DesktopIcon name="SquarePen" size={14} />
           New ticket
         </Item>
       )}
       {actions.newChat && (
         <Item onSelect={actions.newChat}>
-          <MessageSquarePlus aria-hidden />
+          <DesktopIcon name="MessageSquarePlus" size={14} />
           New Chat
         </Item>
       )}
       {sep[2] && <Separator />}
       {actions.edit && (
         <Item onSelect={actions.edit}>
-          <Pencil aria-hidden />
+          <DesktopIcon name="Pencil" size={14} />
           Edit project…
         </Item>
       )}
       {actions.extra}
       {actions.instructions && (
         <Item onSelect={actions.instructions}>
-          <FileText aria-hidden />
+          <DesktopIcon name="FileText" size={14} />
           Project instructions…
         </Item>
       )}
       {actions.workflow && (
         <Item onSelect={actions.workflow}>
-          <Workflow aria-hidden />
+          <DesktopIcon name="Workflow" size={14} />
           Workflow…
         </Item>
       )}
       {actions.copyId && (
         <Item onSelect={actions.copyId}>
-          <Copy aria-hidden />
+          <DesktopIcon name="Copy" size={14} />
           Copy project ID
         </Item>
       )}
@@ -130,9 +118,9 @@ export function ProjectActionRows({ actions }: { actions: ProjectActions }) {
           onSelect={actions.archive.run}
         >
           {actions.archive.archived ? (
-            <ArchiveRestore aria-hidden />
+            <DesktopIcon name="ArchiveArrowUp" size={14} />
           ) : (
-            <Archive aria-hidden />
+            <DesktopIcon name="Archive" size={14} />
           )}
           {actions.archive.archived ? "Reactivate" : "Archive project"}
         </Item>
@@ -150,7 +138,7 @@ export function ProjectRegisterCheckoutRow({
   const { Item } = useMenuParts();
   return (
     <Item onSelect={onSelect}>
-      <FolderPlus aria-hidden />
+      <DesktopIcon name="FolderPlus" size={14} />
       Register checkout…
     </Item>
   );

@@ -121,30 +121,34 @@ impl Workspace {
         self.prepare_discovery()?;
         let mut values = Vec::new();
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
-        let mut statement = self.connection.prepare(&format!(
-            "SELECT original_filename, quarantined FROM attachments a
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT quarantined, attachment_browse_type(a.original_filename), COUNT(*)
+             FROM attachments a
              WHERE (purge_state = 'retained' OR (quarantined = 1 AND purge_state = 'pending'))
-             AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id){tags}"
+               AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id){tags}
+             GROUP BY 1, 2"
         ))?;
         let mut rows = statement.query(params_from_iter(values))?;
         let mut counts = AttachmentBrowseCounts::default();
         while let Some(row) = rows.next()? {
-            let in_quarantine: bool = row.get(1)?;
+            let in_quarantine: bool = row.get(0)?;
+            let kind: Option<String> = row.get(1)?;
+            let count: u32 = row.get(2)?;
             if in_quarantine {
-                counts.quarantined += 1;
+                counts.quarantined += count;
             }
             if in_quarantine != quarantined {
                 continue;
             }
-            counts.all += 1;
-            match AttachmentBrowseType::from_filename(&row.get::<_, String>(0)?) {
-                Some(AttachmentBrowseType::Pictures) => counts.pictures += 1,
-                Some(AttachmentBrowseType::Pdfs) => counts.pdfs += 1,
-                Some(AttachmentBrowseType::Reports) => counts.reports += 1,
-                Some(AttachmentBrowseType::Text) => counts.text += 1,
-                Some(AttachmentBrowseType::Archives) => counts.archives += 1,
-                Some(AttachmentBrowseType::Video) => counts.video += 1,
-                Some(AttachmentBrowseType::All) | None => {}
+            counts.all += count;
+            match kind.as_deref() {
+                Some("pictures") => counts.pictures += count,
+                Some("pdfs") => counts.pdfs += count,
+                Some("reports") => counts.reports += count,
+                Some("text") => counts.text += count,
+                Some("archives") => counts.archives += count,
+                Some("video") => counts.video += count,
+                _ => {}
             }
         }
         Ok(counts)
@@ -190,8 +194,8 @@ impl Workspace {
         let order = sort.order();
         let homes = home_ctes();
         let usage = usage();
-        let mut statement = self.connection.prepare(&format!(
-            "WITH attachment_ids AS (
+        let mut statement = self.connection.prepare_cached(&format!(
+            "WITH attachment_ids AS MATERIALIZED (
                 SELECT a.id FROM attachments a
                 LEFT JOIN attachment_opens o ON o.attachment_id = a.id
                 WHERE a.quarantined = ?1
@@ -199,7 +203,7 @@ impl Workspace {
                   AND (a.purge_state = 'retained' OR (?1 AND a.purge_state = 'pending'))
                   AND (?2 = 'all' OR attachment_browse_type(a.original_filename) = ?2){tags}
                 ORDER BY {order} LIMIT ?3 OFFSET ?4
-             ), {homes}, shown AS (
+             ), {homes}, shown AS MATERIALIZED (
                 SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.reference, h.title,
                        h.status, h.project_status, h.plan_id, h.plan_name, h.plan_archived, h.spec
                 FROM attachment_ids f LEFT JOIN attachment_homes h ON h.attachment_id = f.id

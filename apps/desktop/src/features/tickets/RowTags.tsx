@@ -8,29 +8,57 @@ import { TagChoiceIcon } from "./TagChoiceIcon";
 import { TicketTagPill, type TagIconSurface } from "./TicketTagPill";
 import {
   isContentVisibilityHidden,
-  observeMeasuredLine,
+  observeMeasuredLineTwoPhase,
 } from "@/lib/line-resize-observer";
 import { fittingTags } from "./ticket-row";
 import { ticketTagLabel, type TicketTagDisplay } from "./ticket-tag-display";
 
-export function RowTags({
-  tags,
-  ledger = false,
-  interactive = true,
-  keyboard = true,
-  beside,
-  iconSurface = "list",
-}: {
+type RowTagsProps = {
   tags: readonly TicketTagDisplay[];
   ledger?: boolean;
   interactive?: boolean;
   keyboard?: boolean;
   beside?: RefObject<HTMLElement | null>;
   iconSurface?: TagIconSurface;
-}) {
+};
+
+export function RowTags(props: RowTagsProps) {
+  const {
+    tags,
+    interactive = true,
+    keyboard = true,
+    beside,
+    iconSurface = "list",
+  } = props;
+  if (tags.length === 0) return null;
+  const single = tags.length === 1 ? tags[0] : undefined;
+  if (single?.icon && !beside && iconSurface !== "navigator") {
+    return (
+      <span className="ticket-row-tags">
+        <TicketTagPill
+          tag={single}
+          disclosure={interactive ? "focus" : "none"}
+          keyboard={keyboard}
+          iconSurface={iconSurface}
+        />
+      </span>
+    );
+  }
+  return <MeasuredRowTags {...props} />;
+}
+
+function MeasuredRowTags({
+  tags,
+  ledger = false,
+  interactive = true,
+  keyboard = true,
+  beside,
+  iconSurface = "list",
+}: RowTagsProps) {
   const box = useRef<HTMLSpanElement>(null);
   const measure = useRef<HTMLSpanElement>(null);
   const [fit, setFit] = useState({ shown: 1, compact: false });
+  const fitRef = useRef(fit);
   const countSizes = Array.from(
     { length: String(tags.length).length },
     (_, digit) => 10 ** digit,
@@ -41,7 +69,7 @@ export function RowTags({
     if (!lane || !samples) return;
     const list = ledger ? lane.closest(".ticket-list") : null;
     const context = beside?.current;
-    const refit = () => {
+    const measureFit = (): (() => void) | void => {
       const compact = !!list?.matches('[data-width~="max-999"]');
       const widths = Array.from(
         samples.children,
@@ -61,25 +89,27 @@ export function RowTags({
               room,
               (count) => countWidths[String(count).length - 1] ?? 24,
             );
-      setFit((previous) =>
-        previous.shown === shown && previous.compact === compact
-          ? previous
-          : { shown, compact },
-      );
+      if (fitRef.current.shown === shown && fitRef.current.compact === compact)
+        return;
+      const next = { shown, compact };
+      fitRef.current = next;
+      return () => setFit(next);
     };
-    if (!isContentVisibilityHidden(lane)) refit();
+    if (!isContentVisibilityHidden(lane)) {
+      measureFit()?.();
+    }
     if (typeof ResizeObserver === "undefined") return;
     // Sample dimensions also change when the application font first loads.
-    const releaseLane = observeMeasuredLine(lane, refit);
-    const releaseSamples = observeMeasuredLine(samples, refit);
-    const releaseContext = context && observeMeasuredLine(context, refit);
+    const releaseLane = observeMeasuredLineTwoPhase(lane, measureFit);
+    const releaseSamples = observeMeasuredLineTwoPhase(samples, measureFit);
+    const releaseContext =
+      context && observeMeasuredLineTwoPhase(context, measureFit);
     return () => {
       releaseLane();
       releaseSamples();
       releaseContext?.();
     };
   }, [tags, ledger, beside, iconSurface]);
-  if (tags.length === 0) return null;
   const visible = Math.min(fit.shown, tags.length);
   const hidden = fit.compact ? [] : tags.slice(visible);
   return (

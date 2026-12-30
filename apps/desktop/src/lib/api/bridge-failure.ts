@@ -3,9 +3,7 @@ import {
   type InvokeArgs,
   type InvokeOptions,
 } from "@tauri-apps/api/core";
-import { lazySchema } from "@/lib/api/lazy-schema";
 import type { BridgeCommand } from "./bridge-commands";
-import { z } from "zod";
 import {
   reportWorkspaceFailure,
   type WorkspaceState,
@@ -143,37 +141,83 @@ export class BridgeFailure extends Error {
   }
 }
 
-const failureSchema = lazySchema(() => {
-  const reportedCode = z.union([
-    z.enum(failureCodes),
-    z.enum(chatFailureCodes).transform(() => "failed" as const),
-    z.string().transform(() => "unrecognized" as const),
-  ]);
-  return z.object({
-    code: reportedCode,
-    index: z.number().nullish(),
-    cause: reportedCode.nullish().catch(null),
-    safety_backup: z.string().optional(),
-    message: z.string(),
-    fields: z
-      .array(z.object({ field: z.string().nullish(), message: z.string() }))
-      .nullish(),
-  });
-});
+const failureCodeSet: ReadonlySet<string> = new Set(failureCodes);
+const chatFailureCodeSet: ReadonlySet<string> = new Set(chatFailureCodes);
+
+function parseReportedCode(value: unknown): ReportedFailureCode | null {
+  if (typeof value !== "string") return null;
+  if (failureCodeSet.has(value)) return value as FailureCode;
+  if (chatFailureCodeSet.has(value)) return "failed";
+  return "unrecognized";
+}
+
+function parseFields(
+  value: unknown,
+): { field?: string | null | undefined; message: string }[] | null {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return null;
+  const parsed: { field?: string | null | undefined; message: string }[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null) return null;
+    const record = entry as Record<string, unknown>;
+    if (typeof record.message !== "string") return null;
+    if (
+      record.field !== undefined &&
+      record.field !== null &&
+      typeof record.field !== "string"
+    ) {
+      return null;
+    }
+    parsed.push(
+      record.field === undefined
+        ? { message: record.message }
+        : { field: record.field, message: record.message },
+    );
+  }
+  return parsed;
+}
 
 /** Reads what a command rejected with; anything unstructured is a plain failure. */
 export function toFailure(reason: unknown): BridgeFailure {
   if (reason instanceof BridgeFailure) return reason;
-  const parsed = failureSchema.safeParse(reason);
-  if (parsed.success)
-    return new BridgeFailure(
-      parsed.data.code,
-      parsed.data.message,
-      parsed.data.index ?? null,
-      parsed.data.fields ?? [],
-      parsed.data.cause ?? null,
-      parsed.data.safety_backup ?? undefined,
-    );
+  if (typeof reason === "object" && reason !== null) {
+    const record = reason as Record<string, unknown>;
+    const code = parseReportedCode(record.code);
+    const message = typeof record.message === "string" ? record.message : null;
+    const index =
+      record.index === undefined || record.index === null
+        ? null
+        : typeof record.index === "number" && Number.isFinite(record.index)
+          ? record.index
+          : undefined;
+    const safetyBackup =
+      record.safety_backup === undefined
+        ? undefined
+        : typeof record.safety_backup === "string"
+          ? record.safety_backup
+          : null;
+    const fields = parseFields(record.fields);
+    if (
+      code !== null &&
+      message !== null &&
+      index !== undefined &&
+      safetyBackup !== null &&
+      fields !== null
+    ) {
+      const cause =
+        record.cause === undefined || record.cause === null
+          ? null
+          : parseReportedCode(record.cause);
+      return new BridgeFailure(
+        code,
+        message,
+        index,
+        fields,
+        cause,
+        safetyBackup,
+      );
+    }
+  }
   return new BridgeFailure(
     "failed",
     reason instanceof Error ? reason.message : String(reason),

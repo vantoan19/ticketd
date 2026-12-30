@@ -1,15 +1,15 @@
-import { z } from "zod";
-import { listen } from "@tauri-apps/api/event";
+import { g, type Infer } from "@/lib/wire-guard";
 import { invoke, structured } from "./bridge-failure";
+export { listenForPullRequestObservations } from "./github-pull-request-attention";
 
-export const githubPullRequestSchema = z.object({
-  repository: z.string(),
-  number: z.number().int().positive(),
+export const githubPullRequestSchema = g.object({
+  repository: g.string(),
+  number: g.number().int().positive(),
 });
 
-const problemSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.enum([
+const problemSchema = g.discriminatedUnion("kind", [
+  g.object({
+    kind: g.enum([
       "github_cli_missing",
       "github_sign_in",
       "github_unavailable",
@@ -19,21 +19,21 @@ const problemSchema = z.discriminatedUnion("kind", [
       "read_unavailable",
     ]),
   }),
-  z.object({
-    kind: z.literal("rate_limited"),
-    retry_at: z.iso.datetime().nullable(),
+  g.object({
+    kind: g.literal("rate_limited"),
+    retry_at: g.iso.datetime().nullable(),
   }),
 ]);
 
-const reviewSchema = z.object({
-  decision: z.enum(["approved", "changes_requested", "required"]),
-  reviewer: z.string().nullable(),
-  submitted_at: z.iso.datetime().nullable(),
-  url: z.string().nullable(),
+const reviewSchema = g.object({
+  decision: g.enum(["approved", "changes_requested", "required"]),
+  reviewer: g.string().nullable(),
+  submitted_at: g.iso.datetime().nullable(),
+  url: g.string().nullable(),
 });
 
-const checksSchema = z.object({
-  status: z.enum([
+const checksSchema = g.object({
+  status: g.enum([
     "pending",
     "running",
     "failed",
@@ -41,18 +41,18 @@ const checksSchema = z.object({
     "no_checks",
     "unavailable",
   ]),
-  head_sha: z.string(),
-  revision: z
+  head_sha: g.string(),
+  revision: g
     .object({
-      sha: z.string(),
-      source: z.enum(["head", "test_merge"]),
+      sha: g.string(),
+      source: g.enum(["head", "test_merge"]),
     })
     .nullable(),
-  items: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      state: z.enum([
+  items: g.array(
+    g.object({
+      id: g.string(),
+      name: g.string(),
+      state: g.enum([
         "pending",
         "queued",
         "running",
@@ -69,33 +69,33 @@ const checksSchema = z.object({
         "error",
         "unknown",
       ]),
-      url: z.string().nullable(),
+      url: g.string().nullable(),
     }),
   ),
 });
 
-const watchSchema = z.object({
+const watchSchema = g.object({
   key: githubPullRequestSchema,
-  attempt_order: z.string().regex(/^\d+$/).nullish(),
-  observation: z
+  attempt_order: g.string().regex(/^\d+$/).nullish(),
+  observation: g
     .object({
-      title: z.string(),
-      state: z.enum(["open", "draft", "merged", "closed"]),
-      ended_at: z.iso.datetime().nullable(),
-      last_checked_at: z.iso.datetime(),
+      title: g.string(),
+      state: g.enum(["open", "draft", "merged", "closed"]),
+      ended_at: g.iso.datetime().nullable(),
+      last_checked_at: g.iso.datetime(),
       review: reviewSchema.nullish(),
       checks: checksSchema.nullish(),
     })
     .nullable(),
-  fresh_until: z.iso.datetime().nullish(),
-  login: z.string().nullable(),
+  fresh_until: g.iso.datetime().nullish(),
+  login: g.string().nullable(),
   problem: problemSchema.nullable(),
 });
 
-export type GithubPullRequestKey = z.infer<typeof githubPullRequestSchema>;
-export type GithubPullRequestWatch = z.infer<typeof watchSchema>;
-export type GithubPullRequestReview = z.infer<typeof reviewSchema>;
-export type GithubPullRequestChecks = z.infer<typeof checksSchema>;
+export type GithubPullRequestKey = Infer<typeof githubPullRequestSchema>;
+export type GithubPullRequestWatch = Infer<typeof watchSchema>;
+export type GithubPullRequestReview = Infer<typeof reviewSchema>;
+export type GithubPullRequestChecks = Infer<typeof checksSchema>;
 export type GithubPullRequestRead = "cached" | "if_stale" | "refresh";
 
 export async function classifyGithubPullRequest(value: string) {
@@ -108,7 +108,7 @@ export async function readTicketPullRequests(
   reference: string,
   mode: GithubPullRequestRead,
 ) {
-  return z
+  return g
     .array(watchSchema)
     .parse(
       await structured(invoke("ticket_pull_requests", { reference, mode })),
@@ -123,11 +123,4 @@ export function setForegroundPullRequestTicket(
     reference,
     foreground,
   });
-}
-
-export async function listenForPullRequestObservations(
-  onChanged: () => void,
-): Promise<() => void> {
-  if (!("__TAURI_INTERNALS__" in window)) return () => {};
-  return listen("pull-request-observations-changed", onChanged);
 }

@@ -7,7 +7,10 @@
 //! - A shared tag, a single saved File and a missing or ambiguous owner are not enough:
 //!   those stay uncertain.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::Path,
+};
 
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
@@ -16,7 +19,7 @@ use super::{
     ArtifactType,
     grouping::{
         ArtifactGroupingMember, ArtifactProposal, ArtifactProposalInput, ArtifactProposalOwner,
-        ArtifactProposalVersion, ArtifactSuggestionScope, ArtifactSuggestions, file_snapshot,
+        ArtifactProposalVersion, ArtifactSuggestionScope, ArtifactSuggestions,
     },
     invalid,
 };
@@ -48,11 +51,19 @@ struct Revision {
     current: bool,
 }
 
+struct SnapshotData {
+    locator: String,
+    quarantined: bool,
+    retained: bool,
+    revisions: Vec<(String, String, String, u64, bool)>,
+}
+
 struct FileCandidate {
     id: String,
     filename: String,
     revisions: Vec<Revision>,
     tags: BTreeSet<String>,
+    snapshot: Option<SnapshotData>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -173,7 +184,6 @@ struct Entry<'a> {
 }
 
 fn proposal(
-    tx: &Connection,
     owner: Option<(&OwnerKey, &Owner)>,
     slots: &[Slot<'_>],
     name: Option<String>,
@@ -240,13 +250,11 @@ fn proposal(
     let files: BTreeSet<&str> = entries.iter().map(|entry| entry.file.id.as_str()).collect();
     let inputs = files
         .iter()
-        .map(|id| {
-            Ok(ArtifactProposalInput {
-                file_id: (*id).to_owned(),
-                snapshot: file_snapshot(tx, id)?,
-            })
+        .map(|id| ArtifactProposalInput {
+            file_id: (*id).to_owned(),
+            snapshot: String::new(),
         })
-        .collect::<Result<_, Error>>()?;
+        .collect();
     let key = serde_json::to_vec(&(owner.map(|(key, _)| (key.kind, &key.id)), &files))?;
     let mut id = format!("{:x}", Sha256::digest(key));
     id.truncate(16);
@@ -269,26 +277,239 @@ fn proposal(
 /// Managed Files that are intact and in no Artifact, oldest first.
 /// `read_contents` compares the bytes of look-alike revisions. Without it they are taken
 /// for copies, so that counting never reads a File.
-fn candidates(tx: &Connection, read_contents: bool) -> Result<Vec<FileCandidate>, Error> {
-    let mut statement = tx.prepare(&format!(
-        "SELECT {} FROM attachments a
-         WHERE a.kind='local_snapshot' AND a.quarantined=0 AND a.purge_state='retained'
-           AND NOT EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=a.id)
-           AND NOT EXISTS(SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
-           AND NOT EXISTS(SELECT 1 FROM artifact_members h WHERE h.attachment_id=a.id)
-           AND NOT EXISTS(SELECT 1 FROM artifact_attempt_files t WHERE t.attachment_id=a.id)
-         ORDER BY a.added_at, a.rowid",
-        attachments::ATTACHMENT_COLUMNS,
-    ))?;
-    let files = statement
-        .query_map([], attachments::attachment_row)?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut tags = tx.prepare("SELECT tag_name FROM attachment_tags WHERE attachment_id=?1")?;
-    let mut found = Vec::with_capacity(files.len());
+fn candidates(
+    tx: &Connection,
+    scoped_ids: Option<&str>,
+    read_contents: bool,
+    need_uncertain: bool,
+    need_snapshots: bool,
+) -> Result<Vec<FileCandidate>, Error> {
+    let mut files = match scoped_ids {
+        Some(ids_json) => tx
+            .prepare_cached(&format!(
+                "SELECT {} FROM json_each(?1) scope
+                 JOIN attachments a ON a.id = scope.value
+                 WHERE a.kind='local_snapshot' AND a.quarantined=0 AND a.purge_state='retained'
+                   AND NOT EXISTS(SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
+                   AND NOT EXISTS(SELECT 1 FROM artifact_members h WHERE h.attachment_id=a.id)
+                   AND NOT EXISTS(SELECT 1 FROM artifact_attempt_files t WHERE t.attachment_id=a.id)
+                 ORDER BY a.added_at, a.rowid",
+                attachments::ATTACHMENT_COLUMNS,
+            ))?
+            .query_map([ids_json], attachments::attachment_row)?
+            .collect::<Result<Vec<_>, _>>()?,
+        None => tx
+            .prepare_cached(&format!(
+                "SELECT {} FROM attachments a
+                 WHERE a.kind='local_snapshot' AND a.quarantined=0 AND a.purge_state='retained'
+                   AND NOT EXISTS(SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
+                   AND NOT EXISTS(SELECT 1 FROM artifact_members h WHERE h.attachment_id=a.id)
+                   AND NOT EXISTS(SELECT 1 FROM artifact_attempt_files t WHERE t.attachment_id=a.id)
+                 ORDER BY a.added_at, a.rowid",
+                attachments::ATTACHMENT_COLUMNS,
+            ))?
+            .query_map([], attachments::attachment_row)?
+            .collect::<Result<Vec<_>, _>>()?,
+    };
+    files.retain(|file| !file.uploaded_copy);
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut tags_by_file = HashMap::<String, BTreeSet<String>>::new();
+    if need_uncertain {
+        match scoped_ids {
+            Some(ids_json) => {
+                let mut statement = tx.prepare_cached(
+                    "SELECT t.attachment_id, t.tag_name
+                     FROM json_each(?1) scope
+                     JOIN attachment_tags t ON t.attachment_id = scope.value",
+                )?;
+                let mut rows = statement.query([ids_json])?;
+                while let Some(row) = rows.next()? {
+                    tags_by_file
+                        .entry(row.get(0)?)
+                        .or_default()
+                        .insert(row.get(1)?);
+                }
+            }
+            None => {
+                let mut statement = tx.prepare_cached(
+                    "SELECT attachment_id, tag_name FROM attachment_tags
+                     WHERE attachment_id IN (SELECT id FROM attachments WHERE kind='local_snapshot' AND quarantined=0 AND purge_state='retained')",
+                )?;
+                let mut rows = statement.query([])?;
+                while let Some(row) = rows.next()? {
+                    tags_by_file
+                        .entry(row.get(0)?)
+                        .or_default()
+                        .insert(row.get(1)?);
+                }
+            }
+        }
+    }
+    let mut revisions_by_file = HashMap::<String, Vec<FileRevision>>::new();
+    match scoped_ids {
+        Some(ids_json) => {
+            let mut statement = tx.prepare_cached(
+                "SELECT r.attachment_id, r.id, r.payload_id, r.filename, r.size_bytes,
+                        r.first_saved_at, r.saved_at, r.author, r.label, r.replaced_at, r.expired_at
+                 FROM json_each(?1) scope
+                 JOIN attachment_revisions r ON r.attachment_id = scope.value
+                 ORDER BY r.attachment_id, r.saved_at DESC, r.id DESC",
+            )?;
+            let mut rows = statement.query([ids_json])?;
+            while let Some(row) = rows.next()? {
+                push_file_revision(&mut revisions_by_file, row)?;
+            }
+        }
+        None => {
+            let mut statement = tx.prepare_cached(
+                "SELECT r.attachment_id, r.id, r.payload_id, r.filename, r.size_bytes,
+                        r.first_saved_at, r.saved_at, r.author, r.label, r.replaced_at, r.expired_at
+                 FROM attachment_revisions r
+                 ORDER BY r.attachment_id, r.saved_at DESC, r.id DESC",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                push_file_revision(&mut revisions_by_file, row)?;
+            }
+        }
+    }
+    let canonical_root = read_contents
+        .then(|| crate::attachment_previews::canonical_attachment_root(tx).ok())
+        .flatten();
+    let mut prepared: Vec<(Attachment, Vec<FileRevision>, Option<SnapshotData>)> =
+        Vec::with_capacity(files.len());
     for file in files {
-        let mut history = attachment_revisions::history(tx, &file)?;
+        let mut history = revisions_by_file.remove(&file.id).unwrap_or_default();
+        let snapshot = need_snapshots.then(|| {
+            let mut revisions: Vec<(String, String, String, u64, bool)> = if history.is_empty() {
+                let current = format!(
+                    "{}/bytes/{}",
+                    attachment_revisions::payload_directory(&file.id, &file.id),
+                    file.original_filename
+                ) == file.locator;
+                vec![(
+                    file.id.clone(),
+                    file.id.clone(),
+                    file.original_filename.clone(),
+                    file.size_bytes.unwrap_or_default(),
+                    current,
+                )]
+            } else {
+                history
+                    .iter()
+                    .map(|revision| {
+                        let current = revision.locator(&file.id) == file.locator;
+                        (
+                            revision.entry.id.clone(),
+                            revision.payload_id.clone(),
+                            revision.entry.filename.clone(),
+                            revision.entry.size_bytes,
+                            current,
+                        )
+                    })
+                    .collect()
+            };
+            revisions.sort();
+            SnapshotData {
+                locator: file.locator.clone(),
+                quarantined: file.quarantined,
+                retained: file.purge_state == crate::AttachmentPurgeState::Retained,
+                revisions,
+            }
+        });
+        if history.is_empty() {
+            history.push(FileRevision {
+                payload_id: file.id.clone(),
+                entry: crate::AttachmentRevision {
+                    id: file.id.clone(),
+                    filename: file.original_filename.clone(),
+                    size_bytes: file.size_bytes.unwrap_or_default(),
+                    first_saved_at: file.added_at.clone(),
+                    saved_at: file.added_at.clone(),
+                    replaced_at: None,
+                    expired_at: None,
+                    author: None,
+                    label: None,
+                    current: true,
+                    merged_source: None,
+                    pinned: false,
+                },
+            });
+        }
+        // Candidates exclude artifact_members and artifact_attempt_files, so pinned is always false.
+        for revision in &mut history {
+            attachment_revisions::mark_current(revision, &file);
+        }
+        history.sort_by_key(|revision| !revision.entry.current);
         history.retain(|revision| revision.ensure_available().is_ok());
-        drop_copies(tx, &file, &mut history, read_contents);
+        prepared.push((file, history, snapshot));
+    }
+
+    let mut digests_by_file: Vec<Vec<Option<String>>> = Vec::new();
+    if read_contents && let Some(root) = canonical_root.as_deref() {
+        let mut jobs: Vec<(usize, usize, Attachment)> = Vec::new();
+        for (file_idx, (file, history, _)) in prepared.iter().enumerate() {
+            if history.len() <= 1 {
+                continue;
+            }
+            let mut counts: HashMap<(u64, &str), usize> = HashMap::with_capacity(history.len());
+            for rev in history {
+                *counts
+                    .entry((rev.entry.size_bytes, rev.entry.filename.as_str()))
+                    .or_insert(0) += 1;
+            }
+            for (rev_idx, rev) in history.iter().enumerate() {
+                if counts
+                    .get(&(rev.entry.size_bytes, rev.entry.filename.as_str()))
+                    .is_some_and(|&count| count > 1)
+                {
+                    jobs.push((file_idx, rev_idx, rev.snapshot(file.clone())));
+                }
+            }
+        }
+        if !jobs.is_empty() {
+            let mut job_digests: Vec<Option<String>> = vec![None; jobs.len()];
+            if jobs.len() < 2 {
+                for ((_, _, snapshot), out) in jobs.iter().zip(job_digests.iter_mut()) {
+                    *out = hash_snapshot(root, snapshot);
+                }
+            } else {
+                let workers = crate::attachment_previews::io_worker_count(jobs.len());
+                let chunk_size = jobs.len().div_ceil(workers);
+                std::thread::scope(|scope| {
+                    for (job_chunk, out_chunk) in jobs
+                        .chunks(chunk_size)
+                        .zip(job_digests.chunks_mut(chunk_size))
+                    {
+                        scope.spawn(move || {
+                            for ((_, _, snapshot), out) in
+                                job_chunk.iter().zip(out_chunk.iter_mut())
+                            {
+                                *out = hash_snapshot(root, snapshot);
+                            }
+                        });
+                    }
+                });
+            }
+            digests_by_file.resize_with(prepared.len(), Vec::new);
+            for ((file_idx, rev_idx, _), digest) in jobs.into_iter().zip(job_digests) {
+                let slot = &mut digests_by_file[file_idx];
+                if slot.is_empty() {
+                    slot.resize(prepared[file_idx].1.len(), None);
+                }
+                slot[rev_idx] = digest;
+            }
+        }
+    }
+
+    let mut found = Vec::with_capacity(prepared.len());
+    for (file_idx, (file, mut history, snapshot)) in prepared.into_iter().enumerate() {
+        if history.len() > 1 {
+            let file_digests = digests_by_file.get(file_idx).map_or(&[][..], Vec::as_slice);
+            drop_copies(&mut history, read_contents, file_digests);
+        }
         history.sort_by(|a, b| {
             (&a.entry.saved_at, a.entry.current).cmp(&(&b.entry.saved_at, b.entry.current))
         });
@@ -296,9 +517,7 @@ fn candidates(tx: &Connection, read_contents: bool) -> Result<Vec<FileCandidate>
             continue;
         }
         found.push(FileCandidate {
-            tags: tags
-                .query_map([&file.id], |row| row.get(0))?
-                .collect::<Result<_, _>>()?,
+            tags: tags_by_file.remove(&file.id).unwrap_or_default(),
             revisions: history
                 .into_iter()
                 .map(|revision| Revision {
@@ -309,148 +528,437 @@ fn candidates(tx: &Connection, read_contents: bool) -> Result<Vec<FileCandidate>
                 .collect(),
             filename: file.original_filename,
             id: file.id,
+            snapshot,
         });
     }
     Ok(found)
 }
 
+fn hash_snapshot(root: &Path, snapshot: &Attachment) -> Option<String> {
+    let (_, mut bytes) =
+        crate::attachment_previews::open_retained_snapshot_under(root, snapshot).ok()?;
+    backup_archive::digest(&mut bytes).ok()
+}
+
+fn push_file_revision(
+    revisions_by_file: &mut HashMap<String, Vec<FileRevision>>,
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<()> {
+    let attachment_id: String = row.get(0)?;
+    revisions_by_file
+        .entry(attachment_id)
+        .or_default()
+        .push(FileRevision {
+            payload_id: row.get(2)?,
+            entry: crate::AttachmentRevision {
+                id: row.get(1)?,
+                filename: row.get(3)?,
+                size_bytes: row.get(4)?,
+                first_saved_at: row.get(5)?,
+                saved_at: row.get(6)?,
+                author: row.get(7)?,
+                label: row.get(8)?,
+                replaced_at: row.get(9)?,
+                expired_at: row.get(10)?,
+                current: false,
+                merged_source: None,
+                pinned: false,
+            },
+        });
+    Ok(())
+}
+
 /// Keeping a version copies its bytes into a second revision. That is not another step of
 /// the File's history, so only the current or first of identical revisions stays.
 fn drop_copies(
-    tx: &Connection,
-    file: &Attachment,
     history: &mut Vec<FileRevision>,
     read_contents: bool,
+    file_digests: &[Option<String>],
 ) {
-    history.sort_by_key(|revision| !revision.entry.current);
     let alike = |a: &FileRevision, b: &FileRevision| {
         a.entry.size_bytes == b.entry.size_bytes && a.entry.filename == b.entry.filename
     };
-    let digest = |revision: &FileRevision| {
-        let (_, mut bytes) =
-            crate::attachment_previews::open_snapshot(tx, &revision.snapshot(file.clone())).ok()?;
-        backup_archive::digest(&mut bytes).ok()
-    };
-    let mut index = 1;
-    while index < history.len() {
-        let revision = &history[index];
-        let copy = history[..index]
-            .iter()
-            .filter(|earlier| alike(earlier, revision))
-            .any(|earlier| {
-                !read_contents
-                    || digest(earlier).is_some_and(|sha256| digest(revision) == Some(sha256))
-            });
-        if copy {
-            history.remove(index);
+    let mut keep = vec![true; history.len()];
+    for index in 1..history.len() {
+        let copy = if !read_contents {
+            let revision = &history[index];
+            (0..index).any(|earlier| keep[earlier] && alike(&history[earlier], revision))
         } else {
-            index += 1;
+            let mut matched = false;
+            for earlier in 0..index {
+                if !keep[earlier] || !alike(&history[earlier], &history[index]) {
+                    continue;
+                }
+                let Some(earlier_digest) = file_digests.get(earlier).and_then(Option::as_deref)
+                else {
+                    continue;
+                };
+                if file_digests.get(index).and_then(Option::as_deref) == Some(earlier_digest) {
+                    matched = true;
+                    break;
+                }
+            }
+            matched
+        };
+        if copy {
+            keep[index] = false;
         }
     }
+    let mut iter = keep.into_iter();
+    history.retain(|_| iter.next().unwrap_or(true));
 }
 
-/// Every owner of each File, and what is known about each owner.
-type Ownership = (HashMap<String, Vec<OwnerKey>>, BTreeMap<OwnerKey, Owner>);
+#[derive(Default)]
+struct SnapshotLinks {
+    tickets: Vec<String>,
+    plans: Vec<String>,
+    home: Option<String>,
+    best_ticket_order: Option<i64>,
+}
+
+/// Every owner of each File, what is known about each owner, and (when `need_metadata` is set)
+/// the direct + home links needed to compute each File's exact snapshot hash.
+struct Ownership {
+    by_file: HashMap<String, Vec<OwnerKey>>,
+    known: BTreeMap<OwnerKey, Owner>,
+    snapshot_links: HashMap<String, SnapshotLinks>,
+}
 
 /// Each File's owners: its direct ticket and Plan links, or without one, its File home.
-fn owners(tx: &Connection, files: &[FileCandidate]) -> Result<Ownership, Error> {
+fn owners(
+    tx: &Connection,
+    files: &[FileCandidate],
+    need_metadata: bool,
+) -> Result<Ownership, Error> {
+    if files.is_empty() {
+        return Ok(Ownership {
+            by_file: HashMap::new(),
+            known: BTreeMap::new(),
+            snapshot_links: HashMap::new(),
+        });
+    }
     let ids = serde_json::to_string(&files.iter().map(|f| &f.id).collect::<Vec<_>>())?;
-    let homes = crate::attachment_home::home_ctes();
-    let mut statement = tx.prepare(&format!(
-        "WITH attachment_ids(id) AS (SELECT value FROM json_each(?1)), {homes},
-         direct(attachment_id, kind, owner_id) AS (
-             SELECT a.attachment_id, 'ticket', t.id FROM ticket_attachments a
-             JOIN attachment_ids f ON f.id = a.attachment_id
-             JOIN tickets t ON t.id = a.ticket_id AND t.trashed = 0
+    let home_keys = crate::attachment_home::home_key_ctes();
+    let mut by_file = HashMap::<String, Vec<OwnerKey>>::new();
+    let mut known = BTreeMap::new();
+    let mut snapshot_links = HashMap::<String, SnapshotLinks>::new();
+    if need_metadata {
+        let heading = crate::documents::HEADING;
+        let sql = format!(
+            "WITH all_ids(id) AS MATERIALIZED (SELECT value FROM json_each(?1)),
+             direct(attachment_id, kind, owner_id, link_order) AS MATERIALIZED (
+                 SELECT a.attachment_id, 'ticket', t.id, a.rowid FROM all_ids f
+                 CROSS JOIN ticket_attachments a ON a.attachment_id = f.id
+                 CROSS JOIN tickets t ON t.id = a.ticket_id AND t.trashed = 0
+                 UNION ALL
+                 SELECT a.attachment_id, 'plan', a.plan_id, 0 FROM all_ids f
+                 CROSS JOIN plan_attachments a ON a.attachment_id = f.id
+             ),
+             direct_ids(attachment_id) AS MATERIALIZED (SELECT DISTINCT attachment_id FROM direct),
+             direct_ticket_ids(attachment_id) AS MATERIALIZED (
+                 SELECT DISTINCT attachment_id FROM direct WHERE kind = 'ticket'
+             ),
+             attachment_ids(id) AS MATERIALIZED (
+                 SELECT id FROM all_ids WHERE id NOT IN (SELECT attachment_id FROM direct_ticket_ids)
+             ),
+             {home_keys}
+             SELECT 0 AS row_kind, d.attachment_id, d.kind, d.owner_id,
+                    CASE d.kind WHEN 'ticket' THEN t.reference || ' ' || t.title ELSE p.name END,
+                    t.project_id,
+                    CASE d.kind WHEN 'ticket' THEN t.plan_id ELSE d.owner_id END,
+                    d.link_order
+             FROM direct d
+             LEFT JOIN tickets t ON d.kind = 'ticket' AND t.id = d.owner_id
+             LEFT JOIN plans p ON d.kind = 'plan' AND p.id = d.owner_id
              UNION ALL
-             SELECT a.attachment_id, 'plan', a.plan_id FROM plan_attachments a
-             JOIN attachment_ids f ON f.id = a.attachment_id
-         ), owned AS (
-             SELECT * FROM direct
+             SELECT CASE WHEN h.attachment_id IN (SELECT attachment_id FROM direct_ids) THEN 1 ELSE 0 END,
+                    h.attachment_id, iif(h.ticket_id IS NULL, 'document', 'ticket'),
+                    coalesce(h.ticket_id, h.document_id),
+                    CASE WHEN h.attachment_id IN (SELECT attachment_id FROM direct_ids) THEN NULL
+                         WHEN h.ticket_id IS NOT NULL THEN t.reference || ' ' || t.title
+                         ELSE {heading} END,
+                    CASE WHEN h.attachment_id IN (SELECT attachment_id FROM direct_ids) THEN NULL
+                         ELSE t.project_id END,
+                    CASE WHEN h.attachment_id IN (SELECT attachment_id FROM direct_ids) THEN NULL
+                         WHEN h.ticket_id IS NOT NULL THEN t.plan_id ELSE (
+                             SELECT id FROM (
+                                 SELECT dp.id, dp.archived, coalesce(dp.spec_document_id = d.id, 0) AS spec, dp.name
+                                 FROM plan_documents pd JOIN plans dp ON dp.id = pd.plan_id
+                                 WHERE pd.document_id = d.id
+                             )
+                             ORDER BY archived, spec DESC, name, id LIMIT 1
+                         ) END,
+                    NULL
+             FROM attachment_home_keys h
+             LEFT JOIN tickets t ON t.id = h.ticket_id
+             LEFT JOIN documents d ON d.id = h.document_id"
+        );
+        let mut statement = tx.prepare_cached(&sql)?;
+        let mut rows = statement.query([ids])?;
+        while let Some(row) = rows.next()? {
+            let row_kind: i64 = row.get(0)?;
+            let attachment_id: String = row.get(1)?;
+            let kind: String = row.get(2)?;
+            let owner_id: String = row.get(3)?;
+            let link_order: Option<i64> = row.get(7)?;
+            let links = snapshot_links.entry(attachment_id.clone()).or_default();
+            if let Some(order) = link_order {
+                if kind == "ticket" {
+                    links.tickets.push(owner_id.clone());
+                    if links.best_ticket_order.is_none_or(|best| order < best) {
+                        links.best_ticket_order = Some(order);
+                        links.home = Some(owner_id.clone());
+                    }
+                } else if kind == "plan" {
+                    links.plans.push(owner_id.clone());
+                }
+            } else {
+                links.home = Some(owner_id.clone());
+            }
+            if row_kind == 0 {
+                let key = OwnerKey {
+                    kind: match kind.as_str() {
+                        "ticket" => "ticket",
+                        "plan" => "plan",
+                        _ => "document",
+                    },
+                    id: owner_id,
+                };
+                by_file.entry(attachment_id).or_default().push(key.clone());
+                known.insert(
+                    key,
+                    Owner {
+                        label: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                        project_id: row.get(5)?,
+                        plan_id: row.get(6)?,
+                    },
+                );
+            }
+        }
+        for links in snapshot_links.values_mut() {
+            links.tickets.sort();
+            links.plans.sort();
+        }
+    } else {
+        let sql = format!(
+            "WITH all_ids(id) AS MATERIALIZED (SELECT value FROM json_each(?1)),
+             direct(attachment_id, kind, owner_id) AS MATERIALIZED (
+                 SELECT a.attachment_id, 'ticket', t.id FROM all_ids f
+                 CROSS JOIN ticket_attachments a ON a.attachment_id = f.id
+                 CROSS JOIN tickets t ON t.id = a.ticket_id AND t.trashed = 0
+                 UNION ALL
+                 SELECT a.attachment_id, 'plan', a.plan_id FROM all_ids f
+                 CROSS JOIN plan_attachments a ON a.attachment_id = f.id
+             ),
+             direct_ids(attachment_id) AS MATERIALIZED (SELECT DISTINCT attachment_id FROM direct),
+             attachment_ids(id) AS MATERIALIZED (
+                 SELECT id FROM all_ids WHERE id NOT IN (SELECT attachment_id FROM direct_ids)
+             ),
+             {home_keys}
+             SELECT attachment_id, kind, owner_id FROM direct
              UNION ALL
              SELECT attachment_id, iif(ticket_id IS NULL, 'document', 'ticket'),
                     coalesce(ticket_id, document_id)
-             FROM attachment_homes WHERE attachment_id NOT IN (SELECT attachment_id FROM direct)
-         )
-         SELECT o.attachment_id, o.kind, o.owner_id,
-                CASE o.kind
-                    WHEN 'ticket' THEN (SELECT reference || ' ' || title FROM tickets WHERE id = o.owner_id)
-                    WHEN 'plan' THEN (SELECT name FROM plans WHERE id = o.owner_id)
-                    ELSE (SELECT title FROM attachment_homes h WHERE h.document_id = o.owner_id LIMIT 1)
-                END,
-                (SELECT project_id FROM tickets WHERE o.kind = 'ticket' AND id = o.owner_id),
-                CASE o.kind
-                    WHEN 'ticket' THEN (SELECT plan_id FROM tickets WHERE id = o.owner_id)
-                    WHEN 'plan' THEN o.owner_id
-                    ELSE (SELECT plan_id FROM attachment_homes h WHERE h.document_id = o.owner_id LIMIT 1)
-                END
-         FROM owned o"
-    ))?;
-    let mut by_file = HashMap::<String, Vec<OwnerKey>>::new();
-    let mut known = BTreeMap::new();
-    let mut rows = statement.query([ids])?;
-    while let Some(row) = rows.next()? {
-        let kind: String = row.get(1)?;
-        let key = OwnerKey {
-            kind: match kind.as_str() {
-                "ticket" => "ticket",
-                "plan" => "plan",
-                _ => "document",
-            },
-            id: row.get(2)?,
-        };
-        by_file.entry(row.get(0)?).or_default().push(key.clone());
-        known.insert(
-            key,
-            Owner {
-                label: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                project_id: row.get(4)?,
-                plan_id: row.get(5)?,
-            },
+             FROM attachment_home_keys"
         );
+        let mut statement = tx.prepare_cached(&sql)?;
+        let mut rows = statement.query([ids])?;
+        while let Some(row) = rows.next()? {
+            let kind: String = row.get(1)?;
+            let key = OwnerKey {
+                kind: match kind.as_str() {
+                    "ticket" => "ticket",
+                    "plan" => "plan",
+                    _ => "document",
+                },
+                id: row.get(2)?,
+            };
+            by_file.entry(row.get(0)?).or_default().push(key.clone());
+            known.insert(
+                key,
+                Owner {
+                    label: String::new(),
+                    project_id: None,
+                    plan_id: None,
+                },
+            );
+        }
     }
-    Ok((by_file, known))
+    Ok(Ownership {
+        by_file,
+        known,
+        snapshot_links,
+    })
+}
+
+fn build_snapshot(
+    id: &str,
+    data: &SnapshotData,
+    links: Option<&SnapshotLinks>,
+) -> Result<String, Error> {
+    let empty: &[String] = &[];
+    let (tickets, plans, home) = match links {
+        Some(links) => (
+            links.tickets.as_slice(),
+            links.plans.as_slice(),
+            links.home.as_deref(),
+        ),
+        None => (empty, empty, None),
+    };
+    let home_vec: Vec<&str> = home.into_iter().collect();
+    let bytes = serde_json::to_vec(&(
+        id,
+        &data.locator,
+        data.quarantined,
+        data.retained,
+        &data.revisions,
+        (tickets, plans, &home_vec),
+    ))?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
 /// Keeps the owners the caller asked about. `None` keeps every File, owned or not.
 type Keep = dyn Fn(&OwnerKey, &Owner) -> bool;
 type Filter = Option<Box<Keep>>;
 
-impl Workspace {
-    fn owner_filter(&self, scope: &ArtifactSuggestionScope) -> Result<Filter, Error> {
-        Ok(match scope {
-            ArtifactSuggestionScope::Workspace => None,
-            ArtifactSuggestionScope::Ticket(reference) => {
-                let id = self.show_ticket(reference)?.id;
+enum ResolvedScope {
+    Workspace,
+    Ticket(String),
+    Plan(String),
+    Project(String),
+}
+
+impl ResolvedScope {
+    fn filter(&self) -> Filter {
+        match self {
+            Self::Workspace => None,
+            Self::Ticket(id) => {
+                let id = id.clone();
                 Some(Box::new(move |key, _| key.kind == "ticket" && key.id == id))
             }
-            ArtifactSuggestionScope::Plan(plan) => {
+            Self::Plan(plan) => {
                 let plan = plan.clone();
+                Some(Box::new(move |_, owner| {
+                    owner.plan_id.as_deref() == Some(plan.as_str())
+                }))
+            }
+            Self::Project(project) => {
+                let project = project.clone();
+                Some(Box::new(move |_, owner| {
+                    owner.project_id.as_deref() == Some(project.as_str())
+                }))
+            }
+        }
+    }
+
+    /// Superset of candidate `attachment_id`s that could have an owner matching this scope.
+    /// `owners()` still runs in full on the superset so multi-owner uncertainty is preserved.
+    fn candidate_ids(&self, tx: &Connection) -> Result<Option<Vec<String>>, Error> {
+        let (sql, id) = match self {
+            Self::Workspace => return Ok(None),
+            Self::Ticket(id) => (
+                "SELECT attachment_id FROM ticket_attachments WHERE ticket_id = ?1
+                 UNION
+                 SELECT attachment_id FROM embedded_attachments
+                 WHERE source_id = ?1 AND attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM activities n
+                 JOIN embedded_attachments e ON e.source_id = n.id
+                 WHERE n.ticket_id = ?1 AND e.attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM activities n
+                 JOIN documents d ON d.id = n.supporting_document_id AND d.trashed = 0
+                 JOIN embedded_attachments e ON e.source_id = d.id
+                 WHERE n.ticket_id = ?1 AND e.attachment_id IS NOT NULL",
+                id.as_str(),
+            ),
+            Self::Plan(id) => (
+                "SELECT attachment_id FROM plan_attachments WHERE plan_id = ?1
+                 UNION
+                 SELECT ta.attachment_id FROM tickets t
+                 JOIN ticket_attachments ta ON ta.ticket_id = t.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0
+                 UNION
+                 SELECT e.attachment_id FROM tickets t
+                 JOIN embedded_attachments e ON e.source_id = t.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM tickets t
+                 JOIN activities n ON n.ticket_id = t.id
+                 JOIN embedded_attachments e ON e.source_id = n.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM tickets t
+                 JOIN activities n ON n.ticket_id = t.id
+                 JOIN documents d ON d.id = n.supporting_document_id AND d.trashed = 0
+                 JOIN embedded_attachments e ON e.source_id = d.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM plan_documents pd
+                 JOIN documents d ON d.id = pd.document_id AND d.trashed = 0
+                 JOIN embedded_attachments e ON e.source_id = d.id
+                 WHERE pd.plan_id = ?1 AND e.attachment_id IS NOT NULL",
+                id.as_str(),
+            ),
+            Self::Project(id) => (
+                "SELECT ta.attachment_id FROM tickets t
+                 JOIN ticket_attachments ta ON ta.ticket_id = t.id
+                 WHERE t.project_id = ?1 AND t.trashed = 0
+                 UNION
+                 SELECT e.attachment_id FROM tickets t
+                 JOIN embedded_attachments e ON e.source_id = t.id
+                 WHERE t.project_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM tickets t
+                 JOIN activities n ON n.ticket_id = t.id
+                 JOIN embedded_attachments e ON e.source_id = n.id
+                 WHERE t.project_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION
+                 SELECT e.attachment_id FROM tickets t
+                 JOIN activities n ON n.ticket_id = t.id
+                 JOIN documents d ON d.id = n.supporting_document_id AND d.trashed = 0
+                 JOIN embedded_attachments e ON e.source_id = d.id
+                 WHERE t.project_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL",
+                id.as_str(),
+            ),
+        };
+        let mut statement = tx.prepare_cached(sql)?;
+        let ids = statement
+            .query_map([id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(ids))
+    }
+}
+
+impl Workspace {
+    fn resolve_scope(&self, scope: &ArtifactSuggestionScope) -> Result<ResolvedScope, Error> {
+        Ok(match scope {
+            ArtifactSuggestionScope::Workspace => ResolvedScope::Workspace,
+            ArtifactSuggestionScope::Ticket(reference) => {
+                let id = crate::relationships::id(&self.connection, reference)?;
+                ResolvedScope::Ticket(id)
+            }
+            ArtifactSuggestionScope::Plan(plan) => {
                 let exists: bool = self.connection.query_row(
                     "SELECT EXISTS(SELECT 1 FROM plans WHERE id=?1)",
-                    [&plan],
+                    [plan],
                     |row| row.get(0),
                 )?;
                 if !exists {
                     return Err(invalid(format!("Plan '{plan}' was not found")));
                 }
-                Some(Box::new(move |_, owner| {
-                    owner.plan_id.as_deref() == Some(plan.as_str())
-                }))
+                ResolvedScope::Plan(plan.clone())
             }
             ArtifactSuggestionScope::Project(project) => {
-                let project = project.clone();
                 let exists: bool = self.connection.query_row(
                     "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-                    [&project],
+                    [project],
                     |row| row.get(0),
                 )?;
                 if !exists {
                     return Err(invalid(format!("Project '{project}' was not found")));
                 }
-                Some(Box::new(move |_, owner| {
-                    owner.project_id.as_deref() == Some(project.as_str())
-                }))
+                ResolvedScope::Project(project.clone())
             }
         })
     }
@@ -460,27 +968,51 @@ impl Workspace {
         &self,
         scope: &ArtifactSuggestionScope,
     ) -> Result<ArtifactSuggestions, Error> {
-        let filter = self.owner_filter(scope)?;
+        let resolved = self.resolve_scope(scope)?;
+        let filter = resolved.filter();
         crate::read_scope::run(&self.connection, |tx| {
+            let scoped_ids = resolved.candidate_ids(tx)?;
+            if scoped_ids.as_ref().is_some_and(Vec::is_empty) {
+                return Ok(ArtifactSuggestions {
+                    proposals: Vec::new(),
+                    uncertain: Vec::new(),
+                });
+            }
+            let ids_json = scoped_ids.as_ref().map(serde_json::to_string).transpose()?;
             let mut suggestions = ArtifactSuggestions {
                 proposals: Vec::new(),
                 uncertain: Vec::new(),
             };
-            walk(tx, filter.as_deref(), true, &mut |group| {
-                let found = proposal(
-                    tx,
-                    group.owner,
-                    group.slots,
-                    group.name,
-                    group.reason.into(),
-                )?;
-                if group.certain {
-                    suggestions.proposals.push(found);
-                } else {
-                    suggestions.uncertain.push(found);
+            let snapshots = walk(
+                tx,
+                ids_json.as_deref(),
+                filter.as_deref(),
+                true,
+                true,
+                true,
+                &mut |group| {
+                    let found =
+                        proposal(group.owner, group.slots, group.name, group.reason.into())?;
+                    if group.certain {
+                        suggestions.proposals.push(found);
+                    } else {
+                        suggestions.uncertain.push(found);
+                    }
+                    Ok(())
+                },
+            )?;
+            for proposal in suggestions
+                .proposals
+                .iter_mut()
+                .chain(&mut suggestions.uncertain)
+            {
+                for input in &mut proposal.inputs {
+                    input.snapshot = snapshots
+                        .get(&input.file_id)
+                        .cloned()
+                        .ok_or_else(|| Error::NotFound(input.file_id.clone()))?;
                 }
-                Ok(())
-            })?;
+            }
             Ok(suggestions)
         })
     }
@@ -489,7 +1021,7 @@ impl Workspace {
 /// How many Files the proposals of the whole Workspace would group. Reads no contents.
 pub(super) fn proposed_files(tx: &Connection) -> Result<usize, Error> {
     let mut files = BTreeSet::new();
-    walk(tx, None, false, &mut |group| {
+    walk(tx, None, None, false, false, false, &mut |group| {
         if group.certain {
             files.extend(
                 group
@@ -535,15 +1067,23 @@ fn uncertain(
 /// Sort every File that is in no Artifact into groups.
 fn walk(
     tx: &Connection,
+    scoped_ids: Option<&str>,
     filter: Option<&Keep>,
     read_contents: bool,
+    need_metadata: bool,
+    need_uncertain: bool,
     sink: &mut Sink<'_>,
-) -> Result<(), Error> {
-    let files = candidates(tx, read_contents)?;
-    let (by_file, known) = owners(tx, &files)?;
+) -> Result<HashMap<String, String>, Error> {
+    let files = candidates(tx, scoped_ids, read_contents, need_uncertain, need_metadata)?;
+    let Ownership {
+        by_file,
+        known,
+        snapshot_links,
+    } = owners(tx, &files, need_metadata)?;
     let alone = |file| [Slot { files: vec![file] }];
     let mut certain = Vec::new();
     let mut owned = BTreeMap::<&OwnerKey, Vec<&FileCandidate>>::new();
+    let mut snapshots = HashMap::new();
     for file in &files {
         let owners = by_file.get(&file.id).map_or(&[][..], Vec::as_slice);
         if filter.is_some_and(|keep| {
@@ -553,22 +1093,29 @@ fn walk(
         }) {
             continue;
         }
+        if need_metadata && let Some(data) = file.snapshot.as_ref() {
+            snapshots.insert(
+                file.id.clone(),
+                build_snapshot(&file.id, data, snapshot_links.get(&file.id))?,
+            );
+        }
         match owners {
             [owner] => owned.entry(owner).or_default().push(file),
-            [] => uncertain(
+            [] if need_uncertain => uncertain(
                 sink,
                 None,
                 &alone(file),
                 None,
                 "no ticket, Plan or Document gives it context",
             )?,
-            _ => uncertain(
+            _ if need_uncertain => uncertain(
                 sink,
                 None,
                 &alone(file),
                 None,
                 "linked to more than one ticket or Plan",
             )?,
+            _ => {}
         }
     }
     for (key, files) in owned {
@@ -603,7 +1150,9 @@ fn walk(
             if let [slot] = slots.as_slice()
                 && revisions == 1
             {
-                lone.extend(slot.files.iter().copied());
+                if need_uncertain {
+                    lone.extend(slot.files.iter().copied());
+                }
                 continue;
             }
             let reason = if slots.len() > 1 {
@@ -614,6 +1163,9 @@ fn walk(
                 "saved revisions of one File"
             };
             certain.push((key, owner, slots, reason));
+        }
+        if !need_uncertain {
+            continue;
         }
         let shared: BTreeSet<&String> = lone
             .iter()
@@ -652,7 +1204,7 @@ fn walk(
             certain: true,
         })?;
     }
-    Ok(())
+    Ok(snapshots)
 }
 
 #[cfg(test)]

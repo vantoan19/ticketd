@@ -11,12 +11,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { defaultQuickCaptureClient } from "@/features/quick-capture/client";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
-import {
-  SHORTCUTS,
-  shortcut,
-  shortcutLabel,
-  type Shortcut,
-} from "@/lib/shortcuts";
+import { SHORTCUTS, type Shortcut } from "@/lib/shortcuts-catalog";
+import { shortcut, shortcutLabel } from "@/lib/shortcuts";
 import { isMacPlatform } from "@/lib/platform";
 import { KeyboardShortcutsPage } from "@/features/settings/pages/KeyboardShortcutsPage";
 

@@ -1,4 +1,4 @@
-import { agentsRead } from "@/features/agents/reads";
+import { agentsRead } from "@/features/agents/reads-boot";
 import { assignedName } from "./agent-picking";
 import {
   AGENT,
@@ -125,20 +125,34 @@ function boardLimitsOf(
   return any ? limits : undefined;
 }
 
+const READ_PAGES_CONCURRENCY = 4;
+
 /**
  * Reads the first `pages` pages of a result, PAGE_SIZE at a time (the core
  * caps one read at 100), stopping at a short page.
  */
 async function readPages(filter: FindFilter, pages: number) {
   const tickets: BrowseTicket[] = [];
-  for (let page = 0; page < pages; page++) {
-    const chunk = await client.findTicketRows({
-      ...filter,
-      offset: page * PAGE_SIZE,
-      limit: PAGE_SIZE,
-    });
-    tickets.push(...chunk);
-    if (chunk.length < PAGE_SIZE) break;
+  for (let start = 0; start < pages; start += READ_PAGES_CONCURRENCY) {
+    const end = Math.min(pages, start + READ_PAGES_CONCURRENCY);
+    const wave = await Promise.all(
+      Array.from({ length: end - start }, (_, index) =>
+        client.findTicketRows({
+          ...filter,
+          offset: (start + index) * PAGE_SIZE,
+          limit: PAGE_SIZE,
+        }),
+      ),
+    );
+    let short = false;
+    for (const chunk of wave) {
+      tickets.push(...chunk);
+      if (chunk.length < PAGE_SIZE) {
+        short = true;
+        break;
+      }
+    }
+    if (short) break;
   }
   // A ticket that moved between reads is listed once.
   return [...new Map(tickets.map((ticket) => [ticket.id, ticket])).values()];
@@ -1131,25 +1145,56 @@ export function useTicketWorkspace(
   );
   const showAvailabilityCounts =
     !trash && (!scopePlan || planView === "tickets");
-  const readyCount = useRead(
-    statusCountsRead,
-    showAvailabilityCounts ? { ...filterArgs, availability: "Ready" } : skip,
-    { active },
-  ).value?.total;
-  const blockedCount = useRead(
-    statusCountsRead,
-    showAvailabilityCounts
-      ? {
-          ...filterArgs,
-          availability: "Blocked",
-          ...(scopeKind === "progress" && { status: null }),
-        }
-      : skip,
-    { active },
-  ).value?.total;
+  const statusKind = filterArgs.project_statuses?.[0]
+    ? columnById(columnSource, filterArgs.project_statuses[0]).kind
+    : filterArgs.status;
+  const readyAvailabilityPossible =
+    showAvailabilityCounts && (statusKind === null || statusKind === "Todo");
+  const blockedStatusKind =
+    scopeKind === "progress" && !filterArgs.project_statuses?.[0]
+      ? null
+      : statusKind;
+  const blockedAvailabilityPossible =
+    showAvailabilityCounts &&
+    (blockedStatusKind === null || blockedStatusKind === "Todo");
+  const readyFilterArgs = useMemo(
+    () =>
+      readyAvailabilityPossible
+        ? { ...filterArgs, availability: "Ready" }
+        : skip,
+    [readyAvailabilityPossible, filterArgs],
+  );
+  const blockedFilterArgs = useMemo(
+    () =>
+      blockedAvailabilityPossible
+        ? {
+            ...filterArgs,
+            availability: "Blocked",
+            ...(scopeKind === "progress" && { status: null }),
+          }
+        : skip,
+    [blockedAvailabilityPossible, filterArgs, scopeKind],
+  );
+  const readyCountRead = useRead(statusCountsRead, readyFilterArgs, { active })
+    .value?.total;
+  const blockedCountRead = useRead(statusCountsRead, blockedFilterArgs, {
+    active,
+  }).value?.total;
+  const readyCount = showAvailabilityCounts
+    ? readyAvailabilityPossible
+      ? readyCountRead
+      : 0
+    : undefined;
+  const blockedCount = showAvailabilityCounts
+    ? blockedAvailabilityPossible
+      ? blockedCountRead
+      : 0
+    : undefined;
+  const sourceCountsNeeded =
+    !trash && (configuredSources.length > 0 || source !== "all");
   const sourceCountsState = useRead(
     sourceCountsRead,
-    trash ? skip : filterArgs,
+    sourceCountsNeeded ? filterArgs : skip,
     { active, keepPreviousData: true },
   );
   const scopeTotalState = useRead(
@@ -1228,7 +1273,9 @@ export function useTicketWorkspace(
     : layout === "board"
       ? boardCounts
       : (statusCountsState.value ?? null);
-  const sourceCounts = trash ? null : (sourceCountsState.value ?? null);
+  const sourceCounts = sourceCountsNeeded
+    ? (sourceCountsState.value ?? null)
+    : null;
   // How many tickets the scope holds without search or filters; null while
   // nothing is narrowing it.
   const scopeTotal =
@@ -1318,7 +1365,7 @@ export function useTicketWorkspace(
         ...(trash
           ? []
           : [
-              sourceCountsState.retry(),
+              ...(sourceCountsNeeded ? [sourceCountsState.retry()] : []),
               ...(!scoped ? [scopeTotalState.retry()] : []),
             ]),
       ]);
@@ -1331,7 +1378,7 @@ export function useTicketWorkspace(
         ? []
         : [
             statusCountsState.retry(),
-            sourceCountsState.retry(),
+            ...(sourceCountsNeeded ? [sourceCountsState.retry()] : []),
             ...(!scoped ? [scopeTotalState.retry()] : []),
           ]),
     ]);
@@ -1343,6 +1390,7 @@ export function useTicketWorkspace(
     retryBoardFailed,
     ticketListState,
     trash,
+    sourceCountsNeeded,
     statusCountsState,
     sourceCountsState,
     scoped,

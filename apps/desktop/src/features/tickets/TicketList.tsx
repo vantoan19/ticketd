@@ -1,6 +1,6 @@
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
-import { useNow, useNowSelector } from "@/lib/use-now";
+import { useNowSelector } from "@/lib/use-now";
 import {
   createContext,
   memo,
@@ -20,7 +20,6 @@ import {
   type ReactNode,
 } from "react";
 import { m, useIsPresent, type MotionStyle } from "motion/react";
-import { ChevronRight, Cloud } from "@/lib/icons";
 import { Spinner } from "@/components/ui/spinner";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
@@ -47,7 +46,7 @@ import {
   isPromoteClick,
   type RecordClickOptions,
 } from "@/features/tabs/record-tab-navigation";
-import { HiddenContext } from "@/lib/workspace-reads";
+import { HiddenContext, read, skip, useRead } from "@/lib/workspace-reads";
 import { StatusIcon } from "./StatusIcon";
 import { RowTags } from "./RowTags";
 import { TicketTagPill } from "./TicketTagPill";
@@ -59,7 +58,10 @@ import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { progressBrief } from "./progress-brief";
 import { ago, externalSource, sourceReference } from "./ticket-source";
-import { useKnownTicket, useTicket } from "./open-ticket";
+import {
+  useKnownTicket,
+  useTicketRecord,
+} from "./open-ticket/use-ticket-record";
 import { useStickyRows } from "./use-sticky-rows";
 import { revealAfterLayout } from "./reveal-after-layout";
 import { groupTickets } from "./ticket-groups";
@@ -96,7 +98,11 @@ import {
   useTicketReminders,
 } from "./use-inbox-attention";
 import type { ChatSummary } from "@/features/chats/client";
-import { useConflicts } from "@/features/sync-review/use-conflicts";
+import {
+  useHasSyncStatusProvider,
+  useSyncStatus,
+} from "@/features/sync/sync-status";
+import type { ConflictSummary } from "@/lib/sync-review-api";
 import {
   liveTicketAgents,
   type TicketAgent,
@@ -109,6 +115,15 @@ import {
   usePullRequestAttention,
   type PullRequestAttention,
 } from "./use-pull-request-attention";
+
+const standaloneConflictsRead = read<null, ConflictSummary[]>({
+  key: "sync-conflicts",
+  call: async () =>
+    (
+      await import("@/features/sync-review/conflicts-entry")
+    ).syncReview.conflicts(),
+  failure: "load the records that need review",
+});
 
 /** The rows a cascade moves, and the rest that mounted with them and stay still. */
 type Mounted = {
@@ -179,14 +194,14 @@ function RowMenu({
   menu,
   ticket,
   open,
-  listed,
+  getListed,
   onOpen,
   children,
 }: {
   menu: Parameters<typeof TicketList>[0]["menu"];
   ticket: BrowseTicket;
   open: boolean;
-  listed: BrowseTicket[];
+  getListed: () => BrowseTicket[];
   onOpen: () => void;
   children: ReactElement;
 }) {
@@ -197,7 +212,7 @@ function RowMenu({
       projects={menu.projects}
       plans={menu.plans}
       {...(menu.bulk && { bulk: menu.bulk })}
-      listed={listed}
+      getListed={getListed}
       open={open}
       onOpen={onOpen}
     >
@@ -250,8 +265,39 @@ type RowTagsEntry = {
   icons: readonly TicketTagDisplay[];
 };
 
+const rowTagsCache = new WeakMap<
+  (tags: readonly string[]) => TicketTagDisplay[],
+  Map<string, RowTagsEntry>
+>();
+
+function cachedRowTags(
+  tagsFor: (tags: readonly string[]) => TicketTagDisplay[],
+  rawTags: readonly string[],
+): RowTagsEntry {
+  let byKey = rowTagsCache.get(tagsFor);
+  if (!byKey) {
+    byKey = new Map();
+    rowTagsCache.set(tagsFor, byKey);
+  }
+  const key = rawTags.join("\0");
+  let entry = byKey.get(key);
+  if (!entry) {
+    const tags = tagsFor(rawTags);
+    const primary = tags[0]?.primary ? tags[0] : undefined;
+    entry = {
+      primary,
+      lane: primary?.icon ? tags.slice(1) : tags,
+      icons: tags.filter((tag) => tag.icon),
+    };
+    if (byKey.size >= 512) byKey.clear();
+    byKey.set(key, entry);
+  }
+  return entry;
+}
+
 type RowHandlers = {
   bindRow: (id: string, node: HTMLButtonElement | null) => void;
+  getListed: () => BrowseTicket[];
   open: (reference: string, options?: RecordClickOptions) => void;
   arrivalEnd: (id: string) => void;
   pointerEnter: (id: string) => void;
@@ -288,11 +334,10 @@ type TicketListRowProps = {
   agents: readonly TicketAgent[];
   workWarning: string | null;
   chat: ChatSummary | undefined;
-  reminder: string | null | undefined;
+  reminderDue: boolean;
   prAttention: PullRequestAttention | undefined;
   tags: RowTagsEntry | undefined;
   menu: TicketListMenu;
-  listed: BrowseTicket[];
   rowAction: ((ticket: BrowseTicket) => ReactNode) | undefined;
   arriving: boolean;
   order: string;
@@ -404,11 +449,10 @@ const TicketListRow = memo(function TicketListRow({
   agents,
   workWarning,
   chat,
-  reminder,
+  reminderDue,
   prAttention,
   tags,
   menu,
-  listed,
   rowAction,
   arriving,
   order,
@@ -445,7 +489,7 @@ const TicketListRow = memo(function TicketListRow({
     hasAgentSignal,
     chat,
     prAttention,
-    reminder,
+    reminderDue,
   };
   const action = useMemo(() => rowAction?.(ticket), [rowAction, ticket]);
   // A row released from its hold travels to its new group. Memoized so an
@@ -518,7 +562,7 @@ const TicketListRow = memo(function TicketListRow({
           menu={menu}
           ticket={ticket}
           open={isSelected}
-          listed={listed}
+          getListed={handlers.getListed}
           onOpen={openTicket}
         >
           <button
@@ -729,6 +773,12 @@ export function TicketList({
   sortedBy?: ProjectField | undefined;
 }) {
   const reminders = useTicketReminders();
+  const hasReminders = (reminders?.size ?? 0) > 0;
+  const reminderNow = useNowSelector((now) => (hasReminders ? now : 0));
+  const bulkSelectionSet = useMemo(
+    () => new Set(bulkSelection),
+    [bulkSelection],
+  );
   const badge = useInboxBadge();
   const unreadUpdates = useMemo(
     () =>
@@ -745,17 +795,21 @@ export function TicketList({
   const digest = useTicketAgentDigest();
   // Read the full attention context only when no host digest is supplied.
   const fallbackChats =
-    digest === null ? (use(InboxAttentionContext)?.chats ?? []) : [];
-  const ticketChats = new Map<string, ChatSummary>();
-  for (const chat of fallbackChats) {
-    const signal = linkedTicketSignal(chat);
-    if (!signal) continue;
-    for (const { reference } of chat.tickets) {
-      const previous = linkedTicketSignal(ticketChats.get(reference));
-      if (!previous || previous === "working" || signal === "approval")
-        ticketChats.set(reference, chat);
+    digest === null ? (use(InboxAttentionContext)?.chats ?? null) : null;
+  const ticketChats = useMemo(() => {
+    const map = new Map<string, ChatSummary>();
+    if (!fallbackChats?.length) return map;
+    for (const chat of fallbackChats) {
+      const signal = linkedTicketSignal(chat);
+      if (!signal) continue;
+      for (const { reference } of chat.tickets) {
+        const previous = linkedTicketSignal(map.get(reference));
+        if (!previous || previous === "working" || signal === "approval")
+          map.set(reference, chat);
+      }
     }
-  }
+    return map;
+  }, [fallbackChats]);
   const known = useKnownTicket();
   const sticky = useStickyRows(
     tickets,
@@ -768,29 +822,25 @@ export function TicketList({
   // A held row shows the newest copy known of its Ticket. Only the open
   // Ticket's row that the list dropped follows its read; no other row, and the
   // list otherwise, re-renders for a Ticket's read.
-  useTicket(sticky.watching);
+  useTicketRecord(sticky.watching);
   const { tagsFor, primaryHasIcons } = useTicketTagDisplay(
     sticky.tickets.length > 0,
   );
-  const rowTags = useMemo(
-    () =>
-      new Map(
-        sticky.tickets
-          .filter((ticket) => ticket.tags.length)
-          .map((ticket) => {
-            const tags = tagsFor(ticket.tags);
-            const primary = tags[0]?.primary ? tags[0] : undefined;
-            return [
-              ticket.id,
-              {
-                primary,
-                lane: primary?.icon ? tags.slice(1) : tags,
-                icons: tags.filter((tag) => tag.icon),
-              },
-            ];
-          }),
-      ),
-    [sticky.tickets, tagsFor],
+  const rowTags = useMemo(() => {
+    const map = new Map<string, RowTagsEntry>();
+    for (const ticket of sticky.tickets) {
+      if (ticket.tags.length)
+        map.set(ticket.id, cachedRowTags(tagsFor, ticket.tags));
+    }
+    return map;
+  }, [sticky.tickets, tagsFor]);
+  const indexedScope = useMemo<RowScope>(
+    () => ({
+      ...scope,
+      planById: new Map(scope.plans.map((item) => [item.id, item.name])),
+      projectById: new Map(scope.projects.map((item) => [item.id, item.name])),
+    }),
+    [scope],
   );
   // Sizes the reference column to the longest reference on screen (#289),
   // counting the rows held after the list dropped them.
@@ -807,35 +857,66 @@ export function TicketList({
       );
     return longest;
   });
-  const { conflicts } = useConflicts();
-  const needsReview = new Set(
-    conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
+  const hasSyncProvider = useHasSyncStatusProvider();
+  const { status: syncStatus } = useSyncStatus();
+  const standaloneConflicts = useRead(
+    standaloneConflictsRead,
+    hasSyncProvider ? skip : null,
+  );
+  const conflictItems = hasSyncProvider
+    ? syncStatus?.needs_review
+    : standaloneConflicts.value;
+  const needsReview = useMemo(
+    () =>
+      new Set(
+        (conflictItems ?? [])
+          .filter((item) => item.kind === "ticket")
+          .map((item) => item.id),
+      ),
+    [conflictItems],
   );
   const rows = useRef(new Map<string, HTMLButtonElement>());
   const [rowFocus] = useState(createRowFocus);
   // Groups and rows share one list so a row that changes group keeps its
   // element and the list keeps its scroll position.
-  const entries: (
-    | { header: ReturnType<typeof groupTickets>[number] }
-    | { ticket: BrowseTicket }
-  )[] =
-    grouping && !singleStatus
-      ? groupTickets(
-          sticky.tickets,
-          grouping.counts,
-          sticky.placed,
-          grouping.source,
-        ).flatMap((group) => [
-          { header: group },
-          ...(group.kind === "Done" && grouping.done?.open === false
-            ? []
-            : group.tickets.map((ticket) => ({ ticket }))),
-        ])
-      : sticky.tickets.map((ticket) => ({ ticket }));
-  const ordered = entries.flatMap((entry) =>
-    "ticket" in entry ? [entry.ticket] : [],
+  const groupingCounts = grouping?.counts;
+  const groupingSource = grouping?.source;
+  const groupingDoneOpen = grouping?.done?.open;
+  const entries = useMemo<
+    (
+      | { header: ReturnType<typeof groupTickets>[number] }
+      | { ticket: BrowseTicket }
+    )[]
+  >(
+    () =>
+      groupingCounts && !singleStatus
+        ? groupTickets(
+            sticky.tickets,
+            groupingCounts,
+            sticky.placed,
+            groupingSource,
+          ).flatMap((group) => [
+            { header: group },
+            ...(group.kind === "Done" && groupingDoneOpen === false
+              ? []
+              : group.tickets.map((ticket) => ({ ticket }))),
+          ])
+        : sticky.tickets.map((ticket) => ({ ticket })),
+    [
+      groupingCounts,
+      groupingSource,
+      groupingDoneOpen,
+      singleStatus,
+      sticky.tickets,
+      sticky.placed,
+    ],
   );
-  const hideContext = hideSharedContext && hasSharedContext(ordered, scope);
+  const ordered = useMemo(
+    () => entries.flatMap((entry) => ("ticket" in entry ? [entry.ticket] : [])),
+    [entries],
+  );
+  const hideContext =
+    hideSharedContext && hasSharedContext(ordered, indexedScope);
   useLayoutEffect(
     () => rowFocus.reconcile(ordered, selected),
     [rowFocus, ordered, selected],
@@ -885,6 +966,9 @@ export function TicketList({
       bindRow(id, node) {
         if (node) rows.current.set(id, node);
         else rows.current.delete(id);
+      },
+      getListed() {
+        return latest.current.sticky.tickets;
       },
       open(reference, options) {
         latest.current.onOpen(reference, options);
@@ -1110,10 +1194,11 @@ export function TicketList({
                           aria-expanded={done.open}
                           onClick={() => done.onOpenChange(!done.open)}
                         >
-                          <ChevronRight
+                          <DesktopIcon
+                            name="ChevronRight"
+                            size="inherit"
                             data-icon="inline-start"
-                            aria-hidden="true"
-                            className={done.open ? "rotate-90" : undefined}
+                            {...(done.open && { className: "rotate-90" })}
                           />
                           {name}
                           <Count>{count}</Count>
@@ -1195,7 +1280,7 @@ export function TicketList({
                 focus={rowFocus}
                 handlers={rowHandlers}
                 isSelected={ticket.reference === selected}
-                checked={bulkSelection.includes(ticket.reference)}
+                checked={bulkSelectionSet.has(ticket.reference)}
                 selectable={selectable}
                 selectionDisabled={selectionDisabled}
                 grouped={Boolean(grouping && !singleStatus)}
@@ -1208,7 +1293,7 @@ export function TicketList({
                 unreadUpdate={
                   !ticket.trashed && unreadUpdates.has(ticket.reference)
                 }
-                scope={scope}
+                scope={indexedScope}
                 hideContext={hideContext}
                 simple={simple}
                 navigator={navigator}
@@ -1217,11 +1302,13 @@ export function TicketList({
                 agents={agents}
                 workWarning={workWarning}
                 chat={chat}
-                reminder={reminders?.get(ticket.reference)}
+                reminderDue={(() => {
+                  const dueAt = reminders?.get(ticket.reference);
+                  return Boolean(dueAt && Date.parse(dueAt) <= reminderNow);
+                })()}
                 prAttention={prAttention}
                 tags={tags}
                 menu={menu}
-                listed={sticky.tickets}
                 rowAction={rowAction}
                 arriving={arriving}
                 order={order}
@@ -1282,7 +1369,7 @@ export function SourcePill({
         ) : source.provider_icon_svg ? (
           <SourceIcon svg={source.provider_icon_svg} size={14} />
         ) : (
-          <Cloud aria-hidden="true" />
+          <DesktopIcon name="Cloud" size="inherit" />
         )}
         {label && <span aria-hidden="true">{label}</span>}
       </Badge>
@@ -1315,7 +1402,7 @@ type RowFaceProps = {
   needsReview: boolean;
   hasAgentSignal: boolean;
   chat: ChatSummary | undefined;
-  reminder: string | null | undefined;
+  reminderDue: boolean;
   prAttention: PullRequestAttention | undefined;
 };
 
@@ -1419,7 +1506,7 @@ function RowDetails({
   hasAgentSignal,
   workPicker,
   chat,
-  reminder,
+  reminderDue,
   prAttention,
 }: {
   ticket: BrowseTicket;
@@ -1435,10 +1522,9 @@ function RowDetails({
   hasAgentSignal: boolean;
   workPicker?: ReactNode;
   chat: ChatSummary | undefined;
-  reminder: string | null | undefined;
+  reminderDue: boolean;
   prAttention: PullRequestAttention | undefined;
 }) {
-  const now = useNow();
   const state = readiness(ticket);
   const context = hideContext ? null : rowContextItem(ticket, scope, false);
   const duplicate = rowContextItem(ticket, scope);
@@ -1447,10 +1533,9 @@ function RowDetails({
     ? ""
     : (context?.label ?? (ticket.project_id ? "" : "No project"));
   const update = progressSummary(ticket);
-  const sortedBy = useContext(SortedBy);
   const editingHarness = useEditingHarness();
   const harness = editingHarness(update?.editing_agent);
-  const due = reminder && Date.parse(reminder) <= now;
+  const due = reminderDue;
   const live = linkedTicketSignal(chat);
   const showState = !hasAgentSignal || needsReview || unavailable;
   const blocker = state.kind === "blocked" ? blockedLabel(state) : null;
@@ -1534,9 +1619,7 @@ function RowDetails({
                   : contextLabel))
             )}
           </span>
-          <span className="ticket-row-time" aria-hidden>
-            {visibleAge(ticket, now, true, trashView, sortedBy)}
-          </span>
+          <NavigatorTime ticket={ticket} trashView={trashView} />
         </span>
       ) : (
         <>
@@ -1660,6 +1743,24 @@ function visibleAge(
   return `${prefix}${compactAgo(ticket.updated_at, now)}`;
 }
 
+function NavigatorTime({
+  ticket,
+  trashView,
+}: {
+  ticket: BrowseTicket;
+  trashView: boolean;
+}) {
+  const sortedBy = useContext(SortedBy);
+  const text = useNowSelector((now) =>
+    visibleAge(ticket, now, true, trashView, sortedBy),
+  );
+  return (
+    <span className="ticket-row-time" aria-hidden>
+      {text}
+    </span>
+  );
+}
+
 function RowTime({
   ticket,
   navigator,
@@ -1669,26 +1770,36 @@ function RowTime({
   navigator: boolean;
   trashView: boolean;
 }) {
-  const now = useNow();
+  const updatedAt = ticket.updated_at;
   const sortedBy = useContext(SortedBy);
   // A screen reader hears what the value is, too.
-  const value = sortedBy && sortedValue(sortedBy, ticket);
-  const heard =
-    sortedBy && `${sortedBy.name}: ${value === "—" ? "Empty" : value}`;
+  const value = sortedBy ? sortedValue(sortedBy, ticket) : "";
+  const heard = sortedBy
+    ? `${sortedBy.name}: ${value === "—" ? "Empty" : value}`
+    : null;
+  const labels = useNowSelector((now) =>
+    !sortedBy && updatedAt
+      ? `${ago(updatedAt, now)}\0${visibleAge(ticket, now, navigator, trashView, undefined)}`
+      : "",
+  );
+  const separator = labels.indexOf("\0");
+  const agoLabel = separator >= 0 ? labels.slice(0, separator) : "";
+  const ageLabel = sortedBy
+    ? value
+    : separator >= 0
+      ? labels.slice(separator + 1)
+      : "";
   return (
     <span className="ticket-row-time">
-      {ticket.updated_at ? (
+      {updatedAt ? (
         <Tooltip
-          content={`${ticket.trashed ? "Trashed " : ""}${formatDateTime(ticket.updated_at)}`}
+          content={`${ticket.trashed ? "Trashed " : ""}${formatDateTime(updatedAt)}`}
         >
-          <time dateTime={ticket.updated_at}>
+          <time dateTime={updatedAt}>
             <span className="sr-only">
-              {heard ??
-                `${ticket.trashed ? "Trashed" : "Updated"} ${ago(ticket.updated_at, now)}`}
+              {heard ?? `${ticket.trashed ? "Trashed" : "Updated"} ${agoLabel}`}
             </span>
-            <span aria-hidden>
-              {visibleAge(ticket, now, navigator, trashView, sortedBy)}
-            </span>
+            <span aria-hidden>{ageLabel}</span>
           </time>
         </Tooltip>
       ) : (

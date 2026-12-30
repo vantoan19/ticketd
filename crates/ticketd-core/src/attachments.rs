@@ -11,9 +11,11 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
 ]);
 
 use std::{
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -404,6 +406,7 @@ impl Workspace {
         drop(manifest);
         sync_directory(&staged.path().join("bytes"))?;
         sync_directory(staged.path())?;
+        invalidate_clean_upload_dir(&root);
         fs::rename(staged.path(), root.join(&id))?;
         sync_directory(&root)?;
         // From here on, failure leaves a completed snapshot and recovery manifest.
@@ -590,6 +593,7 @@ impl Workspace {
             Err(Error::UploadLock { .. }) => return Ok(()),
             lock => lock?,
         };
+        let stamp_before = dir_stamp(&root);
         #[cfg(test)]
         let started = std::time::Instant::now();
         let result = self.recover_uploads_locked(&root);
@@ -600,7 +604,35 @@ impl Workspace {
             sample.locked += started.elapsed();
             work.set(sample);
         });
+        match &result {
+            Ok(()) => {
+                if let Some(before) = stamp_before
+                    && dir_stamp(&root) == Some(before)
+                {
+                    mark_upload_dir_clean(&root, before);
+                }
+            }
+            Err(_) => invalidate_clean_upload_dir(&root),
+        }
         result
+    }
+
+    /// Fast-path upload recovery for ordinary [`Workspace::write`] calls: skips taking
+    /// `.uploads.lock` and scanning `.attachments/` when the directory is absent or its
+    /// filesystem metadata matches the last clean recovery pass.
+    pub(crate) fn recover_uploads_for_write(&self) -> Result<(), Error> {
+        let root = self.attachment_directory()?;
+        let metadata = match fs::metadata(&root) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(stamp) = DirStamp::from_metadata(&metadata)
+            && upload_dir_is_clean(&root, stamp)
+        {
+            return Ok(());
+        }
+        self.recover_uploads()
     }
 
     /// Register every complete published upload before a discovery read opens its snapshot.
@@ -631,6 +663,7 @@ impl Workspace {
         let root = self.attachment_directory()?;
         fs::create_dir_all(&root)?;
         let lock = lock_uploads(&root)?;
+        invalidate_clean_upload_dir(&root);
         self.recover_uploads_locked(&root)?;
         Ok(lock)
     }
@@ -789,9 +822,12 @@ impl Workspace {
     pub fn attachment_open_target(&self, id: &str) -> Result<AttachmentOpenTarget, Error> {
         let file = self.attachment_content(id)?;
         match file.kind {
-            AttachmentKind::LocalSnapshot => Ok(AttachmentOpenTarget::LocalPath(
-                self.attachment_open_path(id)?,
-            )),
+            AttachmentKind::LocalSnapshot => {
+                require_native_openable(&file)?;
+                Ok(AttachmentOpenTarget::LocalPath(
+                    self.validate_attachment_bytes(&file)?,
+                ))
+            }
             AttachmentKind::ExternalReference => {
                 let reference = self.drive_reference(&file.id)?;
                 if !crate::drive::safe_web_url(&reference.metadata.web_url) {
@@ -890,7 +926,7 @@ impl Workspace {
     }
 }
 
-fn require_native_openable(attachment: &Attachment) -> Result<(), Error> {
+pub(crate) fn require_native_openable(attachment: &Attachment) -> Result<(), Error> {
     if !valid_filename(&attachment.original_filename)
         || !natively_openable(&attachment.original_filename)
     {
@@ -1024,6 +1060,94 @@ pub(crate) fn replay_attachment(
 }
 
 const UPLOAD_MANIFEST: &str = ".ticketd-upload.json";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DirStamp {
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    nlink: u64,
+    #[cfg(unix)]
+    size: u64,
+    #[cfg(unix)]
+    mtime: i64,
+    #[cfg(unix)]
+    mtime_nsec: i64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+    #[cfg(not(unix))]
+    modified: std::time::SystemTime,
+    #[cfg(not(unix))]
+    len: u64,
+}
+
+impl DirStamp {
+    fn from_metadata(meta: &fs::Metadata) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some(Self {
+                dev: meta.dev(),
+                ino: meta.ino(),
+                nlink: meta.nlink(),
+                size: meta.size(),
+                mtime: meta.mtime(),
+                mtime_nsec: meta.mtime_nsec(),
+                ctime: meta.ctime(),
+                ctime_nsec: meta.ctime_nsec(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let modified = meta.modified().ok()?;
+            Some(Self {
+                modified,
+                len: meta.len(),
+            })
+        }
+    }
+}
+
+const CLEAN_UPLOAD_DIRS_LIMIT: usize = 64;
+static CLEAN_UPLOAD_DIRS: OnceLock<Mutex<HashMap<PathBuf, DirStamp>>> = OnceLock::new();
+
+fn clean_upload_dirs() -> &'static Mutex<HashMap<PathBuf, DirStamp>> {
+    CLEAN_UPLOAD_DIRS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn dir_stamp(root: &Path) -> Option<DirStamp> {
+    fs::metadata(root)
+        .ok()
+        .and_then(|meta| DirStamp::from_metadata(&meta))
+}
+
+fn upload_dir_is_clean(root: &Path, stamp: DirStamp) -> bool {
+    let Ok(cache) = clean_upload_dirs().lock() else {
+        return false;
+    };
+    cache.get(root) == Some(&stamp)
+}
+
+fn mark_upload_dir_clean(root: &Path, stamp: DirStamp) {
+    let Ok(mut cache) = clean_upload_dirs().lock() else {
+        return;
+    };
+    if cache.len() >= CLEAN_UPLOAD_DIRS_LIMIT && !cache.contains_key(root) {
+        cache.clear();
+    }
+    cache.insert(root.to_path_buf(), stamp);
+}
+
+fn invalidate_clean_upload_dir(root: &Path) {
+    let Ok(mut cache) = clean_upload_dirs().lock() else {
+        return;
+    };
+    cache.remove(root);
+}
 
 pub(crate) const ATTACHMENT_COLUMNS: &str =
     "a.id, a.display_name, a.original_filename, a.size_bytes, a.locator, a.kind, a.quarantined,

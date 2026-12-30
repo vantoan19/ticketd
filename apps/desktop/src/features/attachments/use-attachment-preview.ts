@@ -18,13 +18,11 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWorkspaceScope } from "@/lib/workspace-change";
+import { skip, useRead, useVisible } from "@/lib/workspace-reads";
 import {
   attachmentLinkRead,
   attachmentWorkspaceRead,
-  skip,
-  useRead,
-  useVisible,
-} from "@/lib/workspace-reads";
+} from "@/lib/workspace-reads/attachment-reads";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
 import { syncApi } from "@/lib/sync-api";
 import { shownPicture } from "./card-preview";

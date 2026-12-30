@@ -8,9 +8,10 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { Profiler } from "react";
 import { App } from "@/app/App";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import { ChatClientContext } from "@/features/chats/client";
 import {
@@ -62,6 +63,10 @@ Object.defineProperty(window, "matchMedia", {
   }),
 });
 Element.prototype.scrollIntoView = () => {};
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 function ticket(id: number, status = "Todo"): Ticket {
   return {

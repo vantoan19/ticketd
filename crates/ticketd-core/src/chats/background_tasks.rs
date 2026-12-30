@@ -235,9 +235,12 @@ impl ChatBackgroundTaskRuns {
     }
 
     pub fn start(&mut self, incoming: Option<String>) -> bool {
-        match classify_start(&self.run_id, self.ended, &incoming, |run| {
-            self.earlier_runs.contains(run)
-        }) {
+        match classify_start(
+            self.run_id.as_deref(),
+            self.ended,
+            incoming.as_deref(),
+            |run| self.earlier_runs.iter().any(|earlier| earlier == run),
+        ) {
             Run::Late => return false,
             Run::Current if self.ended => return false,
             Run::Current => {
@@ -270,9 +273,10 @@ impl ChatBackgroundTaskRuns {
     pub fn end(&mut self, incoming: Option<String>) {
         if !self.ended
             && matches!(
-                classify_run(&self.run_id, &incoming, |run| self
+                classify_run(self.run_id.as_deref(), incoming.as_deref(), |run| self
                     .earlier_runs
-                    .contains(run)),
+                    .iter()
+                    .any(|earlier| earlier == run)),
                 Run::Current
             )
         {
@@ -291,7 +295,7 @@ pub(super) fn read_runs(
     connection: &Connection,
     chat_id: &str,
 ) -> Result<std::collections::HashMap<String, ChatBackgroundTaskRuns>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT native_id, run_id, state, payload FROM chat_background_tasks WHERE chat_id = ?1",
     )?;
     let rows = statement.query_map([chat_id], |row| {
@@ -311,42 +315,42 @@ pub(super) fn read_runs(
 }
 
 /// What a harness observation does to a task record. See [`super::ChatObservation`].
-pub(super) enum Change {
+pub(super) enum Change<'a> {
     Started {
-        native_id: String,
-        run_id: Option<String>,
+        native_id: &'a str,
+        run_id: Option<&'a str>,
         kind: BackgroundTaskKind,
-        owner: Option<String>,
-        tool_id: Option<String>,
-        turn_id: Option<String>,
-        title: Option<String>,
-        command: Option<String>,
-        output_file: Option<String>,
+        owner: Option<&'a str>,
+        tool_id: Option<&'a str>,
+        turn_id: Option<&'a str>,
+        title: Option<&'a str>,
+        command: Option<&'a str>,
+        output_file: Option<&'a str>,
     },
     Updated {
-        native_id: String,
-        run_id: Option<String>,
-        title: Option<String>,
-        summary: Option<String>,
-        tool_id: Option<String>,
-        output_file: Option<String>,
+        native_id: &'a str,
+        run_id: Option<&'a str>,
+        title: Option<&'a str>,
+        summary: Option<&'a str>,
+        tool_id: Option<&'a str>,
+        output_file: Option<&'a str>,
     },
     Output {
-        native_id: String,
-        run_id: Option<String>,
-        text: String,
+        native_id: &'a str,
+        run_id: Option<&'a str>,
+        text: &'a str,
         dropped_bytes: u64,
     },
     Ended {
-        native_id: String,
-        run_id: Option<String>,
+        native_id: &'a str,
+        run_id: Option<&'a str>,
         state: BackgroundTaskState,
         stopped_by: Option<BackgroundTaskStopper>,
-        stop_reason: Option<String>,
-        summary: Option<String>,
-        detail: Option<String>,
+        stop_reason: Option<&'a str>,
+        summary: Option<&'a str>,
+        detail: Option<&'a str>,
         exit_code: Option<i32>,
-        output_file: Option<String>,
+        output_file: Option<&'a str>,
     },
 }
 
@@ -412,12 +416,33 @@ pub(super) fn read_record(
     id: &str,
 ) -> Result<Option<ChatBackgroundTask>, Error> {
     Ok(connection
-        .query_row(
-            &format!("SELECT {COLUMNS} FROM chat_background_tasks WHERE id = ?1"),
-            [id],
-            from_row,
-        )
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM chat_background_tasks WHERE id = ?1"
+        ))?
+        .query_row([id], from_row)
         .optional()?)
+}
+
+/// Multiple tasks by record ID in one cached query.
+pub(super) fn read_records_by_ids(
+    connection: &Connection,
+    ids: &[&str],
+) -> Result<std::collections::HashMap<String, ChatBackgroundTask>, Error> {
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let json = serde_json::to_string(ids)?;
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM chat_background_tasks
+         WHERE id IN (SELECT value FROM json_each(?1))"
+    ))?;
+    let tasks = statement
+        .query_map([&json], |row| {
+            let task = from_row(row)?;
+            Ok((task.id.clone(), task))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(tasks)
 }
 
 /// Every task of the Chat, oldest first.
@@ -425,7 +450,7 @@ pub(super) fn read_all(
     connection: &Connection,
     chat_id: &str,
 ) -> Result<Vec<ChatBackgroundTask>, Error> {
-    let mut statement = connection.prepare(&format!(
+    let mut statement = connection.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM chat_background_tasks WHERE chat_id = ?1 ORDER BY position"
     ))?;
     Ok(statement
@@ -433,8 +458,17 @@ pub(super) fn read_all(
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-fn bounded(text: Option<String>) -> Option<String> {
-    text.map(|text| text.chars().take(BACKGROUND_TASK_TEXT_LIMIT).collect())
+fn bounded(text: Option<&str>) -> Option<&str> {
+    text.map(|text| {
+        if text.len() <= BACKGROUND_TASK_TEXT_LIMIT {
+            text
+        } else {
+            match text.char_indices().nth(BACKGROUND_TASK_TEXT_LIMIT) {
+                Some((idx, _)) => &text[..idx],
+                None => text,
+            }
+        }
+    })
 }
 
 /// How a frame's run relates to the task's latest.
@@ -447,19 +481,56 @@ enum Run {
     Newer,
 }
 
-fn relation(task: &ChatBackgroundTask, incoming: &Option<String>) -> Run {
-    classify_run(&task.run_id, incoming, |run| task.left_run(run))
+struct TaskMeta {
+    id: String,
+    run_id: Option<String>,
+    state: BackgroundTaskState,
+    payload: String,
+}
+
+impl TaskMeta {
+    fn payload_map(&self) -> Map<String, Value> {
+        serde_json::from_str(&self.payload).unwrap_or_default()
+    }
+
+    fn earlier_runs(&self) -> Vec<String> {
+        earlier_runs(&self.payload_map())
+    }
+
+    fn left_run(&self, run: &str) -> bool {
+        self.earlier_runs().iter().any(|earlier| earlier == run)
+    }
+}
+
+fn read_meta(connection: &Connection, id: &str) -> Result<Option<TaskMeta>, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT id, run_id, state, payload FROM chat_background_tasks WHERE id = ?1",
+        )?
+        .query_row([id], |row| {
+            Ok(TaskMeta {
+                id: row.get(0)?,
+                run_id: row.get(1)?,
+                state: named(row, 2)?,
+                payload: row.get(3)?,
+            })
+        })
+        .optional()?)
+}
+
+fn relation(task: &TaskMeta, incoming: Option<&str>) -> Run {
+    classify_run(task.run_id.as_deref(), incoming, |run| task.left_run(run))
 }
 
 fn classify_run(
-    current: &Option<String>,
-    incoming: &Option<String>,
-    is_earlier: impl FnOnce(&String) -> bool,
+    current: Option<&str>,
+    incoming: Option<&str>,
+    is_earlier: impl FnOnce(&str) -> bool,
 ) -> Run {
     let Some(incoming) = incoming else {
         return Run::Current;
     };
-    if current.as_ref() == Some(incoming) {
+    if current == Some(incoming) {
         return Run::Current;
     }
     // A remembered run stays late even when the task's current run has no name.
@@ -473,10 +544,10 @@ fn classify_run(
 }
 
 fn classify_start(
-    current: &Option<String>,
+    current: Option<&str>,
     ended: bool,
-    incoming: &Option<String>,
-    is_earlier: impl FnOnce(&String) -> bool,
+    incoming: Option<&str>,
+    is_earlier: impl FnOnce(&str) -> bool,
 ) -> Run {
     match classify_run(current, incoming, is_earlier) {
         // An unnamed start continues a running task and starts over an ended one.
@@ -486,7 +557,7 @@ fn classify_start(
     }
 }
 
-fn payload_with(task: &ChatBackgroundTask, change: impl FnOnce(&mut Map<String, Value>)) -> String {
+fn payload_with(task: &TaskMeta, change: impl FnOnce(&mut Map<String, Value>)) -> String {
     let mut payload = task.payload_map();
     change(&mut payload);
     Value::Object(payload).to_string()
@@ -496,16 +567,20 @@ fn touch(connection: &Connection, chat_id: &str, record: &str) -> Result<i64, Er
     log(connection, chat_id, "background_task", record)
 }
 
-fn read_by_native(
+fn read_meta_by_native(
     connection: &Connection,
     chat_id: &str,
     native_id: &str,
-) -> Result<Option<ChatBackgroundTask>, Error> {
-    read_record(connection, &record_id(chat_id, native_id))
+) -> Result<Option<TaskMeta>, Error> {
+    read_meta(connection, &record_id(chat_id, native_id))
 }
 
 /// Applies one observation to the Chat's background tasks.
-pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) -> Result<(), Error> {
+pub(super) fn observe(
+    connection: &Connection,
+    chat_id: &str,
+    change: Change<'_>,
+) -> Result<(), Error> {
     match change {
         Change::Started {
             native_id,
@@ -518,31 +593,36 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             command,
             output_file,
         } => {
-            if let Some(turn_id) = &turn_id {
+            if let Some(turn_id) = turn_id {
                 super::require_turn(connection, chat_id, turn_id)?;
             }
-            let record = record_id(chat_id, &native_id);
+            let record = record_id(chat_id, native_id);
             let (title, command) = (bounded(title), bounded(command));
-            let Some(task) = read_record(connection, &record)? else {
+            let Some(task) = read_meta(connection, &record)? else {
                 let position = touch(connection, chat_id, &record)?;
-                connection.execute(
-                    "INSERT INTO chat_background_tasks (id, chat_id, native_id, run_id, kind, owner_sub_agent_id, tool_id, turn_id, state, title, command, output_file, position) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running', ?9, ?10, ?11, ?12)",
-                    params![record, chat_id, native_id, run_id, kind.as_str(), owner, tool_id, turn_id, title, command, output_file, position],
-                )?;
+                connection
+                    .prepare_cached(
+                        "INSERT INTO chat_background_tasks (id, chat_id, native_id, run_id, kind, owner_sub_agent_id, tool_id, turn_id, state, title, command, output_file, position) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running', ?9, ?10, ?11, ?12)",
+                    )?
+                    .execute(params![record, chat_id, native_id, run_id, kind.as_str(), owner, tool_id, turn_id, title, command, output_file, position])?;
                 return Ok(());
             };
-            let run = classify_start(&task.run_id, !task.state.is_live(), &run_id, |run| {
-                task.left_run(run)
-            });
+            let run = classify_start(
+                task.run_id.as_deref(),
+                !task.state.is_live(),
+                run_id,
+                |run| task.left_run(run),
+            );
             match run {
                 Run::Late => return Ok(()),
                 Run::Current => {
                     // The same run announced again changes nothing but what was unknown, and
                     // what kind of task it is: a first report (a snapshot) may have guessed.
-                    connection.execute(
-                        "UPDATE chat_background_tasks SET kind = ?8, run_id = COALESCE(run_id, ?2), owner_sub_agent_id = COALESCE(owner_sub_agent_id, ?3), tool_id = COALESCE(tool_id, ?4), title = COALESCE(title, ?5), command = COALESCE(command, ?6), output_file = COALESCE(output_file, ?7) WHERE id = ?1",
-                        params![record, run_id, owner, tool_id, title, command, output_file, kind.as_str()],
-                    )?;
+                    connection
+                        .prepare_cached(
+                            "UPDATE chat_background_tasks SET kind = ?8, run_id = COALESCE(run_id, ?2), owner_sub_agent_id = COALESCE(owner_sub_agent_id, ?3), tool_id = COALESCE(tool_id, ?4), title = COALESCE(title, ?5), command = COALESCE(command, ?6), output_file = COALESCE(output_file, ?7) WHERE id = ?1",
+                        )?
+                        .execute(params![record, run_id, owner, tool_id, title, command, output_file, kind.as_str()])?;
                     touch(connection, chat_id, &record)?;
                 }
                 _ => {
@@ -556,13 +636,14 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
                         payload
                             .insert("earlier_runs".into(), Value::from(earlier[skip..].to_vec()));
                     });
-                    connection.execute(
-                        &format!("UPDATE chat_background_tasks SET run_id = ?2, kind = ?3, owner_sub_agent_id = ?4, tool_id = ?5, turn_id = ?6, state = 'running', stopped_by = NULL, stop_reason = NULL, title = ?7, command = ?8, summary = NULL, output_file = ?9, output_preview = '', detail = NULL, exit_code = NULL, payload = ?10, started_at = {NOW}, ended_at = NULL, updated_at = {NOW} WHERE id = ?1"),
-                        params![record, run_id, kind.as_str(), owner, tool_id, turn_id, title, command, output_file, payload],
-                    )?;
+                    connection
+                        .prepare_cached(&format!(
+                            "UPDATE chat_background_tasks SET run_id = ?2, kind = ?3, owner_sub_agent_id = ?4, tool_id = ?5, turn_id = ?6, state = 'running', stopped_by = NULL, stop_reason = NULL, title = ?7, command = ?8, summary = NULL, output_file = ?9, output_preview = '', detail = NULL, exit_code = NULL, payload = ?10, started_at = {NOW}, ended_at = NULL, updated_at = {NOW} WHERE id = ?1"
+                        ))?
+                        .execute(params![record, run_id, kind.as_str(), owner, tool_id, turn_id, title, command, output_file, payload])?;
                     touch(connection, chat_id, &record)?;
                     // Running again: there is nothing to tell about it.
-                    forget(connection, chat_id, &native_id)?;
+                    forget(connection, chat_id, native_id)?;
                 }
             }
             Ok(())
@@ -575,16 +656,17 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             tool_id,
             output_file,
         } => {
-            let Some(task) = read_by_native(connection, chat_id, &native_id)? else {
+            let Some(task) = read_meta_by_native(connection, chat_id, native_id)? else {
                 return Ok(());
             };
-            if !matches!(relation(&task, &run_id), Run::Current) {
+            if !matches!(relation(&task, run_id), Run::Current) {
                 return Ok(());
             }
-            connection.execute(
-                &format!("UPDATE chat_background_tasks SET run_id = COALESCE(run_id, ?2), title = COALESCE(?3, title), summary = COALESCE(?4, summary), tool_id = COALESCE(?5, tool_id), output_file = COALESCE(?6, output_file), updated_at = {NOW} WHERE id = ?1"),
-                params![task.id, run_id, bounded(title), bounded(summary), tool_id, output_file],
-            )?;
+            connection
+                .prepare_cached(&format!(
+                    "UPDATE chat_background_tasks SET run_id = COALESCE(run_id, ?2), title = COALESCE(?3, title), summary = COALESCE(?4, summary), tool_id = COALESCE(?5, tool_id), output_file = COALESCE(?6, output_file), updated_at = {NOW} WHERE id = ?1"
+                ))?
+                .execute(params![task.id, run_id, bounded(title), bounded(summary), tool_id, output_file])?;
             touch(connection, chat_id, &task.id)?;
             Ok(())
         }
@@ -594,41 +676,100 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             text,
             dropped_bytes,
         } => {
-            let Some(task) = read_by_native(connection, chat_id, &native_id)? else {
-                return Ok(());
-            };
-            if text.is_empty() || !matches!(relation(&task, &run_id), Run::Current) {
+            if text.is_empty() {
                 return Ok(());
             }
-            // Bytes dropped before this text leave a gap: what was kept before it would sit
-            // at the wrong offsets, so the preview starts again after the gap.
-            let mut preview = if dropped_bytes > 0 {
-                String::new()
-            } else {
-                task.output_preview.clone()
+            let id = record_id(chat_id, native_id);
+            let Some((id, current_run, prior_preview_len, payload_raw)) = connection
+                .prepare_cached(
+                    "SELECT id, run_id, length(CAST(output_preview AS BLOB)), payload
+                         FROM chat_background_tasks WHERE id = ?1",
+                )?
+                .query_row([&id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, u64>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                })
+                .optional()?
+            else {
+                return Ok(());
             };
-            preview.push_str(&text);
-            if preview.len() > BACKGROUND_TASK_OUTPUT_LIMIT {
-                let mut start = preview.len() - BACKGROUND_TASK_OUTPUT_LIMIT;
-                while !preview.is_char_boundary(start) {
-                    start += 1;
-                }
-                preview.drain(..start);
+            let mut payload: Map<String, Value> =
+                serde_json::from_str(&payload_raw).unwrap_or_default();
+            let run = classify_run(current_run.as_deref(), run_id, |incoming| {
+                payload
+                    .get("earlier_runs")
+                    .and_then(Value::as_array)
+                    .is_some_and(|runs| {
+                        runs.iter()
+                            .any(|earlier| earlier.as_str() == Some(incoming))
+                    })
+            });
+            if !matches!(run, Run::Current) {
+                return Ok(());
             }
-            let total = task
-                .output_bytes()
+            let was_empty = prior_preview_len == 0;
+            let total = payload
+                .get("output_bytes")
+                .and_then(Value::as_u64)
+                .unwrap_or(prior_preview_len)
                 .saturating_add(dropped_bytes)
                 .saturating_add(text.len() as u64);
-            let payload = payload_with(&task, |payload| {
-                payload.insert("output_bytes".into(), Value::from(total));
-            });
-            connection.execute(
-                &format!("UPDATE chat_background_tasks SET output_preview = ?2, payload = ?3, updated_at = {NOW} WHERE id = ?1"),
-                params![task.id, preview, payload],
-            )?;
+            payload.insert("output_bytes".into(), Value::from(total));
+            let payload_json = Value::Object(payload).to_string();
+            let overwrite = dropped_bytes > 0 || text.len() >= BACKGROUND_TASK_OUTPUT_LIMIT;
+            if overwrite {
+                // Bytes dropped before this text leave a gap: what was kept before it would sit
+                // at the wrong offsets, so the preview starts again after the gap.
+                let preview = if text.len() > BACKGROUND_TASK_OUTPUT_LIMIT {
+                    let mut start = text.len() - BACKGROUND_TASK_OUTPUT_LIMIT;
+                    while !text.is_char_boundary(start) {
+                        start += 1;
+                    }
+                    &text[start..]
+                } else {
+                    text
+                };
+                connection
+                    .prepare_cached(&format!(
+                        "UPDATE chat_background_tasks SET output_preview = ?2, payload = ?3, updated_at = {NOW} WHERE id = ?1"
+                    ))?
+                    .execute(params![id, preview, payload_json])?;
+            } else if prior_preview_len.saturating_add(text.len() as u64)
+                <= BACKGROUND_TASK_OUTPUT_LIMIT as u64
+            {
+                connection
+                    .prepare_cached(&format!(
+                        "UPDATE chat_background_tasks SET output_preview = output_preview || ?2, payload = ?3, updated_at = {NOW} WHERE id = ?1"
+                    ))?
+                    .execute(params![id, text, payload_json])?;
+            } else {
+                let mut output_preview: String = connection
+                    .prepare_cached(
+                        "SELECT output_preview FROM chat_background_tasks WHERE id = ?1",
+                    )?
+                    .query_row([&id], |row| row.get(0))?;
+                let total_len = output_preview.len() + text.len();
+                if total_len > BACKGROUND_TASK_OUTPUT_LIMIT {
+                    let mut drop_prefix = total_len - BACKGROUND_TASK_OUTPUT_LIMIT;
+                    while !output_preview.is_char_boundary(drop_prefix) {
+                        drop_prefix += 1;
+                    }
+                    output_preview.drain(..drop_prefix);
+                }
+                output_preview.push_str(text);
+                connection
+                    .prepare_cached(&format!(
+                        "UPDATE chat_background_tasks SET output_preview = ?2, payload = ?3, updated_at = {NOW} WHERE id = ?1"
+                    ))?
+                    .execute(params![id, output_preview, payload_json])?;
+            }
             // Followers read the text on demand; they only learn that there is some.
-            if task.output_preview.is_empty() {
-                touch(connection, chat_id, &task.id)?;
+            if was_empty {
+                touch(connection, chat_id, &id)?;
             }
             Ok(())
         }
@@ -646,21 +787,22 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
             if state.is_live() {
                 return Err(invalid("a background task cannot end as running"));
             }
-            let Some(task) = read_by_native(connection, chat_id, &native_id)? else {
+            let Some(task) = read_meta_by_native(connection, chat_id, native_id)? else {
                 return Ok(());
             };
             // An end settles a task once: a trailing frame cannot change the outcome.
-            if !task.state.is_live() || !matches!(relation(&task, &run_id), Run::Current) {
+            if !task.state.is_live() || !matches!(relation(&task, run_id), Run::Current) {
                 return Ok(());
             }
             let stopped_by = stopped_by
                 .filter(|_| state == BackgroundTaskState::Stopped)
                 .map(name)
                 .transpose()?;
-            connection.execute(
-                &format!("UPDATE chat_background_tasks SET run_id = COALESCE(run_id, ?2), state = ?3, stopped_by = ?4, stop_reason = ?5, summary = COALESCE(?6, summary), detail = ?7, output_file = COALESCE(?8, output_file), exit_code = ?9, ended_at = {NOW}, updated_at = {NOW} WHERE id = ?1"),
-                params![task.id, run_id, state.as_str(), stopped_by, stop_reason, bounded(summary), bounded(detail), output_file, exit_code],
-            )?;
+            connection
+                .prepare_cached(&format!(
+                    "UPDATE chat_background_tasks SET run_id = COALESCE(run_id, ?2), state = ?3, stopped_by = ?4, stop_reason = ?5, summary = COALESCE(?6, summary), detail = ?7, output_file = COALESCE(?8, output_file), exit_code = ?9, ended_at = {NOW}, updated_at = {NOW} WHERE id = ?1"
+                ))?
+                .execute(params![task.id, run_id, state.as_str(), stopped_by, stop_reason, bounded(summary), bounded(detail), output_file, exit_code])?;
             touch(connection, chat_id, &task.id)?;
             Ok(())
         }
@@ -670,21 +812,26 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
 /// Contact with the harness was lost: nothing says whether a running task still does. The
 /// Chat then holds a notice for the next message to tell the harness which ones.
 pub(super) fn lose_contact(connection: &Connection, chat_id: &str) -> Result<(), Error> {
-    let running = read_all(connection, chat_id)?
-        .into_iter()
-        .filter(|task| task.state.is_live())
-        .collect::<Vec<_>>();
+    let running: Vec<(String, String)> = {
+        let mut statement = connection.prepare_cached(
+            "SELECT id, native_id FROM chat_background_tasks WHERE chat_id = ?1 AND state = 'running' ORDER BY position",
+        )?;
+        statement
+            .query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?
+    };
     if running.is_empty() {
         return Ok(());
     }
-    let mut lost = Vec::new();
-    for task in running {
-        connection.execute(
-            &format!("UPDATE chat_background_tasks SET state = 'lost', ended_at = {NOW}, updated_at = {NOW} WHERE id = ?1"),
-            [&task.id],
-        )?;
-        touch(connection, chat_id, &task.id)?;
-        lost.push(task.native_id);
+    let mut lost = Vec::with_capacity(running.len());
+    for (id, native_id) in running {
+        connection
+            .prepare_cached(&format!(
+                "UPDATE chat_background_tasks SET state = 'lost', ended_at = {NOW}, updated_at = {NOW} WHERE id = ?1"
+            ))?
+            .execute([&id])?;
+        touch(connection, chat_id, &id)?;
+        lost.push(native_id);
     }
     let mut notice = notice(connection, chat_id)?;
     notice.retain(|kept| !lost.contains(kept));
@@ -696,11 +843,8 @@ pub(super) fn lose_contact(connection: &Connection, chat_id: &str) -> Result<(),
 /// The native IDs of the tasks the Chat holds a notice for, oldest first.
 pub(super) fn notice(connection: &Connection, chat_id: &str) -> Result<Vec<String>, Error> {
     let kept: Option<String> = connection
-        .query_row(
-            "SELECT background_restart_notice FROM chats WHERE id = ?1",
-            [chat_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT background_restart_notice FROM chats WHERE id = ?1")?
+        .query_row([chat_id], |row| row.get(0))
         .optional()?
         .flatten();
     Ok(kept
@@ -714,10 +858,9 @@ pub(super) fn set_notice(
     native_ids: &[String],
 ) -> Result<(), Error> {
     let text = (!native_ids.is_empty()).then(|| Value::from(native_ids).to_string());
-    connection.execute(
-        "UPDATE chats SET background_restart_notice = ?2 WHERE id = ?1",
-        params![chat_id, text],
-    )?;
+    connection
+        .prepare_cached("UPDATE chats SET background_restart_notice = ?2 WHERE id = ?1")?
+        .execute(params![chat_id, text])?;
     log(connection, chat_id, "chat", chat_id)?;
     Ok(())
 }

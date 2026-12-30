@@ -101,7 +101,14 @@ impl BrowserManager {
     pub(crate) async fn clear_browsing_data(&self, app: &AppHandle) -> Result<(), BridgeFailure> {
         ensure_supported()?;
         // Remembered permissions and app links are website data too.
-        self.clear_site_decisions(app);
+        {
+            let manager = self.clone();
+            let app_for_decisions = app.clone();
+            let _ = crate::command_dispatch::blocking(move || {
+                manager.clear_site_decisions(&app_for_decisions);
+            })
+            .await;
+        }
 
         let (live_tabs, open_signins) = {
             let mut state = self.lock_state();
@@ -166,7 +173,11 @@ impl BrowserManager {
         #[cfg(target_os = "windows")]
         {
             let dir = resolve_browser_data_dir(app)?;
-            match clear_windows_browser_data_dir(&dir) {
+            let outcome =
+                crate::command_dispatch::blocking(move || clear_windows_browser_data_dir(&dir))
+                    .await
+                    .unwrap_or(WindowsDirClearOutcome::NeedsWebviewFallback);
+            match outcome {
                 WindowsDirClearOutcome::AlreadyEmpty | WindowsDirClearOutcome::RemovedDirectory => {
                     tracing::info!("cleared embedded browser browsing data");
                     emit_browser_event(app, BrowserEvent::BrowsingDataCleared);

@@ -241,6 +241,17 @@ function roundedPath(points: Point[]) {
   return `${d}L${kept.at(-1)!.join(" ")}`;
 }
 
+/** Pre-buckets Flow cards by column so skip-column routing scans only middle columns. */
+export function bucketFlowCards(
+  cards: Iterable<FlowBox>,
+): [FlowBox[], FlowBox[], FlowBox[]] {
+  const columns: [FlowBox[], FlowBox[], FlowBox[]] = [[], [], []];
+  for (const card of cards) {
+    columns[card.column]?.push(card);
+  }
+  return columns;
+}
+
 /**
  * The line of one link: its path, the dot it leaves from and the arrowhead.
  * `head` is the height of the column headings above the stacks. A link to the
@@ -253,12 +264,14 @@ export function flowLine({
   head,
   rowTops,
   cards,
+  cardsByColumn,
 }: {
   from: FlowBox;
   to: FlowBox;
   head: number;
   rowTops: readonly number[];
-  cards: readonly FlowBox[];
+  cards?: readonly FlowBox[];
+  cardsByColumn?: readonly (readonly FlowBox[])[];
 }) {
   const right = from.x + from.width;
   const left = to.x - 2;
@@ -276,9 +289,13 @@ export function flowLine({
       : `M${right} ${start}H${left}`;
   } else if (step > 1) {
     const start = tail[1];
-    const between = cards.filter(
-      (card) => card.column > from.column && card.column < to.column,
-    );
+    const between: readonly FlowBox[] = cardsByColumn
+      ? step === 2
+        ? (cardsByColumn[from.column + 1] ?? [])
+        : cardsByColumn.slice(from.column + 1, to.column).flat()
+      : (cards ?? []).filter(
+          (card) => card.column > from.column && card.column < to.column,
+        );
     const free = (y: number, above: number, below: number) =>
       !between.some(
         (card) =>
@@ -286,14 +303,23 @@ export function flowLine({
       );
     const distance = (y: number) => Math.abs(y - start) + Math.abs(y - end);
     // Level with one of its cards, else the free row nearest to both.
-    const middle =
-      [start, end].find((y) => free(y, 5, 5)) ??
-      rowTops
-        .map((y) => head + y - 5)
-        .filter((y) => free(y, 3, 3))
-        .map((y) => Math.max(head - 2, y))
-        .sort((a, b) => distance(a) - distance(b))[0] ??
-      start;
+    let middle: number | undefined;
+    if (free(start, 5, 5)) middle = start;
+    else if (free(end, 5, 5)) middle = end;
+    else {
+      let bestDistance = Infinity;
+      for (const rowTop of rowTops) {
+        const raw = head + rowTop - 5;
+        if (!free(raw, 3, 3)) continue;
+        const candidate = Math.max(head - 2, raw);
+        const currentDistance = distance(candidate);
+        if (currentDistance < bestDistance) {
+          bestDistance = currentDistance;
+          middle = candidate;
+        }
+      }
+    }
+    middle ??= start;
     path = roundedPath([
       [right, start],
       [right + 14, start],

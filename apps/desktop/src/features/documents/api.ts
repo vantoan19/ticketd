@@ -1,5 +1,7 @@
-import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
-import { recordOriginSchema } from "@/lib/api/provenance";
+import {
+  projectStatusRefZodSchema as projectStatusRefSchema,
+  recordOriginZodSchema as recordOriginSchema,
+} from "@/lib/api/zod-shared";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { invoke } from "@/lib/api/bridge-failure";
 import { z } from "zod";

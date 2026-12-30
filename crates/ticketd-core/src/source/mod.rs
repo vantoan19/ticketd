@@ -491,27 +491,12 @@ pub(crate) fn store_ticket_presentation(
 ) -> Result<(), Error> {
     let name = ticket_provider_name(name);
     let icon = ticket_provider_icon(icon);
-    connection.execute(
-        "UPDATE external_identities SET provider_name = ?2, provider_icon_svg = ?3
-         WHERE ticket_id = ?1 AND (provider_name IS NOT ?2 OR provider_icon_svg IS NOT ?3)",
-        params![ticket_id, name, icon],
-    )?;
-    Ok(())
-}
-
-fn cache_ticket_presentation(
-    connection: &Connection,
-    ticket_id: &str,
-    provider: &str,
-) -> Result<(), Error> {
-    if let Some(description) = cached_description(connection, provider)? {
-        store_ticket_presentation(
-            connection,
-            ticket_id,
-            Some(&description.descriptor.name),
-            description.presentation.icon_svg.as_deref(),
-        )?;
-    }
+    connection
+        .prepare_cached(
+            "UPDATE external_identities SET provider_name = ?2, provider_icon_svg = ?3
+             WHERE ticket_id = ?1 AND (provider_name IS NOT ?2 OR provider_icon_svg IS NOT ?3)",
+        )?
+        .execute(params![ticket_id, name, icon])?;
     Ok(())
 }
 
@@ -713,22 +698,61 @@ pub(crate) fn migrate_details(connection: &rusqlite::Connection) -> Result<(), E
     Ok(())
 }
 
-pub(crate) use tracking::{availability_projection, guard_change, guard_duplicate, held_sql};
+pub(crate) use tracking::{availability_projections, guard_change, guard_duplicate, held_sql};
 
-/// Fills the external side of a ticket that has one.
-pub(crate) fn populate_tracking(
+/// Fills the external side of a batch of tickets at `indices`.
+pub(crate) fn populate_tracking_batch(
     connection: &rusqlite::Connection,
-    ticket: &mut crate::Ticket,
+    tickets: &mut [crate::Ticket],
+    indices: &[usize],
 ) -> Result<(), Error> {
-    tracking::populate(connection, ticket)
+    tracking::populate_batch(connection, tickets, indices)
 }
 
-/// Fills the publication attempt that blocks publishing a ticket, if any.
-pub(crate) fn populate_publication(
+/// Fills the open publication attempt for each ticket at `indices`, querying full
+/// attempt details only for tickets that currently have an open attempt.
+pub(crate) fn populate_publication_batch(
     connection: &rusqlite::Connection,
-    ticket: &mut crate::Ticket,
+    tickets: &mut [crate::Ticket],
+    indices: &[usize],
 ) -> Result<(), Error> {
-    publication::populate(connection, ticket)
+    if indices.is_empty() {
+        return Ok(());
+    }
+    if let &[index] = indices {
+        let has_open: bool = connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM publication_attempts \
+                 WHERE ticket_id = ?1 AND status IN ('in_flight', 'unresolved'))",
+            )?
+            .query_row([&tickets[index].id], |row| row.get(0))?;
+        if has_open {
+            publication::populate(connection, &mut tickets[index])?;
+        } else {
+            tickets[index].publication = None;
+        }
+        return Ok(());
+    }
+    let ids: Vec<&str> = indices
+        .iter()
+        .map(|&index| tickets[index].id.as_str())
+        .collect();
+    let open_ids: std::collections::HashSet<String> = connection
+        .prepare_cached(
+            "SELECT a.ticket_id FROM json_each(?1) ids \
+             JOIN publication_attempts a ON a.ticket_id = ids.value \
+             WHERE a.status IN ('in_flight', 'unresolved')",
+        )?
+        .query_map([serde_json::to_string(&ids)?], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for &index in indices {
+        if open_ids.contains(&tickets[index].id) {
+            publication::populate(connection, &mut tickets[index])?;
+        } else {
+            tickets[index].publication = None;
+        }
+    }
+    Ok(())
 }
 
 impl Workspace {

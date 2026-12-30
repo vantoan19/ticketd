@@ -1,7 +1,10 @@
 import { useSteady } from "@/lib/steady";
+import "@/features/chats/chat-shell.css";
+import "@/features/chats/ticket-chats.css";
+import "@/features/chats/chats.css";
 import { Item } from "@/components/ui/item";
 import { EmptyState } from "@/components/ui/empty-state";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import {
   Fragment,
   memo,
@@ -9,6 +12,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -65,7 +69,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
-import { useNow } from "@/lib/use-now";
+import { useNowSelector } from "@/lib/use-now";
 import {
   useChatClient,
   type ChatSummary,
@@ -244,7 +248,6 @@ const ChatRow = memo(function ChatRow({
   identity,
   active,
   tabStop,
-  now,
   order,
   onOpen,
   onResult,
@@ -255,13 +258,30 @@ const ChatRow = memo(function ChatRow({
   active: boolean;
   /** The row the list's one Tab stop lands on. */
   tabStop: boolean;
-  now: number;
   /** Rows are measured for a glide only when the list's layout changes. */
   order: string;
   onOpen: (id: string) => void;
   query: string;
   onResult: (failure: ChatFailureNotice | null) => void;
 }) {
+  const timeText = useNowSelector((now) => chatTime(chat.updated_at, now));
+  const limitStatus = useNowSelector((now) => {
+    const resets = chat.limit_resets_at;
+    if (
+      resets == null ||
+      (chat.status.rank !== "failed" && chat.status.rank !== "idle")
+    ) {
+      return null;
+    }
+    return resets * 1000 > now ? rowStatus(chat, now).word : null;
+  });
+  const displayStatus = useMemo(
+    () =>
+      limitStatus !== null
+        ? { ...chat.status, word: limitStatus, detail: null }
+        : rowStatus(chat, Number.POSITIVE_INFINITY),
+    [chat, limitStatus],
+  );
   const row = useRef<HTMLButtonElement>(null);
   const open = () => onOpen(chat.id);
   const [menu, setMenu] = useState(false);
@@ -275,12 +295,10 @@ const ChatRow = memo(function ChatRow({
   });
   const strong = emphasised(chat.status);
   const settled = rowTier(chat) === 3 && !chat.status.unseen;
-  const status = rowStatus(chat, now);
-  const time = chatTime(chat.updated_at, now);
   const result = [
     chat.title,
-    status.word,
-    status.detail,
+    displayStatus.word,
+    displayStatus.detail,
     chat.tickets[0]?.reference ?? chat.first_ticket ?? chat.project?.title,
   ]
     .filter(Boolean)
@@ -289,7 +307,7 @@ const ChatRow = memo(function ChatRow({
   // The actions are reached with Right Arrow, not Tab.
   useLayoutEffect(() => {
     more.current?.querySelector("button")?.setAttribute("tabindex", "-1");
-  });
+  }, []);
   return (
     <Tooltip
       content={result}
@@ -342,10 +360,14 @@ const ChatRow = memo(function ChatRow({
               />
               <span className="chat-row-time">
                 {chat.muted && <BellOff size={14} aria-hidden="true" />}
-                {time}
+                {timeText}
               </span>
               <span className="chat-row-sub">
-                <ChatStatus status={status} activity={chat.activity} spinner />
+                <ChatStatus
+                  status={displayStatus}
+                  activity={chat.activity}
+                  spinner
+                />
                 <QuietTasks chat={chat} />
                 <RowContext chat={chat} />
               </span>
@@ -576,14 +598,18 @@ export function ChatsView({
     setNewFocus((count) => count + 1);
   }
   const list = useChatList(scope, active);
-  const agent = useAgentFilter(list?.chats);
+  const listChats = list?.chats;
+  const agent = useAgentFilter(listChats);
   const agentRecords = useAgentRecords(agent.identityByChat.size > 0);
   const clearFilters = () => {
     setFilter("all");
     agent.reset();
     setFiltersOpen(false);
   };
-  const rootChats = (list?.chats ?? []).filter((chat) => !chat.sub_agent);
+  const rootChats = useMemo(
+    () => (listChats ?? []).filter((chat) => !chat.sub_agent),
+    [listChats],
+  );
   const term = query.trim().toLowerCase();
   // The open Chat keeps its row and place after it is answered or read, until
   // another one is opened.
@@ -604,55 +630,68 @@ export function ChatsView({
       at: openChat.updated_at,
     });
   else if (held && !holds) setHeld(null);
-  const placed = rootChats
-    .filter(
-      (chat) =>
-        matchesChat(
-          chat,
-          term,
-          holds && chat.id === held.id ? "all" : filter,
-        ) && agent.matches(chat),
-    )
-    .map((chat) => {
-      const kept = holds && chat.id === held.id ? held : null;
-      const tier = Math.min(rowTier(chat), kept?.tier ?? 3);
-      const group =
-        chat.pinned && chat.retention === "active"
-          ? (0 as const)
-          : tier === 0
-            ? (1 as const)
-            : tier < 3
-              ? (2 as const)
-              : (3 as const);
-      // Running rows keep the order they were made in, so they do not trade
-      // places each time an agent writes.
-      const at =
-        tier === 1 || tier === 2
-          ? chat.created_at
-          : (kept?.at ?? chat.updated_at);
-      return {
-        chat,
-        group: scope === "active" ? group : (3 as const),
-        tier,
-        at: Date.parse(at),
-      };
-    })
-    .sort(
-      (a, b) =>
-        a.group - b.group ||
-        a.tier - b.tier ||
-        b.at - a.at ||
-        Date.parse(b.chat.created_at) - Date.parse(a.chat.created_at) ||
-        a.chat.id.localeCompare(b.chat.id),
-    );
-  const groupCounts = new Map<number, number>();
-  for (const item of placed)
-    groupCounts.set(item.group, (groupCounts.get(item.group) ?? 0) + 1);
-  const order = placed.map(({ chat, group }) => `${chat.id}:${group}`).join();
+  const activeHeld = holds ? held : null;
+  const agentMatches = agent.matches;
+  const placed = useMemo(
+    () =>
+      rootChats
+        .filter(
+          (chat) =>
+            matchesChat(
+              chat,
+              term,
+              activeHeld && chat.id === activeHeld.id ? "all" : filter,
+            ) && agentMatches(chat),
+        )
+        .map((chat) => {
+          const kept =
+            activeHeld && chat.id === activeHeld.id ? activeHeld : null;
+          const tier = Math.min(rowTier(chat), kept?.tier ?? 3);
+          const group =
+            chat.pinned && chat.retention === "active"
+              ? (0 as const)
+              : tier === 0
+                ? (1 as const)
+                : tier < 3
+                  ? (2 as const)
+                  : (3 as const);
+          // Running rows keep the order they were made in, so they do not trade
+          // places each time an agent writes.
+          const at =
+            tier === 1 || tier === 2
+              ? chat.created_at
+              : (kept?.at ?? chat.updated_at);
+          return {
+            chat,
+            group: scope === "active" ? group : (3 as const),
+            tier,
+            at: Date.parse(at),
+            createdAtMs: Date.parse(chat.created_at),
+          };
+        })
+        .sort(
+          (a, b) =>
+            a.group - b.group ||
+            a.tier - b.tier ||
+            b.at - a.at ||
+            b.createdAtMs - a.createdAtMs ||
+            a.chat.id.localeCompare(b.chat.id),
+        ),
+    [rootChats, term, activeHeld, filter, agentMatches, scope],
+  );
+  const groupCounts = useMemo(() => {
+    const counts = new Map<0 | 1 | 2 | 3, number>();
+    for (const item of placed)
+      counts.set(item.group, (counts.get(item.group) ?? 0) + 1);
+    return counts;
+  }, [placed]);
+  const order = useMemo(
+    () => placed.map(({ chat, group }) => `${chat.id}:${group}`).join(),
+    [placed],
+  );
   const tabId = placed.some(({ chat }) => chat.id === openChatId)
     ? openChatId
     : placed[0]?.chat.id;
-  const now = useNow();
   const rowsRef = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => {
     const rows = rowsRef.current;
@@ -1095,7 +1134,6 @@ export function ChatsView({
                 identity={agentRecords?.get(
                   agent.identityByChat.get(chat.id) ?? "",
                 )}
-                now={now}
                 order={order}
                 active={open?.kind === "chat" && open.id === chat.id}
                 tabStop={tabId === chat.id}

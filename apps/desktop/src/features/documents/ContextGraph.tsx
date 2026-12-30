@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Viewport } from "@xyflow/react";
 import { Unlink } from "@/lib/icons";
+import { useSteady } from "@/lib/steady";
 import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
@@ -163,7 +164,11 @@ export function ContextGraph({
       previewHeading.current?.focus({ preventScroll: true });
     }
   }, [graph]);
-  const centerNode = graph?.nodes.find((node) => node.id === graph.center);
+  const nodeById = useMemo(
+    () => new Map((graph?.nodes ?? []).map((node) => [node.id, node])),
+    [graph],
+  );
+  const centerNode = graph ? nodeById.get(graph.center) : undefined;
   const centerLabel = centerNode?.label;
   function focus(id: string) {
     restoreFocus.current = true;
@@ -234,7 +239,7 @@ export function ContextGraph({
   );
   const graphEdges = graph?.edges;
   const edges = useMemo(() => flowEdges(graphEdges ?? []), [graphEdges]);
-  const preview = graph?.nodes.find((node) => node.id === selected);
+  const preview = selected ? nodeById.get(selected) : undefined;
   // A crowded neighbourhood opens as a grouped list; the map is one click away.
   // The choice holds for the whole graph session, whichever item is centred.
   const neighbours = graph ? graph.nodes.length - 1 : 0;
@@ -267,28 +272,28 @@ export function ContextGraph({
       graph.edges.length >= graph.max_edges);
   const moreExists = pending.length > 0;
   const canLoadMore = loadable.length > 0 && room > 0 && !reachedLimit;
-  const nodeById = new Map((graph?.nodes ?? []).map((node) => [node.id, node]));
   // Connected items group by how they connect, named from the centre's side
   // ("Blocked by", "In Plan"); items only reached through an expansion come last.
-  const groups = graph
-    ? labelledConnections(graph.center, graph).map((row) => ({
-        key: row.label,
-        title: row.label,
-        nodes: row.items.flatMap((item) => nodeById.get(item.id) ?? []),
-      }))
-    : [];
-  const direct = new Set(
-    groups.flatMap((group) => group.nodes.map((n) => n.id)),
-  );
-  const further = (graph?.nodes ?? []).filter(
-    (node) => node.id !== graph?.center && !direct.has(node.id),
-  );
-  const listGroups = [
-    ...groups,
-    ...(further.length
-      ? [{ key: "further", title: "Further connections", nodes: further }]
-      : []),
-  ];
+  const listGroups = useMemo(() => {
+    if (!graph) return [];
+    const groups = labelledConnections(graph.center, graph).map((row) => ({
+      key: row.label,
+      title: row.label,
+      nodes: row.items.flatMap((item) => nodeById.get(item.id) ?? []),
+    }));
+    const direct = new Set(
+      groups.flatMap((group) => group.nodes.map((n) => n.id)),
+    );
+    const further = graph.nodes.filter(
+      (node) => node.id !== graph.center && !direct.has(node.id),
+    );
+    return [
+      ...groups,
+      ...(further.length
+        ? [{ key: "further", title: "Further connections", nodes: further }]
+        : []),
+    ];
+  }, [graph, nodeById]);
   const connections = graph?.edges.length ?? 0;
   const status = graph && (
     <>
@@ -333,88 +338,139 @@ export function ContextGraph({
       originNode?.label ??
       "source");
   const isolated = !!graph && neighbours === 0;
-  const panel = preview && graph && (
-    <GraphPanel
-      label="Selected item"
-      footer={
-        <GraphPanelActions
-          openLabel={openLabel(preview)}
-          onOpen={() => onOpen(preview)}
-          {...(preview.id !== graph.center && {
-            onCenter: () => focus(preview.id),
-          })}
-        />
-      }
-    >
-      <GraphPanelHead
-        icon={<KindIcon kind={preview.kind} status={statusOf(preview)} />}
-        eyebrow={
-          cardParts(preview).ref ? (
-            <Reference>{cardParts(preview).ref}</Reference>
-          ) : (
-            kindNames[preview.kind]
-          )
-        }
-        title={cardParts(preview).title}
-        caption={stateLine(preview)}
-        headingRef={previewHeading}
-      />
-      {/* In the list the centre's connections are the list itself, so the
-          panel says only how many there are. */}
-      {preview.id === graph.center && view === "list" && (
-        <p className="cgraph-caption" data-inline="">
-          {connections} {connections === 1 ? "connection" : "connections"} shown
-          in the list.
-        </p>
-      )}
-      {(preview.id !== graph.center || view === "graph") &&
-        labelledConnections(preview.id, graph).map((row) => (
-          <GraphPanelSection
-            key={row.label}
-            title={row.label}
-            count={row.items.length}
-          >
-            <ul className="cgraph-rows">
-              {row.items.flatMap((item) => {
-                const node = nodeById.get(item.id);
-                return node
-                  ? [
-                      <li key={node.id}>
-                        <GraphItemRow
-                          node={node}
-                          current={false}
-                          {...(passageBetween(preview.id, node.id, graph) && {
-                            caption: passageBetween(preview.id, node.id, graph),
-                          })}
-                          onSelect={() => setSelected(node.id)}
-                        />
-                      </li>,
-                    ]
-                  : [];
-              })}
-            </ul>
-          </GraphPanelSection>
-        ))}
-      {preview.id !== graph.center && (
-        <div className="cgraph-expand">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={expandedIds.includes(preview.id) || room === 0}
-            onClick={() => setExpandedIds((ids) => [...ids, preview.id])}
-          >
-            Show its connections here
-          </Button>
-          {(expandedIds.includes(preview.id) || room === 0) && (
-            <p>
-              {expandedIds.includes(preview.id)
+  const handleOpen = useSteady(onOpen);
+  const handleFocus = useSteady((id: string) => focus(id));
+  const handlePositions = useSteady((value: Record<string, Point>) => {
+    setLayoutError(null);
+    setPositions(value);
+  });
+  const handleLayoutError = useSteady((details: string) =>
+    setLayoutError(layoutFailure(details)),
+  );
+  const handleFitted = useSteady(() => {
+    setFit(false);
+    setCenterOn(null);
+  });
+  const renderNodeMenu = useSteady((id: string) => {
+    const node = nodeById.get(id);
+    if (!node) return null;
+    const shown = expandedIds.includes(id);
+    return (
+      <GraphNodeMenuRows
+        open={{ onSelect: () => handleOpen(node) }}
+        {...(id !== graph?.center && {
+          onCenter: () => handleFocus(id),
+          connections: {
+            onSelect: () => setExpandedIds((ids) => [...ids, id]),
+            ...((shown || room === 0) && {
+              reason: shown
                 ? "Its connections are shown."
-                : "View limit reached; center on an item to explore further."}
+                : "View limit reached; center on an item to explore further.",
+            }),
+          },
+        })}
+        {...nodeCopies(node)}
+      />
+    );
+  });
+  const panel = useMemo(
+    () =>
+      preview &&
+      graph && (
+        <GraphPanel
+          label="Selected item"
+          footer={
+            <GraphPanelActions
+              openLabel={openLabel(preview)}
+              onOpen={() => handleOpen(preview)}
+              {...(preview.id !== graph.center && {
+                onCenter: () => handleFocus(preview.id),
+              })}
+            />
+          }
+        >
+          <GraphPanelHead
+            icon={<KindIcon kind={preview.kind} status={statusOf(preview)} />}
+            eyebrow={
+              cardParts(preview).ref ? (
+                <Reference>{cardParts(preview).ref}</Reference>
+              ) : (
+                kindNames[preview.kind]
+              )
+            }
+            title={cardParts(preview).title}
+            caption={stateLine(preview)}
+            headingRef={previewHeading}
+          />
+          {/* In the list the centre's connections are the list itself, so the
+              panel says only how many there are. */}
+          {preview.id === graph.center && view === "list" && (
+            <p className="cgraph-caption" data-inline="">
+              {connections} {connections === 1 ? "connection" : "connections"}{" "}
+              shown in the list.
             </p>
           )}
-        </div>
-      )}
-    </GraphPanel>
+          {(preview.id !== graph.center || view === "graph") &&
+            labelledConnections(preview.id, graph).map((row) => (
+              <GraphPanelSection
+                key={row.label}
+                title={row.label}
+                count={row.items.length}
+              >
+                <ul className="cgraph-rows">
+                  {row.items.flatMap((item) => {
+                    const node = nodeById.get(item.id);
+                    const passage = node
+                      ? passageBetween(preview.id, node.id, graph)
+                      : undefined;
+                    return node
+                      ? [
+                          <li key={node.id}>
+                            <GraphItemRow
+                              node={node}
+                              current={false}
+                              {...(passage && { caption: passage })}
+                              onSelect={() => setSelected(node.id)}
+                            />
+                          </li>,
+                        ]
+                      : [];
+                  })}
+                </ul>
+              </GraphPanelSection>
+            ))}
+          {preview.id !== graph.center && (
+            <div className="cgraph-expand">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={expandedIds.includes(preview.id) || room === 0}
+                onClick={() => setExpandedIds((ids) => [...ids, preview.id])}
+              >
+                Show its connections here
+              </Button>
+              {(expandedIds.includes(preview.id) || room === 0) && (
+                <p>
+                  {expandedIds.includes(preview.id)
+                    ? "Its connections are shown."
+                    : "View limit reached; center on an item to explore further."}
+                </p>
+              )}
+            </div>
+          )}
+        </GraphPanel>
+      ),
+    [
+      preview,
+      graph,
+      view,
+      connections,
+      nodeById,
+      expandedIds,
+      room,
+      handleOpen,
+      handleFocus,
+    ],
   );
   const emptyNotice = isolated && (
     <EmptyState
@@ -541,22 +597,16 @@ export function ContextGraph({
                   edges={edges}
                   selected={selected}
                   positions={positions}
-                  onPositions={(value) => {
-                    setLayoutError(null);
-                    setPositions(value);
-                  }}
+                  onPositions={handlePositions}
                   viewport={viewport}
                   onViewport={setViewport}
                   onSelect={setSelected}
-                  onError={(details) => setLayoutError(layoutFailure(details))}
+                  onError={handleLayoutError}
                   fit={fit}
                   centerOn={centerOn}
                   centerId={graph?.center}
                   loading={!graph}
-                  onFitted={() => {
-                    setFit(false);
-                    setCenterOn(null);
-                  }}
+                  onFitted={handleFitted}
                   notice={
                     layoutError ? (
                       <FailureAlert
@@ -572,29 +622,7 @@ export function ContextGraph({
                     )
                   }
                   footnote={!isolated && status}
-                  nodeMenu={(id) => {
-                    const node = nodeById.get(id);
-                    if (!node) return null;
-                    const shown = expandedIds.includes(id);
-                    return (
-                      <GraphNodeMenuRows
-                        open={{ onSelect: () => onOpen(node) }}
-                        {...(id !== graph?.center && {
-                          onCenter: () => focus(id),
-                          connections: {
-                            onSelect: () =>
-                              setExpandedIds((ids) => [...ids, id]),
-                            ...((shown || room === 0) && {
-                              reason: shown
-                                ? "Its connections are shown."
-                                : "View limit reached; center on an item to explore further.",
-                            }),
-                          },
-                        })}
-                        {...nodeCopies(node)}
-                      />
-                    );
-                  }}
+                  nodeMenu={renderNodeMenu}
                 />
               )
             ) : (

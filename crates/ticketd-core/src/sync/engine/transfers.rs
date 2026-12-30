@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError, mpsc};
 use crate::Error;
 
 /// How many records one batch holds, which bounds the text kept in memory.
-pub(super) const BATCH: usize = 16;
+pub(in crate::sync) const BATCH: usize = 16;
 /// How many files move at once, few enough for Google Drive's quotas.
 const WORKERS: usize = 4;
 
@@ -16,7 +16,7 @@ const WORKERS: usize = 4;
 /// and a thread starts its next one only when its last result is taken.
 /// Once `transfer` or `finish` fails no further item starts, while those under
 /// way still end and reach `finish`. Returns the first error of `finish`.
-pub(super) fn run_batch<T: Send, R: Send>(
+pub(in crate::sync) fn run_batch<T: Send, R: Send>(
     items: Vec<T>,
     transfer: impl Fn(&T) -> Result<R, Error> + Sync,
     mut finish: impl FnMut(T, Result<R, Error>) -> Result<(), Error>,

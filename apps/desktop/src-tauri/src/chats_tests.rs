@@ -11579,7 +11579,8 @@ async fn today_releases_a_delegation_stopped_before_the_agent_speaks() {
         today::Recipient::Agent { id: agent },
     );
     let started = f.chats.give_today(input).await.unwrap();
-    settle().await;
+    f.wait_for_turn(&started.chat_id, ChatTurnState::Active)
+        .await;
     f.chats.stop(&started.chat_id).await.unwrap();
     f.emit(EventKind::TurnEnded {
         turn: turn(),
@@ -11587,7 +11588,8 @@ async fn today_releases_a_delegation_stopped_before_the_agent_speaks() {
         submissions: Vec::new(),
     })
     .await;
-    settle().await;
+    f.wait_for_turn(&started.chat_id, ChatTurnState::Interrupted)
+        .await;
     let (overview, rows, trashed) = f.chats.overview_digest().unwrap();
     assert!(!rows.iter().any(|row| row.id == started.chat_id));
     assert_eq!(overview.needs_you, 0);

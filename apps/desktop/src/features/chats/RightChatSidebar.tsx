@@ -1,4 +1,5 @@
 import { ChatSavedArtifacts } from "@/features/artifacts/chat/ChatSavedArtifacts";
+import "@/features/chats/chats.css";
 import {
   memo,
   useCallback,
@@ -130,7 +131,103 @@ import {
   type OwnerTabs,
   type TabTarget,
 } from "@/features/tabs/owner-tabs";
-import { conversationFiles, filterLinkedFiles } from "./files";
+import {
+  conversationFiles,
+  filterLinkedFiles,
+  linkedMessageFiles,
+} from "./files";
+
+const EMPTY_CONVERSATION: ReturnType<typeof conversationFiles> = {
+  files: [],
+  attachments: [],
+  images: [],
+  links: [],
+};
+const EMPTY_SUB_AGENT_FILES: { file: ChangedFile; reportId: string }[] = [];
+const EMPTY_LINKED_FILES: ReadonlyMap<string, TabTarget> = new Map();
+const STREAMING_LINKS_CACHE_LIMIT = 32;
+const streamingLinksCache = new Map<string, ReadonlyMap<string, TabTarget>>();
+
+/**
+ * Prefix of a streaming response up through the last line that can introduce or
+ * complete a Markdown image, attachment link, or reference definition. Plain
+ * prose appended on subsequent lines produces an identical string, avoiding
+ * full Markdown re-parses on every streamed token.
+ */
+function streamingRelevantText(text: string): string {
+  if (!text.includes("![") && !text.includes("ticketd://attachment/")) {
+    return "";
+  }
+  const lastMarker = Math.max(
+    text.lastIndexOf("!["),
+    text.lastIndexOf("]("),
+    text.lastIndexOf("ticketd://attachment/"),
+    text.lastIndexOf("]:"),
+  );
+  if (lastMarker < 0) return "";
+  let lineEnd = text.indexOf("\n", lastMarker);
+  if (lineEnd < 0) return text;
+  if (
+    text.startsWith("]:", lastMarker) &&
+    /^[ \t]*$/.test(text.slice(lastMarker + 2, lineEnd))
+  ) {
+    const nextLineEnd = text.indexOf("\n", lineEnd + 1);
+    if (nextLineEnd < 0) return text;
+    lineEnd = nextLineEnd;
+  }
+  return text.slice(0, lineEnd + 1);
+}
+
+function streamingResponseLinks(text: string): ReadonlyMap<string, TabTarget> {
+  const relevant = streamingRelevantText(text);
+  if (!relevant) return EMPTY_LINKED_FILES;
+  const cached = streamingLinksCache.get(relevant);
+  if (cached) return cached;
+  const parsed = linkedMessageFiles(relevant);
+  if (streamingLinksCache.size >= STREAMING_LINKS_CACHE_LIMIT) {
+    const oldest = streamingLinksCache.keys().next().value;
+    if (oldest !== undefined) streamingLinksCache.delete(oldest);
+  }
+  streamingLinksCache.set(relevant, parsed);
+  return parsed;
+}
+
+function conversationFilesForSidebar(
+  items: readonly TranscriptItem[],
+  open: boolean,
+  visible: boolean,
+) {
+  if (!open) return EMPTY_CONVERSATION;
+  if (!visible) return conversationFiles(items, false);
+  const last = items.at(-1);
+  if (last?.kind === "response" && last.state === "streaming") {
+    let hasEarlierStreaming = false;
+    for (let i = 0; i < items.length - 1; i += 1) {
+      const item = items[i];
+      if (item?.kind === "response" && item.state === "streaming") {
+        hasEarlierStreaming = true;
+        break;
+      }
+    }
+    if (!hasEarlierStreaming) {
+      const base = conversationFiles(items.slice(0, -1), true);
+      const extra = streamingResponseLinks(last.text);
+      if (extra.size === 0) return base;
+      const seen = new Set(base.links.map(([key]) => key));
+      const merged = [...base.links];
+      for (const entry of extra) {
+        if (!seen.has(entry[0])) {
+          seen.add(entry[0]);
+          merged.push(entry);
+        }
+      }
+      return merged.length === base.links.length
+        ? base
+        : { ...base, links: merged };
+    }
+  }
+  return conversationFiles(items, true);
+}
 
 /** Design v4 names the folder by its last two path parts: "ticketd-wt/cache-fix". */
 function folderTail(folder: ChatSnapshot["chat"]["folder"]): string {
@@ -632,7 +729,7 @@ const RailRecordRow = memo(function RailRecordRow({
   );
 });
 
-export function RightChatSidebar({
+export const RightChatSidebar = memo(function RightChatSidebar({
   id,
   snapshot,
   visible = true,
@@ -692,7 +789,7 @@ export function RightChatSidebar({
   onTreeStateChange?: Dispatch<SetStateAction<AgentTreeState>> | undefined;
 }) {
   const { chat, items } = snapshot;
-  const { status: gitStatus } = useChatGitStatus(chat);
+  const { status: gitStatus } = useChatGitStatus(open ? chat : null);
   const {
     open: openTabs,
     active: activeTabKey,
@@ -819,14 +916,18 @@ export function RightChatSidebar({
   const tree = treeState ?? localTree;
   const setTree = onTreeStateChange ?? setLocalTree;
   const conversation = useMemo(
-    () => conversationFiles(items, visible),
-    [items, visible],
+    () => conversationFilesForSidebar(items, open, visible),
+    [items, open, visible],
   );
   const { files, attachments, images, links } = conversation;
-  const subAgent = selected ? selectedBranch(branches, selected) : undefined;
+  const subAgent =
+    open && selected ? selectedBranch(branches, selected) : undefined;
   const subAgentFiles = useMemo(
-    () => (subAgent ? subAgentFileEntries(subAgent.agent, items) : []),
-    [items, subAgent],
+    () =>
+      open && subAgent
+        ? subAgentFileEntries(subAgent.agent, items)
+        : EMPTY_SUB_AGENT_FILES,
+    [items, open, subAgent],
   );
   const shownFiles = subAgent ? subAgentFiles : files;
   const shownAttachments = subAgent ? [] : attachments;
@@ -867,7 +968,10 @@ export function RightChatSidebar({
     previewFromDrawer.current = drawerHost !== null;
     onPreview(file, opener);
   };
-  const plan = runningPlan(items);
+  const plan = useMemo(
+    () => (open ? runningPlan(items) : undefined),
+    [items, open],
+  );
   const hasPlan = !!plan?.steps.length;
   const currentStep =
     plan?.steps.find((step) => step.status === "in_progress") ??
@@ -1792,4 +1896,4 @@ export function RightChatSidebar({
       {content}
     </aside>
   ) : null;
-}
+});

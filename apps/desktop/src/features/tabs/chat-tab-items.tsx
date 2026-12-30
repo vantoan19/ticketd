@@ -2,7 +2,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Spinner } from "@/components/ui/spinner";
 import { useTabHarness } from "@/features/chats/harness-selection";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { useChatList } from "@/features/chats/use-chats";
+import { useChatList } from "@/features/chats/chat-contexts";
 import { ChatPlusRows } from "./ChatPlusRows";
 import type { MainObjectOwner, OwnerTab, OwnerTabs } from "./owner-tabs";
 import type { TabsPanelItem } from "./TabsPanel";

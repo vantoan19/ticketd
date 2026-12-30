@@ -370,22 +370,43 @@ fn listed<T, R>(
 }
 
 fn list(workspace: &Workspace, shown: &Page) -> Result<String, Error> {
-    let rows = workspace.read(|workspace| {
-        workspace
-            .boards()?
+    let (total, boards) = workspace.read(|workspace| {
+        let all = workspace.boards()?;
+        let total = all.len();
+        let slice = page(all, shown);
+        let ids: Vec<&str> = slice.iter().map(|board| board.id.as_str()).collect();
+        let mut activities = workspace.board_activities(&ids)?;
+        let boards = slice
             .into_iter()
             .map(|board| {
-                let (notes, changed_at) = workspace.board_activity(&board)?;
-                Ok(BoardRow {
+                let (notes, changed_at) =
+                    activities.remove(&board.id).map_or((0, None), |(c, t)| {
+                        (i64::try_from(c).unwrap_or(i64::MAX), t)
+                    });
+                BoardRow {
                     id: board.id,
                     name: board.name,
                     notes,
-                    changed_at,
-                })
+                    changed_at: changed_at.unwrap_or(board.created_at),
+                }
             })
-            .collect::<Result<Vec<_>, Error>>()
+            .collect::<Vec<_>>();
+        Ok((total, boards))
     })?;
-    let rows = listed(rows, shown, "list", |boards| BoardRows { boards });
+    let offset = shown.offset as usize;
+    let end = offset + shown.limit as usize;
+    let next_offset = (end < total).then_some(end);
+    let rows = Listed {
+        rows: BoardRows { boards },
+        total,
+        offset,
+        next_offset,
+        truncated: next_offset.is_some(),
+        fetch: next_offset
+            .map(|next| format!("ticketd board list --offset {next} --limit {}", shown.limit))
+            .into_iter()
+            .collect(),
+    };
     Ok(serde_json::to_string(&rows)?)
 }
 

@@ -742,12 +742,10 @@ pub(crate) fn enabled_using_status(
     connection: &Connection,
     status: &str,
 ) -> Result<Vec<String>, Error> {
-    Ok(load(connection, None)?
+    Ok(load_definitions(connection, true, None)?
         .into_iter()
-        .filter(|automation| {
-            automation.enabled && named_statuses(&automation.definition).contains(&status)
-        })
-        .map(|automation| automation.id)
+        .filter(|(_, definition)| named_statuses(definition).contains(&status))
+        .map(|(id, _)| id)
         .collect())
 }
 
@@ -781,6 +779,49 @@ pub(crate) fn has_newer_shape(body: &str) -> bool {
         .and_then(|rest| rest.strip_suffix(FENCE))
         .and_then(|json| serde_json::from_str::<Stored>(json).ok())
         .is_some_and(|stored| stored.schema_version > FIRST_SCHEMA_VERSION)
+}
+
+/// Decoded definition of one non-trashed Automation without loading validation tables.
+pub(crate) fn load_definition(
+    connection: &Connection,
+    id: &str,
+) -> Result<AutomationDefinition, Error> {
+    let found: Option<(String, String)> = connection
+        .prepare_cached("SELECT name, definition FROM automations WHERE id = ?1 AND trashed = 0")?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let (name, stored) = found.ok_or_else(|| Error::AutomationNotFound(id.to_owned()))?;
+    decode(name, &stored)
+}
+
+/// Decoded definitions of non-trashed Automations, newest first, without loading
+/// validation tables (`automation_agents` / `project_statuses`) or computing `problems`.
+pub(crate) fn load_definitions(
+    connection: &Connection,
+    only_enabled: bool,
+    id: Option<&str>,
+) -> Result<Vec<(String, AutomationDefinition)>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT a.id, a.name, a.definition
+           FROM automations a
+           LEFT JOIN automation_device_state d ON d.automation_id = a.id
+          WHERE a.trashed = 0
+            AND (?1 = 0 OR d.automation_id IS NOT NULL)
+            AND (?2 IS NULL OR a.id = ?2)
+          ORDER BY a.rowid DESC",
+    )?;
+    let rows = statement
+        .query_map(params![only_enabled, id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.into_iter()
+        .map(|(id, name, stored)| Ok((id, decode(name, &stored)?)))
+        .collect()
 }
 
 /// The Automations that are not deleted, newest first, or only the one with `id`.
@@ -911,16 +952,32 @@ pub(crate) fn create_arrived(connection: &Connection, id: &str) -> Result<(), Er
 /// on here and was deleted, or can no longer run as it now is, goes off here, as
 /// it does after such an edit on this device.
 pub(crate) fn switch_off_unfinished(connection: &Connection) -> Result<(), Error> {
-    connection.execute(
-        "DELETE FROM automation_device_state WHERE automation_id IN (SELECT id FROM automations WHERE trashed = 1)",
-        [],
-    )?;
-    for automation in load(connection, None)? {
-        if automation.enabled && !automation.can_be_on() {
-            connection.execute(
-                "DELETE FROM automation_device_state WHERE automation_id = ?1",
-                [&automation.id],
-            )?;
+    connection
+        .prepare_cached(
+            "DELETE FROM automation_device_state WHERE automation_id IN (SELECT id FROM automations WHERE trashed = 1)",
+        )?
+        .execute([])?;
+    let enabled: Vec<(String, String, String)> = connection
+        .prepare_cached(
+            "SELECT a.id, a.name, a.definition
+               FROM automation_device_state d
+               JOIN automations a ON a.id = d.automation_id
+              WHERE a.trashed = 0",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    if enabled.is_empty() {
+        return Ok(());
+    }
+    let existing = existing(connection)?;
+    let mut delete_state = connection
+        .prepare_cached("DELETE FROM automation_device_state WHERE automation_id = ?1")?;
+    for (id, name, stored) in enabled {
+        let definition = decode(name, &stored)?;
+        let can_be_on = definition.trigger != Some(Trigger::ByHand)
+            && problems(&definition, &existing).is_empty();
+        if !can_be_on {
+            delete_state.execute([&id])?;
         }
     }
     Ok(())
@@ -934,11 +991,25 @@ pub(crate) fn one(connection: &Connection, id: &str) -> Result<Automation, Error
 
 /// The names of the Automations with a step that runs this agent, newest first.
 pub(crate) fn using_agent(connection: &Connection, agent: &str) -> Result<Vec<String>, Error> {
-    Ok(load(connection, None)?
+    Ok(load_definitions(connection, false, None)?
         .into_iter()
-        .filter(|automation| uses_agent(&automation.definition.steps, agent))
-        .map(|automation| automation.definition.name)
+        .filter(|(_, definition)| uses_agent(&definition.steps, agent))
+        .map(|(_, definition)| definition.name)
         .collect())
+}
+
+fn collect_step_agents(steps: &[Step], agents: &mut HashSet<String>) {
+    for step in steps {
+        if let StepAction::RunAgent {
+            agent_id: Some(id), ..
+        } = &step.action
+        {
+            agents.insert(id.clone());
+        }
+        for path in step.action.paths() {
+            collect_step_agents(path, agents);
+        }
+    }
 }
 
 /// The Agents run by an Automation that works on the tickets of `project_id`: one
@@ -947,27 +1018,14 @@ pub(crate) fn agents_for_project(
     connection: &Connection,
     project_id: Option<&str>,
 ) -> Result<HashSet<String>, Error> {
-    fn collect(steps: &[Step], agents: &mut HashSet<String>) {
-        for step in steps {
-            if let StepAction::RunAgent {
-                agent_id: Some(id), ..
-            } = &step.action
-            {
-                agents.insert(id.clone());
-            }
-            for path in step.action.paths() {
-                collect(path, agents);
-            }
-        }
-    }
     let mut agents = HashSet::new();
-    for automation in load(connection, None)? {
-        let applies = automation.definition.conditions.iter().all(|condition| {
+    for (_, definition) in load_definitions(connection, false, None)? {
+        let applies = definition.conditions.iter().all(|condition| {
             !matches!(condition, Condition::Project { any_of }
                 if !any_of.iter().any(|id| Some(id.as_str()) == project_id))
         });
         if applies {
-            collect(&automation.definition.steps, &mut agents);
+            collect_step_agents(&definition.steps, &mut agents);
         }
     }
     Ok(agents)
@@ -1025,13 +1083,33 @@ impl Workspace {
     /// A new Automation with the same trigger, conditions and steps, named as a
     /// copy: "Triage copy", then "Triage copy 2", also when a copy is copied. Like
     /// any new Automation it is off, whatever the original is.
+    /// Names of non-trashed Automations using each agent ID, newest first.
+    pub fn automation_agent_usage(
+        &self,
+    ) -> Result<std::collections::HashMap<String, Vec<String>>, Error> {
+        let mut usage: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        for (_, definition) in load_definitions(&self.connection, false, None)? {
+            let mut agents = HashSet::new();
+            collect_step_agents(&definition.steps, &mut agents);
+            for agent_id in agents {
+                usage
+                    .entry(agent_id)
+                    .or_default()
+                    .push(definition.name.clone());
+            }
+        }
+        Ok(usage)
+    }
+
     pub fn duplicate_automation(&mut self, id: &str) -> Result<Automation, Error> {
-        let mut definition = one(&self.connection, id)?.definition;
+        let mut definition = load_definition(&self.connection, id)?;
         if !definition.name.is_empty() {
-            let taken: HashSet<String> = load(&self.connection, None)?
-                .into_iter()
-                .map(|automation| automation.definition.name)
-                .collect();
+            let taken: HashSet<String> = self
+                .connection
+                .prepare_cached("SELECT name FROM automations WHERE trashed = 0")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
             definition.name = copy_name(&definition.name, &taken);
         }
         // Step ids only have to be unique within one Automation, so the copy keeps them.
@@ -1075,39 +1153,89 @@ impl Workspace {
         // (committed on `Ok`) cannot express. It logs no Workspace event to fold.
         let transaction = crate::write_scope::begin_savepoint(&mut self.connection)?;
         crate::write_scope::lock(&transaction)?;
+        let Some((before_name, before_stored, enabled, arrived)) = transaction
+            .prepare_cached(
+                "SELECT a.name, a.definition, d.automation_id IS NOT NULL,
+                        EXISTS(SELECT 1 FROM automation_arrivals WHERE automation_id = a.id)
+                   FROM automations a
+                   LEFT JOIN automation_device_state d ON d.automation_id = a.id
+                  WHERE a.id = ?1 AND a.trashed = 0",
+            )?
+            .query_row([id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, bool>(3)?,
+                ))
+            })
+            .optional()?
+        else {
+            return Err(Error::AutomationNotFound(id.to_owned()));
+        };
+        let existing = existing(&transaction)?;
+        let new_problems = problems(&definition, &existing);
+        let can_be_on = new_problems.is_empty() && definition.trigger != Some(Trigger::ByHand);
+        if !may_switch_off && enabled && !can_be_on {
+            // Draft would switch a live Automation off: perform zero writes and
+            // assemble the current stored Automation directly in memory.
+            let before_definition = decode(before_name, &before_stored)?;
+            let before_problems = problems(&before_definition, &existing);
+            let has_ticket = before_definition
+                .trigger
+                .as_ref()
+                .is_none_or(Trigger::has_ticket);
+            let arrived_off =
+                arrived && !enabled && before_definition.trigger != Some(Trigger::ByHand);
+            drop(transaction);
+            return Ok(Automation {
+                id: id.to_owned(),
+                problems: before_problems,
+                has_ticket,
+                enabled,
+                arrived_off,
+                definition: before_definition,
+            });
+        }
         // A schedule counts again from a change to what starts the Automation, so
         // an old count never fires the new schedule at once. One that could not be
         // read before counts as changed.
-        let trigger_kept = one(&transaction, id)
-            .is_ok_and(|before| before.definition.trigger == definition.trigger);
-        if !trigger_kept {
-            transaction.execute(
-                "UPDATE automation_device_state SET schedule_from = NULL WHERE automation_id = ?1",
-                [id],
-            )?;
-        }
-        let changed = transaction.execute(
-            "UPDATE automations SET name = ?2, definition = ?3 WHERE id = ?1 AND trashed = 0",
-            params![id, definition.name, encode(&definition)?],
-        )?;
-        if changed == 0 {
-            return Err(Error::AutomationNotFound(id.to_owned()));
-        }
-        let mut automation = one(&transaction, id)?;
-        if automation.enabled && !automation.can_be_on() {
-            if !may_switch_off {
-                // Dropping the savepoint leaves the Automation as it was stored.
-                drop(transaction);
-                return one(&self.connection, id);
+        if enabled && can_be_on {
+            let trigger_kept = decode(before_name, &before_stored)
+                .is_ok_and(|before| before.trigger == definition.trigger);
+            if !trigger_kept {
+                transaction
+                    .prepare_cached(
+                        "UPDATE automation_device_state SET schedule_from = NULL WHERE automation_id = ?1",
+                    )?
+                    .execute([id])?;
             }
-            transaction.execute(
-                "DELETE FROM automation_device_state WHERE automation_id = ?1",
-                [id],
-            )?;
-            automation.enabled = false;
         }
+        let encoded = encode(&definition)?;
+        transaction
+            .prepare_cached(
+                "UPDATE automations SET name = ?2, definition = ?3 WHERE id = ?1 AND trashed = 0",
+            )?
+            .execute(params![id, definition.name, encoded])?;
+        let final_enabled = if enabled && !can_be_on {
+            transaction
+                .prepare_cached("DELETE FROM automation_device_state WHERE automation_id = ?1")?
+                .execute([id])?;
+            false
+        } else {
+            enabled
+        };
         transaction.commit()?;
-        Ok(automation)
+        let has_ticket = definition.trigger.as_ref().is_none_or(Trigger::has_ticket);
+        let arrived_off = arrived && !enabled && definition.trigger != Some(Trigger::ByHand);
+        Ok(Automation {
+            id: id.to_owned(),
+            problems: new_problems,
+            has_ticket,
+            enabled: final_enabled,
+            arrived_off,
+            definition,
+        })
     }
 
     /// A deleted Automation is also off, and its Queued and Running runs end: it

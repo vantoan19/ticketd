@@ -4,13 +4,26 @@
 //! - Keys follow each struct's declaration order. `serde_json::Value` sorts its keys,
 //!   so output is built from typed values (never from `json!` or a `Value` round trip).
 
-use serde::{Deserialize, Serialize, Serializer, de};
-use serde_json::value::RawValue;
+use serde::{Serialize, Serializer};
 use ticketd_core::{
     Attachment, AttachmentSearchResult, AttachmentUsage, TicketWithUpdate, WriteResult,
 };
 
 type Failure = Box<dyn std::error::Error>;
+
+/// Serialize `value` as compact JSON followed by a newline directly into `output`
+/// through a buffered writer, avoiding an intermediate `String` allocation.
+pub fn write_json(
+    output: &mut impl std::io::Write,
+    value: &(impl Serialize + ?Sized),
+) -> Result<(), Failure> {
+    use std::io::Write as _;
+    let mut writer = std::io::BufWriter::new(output);
+    serde_json::to_writer(&mut writer, value)?;
+    writer.write_all(b"\n")?;
+    writer.flush()?;
+    Ok(())
+}
 
 /// What a write prints when it has no record to return.
 pub fn ok() -> String {
@@ -73,54 +86,232 @@ pub struct UpdateRow<'a>(pub &'a TicketWithUpdate);
 
 impl Serialize for UpdateRow<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::{Error, SerializeStruct};
-        let ticket = serde_json::to_string(&self.0.ticket).map_err(S::Error::custom)?;
-        let fields: Fields = serde_json::from_str(&ticket).map_err(S::Error::custom)?;
+        use serde::ser::SerializeStruct;
         let mut row = serializer.serialize_struct("UpdateRow", 2)?;
-        row.serialize_field("ticket", &fields.without("latest_update"))?;
+        row.serialize_field(
+            "ticket",
+            &OmitField {
+                value: &self.0.ticket,
+                omit: "latest_update",
+            },
+        )?;
         row.serialize_field("latest_update", &self.0.latest_update)?;
         row.end()
     }
 }
 
-/// A JSON object's members in the order they were written.
-struct Fields(Vec<(String, Box<RawValue>)>);
+/// A slice of `list --latest-update` or `search --latest-update` rows serialized
+/// directly without allocating an intermediate `Vec`.
+pub struct UpdateRows<'a>(pub &'a [TicketWithUpdate]);
 
-impl Fields {
-    fn without<'a>(&'a self, key: &'a str) -> impl Serialize + 'a {
-        struct Kept<'a>(&'a Fields, &'a str);
-        impl Serialize for Kept<'_> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                serializer.collect_map(
-                    self.0
-                        .0
-                        .iter()
-                        .filter(|(name, _)| name != self.1)
-                        .map(|(name, value)| (name, value)),
-                )
-            }
-        }
-        Kept(self, key)
+impl Serialize for UpdateRows<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(UpdateRow))
     }
 }
 
-impl<'de> Deserialize<'de> for Fields {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Members;
-        impl<'de> de::Visitor<'de> for Members {
-            type Value = Fields;
-            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("a JSON object")
-            }
-            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Fields, A::Error> {
-                let mut fields = Vec::new();
-                while let Some(entry) = map.next_entry()? {
-                    fields.push(entry);
-                }
-                Ok(Fields(fields))
-            }
+struct OmitField<'a, T> {
+    value: &'a T,
+    omit: &'static str,
+}
+
+impl<T: Serialize> Serialize for OmitField<'_, T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.value.serialize(OmitFieldSerializer {
+            inner: serializer,
+            omit: self.omit,
+        })
+    }
+}
+
+struct OmitFieldSerializer<S> {
+    inner: S,
+    omit: &'static str,
+}
+
+struct OmitFieldStruct<SS> {
+    inner: SS,
+    omit: &'static str,
+}
+
+impl<SS: serde::ser::SerializeStruct> serde::ser::SerializeStruct for OmitFieldStruct<SS> {
+    type Ok = SS::Ok;
+    type Error = SS::Error;
+
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        if key == self.omit {
+            return Ok(());
         }
-        deserializer.deserialize_map(Members)
+        self.inner.serialize_field(key, value)
+    }
+
+    fn skip_field(&mut self, key: &'static str) -> Result<(), Self::Error> {
+        if key == self.omit {
+            return Ok(());
+        }
+        self.inner.skip_field(key)
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.inner.end()
+    }
+}
+
+impl<S: Serializer> Serializer for OmitFieldSerializer<S> {
+    type Ok = S::Ok;
+    type Error = S::Error;
+    type SerializeSeq = S::SerializeSeq;
+    type SerializeTuple = S::SerializeTuple;
+    type SerializeTupleStruct = S::SerializeTupleStruct;
+    type SerializeTupleVariant = S::SerializeTupleVariant;
+    type SerializeMap = S::SerializeMap;
+    type SerializeStruct = OmitFieldStruct<S::SerializeStruct>;
+    type SerializeStructVariant = S::SerializeStructVariant;
+
+    fn serialize_bool(self, v: bool) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_bool(v)
+    }
+    fn serialize_i8(self, v: i8) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_i8(v)
+    }
+    fn serialize_i16(self, v: i16) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_i16(v)
+    }
+    fn serialize_i32(self, v: i32) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_i32(v)
+    }
+    fn serialize_i64(self, v: i64) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_i64(v)
+    }
+    fn serialize_i128(self, v: i128) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_i128(v)
+    }
+    fn serialize_u8(self, v: u8) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_u8(v)
+    }
+    fn serialize_u16(self, v: u16) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_u16(v)
+    }
+    fn serialize_u32(self, v: u32) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_u32(v)
+    }
+    fn serialize_u64(self, v: u64) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_u64(v)
+    }
+    fn serialize_u128(self, v: u128) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_u128(v)
+    }
+    fn serialize_f32(self, v: f32) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_f32(v)
+    }
+    fn serialize_f64(self, v: f64) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_f64(v)
+    }
+    fn serialize_char(self, v: char) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_char(v)
+    }
+    fn serialize_str(self, v: &str) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_str(v)
+    }
+    fn serialize_bytes(self, v: &[u8]) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_bytes(v)
+    }
+    fn serialize_none(self) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_none()
+    }
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_some(value)
+    }
+    fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_unit()
+    }
+    fn serialize_unit_struct(self, name: &'static str) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_unit_struct(name)
+    }
+    fn serialize_unit_variant(
+        self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+    ) -> Result<Self::Ok, Self::Error> {
+        self.inner
+            .serialize_unit_variant(name, variant_index, variant)
+    }
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        name: &'static str,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        self.inner.serialize_newtype_struct(name, value)
+    }
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        self.inner
+            .serialize_newtype_variant(name, variant_index, variant, value)
+    }
+    fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        self.inner.serialize_seq(len)
+    }
+    fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, Self::Error> {
+        self.inner.serialize_tuple(len)
+    }
+    fn serialize_tuple_struct(
+        self,
+        name: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeTupleStruct, Self::Error> {
+        self.inner.serialize_tuple_struct(name, len)
+    }
+    fn serialize_tuple_variant(
+        self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+        self.inner
+            .serialize_tuple_variant(name, variant_index, variant, len)
+    }
+    fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+        self.inner.serialize_map(len)
+    }
+    fn serialize_struct(
+        self,
+        name: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeStruct, Self::Error> {
+        Ok(OmitFieldStruct {
+            inner: self.inner.serialize_struct(name, len.saturating_sub(1))?,
+            omit: self.omit,
+        })
+    }
+    fn serialize_struct_variant(
+        self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeStructVariant, Self::Error> {
+        self.inner
+            .serialize_struct_variant(name, variant_index, variant, len)
+    }
+    fn collect_str<T: ?Sized + std::fmt::Display>(
+        self,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        self.inner.collect_str(value)
+    }
+    fn is_human_readable(&self) -> bool {
+        self.inner.is_human_readable()
     }
 }
 

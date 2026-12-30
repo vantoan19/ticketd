@@ -1507,3 +1507,137 @@ fn no_credential_or_signature_is_in_anything_that_prints() {
     let credentials = bench.credentials.credentials().unwrap();
     assert!(!format!("{credentials:?}").contains("secret-key-of-the-simulator"));
 }
+
+#[test]
+fn list_records_skips_attachments_and_still_verifies_the_folder_marker() {
+    let bench = Bench::new();
+    bench.sim.page_size(50);
+    let spy = Spy::over(&bench.sim);
+    let remote = S3Remote::new(target(), "ticketd/", &bench.credentials, &spy).unwrap();
+    let folder = bench.folder();
+    let attachments_prefix = format!("ticketd/{folder}/attachments/");
+    for i in 0..260 {
+        let key = RemoteKey::new(RemoteKind::Attachment, format!("att-{i:04}"));
+        let object = format!("{attachments_prefix}{}.bin", key.id);
+        bench.sim.put_foreign(&object, b"payload");
+    }
+    let ticket_keys: Vec<_> = (0..12)
+        .map(|i| RemoteKey::new(RemoteKind::Ticket, format!("ticket-{i:02}")))
+        .collect();
+    for key in &ticket_keys {
+        put(&remote, &folder, key, None, b"{}").unwrap();
+    }
+    let device_key = RemoteKey::new(RemoteKind::Devices, "dev-1");
+    put(&remote, &folder, &device_key, None, b"{}").unwrap();
+
+    spy.seen.lock().unwrap().clear();
+    let all: Vec<_> = remote
+        .list(&folder)
+        .unwrap()
+        .into_iter()
+        .filter(|file| file.key.kind != RemoteKind::Attachment)
+        .collect();
+    let full_requests = spy.seen.lock().unwrap().len();
+
+    spy.seen.lock().unwrap().clear();
+    let records = remote.list_records(&folder).unwrap();
+    let seen = spy.seen.lock().unwrap();
+    let record_requests = seen.len();
+    let listed_attachments = seen
+        .iter()
+        .filter(|req| {
+            req.method == "GET" && req.url.contains("versions") && req.url.contains("attachments")
+        })
+        .count();
+    drop(seen);
+
+    assert_eq!(records, all);
+    assert_eq!(listed_attachments, 0);
+    assert!(
+        record_requests < full_requests,
+        "expected fewer requests ({record_requests}) than full list ({full_requests})"
+    );
+
+    bench
+        .sim
+        .delete(&format!("ticketd/{folder}/.ticketd-folder"));
+    assert_eq!(
+        remote.list_records(&folder).unwrap_err(),
+        RemoteError::FolderMissing
+    );
+    assert_eq!(
+        remote.write(
+            &folder,
+            &device_key,
+            "dev-1.json",
+            None,
+            &mut std::io::Cursor::new(b"{}"),
+        ),
+        Err(RemoteError::FolderMissing)
+    );
+}
+
+#[test]
+fn list_records_lists_many_subfolders_concurrently_with_parity_and_errors() {
+    let bench = Bench::new();
+    let spy = Spy::over(&bench.sim);
+    let remote = S3Remote::new(target(), "ticketd/", &bench.credentials, &spy).unwrap();
+    let folder = bench.folder();
+    let keys = [
+        RemoteKey::new(RemoteKind::Ticket, "t-1"),
+        RemoteKey::new(RemoteKind::Document, "d-1"),
+        RemoteKey::new(RemoteKind::Board, "b-1"),
+        RemoteKey::new(RemoteKind::Note, "n-1"),
+        RemoteKey::new(RemoteKind::Plan, "p-1"),
+        RemoteKey::new(RemoteKind::Project, "pr-1"),
+        RemoteKey::new(RemoteKind::Automation, "au-1"),
+        RemoteKey::new(RemoteKind::AutomationAgent, "aa-1"),
+        RemoteKey::new(RemoteKind::AgentMemory, "am-1"),
+        RemoteKey::new(RemoteKind::Devices, "dev-1"),
+        RemoteKey::new(RemoteKind::Artifact, "art-1"),
+    ];
+    for key in &keys {
+        put(&remote, &folder, key, None, b"{}").unwrap();
+    }
+    let expected: Vec<_> = remote
+        .list(&folder)
+        .unwrap()
+        .into_iter()
+        .filter(|file| file.key.kind != RemoteKind::Attachment)
+        .collect();
+    let actual = remote.list_records(&folder).unwrap();
+    assert_eq!(actual, expected);
+
+    // A failure on any single subfolder prefix propagates instead of silently dropping records.
+    struct FailPrefix<'a> {
+        inner: &'a S3Sim,
+        needle: &'a str,
+    }
+    impl S3Transport for FailPrefix<'_> {
+        fn send(&self, request: S3Request) -> Result<S3Response, S3TransportError> {
+            if request.method == "GET"
+                && request.url.contains("versions")
+                && request.url.contains(self.needle)
+            {
+                return Ok(S3Response {
+                    status: 503,
+                    headers: vec![],
+                    body: b"<Error><Code>SlowDown</Code></Error>".to_vec(),
+                });
+            }
+            self.inner.send(request)
+        }
+    }
+    let failing = FailPrefix {
+        inner: &bench.sim,
+        needle: "plans",
+    };
+    let failing_remote = S3Remote::new(target(), "ticketd/", &bench.credentials, &failing)
+        .unwrap()
+        .with_pause(|_| {});
+    let err = failing_remote.list_records(&folder).unwrap_err();
+    assert!(
+        matches!(err, RemoteError::RateLimited { .. } | RemoteError::Other(_)),
+        "{err:?}"
+    );
+}

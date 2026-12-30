@@ -8,6 +8,7 @@ import { Command as CommandPrimitive, useCommandState } from "cmdk";
 import { cn } from "cn";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { scrollHost } from "@/components/ui/scroll-host";
+import "./command.css";
 import { Kbd } from "@/components/ui/kbd";
 import { HighlightGroup } from "@/components/ui/highlight-group";
 import { RowHighlight } from "@/components/ui/row-highlight";

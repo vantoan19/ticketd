@@ -1,7 +1,7 @@
 /** A field's value and a ticket type, drawn the way the ticket draws them. */
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { tagGlyph } from "@/features/settings/tags/tag-glyphs";
-import { AssignedFace } from "@/features/tickets/AgentPicker";
+import { tagGlyphIcon } from "@/features/settings/tags/tag-glyph-icon";
+import { AssignedFace } from "@/features/tickets/AssignedFace";
 import { FIELD_ICONS, optionPill } from "@/features/tickets/field-look";
 import "@/features/tickets/fields.css";
 import { fieldWords } from "@/features/tickets/fields";
@@ -84,10 +84,10 @@ export function TypeNames({
     names.length === 1
       ? types.find(({ name }) => name === names[0])?.icon
       : null;
-  const glyph = icon?.kind === "builtin" ? tagGlyph(icon.glyph) : undefined;
+  const glyph = icon?.kind === "builtin" ? tagGlyphIcon(icon.glyph) : undefined;
   return (
     <>
-      {glyph && <DesktopIcon name={glyph.icon} size={14} />}
+      {glyph && <DesktopIcon name={glyph} size={14} />}
       <span className="truncate">
         {names.length > 2 ? `${names.length} types` : names.join(", ")}
       </span>

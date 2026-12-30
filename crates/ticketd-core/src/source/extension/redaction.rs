@@ -9,6 +9,29 @@ use serde_json::Value;
 
 const MARKER: &[u8] = b"[redacted]";
 
+/// Lowercases uppercase ASCII `%XX` hex escapes without compiling a regex.
+fn lowercase_percent_hex(input: &str) -> Vec<u8> {
+    let bytes = input.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && matches!(bytes[index + 1], b'0'..=b'9' | b'A'..=b'F')
+            && matches!(bytes[index + 2], b'0'..=b'9' | b'A'..=b'F')
+        {
+            output.push(b'%');
+            output.push(bytes[index + 1].to_ascii_lowercase());
+            output.push(bytes[index + 2].to_ascii_lowercase());
+            index += 3;
+        } else {
+            output.push(bytes[index]);
+            index += 1;
+        }
+    }
+    output
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Redactions(Arc<Mutex<Patterns>>);
 
@@ -34,7 +57,6 @@ impl Redactions {
     fn register_values<'a>(&self, values: impl IntoIterator<Item = &'a str>, credential: bool) {
         let mut patterns = self.0.lock().unwrap_or_else(|error| error.into_inner());
         let before = patterns.values.len();
-        let lower_percent = regex::Regex::new("%[0-9A-F]{2}");
         for value in values {
             if value.is_empty() {
                 continue;
@@ -56,19 +78,9 @@ impl Redactions {
                 quoted.as_bytes()[1..quoted.len() - 1].to_vec(),
                 url.as_bytes().to_vec(),
                 percent_space.as_bytes().to_vec(),
+                lowercase_percent_hex(&url),
+                lowercase_percent_hex(&percent_space),
             ];
-            if let Ok(lower_percent) = &lower_percent {
-                for encoded in [&url, &percent_space] {
-                    variants.push(
-                        lower_percent
-                            .replace_all(encoded, |matched: &regex::Captures<'_>| {
-                                matched[0].to_ascii_lowercase()
-                            })
-                            .into_owned()
-                            .into_bytes(),
-                    );
-                }
-            }
             for engine in [
                 general_purpose::STANDARD,
                 general_purpose::STANDARD_NO_PAD,

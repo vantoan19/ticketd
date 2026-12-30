@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { Circle } from "@/lib/icons";
-import { statusIcons } from "./status-icons";
+import { fallbackStatusIcon, statusIcons } from "./status-icons";
 import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
 
 // The colors a status kind already has keep their icon token; the rest are tags'.
@@ -49,7 +48,7 @@ export function StatusIcon({
       previousStatus.current = status;
     }
   }, [status]);
-  const Icon = statusIcons[status] ?? Circle;
+  const Icon = statusIcons[status] ?? fallbackStatusIcon;
   const tint = color && {
     "data-color": color,
     // Inline, so it wins over every place that colors a status by kind.

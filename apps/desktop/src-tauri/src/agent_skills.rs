@@ -67,23 +67,31 @@ fn describe(agent: &'static Agent, home: &Path) -> AgentSkill {
 }
 
 /// Rewrites the copies ticketd installed and nobody edited, so an update never
-/// leaves an agent with an old skill. Runs once per launch, in the background;
-/// edited copies and agents without a copy are left alone.
-pub fn refresh_at_launch() {
-    blocking(|| {
-        let Ok(home) = agent_skills::user_home() else {
-            return;
-        };
-        for refreshed in refresh_in(&home, cfg!(debug_assertions), harness_env) {
-            match refreshed.result {
-                Ok(()) => tracing::info!(agent = refreshed.agent.name, "updated the ticketd skill"),
-                Err(error) => tracing::warn!(
-                    agent = refreshed.agent.name,
-                    %error,
-                    "could not update the ticketd skill"
-                ),
+/// leaves an agent with an old skill. Runs once per launch, in the background after
+/// first paint; edited copies and agents without a copy are left alone.
+pub(crate) fn refresh_at_launch(mut startup: crate::StartupGate) {
+    tauri::async_runtime::spawn(async move {
+        startup
+            .wait_staggered(std::time::Duration::from_millis(1_500))
+            .await;
+        let _ = blocking(|| {
+            let Ok(home) = agent_skills::user_home() else {
+                return;
+            };
+            for refreshed in refresh_in(&home, cfg!(debug_assertions), harness_env) {
+                match refreshed.result {
+                    Ok(()) => {
+                        tracing::info!(agent = refreshed.agent.name, "updated the ticketd skill")
+                    }
+                    Err(error) => tracing::warn!(
+                        agent = refreshed.agent.name,
+                        %error,
+                        "could not update the ticketd skill"
+                    ),
+                }
             }
-        }
+        })
+        .await;
     });
 }
 

@@ -2,14 +2,217 @@
 //! sends. Each operation is one of the board's own changes; this module only
 //! runs them together and marks what an agent wrote.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::whiteboard_trash::writable;
-use crate::whiteboards::{Writer, apply, attribute, read_note};
-use crate::{Error, MoveTarget, NewNote, Note, NoteChange, Place, Workspace};
+use crate::whiteboards::{
+    NOTE_WIDTH, NoteWrite, SCRATCHPAD_BOARD_ID, Writer, apply, attribute, read_note,
+};
+use crate::{Error, MoveTarget, Note, NoteChange, Workspace};
+
+const COLUMNS: [i64; 3] = [84, 348, 612];
+const COLUMNS_END: i64 = 868;
+const GAP: i64 = 16;
+const LINKS_HEIGHT: i64 = 28;
+const TOP: i64 = 64;
+const ROW: i64 = 112;
+const BOARD_COLUMNS: [i64; 4] = [84, 348, 612, 876];
+const WIDTHS: std::ops::RangeInclusive<i64> = 160..=560;
+const REACH: i64 = 1_000_000;
+const COLORS: [&str; 6] = ["red", "orange", "yellow", "green", "teal", "purple"];
+
+#[derive(Debug, Clone, Copy)]
+struct Bounds {
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+}
+
+impl Bounds {
+    fn of(note: &Note) -> Self {
+        Self {
+            x: note.x,
+            y: note.y,
+            width: note.width,
+            height: estimated_height(&note.body, note.width)
+                + foot_height(&note.tags, note.author.is_some()),
+        }
+    }
+
+    fn covers(&self, x: i64, y: i64, width: i64, height: i64) -> bool {
+        x < self.x + self.width + GAP
+            && x + width + GAP > self.x
+            && y < self.y + self.height + GAP
+            && y + height + GAP > self.y
+    }
+}
+
+type PlacementCache = HashMap<String, (Vec<Bounds>, bool)>;
+
+struct BatchActor {
+    writer: Option<Writer>,
+    has_chat_writer: bool,
+    chat_receipt_id: Option<String>,
+}
+
+fn written(body: &str) -> Result<&str, Error> {
+    let body = body.trim_end();
+    if body.trim().is_empty() {
+        return Err(Error::EmptyNote);
+    }
+    Ok(body)
+}
+
+fn foot_height(tags: &[String], named: bool) -> i64 {
+    if tags.is_empty() && !named { 0 } else { 28 }
+}
+
+fn estimated_height(body: &str, width: i64) -> i64 {
+    let per_line = ((width - 28) * 100 / 72).max(10);
+    let (mut lines, mut written, mut pictures) = (0, 0, 0);
+    let mut fenced = false;
+    for raw in body.lines() {
+        let line = raw.trim();
+        pictures += line.matches("![").count() as i64;
+        if line.starts_with("![") && line.ends_with(')') {
+            continue;
+        }
+        fenced ^= line.starts_with("```") || line.starts_with("~~~");
+        if line.is_empty() && !fenced {
+            continue;
+        }
+        written += 1;
+        let indent = (raw.len() - raw.trim_start().len()) as i64;
+        let marked = line.starts_with(['-', '*', '+', '>'])
+            || line.starts_with(|c: char| c.is_ascii_digit());
+        let per_line = if line.starts_with('|') {
+            (per_line / (line.matches('|').count() as i64 - 1).max(1)).max(1)
+        } else {
+            (per_line - 10 * indent - if marked { 25 } else { 0 }).max(10)
+        };
+        let mut used = 0;
+        lines += 1;
+        for word in line.split_whitespace() {
+            let size: i64 = word.chars().map(tenths).sum();
+            if used > 0 && used + 10 + size <= per_line {
+                used += 10 + size;
+                continue;
+            }
+            if used > 0 {
+                lines += 1;
+            }
+            lines += (size - 1).max(0) / per_line;
+            used = (size - 1).max(0) % per_line + 1;
+        }
+    }
+    if lines == 0 && pictures > 0 {
+        return pictures * 150;
+    }
+    24 + 20 * lines + 8 * (written - 1).max(0) + 150 * pictures
+}
+
+fn tenths(character: char) -> i64 {
+    match character {
+        'M' | 'W' | 'm' | 'w' | '@' => 14,
+        '\u{1100}'..='\u{115F}' | '\u{2E80}'..='\u{A4CF}' | '\u{AC00}'..='\u{D7A3}' => 20,
+        '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FF60}' | '\u{1F300}'..='\u{1FAFF}' => 20,
+        c if c.is_uppercase() => 12,
+        _ => 10,
+    }
+}
+
+fn wells(notes: &[Note]) -> Vec<Bounds> {
+    let mut groups = BTreeMap::<&str, (i64, i64, i64, i64)>::new();
+    for note in notes {
+        let Some(group) = note.group.as_deref() else {
+            continue;
+        };
+        let b = Bounds::of(note);
+        let (right, bottom) = (b.x + b.width, b.y + b.height);
+        let all = groups.entry(group).or_insert((b.x, b.y, right, bottom));
+        *all = (
+            all.0.min(b.x),
+            all.1.min(b.y),
+            all.2.max(right),
+            all.3.max(bottom),
+        );
+    }
+    groups
+        .into_values()
+        .map(|(left, top, right, bottom)| Bounds {
+            x: left - 8,
+            y: top - 44,
+            width: right - left + 16,
+            height: bottom - top + 52,
+        })
+        .collect()
+}
+
+fn taken_on(c: &Connection, board_id: &str, notes: &[Note]) -> Result<Vec<Bounds>, Error> {
+    let linked = crate::note_links::linked_notes(c, board_id)?;
+    let mut taken: Vec<Bounds> = notes
+        .iter()
+        .map(|note| {
+            let mut bounds = Bounds::of(note);
+            if linked.contains(&note.id) && note.tags.is_empty() && note.author.is_none() {
+                bounds.height += LINKS_HEIGHT;
+            }
+            bounds
+        })
+        .collect();
+    taken.extend(wells(notes));
+    Ok(taken)
+}
+
+fn on_top(taken: &[Bounds], height: i64) -> (i64, i64) {
+    let in_columns = |b: &&Bounds| b.x < COLUMNS_END && b.x + b.width > COLUMNS[0] - GAP;
+    let Some(top) = taken.iter().filter(in_columns).map(|b| b.y).min() else {
+        return (COLUMNS[0], TOP);
+    };
+    let free = |x: i64| !taken.iter().any(|b| b.covers(x, top, NOTE_WIDTH, height));
+    match COLUMNS.into_iter().find(|x| free(*x)) {
+        Some(x) => (x, top),
+        None => (COLUMNS[0], top - ROW.max((height + GAP + 7) / 8 * 8)),
+    }
+}
+
+fn spot(taken: &[Bounds], (width, height): (i64, i64)) -> (i64, i64) {
+    let mut best: Option<(i64, i64)> = None;
+    let mut intervals = Vec::new();
+    for x in BOARD_COLUMNS {
+        intervals.clear();
+        for b in taken {
+            if x < b.x + b.width + GAP && x + width + GAP > b.x {
+                let hi = b.y + b.height + GAP;
+                if hi > TOP {
+                    intervals.push((b.y - height - GAP + 1, hi));
+                }
+            }
+        }
+        intervals.sort_unstable_by_key(|&(lo, _)| lo);
+        let mut y = TOP;
+        for &(lo, hi) in &intervals {
+            if lo > y {
+                break;
+            }
+            if hi > y {
+                y = TOP + (hi - TOP + 7).div_euclid(8) * 8;
+            }
+        }
+        if best.is_none_or(|(_, best_y)| y < best_y) {
+            best = Some((x, y));
+            if y == TOP {
+                break;
+            }
+        }
+    }
+    best.unwrap_or((BOARD_COLUMNS[0], TOP))
+}
 
 /// One change. Where an operation takes a board, note or group ID, `$name`
 /// stands for what an earlier operation of the same batch made.
@@ -192,20 +395,32 @@ impl Workspace {
         }
         // Who the write is for when it is not the person: the agent named, else the
         // Harness of the Chat the command line runs in.
+        let origin_chat = crate::chats::origin_chat(&self.connection)?;
+        let chat_id = crate::chats::writer_chat(&self.connection)?;
+        let has_chat_writer = origin_chat.is_some();
+        let chat_receipt_id = if has_chat_writer {
+            chat_id.clone()
+        } else {
+            None
+        };
         let harness = match crate::history::clean_agent(agent) {
             Some(name) => Some(name.to_owned()),
-            None => crate::chats::origin_chat(&self.connection)?.map(|chat| chat.0),
+            None => origin_chat.map(|chat| chat.0),
         };
-        let chat_id = crate::chats::writer_chat(&self.connection)?;
-        let writer = harness.map(|harness| Writer { harness, chat_id });
+        let actor = BatchActor {
+            writer: harness.map(|harness| Writer { harness, chat_id }),
+            has_chat_writer,
+            chat_receipt_id,
+        };
         self.in_write_scope(|workspace| {
             let mut names = Names::default();
+            let mut placements = PlacementCache::new();
             operations
                 .into_iter()
                 .enumerate()
                 .map(|(index, operation)| {
                     workspace
-                        .apply_board_operation(operation, writer.as_ref(), &mut names)
+                        .apply_board_operation(operation, &actor, &mut names, &mut placements)
                         .map_err(|source| Error::BatchOperation {
                             index,
                             source: Box::new(source),
@@ -218,12 +433,15 @@ impl Workspace {
     fn apply_board_operation(
         &mut self,
         operation: BoardOperation,
-        writer: Option<&Writer>,
+        actor: &BatchActor,
         names: &mut Names,
+        placements: &mut PlacementCache,
     ) -> Result<BoardOperationResult, Error> {
+        let writer = actor.writer.as_ref();
         Ok(match operation {
             BoardOperation::CreateBoard { name, title } => {
                 let board = self.create_board(&title)?;
+                placements.insert(board.id.clone(), (Vec::new(), true));
                 names.keep(name, &board.id)?;
                 BoardOperationResult {
                     board: Some(board.id),
@@ -249,42 +467,115 @@ impl Workspace {
                 color,
                 tags,
             } => {
-                let place = match (x, y) {
-                    (Some(x), Some(y)) => Place::At { x, y },
-                    (None, None) => Place::Free {
-                        after: None,
-                        view_width: None,
-                    },
+                let explicit_place = match (x, y) {
+                    (Some(x), Some(y)) => Some((x, y)),
+                    (None, None) => None,
                     _ => {
                         return Err(Error::InvalidBatch(
                             "give both x and y, or neither to take free space".into(),
                         ));
                     }
                 };
-                let note = self.add_note(
-                    &names.get(&board)?,
-                    NewNote {
+                let board_id = names.get(&board)?;
+                let body = written(&body)?;
+                if !placements.contains_key(&board_id) {
+                    let exists: bool = self
+                        .connection
+                        .prepare_cached(
+                            "SELECT EXISTS(SELECT 1 FROM boards WHERE id = ?1 AND NOT trashed)",
+                        )?
+                        .query_row([&board_id], |row| row.get(0))?;
+                    if !exists {
+                        return Err(Error::BoardNotFound(board_id));
+                    }
+                    placements.insert(board_id.clone(), (Vec::new(), false));
+                }
+                let (x, y) = match explicit_place {
+                    Some(xy) => xy,
+                    None => {
+                        let Some(entry) = placements.get_mut(&board_id) else {
+                            return Err(Error::BoardNotFound(board_id));
+                        };
+                        if !entry.1 {
+                            let notes = self.board_notes(&board_id)?;
+                            entry.0 = taken_on(&self.connection, &board_id, &notes)?;
+                            entry.1 = true;
+                        }
+                        let height = estimated_height(body, NOTE_WIDTH)
+                            + foot_height(&tags, actor.has_chat_writer);
+                        if board_id == SCRATCHPAD_BOARD_ID {
+                            on_top(&entry.0, height)
+                        } else {
+                            spot(&entry.0, (NOTE_WIDTH, height))
+                        }
+                    }
+                };
+                let has_change = width.is_some() || color.is_some();
+                let color = match color.as_deref() {
+                    None | Some("") => None,
+                    Some(name) if COLORS.contains(&name) => Some(name),
+                    Some(name) => return Err(Error::UnknownNoteColor(name.to_owned())),
+                };
+                let note_width =
+                    width.map_or(NOTE_WIDTH, |w| w.clamp(*WIDTHS.start(), *WIDTHS.end()));
+                let id = Uuid::new_v4().to_string();
+                let clamped_x = x.clamp(-REACH, REACH);
+                let clamped_y = y.clamp(-REACH, REACH);
+                self.connection
+                    .prepare_cached(
+                        "INSERT INTO notes (id, board_id, body, x, y, width, color, created_at, changed_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                                 CASE WHEN ?8 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END)",
+                    )?
+                    .execute(params![
+                        id,
+                        board_id,
                         body,
-                        place,
-                        tags,
-                        from: None,
-                        copy_of: None,
-                    },
-                )?;
-                if width.is_some() || color.is_some() {
-                    self.change_notes(vec![NoteChange {
-                        id: note.id.clone(),
-                        width,
+                        clamped_x,
+                        clamped_y,
+                        note_width,
                         color,
-                        ..Default::default()
-                    }])?;
+                        has_change,
+                    ])?;
+                crate::embedded_attachments::index(&self.connection, &id, body)?;
+                for tag in &tags {
+                    crate::note_tags::add(&self.connection, &id, tag, false)?;
                 }
                 if let Some(writer) = writer {
                     let chat = writer.chat_id.as_deref();
-                    attribute(&self.connection, &note.id, &writer.harness, chat)?;
+                    attribute(&self.connection, &id, &writer.harness, chat)?;
                 }
-                names.keep(name, &note.id)?;
-                vec![note].into()
+                if let Some(chat_id) = actor.chat_receipt_id.as_deref() {
+                    crate::chats::record_note_write(
+                        &self.connection,
+                        chat_id,
+                        &NoteWrite::Added {
+                            board_id: board_id.clone(),
+                            id: id.clone(),
+                            beside: false,
+                        },
+                    )?;
+                }
+                if let Some((taken, true)) = placements.get_mut(&board_id) {
+                    let final_height = estimated_height(body, note_width)
+                        + foot_height(&tags, writer.is_some() || actor.has_chat_writer);
+                    taken.push(Bounds {
+                        x: clamped_x,
+                        y: clamped_y,
+                        width: note_width,
+                        height: final_height,
+                    });
+                }
+                names.keep(name, &id)?;
+                BoardOperationResult {
+                    notes: vec![WrittenNote {
+                        id,
+                        board_id,
+                        x: clamped_x,
+                        y: clamped_y,
+                    }],
+                    ..Default::default()
+                }
             }
             BoardOperation::Change {
                 note,
@@ -325,6 +616,7 @@ impl Workspace {
                         },
                         other => other,
                     })?;
+                placements.remove(&before.board_id);
                 match changed.beside {
                     Some(beside) => BoardOperationResult {
                         notice: Some(format!(
@@ -348,6 +640,7 @@ impl Workspace {
                 for tag in &remove {
                     self.tag_notes(&ids, tag, false)?;
                 }
+                placements.clear();
                 self.written(&ids)?
             }
             BoardOperation::Group { name, notes, title } => {
@@ -357,6 +650,7 @@ impl Workspace {
                     let board = read_note(&self.connection, &ids[0])?.board_id;
                     self.rename_group(&board, &group.id, &title)?;
                 }
+                placements.clear();
                 names.keep(name, &group.id)?;
                 BoardOperationResult {
                     group: Some(group.id),
@@ -397,10 +691,19 @@ impl Workspace {
                     }
                 }
                 self.move_notes(&ids, MoveTarget::Board { id: board })?;
+                placements.clear();
                 self.written(&ids)?
             }
-            BoardOperation::Trash { notes } => self.trash(&names.all(&notes)?, true)?,
-            BoardOperation::Restore { notes } => self.trash(&names.all(&notes)?, false)?,
+            BoardOperation::Trash { notes } => {
+                let result = self.trash(&names.all(&notes)?, true)?;
+                placements.clear();
+                result
+            }
+            BoardOperation::Restore { notes } => {
+                let result = self.trash(&names.all(&notes)?, false)?;
+                placements.clear();
+                result
+            }
         })
     }
 

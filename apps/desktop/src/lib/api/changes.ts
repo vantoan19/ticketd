@@ -1,8 +1,7 @@
 import { invoke } from "@/lib/api/bridge-failure";
-import { lazySchema } from "@/lib/api/lazy-schema";
-import { z } from "zod";
+import { g } from "@/lib/wire-guard";
 
-const tokenSchema = lazySchema(() => z.number().int());
+const tokenSchema = g.number().int();
 
 export const changesClient = {
   /** A number that moves whenever any workspace data changes, from any writer. */

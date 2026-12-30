@@ -15,7 +15,10 @@ import {
 // resize moves its edges with the window (nothing animates while a panel is
 // being resized, DESIGN.md section 12).
 
-const styles = readFileSync(join(__dirname, "..", "..", "styles.css"), "utf8");
+const styles =
+  readFileSync(join(__dirname, "..", "..", "styles.css"), "utf8") +
+  "\n" +
+  readFileSync(join(__dirname, "dialog.css"), "utf8");
 
 let restoreTokens: () => void;
 beforeEach(() => {

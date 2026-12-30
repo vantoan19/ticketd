@@ -5,7 +5,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { CircleAlert } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { BrowseTicket, SourceCounts } from "@/lib/api/client";
 import { providerName, type RefreshReport } from "@/lib/api/sources";
 import { useSourceActivity } from "./source-activity";
@@ -102,7 +102,7 @@ export function SourceRefresh({
               size="icon-sm"
               aria-label={`${name} refresh failed`}
             >
-              <CircleAlert />
+              <DesktopIcon name="CircleAlert" size="inherit" />
             </Button>
           </PopoverTrigger>
           <PopoverContent align="end">

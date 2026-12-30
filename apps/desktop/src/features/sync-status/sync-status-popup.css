@@ -1,9 +1,3 @@
-[data-sync-status-trigger] > [data-slot="status-dot"] {
-  position: absolute;
-  top: 4px;
-  right: 3px;
-}
-
 .ui-popover[data-variant="status"] {
   font-variant-numeric: tabular-nums;
 }
@@ -57,14 +51,6 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   font-weight: 400;
-}
-
-[data-sync-status-trigger] > [data-spinning] {
-  will-change: transform;
-  animation: var(--animate-spin);
-}
-.sync-status-glyph {
-  display: flex;
 }
 
 .sync-status-row {

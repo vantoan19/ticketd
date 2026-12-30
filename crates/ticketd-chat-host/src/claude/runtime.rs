@@ -4,7 +4,7 @@
 //! settle a command wake its caller, the rest become contract events. Commands only
 //! write; they never read the protocol stream themselves.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::sync::Weak;
 use ticketd_core::ChatAttachmentContent;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::ADAPTER_CLOSE_TIMEOUT;
@@ -26,14 +26,14 @@ use crate::connection::{
 use crate::install::parse_version;
 use crate::stdio::{Io, Line, opening_worktree_use};
 use crate::{
-    AutomationPromptAdmission, Capabilities, CloseOutcome, DeliveryEvidence, DispatchOutcome,
-    EVENT_BUFFER, EventKind, EventStream, HarnessOptions, HarnessRuntime, HarnessUsage, Inspection,
-    InteractionResponse, InterruptOutcome, InterruptRequest, LoginState, NativeRequestId,
-    NoticeKind, OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal,
-    RespondOutcome, RuntimeEvent, RuntimeGeneration, SessionStart, SettingChange, SettingKey,
-    SettingOutcome, StartSettings, StopBackgroundTaskOutcome, StopBackgroundTaskRequest,
-    StopSubAgentOutcome, StopSubAgentRequest, Submission, SubmissionId, SubmissionKind, UsageState,
-    UsageWindow,
+    AutomationPromptAdmission, BackgroundTaskKind, BackgroundTaskStart, Capabilities, CloseOutcome,
+    DeliveryEvidence, DispatchOutcome, EVENT_BUFFER, EventKind, EventStream, HarnessOptions,
+    HarnessRuntime, HarnessUsage, Inspection, InteractionResponse, InterruptOutcome,
+    InterruptRequest, LoginState, NativeRequestId, NoticeKind, OpenRequest, OpenedRuntime, Problem,
+    ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent, RuntimeGeneration,
+    SessionStart, SettingChange, SettingKey, SettingOutcome, StartSettings,
+    StopBackgroundTaskOutcome, StopBackgroundTaskRequest, StopSubAgentOutcome, StopSubAgentRequest,
+    Submission, SubmissionId, SubmissionKind, UsageState, UsageWindow,
 };
 
 use super::attachment_refusal;
@@ -114,6 +114,25 @@ enum Reply {
     NotDelivered,
 }
 
+/// Questions about one task's output left unanswered in a row before polling stops.
+const MAX_UNANSWERED_OUTPUT_POLLS: u8 = 3;
+
+fn task_has_output(kind: BackgroundTaskKind) -> bool {
+    matches!(
+        kind,
+        BackgroundTaskKind::Command | BackgroundTaskKind::Monitor | BackgroundTaskKind::Daemon
+    )
+}
+
+struct PollableTask {
+    run: Option<String>,
+    kind: BackgroundTaskKind,
+    running: bool,
+    no_output: bool,
+    unanswered: u8,
+    epoch: u64,
+}
+
 struct State {
     /// Closed or lost. Set before the input pipe is dropped.
     closed: bool,
@@ -123,10 +142,72 @@ struct State {
     commands: PendingCalls<String, Kind, Reply>,
     // Keyed by bridge command ID so a rejected repeat leaves earlier copies alone.
     attachment_files: HashMap<String, AttachmentFiles>,
+    pollable_tasks: HashMap<String, PollableTask>,
+    awaiting_steers: HashSet<String>,
     session: Session,
 }
 
 impl State {
+    fn needs_poll_tick(&self) -> bool {
+        !self.awaiting_steers.is_empty()
+            || self
+                .pollable_tasks
+                .values()
+                .any(|task| task.running && !task.no_output && task_has_output(task.kind))
+    }
+
+    fn clear_poll_state(&mut self) {
+        self.pollable_tasks.clear();
+        self.awaiting_steers.clear();
+    }
+
+    fn note_pollable_start(&mut self, start: &BackgroundTaskStart, snapshot: bool) -> bool {
+        match self.pollable_tasks.get_mut(&start.task.0) {
+            Some(entry) => {
+                let fresh = !entry.running || (start.run.is_some() && start.run != entry.run);
+                if fresh {
+                    entry.no_output = false;
+                    entry.unanswered = 0;
+                    entry.epoch += 1;
+                    if start.run.is_none() {
+                        entry.run = None;
+                    }
+                }
+                if !snapshot || fresh {
+                    entry.kind = start.kind;
+                }
+                entry.running = true;
+                if start.run.is_some() {
+                    entry.run.clone_from(&start.run);
+                }
+                !entry.no_output && task_has_output(entry.kind)
+            }
+            None => {
+                let pollable = task_has_output(start.kind);
+                self.pollable_tasks.insert(
+                    start.task.0.clone(),
+                    PollableTask {
+                        run: start.run.clone(),
+                        kind: start.kind,
+                        running: true,
+                        no_output: false,
+                        unanswered: 0,
+                        epoch: 0,
+                    },
+                );
+                pollable
+            }
+        }
+    }
+
+    fn mark_poll_failed(&mut self, task: &str, epoch: u64) {
+        if let Some(entry) = self.pollable_tasks.get_mut(task)
+            && entry.epoch == epoch
+        {
+            entry.no_output = true;
+        }
+    }
+
     /// Drops commands nobody waits for once the bridge shows they went through, so the
     /// map holds only what can still be settled or refused.
     fn forget_settled(&mut self, name: &str, event: &Value) {
@@ -163,7 +244,14 @@ impl State {
 struct Connection {
     wire: HarnessConnection,
     state: Mutex<State>,
+    poll_wake: Arc<Notify>,
     options: Options,
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.poll_wake.notify_one();
+    }
 }
 
 enum CallOutcome {
@@ -199,8 +287,11 @@ impl Connection {
                 next_id: 1,
                 commands: PendingCalls::new(),
                 attachment_files: HashMap::new(),
+                pollable_tasks: HashMap::new(),
+                awaiting_steers: HashSet::new(),
                 session: Session::default(),
             }),
+            poll_wake: Arc::new(Notify::new()),
             options,
         });
         let (sender, events) = mpsc::channel(EVENT_BUFFER);
@@ -357,9 +448,15 @@ impl Connection {
             }
             failure => return Err(self.startup_problem("hello", failure)),
         }
-        let key = std::fs::metadata(claude)
-            .ok()
-            .and_then(|file| Some((claude.to_owned(), file.len(), file.modified().ok()?)));
+        let claude_path = claude.to_owned();
+        let key = tokio::task::spawn_blocking(move || {
+            std::fs::metadata(&claude_path)
+                .ok()
+                .and_then(|file| Some((claude_path, file.len(), file.modified().ok()?)))
+        })
+        .await
+        .ok()
+        .flatten();
         let inspected = || {
             self.options
                 .inspected
@@ -523,8 +620,10 @@ impl Connection {
             let mut state = self.state();
             state.closed = true;
             state.commands.clear();
+            state.clear_poll_state();
             state.session.clear_live();
         }
+        self.poll_wake.notify_one();
         // Closing its input makes it end the session and exit.
         self.wire
             .close(
@@ -583,11 +682,20 @@ impl Connection {
                 // The answer says which question it is for: one given up on is dropped.
                 let mut event = event.clone();
                 // An answer to a command that is gone (given up on) is dropped.
-                let Some(Kind::TaskOutput(_, epoch)) =
+                let Some(Kind::TaskOutput(task, epoch)) =
                     state.commands.remove(id).map(|command| command.kind)
                 else {
                     return events(Vec::new());
                 };
+                if let Some(entry) = state.pollable_tasks.get_mut(&task)
+                    && entry.epoch == epoch
+                {
+                    if event["outcome"] == "ok" {
+                        entry.unanswered = 0;
+                    } else {
+                        entry.no_output = true;
+                    }
+                }
                 event["poll"] = json!(epoch);
                 return events(
                     state
@@ -671,6 +779,9 @@ impl Connection {
                 if name == "input_processing" {
                     // Claude Code started a steer: that settles the call that sent it.
                     for taken in event["submission_ids"].as_array().into_iter().flatten() {
+                        if let Some(id) = taken.as_str() {
+                            state.awaiting_steers.remove(id);
+                        }
                         state.settle(
                             |_, kind| matches!(kind, Kind::Steer(id) if taken == &id.0),
                             Reply::Event(event.clone()),
@@ -678,22 +789,79 @@ impl Connection {
                     }
                 }
                 state.forget_settled(name, &event);
-                return match state.session.event(name, &event) {
-                    Some((events, decline)) => Applied {
-                        events,
-                        decline: decline.map(|mut decline| {
-                            decline["cmd"] = json!("respond");
-                            decline["generation"] = json!(self.wire.generation().0);
-                            decline
-                        }),
-                        lost: false,
-                    },
-                    None => events(vec![unknown(
-                        "a bridge event ticketd does not know",
-                        name,
-                        &event,
-                    )]),
+                let result = match state.session.event(name, &event) {
+                    Some((emitted, decline)) => {
+                        let mut wake_poller = false;
+                        match name {
+                            "background_task_started" => {
+                                for kind in &emitted {
+                                    if let EventKind::BackgroundTaskStarted(start) = kind
+                                        && state.note_pollable_start(start, false)
+                                    {
+                                        wake_poller = true;
+                                    }
+                                }
+                            }
+                            "background_tasks_snapshot" => {
+                                for kind in &emitted {
+                                    if let EventKind::BackgroundTasksSnapshot(snapshot) = kind {
+                                        for start in &snapshot.running {
+                                            if state.note_pollable_start(start, true) {
+                                                wake_poller = true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            "background_task_ended" => {
+                                for kind in &emitted {
+                                    if let EventKind::BackgroundTaskEnded(end) = kind
+                                        && let Some(entry) =
+                                            state.pollable_tasks.get_mut(&end.task.0)
+                                    {
+                                        entry.running = false;
+                                    }
+                                }
+                            }
+                            "turn_result" => {
+                                state.awaiting_steers = event["pending_steer_submission_ids"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_owned)
+                                    .collect();
+                                wake_poller = !state.awaiting_steers.is_empty();
+                            }
+                            _ => {}
+                        }
+                        (
+                            Applied {
+                                events: emitted,
+                                decline: decline.map(|mut decline| {
+                                    decline["cmd"] = json!("respond");
+                                    decline["generation"] = json!(self.wire.generation().0);
+                                    decline
+                                }),
+                                lost: false,
+                            },
+                            wake_poller,
+                        )
+                    }
+                    None => (
+                        events(vec![unknown(
+                            "a bridge event ticketd does not know",
+                            name,
+                            &event,
+                        )]),
+                        false,
+                    ),
                 };
+                drop(state);
+                if result.1 {
+                    self.poll_wake.notify_one();
+                }
+                return result.0;
             }
         }
         Applied::default()
@@ -723,7 +891,9 @@ impl Connection {
                 let _ = waiter.send(reply);
             }
         }
+        state.clear_poll_state();
         state.session.clear_live();
+        self.poll_wake.notify_one();
         if state.closed {
             return Applied::default();
         }
@@ -784,24 +954,47 @@ impl Protocol for Connection {
     }
 
     fn disconnect(&self, _: &mut Vec<EventKind>) -> bool {
-        let mut state = self.state();
-        let was_open = !state.closed;
-        state.closed = true;
-        state.commands.clear();
-        state.session.clear_live();
+        let was_open = {
+            let mut state = self.state();
+            let was_open = !state.closed;
+            state.closed = true;
+            state.commands.clear();
+            state.clear_poll_state();
+            state.session.clear_live();
+            was_open
+        };
+        self.poll_wake.notify_one();
         was_open
     }
 }
 
 /// Asks the bridge for the output of each running background task, every `every`, for as
 /// long as the session lives. The answers are mapped on the protocol reader, in order with
-/// the task's other frames. A session with no task to ask about writes nothing.
+/// the task's other frames. A session with no task to ask about parks until notified.
 async fn poll_output(
     connection: Weak<Connection>,
     every: Duration,
     events: mpsc::Sender<RuntimeEvent>,
 ) {
     loop {
+        let wait = {
+            let Some(connection) = connection.upgrade() else {
+                return;
+            };
+            let state = connection.state();
+            if state.closed || state.lost {
+                return;
+            }
+            if state.needs_poll_tick() {
+                None
+            } else {
+                Some(Arc::clone(&connection.poll_wake))
+            }
+        };
+        if let Some(wake) = wait {
+            wake.notified().await;
+            continue;
+        }
         sleep(every).await;
         let Some(connection) = connection.upgrade() else {
             return;
@@ -815,6 +1008,15 @@ async fn poll_output(
             let polls = state
                 .session
                 .output_polls(Instant::now(), connection.options.reply_timeout);
+            for (task, _) in &polls.expired {
+                if let Some(entry) = state.pollable_tasks.get_mut(task) {
+                    entry.epoch += 1;
+                    entry.unanswered = entry.unanswered.saturating_add(1);
+                    if entry.unanswered >= MAX_UNANSWERED_OUTPUT_POLLS {
+                        entry.no_output = true;
+                    }
+                }
+            }
             // The questions given up on will not be answered in time: forget them, so
             // they cannot pile up, and so a late answer finds no command and is dropped.
             state.commands.retain(|_, command| {
@@ -824,6 +1026,9 @@ async fn poll_output(
             released = state
                 .session
                 .release_stale_result(Instant::now(), connection.options.reply_timeout);
+            if !released.is_empty() {
+                state.awaiting_steers.clear();
+            }
             polls.asked
         };
         for kind in released {
@@ -840,7 +1045,9 @@ async fn poll_output(
                 })
                 .await;
             if written.is_err() {
-                connection.state().session.output_poll_failed(&asked, epoch);
+                let mut state = connection.state();
+                state.session.output_poll_failed(&asked, epoch);
+                state.mark_poll_failed(&asked, epoch);
                 return;
             }
             connection
@@ -861,6 +1068,9 @@ fn reason(message: &Value) -> String {
 fn input_rejected(state: &mut State, event: &Value) -> Vec<EventKind> {
     let mut answered = Vec::new();
     for rejected in event["submission_ids"].as_array().into_iter().flatten() {
+        if let Some(id) = rejected.as_str() {
+            state.awaiting_steers.remove(id);
+        }
         let wanted = |_: &str, kind: &Kind| kind.submission().is_some_and(|id| rejected == &id.0);
         let message = format!(
             "Claude Code {} the input before it started",
@@ -931,6 +1141,7 @@ fn rejected(state: &mut State, id: &str, event: &Value) -> Vec<EventKind> {
         }
         Kind::TaskOutput(task, epoch) => {
             state.session.output_poll_failed(&task, epoch);
+            state.mark_poll_failed(&task, epoch);
             waiter_gone(command.waiter, reason);
             Vec::new()
         }
@@ -1381,7 +1592,12 @@ impl Drop for ClaudeRuntime {
     /// A runtime dropped without `close` still lets go of the process: closing its
     /// input ends the bridge, which ends the reader.
     fn drop(&mut self) {
-        self.connection.state().closed = true;
+        {
+            let mut state = self.connection.state();
+            state.closed = true;
+            state.clear_poll_state();
+        }
+        self.connection.poll_wake.notify_one();
         self.connection.wire.close_on_drop();
     }
 }

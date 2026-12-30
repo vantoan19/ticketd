@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{
@@ -64,16 +65,16 @@ impl ChatTurnReceipt {
         // describe the same boundary. Keep them even if the transaction rolls back.
         Ok(match end {
             Some(end) => end,
-            absent => absent.insert(connection.query_row(
-                &format!("SELECT {NOW}, {FEED_HEADS}"),
-                [],
-                |row| {
-                    Ok(EndBoundary {
-                        at: row.get(0)?,
-                        feed_heads: Some(row.get(1)?),
-                    })
-                },
-            )?),
+            absent => absent.insert(
+                connection
+                    .prepare_cached(&format!("SELECT {NOW}, {FEED_HEADS}"))?
+                    .query_row([], |row| {
+                        Ok(EndBoundary {
+                            at: row.get(0)?,
+                            feed_heads: Some(row.get(1)?),
+                        })
+                    })?,
+            ),
         })
     }
 }
@@ -81,9 +82,15 @@ impl ChatTurnReceipt {
 /// Reads Ticket feed heads at a live Turn boundary without waiting for a write
 /// checkout. The shared file lock prevents reading across a Workspace replacement.
 #[derive(Clone)]
-pub struct ChatReceiptReader(pub(crate) PathBuf);
+pub struct ChatReceiptReader {
+    path: PathBuf,
+}
 
 impl ChatReceiptReader {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
     pub fn capture(&self, turn_id: String) -> ChatTurnReceipt {
         let observed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let boundary = self.read_boundary().unwrap_or(EndBoundary {
@@ -97,20 +104,20 @@ impl ChatReceiptReader {
     }
 
     fn read_boundary(&self) -> Result<EndBoundary, Error> {
-        let lock = std::fs::File::open(crate::workspace_lock::lock_path(&self.0))?;
+        static BOUNDARY_SQL: OnceLock<String> = OnceLock::new();
+        let sql = BOUNDARY_SQL.get_or_init(|| format!("SELECT {FEED_HEADS}, {NOW}"));
+        let lock = std::fs::File::open(crate::workspace_lock::lock_path(&self.path))?;
         fs2::FileExt::try_lock_shared(&lock)?;
-        let connection = Connection::open_with_flags(&self.0, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let connection = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         connection.busy_timeout(std::time::Duration::ZERO)?;
         // Take the time after both heads from the same read snapshot. Keep the
         // original observation time as the fallback when this read is unavailable.
-        Ok(
-            connection.query_row(&format!("SELECT {FEED_HEADS}, {NOW}"), [], |row| {
-                Ok(EndBoundary {
-                    at: row.get(1)?,
-                    feed_heads: Some(row.get(0)?),
-                })
-            })?,
-        )
+        Ok(connection.query_row(sql, [], |row| {
+            Ok(EndBoundary {
+                at: row.get(1)?,
+                feed_heads: Some(row.get(0)?),
+            })
+        })?)
     }
 }
 
@@ -166,14 +173,14 @@ pub(super) fn record_context_silent_link_seq(
 ) -> Result<(), Error> {
     let key = Boundary::ContextSilentLink(tool_id).key();
     let payload = serde_json::json!({ "silent_link_seq": silent_link_seq }).to_string();
-    connection.execute(
-        "DELETE FROM chat_record_writes WHERE chat_id = ?1 AND activity_id = ?2",
-        params![chat_id, key],
-    )?;
-    connection.execute(
-        "INSERT INTO chat_record_writes (chat_id, activity_id, history_number) VALUES (?1, ?2, ?3)",
-        params![chat_id, key, payload],
-    )?;
+    connection
+        .prepare_cached("DELETE FROM chat_record_writes WHERE chat_id = ?1 AND activity_id = ?2")?
+        .execute(params![chat_id, key])?;
+    connection
+        .prepare_cached(
+            "INSERT INTO chat_record_writes (chat_id, activity_id, history_number) VALUES (?1, ?2, ?3)",
+        )?
+        .execute(params![chat_id, key, payload])?;
     Ok(())
 }
 
@@ -243,13 +250,12 @@ fn save_boundary(
     boundary: Boundary<'_>,
     feed_heads: Option<&str>,
 ) -> Result<(), Error> {
-    connection.execute(
-        &format!(
+    connection
+        .prepare_cached(&format!(
             "INSERT INTO chat_record_writes (chat_id, activity_id, history_number)
                   VALUES (?1, ?2, COALESCE(?3, {FEED_HEADS}))"
-        ),
-        params![chat_id, boundary.key(), feed_heads],
-    )?;
+        ))?
+        .execute(params![chat_id, boundary.key(), feed_heads])?;
     Ok(())
 }
 
@@ -259,11 +265,10 @@ fn boundary_payload(
     boundary: Boundary<'_>,
 ) -> Result<Option<String>, Error> {
     let payload = connection
-        .query_row(
+        .prepare_cached(
             "SELECT history_number FROM chat_record_writes WHERE activity_id = ?1 AND chat_id = ?2",
-            params![boundary.key(), chat_id],
-            |row| row.get(0),
-        )
+        )?
+        .query_row(params![boundary.key(), chat_id], |row| row.get(0))
         .optional()?;
     Ok(payload)
 }
@@ -357,14 +362,15 @@ pub(crate) fn record_note_write(
     chat_id: &str,
     write: &NoteWrite,
 ) -> Result<(), Error> {
-    connection.execute(
-        "INSERT INTO chat_record_writes (chat_id, activity_id, history_number) VALUES (?1, ?2, ?3)",
-        params![
+    connection
+        .prepare_cached(
+            "INSERT INTO chat_record_writes (chat_id, activity_id, history_number) VALUES (?1, ?2, ?3)",
+        )?
+        .execute(params![
             chat_id,
             format!("{NOTE_WRITE_KEY}{}", uuid::Uuid::new_v4()).into_bytes(),
             serde_json::to_string(write)?,
-        ],
-    )?;
+        ])?;
     Ok(())
 }
 
@@ -375,7 +381,7 @@ fn note_changes(
     chat_id: &str,
     turn_id: &str,
 ) -> Result<Vec<ChatAgentChange>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "WITH turn(upper) AS (
              SELECT COALESCE(min(rowid), 9223372036854775807) FROM chat_record_writes
              WHERE chat_id = ?1
@@ -383,25 +389,27 @@ fn note_changes(
                                    CAST('turn-end-unavailable:' || ?2 AS BLOB))
          ), since(lower) AS (
              SELECT COALESCE(
-                 (SELECT min(w.rowid) FROM chat_submission_attempts a
-                  JOIN chat_record_writes w
+                 (SELECT min(w.rowid) FROM chat_messages m
+                  CROSS JOIN chat_submission_attempts a ON a.message_id = m.id
+                  CROSS JOIN chat_record_writes w
                     ON w.activity_id = CAST(?3 || a.id AS BLOB) AND w.chat_id = a.chat_id
-                  WHERE a.chat_id = ?1 AND a.turn_id = ?2 AND a.intent <> 'steer'),
+                  WHERE m.chat_id = ?1 AND a.chat_id = ?1 AND a.turn_id = ?2 AND a.intent <> 'steer'),
                  (SELECT max(rowid) FROM chat_record_writes, turn
                   WHERE chat_id = ?1 AND rowid < upper
-                    AND CAST(activity_id AS TEXT) GLOB 'turn-end*'),
+                    AND activity_id >= CAST('turn-end' AS BLOB)
+                    AND activity_id < CAST('turn-ene' AS BLOB)),
                  0)
          )
          SELECT history_number FROM chat_record_writes, turn, since
          WHERE chat_id = ?1 AND rowid > lower AND rowid <= upper
-           AND typeof(activity_id) = 'blob' AND CAST(activity_id AS TEXT) GLOB ?4 || '*'
+           AND activity_id >= CAST('note-write:' AS BLOB)
+           AND activity_id < CAST('note-write;' AS BLOB)
          ORDER BY rowid",
     )?;
     let writes = statement
-        .query_map(
-            params![chat_id, turn_id, SUBMISSION_KEY, NOTE_WRITE_KEY],
-            |row| row.get::<_, String>(0),
-        )?
+        .query_map(params![chat_id, turn_id, SUBMISSION_KEY], |row| {
+            row.get::<_, String>(0)
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(net_notes(
         writes
@@ -500,18 +508,17 @@ fn net_notes(writes: Vec<NoteWrite>) -> Vec<ChatAgentChange> {
 
 /// The invoking Chat and tool key on this connection, when prepared by the CLI.
 pub(crate) fn writer(connection: &Connection) -> Result<Option<(String, Option<String>)>, Error> {
-    let prepared: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_chat')",
-        [],
-        |row| row.get(0),
-    )?;
+    let prepared: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'acting_chat')",
+        )?
+        .query_row([], |row| row.get(0))?;
     if !prepared {
         return Ok(None);
     }
     Ok(connection
-        .query_row("SELECT id, call_id FROM acting_chat", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
+        .prepare_cached("SELECT id, call_id FROM acting_chat")?
+        .query_row([], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?)
 }
 
@@ -522,12 +529,13 @@ pub(super) fn read_changes(
     require_ended: bool,
 ) -> Result<Vec<ChatAgentChange>, Error> {
     let (harness, observed_start, ended_at): (String, String, Option<String>) = connection
-        .query_row(
+        .prepare_cached(
             "SELECT c.harness, t.started_at, t.ended_at FROM chat_turns t
              JOIN chats c ON c.id = t.chat_id WHERE t.id = ?1 AND t.chat_id = ?2",
-            params![turn_id, chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
+        )?
+        .query_row(params![turn_id, chat_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
         .optional()?
         .ok_or_else(|| invalid(format!("turn '{turn_id}' was not recorded for this Chat")))?;
     if require_ended && ended_at.is_none() {
@@ -548,9 +556,10 @@ pub(super) fn read_changes(
         && boundary_payload(connection, chat_id, Boundary::UnavailableEnd(turn_id))?.is_some();
     let mut earliest_exact_submission: Option<(FeedHeads, String)> = None;
     let mut first_unavailable_start = observed_start.clone();
-    let mut submissions = connection.prepare(
+    let mut submissions = connection.prepare_cached(
         "SELECT a.recorded_at, w.history_number, a.intent
-         FROM chat_messages m JOIN chat_submission_attempts a ON a.message_id = m.id
+         FROM chat_messages m
+         CROSS JOIN chat_submission_attempts a ON a.message_id = m.id
          LEFT JOIN chat_record_writes w ON w.activity_id = CAST(?3 || a.id AS BLOB) AND w.chat_id = a.chat_id
          WHERE m.chat_id = ?1 AND a.chat_id = ?1 AND a.turn_id = ?2
            AND a.delivery NOT IN ('not_delivered', 'rejected')",
@@ -610,7 +619,7 @@ pub(super) fn read_changes(
     // every untagged change, compare competing Turn boundaries by feed position
     // where possible. When this Turn's time disagrees with feed order, an
     // uncertain competing boundary cannot establish that the change is ours.
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "WITH feed_changes AS (
              SELECT 'status' AS kind, t.reference, t.title, h.from_value, h.to_value,
                     ticketd_receipt_timestamp(h.timestamp) AS at, 0 AS source, h.number AS seq, h.editing_agent AS agent, w.chat_id AS writer,
@@ -726,7 +735,7 @@ pub(super) fn read_changes(
 
 impl crate::WorkspaceGuard {
     pub fn chat_receipt_reader(&self) -> ChatReceiptReader {
-        ChatReceiptReader(self.workspace_path().to_owned())
+        ChatReceiptReader::new(self.workspace_path().to_owned())
     }
 }
 
@@ -765,7 +774,7 @@ mod tests {
             .unwrap();
         drop(workspace);
 
-        let receipt_reader = ChatReceiptReader(path.canonicalize().unwrap());
+        let receipt_reader = ChatReceiptReader::new(path.canonicalize().unwrap());
         let replacement = crate::session::lock_exclusive(&path, std::time::Duration::ZERO).unwrap();
         let start = receipt_reader.capture("turn".into());
         assert!(start.end.as_ref().unwrap().feed_heads.is_none());

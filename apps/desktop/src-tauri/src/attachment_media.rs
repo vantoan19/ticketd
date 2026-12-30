@@ -1,4 +1,6 @@
 use tauri::http::{Method, Request, Response, StatusCode};
+use ticketd_core::AttachmentMedia;
+#[cfg(test)]
 use ticketd_core::Workspace;
 use tokio::sync::Semaphore;
 
@@ -53,8 +55,8 @@ fn valid_cache_query(query: &str) -> bool {
         })
 }
 
-/// Protocol translation only. Workspace owns identity, byte authorization and media policy.
-fn respond(workspace: &Workspace, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+/// Validates headers, HTTP method, URI shape, and path segments before touching SQLite.
+fn parse_request(request: &Request<Vec<u8>>) -> Result<(&str, &str), StatusCode> {
     if request
         .headers()
         .get("Sec-Fetch-Dest")
@@ -65,10 +67,10 @@ fn respond(workspace: &Workspace, request: &Request<Vec<u8>>) -> Response<Vec<u8
             )
         })
     {
-        return denied(StatusCode::FORBIDDEN);
+        return Err(StatusCode::FORBIDDEN);
     }
     if !matches!(*request.method(), Method::GET | Method::HEAD) {
-        return denied(StatusCode::METHOD_NOT_ALLOWED);
+        return Err(StatusCode::METHOD_NOT_ALLOWED);
     }
     let uri = request.uri();
     if !matches!(
@@ -77,20 +79,19 @@ fn respond(workspace: &Workspace, request: &Request<Vec<u8>>) -> Response<Vec<u8
             | (Some("http" | "https"), Some("attachment-media.localhost"))
     ) || !uri.query().is_none_or(valid_cache_query)
     {
-        return denied(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND);
     }
-    let path: Vec<_> = uri
-        .path()
-        .strip_prefix('/')
-        .unwrap_or("")
-        .split('/')
-        .collect();
-    if path.len() != 2 {
-        return denied(StatusCode::NOT_FOUND);
-    }
-    let Ok(mut media) = workspace.attachment_media(path[0], path[1]) else {
-        return denied(StatusCode::NOT_FOUND);
+    let mut segments = uri.path().strip_prefix('/').unwrap_or("").split('/');
+    let (Some(workspace_id), Some(attachment_id), None) =
+        (segments.next(), segments.next(), segments.next())
+    else {
+        return Err(StatusCode::NOT_FOUND);
     };
+    Ok((workspace_id, attachment_id))
+}
+
+/// Serves an already-authorized media handle after the Workspace guard has been released.
+fn serve_media(mut media: AttachmentMedia, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let total = media.len();
     if request.method() == Method::HEAD {
         return response(StatusCode::OK, media.media_type(), total, None, Vec::new());
@@ -127,6 +128,19 @@ fn respond(workspace: &Workspace, request: &Request<Vec<u8>>) -> Response<Vec<u8
         Ok(bytes) => response(status, media.media_type(), length, content_range, bytes),
         Err(_) => denied(StatusCode::NOT_FOUND),
     }
+}
+
+/// Protocol translation only. Workspace owns identity, byte authorization and media policy.
+#[cfg(test)]
+fn respond(workspace: &Workspace, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let (workspace_id, attachment_id) = match parse_request(request) {
+        Ok(parts) => parts,
+        Err(status) => return denied(status),
+    };
+    let Ok(media) = workspace.attachment_media(workspace_id, attachment_id) else {
+        return denied(StatusCode::NOT_FOUND);
+    };
+    serve_media(media, request)
 }
 
 pub(crate) fn byte_range(header: Option<&str>, total: u64) -> Result<Option<(u64, u64)>, ()> {
@@ -172,10 +186,27 @@ pub(crate) fn byte_range(header: Option<&str>, total: u64) -> Result<Option<(u64
 static READS: Semaphore = Semaphore::const_new(4);
 
 pub(crate) fn handle(request: Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
+    let (workspace_id, attachment_id) = match parse_request(&request) {
+        Ok((workspace_id, attachment_id)) => (workspace_id.to_owned(), attachment_id.to_owned()),
+        Err(status) => {
+            responder.respond(denied(status));
+            return;
+        }
+    };
     tauri::async_runtime::spawn(in_turn(move || {
-        let response = match super::open_workspace() {
-            Ok(workspace) => respond(&workspace, &request),
-            Err(_) => denied(StatusCode::NOT_FOUND),
+        let media = match super::open_workspace() {
+            Ok(workspace) => {
+                let result = workspace
+                    .attachment_media(&workspace_id, &attachment_id)
+                    .ok();
+                drop(workspace);
+                result
+            }
+            Err(_) => None,
+        };
+        let response = match media {
+            Some(media) => serve_media(media, &request),
+            None => denied(StatusCode::NOT_FOUND),
         };
         responder.respond(response);
     }));

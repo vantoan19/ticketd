@@ -7,9 +7,10 @@
 //! what came of it ([`Workspace::settle_advice`]). Times are passed in, so the caller
 //! owns the clock.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use crate::chats::addressing::{ParticipantKey, quoted};
+use crate::chats::addressing::{ParticipantKey, SettledStatus, quoted, settled_statuses};
 use crate::participation::{profile_section, saved_input};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -18,8 +19,8 @@ use uuid::Uuid;
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, find_descriptor};
 use crate::{
-    AddressedInput, Addressing, Agent, AgentHarness, ChatDelivery, ChatSettledResult,
-    ChatTurnState, ContextSection, ContextSectionKind, Error, NewChat, SessionModel, Workspace,
+    AddressedInput, Addressing, Agent, AgentHarness, ChatSettledResult, ChatTurnState,
+    ContextSection, ContextSectionKind, Error, NewChat, SessionModel, Workspace,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -158,15 +159,12 @@ pub struct LeadInput {
 
 struct Stored {
     advice: Advice,
-    lead_turn_id: String,
-    excerpts: String,
     /// The answer is still owed to the lead: after a resume, or (`late`) because it
     /// was asked for again and came after the lead had replied.
     resumed: bool,
     late: bool,
     generation: String,
     command_id: Option<String>,
-    deadline_ms: i64,
     state: String,
 }
 
@@ -175,7 +173,7 @@ const LATE: i64 = 2;
 
 const SELECT: &str = "SELECT r.id, r.lead_chat_id, r.lead_message_id, r.lead_agent_id,
         r.adviser_id, r.adviser_name, r.question, r.attempt, r.answer, r.lead_turn_id,
-        r.excerpts, r.resumed, r.generation, r.state, a.chat_id, a.command_id, a.deadline_ms,
+        r.resumed, r.generation, r.state, a.chat_id, a.command_id, a.deadline_ms,
         r.discussion_request_id
      FROM advice_requests r
      LEFT JOIN advice_attempts a ON a.request_id = r.id AND a.number = r.attempt";
@@ -192,29 +190,51 @@ fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
             question: row.get(6)?,
             attempt: row.get(7)?,
             answer: row.get(8)?,
-            chat_id: row.get(14)?,
-            discussion_request_id: row.get(17)?,
+            chat_id: row.get(13)?,
+            discussion_request_id: row.get(16)?,
             // Both are worked out by `view`.
             state: AdviceState::Waiting,
             stop_unconfirmed: false,
             with_next_message: false,
         },
-        lead_turn_id: row.get(9)?,
-        excerpts: row.get(10)?,
-        resumed: row.get::<_, i64>(11)? > 0,
-        late: row.get::<_, i64>(11)? == LATE,
-        generation: row.get(12)?,
-        state: row.get(13)?,
-        command_id: row.get(15)?,
-        deadline_ms: row.get::<_, Option<i64>>(16)?.unwrap_or_default(),
+        resumed: row.get::<_, i64>(10)? > 0,
+        late: row.get::<_, i64>(10)? == LATE,
+        generation: row.get(11)?,
+        state: row.get(12)?,
+        command_id: row.get(14)?,
     })
 }
 
 fn stored(connection: &Connection, filter: &str, value: &str) -> Result<Vec<Stored>, Error> {
-    let mut statement = connection.prepare(&format!("{SELECT} WHERE {filter} ORDER BY r.rowid"))?;
+    let mut statement =
+        connection.prepare_cached(&format!("{SELECT} WHERE {filter} ORDER BY r.rowid"))?;
     Ok(statement
         .query_map([value], stored_row)?
         .collect::<Result<_, _>>()?)
+}
+
+fn parse_advice_state(stored_state: &str, sent: bool) -> Result<AdviceState, Error> {
+    match stored_state {
+        "open" if sent => Ok(AdviceState::Asking),
+        "open" => Ok(AdviceState::Waiting),
+        "answered" => Ok(AdviceState::Answered),
+        "timed_out" => Ok(AdviceState::TimedOut),
+        "failed" => Ok(AdviceState::Failed),
+        "cancelled" => Ok(AdviceState::Cancelled),
+        "interrupted" => Ok(AdviceState::Interrupted),
+        other => Err(refused(format!("unknown advice state {other:?}"))),
+    }
+}
+
+fn chat_has_active_turn(connection: &Connection, chat_id: &str) -> Result<bool, Error> {
+    connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM chat_turns WHERE chat_id = c.id AND state = 'active')
+             FROM chats c WHERE c.id = ?1",
+        )?
+        .query_row([chat_id], |row| row.get(0))
+        .optional()?
+        .ok_or_else(|| Error::ChatNotFound(chat_id.to_owned()))
 }
 
 fn one(connection: &Connection, id: &str) -> Result<Stored, Error> {
@@ -295,7 +315,11 @@ impl Workspace {
             if unattended {
                 return Err(refused("an Automation run cannot ask for advice"));
             }
-            if workspace.advice_of_chat(&request.lead_chat_id)?.is_some() {
+            let is_advice_chat: bool = workspace
+                .connection
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM advice_attempts WHERE chat_id = ?1)")?
+                .query_row([&request.lead_chat_id], |row| row.get(0))?;
+            if is_advice_chat {
                 return Err(refused(
                     "an Agent that was asked for advice cannot ask another. Answer yourself.",
                 ));
@@ -368,10 +392,127 @@ impl Workspace {
     /// What this Chat's lead asked for, oldest first.
     pub fn advice_asked_in(&self, lead_chat_id: &str) -> Result<Vec<Advice>, Error> {
         self.read(|workspace| {
-            stored(&workspace.connection, "r.lead_chat_id = ?1", lead_chat_id)?
-                .into_iter()
-                .map(|request| workspace.advice_view(request))
-                .collect()
+            let rows = {
+                let mut statement = workspace.connection.prepare_cached(
+                    "SELECT r.id, r.lead_chat_id, r.lead_message_id, r.lead_agent_id,
+                            r.adviser_id, r.adviser_name, r.question, r.attempt, r.answer,
+                            r.resumed, r.state, a.chat_id, r.discussion_request_id,
+                            CASE WHEN ro.outcome IS NOT NULL
+                                  AND json_valid(ro.outcome)
+                                  AND json_type(ro.outcome) = 'text'
+                                 THEN json_extract(ro.outcome, '$') END,
+                            CASE WHEN r.resumed = 2 THEN EXISTS (
+                                SELECT 1
+                                FROM chat_context_receipts ccr
+                                JOIN chat_submission_attempts csa ON csa.id = ccr.attempt_id
+                                WHERE ccr.chat_id = r.lead_chat_id
+                                  AND ccr.section_id = 'advice:' || r.id
+                                  AND csa.delivery NOT IN ('not_delivered', 'rejected')
+                            ) ELSE 0 END
+                     FROM advice_requests r
+                     LEFT JOIN advice_attempts a ON a.request_id = r.id AND a.number = r.attempt
+                     LEFT JOIN request_outcomes ro ON ro.id = a.command_id
+                     WHERE r.lead_chat_id = ?1
+                     ORDER BY r.rowid",
+                )?;
+                statement
+                    .query_map([lead_chat_id], |row| {
+                        Ok((
+                            Advice {
+                                id: row.get(0)?,
+                                lead_chat_id: row.get(1)?,
+                                lead_message_id: row.get(2)?,
+                                lead_agent_id: row.get(3)?,
+                                adviser_id: row.get(4)?,
+                                adviser_name: row.get(5)?,
+                                question: row.get(6)?,
+                                attempt: row.get(7)?,
+                                answer: row.get(8)?,
+                                chat_id: row.get(11)?,
+                                discussion_request_id: row.get(12)?,
+                                state: AdviceState::Waiting,
+                                stop_unconfirmed: false,
+                                with_next_message: false,
+                            },
+                            row.get::<_, i64>(9)? == LATE,
+                            row.get::<_, String>(10)?,
+                            row.get::<_, Option<String>>(13)?,
+                            row.get::<_, bool>(14)?,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            let mut advices = Vec::with_capacity(rows.len());
+            let mut sents: Vec<Option<String>> = Vec::with_capacity(rows.len());
+            for (mut advice, late, state, sent, supplied) in rows {
+                advice.state = parse_advice_state(&state, sent.is_some())?;
+                advice.with_next_message = late && !supplied;
+                advices.push(advice);
+                sents.push(sent);
+            }
+            let mut check_slots: Vec<usize> = Vec::new();
+            let mut check_pairs: Vec<(&str, &str)> = Vec::new();
+            for (idx, (advice, sent)) in advices.iter().zip(&sents).enumerate() {
+                if let (Some(chat_id), Some(message), None) =
+                    (&advice.chat_id, sent.as_deref(), &advice.answer)
+                    && matches!(advice.state, AdviceState::Cancelled | AdviceState::TimedOut)
+                {
+                    check_slots.push(idx);
+                    check_pairs.push((chat_id.as_str(), message));
+                }
+            }
+            if !check_pairs.is_empty() {
+                let statuses = settled_statuses(&workspace.connection, &check_pairs)?;
+                let mut waiting_slots: Vec<(usize, String)> = Vec::new();
+                let mut waiting_chats: Vec<String> = Vec::new();
+                let mut waiting_seen: HashSet<String> = HashSet::new();
+                for (idx, status) in check_slots.into_iter().zip(statuses) {
+                    match status {
+                        SettledStatus::Unconfirmed => {
+                            advices[idx].stop_unconfirmed = true;
+                        }
+                        SettledStatus::Unanswered { state, .. } => {
+                            advices[idx].stop_unconfirmed = state == ChatTurnState::Unknown;
+                        }
+                        SettledStatus::Waiting { .. } => {
+                            if let Some(chat_id) = advices[idx].chat_id.clone() {
+                                if waiting_seen.insert(chat_id.clone()) {
+                                    waiting_chats.push(chat_id.clone());
+                                }
+                                waiting_slots.push((idx, chat_id));
+                            }
+                        }
+                        SettledStatus::Answered { .. }
+                        | SettledStatus::SetAside
+                        | SettledStatus::Missing => {}
+                    }
+                }
+                if !waiting_chats.is_empty() {
+                    let chats_json = serde_json::to_string(&waiting_chats)?;
+                    let active_by_chat: HashMap<String, bool> = {
+                        let mut statement = workspace.connection.prepare_cached(
+                            "SELECT c.id,
+                                    EXISTS(SELECT 1 FROM chat_turns t
+                                           WHERE t.chat_id = c.id AND t.state = 'active')
+                             FROM chats c
+                             WHERE c.id IN (SELECT value FROM json_each(?1))",
+                        )?;
+                        statement
+                            .query_map([&chats_json], |row| {
+                                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+                            })?
+                            .collect::<Result<_, _>>()?
+                    };
+                    for (idx, chat_id) in waiting_slots {
+                        let active = active_by_chat
+                            .get(&chat_id)
+                            .copied()
+                            .ok_or_else(|| Error::ChatNotFound(chat_id))?;
+                        advices[idx].stop_unconfirmed = active;
+                    }
+                }
+            }
+            Ok(advices)
         })
     }
 
@@ -379,8 +520,16 @@ impl Workspace {
     /// be found from the exchange.
     pub fn advice_lead_chat(&self, chat_id: &str) -> Result<Option<String>, Error> {
         Ok(self
-            .advice_of_chat(chat_id)?
-            .map(|request| request.advice.lead_chat_id))
+            .connection
+            .prepare_cached(
+                "SELECT r.lead_chat_id
+                 FROM advice_attempts a
+                 JOIN advice_requests r ON r.id = a.request_id
+                 WHERE a.chat_id = ?1
+                 LIMIT 1",
+            )?
+            .query_row([chat_id], |row| row.get(0))
+            .optional()?)
     }
 
     /// Whether any request still waits for a tick to send or settle it.
@@ -393,22 +542,30 @@ impl Workspace {
     }
 
     fn advice_view(&self, request: Stored) -> Result<Advice, Error> {
-        let mut advice = request.advice;
         let sent = match &request.command_id {
             Some(command) => saved_input(&self.connection, command)?,
             None => None,
         };
-        advice.state = match request.state.as_str() {
-            "open" if sent.is_some() => AdviceState::Asking,
-            "open" => AdviceState::Waiting,
-            "answered" => AdviceState::Answered,
-            "timed_out" => AdviceState::TimedOut,
-            "failed" => AdviceState::Failed,
-            "cancelled" => AdviceState::Cancelled,
-            "interrupted" => AdviceState::Interrupted,
-            other => return Err(refused(format!("unknown advice state {other:?}"))),
-        };
-        if let (Some(chat_id), Some(message), None) = (&advice.chat_id, &sent, &advice.answer) {
+        let supplied = request.late && self.advice_supplied(&request.advice)?;
+        self.finalize_advice_view(
+            request.advice,
+            request.late,
+            &request.state,
+            sent.as_deref(),
+            supplied,
+        )
+    }
+
+    fn finalize_advice_view(
+        &self,
+        mut advice: Advice,
+        late: bool,
+        stored_state: &str,
+        sent: Option<&str>,
+        supplied: bool,
+    ) -> Result<Advice, Error> {
+        advice.state = parse_advice_state(stored_state, sent.is_some())?;
+        if let (Some(chat_id), Some(message), None) = (&advice.chat_id, sent, &advice.answer) {
             advice.stop_unconfirmed =
                 matches!(advice.state, AdviceState::Cancelled | AdviceState::TimedOut)
                     && match self.chat_settled_result(chat_id, message) {
@@ -416,28 +573,33 @@ impl Workspace {
                         Ok(ChatSettledResult::Unanswered { state, .. }) => {
                             state == ChatTurnState::Unknown
                         }
-                        Ok(ChatSettledResult::Waiting) => self.chat(chat_id)?.active_turn.is_some(),
+                        Ok(ChatSettledResult::Waiting) => {
+                            chat_has_active_turn(&self.connection, chat_id)?
+                        }
                         Ok(_) | Err(Error::Chat(_)) => false,
                         Err(error) => return Err(error),
                     };
         }
-        advice.with_next_message = request.late && !self.advice_supplied(&advice)?;
+        advice.with_next_message = late && !supplied;
         Ok(advice)
     }
 
     /// Whether the lead was already handed this answer with one of its inputs.
     fn advice_supplied(&self, advice: &Advice) -> Result<bool, Error> {
-        let id = format!("advice:{}", advice.id);
+        let section_id = format!("advice:{}", advice.id);
         Ok(self
-            .chat_context_receipts(&advice.lead_chat_id)?
-            .iter()
-            .any(|receipt| {
-                receipt.section_id == id
-                    && !matches!(
-                        receipt.delivery,
-                        ChatDelivery::NotDelivered | ChatDelivery::Rejected
-                    )
-            }))
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(
+                     SELECT 1
+                     FROM chat_context_receipts r
+                     JOIN chat_submission_attempts a ON a.id = r.attempt_id
+                     WHERE r.chat_id = ?1
+                       AND r.section_id = ?2
+                       AND a.delivery NOT IN ('not_delivered', 'rejected')
+                 )",
+            )?
+            .query_row(params![advice.lead_chat_id, section_id], |row| row.get(0))?)
     }
 
     fn set_advice_state(&self, id: &str, state: AdviceState) -> Result<(), Error> {
@@ -562,29 +724,113 @@ impl Workspace {
     /// Record what came of each open request: an answer, a failure, a timeout, or the end
     /// of the lead's own Turn without one. Returns the adviser Chats to stop.
     pub fn settle_advice(&mut self, now_ms: i64) -> Result<Vec<String>, Error> {
+        struct OpenAdvice {
+            id: String,
+            attempt: u32,
+            chat_id: Option<String>,
+            deadline_ms: i64,
+            lead_stopped: bool,
+            sent: Option<String>,
+        }
         self.in_immediate_write(|workspace| {
-            let mut stop = Vec::new();
-            for request in stored(&workspace.connection, "r.state = ?1", "open")? {
-                let id = &request.advice.id;
-                let lead_stopped: bool = workspace.connection.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM chat_turns
-                     WHERE id = ?1 AND state IN ('failed', 'interrupted'))",
-                    [&request.lead_turn_id],
-                    |row| row.get(0),
+            let rows: Vec<OpenAdvice> = {
+                let mut statement = workspace.connection.prepare_cached(
+                    "SELECT r.id, r.attempt, a.chat_id, a.deadline_ms,
+                            EXISTS(SELECT 1 FROM chat_turns
+                                   WHERE id = r.lead_turn_id AND state IN ('failed', 'interrupted')),
+                            CASE WHEN ro.outcome IS NOT NULL
+                                  AND json_valid(ro.outcome)
+                                  AND json_type(ro.outcome) = 'text'
+                                 THEN json_extract(ro.outcome, '$') END
+                     FROM advice_requests r
+                     LEFT JOIN advice_attempts a ON a.request_id = r.id AND a.number = r.attempt
+                     LEFT JOIN request_outcomes ro ON ro.id = a.command_id
+                     WHERE r.state = 'open'
+                     ORDER BY r.rowid",
                 )?;
-                if lead_stopped && request.advice.attempt == 1 {
-                    workspace.set_advice_state(id, AdviceState::Cancelled)?;
-                    stop.extend(request.advice.chat_id.clone());
+                statement
+                    .query_map([], |row| {
+                        Ok(OpenAdvice {
+                            id: row.get(0)?,
+                            attempt: row.get(1)?,
+                            chat_id: row.get(2)?,
+                            deadline_ms: row.get::<_, Option<i64>>(3)?.unwrap_or_default(),
+                            lead_stopped: row.get(4)?,
+                            sent: row.get(5)?,
+                        })
+                    })?
+                    .collect::<Result<_, _>>()?
+            };
+            if rows.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut status_slots: Vec<usize> = Vec::new();
+            let mut status_pairs: Vec<(&str, &str)> = Vec::new();
+            for (idx, row) in rows.iter().enumerate() {
+                if !(row.lead_stopped && row.attempt == 1)
+                    && let (Some(chat_id), Some(message)) =
+                        (row.chat_id.as_deref(), row.sent.as_deref())
+                {
+                    status_slots.push(idx);
+                    status_pairs.push((chat_id, message));
+                }
+            }
+            let mut statuses: Vec<Option<SettledStatus>> = vec![None; rows.len()];
+            if !status_pairs.is_empty() {
+                for (idx, status) in status_slots
+                    .into_iter()
+                    .zip(settled_statuses(&workspace.connection, &status_pairs)?)
+                {
+                    statuses[idx] = Some(status);
+                }
+            }
+            let mut stop = Vec::new();
+            for (row, status) in rows.into_iter().zip(statuses) {
+                if row.lead_stopped && row.attempt == 1 {
+                    workspace.set_advice_state(&row.id, AdviceState::Cancelled)?;
+                    stop.extend(row.chat_id);
                     continue;
                 }
-                match workspace.advice_answer(&request)? {
-                    Some(Some(answer)) => workspace.save_advice_answer(id, &answer)?,
-                    Some(None) => workspace.set_advice_state(id, AdviceState::Failed)?,
-                    None if request.advice.chat_id.is_some() && now_ms >= request.deadline_ms => {
-                        workspace.set_advice_state(id, AdviceState::TimedOut)?;
-                        stop.extend(request.advice.chat_id.clone());
+                match status {
+                    Some(SettledStatus::Answered { .. }) => {
+                        if let (Some(chat_id), Some(message)) =
+                            (row.chat_id.as_deref(), row.sent.as_deref())
+                        {
+                            match workspace.chat_settled_result(chat_id, message) {
+                                Ok(ChatSettledResult::Answered { text, .. }) => {
+                                    workspace.save_advice_answer(&row.id, &text)?;
+                                }
+                                Ok(
+                                    ChatSettledResult::Unanswered { .. }
+                                    | ChatSettledResult::SetAside,
+                                )
+                                | Err(Error::Chat(_)) => {
+                                    workspace.set_advice_state(&row.id, AdviceState::Failed)?;
+                                }
+                                Ok(ChatSettledResult::Waiting | ChatSettledResult::Unconfirmed) => {
+                                    if now_ms >= row.deadline_ms {
+                                        workspace
+                                            .set_advice_state(&row.id, AdviceState::TimedOut)?;
+                                        stop.extend(row.chat_id);
+                                    }
+                                }
+                                Err(error) => return Err(error),
+                            }
+                        }
                     }
-                    None => {}
+                    Some(
+                        SettledStatus::Unanswered { .. }
+                        | SettledStatus::SetAside
+                        | SettledStatus::Missing,
+                    ) => {
+                        workspace.set_advice_state(&row.id, AdviceState::Failed)?;
+                    }
+                    Some(SettledStatus::Waiting { .. } | SettledStatus::Unconfirmed) | None => {
+                        if row.chat_id.is_some() && now_ms >= row.deadline_ms {
+                            workspace.set_advice_state(&row.id, AdviceState::TimedOut)?;
+                            stop.extend(row.chat_id);
+                        }
+                    }
                 }
             }
             Ok(stop)
@@ -627,26 +873,56 @@ impl Workspace {
     /// The adviser Chats of a lead that still run something nobody is waiting for.
     pub fn abandoned_advice_chats(&self, lead_chat_id: &str) -> Result<Vec<String>, Error> {
         self.read(|workspace| {
-            let mut chats = Vec::new();
-            for request in stored(&workspace.connection, "r.lead_chat_id = ?1", lead_chat_id)? {
-                if matches!(request.state.as_str(), "cancelled" | "timed_out")
-                    && let Some(chat) = request.advice.chat_id
-                    && workspace.chat(&chat)?.active_turn.is_some()
-                {
-                    chats.push(chat);
-                }
-            }
-            Ok(chats)
+            let mut statement = workspace.connection.prepare_cached(
+                "SELECT a.chat_id
+                 FROM advice_requests r
+                 JOIN advice_attempts a ON a.request_id = r.id AND a.number = r.attempt
+                 WHERE r.lead_chat_id = ?1
+                   AND r.state IN ('cancelled', 'timed_out')
+                   AND EXISTS (
+                       SELECT 1 FROM chat_turns t
+                       WHERE t.chat_id = a.chat_id AND t.state = 'active'
+                   )
+                 ORDER BY r.rowid",
+            )?;
+            Ok(statement
+                .query_map([lead_chat_id], |row| row.get(0))?
+                .collect::<Result<Vec<_>, _>>()?)
         })
     }
 
     /// Withdraw everything outstanding for a lead's Chat before anything is stopped.
     /// Answers already given stay. Returns the adviser Chats to stop.
     pub fn cancel_advice(&mut self, lead_chat_id: &str) -> Result<Vec<String>, Error> {
-        let open = "r.lead_chat_id = ?1 AND r.state = 'open'";
-        if stored(&self.connection, open, lead_chat_id)?.is_empty() {
+        let mut has_open = false;
+        let mut abandoned = Vec::new();
+        {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT r.state = 'open',
+                        CASE WHEN r.state IN ('cancelled', 'timed_out')
+                              AND EXISTS (SELECT 1 FROM chat_turns t
+                                          WHERE t.chat_id = a.chat_id AND t.state = 'active')
+                             THEN a.chat_id END
+                 FROM advice_requests r
+                 LEFT JOIN advice_attempts a ON a.request_id = r.id AND a.number = r.attempt
+                 WHERE r.lead_chat_id = ?1
+                   AND r.state IN ('open', 'cancelled', 'timed_out')
+                 ORDER BY r.rowid",
+            )?;
+            let mut rows = statement.query([lead_chat_id])?;
+            while let Some(row) = rows.next()? {
+                if row.get::<_, bool>(0)? {
+                    has_open = true;
+                    break;
+                }
+                if let Some(chat_id) = row.get::<_, Option<String>>(1)? {
+                    abandoned.push(chat_id);
+                }
+            }
+        }
+        if !has_open {
             // Most Chats asked for nothing, and their Stop must not wait for a write.
-            return self.abandoned_advice_chats(lead_chat_id);
+            return Ok(abandoned);
         }
         self.in_immediate_write(|workspace| {
             workspace.withdraw_advice(lead_chat_id, None)?;
@@ -683,18 +959,21 @@ impl Workspace {
     pub fn resume_advice(&mut self, lead_chat_id: &str) -> Result<Vec<LeadInput>, Error> {
         self.in_immediate_write(|workspace| {
             // A lead that is still answering is not asked again.
-            if workspace.chat(lead_chat_id)?.active_turn.is_some() {
+            if chat_has_active_turn(&workspace.connection, lead_chat_id)? {
                 return Ok(Vec::new());
             }
             let mut resumed = std::collections::BTreeSet::new();
             // Requests that asked for no advice are sent again too.
             resumed.extend(workspace.interrupted_request_inputs(lead_chat_id)?);
-            for request in stored(&workspace.connection, "r.lead_chat_id = ?1", lead_chat_id)? {
+            let candidates = stored(
+                &workspace.connection,
+                "r.lead_chat_id = ?1 AND (r.state = 'interrupted' OR (r.state = 'answered' AND r.resumed = 0))",
+                lead_chat_id,
+            )?;
+            let mut lead_answered_cache: std::collections::HashMap<String, bool> =
+                std::collections::HashMap::new();
+            for request in candidates {
                 let id = &request.advice.id;
-                let lead_answered = matches!(
-                    workspace.chat_settled_result(lead_chat_id, &request.advice.lead_message_id)?,
-                    ChatSettledResult::Answered { .. }
-                );
                 match request.state.as_str() {
                     "interrupted" => match workspace.advice_answer(&request)? {
                         Some(Some(answer)) => workspace.save_advice_answer(id, &answer)?,
@@ -706,7 +985,28 @@ impl Workspace {
                             )?;
                         }
                     },
-                    "answered" if !lead_answered && !request.resumed => {}
+                    "answered" if !request.resumed => {
+                        let lead_answered = match lead_answered_cache
+                            .get(&request.advice.lead_message_id)
+                        {
+                            Some(&answered) => answered,
+                            None => {
+                                let answered = matches!(
+                                    workspace.chat_settled_result(
+                                        lead_chat_id,
+                                        &request.advice.lead_message_id,
+                                    )?,
+                                    ChatSettledResult::Answered { .. }
+                                );
+                                lead_answered_cache
+                                    .insert(request.advice.lead_message_id.clone(), answered);
+                                answered
+                            }
+                        };
+                        if lead_answered {
+                            continue;
+                        }
+                    }
                     _ => continue,
                 }
                 workspace.mark_resumed(id)?;
@@ -795,9 +1095,11 @@ impl Workspace {
                 &request.advice.question,
                 None,
             )?);
-            sections.extend(serde_json::from_str::<Vec<ContextSection>>(
-                &request.excerpts,
-            )?);
+            let excerpts: String = workspace
+                .connection
+                .prepare_cached("SELECT excerpts FROM advice_requests WHERE id = ?1")?
+                .query_row([&request.advice.id], |row| row.get(0))?;
+            sections.extend(serde_json::from_str::<Vec<ContextSection>>(&excerpts)?);
             let retire_session = workspace.session_holds_withdrawn_memory(
                 chat_id,
                 &adviser.id,
@@ -819,16 +1121,57 @@ impl Workspace {
         chat_id: &str,
         lead: &Agent,
     ) -> Result<Option<String>, Error> {
-        let agents = self.agents()?;
-        let (direct, askable): (Vec<&Agent>, Vec<&Agent>) = agents
-            .iter()
-            .filter(|agent| lead.advisers.contains(&agent.id))
-            .partition(|agent| person_driven(&agent.runs_with.harness));
+        if lead.advisers.is_empty() {
+            return Ok(None);
+        }
+        let ids_json = serde_json::to_string(&lead.advisers)?;
+        let rows = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT id, name, handle, COALESCE(chat_harness, harness)
+                 FROM automation_agents
+                 WHERE id IN (SELECT value FROM json_each(?1)) AND trashed = 0
+                 ORDER BY name COLLATE NOCASE, id",
+            )?;
+            statement
+                .query_map([&ids_json], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let derived = if rows.iter().any(|(_, _, handle, _)| handle.is_empty()) {
+            Some(crate::agents::handles(&self.connection)?)
+        } else {
+            None
+        };
+        let mut askable: Vec<(String, String)> = Vec::new();
+        let mut direct: Vec<String> = Vec::new();
+        for (id, name, handle, harness_key) in rows {
+            let handle = if handle.is_empty() {
+                derived
+                    .as_ref()
+                    .and_then(|handles| handles.get(&id))
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                handle
+            };
+            let harness = crate::agents::parse_harness(harness_key)?;
+            if person_driven(&harness) {
+                direct.push(handle);
+            } else {
+                askable.push((handle, name));
+            }
+        }
         let mut text = String::new();
         if !askable.is_empty() {
             let names: Vec<String> = askable
                 .iter()
-                .map(|agent| format!("@{} ({})", agent.handle, agent.name))
+                .map(|(handle, name)| format!("@{handle} ({name})"))
                 .collect();
             // Writing to a String cannot fail.
             let _ = write!(
@@ -840,12 +1183,11 @@ impl Workspace {
                 names.join(", ")
             );
         }
-        for agent in direct {
+        for handle in direct {
             let _ = write!(
                 text,
-                "\nDo not ask @{0} yourself. If its view would help, offer the person a direct \
-                 question to @{0}.",
-                agent.handle
+                "\nDo not ask @{handle} yourself. If its view would help, offer the person a \
+                 direct question to @{handle}.",
             );
         }
         Ok((!text.is_empty()).then(|| text.trim().to_owned()))
@@ -876,10 +1218,17 @@ impl Workspace {
                     guide,
                 ));
             }
-            for request in stored(&workspace.connection, "r.lead_chat_id = ?1", chat_id)? {
+            let resumed = {
+                let mut statement = workspace.connection.prepare_cached(&format!(
+                    "{SELECT} WHERE r.lead_chat_id = ?1 AND r.resumed > 0 AND r.lead_agent_id = ?2 ORDER BY r.rowid"
+                ))?;
+                statement
+                    .query_map(params![chat_id, lead.id], stored_row)?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            for request in resumed {
                 let id = format!("advice:{}", request.advice.id);
-                let supplied = workspace.advice_supplied(&request.advice)?;
-                if !request.resumed || supplied || request.advice.lead_agent_id != lead.id {
+                if workspace.advice_supplied(&request.advice)? {
                     continue;
                 }
                 let (name, asked) = (&request.advice.adviser_name, &request.advice.id);

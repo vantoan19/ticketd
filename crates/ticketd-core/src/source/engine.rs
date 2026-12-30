@@ -647,11 +647,67 @@ impl Engine {
         references: &[&ExternalRef],
     ) -> Result<HashSet<ExternalIdentity>, SourceError> {
         const BATCH_SIZE: usize = 25;
+        const MAX_WORKERS: usize = 4;
         let connector = self.connector(provider)?;
-        let mut empty = HashSet::new();
-        for chunk in references.chunks(BATCH_SIZE) {
+        if references.is_empty() {
+            return Ok(HashSet::new());
+        }
+        if references.len() <= BATCH_SIZE {
             self.check_refresh_canceled()?;
-            empty.extend(connector.empty_conversations(chunk));
+            return Ok(connector
+                .empty_conversations(references)
+                .into_iter()
+                .collect());
+        }
+        let chunks: Vec<&[&ExternalRef]> = references.chunks(BATCH_SIZE).collect();
+        let workers = chunks.len().min(MAX_WORKERS);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let canceled = std::sync::atomic::AtomicBool::new(false);
+        let results: Vec<std::sync::Mutex<Option<Vec<ExternalIdentity>>>> = (0..chunks.len())
+            .map(|_| std::sync::Mutex::new(None))
+            .collect();
+        let run_worker = || {
+            loop {
+                if canceled.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                if self.check_refresh_canceled().is_err() {
+                    canceled.store(true, std::sync::atomic::Ordering::Release);
+                    break;
+                }
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(chunk) = chunks.get(index) else {
+                    break;
+                };
+                let found = connector.empty_conversations(chunk);
+                if let Ok(mut slot) = results[index].lock() {
+                    *slot = Some(found);
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+            for _ in 1..workers {
+                handles.push(scope.spawn(run_worker));
+            }
+            run_worker();
+            for handle in handles {
+                if handle.join().is_err() {
+                    return Err(SourceError::Protocol(
+                        "a conversation probe worker stopped".into(),
+                    ));
+                }
+            }
+            Ok(())
+        })?;
+        if canceled.load(std::sync::atomic::Ordering::Acquire) {
+            self.check_refresh_canceled()?;
+        }
+        let mut empty = HashSet::new();
+        for slot in results {
+            if let Ok(Some(ids)) = slot.into_inner() {
+                empty.extend(ids);
+            }
         }
         Ok(empty)
     }

@@ -9,7 +9,8 @@ import {
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { BackupsSection } from "@/features/settings/pages/BackupsSection";
 import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
@@ -23,6 +24,10 @@ import { SidebarSyncStatus } from "./SidebarSyncStatus";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 function point(
   daysAgo: number,

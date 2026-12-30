@@ -1,48 +1,42 @@
 import { invoke } from "@/lib/api/bridge-failure";
-import { lazySchema } from "@/lib/api/lazy-schema";
-import { z } from "zod";
+import { g, type Infer } from "@/lib/wire-guard";
 
-const logLevelSchema = lazySchema(() =>
-  z.object({
-    /** `info`, `debug`, or the TICKETD_LOG filter itself. */
-    level: z.string(),
-    /** Detailed logging is on. */
-    debug: z.boolean(),
-    /** The TICKETD_LOG filter that overrides detailed logging, if one was set at launch. */
-    env_override: z.string().nullable(),
-    /**
-     * When the open report started, while one is open. Detailed logging stays on, across a
-     * restart, until the report is saved or cancelled.
-     */
-    report_started_at: z.string().nullable(),
+const logLevelSchema = g.object({
+  /** `info`, `debug`, or the TICKETD_LOG filter itself. */
+  level: g.string(),
+  /** Detailed logging is on. */
+  debug: g.boolean(),
+  /** The TICKETD_LOG filter that overrides detailed logging, if one was set at launch. */
+  env_override: g.string().nullable(),
+  /**
+   * When the open report started, while one is open. Detailed logging stays on, across a
+   * restart, until the report is saved or cancelled.
+   */
+  report_started_at: g.string().nullable(),
+});
+export type LogLevel = Infer<typeof logLevelSchema>;
+
+const errorGroupsSchema = g.array(
+  g.object({
+    target: g.string(),
+    kind: g.string(),
+    level: g.enum(["ERROR", "WARN"]),
+    count: g.number(),
+    first_seen: g.string(),
+    last_seen: g.string(),
   }),
 );
-export type LogLevel = z.infer<typeof logLevelSchema>;
+export type ErrorGroup = Infer<typeof errorGroupsSchema>[number];
 
-const errorGroupsSchema = lazySchema(() =>
-  z.array(
-    z.object({
-      target: z.string(),
-      kind: z.string(),
-      level: z.enum(["ERROR", "WARN"]),
-      count: z.number(),
-      first_seen: z.string(),
-      last_seen: z.string(),
-    }),
-  ),
-);
-export type ErrorGroup = z.infer<typeof errorGroupsSchema>[number];
+const exportedSchema = g.object({ path: g.string(), bytes: g.number() });
+export type DiagnosticsExport = Infer<typeof exportedSchema>;
 
-const exportedSchema = lazySchema(() =>
-  z.object({ path: z.string(), bytes: z.number() }),
-);
-export type DiagnosticsExport = z.infer<typeof exportedSchema>;
-
-const issueDetailsSchema = lazySchema(() =>
-  z.object({ version: z.string(), environment: z.string() }),
-);
+const issueDetailsSchema = g.object({
+  version: g.string(),
+  environment: g.string(),
+});
 /** What GitHub's bug form takes for its own `version` and `environment` fields. */
-export type IssueDetails = z.infer<typeof issueDetailsSchema>;
+export type IssueDetails = Infer<typeof issueDetailsSchema>;
 
 /** Settings → Diagnostics: the local logs, and the redacted report made from them. */
 export const diagnosticsClient = {
@@ -67,7 +61,7 @@ export const diagnosticsClient = {
   },
   /** The file name a new export suggests in the save dialog. */
   async exportFileName() {
-    return z.string().parse(await invoke("diagnostics_export_file_name"));
+    return g.string().parse(await invoke("diagnostics_export_file_name"));
   },
   /** The version and system for GitHub's bug form. */
   async issueDetails() {

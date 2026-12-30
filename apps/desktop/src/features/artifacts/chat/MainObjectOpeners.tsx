@@ -4,6 +4,8 @@ import {
   type MainObjectAttachmentOpener,
 } from "@/features/tabs/main-object-tabs-context";
 import type { OwnerTabs } from "@/features/tabs/owner-tabs";
+import { useSteady } from "@/lib/steady";
+import type { ArtifactTabRequest } from "./artifact-open";
 import { ArtifactTabLinks } from "./ArtifactTabLinks";
 import { openArtifactTab } from "./open-artifact-tab";
 
@@ -20,17 +22,13 @@ export function MainObjectOpeners({
   onOpenPanel: () => void;
   children: ReactNode;
 }) {
+  const openArtifact = useSteady((request: ArtifactTabRequest) => {
+    if (!tabs) return;
+    openArtifactTab(tabs, request);
+    onOpenPanel();
+  });
   return (
-    <ArtifactTabLinks
-      onOpen={
-        tabs
-          ? (request) => {
-              openArtifactTab(tabs, request);
-              onOpenPanel();
-            }
-          : null
-      }
-    >
+    <ArtifactTabLinks onOpen={tabs ? openArtifact : null}>
       <MainObjectAttachmentOpenerContext value={value}>
         {children}
       </MainObjectAttachmentOpenerContext>

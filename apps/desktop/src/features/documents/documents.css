@@ -1,22 +1,350 @@
 @import "../../components/ui/surface-roles/documents-documents.css";
 
-/* Documents share the navigator/reader arrangement at every panel width. */
-.context-view-wrapper:not([hidden]) {
-  display: flex;
-  flex: 1 1 0;
-  min-height: 0;
-  min-width: 0;
+/* Documents use the shared pane, navigator and reading roles (S13). */
+.documents-list-view {
+  box-shadow: inset -1px 0 var(--border);
+  padding-right: 1px;
 }
+:where([data-width~="max-879"]) .documents-list-view {
+  box-shadow: none;
+  padding-right: 0;
+}
+.documents-page .document-list-open {
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+  cursor: pointer;
+}
+.ui-item-navigator[data-open] {
+  background: var(--accent);
+}
+/* The open Document keeps its fill under the pointer and the keyboard. */
+.document-list .ui-item-navigator[data-open]:is(:hover, :focus-within) {
+  background: var(--accent);
+}
+.ui-item-navigator:has(.document-list-open:focus-visible) {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
+}
+.document-list-open:focus-visible {
+  outline: none;
+}
+.document-list-meta,
+.document-list-date {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* [tabindex] outranks the rule that clears a scripted focus ring: the time is reached by key. */
+.document-list time[tabindex]:focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
+  border-radius: var(--radius-segment);
+}
+.document-bar {
+  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-bar .ui-button {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--icon-foreground);
+}
+.document-bar
+  .ui-button:is(:hover, [aria-pressed="true"], [data-state="open"]) {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.document-bar kbd {
+  background: var(--recessed);
+  box-shadow: none;
+  color: var(--muted-foreground);
+}
+.document-crumb-sep {
+  color: var(--muted-foreground);
+}
+.document-crumb-title {
+  color: var(--foreground);
+}
+.document-title,
+.ui-input-title {
+  font-size: var(--text-hero);
+  line-height: var(--text-hero-line);
+  font-weight: 400;
+  letter-spacing: var(--text-hero-tracking);
+}
+.ui-input-title {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.document-status {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.document-meta {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-meta .document-status {
+  font-size: inherit;
+  line-height: inherit;
+}
+.document-meta .ui-button-link {
+  color: inherit;
+}
+.document-meta-sep {
+  color: var(--disabled-foreground);
+}
+.document-workspace .document-body {
+  --text-editor: var(--text-doc);
+  --text-editor-line: var(--text-doc-line);
+}
+.document-workspace .document-body :is(.markdown-document, .rich-document) {
+  color: var(--foreground);
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  :is(p, li):not(blockquote *) {
+  font-size: inherit;
+  line-height: inherit;
+}
+.document-workspace .document-body .rich-document > * {
+  margin-block: 0;
+}
+/* Blocks are 16px apart, in reading and in rich editing. */
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  > *
+  + * {
+  margin-top: 16px;
+}
+/* The heading ladder: 20/28 for a part, 18/26 for a section, then the body size in medium. */
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--foreground);
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+  font-weight: 500;
+  letter-spacing: normal;
+}
+.document-workspace .document-body :is(.markdown-document, .rich-document) h2 {
+  font-size: var(--text-reading-heading);
+  line-height: var(--text-reading-heading-line);
+}
+.document-workspace .document-body :is(.markdown-document, .rich-document) h1 {
+  font-size: var(--text-ticket-title-compact);
+  line-height: var(--text-ticket-title-compact-line);
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  :is(h4, h5, h6) {
+  color: var(--muted-foreground);
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  > :is(h1, h2):not(:first-child) {
+  margin-top: 32px;
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  > :is(h3, h4, h5, h6):not(:first-child) {
+  margin-top: 24px;
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  > :is(h1, h2, h3, h4, h5, h6) {
+  margin-bottom: 0;
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  > :is(h1, h2, h3, h4, h5, h6)
+  + :not(:first-child) {
+  margin-top: 8px;
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  li
+  + li {
+  margin-top: 4px;
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  li
+  > :is(ul, ol) {
+  margin-top: var(--reading-space-item);
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  blockquote {
+  padding-left: 16px;
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  :is(code, pre) {
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  .ui-record-link {
+  color: var(--quiet-link-foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.document-workspace
+  .document-body
+  :is(.markdown-document, .rich-document)
+  .ui-record-link
+  .ui-reference {
+  font: inherit;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+/* Tables: 13/18 in 40px rows, the first column stays while the others scroll. */
+.document-workspace .document-body table {
+  width: 100%;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-workspace .document-body :is(th, td) {
+  height: 40px;
+  min-width: 72px;
+  max-width: 320px;
+  padding-block: 8px;
+  overflow-wrap: break-word;
+  color: var(--foreground);
+  font: inherit;
+}
+.document-workspace .document-body table:has(tr > :nth-child(7)) :is(th, td) {
+  min-width: 112px;
+}
+.document-workspace .document-body th {
+  color: var(--muted-foreground);
+}
+.document-workspace .document-body :is(th, td):first-child {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  background: var(--surface);
+}
+.document-workspace .document-body td {
+  box-shadow: inset 0 -1px 0 var(--hairline);
+}
+.document-workspace .document-body th {
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+/* A soft edge says columns are hidden on the right; the first layer covers it at the end. */
+.document-workspace .document-body .markdown-table-scroll {
+  background:
+    linear-gradient(to left, var(--surface) 50%, transparent) right / 48px 100%
+      no-repeat local,
+    linear-gradient(to left, var(--accent), transparent) right / 16px 100%
+      no-repeat scroll;
+}
+.document-workspace .document-body .md-callout-head,
+.document-workspace .document-body .md-callout-body {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+/* The column holds the text; a wide table may use the reader's width inside
+   its gutters, centred on the column, and scrolls only beyond that. */
+.document-workspace
+  .document-body
+  .markdown-document
+  > :not(.markdown-table-scroll),
+.document-workspace .document-body > .markdown-editor {
+  width: 100%;
+  max-width: var(--reading-column);
+  margin-inline: auto;
+}
+.document-workspace .document-body .markdown-table-scroll {
+  width: max-content;
+  min-width: min(100%, var(--reading-column));
+  max-width: 100%;
+  margin-inline: auto;
+}
+.document-workspace .document-body .markdown-editor {
+  margin-block: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.document-workspace
+  .document-body
+  .markdown-editor[data-chrome="floating"]
+  .rich-document {
+  padding: 0;
+  min-height: 0;
+}
+.document-end {
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.document-end section > h2 {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+.document-end .connected-label {
+  line-height: var(--text-ui-line);
+}
+.document-linked-role {
+  color: var(--muted-foreground);
+}
+.document-end p {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.document-details dt {
+  color: var(--muted-foreground);
+}
+.document-list li[data-pinned] .document-list-pin {
+  opacity: 1;
+  pointer-events: auto;
+}
+.document-list
+  li[data-pinned]
+  .document-list-pin
+  > [data-slot="button"][aria-pressed="true"]:not(:hover, :focus-visible) {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+/* Documents share the navigator/reader arrangement at every panel width. */
 .context-view-wrapper > .documents-page,
 .context-view-wrapper > .cgraph-page {
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
-}
-.context-view-wrapper {
-  /* Measured by lib/width-queries (data-width), not a query container: WebKit
-     restyles a container's whole subtree each time it resizes. */
-  contain: inline-size layout style;
 }
 .documents-page {
   display: grid;
@@ -2471,4 +2799,10 @@
 }
 .document-link-pick [data-slot="command-group"] {
   padding: 0;
+}
+
+.capture-fixed-title {
+  font-weight: 500;
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
 }

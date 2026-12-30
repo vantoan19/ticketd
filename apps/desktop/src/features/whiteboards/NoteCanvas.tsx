@@ -1,4 +1,5 @@
 import { memo, useMemo, useRef, useState } from "react";
+import { useSteady } from "@/lib/steady";
 import {
   ReactFlow,
   SelectionMode,
@@ -59,6 +60,33 @@ type NoteData = {
 };
 type NoteNode = Node<NoteData, "note">;
 
+function areNotePropsEqual(
+  prev: NodeProps<NoteNode>,
+  next: NodeProps<NoteNode>,
+): boolean {
+  const a = prev.data;
+  const b = next.data;
+  return (
+    prev.selected === next.selected &&
+    a.note === b.note &&
+    a.selected === b.selected &&
+    a.focused === b.focused &&
+    a.aimed === b.aimed &&
+    a.linked === b.linked &&
+    a.ringed === b.ringed &&
+    a.grip === b.grip &&
+    a.dimmed === b.dimmed &&
+    a.fresh === b.fresh &&
+    a.writer === b.writer &&
+    a.links === b.links &&
+    a.onOpenLink === b.onOpenLink &&
+    a.going === b.going &&
+    a.onOrigin === b.onOrigin &&
+    a.mark === b.mark &&
+    a.onResize === b.onResize
+  );
+}
+
 const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
   const { note, selected, focused, aimed, linked, grip, fresh, writer } = data;
   return (
@@ -98,10 +126,26 @@ const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
       )}
     </div>
   );
-});
+}, areNotePropsEqual);
 
 const NODE_TYPES = { note: Card };
 const NONE: ReadonlySet<string> = new Set();
+
+function placeNotes(
+  items: readonly Note[],
+  heights: ReadonlyMap<string, number>,
+): Placed[] {
+  return items.map((note) => ({
+    id: note.id,
+    group: note.group,
+    box: {
+      x: note.x,
+      y: note.y,
+      w: note.width,
+      h: heights.get(note.id) ?? estimatedHeight(note),
+    },
+  }));
+}
 
 /** Follows a press until it is let go; a move under 3px is no drag. */
 function follow(
@@ -205,17 +249,17 @@ export function NoteCanvas({
   const [lasso, setLasso] = useState<Box | null>(null);
   // Notes a drag is taking out of their group: its box closes behind them.
   const [lifted, setLifted] = useState(NONE);
-  const placed = (items: readonly Note[]): Placed[] =>
-    items.map((note) => ({
-      id: note.id,
-      group: note.group,
-      box: {
-        x: note.x,
-        y: note.y,
-        w: note.width,
-        h: heights.get(note.id) ?? estimatedHeight(note),
-      },
-    }));
+  const placedNotes = useMemo(
+    () => placeNotes(notes, heights),
+    [notes, heights],
+  );
+  const connectors = useMemo(
+    () =>
+      notes.flatMap((note) =>
+        (note.connects ?? []).map((to): [string, string] => [note.id, to]),
+      ),
+    [notes],
+  );
   const ringed = wholeGroup(notes, selection);
   const aimedGroup = wholeGroup(notes, aimed);
   const single = selection.size === 1;
@@ -223,7 +267,7 @@ export function NoteCanvas({
   const saved = useRef<readonly Note[]>(notes);
   const dragging = useRef<Map<string, NoteChange>>(new Map());
   const zoom = view.z;
-  const resize = (note: Note, down: React.PointerEvent) => {
+  const resize = useSteady((note: Note, down: React.PointerEvent) => {
     if (down.button) return;
     down.preventDefault();
     down.stopPropagation();
@@ -247,69 +291,68 @@ export function NoteCanvas({
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
-  };
-  const nodes = useMemo(
-    () =>
-      notes.map((note): NoteNode => {
-        const selected = selection.has(note.id);
-        const height = heights.get(note.id);
-        const written = writer?.id === note.id ? writer : null;
-        return {
-          id: note.id,
-          type: "note",
-          position: { x: note.x, y: note.y },
-          data: {
-            note,
-            selected,
-            focused: focused === note.id,
-            aimed: aimed.has(note.id) && !aimedGroup,
-            linked: drawing?.to === note.id,
-            ringed: ringed !== null && note.group === ringed,
-            grip: selected && single && !written && mode === "select",
-            dimmed: dimmed.has(note.id),
-            fresh: fresh?.id === note.id ? fresh : null,
-            writer: written,
-            links: links.get(note.id),
-            onOpenLink: mode === "card" ? undefined : onOpenLink,
-            going: Boolean(going?.has(note.id)),
-            onOrigin,
-            mark: marked?.id === note.id ? marked.words : undefined,
-            onResize: resize,
-          },
+  });
+  const nodes = useMemo(() => {
+    const onOpenLinkForMode = mode === "card" ? undefined : onOpenLink;
+    return notes.map((note): NoteNode => {
+      const selected = selection.has(note.id);
+      const height = heights.get(note.id);
+      const written = writer?.id === note.id ? writer : null;
+      return {
+        id: note.id,
+        type: "note",
+        position: { x: note.x, y: note.y },
+        data: {
+          note,
           selected,
-          draggable: mode === "select" && !written,
-          ...(written && { zIndex: 3 }),
-          initialWidth: note.width,
-          initialHeight: estimatedHeight(note),
-          ...(height !== undefined && {
-            measured: { width: note.width, height },
-          }),
-          // Given, so an unmeasured note is still left out while out of sight.
-          handles: [],
-        };
-      }),
-    // `resize` reads this render's notes and zoom, which are dependencies.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      notes,
-      selection,
-      single,
-      focused,
-      aimed,
-      fresh,
-      mode,
-      writer,
-      dimmed,
-      links,
-      heights,
-      zoom,
-      drawing?.to,
-      ringed,
-      aimedGroup,
-      going,
-      marked,
-    ],
-  );
+          focused: focused === note.id,
+          aimed: aimed.has(note.id) && !aimedGroup,
+          linked: drawing?.to === note.id,
+          ringed: ringed !== null && note.group === ringed,
+          grip: selected && single && !written && mode === "select",
+          dimmed: dimmed.has(note.id),
+          fresh: fresh?.id === note.id ? fresh : null,
+          writer: written,
+          links: links.get(note.id),
+          onOpenLink: onOpenLinkForMode,
+          going: Boolean(going?.has(note.id)),
+          onOrigin,
+          mark: marked?.id === note.id ? marked.words : undefined,
+          onResize: resize,
+        },
+        selected,
+        draggable: mode === "select" && !written,
+        ...(written && { zIndex: 3 }),
+        initialWidth: note.width,
+        initialHeight: estimatedHeight(note),
+        ...(height !== undefined && {
+          measured: { width: note.width, height },
+        }),
+        // Given, so an unmeasured note is still left out while out of sight.
+        handles: [],
+      };
+    });
+  }, [
+    notes,
+    selection,
+    single,
+    focused,
+    aimed,
+    fresh,
+    mode,
+    writer,
+    dimmed,
+    links,
+    heights,
+    drawing?.to,
+    ringed,
+    aimedGroup,
+    going,
+    marked,
+    onOpenLink,
+    onOrigin,
+    resize,
+  ]);
 
   const changed = (changes: NodeChange<NoteNode>[]) => {
     const measured: [string, number][] = [];
@@ -354,7 +397,10 @@ export function NoteCanvas({
   const dropped = () => {
     if (!dragging.current.size) return;
     onMoved(
-      regroup([...dragging.current.values()], placed(saved.current)),
+      regroup(
+        [...dragging.current.values()],
+        placeNotes(saved.current, heights),
+      ),
       saved.current,
     );
     dragging.current = new Map();
@@ -362,7 +408,7 @@ export function NoteCanvas({
   };
 
   /* A group is picked up by its box: its notes move as one. */
-  const moveGroup = (id: string, down: React.PointerEvent) => {
+  const moveGroup = useSteady((id: string, down: React.PointerEvent) => {
     if (down.button || mode !== "select") return;
     down.preventDefault();
     down.stopPropagation();
@@ -383,7 +429,8 @@ export function NoteCanvas({
       (event) => onShow(at(event)),
       (moved, event) => moved && onMoved(at(event), before),
     );
-  };
+  });
+  const handleNamed = useSteady(onNamed);
 
   /* The connect and group tools take a press before the canvas can. */
   const press = (down: React.PointerEvent) => {
@@ -399,7 +446,7 @@ export function NoteCanvas({
       x: (event.clientX - frame.left - view.x) / zoom,
       y: (event.clientY - frame.top - view.y) / zoom,
     });
-    const boxes = placed(notes);
+    const boxes = placedNotes;
     if (mode === "link") {
       const under = (event: PointerEvent) => {
         const { x, y } = on(event);
@@ -523,10 +570,8 @@ export function NoteCanvas({
       onPointerDownCapture={press}
     >
       <BoardArrangement
-        notes={placed(notes)}
-        connectors={notes.flatMap((note) =>
-          (note.connects ?? []).map((to): [string, string] => [note.id, to]),
-        )}
+        notes={placedNotes}
+        connectors={connectors}
         groups={groups}
         lifted={lifted}
         faded={dimmed}
@@ -535,7 +580,7 @@ export function NoteCanvas({
         aimed={aimedGroup}
         drawing={drawing}
         naming={naming}
-        onNamed={onNamed}
+        onNamed={handleNamed}
         onGroupDown={moveGroup}
       />
       {lasso && (

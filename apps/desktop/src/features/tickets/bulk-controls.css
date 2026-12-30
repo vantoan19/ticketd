@@ -1,0 +1,83 @@
+/* Lazy bulk selection bar and tag choice styles, loaded with BulkControls. */
+.bulk-controls {
+  width: max-content;
+  max-width: 100%;
+  margin-inline: auto;
+}
+.bulk-controls[hidden] {
+  display: none;
+}
+.ticket-list:has(.bulk-bar) .ticket-rows {
+  padding-bottom: 72px;
+}
+.bulk-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 0 8px;
+}
+.bulk-bar [data-slot="button"] > svg {
+  width: 14px;
+  height: 14px;
+}
+.bulk-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin-inline: 2px;
+}
+.bulk-spacer {
+  flex: 1;
+}
+.bulk-menu-caption {
+  max-width: 240px;
+  padding: 4px 8px 6px;
+}
+.bulk-status-check {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+}
+.bulk-count {
+  padding-inline: 4px 8px;
+}
+.bulk-menu-count {
+  margin-left: auto;
+  padding-left: 16px;
+}
+/* The tag choice list sits in the dialog body inside a control outline. */
+.bulk-tag-choices {
+  overflow: hidden;
+}
+
+/* In a pane header (a query container) or a measured pane (data-width). */
+@container (max-width: 600px) {
+  .bulk-bar .bulk-control-label,
+  .bulk-bar .bulk-control-chevron {
+    display: none;
+  }
+  .bulk-bar > .bulk-count {
+    padding-inline: 0 4px;
+  }
+}
+:where([data-width~="max-600"]) .bulk-bar .bulk-control-label,
+:where([data-width~="max-600"]) .bulk-bar .bulk-control-chevron {
+  display: none;
+}
+:where([data-width~="max-600"]) .bulk-bar > .bulk-count {
+  padding-inline: 0 4px;
+}
+/* Without their words the actions are 30px wide. */
+:where([data-width~="max-600"])
+  .bulk-bar
+  [data-slot="dropdown-menu-trigger"].ui-button {
+  min-width: 30px;
+}
+
+@media (pointer: coarse) {
+  .bulk-bar {
+    height: 48px;
+  }
+}

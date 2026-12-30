@@ -5,6 +5,8 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     Table::exported("ticket_tags", "ticket_id, tag_name", Moves).legacy_export_order(41),
 ]);
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, params};
 
 use crate::write_scope::WriteScope;
@@ -67,12 +69,63 @@ pub(crate) fn ensure_name(connection: &Connection, name: &str) -> Result<bool, E
     Ok(inserted != 0)
 }
 
+/// One grouped workspace tag's identity and group membership, without usage counts or appearance data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TicketTagGroupMember {
+    pub id: String,
+    pub name: String,
+    pub group_id: String,
+}
+
+/// Lightweight snapshot of workspace tag groups and their member tags for filter resolution
+/// without scanning cross-collection usage counts or appearance metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TicketTagGroupLookup {
+    pub groups: Vec<crate::TicketTagGroup>,
+    pub tags: Vec<TicketTagGroupMember>,
+}
+
 impl Workspace {
+    /// Read workspace tag groups and their member tag identities without computing
+    /// cross-collection usage counts or appearance metadata.
+    pub fn ticket_tag_group_lookup(&self) -> Result<TicketTagGroupLookup, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let groups = connection
+                .prepare_cached(
+                    "SELECT id, name, look, scope FROM ticket_tag_groups ORDER BY position",
+                )?
+                .query_map([], |row| {
+                    Ok(crate::TicketTagGroup {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        look: row.get(2)?,
+                        scope: crate::scoped_tags::collections(row.get(3)?),
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+            let tags = connection
+                .prepare_cached(
+                    "SELECT id, tag_name, group_id FROM ticket_tag_definitions
+                      WHERE group_id IS NOT NULL
+                      ORDER BY tag_name",
+                )?
+                .query_map([], |row| {
+                    Ok(TicketTagGroupMember {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        group_id: row.get(2)?,
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+            Ok(TicketTagGroupLookup { groups, tags })
+        })
+    }
+
     /// Search the workspace tag vocabulary, including tags without current members.
     pub fn search_tags(&self, query: &str, limit: u32) -> Result<Vec<String>, Error> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT name FROM tags WHERE instr(name, ?1) > 0 ORDER BY name LIMIT ?2")?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT name FROM tags WHERE instr(name, ?1) > 0 ORDER BY name LIMIT ?2",
+        )?;
         Ok(statement
             .query_map(params![query.trim().to_lowercase(), limit.min(50)], |row| {
                 row.get(0)
@@ -128,31 +181,71 @@ pub(crate) fn add(
 ) -> Result<(), Error> {
     let name = normalize_new(name)?;
     let ticket_id = scope.editable(reference)?;
-    ensure_name(scope, &name)?;
-    if let Some(group_id) = ticket_tag_groups::group_of(scope, &name)? {
-        let previous = ticket_tag_groups::selected(scope, &ticket_id, &group_id)?;
+    add_normalized_by_id(scope, &ticket_id, &name, agent)
+}
+
+/// [`add`] for a ticket whose editability was already verified, memoizing ensured
+/// tag names and their group membership across a batch transaction.
+pub(crate) fn add_by_id_cached(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    name: &str,
+    agent: Option<&str>,
+    tag_groups: &mut HashMap<String, Option<String>>,
+) -> Result<(), Error> {
+    let name = normalize_new(name)?;
+    let group_id = if let Some(cached) = tag_groups.get(&name) {
+        cached.clone()
+    } else {
+        ensure_name(scope, &name)?;
+        let group_id = ticket_tag_groups::group_of(scope, &name)?;
+        tag_groups.insert(name.clone(), group_id.clone());
+        group_id
+    };
+    add_normalized_by_id_with_group(scope, ticket_id, &name, agent, group_id.as_deref())
+}
+
+fn add_normalized_by_id(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    name: &str,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    ensure_name(scope, name)?;
+    let group_id = ticket_tag_groups::group_of(scope, name)?;
+    add_normalized_by_id_with_group(scope, ticket_id, name, agent, group_id.as_deref())
+}
+
+fn add_normalized_by_id_with_group(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    name: &str,
+    agent: Option<&str>,
+    group_id: Option<&str>,
+) -> Result<(), Error> {
+    if let Some(group_id) = group_id {
+        let previous = ticket_tag_groups::selected(scope, ticket_id, group_id)?;
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
             crate::TagCollection::Tickets,
-            &ticket_id,
-            &group_id,
-            Some(&name),
+            ticket_id,
+            group_id,
+            Some(name),
             None,
         )?;
         return replace_group_value(
             scope,
-            &ticket_id,
+            ticket_id,
             previous.as_ref().map(|tag| tag.name.as_str()),
-            Some(&name),
+            Some(name),
             agent,
         );
     }
-    let changed = scope.execute(
-        "INSERT OR IGNORE INTO ticket_tags (ticket_id, tag_name) VALUES (?1, ?2)",
-        params![ticket_id, name],
-    )?;
+    let changed = scope
+        .prepare_cached("INSERT OR IGNORE INTO ticket_tags (ticket_id, tag_name) VALUES (?1, ?2)")?
+        .execute(params![ticket_id, name])?;
     if changed != 0 {
-        history::record(scope, &ticket_id, "tag", "", &name, agent)?;
+        history::record(scope, ticket_id, "tag", "", name, agent)?;
     }
     Ok(())
 }
@@ -168,16 +261,14 @@ pub(crate) fn replace_group_value(
         return Ok(());
     }
     if let Some(previous) = previous {
-        scope.execute(
-            "DELETE FROM ticket_tags WHERE ticket_id = ?1 AND tag_name = ?2",
-            params![ticket_id, previous],
-        )?;
+        scope
+            .prepare_cached("DELETE FROM ticket_tags WHERE ticket_id = ?1 AND tag_name = ?2")?
+            .execute(params![ticket_id, previous])?;
     }
     if let Some(next) = next {
-        scope.execute(
-            "INSERT INTO ticket_tags (ticket_id, tag_name) VALUES (?1, ?2)",
-            params![ticket_id, next],
-        )?;
+        scope
+            .prepare_cached("INSERT INTO ticket_tags (ticket_id, tag_name) VALUES (?1, ?2)")?
+            .execute(params![ticket_id, next])?;
     }
     history::record(
         scope,
@@ -197,29 +288,65 @@ pub(crate) fn remove(
 ) -> Result<(), Error> {
     let name = normalize(name)?;
     let ticket_id = scope.editable(reference)?;
-    if let Some(group_id) = ticket_tag_groups::group_of(scope, &name)? {
-        let selected = ticket_tag_groups::selected(scope, &ticket_id, &group_id)?;
+    remove_normalized_by_id(scope, &ticket_id, &name, agent)
+}
+
+/// [`remove`] for a ticket whose editability was already verified, consulting
+/// any group membership already cached in a batch transaction.
+pub(crate) fn remove_by_id_cached(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    name: &str,
+    agent: Option<&str>,
+    tag_groups: &HashMap<String, Option<String>>,
+) -> Result<(), Error> {
+    let name = normalize(name)?;
+    let group_id = match tag_groups.get(&name) {
+        Some(cached) => cached.clone(),
+        None => ticket_tag_groups::group_of(scope, &name)?,
+    };
+    remove_normalized_by_id_with_group(scope, ticket_id, &name, agent, group_id.as_deref())
+}
+
+fn remove_normalized_by_id(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    name: &str,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    let group_id = ticket_tag_groups::group_of(scope, name)?;
+    remove_normalized_by_id_with_group(scope, ticket_id, name, agent, group_id.as_deref())
+}
+
+fn remove_normalized_by_id_with_group(
+    scope: &WriteScope<'_>,
+    ticket_id: &str,
+    name: &str,
+    agent: Option<&str>,
+    group_id: Option<&str>,
+) -> Result<(), Error> {
+    if let Some(group_id) = group_id {
+        let selected = ticket_tag_groups::selected(scope, ticket_id, group_id)?;
         let previous = selected.as_ref().map(|tag| tag.name.as_str());
-        let is_selected = previous == Some(name.as_str());
+        let is_selected = previous == Some(name);
         crate::sync::ticket_tags::supersede_waiting_choice(
             scope,
             crate::TagCollection::Tickets,
-            &ticket_id,
-            &group_id,
+            ticket_id,
+            group_id,
             if is_selected { None } else { previous },
-            (!is_selected).then_some(name.as_str()),
+            (!is_selected).then_some(name),
         )?;
         if is_selected {
-            replace_group_value(scope, &ticket_id, previous, None, agent)?;
+            replace_group_value(scope, ticket_id, previous, None, agent)?;
         }
         return Ok(());
     }
-    let changed = scope.execute(
-        "DELETE FROM ticket_tags WHERE ticket_id = ?1 AND tag_name = ?2",
-        params![ticket_id, name],
-    )?;
+    let changed = scope
+        .prepare_cached("DELETE FROM ticket_tags WHERE ticket_id = ?1 AND tag_name = ?2")?
+        .execute(params![ticket_id, name])?;
     if changed != 0 {
-        history::record(scope, &ticket_id, "tag", &name, "", agent)?;
+        history::record(scope, ticket_id, "tag", name, "", agent)?;
     }
     Ok(())
 }

@@ -31,7 +31,7 @@ use uuid::Uuid;
 use super::{
     RecordKind, SyncUploadProgress,
     attachments::{AttachmentDownloads, MANIFEST, manifest_pages},
-    engine::{HELD_FILE_IDS, dirty_kind, touch},
+    engine::{dirty_kind, touch},
     remote::{RemoteError, RemoteFile, RemoteFolder, RemoteKey, RemoteKind, RemoteStorage},
     ticket_tags::applicable_conflict,
 };
@@ -50,7 +50,7 @@ const REGISTRY: &str = "devices";
 const PENDING_PAGE: usize = 50;
 /// The format of the shared JSON files this version writes. A file that says
 /// a higher number is not rewritten from here.
-const SHARED_FORMAT: u64 = 1;
+pub(super) const SHARED_FORMAT: u64 = 1;
 /// The `sync_files.kind` values of records, as opposed to the shared files.
 const RECORDS: &str = "('ticket', 'document', 'board', 'note', 'plan', 'project', 'project_status', 'ticket_field', 'ticket_field_option', 'project_field', 'automation_agent', 'automation', 'agent_memory', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'artifact', 'record_origin', 'discussion')";
 
@@ -311,6 +311,33 @@ pub struct S3Binding {
     pub endpoint: Option<String>,
 }
 
+/// Lightweight fingerprint for skipping full `sync_status()` scans during idle polling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncStatusFingerprint {
+    pub token: i64,
+    pub marks: i64,
+    pub dirty_count: i64,
+    pub pending_attachment_downloads: i64,
+    pub conflict_count: i64,
+    pub unread_notice_count: i64,
+    pub provider: Option<String>,
+    pub connection: Option<String>,
+    pub account: Option<String>,
+    pub folder: Option<String>,
+    pub folder_name: Option<String>,
+    pub last_synced_at: Option<String>,
+    pub recovery: Option<String>,
+    pub recovery_message: Option<String>,
+    pub attachment_download: Option<String>,
+    pub first_sync: Option<String>,
+    pub first_total: Option<i64>,
+    pub s3_bucket: Option<String>,
+    pub s3_prefix: Option<String>,
+    pub aws_profile: Option<String>,
+    pub aws_cli_path: Option<String>,
+    pub s3_endpoint: Option<String>,
+}
+
 /// [`Workspace::sync_google_sign_in`] on a connection, for a check made inside a write lock.
 pub(crate) fn google_sign_in_of(
     connection: &Connection,
@@ -552,23 +579,40 @@ fn fits(id: &str, file: &RemoteFile) -> Result<String, Error> {
     Ok(file.version.clone())
 }
 
+pub(super) trait SharedFormat {
+    fn format(&self) -> Option<u64>;
+    fn prepare_format(&mut self) -> u64;
+    fn set_format(&mut self, format: u64);
+}
+
+impl SharedFormat for Registry {
+    fn format(&self) -> Option<u64> {
+        self.other.get("format").and_then(serde_json::Value::as_u64)
+    }
+
+    fn prepare_format(&mut self) -> u64 {
+        self.set_format(SHARED_FORMAT);
+        SHARED_FORMAT
+    }
+
+    fn set_format(&mut self, format: u64) {
+        self.other
+            .insert("format".into(), serde_json::Value::from(format));
+    }
+}
+
 /// Read a shared JSON file. One that is not JSON at all is replaced by the
 /// next write; one in a newer format stops the run instead.
-pub(super) fn read_shared<T: DeserializeOwned + Default>(
+pub(super) fn read_shared<T: DeserializeOwned + Default + SharedFormat>(
     bytes: &[u8],
     supported_format: u64,
 ) -> Result<T, Error> {
-    #[derive(Deserialize)]
-    struct Header {
-        format: Option<u64>,
-    }
-    // The Attachment manifest is megabytes, so sound content is read straight into its type.
-    // Anything else goes through a `Value`, which refuses damage that `Header` passes over.
-    if let Ok(header) = serde_json::from_slice::<Header>(bytes)
-        && header
-            .format
+    // The Attachment manifest is megabytes, so sound content is parsed once straight into its type.
+    // `other` keeps `"format"` intact for `write_shared`; anything else falls back to `Value`.
+    if let Ok(value) = serde_json::from_slice::<T>(bytes)
+        && value
+            .format()
             .is_none_or(|format| format <= supported_format)
-        && let Ok(value) = serde_json::from_slice(bytes)
     {
         return Ok(value);
     }
@@ -591,51 +635,16 @@ pub(super) fn read_shared<T: DeserializeOwned + Default>(
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
-fn write_shared<T: Serialize>(id: &str, value: &T) -> Result<(u64, String), Error> {
-    let mut json = serde_json::to_value(value)?;
-    let mut format = SHARED_FORMAT;
-    if let Some(object) = json.as_object_mut() {
-        format = if id == MANIFEST {
-            let histories = object
-                .get("histories")
-                .and_then(serde_json::Value::as_object);
-            let has_retention = histories
-                .into_iter()
-                .flat_map(|histories| histories.values())
-                .filter_map(|history| history.get("entries")?.as_object())
-                .flat_map(|entries| entries.values())
-                .filter_map(|stored| stored.get("revision"))
-                .any(|revision| {
-                    revision.get("replaced_at").is_some() || revision.get("expired_at").is_some()
-                });
-            let previous_format = object.get("format").and_then(serde_json::Value::as_u64);
-            if previous_format == Some(manifest_pages::FORMAT) {
-                manifest_pages::FORMAT
-            } else if object
-                .get("merges")
-                .and_then(serde_json::Value::as_object)
-                .is_some_and(|merges| !merges.is_empty())
-                || previous_format == Some(super::attachments::MERGE_FORMAT)
-            {
-                super::attachments::MERGE_FORMAT
-            } else if has_retention || previous_format == Some(super::attachments::RETENTION_FORMAT)
-            {
-                super::attachments::RETENTION_FORMAT
-            } else if histories.is_some_and(|histories| !histories.is_empty()) {
-                super::attachments::HISTORY_FORMAT
-            } else {
-                SHARED_FORMAT
-            }
-        } else {
-            SHARED_FORMAT
-        };
-        object.insert("format".into(), format.into());
-    }
+fn write_shared<T: Serialize + SharedFormat>(
+    id: &str,
+    value: &mut T,
+) -> Result<(u64, String), Error> {
+    let format = value.prepare_format();
     // Every change to the manifest uploads all of it, and a quarter of it was indentation.
     let text = if id == MANIFEST {
-        serde_json::to_string(&json)
+        serde_json::to_string(value)
     } else {
-        serde_json::to_string_pretty(&json)
+        serde_json::to_string_pretty(value)
     };
     Ok((format, text?))
 }
@@ -703,8 +712,15 @@ fn from_label<T: DeserializeOwned>(text: Option<String>) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(text?)).ok()
 }
 
+macro_rules! state_columns {
+    () => {
+        "connection, account, folder, folder_name, device_id, device_name, poll_interval_secs, attachment_download, last_synced_at, recovery, first_sync, first_total, recovery_message, run_token, run_previous, run_due, last_folder, last_account, provider, s3_bucket, s3_prefix, aws_profile, aws_cli_path, last_provider, last_bucket, last_prefix, s3_endpoint"
+    };
+}
+
 /// What [`state`] reads, in the order it reads them.
-const STATE_COLUMNS: &str = "connection, account, folder, folder_name, device_id, device_name, poll_interval_secs, attachment_download, last_synced_at, recovery, first_sync, first_total, recovery_message, run_token, run_previous, run_due, last_folder, last_account, provider, s3_bucket, s3_prefix, aws_profile, aws_cli_path, last_provider, last_bucket, last_prefix, s3_endpoint";
+const STATE_COLUMNS: &str = state_columns!();
+const STATE_SQL: &str = concat!("SELECT ", state_columns!(), " FROM sync_state");
 
 /// Whether the sync state is there with every column [`state`] reads: a Workspace of an
 /// older format has none of them or only the first of them.
@@ -721,42 +737,37 @@ fn has_state(connection: &Connection) -> Result<bool, Error> {
 }
 
 fn state(connection: &Connection) -> Result<State, Error> {
-    Ok(connection.query_row(
-        &format!("SELECT {STATE_COLUMNS} FROM sync_state"),
-        [],
-        |row| {
-            Ok(State {
-                connection: row.get(0)?,
-                account: row.get(1)?,
-                folder: row.get(2)?,
-                folder_name: row.get(3)?,
-                device_id: row.get(4)?,
-                device_name: row.get(5)?,
-                poll_interval_secs: row.get(6)?,
-                attachment_download: from_label(row.get(7)?)
-                    .unwrap_or(AttachmentDownload::Automatic),
-                last_synced_at: row.get(8)?,
-                recovery: from_label(row.get(9)?),
-                first_sync: from_label(row.get(10)?),
-                first_total: row.get(11)?,
-                recovery_message: row.get(12)?,
-                run_token: row.get(13)?,
-                run_previous: row.get(14)?,
-                run_due: row.get(15)?,
-                last_folder: row.get(16)?,
-                last_account: row.get(17)?,
-                provider: from_label(row.get(18)?).unwrap_or(SyncProvider::GoogleDrive),
-                s3_bucket: row.get(19)?,
-                s3_prefix: row.get(20)?,
-                aws_profile: row.get(21)?,
-                aws_cli_path: row.get(22)?,
-                last_provider: from_label(row.get(23)?).unwrap_or(SyncProvider::GoogleDrive),
-                last_bucket: row.get(24)?,
-                last_prefix: row.get(25)?,
-                s3_endpoint: row.get(26)?,
-            })
-        },
-    )?)
+    Ok(connection.prepare_cached(STATE_SQL)?.query_row([], |row| {
+        Ok(State {
+            connection: row.get(0)?,
+            account: row.get(1)?,
+            folder: row.get(2)?,
+            folder_name: row.get(3)?,
+            device_id: row.get(4)?,
+            device_name: row.get(5)?,
+            poll_interval_secs: row.get(6)?,
+            attachment_download: from_label(row.get(7)?).unwrap_or(AttachmentDownload::Automatic),
+            last_synced_at: row.get(8)?,
+            recovery: from_label(row.get(9)?),
+            first_sync: from_label(row.get(10)?),
+            first_total: row.get(11)?,
+            recovery_message: row.get(12)?,
+            run_token: row.get(13)?,
+            run_previous: row.get(14)?,
+            run_due: row.get(15)?,
+            last_folder: row.get(16)?,
+            last_account: row.get(17)?,
+            provider: from_label(row.get(18)?).unwrap_or(SyncProvider::GoogleDrive),
+            s3_bucket: row.get(19)?,
+            s3_prefix: row.get(20)?,
+            aws_profile: row.get(21)?,
+            aws_cli_path: row.get(22)?,
+            last_provider: from_label(row.get(23)?).unwrap_or(SyncProvider::GoogleDrive),
+            last_bucket: row.get(24)?,
+            last_prefix: row.get(25)?,
+            s3_endpoint: row.get(26)?,
+        })
+    })?)
 }
 
 // ponytail: the environment and /etc/hostname only. A desktop that knows a
@@ -940,14 +951,58 @@ fn remembered(state: &State, folders: &[RemoteFolder]) -> Option<SyncFolder> {
     })
 }
 
+// Correlated PK lookup against `sync_files(kind, id)` and `sync_notices(cause)` so
+// checking held dirty records never full-scans the multi-MB `sync_files` table.
+macro_rules! held_dirty_row {
+    () => {
+        "EXISTS (
+            SELECT 1 FROM sync_files f
+            WHERE f.kind = d.kind AND f.id = d.id
+              AND (
+                  f.newer
+                  OR EXISTS (
+                      SELECT 1 FROM sync_notices n
+                      WHERE n.cause = 'identity-collision:' || f.kind || ':' || f.id
+                  )
+              )
+        )"
+    };
+}
+
+const UNREADABLE_NOTICES_SQL: &str = "SELECT COUNT(*) FROM sync_notices
+    WHERE json_extract(notice, '$.kind') = 'tag_assignments_waiting'
+       OR (read = 0 AND json_extract(notice, '$.kind') IN ('unreadable_file', 'oversized_record'))";
+
+const UNREADABLE_WITH_DIRTY_SQL: &str = concat!(
+    "SELECT (SELECT COUNT(*) FROM sync_notices
+        WHERE json_extract(notice, '$.kind') = 'tag_assignments_waiting'
+           OR (read = 0 AND json_extract(notice, '$.kind') IN ('unreadable_file', 'oversized_record')))
+     + (SELECT COUNT(*) FROM sync_dirty d WHERE ",
+    held_dirty_row!(),
+    ")"
+);
+
 // Each named kind supplies both its queue eligibility and its display query.
 macro_rules! named_pending_records {
     ($($kind:ident($stored_kind:literal $(, $exists:literal)?) => $sql:literal,)+) => {
-        const PENDING_RECORDS: &str = concat!(
+        const PENDING_RECORDS_COUNT_SQL: &str = concat!(
+            "SELECT COUNT(*) FROM sync_dirty d WHERE NOT ",
+            held_dirty_row!(),
+            " AND (",
             $("(d.kind = '", $stored_kind, "'" $(, " AND ", $exists)?, ") OR ",)+
             "(d.kind = 'record_origin' AND EXISTS (
                 SELECT 1 FROM portable_record_origins WHERE id = d.id
-            ))"
+            )))"
+        );
+
+        const PENDING_RECORDS_PAGE_SQL: &str = concat!(
+            "SELECT d.kind, d.id FROM sync_dirty d WHERE d.kind <> 'record_origin' AND NOT ",
+            held_dirty_row!(),
+            " AND (",
+            $("(d.kind = '", $stored_kind, "'" $(, " AND ", $exists)?, ") OR ",)+
+            "(d.kind = 'record_origin' AND EXISTS (
+                SELECT 1 FROM portable_record_origins WHERE id = d.id
+            ))) ORDER BY d.mark, d.rowid LIMIT ?1"
         );
 
         fn record_display_query(kind: RecordKind) -> Option<&'static str> {
@@ -975,7 +1030,7 @@ named_pending_records! {
         "SELECT NULL, name FROM boards WHERE id = ?1",
     Note("note", "d.id IN (SELECT id FROM notes)") =>
         "SELECT NULL, substr(body, 1, instr(body || char(10), char(10)) - 1) FROM notes WHERE id = ?1",
-    Artifact("artifact", "d.id IN (SELECT id FROM artifacts UNION SELECT artifact_id FROM artifact_retired)") =>
+    Artifact("artifact", "(EXISTS (SELECT 1 FROM artifacts WHERE id = d.id) OR EXISTS (SELECT 1 FROM artifact_retired WHERE artifact_id = d.id))") =>
         "SELECT NULL, title FROM artifacts WHERE id = ?1
          UNION ALL SELECT NULL, title FROM artifact_retired WHERE artifact_id = ?1",
     Plan("plan", "d.id IN (SELECT id FROM plans)") =>
@@ -1023,7 +1078,8 @@ fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<Sy
         return Ok(None);
     };
     Ok(connection
-        .query_row(sql, [id], |row| {
+        .prepare_cached(sql)?
+        .query_row([id], |row| {
             Ok(SyncItem {
                 kind,
                 id: id.to_owned(),
@@ -1036,28 +1092,16 @@ fn item(connection: &Connection, kind: RecordKind, id: &str) -> Result<Option<Sy
 }
 
 /// Count pending records and read only their display page.
+/// Caller has already verified `sync_dirty` is non-empty.
 fn pending_records(connection: &Connection) -> Result<(u64, Vec<SyncItem>), Error> {
-    // Skip the eligibility queries when the queue is empty.
-    if !connection.query_row("SELECT EXISTS(SELECT 1 FROM sync_dirty)", [], |row| {
-        row.get::<_, bool>(0)
-    })? {
-        return Ok((0, Vec::new()));
-    }
-
     // A held file has a notice instead of counting as a pending upload.
-    let pending_records = format!("d.id NOT IN ({HELD_FILE_IDS}) AND ({PENDING_RECORDS})");
-    let total = count(
-        connection,
-        &format!("SELECT COUNT(*) FROM sync_dirty d WHERE {pending_records}"),
-    )?;
+    let total: u64 = connection
+        .prepare_cached(PENDING_RECORDS_COUNT_SQL)?
+        .query_row([], |row| row.get(0))?;
     let mut pending = Vec::new();
     if total > 0 {
         // Origins count toward the total but have no name to display.
-        let mut statement = connection.prepare(&format!(
-            "SELECT d.kind, d.id FROM sync_dirty d
-             WHERE d.kind <> 'record_origin' AND {pending_records}
-             ORDER BY d.mark, d.rowid LIMIT ?1"
-        ))?;
+        let mut statement = connection.prepare_cached(PENDING_RECORDS_PAGE_SQL)?;
         let mut rows = statement.query([PENDING_PAGE])?;
         while let Some(row) = rows.next()? {
             let id: String = row.get(1)?;
@@ -1407,19 +1451,24 @@ impl Workspace {
         let connection = &self.connection;
         let state = state(connection)?;
         let connected = state.folder.is_some();
+        let dirty_exists: bool = connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM sync_dirty)")?
+            .query_row([], |row| row.get(0))?;
         let mut pending_uploads = Vec::new();
         let mut pending_total = 0;
         if connected {
-            let (record_total, records) = pending_records(connection)?;
-            pending_total = record_total;
-            pending_uploads = records;
+            if dirty_exists {
+                let (record_total, records) = pending_records(connection)?;
+                pending_total = record_total;
+                pending_uploads = records;
+            }
             let room = PENDING_PAGE - pending_uploads.len();
             let (attachment_total, attachments) =
                 super::attachments::pending_uploads(connection, room)?;
             pending_total += attachment_total;
             pending_uploads.extend(attachments);
         }
-        let mut statement = connection.prepare(concat!(
+        let mut statement = connection.prepare_cached(concat!(
             "SELECT kind, id FROM sync_conflicts WHERE ",
             applicable_conflict!(),
             " GROUP BY kind, id ORDER BY MAX(detected_at) DESC, id",
@@ -1446,11 +1495,13 @@ impl Workspace {
         };
         // Reading a notice does not make a held change reach the storage.
         // A file replaced from here needs nothing more.
-        let unreadable = count(
-            connection,
-            &format!("SELECT (SELECT COUNT(*) FROM sync_notices WHERE json_extract(notice, '$.kind') = 'tag_assignments_waiting' OR (read = 0 AND json_extract(notice, '$.kind') IN ('unreadable_file', 'oversized_record')))
-                  + (SELECT COUNT(*) FROM sync_dirty WHERE id IN ({HELD_FILE_IDS}))"),
-        )?;
+        let unreadable: u64 = connection
+            .prepare_cached(if dirty_exists {
+                UNREADABLE_WITH_DIRTY_SQL
+            } else {
+                UNREADABLE_NOTICES_SQL
+            })?
+            .query_row([], |row| row.get(0))?;
         let blocked = matches!(
             state.recovery,
             Some(
@@ -1558,12 +1609,11 @@ impl Workspace {
         };
         let folders = remote.folders()?;
         let reconnect = remembered(&state(connection)?, &folders);
-        let mut existing = Vec::new();
-        for folder in folders {
+        let inspect = |folder: &RemoteFolder| -> Result<Option<ExistingWorkspace>, Error> {
             let listing = match remote.list(&folder.id) {
                 Ok(listing) => listing,
                 // Removed since it was listed.
-                Err(RemoteError::FolderMissing) => continue,
+                Err(RemoteError::FolderMissing) => return Ok(None),
                 Err(error) => return Err(error.into()),
             };
             let of = |kind| listing.iter().filter(|file| file.key.kind == kind).count() as u64;
@@ -1584,7 +1634,7 @@ impl Workspace {
                 .values()
                 .filter(|device| device.last_synced_at.is_some())
                 .max_by(|a, b| a.last_synced_at.cmp(&b.last_synced_at));
-            existing.push(ExistingWorkspace {
+            Ok(Some(ExistingWorkspace {
                 devices: registry.devices.len() as u64,
                 last_synced_by: last.map(|device| device.name.clone()),
                 last_synced_at: last.and_then(|device| device.last_synced_at.clone()),
@@ -1593,9 +1643,69 @@ impl Workspace {
                     documents: of(RemoteKind::Document),
                     attachments: of(RemoteKind::Attachment),
                 },
-                folder_id: folder.id,
-                folder_name: folder.name,
-            });
+                folder_id: folder.id.clone(),
+                folder_name: folder.name.clone(),
+            }))
+        };
+        let mut existing = Vec::with_capacity(folders.len());
+        if folders.len() <= 1 {
+            for folder in &folders {
+                if let Some(workspace) = inspect(folder)? {
+                    existing.push(workspace);
+                }
+            }
+        } else {
+            const MAX_WORKERS: usize = 4;
+            type FolderInspectSlot = Mutex<Option<Result<Option<ExistingWorkspace>, Error>>>;
+            let workers = folders.len().min(MAX_WORKERS);
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let failed = std::sync::atomic::AtomicBool::new(false);
+            let results: Vec<FolderInspectSlot> =
+                (0..folders.len()).map(|_| Mutex::new(None)).collect();
+            let run_worker = || {
+                loop {
+                    if failed.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(folder) = folders.get(index) else {
+                        break;
+                    };
+                    let outcome = inspect(folder);
+                    if outcome.is_err() {
+                        failed.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    *results[index]
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(outcome);
+                }
+            };
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+                for _ in 1..workers {
+                    handles.push(scope.spawn(run_worker));
+                }
+                run_worker();
+                for handle in handles {
+                    if handle.join().is_err() {
+                        return Err(Error::Sync(
+                            "A sync setup inspection worker stopped unexpectedly.".into(),
+                        ));
+                    }
+                }
+                Ok::<_, Error>(())
+            })?;
+            for slot in results {
+                let entry = slot
+                    .into_inner()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .ok_or_else(|| {
+                        Error::Sync("A sync setup inspection worker did not finish.".into())
+                    })?;
+                if let Some(workspace) = entry? {
+                    existing.push(workspace);
+                }
+            }
         }
         Ok(SetupOptions {
             local,
@@ -1846,16 +1956,92 @@ impl Workspace {
         Ok(())
     }
 
+    /// Read the minimal token/count/state fingerprint without scanning attachments or pending items.
+    pub fn sync_status_fingerprint(&self) -> Result<Option<SyncStatusFingerprint>, Error> {
+        let state = self
+            .connection
+            .prepare_cached(
+                "SELECT wc.token, sc.marks,
+                        (SELECT COUNT(*) FROM sync_dirty),
+                        (SELECT COUNT(*) FROM sync_attachments WHERE state != 'downloaded'),
+                        (SELECT COUNT(*) FROM sync_conflicts),
+                        (SELECT COUNT(*) FROM sync_notices WHERE read = 0),
+                        s.provider, s.connection, s.account, s.folder, s.folder_name,
+                        s.last_synced_at, s.recovery, s.recovery_message, s.attachment_download,
+                        s.first_sync, s.first_total, s.s3_bucket, s.s3_prefix, s.aws_profile,
+                        s.aws_cli_path, s.s3_endpoint
+                 FROM sync_state s
+                 JOIN workspace_changes wc
+                 JOIN sync_capture sc",
+            )?
+            .query_row([], |row| {
+                Ok(SyncStatusFingerprint {
+                    token: row.get(0)?,
+                    marks: row.get(1)?,
+                    dirty_count: row.get(2)?,
+                    pending_attachment_downloads: row.get(3)?,
+                    conflict_count: row.get(4)?,
+                    unread_notice_count: row.get(5)?,
+                    provider: row.get(6)?,
+                    connection: row.get(7)?,
+                    account: row.get(8)?,
+                    folder: row.get(9)?,
+                    folder_name: row.get(10)?,
+                    last_synced_at: row.get(11)?,
+                    recovery: row.get(12)?,
+                    recovery_message: row.get(13)?,
+                    attachment_download: row.get(14)?,
+                    first_sync: row.get(15)?,
+                    first_total: row.get(16)?,
+                    s3_bucket: row.get(17)?,
+                    s3_prefix: row.get(18)?,
+                    aws_profile: row.get(19)?,
+                    aws_cli_path: row.get(20)?,
+                    s3_endpoint: row.get(21)?,
+                })
+            })
+            .optional()?;
+        Ok(state)
+    }
+
     fn conclude(&mut self, outcome: Result<(), Error>) -> Result<SyncStatus, Error> {
         let before = state(&self.connection)?;
         let retry_after = match &outcome {
             Err(Error::Remote(RemoteError::RateLimited { retry_after })) => *retry_after,
             _ => None,
         };
+        let watermark_before = if outcome.is_ok() {
+            super::engine::matching_clean_upload_watermark(
+                &self.connection,
+                &mut self.clean_upload_watermark,
+            )
+        } else {
+            None
+        };
+        let attachment_sync_before = if outcome.is_ok() {
+            super::attachments::matching_clean_attachment_sync(
+                &self.connection,
+                &mut self.clean_attachment_sync,
+            )
+        } else {
+            None
+        };
         let (recovery, message) = match outcome {
             Ok(()) => (None, None),
             // Nothing ran, so there is nothing to recover from.
-            Err(error) if before.folder.is_none() => return Err(error),
+            Err(error) if before.folder.is_none() => {
+                super::engine::advance_clean_upload_watermark(
+                    &self.connection,
+                    &mut self.clean_upload_watermark,
+                    None,
+                );
+                super::attachments::advance_clean_attachment_sync(
+                    &self.connection,
+                    &mut self.clean_attachment_sync,
+                    None,
+                );
+                return Err(error);
+            }
             Err(error) => match &error {
                 // Its sentence is the whole message, and is kept to be shown.
                 Error::Remote(RemoteError::ServiceChanged(said)) => {
@@ -1871,15 +2057,13 @@ impl Workspace {
             },
         };
         self.connection.execute(
-            "UPDATE sync_state SET recovery = ?1, recovery_message = ?2",
+            &format!(
+                "UPDATE sync_state SET recovery = ?1, recovery_message = ?2,
+                 first_sync = CASE WHEN ?1 IS NULL THEN NULL ELSE first_sync END,
+                 last_synced_at = CASE WHEN ?1 IS NULL THEN {NOW} ELSE last_synced_at END"
+            ),
             params![recovery.map(label).transpose()?, message],
         )?;
-        if recovery.is_none() {
-            self.connection.execute(
-                &format!("UPDATE sync_state SET first_sync = NULL, last_synced_at = {NOW}"),
-                [],
-            )?;
-        }
         // Whatever else the run changed moved the change token as it happened.
         // The time of the last sync alone does not: a view that shows it reads
         // the status on its own clock.
@@ -1888,6 +2072,16 @@ impl Workspace {
         if shown {
             touch(&self.connection)?;
         }
+        super::engine::advance_clean_upload_watermark(
+            &self.connection,
+            &mut self.clean_upload_watermark,
+            watermark_before,
+        );
+        super::attachments::advance_clean_attachment_sync(
+            &self.connection,
+            &mut self.clean_attachment_sync,
+            attachment_sync_before,
+        );
         Ok(SyncStatus {
             retry_after,
             ..self.sync_status()?
@@ -1988,7 +2182,7 @@ impl Workspace {
         let register_ms = crate::elapsed_ms(register_started);
         // Bytes go up before any record that names them.
         let attach_records_started = Instant::now();
-        self.sync_attachment_records(remote, folder, manifest.as_deref())?;
+        let manifest = self.sync_attachment_records(remote, folder, manifest.as_deref())?;
         if first_download {
             update_first_download_total(&self.connection, records)?;
         }
@@ -1997,7 +2191,14 @@ impl Workspace {
         self.expire_attachment_revisions(None, None)?;
         let expire_revisions_ms = crate::elapsed_ms(expire_started);
         let records_started = Instant::now();
-        let uploaded = self.sync_listed(remote, folder, &device_name, listing, observe)?;
+        let uploaded = self.sync_listed(
+            remote,
+            folder,
+            &device_name,
+            listing,
+            Some(manifest.as_ref()),
+            observe,
+        )?;
         if uploaded > 0 {
             let now: String = self
                 .connection
@@ -2021,7 +2222,7 @@ impl Workspace {
         // Last, so that a download that fails takes nothing else with it.
         let attach_downloads_started = Instant::now();
         if state.attachment_download == AttachmentDownload::Automatic {
-            self.download_attachments(remote, folder)?;
+            self.download_attachments(remote, folder, manifest.as_ref())?;
             self.download_artifact_payloads(remote, folder)?;
         }
         self.settle_awaited_payloads()?;
@@ -2173,41 +2374,21 @@ impl Workspace {
             .flatten())
     }
 
-    /// Read a small JSON file that every device of the folder writes, apply
-    /// `change` to it, and write it back if `change` says it changed anything.
-    ///
-    /// `current` is the file's version in the storage as far as the caller
-    /// knows, `None` when it is not there. When another device wrote first, the
-    /// change is applied again to what that device wrote, so two devices
-    /// writing at once both end up in the file. Where the storage cannot refuse
-    /// a late write (Drive), an entry can still be replaced: `change` is run on
-    /// every sync run, which puts a missing entry back.
-    pub(super) fn shared_file<T: Serialize + DeserializeOwned + Default>(
-        &mut self,
+    /// Load a shared JSON file from local cache or remote storage without
+    /// persisting or writing it back yet, so callers can inspect and optionally
+    /// mutate it in a single parse via [`Workspace::commit_shared_file`].
+    pub(super) fn load_shared_file<T: DeserializeOwned + Default + SharedFormat>(
+        &self,
         remote: &dyn RemoteStorage,
         folder: &str,
         id: &str,
         current: Option<&str>,
-        change: &mut dyn FnMut(&mut T) -> bool,
-    ) -> Result<T, Error> {
+    ) -> Result<LoadedShared<T>, Error> {
         let key = RemoteKey::new(RemoteKind::Devices, id);
         let format = if id == MANIFEST {
             manifest_pages::FORMAT
         } else {
             SHARED_FORMAT
-        };
-        let fetch = |version: &str| -> Result<Option<T>, Error> {
-            let mut bytes = Vec::new();
-            match remote.download(folder, &key, version, &mut bytes) {
-                Ok(()) => {
-                    if id == MANIFEST {
-                        bytes = manifest_pages::read_root(remote, folder, bytes)?;
-                    }
-                    Ok(Some(read_shared(&bytes, format)?))
-                }
-                Err(RemoteError::NotFound) => Ok(None),
-                Err(error) => Err(error.into()),
-            }
         };
         let cached: Option<(Option<String>, Option<String>)> = self
             .connection
@@ -2220,26 +2401,63 @@ impl Workspace {
         let mut version = current.map(str::to_owned);
         // Whether `sync_files` already keeps `value` as this version of the file.
         let mut kept = false;
-        let mut value: T = match (&version, cached) {
+        let value: T = match (&version, cached) {
             (Some(current), Some((Some(seen), Some(content)))) if *current == seen => {
                 kept = true;
                 read_shared(content.as_bytes(), format)?
             }
-            (Some(current), _) => match fetch(current)? {
-                Some(value) => value,
-                None => {
-                    version = None;
-                    T::default()
+            (Some(current), _) => {
+                match fetch_shared_file(remote, folder, id, &key, format, current)? {
+                    Some(value) => value,
+                    None => {
+                        version = None;
+                        T::default()
+                    }
                 }
-            },
+            }
             (None, _) => T::default(),
         };
+        Ok(LoadedShared {
+            value,
+            version,
+            kept,
+        })
+    }
+
+    /// Apply `change` to an already-loaded shared JSON file, writing it back to
+    /// remote storage and `sync_files` when needed (retrying on concurrent writes).
+    pub(super) fn commit_shared_file<T: Serialize + DeserializeOwned + Default + SharedFormat>(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        id: &str,
+        loaded: LoadedShared<T>,
+        change: &mut dyn FnMut(&mut T) -> bool,
+    ) -> Result<T, Error> {
+        let key = RemoteKey::new(RemoteKind::Devices, id);
+        let supported_format = if id == MANIFEST {
+            manifest_pages::FORMAT
+        } else {
+            SHARED_FORMAT
+        };
+        let LoadedShared {
+            mut value,
+            mut version,
+            mut kept,
+        } = loaded;
         // Each failed attempt means another device got its write in, so a few
         // attempts are plenty for a handful of desktops.
         for _ in 0..5 {
             let text = if change(&mut value) {
-                let (format, text) = write_shared(id, &value)?;
+                let (format, text) = write_shared(id, &mut value)?;
                 let (root, text) = if id == MANIFEST {
+                    let (format, text) =
+                        if format != manifest_pages::FORMAT && text.len() as u64 > MAX_FILE_BYTES {
+                            value.set_format(manifest_pages::FORMAT);
+                            (manifest_pages::FORMAT, serde_json::to_string(&value)?)
+                        } else {
+                            (format, text)
+                        };
                     manifest_pages::prepare_root(remote, folder, format, text)?
                 } else {
                     (None, text)
@@ -2255,7 +2473,14 @@ impl Workspace {
                     Ok(file) => version = Some(file.version),
                     Err(RemoteError::PreconditionFailed { current }) => {
                         let read = match &current {
-                            Some(file) => fetch(&fits(id, file)?)?,
+                            Some(file) => fetch_shared_file(
+                                remote,
+                                folder,
+                                id,
+                                &key,
+                                supported_format,
+                                &fits(id, file)?,
+                            )?,
                             None => None,
                         };
                         version = current.map(|file| file.version).filter(|_| read.is_some());
@@ -2270,7 +2495,7 @@ impl Workspace {
                 // The Attachment manifest is megabytes, and most runs change nothing in it.
                 return Ok(value);
             } else {
-                write_shared(id, &value)?.1
+                write_shared(id, &mut value)?.1
             };
             self.connection.execute(
                 "INSERT INTO sync_files (kind, id, version, content) VALUES ('devices', ?1, ?2, ?3)
@@ -2283,6 +2508,54 @@ impl Workspace {
             "{id}.json kept changing in the storage; sync will try again"
         ))
         .into())
+    }
+
+    /// Read a small JSON file that every device of the folder writes, apply
+    /// `change` to it, and write it back if `change` says it changed anything.
+    ///
+    /// `current` is the file's version in the storage as far as the caller
+    /// knows, `None` when it is not there. When another device wrote first, the
+    /// change is applied again to what that device wrote, so two devices
+    /// writing at once both end up in the file. Where the storage cannot refuse
+    /// a late write (Drive), an entry can still be replaced: `change` is run on
+    /// every sync run, which puts a missing entry back.
+    pub(super) fn shared_file<T: Serialize + DeserializeOwned + Default + SharedFormat>(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        id: &str,
+        current: Option<&str>,
+        change: &mut dyn FnMut(&mut T) -> bool,
+    ) -> Result<T, Error> {
+        let loaded = self.load_shared_file(remote, folder, id, current)?;
+        self.commit_shared_file(remote, folder, id, loaded, change)
+    }
+}
+
+pub(super) struct LoadedShared<T> {
+    pub(super) value: T,
+    pub(super) version: Option<String>,
+    pub(super) kept: bool,
+}
+
+fn fetch_shared_file<T: DeserializeOwned + Default + SharedFormat>(
+    remote: &dyn RemoteStorage,
+    folder: &str,
+    id: &str,
+    key: &RemoteKey,
+    format: u64,
+    version: &str,
+) -> Result<Option<T>, Error> {
+    let mut bytes = Vec::new();
+    match remote.download(folder, key, version, &mut bytes) {
+        Ok(()) => {
+            if id == MANIFEST {
+                bytes = manifest_pages::read_root(remote, folder, bytes)?;
+            }
+            Ok(Some(read_shared(&bytes, format)?))
+        }
+        Err(RemoteError::NotFound) => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 

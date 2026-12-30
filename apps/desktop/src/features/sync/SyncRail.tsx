@@ -8,12 +8,18 @@ import {
   type MapLinkState,
 } from "@/features/settings/pictures";
 import type { SyncDevice, SyncProvider, SyncStatus } from "@/lib/sync-api";
-import { useNow } from "@/lib/use-now";
+import { useNowSelector } from "@/lib/use-now";
 import { agoWords } from "./sync-words";
 import { storageName } from "./storage-name";
 
 /** Other computers drawn before "Show all". */
 const SHOWN = 3;
+
+function DeviceLastSynced({ at }: { at: string | null }) {
+  return useNowSelector((now) =>
+    at ? (agoWords(at, now) ?? at) : "No changes yet",
+  );
+}
 
 /**
  * This computer, the storage and the other computers, with what moves between them. During setup
@@ -36,7 +42,6 @@ export function SyncMap({
   provider: SyncProvider | null;
   way: "start" | "join" | null;
 }) {
-  const now = useNow();
   const [all, setAll] = useState(false);
   const connected = status?.connection === "connected";
   const rawFirst = connected ? status.first_sync : null;
@@ -137,11 +142,8 @@ export function SyncMap({
                 <span>
                   <span className="map-name">{device.name}</span>
                   <span className="map-note">
-                    {device.last_synced_at
-                      ? (agoWords(device.last_synced_at, now) ??
-                        device.last_synced_at)
-                      : "No changes yet"}{" "}
-                    · T-{device.code}
+                    <DeviceLastSynced at={device.last_synced_at} /> · T-
+                    {device.code}
                   </span>
                 </span>
               </li>

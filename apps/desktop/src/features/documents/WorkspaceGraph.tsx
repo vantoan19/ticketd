@@ -9,7 +9,7 @@ import {
   planWorkspaceGraph,
   type PlanIslandGraph,
 } from "@/features/plans/plan-workspace-graph";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
   GraphNodeMenuRows,
@@ -23,6 +23,7 @@ import { SearchInput } from "@/components/ui/search-input";
 import { Network, SearchX } from "@/lib/icons";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Viewport } from "@xyflow/react";
+import { useSteady } from "@/lib/steady";
 import { ContextGraphCanvas } from "./ContextGraphCanvas";
 import { GraphItemRow } from "./GraphItemRow";
 import { KindIcon } from "./KindIcon";
@@ -190,7 +191,22 @@ export function WorkspaceGraph({
     }),
     [search, kind, tag, relationship, includeDetails],
   );
-  const setPositions = () => {};
+  const handlePositions = useSteady(() => {});
+  const handleOpen = useSteady(onOpen);
+  const handleLayoutError = useSteady((details: string) =>
+    setError({
+      failure: layoutFailure(details),
+      retry: () => {
+        setError(null);
+        setLayoutRun((value) => value + 1);
+      },
+    }),
+  );
+  const handleShowAll = useSteady(() => setFocusId(null));
+  const handleFitted = useSteady(() => {
+    setFit(false);
+    setCenterOn(null);
+  });
   const currentRequest = useRef(request);
   useEffect(() => {
     currentRequest.current = request;
@@ -450,14 +466,34 @@ export function WorkspaceGraph({
       current = false;
     };
   }, [revision]);
-  const preview = graph?.nodes.find((node) => node.id === selected);
-  const projectNames = new Map(
-    projects.map((project) => [project.id, project.name]),
+  const nodeById = useMemo(
+    () => new Map(mapNodes.map((node) => [node.id, node])),
+    [mapNodes],
+  );
+  const preview = selected ? nodeById.get(selected) : undefined;
+  const projectNames = useMemo(
+    () => new Map(projects.map((project) => [project.id, project.name])),
+    [projects],
   );
   const projectName = (node: { id: string }) => {
     const id = graph?.ticketMetadata?.[node.id]?.project_id;
     return (id && projectNames.get(id)) || "";
   };
+  const renderNodeMenu = useSteady((id: string) => {
+    const node = nodeById.get(id);
+    if (!node) return null;
+    return (
+      <GraphNodeMenuRows
+        open={{ onSelect: () => handleOpen(node) }}
+        onCenter={() => {
+          setMapChoice(true);
+          setCenterOn(id);
+          setFocusId(id);
+        }}
+        {...nodeCopies(node)}
+      />
+    );
+  });
   const showMap = mapChoice;
   const filtered = !!(search || kind || tag || relationship);
   function refine(change: () => void) {
@@ -693,108 +729,110 @@ export function WorkspaceGraph({
       }
     />
   );
-  const previewParts = preview ? cardParts(preview) : null;
-  const panel = !empty && (
-    <GraphPanel
-      label="Selected item"
-      footer={
-        preview && (
-          <GraphPanelActions
-            openLabel={openLabel(preview)}
-            onOpen={() => onOpen(preview)}
-            onCenter={() => {
-              setMapChoice(true);
-              setCenterOn(preview.id);
-              setFocusId(preview.id);
-            }}
-          />
-        )
-      }
-    >
-      {preview && previewParts ? (
-        <>
-          <GraphPanelHead
-            icon={<KindIcon kind={preview.kind} status={statusOf(preview)} />}
-            eyebrow={
-              previewParts.ref ? (
-                <Reference>{previewParts.ref}</Reference>
-              ) : (
-                kindNames[preview.kind]
-              )
-            }
-            title={previewParts.title}
-            caption={[
-              stateLine(preview),
-              ...(graph?.edges ?? [])
-                .filter(
-                  (edge) =>
-                    edge.target === preview.id &&
-                    ["membership", "document", "spec"].includes(edge.kind),
+  const panel = useMemo(() => {
+    if (empty) return false;
+    const previewParts = preview ? cardParts(preview) : null;
+    const previewConnections =
+      preview && graph ? labelledConnections(preview.id, graph) : [];
+    const totalConnections = preview
+      ? (graph?.connection_counts?.[preview.id] ?? 0)
+      : 0;
+    const previewProjectId = preview
+      ? graph?.ticketMetadata?.[preview.id]?.project_id
+      : undefined;
+    const previewProjectName =
+      (previewProjectId && projectNames.get(previewProjectId)) || "";
+    return (
+      <GraphPanel
+        label="Selected item"
+        footer={
+          preview && (
+            <GraphPanelActions
+              openLabel={openLabel(preview)}
+              onOpen={() => handleOpen(preview)}
+              onCenter={() => {
+                setMapChoice(true);
+                setCenterOn(preview.id);
+                setFocusId(preview.id);
+              }}
+            />
+          )
+        }
+      >
+        {preview && previewParts && graph ? (
+          <>
+            <GraphPanelHead
+              icon={<KindIcon kind={preview.kind} status={statusOf(preview)} />}
+              eyebrow={
+                previewParts.ref ? (
+                  <Reference>{previewParts.ref}</Reference>
+                ) : (
+                  kindNames[preview.kind]
                 )
-                .map(
-                  (edge) =>
-                    graph?.nodes.find((node) => node.id === edge.source)?.label,
-                ),
-              projectName(preview),
-              graph?.node_tags[preview.id],
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          />
-          {labelledConnections(preview.id, graph!).map((row) => (
-            <GraphPanelSection
-              key={row.label}
-              title={row.label}
-              count={row.items.length}
-            >
-              <ul className="cgraph-rows">
-                {row.items.flatMap((item) => {
-                  const node = graph?.nodes.find((each) => each.id === item.id);
-                  return node
-                    ? [
-                        <li key={node.id}>
-                          <GraphItemRow
-                            node={node}
-                            current={false}
-                            {...(passageBetween(
-                              preview.id,
-                              node.id,
-                              graph!,
-                            ) && {
-                              caption: passageBetween(
-                                preview.id,
-                                node.id,
-                                graph!,
-                              ),
-                            })}
-                            onSelect={() => setSelected(node.id)}
-                          />
-                        </li>,
-                      ]
-                    : [];
-                })}
-              </ul>
-            </GraphPanelSection>
-          ))}
-          {connectionsOf(preview.id) >
-            labelledConnections(preview.id, graph!).reduce(
-              (sum, row) => sum + row.items.length,
-              0,
-            ) && (
-            <p className="cgraph-caption" data-inline="">
-              {connectionsOf(preview.id)}{" "}
-              {connectionsOf(preview.id) === 1 ? "connection" : "connections"}{" "}
-              in total
-            </p>
-          )}
-        </>
-      ) : (
-        <p className="cgraph-caption" data-inline="">
-          Select an item to see its connections.
-        </p>
-      )}
-    </GraphPanel>
-  );
+              }
+              title={previewParts.title}
+              caption={[
+                stateLine(preview),
+                ...graph.edges
+                  .filter(
+                    (edge) =>
+                      edge.target === preview.id &&
+                      ["membership", "document", "spec"].includes(edge.kind),
+                  )
+                  .map((edge) => nodeById.get(edge.source)?.label),
+                previewProjectName,
+                graph.node_tags[preview.id],
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            />
+            {previewConnections.map((row) => (
+              <GraphPanelSection
+                key={row.label}
+                title={row.label}
+                count={row.items.length}
+              >
+                <ul className="cgraph-rows">
+                  {row.items.flatMap((item) => {
+                    const node = nodeById.get(item.id);
+                    const passage = node
+                      ? passageBetween(preview.id, node.id, graph)
+                      : undefined;
+                    return node
+                      ? [
+                          <li key={node.id}>
+                            <GraphItemRow
+                              node={node}
+                              current={false}
+                              {...(passage && { caption: passage })}
+                              onSelect={() => setSelected(node.id)}
+                            />
+                          </li>,
+                        ]
+                      : [];
+                  })}
+                </ul>
+              </GraphPanelSection>
+            ))}
+            {totalConnections >
+              previewConnections.reduce(
+                (sum, row) => sum + row.items.length,
+                0,
+              ) && (
+              <p className="cgraph-caption" data-inline="">
+                {totalConnections}{" "}
+                {totalConnections === 1 ? "connection" : "connections"} in total
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="cgraph-caption" data-inline="">
+            Select an item to see its connections.
+          </p>
+        )}
+      </GraphPanel>
+    );
+  }, [empty, preview, graph, nodeById, projectNames, handleOpen]);
   const tagOptions = [...new Set([...(tag ? [tag] : []), ...knownTags])].map(
     (value) => ({ value, label: value }),
   );
@@ -964,27 +1002,16 @@ export function WorkspaceGraph({
               selected={selected}
               islands={islandLayout.islands}
               positions={islandLayout.points}
-              onPositions={setPositions}
+              onPositions={handlePositions}
               viewport={viewport}
               onViewport={setViewport}
               onSelect={setSelected}
-              onError={(details) =>
-                setError({
-                  failure: layoutFailure(details),
-                  retry: () => {
-                    setError(null);
-                    setLayoutRun((value) => value + 1);
-                  },
-                })
-              }
+              onError={handleLayoutError}
               fit={fit}
               centerOn={centerOn}
               focusId={focusId}
-              onShowAll={() => setFocusId(null)}
-              onFitted={() => {
-                setFit(false);
-                setCenterOn(null);
-              }}
+              onShowAll={handleShowAll}
+              onFitted={handleFitted}
               notice={
                 !graph && !error ? (
                   <WaitingGate when={waitingGraph}>
@@ -998,21 +1025,7 @@ export function WorkspaceGraph({
               }
               // The header already counts a graph that is shown whole.
               footnote={!empty && !shownWhole && statusText}
-              nodeMenu={(id) => {
-                const node = mapNodes.find((each) => each.id === id);
-                if (!node) return null;
-                return (
-                  <GraphNodeMenuRows
-                    open={{ onSelect: () => onOpen(node) }}
-                    onCenter={() => {
-                      setMapChoice(true);
-                      setCenterOn(id);
-                      setFocusId(id);
-                    }}
-                    {...nodeCopies(node)}
-                  />
-                );
-              }}
+              nodeMenu={renderNodeMenu}
             />
           )
         ) : (

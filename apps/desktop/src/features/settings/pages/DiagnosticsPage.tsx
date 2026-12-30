@@ -21,7 +21,7 @@ import {
   type LogLevel,
 } from "@/lib/api/diagnostics";
 import { workspaceClient } from "@/lib/api/workspace";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { plural, relativeDateTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { openBugReport } from "@/lib/issue-url";

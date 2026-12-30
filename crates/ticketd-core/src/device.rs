@@ -85,11 +85,24 @@ pub(crate) fn migrate(tx: &Connection) -> Result<(), Error> {
 
 /// The reference for a ticket being created. Call inside the transaction that inserts it.
 pub(crate) fn issue_reference(tx: &Connection) -> Result<String, Error> {
-    Ok(tx.query_row(
-        "UPDATE device SET issued = issued + 1 RETURNING 'T-' || code || issued",
-        [],
-        |row| row.get(0),
-    )?)
+    Ok(tx
+        .prepare_cached("UPDATE device SET issued = issued + 1 RETURNING 'T-' || code || issued")?
+        .query_row([], |row| row.get(0))?)
+}
+
+/// Reserves `count` consecutive ticket references in one update. Call inside the transaction
+/// that inserts them; rolls back if the batch fails.
+pub(crate) fn issue_references(tx: &Connection, count: usize) -> Result<Vec<String>, Error> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let count_i64 =
+        i64::try_from(count).map_err(|_| Error::InvalidBatch("too many creates".into()))?;
+    let (code, end): (String, i64) = tx
+        .prepare_cached("UPDATE device SET issued = issued + ?1 RETURNING code, issued")?
+        .query_row([count_i64], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let start = end - count_i64 + 1;
+    Ok((start..=end).map(|n| format!("T-{code}{n}")).collect())
 }
 
 /// Replace the device code with one this Workspace has never used. The counter carries on,

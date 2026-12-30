@@ -200,50 +200,68 @@ impl Workspace {
         if excluded.contains(&id) {
             return Ok(None);
         }
-        let messages = self
-            .connection
-            .prepare(&format!(
-                "SELECT m.id, m.role = 'user', m.text FROM chat_messages m
-                 WHERE m.chat_id = ?1 AND m.position <= ?2 AND m.sub_agent_id IS NULL
-                   AND m.complete = 1 AND trim(m.text) <> '' AND NOT ({QUEUED_CHAT_INPUT})
-                 ORDER BY m.position"
-            ))?
-            .query_map(params![chat_id, through], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, bool>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        if messages.is_empty() {
-            return Ok(None);
-        }
-        let asked = self.chat_agent_inputs(chat_id)?;
-        let mut answering = None;
-        let mut said = Vec::new();
-        for (message_id, by_person, text) in messages {
-            if by_person {
-                answering = asked
-                    .iter()
-                    .find(|input| input.message_id == message_id)
-                    .map(|input| input.agent_name.as_str());
-                said.push(("The person", text));
-            } else {
-                said.push((answering.unwrap_or("The reply"), text));
-            }
-        }
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT m.id, m.role = 'user', m.text, m.position FROM chat_messages m
+             WHERE m.chat_id = ?1 AND m.position <= ?2 AND m.sub_agent_id IS NULL
+               AND m.complete = 1 AND trim(m.text) <> '' AND NOT ({QUEUED_CHAT_INPUT})
+             ORDER BY m.position DESC"
+        ))?;
+        let mut rows = statement.query(params![chat_id, through])?;
         let mut room = THREAD_CHARS;
-        let mut kept = Vec::new();
-        for (who, text) in said.iter().rev() {
+        let mut tail: Vec<(String, bool, String, i64)> = Vec::new();
+        while let Some(row) = rows.next()? {
+            let text = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
             let cut: String = text.chars().take(room).collect();
             room -= cut.chars().count();
-            kept.push(format!("{who}:\n{}", quoted(&cut)));
+            tail.push((row.get(0)?, row.get(1)?, cut, row.get(3)?));
             if room == 0 {
                 break;
             }
         }
-        kept.reverse();
+        drop(rows);
+        drop(statement);
+        if tail.is_empty() {
+            return Ok(None);
+        }
+        tail.reverse();
+        let has_replies = tail.iter().any(|(_, by_person, _, _)| !by_person);
+        let asked_by_message: std::collections::HashMap<String, String> = if has_replies {
+            self.chat_agent_inputs(chat_id)?
+                .into_iter()
+                .map(|input| (input.message_id, input.agent_name))
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
+        let mut answering: Option<&str> = if let Some((_, false, _, first_pos)) = tail.first() {
+            let preceding_user: Option<String> = self
+                .connection
+                .prepare_cached(&format!(
+                    "SELECT m.id FROM chat_messages m
+                     WHERE m.chat_id = ?1 AND m.position < ?2 AND m.role = 'user'
+                       AND m.sub_agent_id IS NULL AND m.complete = 1
+                       AND trim(m.text) <> '' AND NOT ({QUEUED_CHAT_INPUT})
+                     ORDER BY m.position DESC LIMIT 1"
+                ))?
+                .query_row(params![chat_id, first_pos], |row| row.get(0))
+                .optional()?;
+            preceding_user
+                .as_deref()
+                .and_then(|msg_id| asked_by_message.get(msg_id))
+                .map(String::as_str)
+        } else {
+            None
+        };
+        let mut kept = Vec::with_capacity(tail.len());
+        for (message_id, by_person, cut, _) in &tail {
+            let who = if *by_person {
+                answering = asked_by_message.get(message_id).map(String::as_str);
+                "The person"
+            } else {
+                answering.unwrap_or("The reply")
+            };
+            kept.push(format!("{who}:\n{}", quoted(cut)));
+        }
         let shortened = if room == 0 {
             ", and older text is left out"
         } else {

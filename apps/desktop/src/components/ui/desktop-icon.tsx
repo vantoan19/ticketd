@@ -1,12 +1,20 @@
-import names from "@/assets/icons/icons.json";
+import { cn } from "cn";
+import { useDesktopIconSvg, type DesktopIconName } from "@/lib/desktop-glyph";
 
-const drawings = import.meta.glob<string>("../../assets/icons/svg/*.svg", {
-  eager: true,
-  query: "?raw",
-  import: "default",
-});
+export type { DesktopIconName };
 
-export type DesktopIconName = keyof typeof names;
+const glyphClassCache = new Map<string, string>();
+function glyphClass(name: string): string {
+  let cached = glyphClassCache.get(name);
+  if (!cached) {
+    const kebab = (name.match(/\d+[xX]\d+|[A-Z]?[a-z]+|[A-Z]|\d+/g) ?? [])
+      .join("-")
+      .toLowerCase();
+    cached = `lucide lucide-${kebab}`;
+    glyphClassCache.set(name, cached);
+  }
+  return cached;
+}
 
 export function DesktopIcon({
   name,
@@ -22,14 +30,16 @@ export function DesktopIcon({
   className?: string;
   "data-icon"?: "inline-start" | "inline-end";
 }) {
-  const svg = drawings[`../../assets/icons/${names[name]}`];
+  const svg = useDesktopIconSvg(name);
   if (!svg) return null;
 
   // Inline the checked-in artwork so currentColor and the optical strokes stay intact.
-  const artwork = svg.slice(svg.indexOf(">") + 1, svg.lastIndexOf("</svg>"));
+  const artwork = svg.includes("<svg")
+    ? svg.slice(svg.indexOf(">") + 1, svg.lastIndexOf("</svg>"))
+    : svg;
   return (
     <svg
-      className={className}
+      className={cn(glyphClass(name), className)}
       data-icon={dataIcon}
       data-glyph={name}
       width={size === "inherit" ? 16 : undefined}

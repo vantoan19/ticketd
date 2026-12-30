@@ -6,7 +6,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { duration } from "@/features/chats/model";
 import { agentName, type TicketAgent } from "@/features/chats/ticket-agents";
 import { agentTarget, openAgentChat } from "./ticket-agent-state";

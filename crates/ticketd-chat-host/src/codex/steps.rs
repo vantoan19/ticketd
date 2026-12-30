@@ -1,4 +1,5 @@
 //! Reads the native item recorded by the Codex adapter.
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
@@ -33,6 +34,33 @@ pub(crate) fn read_patches(input: &str) -> Vec<ChatFilePatch> {
             Some(ChatFilePatch { path, change })
         })
         .collect()
+}
+
+#[derive(serde::Deserialize)]
+struct CodexShellProbe<'a> {
+    #[serde(
+        rename = "type",
+        default,
+        borrow,
+        deserialize_with = "crate::write_credit::deserialize_opt_cow_str"
+    )]
+    kind: Option<Cow<'a, str>>,
+    #[serde(
+        default,
+        borrow,
+        deserialize_with = "crate::write_credit::deserialize_opt_cow_str"
+    )]
+    command: Option<Cow<'a, str>>,
+}
+
+/// Fast-path shell command extractor for write-credit attribution, avoiding full `Value`
+/// parsing of non-shell items such as `fileChange` diffs.
+pub(crate) fn extract_shell_command<'a>(name: &'a str, input: &'a str) -> Option<Cow<'a, str>> {
+    let probe = serde_json::from_str::<CodexShellProbe<'a>>(input).ok()?;
+    if probe.kind.as_deref() != Some("commandExecution") {
+        return None;
+    }
+    Some(probe.command.unwrap_or(Cow::Borrowed(name)))
 }
 
 pub(crate) fn read_codex_steps(mut evidence: ToolEvidence<'_>) -> Vec<ToolStep> {

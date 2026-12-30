@@ -1,11 +1,12 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import type { OwnerTab, OwnerTabs } from "./owner-tabs";
 import type { MainObjectTabsExtensions } from "./main-object-tabs-context";
 import type { RecordTabTarget } from "./record-tab-navigation";
 import { pinned } from "@/features/artifacts/chat/pinned-tab";
-import { RecordTabStage } from "./RecordTabStage";
+
+import { LazyRecordTabStage as RecordTabStage } from "./LazyRecordTabStage";
 
 export type RecordTabExtensionOptions = {
   projects: Project[];
@@ -65,31 +66,33 @@ export function createRecordTabExtension({
       record: ({ tab, active, store }): ReactNode => {
         if (tab.kind !== "record") return null;
         return (
-          <RecordTabStage
-            recordKind={tab.recordKind}
-            id={tab.id}
-            reference={tab.reference}
-            title={tab.title}
-            active={active}
-            preview={tab.preview}
-            projects={projects}
-            plans={plans}
-            onKeepPreview={() => store.keep(tab.key)}
-            onOpenRecordTab={(target, options) =>
-              openRecordInMainStore(store, target, options)
-            }
-            onPromoteRecord={onPromoteRecord}
-            onUpdateTitle={(nextTitle) =>
-              store.update(tab.key, (current: OwnerTab) =>
-                current.title === nextTitle
-                  ? current
-                  : { ...current, title: nextTitle },
-              )
-            }
-            onCloseTab={() => store.close(tab.key)}
-            version={tab.version}
-            onVersion={(version) => store.update(tab.key, pinned(version))}
-          />
+          <Suspense fallback={null}>
+            <RecordTabStage
+              recordKind={tab.recordKind}
+              id={tab.id}
+              reference={tab.reference}
+              title={tab.title}
+              active={active}
+              preview={tab.preview}
+              projects={projects}
+              plans={plans}
+              onKeepPreview={() => store.keep(tab.key)}
+              onOpenRecordTab={(target, options) =>
+                openRecordInMainStore(store, target, options)
+              }
+              onPromoteRecord={onPromoteRecord}
+              onUpdateTitle={(nextTitle) =>
+                store.update(tab.key, (current: OwnerTab) =>
+                  current.title === nextTitle
+                    ? current
+                    : { ...current, title: nextTitle },
+                )
+              }
+              onCloseTab={() => store.close(tab.key)}
+              version={tab.version}
+              onVersion={(version) => store.update(tab.key, pinned(version))}
+            />
+          </Suspense>
         );
       },
     },

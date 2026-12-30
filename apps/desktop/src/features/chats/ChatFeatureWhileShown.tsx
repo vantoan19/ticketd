@@ -3,7 +3,7 @@ import {
   ChatFeatureContext,
   ChatSummaryListContext,
   TicketAgentDigestContext,
-} from "@/features/chats/use-chats";
+} from "@/features/chats/chat-contexts";
 
 /** A page that is hidden keeps the Chats it last showed: its rows name them and their agents, and nobody sees them. */
 export function ChatFeatureWhileShown({

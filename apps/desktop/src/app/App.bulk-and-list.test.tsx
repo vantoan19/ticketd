@@ -693,10 +693,16 @@ test("a restore reads the list once, during the restore", async () => {
   );
   for (let i = 0; i < 3; i += 1) await turn();
   fireEvent.click(screen.getByRole("button", { name: /^Restore…/ }));
-  for (let i = 0; i < 3; i += 1) await turn();
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  for (let i = 0; i < 4; i += 1) await turn();
   const before = lists;
   fireEvent.click(screen.getByRole("button", { name: "Replace Workspace" }));
-  for (let i = 0; i < 6; i += 1) await turn();
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  for (let i = 0; i < 12; i += 1) await turn();
   expect(screen.getByText("Workspace restored")).toBeTruthy();
   expect(lists - before).toBe(1);
 });
@@ -762,11 +768,16 @@ test("a restore plays the launch cascade once, after the new Workspace's change 
   );
   for (let i = 0; i < 3; i += 1) await turn();
   fireEvent.click(screen.getByRole("button", { name: /^Restore…/ }));
-  for (let i = 0; i < 3; i += 1) await turn();
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  for (let i = 0; i < 4; i += 1) await turn();
   const before = order.length;
   fireEvent.click(screen.getByRole("button", { name: "Replace Workspace" }));
-  for (let i = 0; i < 6; i += 1) await turn();
-  for (let i = 0; i < 6; i += 1) await turn();
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  for (let i = 0; i < 12; i += 1) await turn();
   bridge.token.next = nextToken;
   expect(screen.getByText("Workspace restored")).toBeTruthy();
   // One launch, after the new Workspace's token was read (the first step of

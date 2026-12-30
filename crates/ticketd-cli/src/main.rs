@@ -1575,7 +1575,7 @@ impl TagFilterArgs {
         if self.tag_group.is_empty() && self.no_tag_in_group.is_empty() {
             return Ok(Vec::new());
         }
-        let vocabulary = workspace.ticket_tag_vocabulary()?;
+        let lookup = workspace.ticket_tag_group_lookup()?;
         let choices = self
             .tag_group
             .as_chunks::<2>()
@@ -1590,7 +1590,7 @@ impl TagFilterArgs {
         let mut filters = BTreeMap::new();
         for (group_name, tag_name) in choices {
             let key = group_name.trim().to_lowercase();
-            let group = vocabulary
+            let group = lookup
                 .groups
                 .iter()
                 .find(|group| group.name.to_lowercase() == key)
@@ -1618,10 +1618,10 @@ impl TagFilterArgs {
                 });
             if let Some(name) = tag_name {
                 let key = name.trim().to_lowercase();
-                let tag = vocabulary
+                let tag = lookup
                     .tags
                     .iter()
-                    .find(|tag| tag.name == key && tag.group_id.as_ref() == Some(&group.id))
+                    .find(|tag| tag.name == key && tag.group_id == group.id)
                     .ok_or_else(|| {
                         format!(
                             "'{name}' is not a tag in '{}'; see ticketd tag-groups",
@@ -2691,13 +2691,6 @@ fn reminder_of(
         due_at,
     })?)
 }
-/// Rows of `list` or `search --latest-update`.
-fn update_rows(
-    rows: &[ticketd_core::TicketWithUpdate],
-) -> Result<String, Box<dyn std::error::Error>> {
-    let rows: Vec<_> = rows.iter().map(output::UpdateRow).collect();
-    Ok(serde_json::to_string(&rows)?)
-}
 /// Read a text file, naming it in the error: the operating system's message alone
 /// ("No such file or directory") does not say which of several files failed.
 fn read_text_file(path: &str) -> Result<String, Box<dyn std::error::Error>> {
@@ -2871,6 +2864,9 @@ A failure names the zero-based operation index and nothing is applied.";
 /// Parse a batch plan one operation at a time so a malformed operation is reported
 /// by its index instead of a line and column of the whole document.
 fn parse_batch(bytes: &[u8]) -> Result<Vec<BatchOperation>, Box<dyn std::error::Error>> {
+    if let Ok(operations) = serde_json::from_slice::<Vec<BatchOperation>>(bytes) {
+        return Ok(operations);
+    }
     let values: Vec<serde_json::Value> = serde_json::from_slice(bytes)
         .map_err(|error| format!("a batch is a JSON array of operations: {error}"))?;
     values
@@ -3101,6 +3097,74 @@ fn conformance_skip(raw: &str) -> Result<(String, String), String> {
 }
 
 impl Command {
+    /// Whether this command may write to the Workspace (or consult CLI/Chat/Automation
+    /// write-attribution markers). Conservative: defaults to `true` and returns `false`
+    /// only for clearly read-only commands so they skip TEMP table setup on open.
+    fn may_write(&self) -> bool {
+        !matches!(
+            self,
+            Self::List { .. }
+                | Self::Show { .. }
+                | Self::Search { .. }
+                | Self::Context { .. }
+                | Self::Graph { .. }
+                | Self::TrashList
+                | Self::History { .. }
+                | Self::TagGroups
+                | Self::Backlinks { .. }
+                | Self::InspectBackup { .. }
+                | Self::Export { .. }
+                | Self::Workspace {
+                    command: Some(WorkspaceCommand::Fields | WorkspaceCommand::Statuses),
+                }
+                | Self::Project {
+                    command: ProjectCommand::List { .. }
+                        | ProjectCommand::Show { .. }
+                        | ProjectCommand::Statuses { .. }
+                        | ProjectCommand::Fields { .. },
+                }
+                | Self::Plan {
+                    command: PlanCommand::List { .. }
+                        | PlanCommand::Show { .. }
+                        | PlanCommand::Context { .. },
+                }
+                | Self::Document {
+                    command: DocumentCommand::Show { .. }
+                        | DocumentCommand::Recent { .. }
+                        | DocumentCommand::Search { .. }
+                        | DocumentCommand::Pins { .. }
+                        | DocumentCommand::Tags { .. }
+                        | DocumentCommand::Read { .. }
+                        | DocumentCommand::TrashList { .. }
+                        | DocumentCommand::References { .. }
+                        | DocumentCommand::Incoming { .. }
+                        | DocumentCommand::Link { .. }
+                        | DocumentCommand::Backlinks { .. },
+                }
+                | Self::Attachment {
+                    command: AttachmentCommand::Search { .. }
+                        | AttachmentCommand::List { .. }
+                        | AttachmentCommand::Inspect { .. }
+                        | AttachmentCommand::Tags { .. }
+                        | AttachmentCommand::Uri { .. }
+                        | AttachmentCommand::DriveInfo { .. }
+                        | AttachmentCommand::DriveUploads,
+                }
+                | Self::Reminder {
+                    command: ReminderCommand::Show { .. },
+                }
+                | Self::Activity {
+                    command: ActivityCommand::List { .. } | ActivityCommand::Show { .. },
+                }
+                | Self::Evidence {
+                    command: EvidenceCommand::List { .. },
+                }
+                | Self::Agent {
+                    command: AgentCommand::List | AgentCommand::Show { .. },
+                }
+        )
+    }
+
     fn replayable_request_id(&self) -> Option<&str> {
         match self {
             Self::Discussion { command } => match command.as_ref() {
@@ -3162,10 +3226,689 @@ fn evidence_result(result: WriteResult) -> Result<String, Box<dyn std::error::Er
     }
 }
 
+fn is_help_or_version_token(token: &str) -> bool {
+    matches!(token, "-h" | "--help" | "-V" | "--version" | "--")
+}
+
+fn take_opt_value<'a>(
+    inline: Option<&'a str>,
+    rest: &[&'a str],
+    index: &mut usize,
+    allow_hyphen: bool,
+) -> Option<&'a str> {
+    let val = match inline {
+        Some(v) => v,
+        None => {
+            let next = *rest.get(*index)?;
+            *index += 1;
+            next
+        }
+    };
+    if !allow_hyphen && val.starts_with('-') {
+        return None;
+    }
+    Some(val)
+}
+
+fn set_once<T>(slot: &mut Option<T>, value: T) -> Option<()> {
+    if slot.is_some() {
+        return None;
+    }
+    *slot = Some(value);
+    Some(())
+}
+
+fn set_flag_once(flag: &mut bool, inline: Option<&str>) -> Option<()> {
+    if inline.is_some() || *flag {
+        return None;
+    }
+    *flag = true;
+    Some(())
+}
+
+fn parse_hot_write(rest: &[&str]) -> Option<Command> {
+    let mut file = None;
+    let mut request_id = None;
+    let mut i = 0;
+    while i < rest.len() {
+        let token = rest[i];
+        i += 1;
+        if token.starts_with('-') && token != "-" {
+            let (flag, inline) = token
+                .split_once('=')
+                .map_or((token, None), |(f, v)| (f, Some(v)));
+            match flag {
+                "--request-id" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut request_id, val.to_owned())?;
+                }
+                _ => return None,
+            }
+        } else {
+            set_once(&mut file, token.to_owned())?;
+        }
+    }
+    Some(Command::Write {
+        file: file?,
+        request_id,
+    })
+}
+
+fn parse_hot_create(rest: &[&str]) -> Option<Command> {
+    let mut title = None;
+    let mut project = None;
+    let mut plan = None;
+    let mut fields = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let token = rest[i];
+        i += 1;
+        if token.starts_with('-') {
+            let (flag, inline) = token
+                .split_once('=')
+                .map_or((token, None), |(f, v)| (f, Some(v)));
+            match flag {
+                "--project" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut project, val.to_owned())?;
+                }
+                "--plan" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut plan, val.to_owned())?;
+                }
+                "--field" => {
+                    let val = take_opt_value(inline, rest, &mut i, true)?;
+                    fields.push(val.to_owned());
+                }
+                _ => return None,
+            }
+        } else {
+            set_once(&mut title, token.to_owned())?;
+        }
+    }
+    Some(Command::Create {
+        title: title?,
+        project,
+        plan,
+        fields,
+    })
+}
+
+fn parse_hot_context(rest: &[&str]) -> Option<Command> {
+    let mut reference = None;
+    let mut project = false;
+    let mut plan = false;
+    let mut relationships = false;
+    let mut activities = false;
+    let mut latest_update = false;
+    let mut evidence = false;
+    let mut pull_requests = false;
+    let mut backlinks = false;
+    let mut documents = false;
+    let mut conversation = false;
+    let mut offset = None;
+    let mut i = 0;
+    while i < rest.len() {
+        let token = rest[i];
+        i += 1;
+        if token.starts_with('-') {
+            let (flag, inline) = token
+                .split_once('=')
+                .map_or((token, None), |(f, v)| (f, Some(v)));
+            match flag {
+                "--project" => set_flag_once(&mut project, inline)?,
+                "--plan" => set_flag_once(&mut plan, inline)?,
+                "--relationships" => set_flag_once(&mut relationships, inline)?,
+                "--activities" => set_flag_once(&mut activities, inline)?,
+                "--latest-update" => set_flag_once(&mut latest_update, inline)?,
+                "--evidence" => set_flag_once(&mut evidence, inline)?,
+                "--pull-requests" => set_flag_once(&mut pull_requests, inline)?,
+                "--backlinks" => set_flag_once(&mut backlinks, inline)?,
+                "--documents" => set_flag_once(&mut documents, inline)?,
+                "--conversation" => set_flag_once(&mut conversation, inline)?,
+                "--offset" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?
+                        .parse::<u32>()
+                        .ok()?;
+                    set_once(&mut offset, val)?;
+                }
+                _ => return None,
+            }
+        } else {
+            set_once(&mut reference, token.to_owned())?;
+        }
+    }
+    Some(Command::Context {
+        reference: reference?,
+        project,
+        plan,
+        relationships,
+        activities,
+        latest_update,
+        evidence,
+        pull_requests,
+        backlinks,
+        documents,
+        conversation,
+        offset: offset.unwrap_or(0),
+    })
+}
+
+fn parse_hot_find(rest: &[&str], expect_query: bool) -> Option<Command> {
+    let mut query = None;
+    let mut project = None;
+    let mut unlinked = false;
+    let mut plan = None;
+    let mut status = None;
+    let mut tag = Vec::new();
+    let mut availability = None;
+    let mut family = None;
+    let mut source = None;
+    let mut sort = None;
+    let mut reverse = false;
+    let mut limit = None;
+    let mut offset = None;
+    let mut latest_update = false;
+    let mut i = 0;
+    while i < rest.len() {
+        let token = rest[i];
+        i += 1;
+        if token.starts_with('-') {
+            let (flag, inline) = token
+                .split_once('=')
+                .map_or((token, None), |(f, v)| (f, Some(v)));
+            match flag {
+                "--project" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut project, val.to_owned())?;
+                }
+                "--unlinked" => set_flag_once(&mut unlinked, inline)?,
+                "--plan" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut plan, val.to_owned())?;
+                }
+                "--status" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut status, val.to_owned())?;
+                }
+                "--tag" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    tag.push(val.to_owned());
+                }
+                "--availability" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    let parsed = match val {
+                        "ready" => AvailabilityArg::Ready,
+                        "blocked" => AvailabilityArg::Blocked,
+                        _ => return None,
+                    };
+                    set_once(&mut availability, parsed)?;
+                }
+                "--family" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut family, val.to_owned())?;
+                }
+                "--source" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut source, val.to_owned())?;
+                }
+                "--sort" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut sort, val.to_owned())?;
+                }
+                "--reverse" => set_flag_once(&mut reverse, inline)?,
+                "--limit" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?
+                        .parse::<u32>()
+                        .ok()?;
+                    if !(1..=100).contains(&val) {
+                        return None;
+                    }
+                    set_once(&mut limit, val)?;
+                }
+                "--offset" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?
+                        .parse::<u32>()
+                        .ok()?;
+                    set_once(&mut offset, val)?;
+                }
+                "--latest-update" => set_flag_once(&mut latest_update, inline)?,
+                _ => return None,
+            }
+        } else {
+            if !expect_query {
+                return None;
+            }
+            set_once(&mut query, token.to_owned())?;
+        }
+    }
+    if (project.is_some() && unlinked) || (reverse && sort.is_none()) {
+        return None;
+    }
+    let filters = Box::new(FindArgs {
+        project,
+        unlinked,
+        plan,
+        status,
+        tag_filter: TagFilterArgs {
+            tag,
+            tag_group: Vec::new(),
+            no_tag_in_group: Vec::new(),
+        },
+        availability,
+        family,
+        source,
+        fields: Vec::new(),
+        no_field_value: Vec::new(),
+        assigned_agent: Vec::new(),
+        no_assigned_agent: false,
+        sort,
+        reverse,
+        limit: limit.unwrap_or(50),
+        offset: offset.unwrap_or(0),
+    });
+    if expect_query {
+        Some(Command::Search {
+            query: query?,
+            filters,
+            latest_update,
+        })
+    } else {
+        Some(Command::List {
+            filters,
+            latest_update,
+        })
+    }
+}
+
+fn parse_hot_graph(rest: &[&str]) -> Option<Command> {
+    let mut reference = None;
+    let mut plan = None;
+    let mut workspace = false;
+    let mut search = None;
+    let mut kind = None;
+    let mut tag = None;
+    let mut relationship = None;
+    let mut cursor = None;
+    let mut adjacency_limit = None;
+    let mut context = false;
+    let mut include_details = false;
+    let mut expand = Vec::new();
+    let mut page = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let token = rest[i];
+        i += 1;
+        if token.starts_with('-') {
+            let (flag, inline) = token
+                .split_once('=')
+                .map_or((token, None), |(f, v)| (f, Some(v)));
+            match flag {
+                "--plan" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut plan, val.to_owned())?;
+                }
+                "--workspace" => set_flag_once(&mut workspace, inline)?,
+                "--search" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut search, val.to_owned())?;
+                }
+                "--kind" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut kind, val.to_owned())?;
+                }
+                "--tag" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut tag, val.to_owned())?;
+                }
+                "--relationship" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut relationship, val.to_owned())?;
+                }
+                "--cursor" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut cursor, val.to_owned())?;
+                }
+                "--adjacency-limit" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?
+                        .parse::<usize>()
+                        .ok()?;
+                    set_once(&mut adjacency_limit, val)?;
+                }
+                "--context" => set_flag_once(&mut context, inline)?,
+                "--include-details" => set_flag_once(&mut include_details, inline)?,
+                "--expand" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    expand.push(val.to_owned());
+                }
+                "--page" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    page.push(val.to_owned());
+                }
+                _ => return None,
+            }
+        } else {
+            set_once(&mut reference, token.to_owned())?;
+        }
+    }
+    let target_count =
+        usize::from(reference.is_some()) + usize::from(plan.is_some()) + usize::from(workspace);
+    if target_count != 1 {
+        return None;
+    }
+    if workspace && !context {
+        return None;
+    }
+    if context && plan.is_some() {
+        return None;
+    }
+    if !workspace
+        && (search.is_some()
+            || kind.is_some()
+            || tag.is_some()
+            || relationship.is_some()
+            || cursor.is_some()
+            || adjacency_limit.is_some())
+    {
+        return None;
+    }
+    if !context && (include_details || !expand.is_empty() || !page.is_empty()) {
+        return None;
+    }
+    Some(Command::Graph {
+        reference,
+        plan,
+        workspace,
+        search,
+        kind,
+        tag,
+        relationship,
+        cursor,
+        adjacency_limit: adjacency_limit.unwrap_or(3),
+        context,
+        include_details,
+        expand,
+        page,
+    })
+}
+
+fn parse_hot_change(rest: &[&str]) -> Option<Command> {
+    let mut reference = None;
+    let mut title = None;
+    let mut body = None;
+    let mut body_file = None;
+    let mut status = None;
+    let mut agent = None;
+    let mut project = None;
+    let mut clear_project = false;
+    let mut assigned_agent = None;
+    let mut clear_assigned_agent = false;
+    let mut fields = Vec::new();
+    let mut clear_fields = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let token = rest[i];
+        i += 1;
+        if token.starts_with('-') {
+            let (flag, inline) = token
+                .split_once('=')
+                .map_or((token, None), |(f, v)| (f, Some(v)));
+            match flag {
+                "--title" => {
+                    let val = take_opt_value(inline, rest, &mut i, true)?;
+                    set_once(&mut title, val.to_owned())?;
+                }
+                "--body" => {
+                    let val = take_opt_value(inline, rest, &mut i, true)?;
+                    set_once(&mut body, val.to_owned())?;
+                }
+                "--body-file" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut body_file, val.to_owned())?;
+                }
+                "--status" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut status, val.to_owned())?;
+                }
+                "--agent" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut agent, val.to_owned())?;
+                }
+                "--project" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut project, val.to_owned())?;
+                }
+                "--clear-project" => set_flag_once(&mut clear_project, inline)?,
+                "--assigned-agent" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut assigned_agent, val.to_owned())?;
+                }
+                "--clear-assigned-agent" => set_flag_once(&mut clear_assigned_agent, inline)?,
+                "--field" => {
+                    let val = take_opt_value(inline, rest, &mut i, true)?;
+                    fields.push(val.to_owned());
+                }
+                "--clear-field" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    clear_fields.push(val.to_owned());
+                }
+                _ => return None,
+            }
+        } else {
+            set_once(&mut reference, token.to_owned())?;
+        }
+    }
+    if (body.is_some() && body_file.is_some())
+        || (project.is_some() && clear_project)
+        || (assigned_agent.is_some() && clear_assigned_agent)
+    {
+        return None;
+    }
+    Some(Command::Change {
+        reference: reference?,
+        title,
+        body,
+        body_file,
+        status,
+        agent,
+        project,
+        clear_project,
+        assigned_agent,
+        clear_assigned_agent,
+        fields,
+        clear_fields,
+    })
+}
+
+fn parse_hot_activity_add(rest: &[&str]) -> Option<Command> {
+    let mut reference = None;
+    let mut plan = None;
+    let mut brief = None;
+    let mut file = None;
+    let mut agent = None;
+    let mut details_file = None;
+    let mut document = None;
+    let mut request_id = None;
+    let mut i = 0;
+    while i < rest.len() {
+        let token = rest[i];
+        i += 1;
+        if token.starts_with('-') {
+            let (flag, inline) = token
+                .split_once('=')
+                .map_or((token, None), |(f, v)| (f, Some(v)));
+            match flag {
+                "--plan" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut plan, val.to_owned())?;
+                }
+                "--brief" => {
+                    let val = take_opt_value(inline, rest, &mut i, true)?;
+                    set_once(&mut brief, val.to_owned())?;
+                }
+                "--file" | "--brief-file" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut file, val.to_owned())?;
+                }
+                "--agent" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut agent, val.to_owned())?;
+                }
+                "--details-file" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut details_file, val.to_owned())?;
+                }
+                "--document" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut document, val.to_owned())?;
+                }
+                "--request-id" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut request_id, val.to_owned())?;
+                }
+                _ => return None,
+            }
+        } else {
+            set_once(&mut reference, token.to_owned())?;
+        }
+    }
+    if (reference.is_none() && plan.is_none())
+        || (reference.is_some() && plan.is_some())
+        || (brief.is_some() && file.is_some())
+        || (details_file.is_some() && document.is_some())
+    {
+        return None;
+    }
+    Some(Command::Activity {
+        command: ActivityCommand::Add {
+            reference,
+            plan,
+            brief,
+            file,
+            agent,
+            details_file,
+            document,
+            request_id,
+        },
+    })
+}
+
+fn parse_hot_tag(rest: &[&str], remove: bool) -> Option<Command> {
+    let mut reference = None;
+    let mut tag = None;
+    let mut agent = None;
+    let mut i = 0;
+    while i < rest.len() {
+        let token = rest[i];
+        i += 1;
+        if token.starts_with('-') {
+            let (flag, inline) = token
+                .split_once('=')
+                .map_or((token, None), |(f, v)| (f, Some(v)));
+            match flag {
+                "--agent" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut agent, val.to_owned())?;
+                }
+                _ => return None,
+            }
+        } else if reference.is_none() {
+            reference = Some(token.to_owned());
+        } else if tag.is_none() {
+            tag = Some(token.to_owned());
+        } else {
+            return None;
+        }
+    }
+    let (reference, tag) = (reference?, tag?);
+    Some(if remove {
+        Command::RemoveTag {
+            reference,
+            tag,
+            agent,
+        }
+    } else {
+        Command::AddTag {
+            reference,
+            tag,
+            agent,
+        }
+    })
+}
+
+/// Fast argv parser for unambiguous hot commands, bypassing full clap command-tree
+/// construction on the common path. Falls back to full clap on help/version, unknown
+/// or complex flags, duplicates, conflicts, or parse errors.
+fn try_parse_hot_command(raw_args: &[OsString]) -> Option<CliCommand> {
+    let args: Vec<&str> = raw_args.iter().map(|s| s.to_str()).collect::<Option<_>>()?;
+    if args.len() < 2 {
+        return None;
+    }
+    let rest = &args[2..];
+    if rest.iter().any(|token| is_help_or_version_token(token)) {
+        return None;
+    }
+    let command = match args[1] {
+        "show" => {
+            let [reference] = rest else {
+                return None;
+            };
+            if reference.starts_with('-') {
+                return None;
+            }
+            Command::Show {
+                reference: (*reference).to_owned(),
+            }
+        }
+        "batch" => {
+            let [file] = rest else {
+                return None;
+            };
+            if file.starts_with('-') && *file != "-" {
+                return None;
+            }
+            Command::Batch {
+                file: (*file).to_owned(),
+            }
+        }
+        "write" => parse_hot_write(rest)?,
+        "create" => parse_hot_create(rest)?,
+        "change" => parse_hot_change(rest)?,
+        "activity" => {
+            let [sub, sub_rest @ ..] = rest else {
+                return None;
+            };
+            match *sub {
+                "add" => parse_hot_activity_add(sub_rest)?,
+                _ => return None,
+            }
+        }
+        "add-tag" => parse_hot_tag(rest, false)?,
+        "remove-tag" => parse_hot_tag(rest, true)?,
+        "context" => parse_hot_context(rest)?,
+        "list" => parse_hot_find(rest, false)?,
+        "search" => parse_hot_find(rest, true)?,
+        "graph" => parse_hot_graph(rest)?,
+        _ => return None,
+    };
+    Some(CliCommand::Workspace(command))
+}
+
 fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::error::Error>> {
     use clap::{CommandFactory, FromArgMatches};
-    let args = Arguments::from_arg_matches(&describe(Arguments::command(), &[]).get_matches())
-        .unwrap_or_else(|error| error.exit());
+    let raw_args: Vec<OsString> = std::env::args_os().collect();
+    let cli_command = match try_parse_hot_command(&raw_args) {
+        Some(command) => command,
+        None => {
+            let matches = match Arguments::command().try_get_matches_from(&raw_args) {
+                Ok(matches) => matches,
+                Err(_) => describe(Arguments::command(), &[]).get_matches_from(&raw_args),
+            };
+            Arguments::from_arg_matches(&matches)
+                .unwrap_or_else(|error| error.exit())
+                .command
+        }
+    };
     let (planning, conversation) = if let Some(chat) = origin.chat_id.as_deref() {
         let path = match ticketd_core::test_workspace_env() {
             Some(path) => path,
@@ -3197,7 +3940,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         return Err("This planning turn is no longer active.".into());
     }
     if planning.is_some() {
-        let allowed = match &args.command {
+        let allowed = match &cli_command {
             CliCommand::Workspace(Command::Today(args)) => {
                 conversation || args.is_planning_output()
             }
@@ -3221,10 +3964,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 "That command is unavailable in a planning conversation. Permission decisions belong to the person."
             } else {
                 "A suggestion turn can only run ticketd today suggest or ticketd today ask."
-            }.into());
+            }
+            .into());
         }
     }
-    let command = match args.command {
+    let command = match cli_command {
         CliCommand::Skills { command } => return skills::run(command, output),
         CliCommand::Chat { command } => return chat_command(output, origin, command),
         CliCommand::Terminal { command } => return terminal_command(output, origin, command),
@@ -3336,18 +4080,21 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         )?;
         return Ok(());
     }
+    let may_write = command.may_write();
     let mut workspace = retry::on_workspace_lock(command.replayable_request_id(), "open", || {
         let mut workspace = open_workspace()?;
-        workspace.act_from_command_line()?;
-        // Each attempt preserves the original Chat and Automation attribution.
-        if let Some(chat) = &origin.chat_id {
-            workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
-            if let Some(claim) = &planning {
-                workspace.act_for_planning_turn(chat, claim)?;
+        if may_write || planning.is_some() {
+            workspace.act_from_command_line()?;
+            // Each attempt preserves the original Chat and Automation attribution.
+            if let Some(chat) = &origin.chat_id {
+                workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
+                if let Some(claim) = &planning {
+                    workspace.act_for_planning_turn(chat, claim)?;
+                }
             }
-        }
-        if origin.automation_run_id.is_some() && planning.is_none() {
-            workspace.act_for_automation()?;
+            if origin.automation_run_id.is_some() && planning.is_none() {
+                workspace.act_for_automation()?;
+            }
         }
         Ok(workspace)
     })?;
@@ -3765,16 +4512,16 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 writeln!(output, "{}", ok())?;
                 return Ok(());
             }
-            serde_json::to_string_pretty(&workspace.export()?)?
+            workspace.export_to(&mut *output)?;
+            return Ok(());
         }
         Command::Write { file, request_id } => {
             let input = read_content(None, Some(file))?.ok_or("missing request")?;
             let request: WriteRequest = serde_json::from_str(&input)?;
-            serde_json::to_string(&retry::write(
-                &mut workspace,
-                request_id.as_deref(),
-                request,
-            )?)?
+            return output::write_json(
+                output,
+                &retry::write(&mut workspace, request_id.as_deref(), request)?,
+            );
         }
         Command::Batch { file } => {
             let reader: Box<dyn Read> = if file == "-" {
@@ -3794,7 +4541,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 return Err("batch exceeds 1 MiB".into());
             }
             let operations = parse_batch(&bytes)?;
-            serde_json::to_string(&workspace.apply_batch(operations)?)?
+            return output::write_json(output, &workspace.apply_batch(operations)?);
         }
         Command::Proposal { command } => match command {
             ProposalCommand::Add {
@@ -4177,7 +4924,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     .or_else(|| inferred.as_ref().map(|project| project.id.as_str()));
                 workspace.create_ticket_with_fields(&title, project, plan.as_deref(), fields)?
             };
-            serde_json::to_string(&ticket)?
+            return output::write_json(output, &ticket);
         }
         Command::Change {
             reference,
@@ -4203,35 +4950,40 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 None => body,
             };
             let patch = TicketPatch {
-                    title,
-                    body,
-                    project_status: status,
-                    fields: field_values(fields, clear_fields)?,
-                    editing_agent: agent,
-                    plan_id: None,
-                    project_id: if clear_project {
-                        Some(None)
-                    } else {
-                        project.map(Some)
-                    },
-                    assigned_agent: if clear_assigned_agent {
-                        Some(None)
-                    } else {
-                        assigned_agent.map(Some)
-                    },
-                    // The CLI never guards on a base revision: its change always applies.
-                    ..TicketPatch::default()
+                title,
+                body,
+                project_status: status,
+                fields: field_values(fields, clear_fields)?,
+                editing_agent: agent,
+                plan_id: None,
+                project_id: if clear_project {
+                    Some(None)
+                } else {
+                    project.map(Some)
+                },
+                assigned_agent: if clear_assigned_agent {
+                    Some(None)
+                } else {
+                    assigned_agent.map(Some)
+                },
+                // The CLI never guards on a base revision: its change always applies.
+                ..TicketPatch::default()
             };
-            let ticket = if let Some((chat, claim)) = origin.chat_id.as_deref().zip(planning.as_deref()) {
+            let ticket = if let Some((chat, claim)) =
+                origin.chat_id.as_deref().zip(planning.as_deref())
+            {
                 workspace.planning_ticket_write(
                     chat,
                     claim,
-                    ticketd_core::today::PlanningTicketWrite::Change { reference, patch: Box::new(patch) },
+                    ticketd_core::today::PlanningTicketWrite::Change {
+                        reference,
+                        patch: Box::new(patch),
+                    },
                 )?
             } else {
                 workspace.change_ticket(&reference, patch)?
             };
-            serde_json::to_string(&ticket)?
+            return output::write_json(output, &ticket);
         }
         Command::Evidence { command } => match command {
             EvidenceCommand::Add {
@@ -4461,18 +5213,27 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 offset,
             } => match (reference, plan) {
                 (_, Some(plan)) => {
-                    serde_json::to_string(&workspace.plan_record_feed(&plan, limit, offset, updates)?)?
+                    return output::write_json(
+                        output,
+                        &workspace.plan_record_feed(&plan, limit, offset, updates)?,
+                    );
                 }
                 (Some(reference), None) if updates => {
-                    serde_json::to_string(&workspace.activity_updates(&reference, limit, offset)?)?
+                    return output::write_json(
+                        output,
+                        &workspace.activity_updates(&reference, limit, offset)?,
+                    );
                 }
                 (Some(reference), None) => {
-                    serde_json::to_string(&workspace.activity_feed(&reference, limit, offset)?)?
+                    return output::write_json(
+                        output,
+                        &workspace.activity_feed(&reference, limit, offset)?,
+                    );
                 }
                 (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
             },
         },
-        Command::TrashList => serde_json::to_string(&workspace.list_trash()?)?,
+        Command::TrashList => return output::write_json(output, &workspace.list_trash()?),
         Command::Trash { reference, agent } => {
             serde_json::to_string(&workspace.set_trashed(&reference, true, agent.as_deref())?)?
         }
@@ -4480,7 +5241,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             serde_json::to_string(&workspace.set_trashed(&reference, false, agent.as_deref())?)?
         }
         Command::History { reference } => {
-            serde_json::to_string(&workspace.ticket_history(&reference)?)?
+            return output::write_json(output, &workspace.ticket_history(&reference)?);
         }
         Command::TagGroups => serde_json::to_string(&workspace.ticket_tag_vocabulary()?)?,
         Command::AddTag {
@@ -4578,7 +5339,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         )?)?,
         Command::Plan { command } => match command {
             PlanCommand::Context { id, bodies } => {
-                serde_json::to_string(&workspace.plan_context(&id, bodies)?)?
+                return output::write_json(output, &workspace.plan_context(&id, bodies)?);
             }
             PlanCommand::Document {
                 id,
@@ -4624,10 +5385,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         } => {
             let filter = filters.filter(&workspace, String::new())?;
             if latest_update {
-                update_rows(&workspace.find_tickets_with_updates(&filter)?)?
-            } else {
-                serde_json::to_string(&workspace.find_tickets(&filter)?)?
+                let rows = workspace.find_tickets_with_updates(&filter)?;
+                return output::write_json(output, &output::UpdateRows(&rows));
             }
+            return output::write_json(output, &workspace.find_tickets(&filter)?);
         }
         Command::Search {
             query,
@@ -4636,10 +5397,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         } => {
             let filter = filters.filter(&workspace, query)?;
             if latest_update {
-                update_rows(&workspace.find_tickets_with_updates(&filter)?)?
-            } else {
-                serde_json::to_string(&workspace.find_tickets(&filter)?)?
+                let rows = workspace.find_tickets_with_updates(&filter)?;
+                return output::write_json(output, &output::UpdateRows(&rows));
             }
+            return output::write_json(output, &workspace.find_tickets(&filter)?);
         }
         Command::Backlinks {
             reference,
@@ -4659,22 +5420,27 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             documents,
             conversation,
             offset,
-        } => serde_json::to_string(&workspace.ticket_context(
-            &reference,
-            ContextOptions {
-                project,
-                plan,
-                relationships,
-                activities,
-                latest_update,
-                evidence,
-                pull_requests,
-                backlinks,
-                documents,
-                conversation,
-                offset,
-            },
-        )?)?,
+        } => {
+            return output::write_json(
+                output,
+                &workspace.ticket_context(
+                    &reference,
+                    ContextOptions {
+                        project,
+                        plan,
+                        relationships,
+                        activities,
+                        latest_update,
+                        evidence,
+                        pull_requests,
+                        backlinks,
+                        documents,
+                        conversation,
+                        offset,
+                    },
+                )?,
+            );
+        }
 
         Command::Graph {
             reference,
@@ -4692,8 +5458,9 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             page,
         } => {
             if workspace_scope {
-                serde_json::to_string(&workspace.workspace_graph(
-                    &ticketd_core::WorkspaceGraphRequest {
+                return output::write_json(
+                    output,
+                    &workspace.workspace_graph(&ticketd_core::WorkspaceGraphRequest {
                         cursor,
                         search,
                         kind,
@@ -4702,26 +5469,31 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         include_details,
                         adjacency_limit,
                         ..Default::default()
-                    },
-                )?)?
-            } else if context {
+                    })?,
+                );
+            }
+            if context {
                 let pages = page
                     .iter()
                     .map(|value| serde_json::from_str(value))
                     .collect::<Result<Vec<ticketd_core::ContextGraphPage>, _>>()?;
-                serde_json::to_string(&workspace.context_graph_with_pages(
-                    reference.as_deref().unwrap_or_default(),
-                    include_details,
-                    &expand,
-                    &pages,
-                )?)?
-            } else if let Some(plan) = plan {
-                serde_json::to_string(&workspace.plan_dependency_graph(&plan)?)?
-            } else {
-                serde_json::to_string(
-                    &workspace.dependency_graph(reference.as_deref().unwrap_or_default())?,
-                )?
+                return output::write_json(
+                    output,
+                    &workspace.context_graph_with_pages(
+                        reference.as_deref().unwrap_or_default(),
+                        include_details,
+                        &expand,
+                        &pages,
+                    )?,
+                );
             }
+            if let Some(plan) = plan {
+                return output::write_json(output, &workspace.plan_dependency_graph(&plan)?);
+            }
+            return output::write_json(
+                output,
+                &workspace.dependency_graph(reference.as_deref().unwrap_or_default())?,
+            );
         }
         Command::Workspace { command } => match command {
             Some(WorkspaceCommand::Fields) => serde_json::to_string(&workspace.workspace_fields()?)?,
@@ -4825,7 +5597,9 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             },
             None => return Err("workspace status was not printed".into()),
         },
-        Command::Show { reference } => serde_json::to_string(&workspace.show_ticket(&reference)?)?,
+        Command::Show { reference } => {
+            return output::write_json(output, &workspace.show_ticket(&reference)?);
+        }
         Command::Source {
             command: SourceCommand::ReconcileGithub { reference, issue },
         } => serde_json::to_string(&workspace.reconcile_github_issue(

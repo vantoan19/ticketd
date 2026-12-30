@@ -1,8 +1,69 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
+
 use crate::{BridgeFailure, folder_probe, open_workspace};
 use ticketd_core::{
     Project, ProjectArchiveOutcome, ProjectFieldColumn, ProjectFieldEdit, ProjectFieldOverride,
     ProjectRemoteChange, ProjectStatusColumn, ProjectStatusSource,
 };
+
+const PROJECT_ICON_CACHE_TTL: Duration = Duration::from_secs(60);
+const PROJECT_ICON_CACHE_CAPACITY: usize = 64;
+
+type ProjectIconKey = (PathBuf, Option<SystemTime>);
+
+struct CachedProjectIcon {
+    icon: Option<folder_probe::Favicon>,
+    fetched_at: Instant,
+}
+
+fn project_icon_cache() -> &'static Mutex<HashMap<ProjectIconKey, CachedProjectIcon>> {
+    static CACHE: OnceLock<Mutex<HashMap<ProjectIconKey, CachedProjectIcon>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_favicon(path: &Path) -> Option<folder_probe::Favicon> {
+    let canonical = path.canonicalize().ok()?;
+    let mtime = std::fs::metadata(&canonical)
+        .ok()
+        .and_then(|meta| meta.modified().ok());
+    let key = (canonical, mtime);
+    {
+        let cache = project_icon_cache()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = cache.get(&key)
+            && entry.fetched_at.elapsed() < PROJECT_ICON_CACHE_TTL
+        {
+            return entry.icon.clone();
+        }
+    }
+    let icon = folder_probe::favicon(&key.0);
+    let mut cache = project_icon_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if cache.len() >= PROJECT_ICON_CACHE_CAPACITY && !cache.contains_key(&key) {
+        cache.retain(|_, entry| entry.fetched_at.elapsed() < PROJECT_ICON_CACHE_TTL);
+        if cache.len() >= PROJECT_ICON_CACHE_CAPACITY
+            && let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, entry)| entry.fetched_at)
+                .map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest);
+        }
+    }
+    cache.insert(
+        key,
+        CachedProjectIcon {
+            icon: icon.clone(),
+            fetched_at: Instant::now(),
+        },
+    );
+    icon
+}
 
 /// Shared columns are read once for the Workspace. Each Project carries only its own.
 #[derive(serde::Serialize)]
@@ -79,7 +140,7 @@ fn project_icon(id: String) -> Result<Option<folder_probe::Favicon>, BridgeFailu
         .map_err(BridgeFailure::from)?;
     Ok(std::iter::once(&project.path)
         .chain(&project.paths)
-        .find_map(|path| folder_probe::favicon(std::path::Path::new(path))))
+        .find_map(|path| cached_favicon(Path::new(path))))
 }
 
 #[tauri::command]

@@ -1,5 +1,6 @@
 import { homeRelative, splitPathMiddle, withoutVerbatim } from "@/lib/paths";
 import { Tooltip } from "@/components/ui/tooltip";
+import "./path-text.css";
 import "./patterns.css";
 
 /** One line that shortens in its middle: "/private/…/8b654d0c/repo-api". */

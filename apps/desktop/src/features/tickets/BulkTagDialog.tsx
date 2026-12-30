@@ -3,6 +3,7 @@ import { Tag } from "@/lib/icons";
 import { ChoiceList } from "@/components/ui/choice-list";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { client } from "@/lib/api/client";
+import "./bulk-controls.css";
 
 /**
  * Adds or removes one tag on every selected ticket (DESIGN.md section 11).

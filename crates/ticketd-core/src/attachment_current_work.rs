@@ -20,7 +20,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
 
 use std::{
     cmp::Reverse,
-    collections::{HashMap, HashSet, hash_map::Entry},
+    collections::{HashMap, HashSet},
 };
 
 use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
@@ -30,7 +30,9 @@ use crate::{
     Attachment, AttachmentBrowseType, AttachmentFamily, AttachmentHome, AttachmentHomePlan,
     AttachmentKind, AttachmentState, Error, LibraryTagFilter, Status, TagCollection, Workspace,
     attachment_home::{home_ctes, home_from_row},
-    attachment_library::{ATTACHMENT_TAGS_COLUMN, USED_ATTACHMENTS, attachment_tags_from_row},
+    attachment_library::{
+        ATTACHMENT_IS_UNUSED, ATTACHMENT_IS_USED, ATTACHMENT_TAGS_COLUMN, attachment_tags_from_row,
+    },
     attachments::{ATTACHMENT_COLUMNS, attachment_row},
     document_links::document_linked_tickets_from,
     documents::OPEN_TICKET_STATUSES,
@@ -178,16 +180,15 @@ impl Workspace {
     /// Stills and reads ahead use the preview reads without calling this method.
     pub fn record_attachment_open(&mut self, workspace: &str, id: &str) -> Result<String, Error> {
         self.connection
-            .query_row(
+            .prepare_cached(
                 "INSERT INTO attachment_opens (attachment_id, last_opened_at)
                  SELECT a.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  FROM attachments a JOIN attachment_workspace w ON w.singleton = 1
                  WHERE a.id = ?1 AND w.id = ?2 AND a.purge_state = 'retained'
                  ON CONFLICT(attachment_id) DO UPDATE SET last_opened_at = excluded.last_opened_at
                  RETURNING last_opened_at",
-                params![id, workspace],
-                |row| row.get(0),
-            )
+            )?
+            .query_row(params![id, workspace], |row| row.get(0))
             .optional()?
             .ok_or_else(|| {
                 Error::Attachment("this file is no longer available in this workspace".into())
@@ -207,14 +208,15 @@ impl Workspace {
                 "a PDF must have at least one page".into(),
             ));
         }
-        self.connection.execute(
-            "INSERT INTO attachment_pdf_pages (attachment_id, pages)
-             SELECT a.id, ?3 FROM attachments a JOIN attachment_workspace w ON w.singleton = 1
-             WHERE a.id = ?1 AND w.id = ?2 AND a.purge_state = 'retained'
-               AND a.kind = 'local_snapshot' AND attachment_browse_type(a.original_filename) = 'pdfs'
-             ON CONFLICT(attachment_id) DO NOTHING",
-            params![id, workspace, pages],
-        )?;
+        self.connection
+            .prepare_cached(
+                "INSERT INTO attachment_pdf_pages (attachment_id, pages)
+                 SELECT a.id, ?3 FROM attachments a JOIN attachment_workspace w ON w.singleton = 1
+                 WHERE a.id = ?1 AND w.id = ?2 AND a.purge_state = 'retained'
+                   AND a.kind = 'local_snapshot' AND attachment_browse_type(a.original_filename) = 'pdfs'
+                 ON CONFLICT(attachment_id) DO NOTHING",
+            )?
+            .execute(params![id, workspace, pages])?;
         Ok(())
     }
 
@@ -353,31 +355,8 @@ impl Workspace {
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let classified = classified(&tags);
         let usage = usage();
-        let mut statement = self.connection.prepare(&format!(
-            "WITH {classified}, totals AS (
-                SELECT count(*) FILTER (WHERE bucket = 'current') AS current_count,
-                       count(*) FILTER (WHERE bucket = 'finished') AS finished_count,
-                       count(*) FILTER (WHERE bucket = 'unused') AS unused_count,
-                       coalesce(sum(a.size_bytes) FILTER (WHERE bucket = 'unused'), 0) AS unused_size
-                FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
-             ), shown AS (
-                SELECT w.*,
-                       row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
-                FROM classified_work w WHERE bucket = 'current'
-             ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
-                    coalesce(u.used_in, 0) AS used_in,
-                    (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
-                    totals.*,
-                    {ORDER_COLUMNS}
-             FROM totals LEFT JOIN shown w ON 1
-             LEFT JOIN attachments a ON a.id = w.attachment_id
-             LEFT JOIN usage_counts u ON u.attachment_id = a.id
-             LEFT JOIN attachment_opens o ON o.attachment_id = a.id
-             LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
-             {ORDER_JOINS}"
-        ))?;
-        let mut rows = statement.query(params_from_iter(values))?;
+        let heading = crate::documents::HEADING;
+        let shown_status = crate::statuses::ref_sql("t");
         let mut work = AttachmentCurrentWork {
             groups: Vec::new(),
             current: 0,
@@ -387,22 +366,174 @@ impl Workspace {
         };
         let mut current = Vec::new();
         let mut source_positions = HashMap::new();
-        while let Some(row) = rows.next()? {
-            work.current = row.get("current_count")?;
-            work.finished = row.get("finished_count")?;
-            work.unused = row.get("unused_count")?;
-            work.unused_size_bytes = row.get("unused_size")?;
-            if work.current == 0 {
-                break;
+        if folds.closed.is_empty() {
+            let mut statement = self.connection.prepare_cached(&format!(
+                "WITH {classified}, totals AS (
+                    SELECT count(*) FILTER (WHERE bucket = 'current') AS current_count,
+                           count(*) FILTER (WHERE bucket = 'finished') AS finished_count,
+                           count(*) FILTER (WHERE bucket = 'unused') AS unused_count,
+                           coalesce(sum(a.size_bytes) FILTER (WHERE bucket = 'unused'), 0) AS unused_size
+                    FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
+                 ), shown AS MATERIALIZED (
+                    SELECT w.*,
+                           row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row,
+                           count(*) OVER (PARTITION BY w.priority, w.source_id) AS source_count
+                    FROM classified_work w WHERE bucket = 'current'
+                 ), {usage}
+                 SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN},
+                        w.attachment_id, w.ticket_id, w.document_id, t.reference,
+                        CASE WHEN w.ticket_id IS NOT NULL OR w.document_id IS NOT NULL
+                             THEN coalesce(t.title, {heading}) END AS title,
+                        t.status, {shown_status} AS project_status,
+                        p.id AS plan_id, p.name AS plan_name, p.archived AS plan_archived,
+                        coalesce(p.spec_document_id = d.id, 0) AS spec,
+                        w.priority, w.source_order, w.reference_order, w.source_id, w.source_uri,
+                        o.last_opened_at, pdf.pages AS pdf_pages,
+                        coalesce(u.used_in, 0) AS used_in,
+                        (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
+                        totals.*,
+                        {ORDER_COLUMNS}
+                 FROM totals LEFT JOIN shown w ON 1
+                 LEFT JOIN attachments a ON a.id = w.attachment_id
+                 LEFT JOIN tickets t ON t.id = w.ticket_id
+                 LEFT JOIN documents d ON d.id = w.document_id
+                 LEFT JOIN plans p ON p.id = w.plan_id
+                 LEFT JOIN usage_counts u ON u.attachment_id = a.id
+                 LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+                 LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
+                 {ORDER_JOINS}"
+            ))?;
+            let mut rows = statement.query(params_from_iter(values))?;
+            while let Some(row) = rows.next()? {
+                work.current = row.get("current_count")?;
+                work.finished = row.get("finished_count")?;
+                work.unused = row.get("unused_count")?;
+                work.unused_size_bytes = row.get("unused_size")?;
+                if work.current == 0 {
+                    break;
+                }
+                current.push(OrderedFile::read(
+                    Self::browse_row(row)?,
+                    row,
+                    &mut source_positions,
+                )?);
             }
-            if folds.summarize(row)? {
-                continue;
+        } else {
+            let fold_none = folds.closed.contains(&None);
+            let mut folded_plan_ids: Vec<&str> = folds.closed.iter().filter_map(|id| *id).collect();
+            folded_plan_ids.sort_unstable();
+            let fold_none_param = values.len() + 1;
+            values.push(fold_none.into());
+            let fold_plans_param = values.len() + 1;
+            values.push(serde_json::to_string(&folded_plan_ids)?.into());
+            let mut statement = self.connection.prepare_cached(&format!(
+                "WITH {classified}, folded_plans(id) AS MATERIALIZED (
+                    SELECT value FROM json_each(?{fold_plans_param})
+                 ), totals AS (
+                    SELECT count(*) FILTER (WHERE bucket = 'current') AS current_count,
+                           count(*) FILTER (WHERE bucket = 'finished') AS finished_count,
+                           count(*) FILTER (WHERE bucket = 'unused') AS unused_count,
+                           coalesce(sum(a.size_bytes) FILTER (WHERE bucket = 'unused'), 0) AS unused_size
+                    FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
+                 ), shown AS MATERIALIZED (
+                    SELECT w.*,
+                           row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row,
+                           count(*) OVER (PARTITION BY w.priority, w.source_id) AS source_count
+                    FROM classified_work w
+                    WHERE w.bucket = 'current'
+                      AND ((w.plan_id IS NULL AND ?{fold_none_param} = 0)
+                           OR (w.plan_id IS NOT NULL AND w.plan_id NOT IN (SELECT id FROM folded_plans)))
+                 ), folded_ranked AS (
+                    SELECT w.plan_id, a.added_at, a.rowid AS added_order,
+                           count(*) OVER (PARTITION BY w.plan_id) AS folded_count,
+                           row_number() OVER (
+                               PARTITION BY w.plan_id
+                               ORDER BY a.added_at DESC, a.rowid DESC
+                           ) AS rn
+                    FROM classified_work w
+                    JOIN attachments a ON a.id = w.attachment_id
+                    WHERE w.bucket = 'current'
+                      AND ((w.plan_id IS NULL AND ?{fold_none_param} = 1)
+                           OR (w.plan_id IS NOT NULL AND w.plan_id IN (SELECT id FROM folded_plans)))
+                 ), folded_summaries AS (
+                    SELECT f.plan_id, p.name AS plan_name, p.archived AS plan_archived,
+                           f.folded_count, f.added_at AS max_added_at, f.added_order AS max_added_order
+                    FROM folded_ranked f
+                    LEFT JOIN plans p ON p.id = f.plan_id
+                    WHERE f.rn = 1
+                 ), {usage}, output_rows AS (
+                    SELECT 'totals' AS row_kind,
+                           NULL AS attachment_id, NULL AS ticket_id, NULL AS document_id,
+                           NULL AS plan_id, NULL AS priority, NULL AS source_order,
+                           NULL AS reference_order, NULL AS source_id, NULL AS source_uri,
+                           NULL AS source_row, NULL AS source_count,
+                           NULL AS folded_plan_name, NULL AS folded_plan_archived,
+                           NULL AS folded_count, NULL AS max_added_at, NULL AS max_added_order
+                    UNION ALL
+                    SELECT 'file',
+                           w.attachment_id, w.ticket_id, w.document_id,
+                           w.plan_id, w.priority, w.source_order,
+                           w.reference_order, w.source_id, w.source_uri,
+                           w.source_row, w.source_count,
+                           NULL, NULL, NULL, NULL, NULL
+                    FROM shown w
+                    UNION ALL
+                    SELECT 'folded',
+                           NULL, NULL, NULL,
+                           f.plan_id, NULL, NULL,
+                           NULL, NULL, NULL,
+                           NULL, NULL,
+                           f.plan_name, f.plan_archived,
+                           f.folded_count, f.max_added_at, f.max_added_order
+                    FROM folded_summaries f
+                 )
+                 SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN},
+                        w.row_kind, w.folded_count, w.max_added_at, w.max_added_order,
+                        totals.*,
+                        w.attachment_id, w.ticket_id, w.document_id, t.reference,
+                        CASE WHEN w.ticket_id IS NOT NULL OR w.document_id IS NOT NULL
+                             THEN coalesce(t.title, {heading}) END AS title,
+                        t.status, {shown_status} AS project_status,
+                        CASE WHEN w.row_kind = 'folded' THEN w.plan_id ELSE p.id END AS plan_id,
+                        CASE WHEN w.row_kind = 'folded' THEN w.folded_plan_name ELSE p.name END AS plan_name,
+                        CASE WHEN w.row_kind = 'folded' THEN w.folded_plan_archived ELSE p.archived END AS plan_archived,
+                        coalesce(p.spec_document_id = d.id, 0) AS spec,
+                        w.priority, w.source_order, w.reference_order, w.source_id, w.source_uri,
+                        o.last_opened_at, pdf.pages AS pdf_pages,
+                        coalesce(u.used_in, 0) AS used_in,
+                        (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending,
+                        {ORDER_COLUMNS}
+                 FROM output_rows w
+                 CROSS JOIN totals
+                 LEFT JOIN attachments a ON a.id = w.attachment_id
+                 LEFT JOIN tickets t ON t.id = w.ticket_id
+                 LEFT JOIN documents d ON d.id = w.document_id
+                 LEFT JOIN plans p ON w.row_kind = 'file' AND p.id = w.plan_id
+                 LEFT JOIN usage_counts u ON u.attachment_id = a.id
+                 LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+                 LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
+                 {ORDER_JOINS}"
+            ))?;
+            let mut rows = statement.query(params_from_iter(values))?;
+            while let Some(row) = rows.next()? {
+                match row.get::<_, String>("row_kind")?.as_str() {
+                    "totals" => {
+                        work.current = row.get("current_count")?;
+                        work.finished = row.get("finished_count")?;
+                        work.unused = row.get("unused_count")?;
+                        work.unused_size_bytes = row.get("unused_size")?;
+                    }
+                    "folded" => folds.record_folded(row)?,
+                    _ => {
+                        folds.record_open(row)?;
+                        current.push(OrderedFile::read(
+                            Self::browse_row(row)?,
+                            row,
+                            &mut source_positions,
+                        )?);
+                    }
+                }
             }
-            current.push(OrderedFile::read(
-                Self::browse_row(row)?,
-                row,
-                &mut source_positions,
-            )?);
         }
         work.groups = group_work(current, &source_positions);
         Ok(work)
@@ -442,15 +573,20 @@ impl Workspace {
             return Ok(AttachmentFilesSearch::default());
         }
         self.recover_uploads()?;
-        let state = match state {
-            AttachmentState::All => "all",
-            AttachmentState::InUse => "in_use",
-            AttachmentState::Unused => "unused",
-            AttachmentState::Quarantined => "quarantined",
+        let state_clause = match state {
+            AttachmentState::All => "a.quarantined = 0 AND a.purge_state = 'retained'".to_owned(),
+            AttachmentState::InUse => {
+                format!("a.quarantined = 0 AND a.purge_state = 'retained' AND {ATTACHMENT_IS_USED}")
+            }
+            AttachmentState::Unused => format!(
+                "a.quarantined = 0 AND a.purge_state = 'retained' AND {ATTACHMENT_IS_UNUSED}"
+            ),
+            AttachmentState::Quarantined => {
+                "a.quarantined = 1 AND a.purge_state <> 'purged'".to_owned()
+            }
         };
         let mut values = vec![
             query.to_owned().into(),
-            state.to_owned().into(),
             limit.into(),
             file_type.key().to_owned().into(),
         ];
@@ -459,15 +595,48 @@ impl Workspace {
         let usage = usage();
         // A file appears at most once: its name takes precedence over its ticket,
         // and its ticket takes precedence over its Plan. Rank a whole stack by its newest file.
-        let mut statement = self.connection.prepare(&format!(
-            "WITH {USED_ATTACHMENTS}, attachment_ids AS (
-                SELECT id FROM attachments a
-                WHERE ((?2 = 'quarantined' AND quarantined = 1 AND purge_state <> 'purged')
-                   OR (quarantined = 0 AND purge_state = 'retained' AND
-                       (?2 = 'all' OR (?2 = 'in_use' AND id IN used) OR
-                        (?2 = 'unused' AND id NOT IN used))))
+        let mut statement = self.connection.prepare_cached(&format!(
+            "WITH matching_tickets(id) AS (
+                SELECT id FROM tickets
+                WHERE trashed = 0
+                  AND (instr(lower(title), lower(?1)) > 0 OR instr(lower(reference), lower(?1)) > 0)
+             ), matching_plans(id) AS MATERIALIZED (
+                SELECT id FROM plans
+                WHERE instr(lower(name), lower(?1)) > 0 OR instr(lower(id), lower(?1)) > 0
+             ), candidate_tickets(id) AS MATERIALIZED (
+                SELECT id FROM matching_tickets
+                UNION SELECT t.id FROM matching_plans p
+                JOIN tickets t ON t.plan_id = p.id AND t.trashed = 0
+             ), candidate_ids(id) AS (
+                SELECT id FROM attachments
+                WHERE instr(lower(display_name), lower(?1)) > 0
+                   OR instr(lower(original_filename), lower(?1)) > 0
+                   OR instr(lower(id), lower(?1)) > 0
+                UNION SELECT ta.attachment_id FROM candidate_tickets ct
+                JOIN ticket_attachments ta ON ta.ticket_id = ct.id
+                UNION SELECT e.attachment_id FROM candidate_tickets ct
+                JOIN embedded_attachments e ON e.source_id = ct.id
+                WHERE e.attachment_id IS NOT NULL
+                UNION SELECT e.attachment_id FROM candidate_tickets ct
+                JOIN activities n ON n.ticket_id = ct.id
+                JOIN embedded_attachments e ON e.source_id = n.id
+                WHERE e.attachment_id IS NOT NULL
+                UNION SELECT e.attachment_id FROM candidate_tickets ct
+                JOIN activities n ON n.ticket_id = ct.id
+                JOIN documents d ON d.id = n.supporting_document_id AND d.trashed = 0
+                JOIN embedded_attachments e ON e.source_id = d.id
+                WHERE e.attachment_id IS NOT NULL
+                UNION SELECT e.attachment_id FROM matching_plans mp
+                JOIN plan_documents pd ON pd.plan_id = mp.id
+                JOIN documents d ON d.id = pd.document_id AND d.trashed = 0
+                JOIN embedded_attachments e ON e.source_id = d.id
+                WHERE e.attachment_id IS NOT NULL
+             ), attachment_ids AS MATERIALIZED (
+                SELECT a.id FROM attachments a
+                WHERE a.id IN (SELECT id FROM candidate_ids)
+                  AND ({state_clause})
                    AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
-                   AND (?4 = 'all' OR attachment_browse_type(original_filename) = ?4){tags}
+                   AND (?3 = 'all' OR attachment_browse_type(a.original_filename) = ?3){tags}
              ), {homes}, matches AS (
                 SELECT f.id AS attachment_id, a.added_at, a.rowid AS added_order,
                        h.ticket_id, h.plan_id,
@@ -491,22 +660,25 @@ impl Workspace {
              ), entry_positions AS (
                 SELECT *, min(position) OVER (PARTITION BY name_match, ticket_match, entry_id) AS entry_position
                 FROM ordered
-             ), ranked_entries AS (
+             ), ranked_entries AS MATERIALIZED (
                 SELECT *, dense_rank() OVER (PARTITION BY name_match ORDER BY entry_position) AS entry_rank
                 FROM entry_positions
              ), totals AS (
                 SELECT count(*) FILTER (WHERE name_match) AS names_count,
                        count(*) FILTER (WHERE NOT name_match) AS work_count
                 FROM ranked_entries
-             ), shown AS (
+             ), shown AS MATERIALIZED (
                 SELECT m.*, h.ticket_id, h.document_id, h.reference, h.title, h.status, h.project_status,
                        h.plan_id, h.plan_name, h.plan_archived, h.spec,
                        h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri,
                        CASE WHEN NOT m.name_match THEN row_number() OVER (
                            PARTITION BY m.name_match, h.priority, h.source_id ORDER BY m.attachment_id
-                       ) END AS source_row
+                       ) END AS source_row,
+                       CASE WHEN NOT m.name_match THEN count(*) OVER (
+                           PARTITION BY m.name_match, h.priority, h.source_id
+                       ) END AS source_count
                 FROM ranked_entries m LEFT JOIN attachment_homes h ON h.attachment_id = m.attachment_id
-                WHERE entry_rank <= ?3
+                WHERE entry_rank <= ?2
              ), {usage}
              SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN}, w.*, totals.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
@@ -635,19 +807,40 @@ impl Workspace {
                 "WHERE w.document_id = ?1",
                 "SELECT DISTINCT attachment_id AS id FROM embedded_attachments WHERE source_id = ?1",
             ),
-            AttachmentContactSheetSource::Plan(id) => {
-                (id, "WHERE w.plan_id = ?1", "SELECT id FROM attachments")
-            }
+            AttachmentContactSheetSource::Plan(id) => (
+                id,
+                "WHERE w.plan_id = ?1",
+                "SELECT ta.attachment_id AS id FROM tickets t
+                 JOIN ticket_attachments ta ON ta.ticket_id = t.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0
+                 UNION SELECT e.attachment_id FROM tickets t
+                 JOIN embedded_attachments e ON e.source_id = t.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION SELECT e.attachment_id FROM tickets t
+                 JOIN activities n ON n.ticket_id = t.id
+                 JOIN embedded_attachments e ON e.source_id = n.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION SELECT e.attachment_id FROM tickets t
+                 JOIN activities n ON n.ticket_id = t.id
+                 JOIN documents d ON d.id = n.supporting_document_id AND d.trashed = 0
+                 JOIN embedded_attachments e ON e.source_id = d.id
+                 WHERE t.plan_id = ?1 AND t.trashed = 0 AND e.attachment_id IS NOT NULL
+                 UNION SELECT e.attachment_id FROM plan_documents pd
+                 JOIN documents d ON d.id = pd.document_id AND d.trashed = 0
+                 JOIN embedded_attachments e ON e.source_id = d.id
+                 WHERE pd.plan_id = ?1 AND e.attachment_id IS NOT NULL",
+            ),
         };
         let homes = home_ctes();
         let usage = usage();
-        let mut statement = self.connection.prepare(&format!(
-            "WITH attachment_ids AS (
+        let mut statement = self.connection.prepare_cached(&format!(
+            "WITH attachment_ids AS MATERIALIZED (
                 SELECT a.id FROM ({candidates}) c CROSS JOIN attachments a ON a.id = c.id
                 WHERE a.quarantined = 0 AND a.purge_state = 'retained'
-             ), {homes}, shown AS (
+             ), {homes}, shown AS MATERIALIZED (
                 SELECT w.*,
-                       row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row
+                       row_number() OVER (PARTITION BY w.priority, w.source_id ORDER BY w.attachment_id) AS source_row,
+                       count(*) OVER (PARTITION BY w.priority, w.source_id) AS source_count
                 FROM attachment_homes w {filter}
                   AND (?2 IS NULL OR w.attachment_id IN (SELECT value FROM json_each(?2)))
              ), {usage}
@@ -746,6 +939,132 @@ impl Workspace {
         filter: &LibraryTagFilter,
     ) -> Result<Vec<AttachmentBrowseRow>, Error> {
         self.recover_uploads()?;
+        let usage = usage();
+        if bucket == "unused" {
+            let mut values = vec![
+                file_type.key().to_owned().into(),
+                limit.min(100).into(),
+                offset.into(),
+            ];
+            let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
+            let mut statement = self.connection.prepare_cached(&format!(
+                "WITH shown AS MATERIALIZED (
+                    SELECT a.id AS attachment_id
+                    FROM attachments a
+                    WHERE a.quarantined = 0 AND a.purge_state = 'retained'
+                      AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id = a.id)
+                      AND (?1 = 'all' OR attachment_browse_type(a.original_filename) = ?1){tags}
+                      AND NOT EXISTS (
+                          SELECT 1 FROM ticket_attachments ta
+                          JOIN tickets t ON t.id = ta.ticket_id AND t.trashed = 0
+                          WHERE ta.attachment_id = a.id
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM embedded_attachments e
+                          WHERE e.attachment_id = a.id AND (
+                              EXISTS (SELECT 1 FROM tickets t WHERE t.id = e.source_id AND t.trashed = 0)
+                              OR EXISTS (SELECT 1 FROM activities n JOIN tickets t ON t.id = n.ticket_id WHERE n.id = e.source_id AND t.trashed = 0)
+                              OR EXISTS (
+                                  SELECT 1 FROM documents d
+                                  WHERE d.id = e.source_id AND d.trashed = 0
+                                    AND (EXISTS (SELECT 1 FROM activities n JOIN tickets t ON t.id = n.supporting_document_id WHERE n.supporting_document_id = d.id AND t.trashed = 0)
+                                         OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL
+                                         OR d.kept = 1)
+                              )
+                          )
+                      )
+                    ORDER BY a.added_at DESC, a.rowid DESC LIMIT ?2 OFFSET ?3
+                 ), {usage}
+                 SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN},
+                        NULL AS ticket_id, NULL AS document_id,
+                        o.last_opened_at, pdf.pages AS pdf_pages,
+                        coalesce(u.used_in, 0) AS used_in,
+                        (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending
+                 FROM shown w JOIN attachments a ON a.id = w.attachment_id
+                 LEFT JOIN usage_counts u ON u.attachment_id = a.id
+                 LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+                 LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
+                 ORDER BY a.added_at DESC, a.rowid DESC"
+            ))?;
+            return Ok(statement
+                .query_map(params_from_iter(values), Self::browse_row)?
+                .collect::<Result<_, _>>()?);
+        }
+        if bucket == "finished" {
+            let mut values = vec![
+                file_type.key().to_owned().into(),
+                limit.min(100).into(),
+                offset.into(),
+            ];
+            let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
+            let home_keys = crate::attachment_home::home_key_ctes();
+            let linked_tickets = document_linked_tickets_from("hd.document_id", "t");
+            let heading = crate::documents::HEADING;
+            let shown = crate::statuses::ref_sql("t");
+            let mut statement = self.connection.prepare_cached(&format!(
+                "WITH attachment_ids AS MATERIALIZED (
+                     SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
+                       AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id = a.id)
+                       AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1){tags}
+                 ), {home_keys}, keyed_homes AS MATERIALIZED (
+                     SELECT h.attachment_id, h.ticket_id, h.document_id, t.status,
+                            (SELECT dp.archived FROM plan_documents pd JOIN plans dp ON dp.id = pd.plan_id
+                             WHERE h.document_id IS NOT NULL AND pd.document_id = h.document_id
+                             ORDER BY dp.archived, coalesce(dp.spec_document_id = pd.document_id, 0) DESC, dp.name, dp.id LIMIT 1) AS doc_plan_archived,
+                            tp.archived AS ticket_plan_archived
+                     FROM attachment_home_keys h
+                     LEFT JOIN tickets t ON t.id = h.ticket_id
+                     LEFT JOIN plans tp ON tp.id = t.plan_id
+                 ), document_home_open_tickets AS MATERIALIZED (
+                     SELECT hd.document_id
+                     FROM (
+                         SELECT DISTINCT h.document_id
+                         FROM keyed_homes h
+                         WHERE h.document_id IS NOT NULL
+                           AND coalesce(h.doc_plan_archived, 1) != 0
+                     ) hd
+                     WHERE EXISTS (
+                         SELECT 1 {linked_tickets}
+                         WHERE t.trashed = 0 AND t.status IN ({OPEN_TICKET_STATUSES})
+                     )
+                 ), shown AS MATERIALIZED (
+                     SELECT h.attachment_id, h.ticket_id, h.document_id
+                     FROM keyed_homes h
+                     JOIN attachments a ON a.id = h.attachment_id
+                     LEFT JOIN document_home_open_tickets o ON o.document_id = h.document_id
+                     WHERE coalesce(coalesce(h.ticket_plan_archived, h.doc_plan_archived) = 0, 0) = 0
+                       AND coalesce(h.status IN ({OPEN_TICKET_STATUSES}), 0) = 0
+                       AND o.document_id IS NULL
+                     ORDER BY a.added_at DESC, a.rowid DESC LIMIT ?2 OFFSET ?3
+                 ), {usage}
+                 SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN},
+                        w.ticket_id, w.document_id, t.reference,
+                        coalesce(t.title, {heading}) AS title, t.status, {shown} AS project_status,
+                        p.id AS plan_id, p.name AS plan_name, p.archived AS plan_archived,
+                        coalesce(p.spec_document_id = d.id, 0) AS spec,
+                        o.last_opened_at, pdf.pages AS pdf_pages,
+                        coalesce(u.used_in, 0) AS used_in,
+                        (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending
+                 FROM shown w JOIN attachments a ON a.id = w.attachment_id
+                 LEFT JOIN tickets t ON t.id = w.ticket_id
+                 LEFT JOIN documents d ON d.id = w.document_id
+                 LEFT JOIN plans p ON p.id = coalesce(t.plan_id, (
+                     SELECT id FROM (
+                         SELECT dp.id, dp.archived, coalesce(dp.spec_document_id = d.id, 0) AS spec, dp.name
+                         FROM plan_documents pd JOIN plans dp ON dp.id = pd.plan_id
+                         WHERE pd.document_id = d.id
+                     )
+                     ORDER BY archived, spec DESC, name, id LIMIT 1
+                 ))
+                 LEFT JOIN usage_counts u ON u.attachment_id = a.id
+                 LEFT JOIN attachment_opens o ON o.attachment_id = a.id
+                 LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
+                 ORDER BY a.added_at DESC, a.rowid DESC"
+            ))?;
+            return Ok(statement
+                .query_map(params_from_iter(values), Self::browse_row)?
+                .collect::<Result<_, _>>()?);
+        }
         let mut values = vec![
             file_type.key().to_owned().into(),
             bucket.to_owned().into(),
@@ -754,17 +1073,28 @@ impl Workspace {
         ];
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let classified = classified(&tags);
-        let usage = usage();
-        let mut statement = self.connection.prepare(&format!(
-            "WITH {classified}, shown AS (
+        let heading = crate::documents::HEADING;
+        let shown_status = crate::statuses::ref_sql("t");
+        let mut statement = self.connection.prepare_cached(&format!(
+            "WITH {classified}, shown AS MATERIALIZED (
                 SELECT w.*
                 FROM classified_work w JOIN attachments a ON a.id = w.attachment_id
                 WHERE bucket = ?2 ORDER BY a.added_at DESC, a.rowid DESC LIMIT ?3 OFFSET ?4
              ), {usage}
-             SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN}, w.*, o.last_opened_at, pdf.pages AS pdf_pages,
+             SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN},
+                    w.attachment_id, w.ticket_id, w.document_id, t.reference,
+                    CASE WHEN w.ticket_id IS NOT NULL OR w.document_id IS NOT NULL
+                         THEN coalesce(t.title, {heading}) END AS title,
+                    t.status, {shown_status} AS project_status,
+                    p.id AS plan_id, p.name AS plan_name, p.archived AS plan_archived,
+                    coalesce(p.spec_document_id = d.id, 0) AS spec,
+                    o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,
                     (SELECT pending FROM attachment_draft_cutover WHERE singleton = 1) AS legacy_drafts_pending
              FROM shown w JOIN attachments a ON a.id = w.attachment_id
+             LEFT JOIN tickets t ON t.id = w.ticket_id
+             LEFT JOIN documents d ON d.id = w.document_id
+             LEFT JOIN plans p ON p.id = w.plan_id
              LEFT JOIN usage_counts u ON u.attachment_id = a.id
              LEFT JOIN attachment_opens o ON o.attachment_id = a.id
              LEFT JOIN attachment_pdf_pages pdf ON pdf.attachment_id = a.id
@@ -778,44 +1108,55 @@ impl Workspace {
 
 // Include a Markdown source once even when it contains dozens of files.
 const ORDER_COLUMNS: &str = "a.rowid AS added_order,
-    CASE WHEN w.source_row = 1 AND w.priority > 0 THEN
-        coalesce(d.body, n.brief, t.body)
+    CASE WHEN w.source_row = 1 AND w.source_count > 1 AND w.priority > 0 THEN
+        coalesce(sd.body, sn.brief, st.body)
     END AS source_markdown";
-const ORDER_JOINS: &str = "LEFT JOIN documents d ON d.id = w.source_id AND w.priority IN (2, 3)
-    LEFT JOIN activities n ON n.id = w.source_id AND w.priority = 2
-    LEFT JOIN tickets t ON t.id = w.source_id AND w.priority = 1";
+const ORDER_JOINS: &str = "LEFT JOIN documents sd ON sd.id = w.source_id AND w.priority IN (2, 3)
+    LEFT JOIN activities sn ON sn.id = w.source_id AND w.priority = 2
+    LEFT JOIN tickets st ON st.id = w.source_id AND w.priority = 1";
 
 pub(crate) fn classified(tags: &str) -> String {
-    let homes = home_ctes();
+    let home_keys = crate::attachment_home::home_key_ctes();
     let linked_tickets = document_linked_tickets_from("hd.document_id", "t");
     format!(
-        "attachment_ids AS (
+        "attachment_ids AS MATERIALIZED (
              SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
               AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
                AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1){tags}
-         ), {homes}, document_home_open_tickets AS MATERIALIZED (
+         ), {home_keys}, keyed_homes AS MATERIALIZED (
+             SELECT h.attachment_id, h.ticket_id, h.document_id, t.status,
+                    coalesce(t.plan_id, (
+                        SELECT dp.id FROM plan_documents pd JOIN plans dp ON dp.id = pd.plan_id
+                        WHERE h.document_id IS NOT NULL AND pd.document_id = h.document_id
+                        ORDER BY dp.archived, coalesce(dp.spec_document_id = pd.document_id, 0) DESC, dp.name, dp.id LIMIT 1
+                    )) AS plan_id,
+                    h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri
+             FROM attachment_home_keys h
+             LEFT JOIN tickets t ON t.id = h.ticket_id
+         ), document_home_open_tickets AS MATERIALIZED (
              SELECT hd.document_id
              FROM (
                  SELECT DISTINCT h.document_id
-                 FROM attachment_homes h
+                 FROM keyed_homes h
+                 LEFT JOIN plans p ON p.id = h.plan_id
                  WHERE h.document_id IS NOT NULL
-                   AND coalesce(h.plan_archived, 1) != 0
+                   AND coalesce(p.archived, 1) != 0
              ) hd
              WHERE EXISTS (
                  SELECT 1 {linked_tickets}
                  WHERE t.trashed = 0 AND t.status IN ({OPEN_TICKET_STATUSES})
              )
-         ), classified_work AS (
-             SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.reference, h.title, h.status,
-                    h.project_status, h.plan_id, h.plan_name, h.plan_archived, h.spec,
+         ), classified_work AS MATERIALIZED (
+             SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.status, p.id AS plan_id,
                     h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri,
                     CASE WHEN h.attachment_id IS NULL THEN 'unused'
-                         WHEN h.plan_archived = 0 OR h.status IN ({OPEN_TICKET_STATUSES})
+                         WHEN p.archived = 0 OR h.status IN ({OPEN_TICKET_STATUSES})
                               OR o.document_id IS NOT NULL THEN 'current'
                          ELSE 'finished'
                     END AS bucket
              FROM attachment_ids f
-             LEFT JOIN attachment_homes h ON h.attachment_id = f.id
+             LEFT JOIN keyed_homes h ON h.attachment_id = f.id
+             LEFT JOIN plans p ON p.id = h.plan_id
              LEFT JOIN document_home_open_tickets o ON o.document_id = h.document_id
          )"
     )
@@ -870,38 +1211,43 @@ struct CurrentWorkFolds<'a> {
 }
 
 impl CurrentWorkFolds<'_> {
-    fn summarize(&mut self, row: &Row<'_>) -> rusqlite::Result<bool> {
-        if self.closed.is_empty() {
-            return Ok(false);
-        }
+    fn record_open(&mut self, row: &Row<'_>) -> rusqlite::Result<()> {
         let plan_id: Option<String> = row.get("plan_id")?;
         let rank = (row.get("added_at")?, row.get("added_order")?);
+        let newest = self.newest.entry(plan_id).or_default();
+        if rank > *newest {
+            *newest = rank;
+        }
+        Ok(())
+    }
+
+    fn record_folded(&mut self, row: &Row<'_>) -> rusqlite::Result<()> {
+        let plan_id: Option<String> = row.get("plan_id")?;
+        let rank = (row.get("max_added_at")?, row.get("max_added_order")?);
         let newest = self.newest.entry(plan_id.clone()).or_default();
         if rank > *newest {
             *newest = rank;
         }
-        if !self.closed.contains(&plan_id.as_deref()) {
-            return Ok(false);
-        }
-        let group = match self.summaries.entry(plan_id.clone()) {
-            Entry::Occupied(group) => group.into_mut(),
-            Entry::Vacant(group) => group.insert(AttachmentNavigatorGroup {
-                plan: if let Some(id) = plan_id {
-                    Some(AttachmentHomePlan {
-                        id,
-                        name: row.get("plan_name")?,
-                        archived: row.get("plan_archived")?,
-                    })
-                } else {
-                    None
-                },
+        let folded_count: u32 = row.get("folded_count")?;
+        let plan = if let Some(id) = plan_id.clone() {
+            Some(AttachmentHomePlan {
+                id,
+                name: row.get("plan_name")?,
+                archived: row.get("plan_archived")?,
+            })
+        } else {
+            None
+        };
+        self.summaries.insert(
+            plan_id,
+            AttachmentNavigatorGroup {
+                plan,
                 files: Vec::new(),
                 stacks: Vec::new(),
-                folded_count: None,
-            }),
-        };
-        *group.folded_count.get_or_insert(0) += 1;
-        Ok(true)
+                folded_count: Some(folded_count),
+            },
+        );
+        Ok(())
     }
 
     fn merge_into(self, groups: &mut Vec<AttachmentNavigatorGroup>) {

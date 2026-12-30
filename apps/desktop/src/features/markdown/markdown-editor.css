@@ -167,3 +167,13 @@
   height: 160px;
   padding: 12px;
 }
+
+.markdown-editor[data-chrome="floating"] {
+  background: transparent;
+  box-shadow: none;
+  border-radius: var(--radius-card);
+}
+.markdown-editor[data-chrome="floating"]:focus-within {
+  outline: var(--focus-field-outline-width) solid var(--input-focus);
+  outline-offset: 0;
+}

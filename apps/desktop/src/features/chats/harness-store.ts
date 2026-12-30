@@ -4,18 +4,23 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useNow } from "@/lib/use-now";
-import {
-  useChatClient,
-  type ChatClient,
-  type HarnessOptions,
-  type HarnessReadiness,
-  type HarnessSnapshot,
-  type HarnessStatus,
-  type HarnessUsage,
+import { useChatClient } from "@/features/chats/client-core";
+import type {
+  ChatClient,
+  HarnessOptions,
+  HarnessReadiness,
+  HarnessSnapshot,
+  HarnessStatus,
+  HarnessUsage,
 } from "@/features/chats/client";
+import {
+  USAGE_EXPIRY_MS,
+  USAGE_FRESH_MS,
+  harnessTargetKey,
+  registerHarnessStoreFactory,
+} from "@/features/chats/harness-store-bridge";
 
-export const USAGE_FRESH_MS = 3 * 60_000;
-export const USAGE_EXPIRY_MS = 15 * 60_000;
+export { USAGE_EXPIRY_MS, USAGE_FRESH_MS, harnessTargetKey };
 
 export type UsageReading = {
   phase: "idle" | "reading" | "done";
@@ -52,13 +57,6 @@ export type AgentChecks = {
   | { phase: "idle" | "loading" | "done" }
   | { phase: "failed"; failure: FailureDescription }
 );
-
-export function harnessTargetKey(
-  harnessId: string,
-  accountId?: string | null,
-): string {
-  return accountId ? `${harnessId}:${accountId}` : harnessId;
-}
 
 export function completeUsage(
   observation: HarnessUsage | null,
@@ -890,6 +888,8 @@ export function harnessStore(client: ChatClient): HarnessStore {
   }
   return store;
 }
+
+registerHarnessStoreFactory(harnessStore);
 
 export function useHarnessStore(): HarnessStore {
   return harnessStore(useChatClient());

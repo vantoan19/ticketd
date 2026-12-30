@@ -144,6 +144,11 @@ impl Workspace {
                 "invalid recovery owner, kind or revision".into(),
             ));
         }
+        let uris: std::collections::BTreeSet<String> = draft
+            .markdown
+            .iter()
+            .flat_map(|body| embedded_attachments::destinations_in_order(body))
+            .collect();
         crate::write_scope::run(&self.connection, |tx| {
             let previous: Option<i64> = tx
                 .query_row(
@@ -219,39 +224,36 @@ impl Workspace {
                     [&draft.owner],
                 )?;
             }
-            let prefix = format!(
-                "ticketd://attachment/{}/",
-                embedded_attachments::workspace_id(tx)?
-            );
-            for uri in draft
-                .markdown
-                .iter()
-                .flat_map(|body| embedded_attachments::destinations(body))
-                .collect::<std::collections::BTreeSet<_>>()
-            {
-                // Recovery must preserve broken links too. An unknown ID is unresolved, never a valid stored file.
-                let id = if let Some(target) = uri.strip_prefix(&prefix) {
-                    let (id, _) = embedded_attachments::attachment_reference(target);
-                    let exists: bool = tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)",
-                        [id],
-                        |r| r.get(0),
-                    )?;
-                    if exists {
-                        let file = crate::attachments::read_attachment(tx, id)?;
-                        // Private recovery must still save prose containing missing bytes.
-                        // A canonical save performs strict restore/validation before committing.
-                        if file.quarantined
-                            && crate::attachments::validate_attachment_bytes(tx, &file).is_ok()
-                        {
-                            crate::attachment_cleanup::restore_reference(tx, id)?;
+            if !uris.is_empty() {
+                let prefix = format!(
+                    "ticketd://attachment/{}/",
+                    embedded_attachments::workspace_id(tx)?
+                );
+                for uri in &uris {
+                    // Recovery must preserve broken links too. An unknown ID is unresolved, never a valid stored file.
+                    let id = if let Some(target) = uri.strip_prefix(&prefix) {
+                        let (id, _) = embedded_attachments::attachment_reference(target);
+                        let exists: bool = tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)",
+                            [id],
+                            |r| r.get(0),
+                        )?;
+                        if exists {
+                            let file = crate::attachments::read_attachment(tx, id)?;
+                            // Private recovery must still save prose containing missing bytes.
+                            // A canonical save performs strict restore/validation before committing.
+                            if file.quarantined
+                                && crate::attachments::validate_attachment_bytes(tx, &file).is_ok()
+                            {
+                                crate::attachment_cleanup::restore_reference(tx, id)?;
+                            }
                         }
-                    }
-                    exists.then_some(id)
-                } else {
-                    None
-                };
-                tx.execute("INSERT OR IGNORE INTO attachment_draft_references(owner,uri,attachment_id) VALUES (?1,?2,?3)", params![draft.owner,uri,id])?;
+                        exists.then_some(id)
+                    } else {
+                        None
+                    };
+                    tx.execute("INSERT OR IGNORE INTO attachment_draft_references(owner,uri,attachment_id) VALUES (?1,?2,?3)", params![draft.owner,uri,id])?;
+                }
             }
             Ok(DraftRetention {
                 revision: next,
@@ -280,51 +282,49 @@ impl Workspace {
 pub(crate) fn protection_cte(ids: &str) -> String {
     let released = crate::artifacts::release::released_versions!();
     format!(
-        "attachment_protections(attachment_id, kind, owner, ticket_id, trashed) AS (
+        "shown_embeds AS MATERIALIZED (
+            SELECT a.attachment_id, a.source_id
+            FROM {ids} f CROSS JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
+         ), attachment_protections(attachment_id, kind, owner, ticket_id, trashed) AS (
             SELECT a.attachment_id, 'ticket_attachment', t.id, t.id, t.trashed
-            FROM {ids} f JOIN ticket_attachments a ON a.attachment_id = f.attachment_id
+            FROM {ids} f CROSS JOIN ticket_attachments a ON a.attachment_id = f.attachment_id
             JOIN tickets t ON t.id = a.ticket_id
             UNION ALL
             SELECT a.attachment_id, 'ticket_body', t.id, t.id, t.trashed
-            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
-            JOIN tickets t ON t.id = a.source_id
+            FROM shown_embeds a CROSS JOIN tickets t ON t.id = a.source_id
             UNION ALL
             SELECT a.attachment_id, 'document_body', d.id, NULL, d.trashed
-            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
-            JOIN documents d ON d.id = a.source_id
+            FROM shown_embeds a CROSS JOIN documents d ON d.id = a.source_id
             UNION ALL
             SELECT a.attachment_id, 'note_body', n.id, NULL,
                 n.trashed_at IS NOT NULL
                 OR EXISTS (SELECT 1 FROM boards b WHERE b.id = n.board_id AND b.trashed)
-            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
-            JOIN notes n ON n.id = a.source_id
+            FROM shown_embeds a CROSS JOIN notes n ON n.id = a.source_id
             UNION ALL
             SELECT a.attachment_id, 'chat_note', s.note_id, NULL, 0
-            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
-            JOIN chat_input_notes s ON s.id = a.source_id
+            FROM shown_embeds a CROSS JOIN chat_input_notes s ON s.id = a.source_id
             UNION ALL
             SELECT a.attachment_id, 'activity_brief', n.id, t.id, t.trashed
-            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
-            JOIN activities n ON n.id = a.source_id JOIN tickets t ON t.id = n.ticket_id
+            FROM shown_embeds a CROSS JOIN activities n ON n.id = a.source_id
+            JOIN tickets t ON t.id = n.ticket_id
             UNION ALL
             SELECT a.attachment_id, 'plan_attachment', p.id, NULL, 0
-            FROM {ids} f JOIN plan_attachments a ON a.attachment_id = f.attachment_id
+            FROM {ids} f CROSS JOIN plan_attachments a ON a.attachment_id = f.attachment_id
             JOIN plans p ON p.id = a.plan_id
             UNION ALL
             SELECT a.attachment_id, 'plan_update_brief', u.id, NULL, 0
-            FROM {ids} f JOIN embedded_attachments a ON a.attachment_id = f.attachment_id
-            JOIN plan_updates u ON u.id = a.source_id
+            FROM shown_embeds a CROSS JOIN plan_updates u ON u.id = a.source_id
             UNION ALL
             SELECT DISTINCT held.attachment_id, 'artifact_member', version.artifact_id, NULL, 0
-            FROM {ids} f JOIN artifact_members held ON held.attachment_id = f.attachment_id
+            FROM {ids} f CROSS JOIN artifact_members held ON held.attachment_id = f.attachment_id
             JOIN artifact_versions version ON version.id = held.version_id
             WHERE held.version_id NOT IN ({released})
             UNION ALL
             SELECT DISTINCT held.attachment_id, 'artifact_attempt', held.attempt_id, NULL, 0
-            FROM {ids} f JOIN artifact_attempt_files held ON held.attachment_id = f.attachment_id
+            FROM {ids} f CROSS JOIN artifact_attempt_files held ON held.attachment_id = f.attachment_id
             UNION ALL
             SELECT a.attachment_id, d.kind, d.owner, NULL, 0
-            FROM {ids} f JOIN attachment_draft_references a ON a.attachment_id = f.attachment_id
+            FROM {ids} f CROSS JOIN attachment_draft_references a ON a.attachment_id = f.attachment_id
             JOIN attachment_drafts d ON d.owner = a.owner
          )"
     )
@@ -347,6 +347,85 @@ pub(crate) fn read_usage_for(tx: &Connection, file: &Attachment) -> Result<Attac
         protections,
         retained_revision_bytes: crate::attachment_revisions::retention::retained_bytes(tx, file)?,
     })
+}
+
+pub(crate) fn read_protection_summaries(
+    tx: &Connection,
+    files: &[Attachment],
+) -> Result<std::collections::HashMap<String, AttachmentProtectionSummary>, Error> {
+    let mut summaries = std::collections::HashMap::with_capacity(files.len());
+    if files.is_empty() {
+        return Ok(summaries);
+    }
+    let legacy_drafts_pending: bool = tx
+        .prepare_cached("SELECT pending FROM attachment_draft_cutover WHERE singleton=1")?
+        .query_row([], |r| r.get(0))?;
+    let ids = serde_json::to_string(&files.iter().map(|file| &file.id).collect::<Vec<_>>())?;
+    let protections = protection_cte("shown");
+    let mut statement = tx.prepare_cached(&format!(
+        "WITH shown(attachment_id) AS (SELECT value FROM json_each(?1)), {protections}
+         SELECT attachment_id, kind, owner, ticket_id, trashed
+         FROM attachment_protections
+         ORDER BY attachment_id, kind, owner"
+    ))?;
+    let mut by_id: std::collections::HashMap<String, Vec<AttachmentProtection>> =
+        std::collections::HashMap::new();
+    for row in statement.query_map([&ids], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            AttachmentProtection {
+                kind: r.get(1)?,
+                owner: r.get(2)?,
+                ticket_id: r.get(3)?,
+                trashed: r.get(4)?,
+            },
+        ))
+    })? {
+        let (id, protection) = row?;
+        by_id.entry(id).or_default().push(protection);
+    }
+    for file in files {
+        let protections = by_id.remove(&file.id).unwrap_or_default();
+        summaries.insert(
+            file.id.clone(),
+            AttachmentProtectionSummary {
+                eligible: file.purge_state == crate::AttachmentPurgeState::Retained
+                    && protections.is_empty()
+                    && !legacy_drafts_pending,
+                legacy_drafts_pending,
+                protections,
+            },
+        );
+    }
+    Ok(summaries)
+}
+
+pub(crate) fn read_usages_for(
+    tx: &Connection,
+    files: &[Attachment],
+) -> Result<std::collections::HashMap<String, AttachmentUsage>, Error> {
+    let mut summaries = read_protection_summaries(tx, files)?;
+    let mut retained = crate::attachment_revisions::retention::retained_bytes_for(tx, files)?;
+    let mut usages = std::collections::HashMap::with_capacity(files.len());
+    for file in files {
+        if let Some(AttachmentProtectionSummary {
+            eligible,
+            legacy_drafts_pending,
+            protections,
+        }) = summaries.remove(&file.id)
+        {
+            usages.insert(
+                file.id.clone(),
+                AttachmentUsage {
+                    eligible,
+                    legacy_drafts_pending,
+                    protections,
+                    retained_revision_bytes: retained.remove(&file.id).unwrap_or(0),
+                },
+            );
+        }
+    }
+    Ok(usages)
 }
 
 pub(crate) fn read_protection_summary(

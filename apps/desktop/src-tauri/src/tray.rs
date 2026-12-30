@@ -60,11 +60,19 @@ enum OpenDestination {
     Settings { section: &'static str },
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct RenderedTray {
+    prefs: QuickCaptureSettings,
+    overview: Overview,
+    main_hidden: bool,
+}
+
 #[derive(Default)]
 struct TraySnapshot {
     overview: Overview,
     main_hidden: bool,
     chat_keeps_running: bool,
+    last_rendered: Option<RenderedTray>,
 }
 
 pub struct TrayState {
@@ -284,6 +292,18 @@ pub fn set_main_hidden(app: &AppHandle, hidden: bool, chat_keeps_running: bool) 
     sync(app);
 }
 
+/// Updates the tray overview and marks the main window hidden in a single sync pass.
+pub fn hide_main_with_overview(app: &AppHandle, overview: &Overview, chat_keeps_running: bool) {
+    if let Some(state) = app.try_state::<TrayState>()
+        && let Ok(mut snapshot) = state.snapshot.lock()
+    {
+        snapshot.overview = overview.clone();
+        snapshot.main_hidden = true;
+        snapshot.chat_keeps_running = chat_keeps_running;
+    }
+    sync(app);
+}
+
 /// Re-applies tray visibility, menu labels, and tooltip after preferences change.
 pub fn apply_preferences(app: &AppHandle) {
     sync(app);
@@ -292,7 +312,7 @@ pub fn apply_preferences(app: &AppHandle) {
 /// Idempotently creates, updates, or removes the system tray icon to match current state.
 pub fn sync(app: &AppHandle) {
     let prefs = crate::quick_capture_prefs::current(app);
-    let (overview, main_hidden, chat_keeps_running) = app
+    let (overview, main_hidden, chat_keeps_running, last_rendered) = app
         .try_state::<TrayState>()
         .and_then(|state| {
             state.snapshot.lock().ok().map(|snap| {
@@ -300,6 +320,7 @@ pub fn sync(app: &AppHandle) {
                     snap.overview.clone(),
                     snap.main_hidden,
                     snap.chat_keeps_running,
+                    snap.last_rendered.clone(),
                 )
             })
         })
@@ -307,6 +328,21 @@ pub fn sync(app: &AppHandle) {
 
     if !should_show_tray(&prefs, main_hidden, chat_keeps_running) {
         let _ = app.remove_tray_by_id(TRAY_ID);
+        if let Some(state) = app.try_state::<TrayState>()
+            && let Ok(mut snap) = state.snapshot.lock()
+        {
+            snap.last_rendered = None;
+        }
+        return;
+    }
+
+    let desired = RenderedTray {
+        prefs: prefs.clone(),
+        overview: overview.clone(),
+        main_hidden,
+    };
+    let existing = app.tray_by_id(TRAY_ID);
+    if existing.is_some() && last_rendered.as_ref() == Some(&desired) {
         return;
     }
 
@@ -319,9 +355,14 @@ pub fn sync(app: &AppHandle) {
         }
     };
 
-    if let Some(existing) = app.tray_by_id(TRAY_ID) {
+    if let Some(existing) = existing {
         let _ = existing.set_tooltip(Some(tooltip));
         let _ = existing.set_menu(Some(menu));
+        if let Some(state) = app.try_state::<TrayState>()
+            && let Ok(mut snap) = state.snapshot.lock()
+        {
+            snap.last_rendered = Some(desired);
+        }
         return;
     }
 
@@ -362,8 +403,17 @@ pub fn sync(app: &AppHandle) {
         }
     }
 
-    if let Err(error) = builder.build(app) {
-        tracing::warn!(%error, "could not build system tray icon");
+    match builder.build(app) {
+        Ok(_) => {
+            if let Some(state) = app.try_state::<TrayState>()
+                && let Ok(mut snap) = state.snapshot.lock()
+            {
+                snap.last_rendered = Some(desired);
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not build system tray icon");
+        }
     }
 }
 

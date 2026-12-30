@@ -1,0 +1,124 @@
+/* Shell rules shared by ChatProvider, SelectionAddToChat, ChatStatus, and
+   HarnessMark before any lazy Chat surface loads full chats.css. */
+.harness-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+.harness-mark[data-dim] {
+  color: var(--disabled-foreground);
+}
+.chat-status {
+  display: flex;
+  align-items: center;
+}
+.chat-status > [data-slot="status-dot"],
+.chat-status > :is(svg, .ui-spin) {
+  flex: none;
+  margin-right: 6px;
+}
+.chat-status-word {
+  flex: none;
+  white-space: nowrap;
+}
+.chat-status-word:last-child {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.chat-status-word:last-child > .ui-crossfade {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.chat-status-word:last-child > .ui-crossfade > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-status[data-signal] > .chat-status-word {
+  color: var(--foreground);
+}
+.chat-status-detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-status-detail[hidden] {
+  display: none;
+}
+.chat-status-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  vertical-align: top;
+}
+.chat-status-count > svg {
+  width: 12px;
+  height: 12px;
+  color: var(--icon-foreground);
+}
+@keyframes chat-soft-in {
+  from {
+    opacity: 0;
+    filter: blur(var(--motion-blur-in));
+  }
+}
+.chat-status[data-arrived] > [data-slot="status-dot"] {
+  animation: chat-soft-in var(--dur-enter) var(--ease-out);
+}
+.chat-fine {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.chat-dialog-text {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.chat-dialog-text) {
+  background: var(--popover);
+}
+.ui-dialog:has(.chat-dialog-text) .ui-section-title {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+}
+.ui-dialog:has(.chat-dialog-text) .chat-dialog-text,
+.ui-dialog:has(.chat-dialog-text) .chat-fine {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-form > .absolute {
+  top: 20px;
+  right: 16px;
+}
+.ui-dialog:has(.chat-dialog-text)
+  .dialog-shell-form
+  > .absolute
+  [aria-label="Close"] {
+  width: 32px;
+  height: 32px;
+}
+.ui-dialog:has(.chat-dialog-text) [data-slot="dialog-shell-header"] {
+  padding: 24px 64px 0 24px;
+}
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-body {
+  padding: 20px 24px 24px;
+}
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-footer {
+  padding: 12px 24px;
+  border-color: var(--input);
+  background: var(--background);
+}
+.ui-dialog:has(.chat-dialog-text) .dialog-shell-footer .ui-button {
+  border-radius: calc(var(--radius) - 1px);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}

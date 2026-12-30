@@ -1130,8 +1130,7 @@
 .ui-select > svg:last-child {
   opacity: 0.5;
 }
-.ui-input:focus-visible,
-.ui-card-composer:focus-within {
+.ui-input:focus-visible {
   box-shadow: none;
   outline: var(--focus-field-outline-width) solid var(--input-focus);
   outline-offset: 0;
@@ -1158,22 +1157,6 @@
 :where(:root[data-theme="dark"])
   .ui-input:where(:not([aria-invalid="true"], :focus-visible)) {
   box-shadow: inset 0 0 0 1px var(--control-boundary);
-}
-/* ChoiceTiles, CommandBlock and Steps: rings and hairlines are box-shadows
-   that utilities cannot express with tokens. The chosen tile wears a neutral
-   foreground edge and radio dot; keyboard focus alone wears blue --ring. */
-[data-slot="choice-tile"]:enabled[data-state="unchecked"]:hover {
-  box-shadow: 0 0 0 1px var(--control-boundary);
-}
-[data-slot="choice-tile"][data-state="checked"] {
-  box-shadow: 0 0 0 1.5px var(--foreground);
-}
-[data-slot="choice-tile-radio"] {
-  box-shadow: inset 0 0 0 1.5px var(--control-boundary);
-}
-[data-slot="choice-tile"][data-state="checked"]
-  [data-slot="choice-tile-radio"] {
-  box-shadow: inset 0 0 0 5px var(--foreground);
 }
 .ui-segmented {
   background: var(--segmented-track);
@@ -1246,28 +1229,6 @@
   justify-content: flex-start;
   padding-inline: 0;
   font-size: var(--text-ui);
-}
-[data-slot="command-block"] {
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-[data-slot="command-block"] code {
-  scrollbar-width: none;
-}
-/* The line joining a step's number to the next one. */
-[data-slot="steps"][data-variant="default"]
-  > [data-slot="step"]:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  top: 30px;
-  bottom: 6px;
-  left: 11.5px;
-  width: 1px;
-  background: var(--border);
-}
-[data-slot="steps"][data-variant="default"]
-  > [data-slot="step"]:not([data-state])
-  > [data-slot="step-number"] {
-  box-shadow: inset 0 0 0 1px var(--border);
 }
 .ui-select:focus-visible {
   outline: var(--focus-outline-width) solid var(--ring);
@@ -1535,13 +1496,9 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
   letter-spacing: var(--text-doc-title-tracking);
   text-wrap: balance;
 }
-/* A choice list's search row (P3): 36px, a hairline under it. */
 /* The row highlight's Glide sits under the rows, inside the list, and fills
    with the highlight colour (row-highlight.tsx). */
-[data-slot="command-list"] {
-  isolation: isolate;
-}
-:is(.ui-menu, .ui-popover, [data-slot="command-list"])
+:is(.ui-menu, .ui-popover)
   [data-slot="glide"]:not(:where([data-slot="segmented-control"] *)) {
   background: var(--accent);
 }
@@ -1600,32 +1557,6 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
   > [data-slot="dropdown-menu-check"] {
   margin-top: 3px;
 }
-[data-slot="command-input-wrapper"] {
-  flex-shrink: 0;
-  height: 36px;
-  padding-inline: 8px;
-  border: 0;
-  box-shadow: 0 1px var(--group-hairline);
-}
-[data-slot="command-input"] {
-  height: 36px;
-  background: transparent;
-  box-shadow: none;
-}
-[data-slot="command-item"][data-size="tall"] {
-  min-height: 36px;
-}
-/* A cell in a glyph grid: a 32px square holding one icon. */
-[data-slot="command-item"][data-size="icon"] {
-  justify-content: center;
-  width: 32px;
-  padding: 0;
-}
-/* The glyph the choice already holds: a recessed cell with a control-boundary ring. */
-[data-slot="command-item"][data-size="icon"][aria-checked="true"] {
-  background: var(--recessed);
-  box-shadow: inset 0 0 0 1px var(--control-boundary);
-}
 /* A disabled menu row's reason: a readable line under the label, aligned
    with the label when the row has an icon (14px icon + 8px gap = 22px). */
 [data-slot="dropdown-menu-item"][data-reason] {
@@ -1661,7 +1592,6 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
 [data-slot="dropdown-menu-content"] {
   max-height: min(320px, var(--radix-dropdown-menu-content-available-height));
 }
-[data-slot="command-item"],
 [data-slot="select-item"],
 [data-slot="dropdown-menu-item"],
 [data-slot="dropdown-menu-checkbox-item"],
@@ -1878,191 +1808,6 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
   text-align: left;
 }
 
-/* Startup recovery: the workspace could not be opened (DESIGN.md section 12). */
-.recovery-screen {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-height: 100vh;
-  padding: calc(clamp(28px, 12dvh, 120px) + var(--window-bar)) 20px 32px;
-  background: var(--background);
-  color: var(--foreground);
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
-  place-items: start center;
-}
-/* One 520px column, at most 120px from the top: wordmark, tile, title, sentence, the
-   file, Retry, then Details on a line of its own. */
-.recovery-screen-body {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  width: 100%;
-  max-width: 520px;
-  text-wrap: pretty;
-}
-.recovery-wordmark {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--text-reading);
-  font-weight: 500;
-  line-height: var(--text-reading-line);
-  letter-spacing: -0.03em;
-}
-.recovery-wordmark::before {
-  content: "";
-  width: 20px;
-  height: 20px;
-  background: url("/wordmark/pinwheel.svg") center / contain no-repeat;
-}
-.dark .recovery-wordmark::before {
-  background-image: url("/wordmark/pinwheel-dark.svg");
-}
-.recovery-screen-body > [data-slot="icon-tile"] {
-  width: 40px;
-  height: 40px;
-  margin-top: 24px;
-  border-radius: var(--radius-card);
-  background: var(--recessed);
-  color: var(--foreground);
-  box-shadow: none;
-}
-.recovery-title {
-  margin-top: 20px;
-}
-.ui-input[data-variant="document-title"] {
-  font-size: var(--text-title);
-  font-weight: 500;
-  line-height: var(--text-title-line);
-  letter-spacing: -0.6px;
-}
-.recovery-title {
-  font-size: var(--text-hero);
-  font-weight: 400;
-  line-height: var(--text-hero-line);
-  letter-spacing: var(--text-hero-tracking);
-}
-.recovery-sentence {
-  margin-top: 8px;
-  color: var(--muted-foreground);
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
-}
-.recovery-path {
-  display: flex;
-  align-self: stretch;
-  align-items: center;
-  gap: 8px;
-  min-height: 56px;
-  margin-top: 24px;
-  padding: 12px 12px 12px 16px;
-  border-radius: var(--radius-panel);
-  background: var(--background);
-  box-shadow: 0 0 0 1px var(--border);
-}
-.recovery-path [data-slot="path-text"] {
-  flex: 1;
-  gap: 2px;
-  min-width: 0;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.recovery-path .ui-path-name {
-  font-family: Geist, sans-serif;
-  font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: var(--text-ui-line);
-}
-.recovery-path .ui-path-folder {
-  font-family: var(--font-mono);
-  font-size: var(--text-ui);
-  line-height: var(--text-row-line);
-}
-.recovery-path-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-}
-.recovery-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 16px;
-}
-.recovery-details {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  align-self: stretch;
-  gap: 6px;
-  margin-top: 8px;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.recovery-screen .ui-button {
-  gap: 8px;
-  height: 28px;
-  min-height: 28px;
-  padding-inline: 8px;
-  border-radius: var(--radius);
-  font-size: var(--text-ui);
-  font-weight: 400;
-  line-height: var(--text-ui-line);
-}
-.recovery-screen .ui-button[aria-label="Copy path"] {
-  width: 28px;
-  padding: 0;
-}
-.recovery-screen .recovery-actions .ui-button {
-  height: 32px;
-  padding-inline: 12px;
-  font-weight: 500;
-}
-.recovery-screen .recovery-details > .ui-button,
-.recovery-screen .ui-failure-details > .ui-button {
-  margin-left: -8px;
-}
-.recovery-screen .ui-failure-details {
-  gap: 4px;
-  width: 100%;
-  padding: 12px 12px 8px;
-  border-radius: var(--radius-card);
-  background: var(--recessed);
-}
-.recovery-screen .ui-failure-details pre {
-  color: var(--muted-foreground);
-  font-family: var(--font-mono);
-  font-size: var(--text-ui);
-  line-height: var(--text-row-line);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-@media (max-width: 530px) {
-  .recovery-title {
-    font-size: var(--text-title);
-    line-height: var(--text-title-line);
-  }
-  .recovery-path {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    padding: 12px;
-  }
-  .recovery-path-actions {
-    justify-self: end;
-  }
-  .recovery-path :is(.ui-path-text, .ui-path-name) {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-}
-@media (max-height: 580px) {
-  .recovery-screen {
-    padding-top: 24px;
-  }
-}
-
 /* The workspace band: one 40px line for workspace-level state, at the top of the content panel. */
 .workspace-band {
   display: flex;
@@ -2123,96 +1868,6 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
   line-height: var(--text-caption-line);
 }
 
-/* Card: surface, header band, body and transparent hairline footer. */
-.ui-card {
-  overflow: hidden;
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-}
-.ui-card-summary {
-  border-radius: var(--radius-card);
-  background: var(--card);
-  box-shadow: var(--shadow-card);
-}
-.ui-card-composer {
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-}
-.ui-card-composer .markdown-editor {
-  box-shadow: none;
-  background: transparent;
-}
-.ui-card-composer .markdown-editor:has(.rich-document:focus-visible) {
-  outline: none;
-}
-.ui-card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 40px;
-  padding: 4px 4px 4px 16px;
-  /* A band inside an elevated surface is recessed, never the canvas. */
-  background: var(--recessed);
-  box-shadow: inset 0 -1px 0 0 var(--border);
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.ui-card-header strong {
-  color: var(--foreground);
-  font-weight: 500;
-}
-.ui-card-header :is(h2, h3) {
-  margin: 0;
-  color: var(--foreground);
-  font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: var(--text-ui-line);
-  letter-spacing: -0.28px;
-}
-.ui-card-body {
-  padding: 12px 16px;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.ui-card-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  padding: 10px 16px;
-  background: transparent;
-  box-shadow: inset 0 1px 0 var(--group-hairline);
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.ui-card-footer[data-size="wide"] {
-  padding: 11px 20px;
-}
-.ui-card-footer[data-size="tray"] {
-  gap: 6px 8px;
-  padding: 6px 8px 4px;
-  box-shadow: none;
-}
-.ui-card-footer[data-size="tray"]
-  > :is(.ui-footer-leading, .ui-footer-trailing) {
-  gap: 4px;
-  min-width: 0;
-}
-.ui-card-footer[data-size="tray"]
-  :is(
-    .ui-footer-leading > [data-slot="button"],
-    .ui-footer-trailing [data-slot="button"]
-  ) {
-  padding-inline: 7px;
-  gap: 5px;
-}
-
 /* Shared F2 Edge-to-Edge Hairline footer slot layout for CardFooter and PopoverFooter. */
 .ui-footer-leading {
   display: flex;
@@ -2228,180 +1883,6 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
   justify-content: flex-end;
   gap: 8px;
   margin-inline-start: auto;
-}
-
-/* Timeline: one 2px line behind the badges and cards of an activity list. */
-.ui-timeline {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.ui-timeline::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 14px;
-  left: 13px;
-  width: 2px;
-  background: var(--control-boundary);
-  opacity: 0.35;
-}
-.ui-timeline > li {
-  position: relative;
-  z-index: 1;
-}
-.ui-event-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  min-height: 28px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  overflow-wrap: anywhere;
-}
-.ui-event-row-badge {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-  color: var(--muted-foreground);
-}
-.ui-event-row-badge svg {
-  width: 14px;
-  height: 14px;
-}
-.ui-event-row strong {
-  color: var(--foreground);
-  font-weight: 500;
-}
-/* The sentence starts on the badge's midline; a second line hangs under it. */
-.ui-event-row-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding-top: 4px;
-}
-/* The time column: right-aligned, never wrapped (detB DB-13). */
-.ui-event-row-time {
-  flex: none;
-  padding-top: 6px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
-  white-space: nowrap;
-}
-.ui-event-row-meta {
-  margin-inline-start: 6px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  white-space: nowrap;
-}
-.ui-event-group-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 32px;
-}
-.ui-event-group-toggle {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  min-height: 32px;
-  text-align: left;
-  color: var(--muted-foreground);
-  font-size: var(--text-preview);
-  line-height: var(--text-ui-line);
-  border-radius: var(--radius);
-}
-.ui-event-group-toggle:hover {
-  background: var(--hover);
-}
-.ui-event-group-toggle:focus-visible {
-  outline: var(--focus-outline-width) solid var(--ring);
-  outline-offset: var(--focus-outline-inset);
-}
-.ui-event-group-summary {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ui-event-group-header > .ui-event-row-time {
-  padding-top: 0;
-}
-.ui-event-group-details {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
-}
-/* A comment: badge on the line, a header like an event row, the body beneath. No card. */
-.ui-comment-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-.ui-comment-row-main {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-/* One line at any width: the meta truncates, the actions keep their slot (DB-12). */
-.ui-comment-row-header {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  justify-content: space-between;
-  gap: 4px 8px;
-  min-height: 24px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.ui-comment-row-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ui-comment-row-time {
-  flex: none;
-  margin-inline-start: auto;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.ui-comment-row-header strong {
-  color: var(--foreground);
-  font-weight: 500;
-}
-.ui-comment-row-actions {
-  display: flex;
-  flex: none;
-  margin-inline-start: auto;
-  align-items: center;
-  gap: 8px;
 }
 
 /* Marks shared by every feature: tags, references, counts and progress. */
@@ -2496,137 +1977,11 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
   line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
-.ui-section-header {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  min-height: 28px;
-}
-.ui-section-header [data-slot="count"] {
-  margin-inline-start: 12px;
-  font-weight: 400;
-  letter-spacing: normal;
-}
-.ui-section-header > :is(h1, h2, h3, h4) {
-  font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: 20px;
-  letter-spacing: -0.28px;
-}
-.ui-section-header[data-variant="compact"]
-  > :is(h1, h2, h3, h4)
-  > [data-slot="count"] {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 6px;
-  margin-inline-start: 8px;
-  border-radius: var(--radius);
-  background: var(--well-tray);
-  box-shadow: inset 0 0 0 1px var(--well-ring);
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: normal;
-}
-.ui-section-header > h1 {
-  font-size: var(--text-doc-title);
-  font-weight: 500;
-  line-height: var(--text-doc-title-line);
-  letter-spacing: var(--text-doc-title-tracking);
-  text-wrap: balance;
-}
-.ui-section-header[data-variant="compact"] {
-  column-gap: 10px;
-  min-height: 26px;
-}
-.ui-section-header[data-variant="compact"] > :is(h1, h2, h3, h4) {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: var(--text-ui-line);
-  letter-spacing: -0.015em;
-}
-.ui-section-header[data-variant="compact"]
-  > :is(h1, h2, h3, h4)
-  > [data-slot="count"] {
-  margin-inline-start: 0;
-}
-.ui-section-header[data-variant="compact"]
-  > [data-slot="section-header-actions"] {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 5px;
-}
-@media (pointer: coarse) {
-  .ui-section-header[data-variant="compact"]
-    > [data-slot="section-header-actions"]
-    :is(.ui-button, button) {
-    min-width: var(--target-coarse);
-    min-height: var(--target-coarse);
-  }
-  .ui-section-header[data-variant="compact"]
-    > [data-slot="section-header-actions"]
-    > [data-slot="segmented-control"] {
-    height: auto;
-  }
-}
-/* bar: the panel header, 44px with a hairline under it. */
-.ui-section-header[data-bar] {
-  flex: none;
-  flex-wrap: nowrap;
-  height: 44px;
-  padding: 0 8px 0 16px;
-  box-shadow: 0 1px 0 0 var(--group-hairline);
-}
-[data-slot="section-header-actions"] {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-inline-start: auto;
-}
 [data-slot="section-header-caption"] {
   flex-basis: 100%;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: 16px;
-}
-.ui-progress {
-  display: block;
-  position: relative;
-  flex: none;
-  width: 64px;
-  height: 4px;
-  overflow: hidden;
-  border-radius: var(--radius-pill);
-  background: var(--track);
-}
-.ui-progress-indicator {
-  display: block;
-  height: 100%;
-  background: var(--foreground);
-}
-.ui-progress[data-size="full"] {
-  width: 100%;
-}
-.ui-progress[data-tone="attention"] > .ui-progress-indicator {
-  background: var(--icon-caution);
-}
-.ui-progress[data-variant="rounded"] > .ui-progress-indicator {
-  border-radius: var(--radius-pill);
-}
-/* Forced colours drop backgrounds: the track gets an edge and the fill a system colour. */
-@media (forced-colors: active) {
-  .ui-progress {
-    border: 1px solid CanvasText;
-  }
-  .ui-progress-indicator {
-    background: Highlight;
-  }
 }
 
 /* Scrollbars: a slim rounded thumb on no track and no arrows, tinted from the
@@ -3444,6 +2799,30 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   min-width: 0;
   min-height: 0;
 }
+.context-view-wrapper:not([hidden]) {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+.context-view-wrapper {
+  position: relative;
+  /* Measured by lib/width-queries (data-width), not a query container: WebKit
+     restyles a container's whole subtree each time it resizes. */
+  contain: inline-size layout style;
+}
+.plan-workspace {
+  /* Measured by lib/width-queries (data-width), not a query container: WebKit
+     restyles a container's whole subtree each time it resizes. */
+  contain: inline-size layout style;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.plan-workspace[hidden] {
+  display: none;
+}
 .search {
   display: flex;
   align-items: center;
@@ -3481,6 +2860,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-size: var(--text-ui);
 }
 .ticket-detail {
+  position: relative;
   width: 100%;
   flex: 1;
   min-height: 0;
@@ -3497,6 +2877,25 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
      Keep its space reserved so the property rail follows the pane's width. */
   overflow-y: scroll;
   scrollbar-gutter: stable both-edges;
+}
+.return-to-list {
+  display: none;
+}
+/* A ticket opened beside another names where Back goes: closing the pane. */
+.ticket-detail[data-beside-pane] .return-to-list {
+  display: inline-flex;
+}
+.expand-ticket {
+  display: inline-flex;
+}
+/* Nothing is selected: the hint sits at the centre of the whole pane. */
+.ticket-detail[data-empty] .detail-scroll {
+  display: flex;
+}
+.ticket-detail[data-empty] [data-slot="empty-state"][data-size="hint"] {
+  flex: 1;
+  min-height: 0;
+  padding: 48px 24px;
 }
 .detail-header {
   flex-shrink: 0;
@@ -3539,74 +2938,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   align-items: center;
   gap: 4px;
 }
-/* The ticket detail reading column. */
-.detail-content {
-  min-height: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: stretch;
-}
-.detail-content[hidden] {
-  display: none;
-}
-.detail-document {
-  min-width: 0;
-  padding: 26px 32px 84px;
-  width: 100%;
-  max-width: calc(var(--ticket-prose-measure) + 64px);
-  margin-inline: auto;
-}
-
-.ticket-personal-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-.editor-title {
-  display: block;
-  margin: 0;
-}
-.editor-title textarea {
-  display: block;
-  width: 100%;
-  min-height: var(--text-ticket-title-line);
-  resize: none;
-  overflow: hidden;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  color: var(--foreground);
-  font-size: var(--text-ticket-title);
-  font-weight: 500;
-  line-height: var(--text-ticket-title-line);
-  letter-spacing: var(--text-ticket-title-tracking);
-  text-wrap: pretty;
-}
-.editor-title textarea:focus-visible {
-  outline: var(--focus-outline-width) solid var(--ring);
-  outline-offset: 4px;
-  border-radius: calc(var(--radius-segment) - 1px);
-}
-.editor-save-state {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-/* Empty announcements collapse; visual loading placeholders retain their geometry. */
-.detail-content [role="status"]:empty:not([data-slot="skeleton"]) {
-  display: none;
-}
-.detail-document > .detail-title {
-  margin: 0;
-  font-size: var(--text-ticket-title);
-  font-weight: 500;
-  line-height: var(--text-ticket-title-line);
-  letter-spacing: var(--text-ticket-title-tracking);
-  text-wrap: pretty;
-}
 .split-handle,
 .ticket-workspace [data-slot="resizable-handle"] {
   cursor: col-resize;
@@ -3615,16 +2946,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 0;
   z-index: 1;
-}
-.return-to-list {
-  display: none;
-}
-/* A ticket opened beside another names where Back goes: closing the pane. */
-.ticket-detail[data-beside-pane] .return-to-list {
-  display: inline-flex;
-}
-.expand-ticket {
-  display: inline-flex;
 }
 /* !important here and in the narrow block: the panel library sets flex and
    size inline on #list and #detail, so only !important wins. Open beside where
@@ -3656,561 +2977,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
     --page-gutter: 16px;
   }
 }
-.create-panel {
-  width: min(720px, calc(100vw - 32px));
-  max-width: min(720px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
-  overflow-y: auto;
-  padding: 24px;
-}
-.panel-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-/* Description and note content share a readable document surface. */
-.markdown-document {
-  min-width: 0;
-  color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
-@media (pointer: coarse) {
-  .chat-you-actions .ui-button,
-  .chat-turnpart button.chat-fold {
-    min-width: var(--target-coarse);
-    min-height: var(--target-coarse);
-  }
-}
-/* A reply reads at the body size, Markdown root and progress notes included. */
-.chat-ai,
-.chat-ai .markdown-document {
-  font-size: var(--text-conversation);
-  line-height: var(--text-conversation-line);
-}
-.chat-ai .markdown-document code.inline-code {
-  line-height: inherit;
-}
-.chat-ai .markdown-document strong {
-  font-weight: 500;
-}
-.chat-ai .markdown-document :where(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
-  color: var(--foreground);
-  font-size: var(--text-conversation);
-  font-weight: 500;
-  line-height: var(--text-conversation-line);
-  letter-spacing: 0;
-}
-.chat-ai
-  .markdown-document
-  > *
-  + :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
-  margin-top: 26px;
-}
-.chat-ai
-  .markdown-document
-  > :is(h1, h2, h3, h4, h5, h6, p[data-bold-only])
-  + * {
-  margin-top: 8px;
-}
-.chat-ai .markdown-document li + li {
-  margin-top: 4px;
-}
-.chat-ai .markdown-document :is(th, td) {
-  padding-block: 12px;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-variant-numeric: normal;
-}
-.chat-ai .markdown-document th {
-  font-weight: 500;
-}
-.markdown-document > * + * {
-  margin-top: 12px;
-}
-.markdown-document :is(h1, h2, h3, h4, h5, h6) {
-  font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: 20px;
-}
-.markdown-document strong {
-  font-weight: 600;
-}
-.markdown-document h1 {
-  font-size: var(--text-section);
-  line-height: 40px;
-  font-weight: 600;
-  letter-spacing: -1.28px;
-}
-.markdown-document h2 {
-  font-size: var(--text-ui);
-  line-height: 20px;
-  letter-spacing: -0.28px;
-}
-.markdown-document h3 {
-  font-size: var(--text-ui);
-  line-height: 20px;
-  letter-spacing: -0.28px;
-}
-.markdown-document :is(ul, ol) {
-  padding-left: 20px;
-  list-style: revert;
-}
-.markdown-document li.task-list-item {
-  list-style: none;
-  margin-left: -20px;
-}
-.markdown-document li + li {
-  margin-top: 4px;
-}
-:is(.markdown-document, .rich-document) a {
-  color: var(--foreground);
-  text-decoration: underline;
-  text-decoration-color: var(--ring);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-}
-:is(.markdown-document, .rich-document) blockquote {
-  box-shadow: inset 2px 0 0 var(--border);
-  margin-left: 0;
-  padding-left: 14px;
-  color: var(--muted-foreground);
-}
-.markdown-document hr {
-  margin-block: 24px;
-  border: 0;
-  height: 1px;
-  box-shadow: 0 1px var(--border);
-}
-:is(.markdown-document, .rich-document) code {
-  font-family: var(--font-mono);
-  font-variant-ligatures: none;
-  font-size: var(--text-code);
-  font-weight: 400;
-  line-height: var(--text-code-line);
-}
-:is(.markdown-document, .rich-document) :not(pre) > code {
-  background: var(--recessed);
-  border-radius: calc(var(--radius-segment) - 1px);
-  box-shadow: var(--shadow-tray);
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-  padding: 1px 5px;
-}
-:is(.markdown-document, .rich-document) pre,
-.mermaid-source {
-  margin: 0;
-  padding: 12px;
-  overflow: auto;
-  white-space: pre;
-  background: var(--recessed);
-  font-family: var(--font-mono);
-  font-variant-ligatures: none;
-  font-size: var(--text-code);
-  font-weight: 400;
-  line-height: var(--text-code-line);
-}
-.markdown-document input {
-  margin-right: 8px;
-}
-/* Read and rich editing share the same recessed code surface and typography. */
-.markdown-code-block {
-  min-width: 0;
-  overflow: hidden;
-  background: var(--recessed);
-  border-radius: var(--radius-card);
-}
-:is(.markdown-document, .rich-document) .markdown-code-block pre {
-  margin: 0;
-  padding: 0 14px 12px;
-  background: transparent;
-}
-.mermaid-block {
-  min-width: 0;
-  overflow: hidden;
-  box-shadow: var(--shadow-border);
-  border-radius: var(--radius);
-}
-:is(.markdown-code-block, .chat-unified-diff)
-  :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
-  color: var(--syntax-keyword);
-}
-:is(.markdown-code-block, .chat-unified-diff) :is(.hljs-title, .hljs-function) {
-  color: var(--syntax-title);
-}
-:is(.markdown-code-block, .chat-unified-diff) :is(.hljs-string, .hljs-attr) {
-  color: var(--syntax-string);
-}
-:is(.markdown-code-block, .chat-unified-diff) .hljs-number {
-  color: var(--syntax-number);
-}
-:is(.markdown-code-block, .chat-unified-diff) .hljs-comment {
-  color: var(--syntax-comment);
-}
-.markdown-code-block .hljs-literal,
-.diff-line-row .diff-line-code :is(.hljs-keyword, .hljs-literal) {
-  color: var(--syntax-keyword-diff);
-}
-.diff-line-row .diff-line-code .hljs-comment {
-  color: var(--syntax-comment-diff);
-}
-.markdown-block-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  min-height: 32px;
-  padding: 0 6px 0 12px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
-}
-.markdown-block-toolbar > :first-child {
-  margin-right: auto;
-}
-/* BlockHeader: the label at the left, icon buttons at the right (P16). */
-.markdown-block-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.chat-ai .markdown-code-block {
-  box-shadow: var(--shadow-border-base);
-}
-.chat-ai .markdown-code-block > .markdown-block-toolbar {
-  padding-inline: 12px 8px;
-  border-bottom: 1px solid var(--group-hairline);
-  font-family: var(--font-mono);
-}
-.chat-ai .markdown-document .markdown-code-block pre {
-  padding: 10px 16px;
-}
-.chat-ai
-  .markdown-code-block
-  :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
-  color: var(--foreground);
-  font-weight: 500;
-}
-.chat-ai .markdown-code-block .hljs-literal {
-  color: var(--syntax-keyword-diff);
-}
-.chat-ai .markdown-code-block :is(.hljs-title, .hljs-function, .hljs-number) {
-  color: var(--foreground);
-}
-.chat-ai .markdown-code-block :is(.hljs-string, .hljs-attr, .hljs-comment) {
-  color: var(--muted-foreground);
-}
-.markdown-check {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--foreground);
-}
-.markdown-check[data-checked] {
-  background: var(--recessed);
-  transition: background-color var(--dur-enter) var(--ease-out);
-}
-/* The tick is always drawn and an empty box hides it, so checking pops it in. */
-.markdown-check svg {
-  width: 12px;
-  height: 12px;
-  opacity: 0;
-  transform: scale(0.6);
-}
-.markdown-check[data-checked] svg {
-  opacity: 1;
-  transform: none;
-  transition:
-    opacity var(--dur-enter) var(--ease-out),
-    transform var(--spring-glide-t) var(--spring-glide);
-}
-/* The editor's box is the same drawing on a native checkbox (appearance: none),
-   so ticking it fills the box and pops the tick on the same transitions. They
-   sit on the checked state alone: an item that is already checked has nothing
-   to run on mount, and unchecking is at once. The tick is a mask of the same
-   Check icon, drawn in the text colour. */
-.rich-document li > input[type="checkbox"] {
-  appearance: none;
-  display: grid;
-  place-items: center;
-  background: transparent;
-  cursor: pointer;
-}
-.rich-document li > input[type="checkbox"]:disabled {
-  cursor: default;
-}
-.rich-document li > input[type="checkbox"]:focus-visible {
-  outline: var(--focus-outline-width) solid var(--ring);
-  outline-offset: var(--focus-outline-offset);
-}
-.rich-document li > input[type="checkbox"]:checked {
-  background: var(--recessed);
-  transition: background-color var(--dur-enter) var(--ease-out);
-}
-.rich-document li > input[type="checkbox"]::after {
-  content: "";
-  width: 12px;
-  height: 12px;
-  background: var(--foreground);
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.75 12.48L8.88 17.19Q9.25 17.53 9.62 17.16L20.25 6.4'/%3E%3C/svg%3E")
-    center / contain no-repeat;
-  opacity: 0;
-  transform: scale(0.6);
-}
-.rich-document li > input[type="checkbox"]:checked::after {
-  opacity: 1;
-  transform: none;
-  transition:
-    opacity var(--dur-enter) var(--ease-out),
-    transform var(--spring-glide-t) var(--spring-glide);
-}
-/* Editable and read-only checklists share the same drawing. */
-.markdown-check,
-.rich-document li > input[type="checkbox"] {
-  width: 18px;
-  height: 18px;
-  border-radius: calc(var(--radius-segment) - 1px);
-  box-shadow: inset 0 0 0 1.5px var(--control-boundary);
-}
-/* Forced colours drop backgrounds and box shadows, and the tick's mask takes its
-   colour from a background: the box would vanish. Like .ui-progress, the box
-   gets an edge and the tick a system colour. */
-@media (forced-colors: active) {
-  .markdown-check,
-  .rich-document li > input[type="checkbox"] {
-    border: 1px solid CanvasText;
-  }
-  .rich-document li > input[type="checkbox"]::after {
-    background: CanvasText;
-  }
-  /* A done item's strike is a background, which forced colours remove: a
-     plain line-through takes its place. */
-  .markdown-document
-    li:has(> .markdown-check[data-checked])
-    > .markdown-task-text,
-  .rich-document
-    li:has(> input[type="checkbox"]:checked)
-    > div[data-slate-node] {
-    text-decoration: line-through;
-  }
-}
-/* An attachment picture in the text: up to the column's width; opens the preview. */
-.markdown-image {
-  display: inline-block;
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius);
-  background: none;
-  vertical-align: top;
-  cursor: zoom-in;
-}
-.markdown-image img {
-  display: block;
-  max-width: 100%;
-  max-height: 360px;
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-border-base);
-}
-.markdown-table-scroll {
-  overflow-x: auto;
-  max-width: 100%;
-}
-:is(.markdown-document, .rich-document) table {
-  border-collapse: collapse;
-  width: max-content;
-  min-width: 100%;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-:is(.markdown-document, .rich-document) :is(td, th) {
-  border: 0;
-  padding: 8px 12px 8px 0;
-  font-variant-numeric: tabular-nums;
-}
-:is(.markdown-document, .rich-document) th {
-  padding-top: 0;
-  background: transparent;
-  box-shadow: inset 0 -1px 0 var(--border);
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
-  text-align: left;
-}
-:is(.markdown-document, .rich-document) td {
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
-}
-.chat-ai
-  .markdown-document
-  > :is(h1, h2, h3, h4, h5, h6)
-  + .markdown-table-scroll {
-  margin-top: 16px;
-}
-.chat-ai .markdown-table-scroll {
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-border-base);
-}
-.chat-ai .markdown-table-scroll table {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-}
-.chat-ai .markdown-table-scroll :is(th, td) {
-  padding: 12px;
-  white-space: nowrap;
-}
-.chat-ai .markdown-table-scroll th {
-  background: var(--well);
-}
-.chat-ai .markdown-table-scroll tbody tr:last-child > td {
-  box-shadow: none;
-}
-/* A done item's words are muted and struck. A tight item's line is a
-   background that draws from the start of the text (text-decoration cannot be
-   drawn); the transition sits on the done state, so only checking moves and
-   unchecking is at once. This holds for the read-only document and for the
-   editor's task text. A loose item's paragraph keeps a plain strike. */
-.markdown-document .markdown-task-text,
-.rich-document li:has(> input[type="checkbox"]) > div[data-slate-node] {
-  background: linear-gradient(var(--faint), var(--faint)) no-repeat 0 55% / 0
-    1px;
-}
-.markdown-document
-  li:has(> .markdown-check[data-checked])
-  > .markdown-task-text,
-.rich-document li:has(> input[type="checkbox"]:checked) > div[data-slate-node] {
-  background-size: 100% 1px;
-  color: var(--muted-foreground);
-  transition:
-    background-size var(--dur-enter) var(--ease-out),
-    color var(--dur-enter) var(--ease-out);
-}
-.markdown-document li > p:has(> .markdown-check[data-checked]) {
-  color: var(--muted-foreground);
-  text-decoration: line-through;
-  text-decoration-color: var(--faint);
-}
-.description-document
-  :is(.markdown-document, .rich-document)
-  :is(td, th)
-  :is(p, div) {
-  margin: 0;
-  font-size: inherit;
-  line-height: inherit;
-}
-.mermaid-block {
-  cursor: default;
-}
-.mermaid-viewer {
-  overflow: auto;
-  max-height: 420px;
-  padding: 28px 16px;
-}
-.mermaid-block > .markdown-block-toolbar,
-.mermaid-expanded .markdown-block-toolbar {
-  gap: 2px;
-}
-.mermaid-block > .markdown-block-toolbar {
-  background: var(--recessed);
-  box-shadow: 0 1px 0 0 var(--border);
-}
-.chat-ai .mermaid-block {
-  container: mermaid-block / inline-size;
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-border-base);
-}
-.chat-ai .mermaid-block > .markdown-block-toolbar {
-  min-height: 40px;
-  padding-inline: 12px 8px;
-  background: var(--surface);
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
-}
-.chat-ai .mermaid-block > .mermaid-viewer {
-  padding-block: 12px;
-}
-.chat-ai .mermaid-block > .markdown-block-toolbar .ui-button {
-  width: 28px;
-  height: 28px;
-  color: var(--foreground);
-}
-.mermaid-block :is(.mermaid-caption, [data-slot="copy-caption"]) {
-  display: none;
-}
-@container mermaid-block (min-width: 300px) {
-  .chat-ai
-    .mermaid-block
-    > .markdown-block-toolbar
-    .ui-button:has(> :is(.mermaid-caption, [data-slot="copy-caption"])) {
-    width: auto;
-    min-inline-size: 68px;
-    gap: 4px;
-    padding-inline: 6px;
-    font-size: var(--text-caption);
-    line-height: var(--text-caption-line);
-    font-weight: 400;
-  }
-  .chat-ai
-    .mermaid-block
-    > .markdown-block-toolbar
-    :is(.mermaid-caption, [data-slot="copy-caption"]) {
-    display: inline;
-  }
-}
-.chat-ai .mermaid-block > .markdown-block-toolbar .ui-button svg {
-  width: 12px;
-  height: 12px;
-}
-@media (pointer: coarse) {
-  .chat-ai
-    :is(.mermaid-block, .markdown-code-block)
-    > .markdown-block-toolbar
-    .ui-button {
-    min-width: var(--target-coarse);
-    min-height: var(--target-coarse);
-  }
-}
-.mermaid-canvas {
-  width: 100%;
-  min-width: 1px;
-}
-.mermaid-canvas {
-  display: flex;
-  justify-content: center;
-}
-.mermaid-canvas > svg {
-  display: block;
-  max-width: 100%;
-  height: auto;
-}
-/* The viewer fills the flush viewer dialog: 48px hairline header above the stage. */
-.mermaid-expanded {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-}
-.mermaid-expanded-header {
-  background: var(--surface);
-}
-.mermaid-header-divider {
-  flex: none;
-  width: 1px;
-  height: 16px;
-  margin-inline: 4px;
-  background: var(--group-hairline);
-}
-.mermaid-expanded .mermaid-viewer {
-  flex: 1 1 0;
-  max-height: none;
-  min-height: 0;
-}
-.mermaid-source {
-  max-height: 320px;
-}
 
 /* Measured on the content panel, so a collapsed sidebar keeps the split for
    longer, and followed once its width has settled: `data-narrow` is
@@ -4219,9 +2985,15 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
    width spring flipped the panes halfway through its motion, ahead of the
    state that decides which pane shows. `:where` keeps each selector's
    specificity what the container query's was. */
+.ticket-workspace.unselected :is(#list, [data-view-id="list"]),
+.ticket-workspace[data-peek] :is(#list, [data-view-id="list"]),
 .ticket-workspace:where([data-narrow]) :is(#list, [data-view-id="list"]) {
   flex: 1 1 0 !important;
 }
+.ticket-workspace.unselected:not([data-pane-leaving="detail"])
+  :is(#detail, [data-view-id="detail"]),
+.ticket-workspace.unselected .split-handle,
+.ticket-workspace[data-peek] .split-handle,
 .ticket-workspace:where([data-narrow]):not([data-pane-leaving="detail"])
   :is(#detail, [data-view-id="detail"]),
 .ticket-workspace:where([data-narrow]) .split-handle {
@@ -4253,15 +3025,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
     > [data-sync-status-trigger] {
     left: calc(100% - var(--header-control-height) - 2px);
   }
-  .ticket-personal-actions {
-    margin-left: auto;
-  }
-}
-:where(.ticket-detail[data-width~="max-480"]) .detail-document {
-  --text-ticket-title: var(--text-ticket-title-compact);
-  --text-ticket-title-line: var(--text-ticket-title-compact-line);
-  padding-block: 18px 76px;
-  padding-inline: 16px;
 }
 @media (max-width: 440px) {
   .detail-header,
@@ -4270,9 +3033,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   }
   .detail-header {
     gap: 4px;
-  }
-  .create-actions {
-    flex-wrap: wrap;
   }
 }
 /* Changing the theme: `changeTheme` (lib/preferences) holds data-theme-fading
@@ -4372,55 +3132,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   box-shadow: none;
   outline-offset: 0;
 }
-/* In a dialog a field's focus ring stands 1px off its fill. */
-.ui-dialog :is(.ui-input, .ui-select):focus-visible {
-  outline-offset: 1px;
-}
 .pagination {
   padding: 12px 8px;
-}
-
-.markdown-preview .task-list-item {
-  list-style: none;
-}
-
-/* Dialogs are anchored at the top and grow downward, so a result, a note or
-   a typed search never re-centres them (DESIGN.md section 11). */
-.ui-dialog {
-  --dialog-top: max(48px, 12vh);
-  transform-origin: 50% 0;
-  top: var(--dialog-top);
-  left: 50%;
-  translate: -50% 0;
-  width: min(512px, calc(100vw - 32px));
-  max-height: calc(100dvh - var(--dialog-top) - 16px);
-  overflow-y: auto;
-}
-.ui-dialog[data-size="default"] {
-  border-radius: var(--radius-tray);
-}
-.ui-dialog[data-size="sm"] {
-  width: min(480px, calc(100vw - 32px));
-}
-.ui-dialog[data-size="md"] {
-  width: min(640px, calc(100vw - 32px));
-}
-.ui-dialog[data-size="lg"] {
-  width: min(920px, calc(100vw - 32px));
-}
-.ui-dialog[data-size="viewer"] {
-  --dialog-top: 40px;
-  top: var(--dialog-top);
-  translate: -50% 0;
-  width: min(1200px, calc(100vw - 48px));
-  height: calc(100dvh - 64px);
-}
-@media (max-width: 879px) {
-  .ui-dialog[data-size="viewer"] {
-    --dialog-top: 12px;
-    width: calc(100vw - 24px);
-    height: calc(100dvh - 24px);
-  }
 }
 
 /* The tooltip chip (DESIGN.md section 4): 12/16 text, 4px 8px, wrapping at
@@ -4518,104 +3231,7 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
   ) {
   outline: none;
 }
-.rail-trash-note {
-  display: flex;
-  gap: 8px;
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  background: var(--recessed);
-  box-shadow: var(--shadow-border-base);
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.rail-trash-note svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  margin-top: 2px;
-}
-.rail-trash-note span {
-  flex: 1;
-}
-.ticket-properties[data-trashed] :is(button, [role="combobox"]):disabled,
-.ticket-properties[data-trashed] :is(input, textarea)[readonly] {
-  background: transparent;
-  box-shadow: none;
-  color: var(--muted-foreground);
-  opacity: 1;
-  cursor: default;
-}
 
-/* Every dialog shell keeps its header and footer in place: a tall body (an
-   alert, a long review, the New ticket editor growing its toolbar) scrolls
-   inside instead of pushing the footer out. */
-.ui-dialog:has(.dialog-shell-form) {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.dialog-shell-form {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  flex: 1;
-}
-.dialog-shell-body {
-  min-height: 0;
-  overflow-y: auto;
-}
-/* One inset for every dialog: 16px, a 16/24 title, fields as 32px recessed
-   wells, a hairline above the footer. */
-.dialog-shell-header {
-  padding: 16px 48px 0 16px;
-}
-.dialog-shell-header:only-child,
-.dialog-shell-header:has(+ .dialog-shell-footer) {
-  padding-block-end: 16px;
-}
-.dialog-shell-header [data-slot="dialog-title"] {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-  font-weight: 500;
-  letter-spacing: normal;
-}
-.dialog-shell-header [data-slot="dialog-description"] {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.dialog-shell-body {
-  padding: 16px;
-}
-.dialog-shell-body [data-slot="field-label"] {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 500;
-}
-:where(.dialog-shell-body)
-  :is(input.ui-input, textarea.ui-input, .ui-select):where(
-    :not([data-variant])
-  ) {
-  background: var(--recessed);
-  box-shadow: none;
-}
-:where(.dialog-shell-body) input.ui-input:where(:not([data-variant])) {
-  height: 32px;
-  padding-inline: 8px;
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
-}
-:where(.dialog-shell-body) .ui-select:where(:not([data-variant])) {
-  height: 32px;
-  padding-inline: 12px;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-:where(.dialog-shell-body) textarea.ui-input:where(:not([data-variant])) {
-  min-height: 72px;
-  padding: 6px 8px;
-}
 /* Transparent footer under a hairline: one note slot beside Cancel and the
    primary. */
 .dialog-shell-footer {
@@ -4623,31 +3239,6 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
   padding: 12px 16px;
   background: transparent;
   border-top: 1px solid var(--group-hairline);
-}
-.dialog-shell-footer .ui-button {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.dialog-shell-footer
-  .ui-button:not(.ui-button-primary, .ui-button-destructive) {
-  font-weight: 400;
-}
-.ui-dialog [data-slot="dialog-title"][data-has-lead] {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.ui-dialog [data-slot="dialog-title-icon"] {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-.dialog-shell-note {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  text-align: right;
-  text-wrap: pretty;
 }
 /* One stroke weight for all Lucide icons, including portalled controls. */
 svg.lucide {
@@ -4697,86 +3288,6 @@ kbd,
   }
 }
 
-/* Preference choices: neutral selection with a preview, or one grouped list. */
-[data-slot="choice-tiles"][data-variant="preview"] [data-slot="choice-tile"] {
-  gap: 10px;
-  padding: 6px 6px 12px;
-  background: transparent;
-  box-shadow: var(--shadow-border-base);
-}
-[data-slot="choice-tiles"][data-variant="preview"]
-  [data-slot="choice-tile"]
-  > span:last-child {
-  padding-inline: 6px;
-  gap: 8px;
-}
-[data-slot="choice-tiles"][data-variant="preview"]
-  [data-slot="choice-tile"][data-state="checked"] {
-  box-shadow: 0 0 0 2px var(--foreground);
-}
-[data-slot="choice-tiles"]:is([data-variant="preview"], [data-variant="rows"])
-  [data-slot="choice-tile"][data-state="checked"]
-  [data-slot="choice-tile-radio"] {
-  box-shadow: inset 0 0 0 5px var(--foreground);
-}
-[data-slot="choice-tiles"][data-variant="rows"] {
-  overflow: hidden;
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-}
-[data-slot="choice-tiles"][data-variant="rows"] [data-slot="choice-tile"] {
-  min-height: 64px;
-  justify-content: center;
-  padding: 12px 16px;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-[data-slot="choice-tiles"][data-variant="rows"]
-  [data-slot="choice-tile"]
-  + [data-slot="choice-tile"] {
-  border-top: 1px solid var(--group-hairline);
-}
-[data-slot="choice-tiles"][data-variant="rows"]
-  [data-slot="choice-tile"]
-  > span {
-  align-items: center;
-  gap: 16px;
-}
-[data-slot="choice-tiles"][data-variant="rows"]
-  [data-slot="choice-tile-radio"] {
-  margin-top: 0;
-}
-[data-slot="choice-tiles"][data-variant="rows"]
-  [data-slot="choice-tile"]:enabled:hover {
-  background: var(--hover);
-}
-.dialog-shell-body[data-boundary="divider"] {
-  margin-top: 20px;
-  border-top: 1px solid var(--group-hairline);
-}
-
-[data-slot="choice-tiles"][data-variant="rows"]
-  [data-slot="choice-tile"]:focus-visible {
-  outline-offset: var(--focus-outline-inset);
-}
-
-/* Command palette: centred by its full height, so the field keeps its place
-   while the results change. */
-.ui-dialog[data-size="palette"] {
-  --palette-height: min(612px, calc(100dvh - 32px));
-  --dialog-top: calc((100dvh - var(--palette-height)) / 2);
-  width: min(680px, calc(100vw - 32px));
-  background: var(--popover);
-  overflow: hidden;
-}
-/* Search, create and Capture dim less than a confirm does. */
-.ui-overlay:has(+ .ui-dialog[data-size="palette"]),
-.ui-overlay:is([data-surface="create"], [data-surface="modal-capture"]) {
-  background: var(--scrim-soft);
-}
-
 @keyframes palette-scrim {
   from {
     opacity: 0;
@@ -4785,280 +3296,30 @@ kbd,
     opacity: 1;
   }
 }
-[data-slot="command"][data-variant="palette"] {
-  min-height: 0;
-  height: auto;
-}
-[data-variant="palette"] [data-slot="command-input-wrapper"] {
-  flex: none;
-  height: 52px;
-  padding: 0 12px 0 16px;
-  gap: 8px;
-  border-bottom: 1px solid var(--group-hairline);
-  box-shadow: none;
-}
-[data-variant="palette"] [data-slot="command-input-wrapper"] > svg {
-  width: 16px;
-  height: 16px;
-}
-[data-variant="palette"]
-  [data-slot="command-input-wrapper"]:focus-within
-  > svg {
-  color: var(--ring);
-}
-[data-variant="palette"] [data-slot="command-input"] {
-  height: 32px;
-  padding: 0;
-  outline: 0;
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-}
-[data-variant="palette"] [data-slot="command-list"] {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: calc(var(--palette-height) - 92px);
-  padding: 8px;
-  scroll-padding: 8px;
-}
-[data-variant="palette"] [data-slot="command-group"] {
-  padding: 0;
-  overflow: visible;
-}
-[data-variant="palette"]
-  [data-slot="command-group"]:not([hidden])
-  ~ [data-slot="command-group"]:not([hidden]) {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--group-hairline);
-}
-.ui-dialog[data-size="palette"] [data-slot="command-empty"] {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-[data-variant="palette"] [cmdk-group-heading] {
-  line-height: var(--text-ui-line);
-  position: sticky;
-  top: -8px;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  height: 28px;
-  padding: 0 8px;
-  background: var(--popover);
-  font-size: var(--text-ui);
-  font-weight: 400;
-}
-[data-variant="palette"] [data-slot="command-item"] {
-  min-height: 36px;
-  padding: 8px;
-  gap: 8px;
-  border-radius: var(--radius);
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
-  white-space: nowrap;
-}
-[data-variant="palette"]
-  [data-slot="command-item"]
-  ~ [data-slot="command-item"] {
-  margin-top: 1px;
-}
-[data-variant="palette"] [data-slot="command-item"] > svg {
-  width: 16px;
-  height: 16px;
-  color: var(--icon-foreground);
-}
-[data-variant="palette"] [data-slot="command-item"] [data-slot="reference"] {
-  font-family: inherit;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  font-variant-numeric: tabular-nums;
-  margin-right: 4px;
-}
-[data-variant="palette"] [data-slot="command-input-wrapper"] button {
-  width: 28px;
-  height: 28px;
-}
-[data-variant="palette"] .search-wait {
+
+/* Shared harness mark and caption line used by TicketList and Settings before
+   any lazy Chat surface loads. */
+.harness-mark {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 8px;
-  color: var(--icon-caution);
-}
-[data-variant="palette"] .search-slow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 8px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-[data-variant="palette"] .search-slow svg {
-  width: 16px;
-  height: 16px;
-}
-[data-variant="palette"] [data-slot="glide"] {
-  display: none;
-}
-[data-variant="palette"] [data-slot="command-item"][data-selected="true"] {
-  background: var(--accent);
-}
-/* The Return mark follows the highlighted row; every row keeps its slot. */
-[data-variant="palette"] [data-slot="command-item"]::after {
-  content: "";
-  flex: 0 0 16px;
-  height: 16px;
-  opacity: 0;
-}
-[data-variant="palette"]
-  [data-slot="command-item"][data-selected="true"]::after {
-  opacity: 1;
-  background: var(--muted-foreground);
-  mask: url("data:image/svg+xml,%3Csvg width='16' height='16' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 5v7a3 3 0 0 1 -3 3H4m5 -5 -5 5 5 5' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-    center / contain no-repeat;
-}
-.ui-palette-passage {
-  margin-top: 2px;
-  overflow: hidden;
-  padding-top: 1px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  display: block;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* A narrow palette wraps a long title and gives the words around a match a
-   second line. */
-@media (max-width: 540px) {
-  [data-variant="palette"] [data-slot="command-item"] > .truncate {
-    text-overflow: clip;
-    white-space: normal;
-  }
-  .ui-palette-passage {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    white-space: normal;
-  }
-}
-[data-variant="palette"] [data-slot="command-item"]:has(.ui-palette-passage) {
-  align-items: flex-start;
-}
-[data-variant="palette"]
-  [data-slot="command-item"]:has(.ui-palette-passage)
-  > svg {
-  margin-top: 2px;
-}
-[data-variant="palette"] [data-slot="command-empty"] {
   justify-content: center;
-  min-height: 88px;
-  padding: 16px;
-  text-align: center;
+  width: 16px;
+  height: 16px;
 }
-.ui-command-match {
-  color: var(--foreground);
-  background: transparent;
-  font-weight: inherit;
-  text-decoration: underline;
-  text-decoration-color: var(--control-boundary);
-  text-underline-offset: 2px;
+.harness-mark svg {
+  fill: currentColor;
 }
-.ui-palette-footer {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  height: 40px;
-  padding: 0 16px;
-  background: transparent;
-  border-top: 1px solid var(--group-hairline);
+.harness-mark > svg[class*="lucide"] {
+  fill: none;
+}
+.harness-mark[data-dim] {
+  color: var(--disabled-foreground);
+}
+.chat-fine {
   color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.ui-palette-footer > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-}
-:is(
-    .ui-palette-footer,
-    [data-variant="palette"] [data-slot="command-input-wrapper"]
-  )
-  kbd {
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: calc(var(--radius-segment) - 1px);
-  background: var(--recessed);
-  box-shadow: none;
-  color: var(--muted-foreground);
-  font-family: inherit;
   font-size: var(--text-caption);
-  font-weight: 500;
   line-height: var(--text-caption-line);
-}
-[data-variant="palette"] [data-slot="command-input-wrapper"] kbd {
-  min-width: 28px;
-  text-transform: capitalize;
-}
-@media (pointer: coarse) {
-  [data-variant="palette"] [data-slot="command-item"] {
-    min-height: var(--target-coarse);
-  }
-}
-[data-variant="palette"] [data-slot="command-shortcut"] {
-  font-family: inherit;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  letter-spacing: normal;
-  font-variant-numeric: tabular-nums;
-}
-[data-variant="palette"]
-  [data-slot="command-shortcut"]
-  + [data-slot="command-shortcut"] {
-  margin-left: 8px;
-}
-
-.ui-palette-scope {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  min-height: 26px;
-  padding: 0 8px;
-  border-radius: var(--radius);
-  background: var(--recessed);
-  color: var(--foreground);
-  font-size: var(--text-code);
-  line-height: var(--text-ui-line);
-  white-space: nowrap;
-  gap: 6px;
-}
-.ui-palette-scope [data-slot="reference"] {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-}
-@media (max-width: 540px) {
-  /* The typing hint gives way to the keys. */
-  .ui-palette-footer .ml-auto {
-    display: none;
-  }
-}
-@media (max-width: 600px) {
-  .ui-palette-scope {
-    max-width: 48%;
-    overflow: hidden;
-  }
-}
-
-.ui-palette-custom {
-  display: grid;
-  gap: 12px;
-  padding: 16px;
 }
 
 .ui-navigation-button[data-active="true"] .sidebar-working {
@@ -5074,94 +3335,6 @@ kbd,
   height: 24px;
 }
 
-.ui-card-well {
-  overflow: visible;
-  background: var(--column);
-  border-radius: var(--radius-panel);
-  box-shadow: none;
-}
-.ui-card-well[data-folded] {
-  box-shadow: inset 0 0 0 1px var(--group-hairline);
-}
-.ui-card-slot,
-.board-card-container[data-dragging] {
-  background: repeating-linear-gradient(
-    135deg,
-    transparent 0 6px,
-    var(--group-hairline) 6px 7px
-  );
-  border-radius: var(--radius-card);
-  outline: 1.5px solid var(--border);
-  outline-offset: -1px;
-  box-shadow: none;
-}
-.ui-card-lift {
-  background: var(--card);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card-lift);
-}
-.ui-card-board {
-  background: var(--card);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card);
-}
-
-/* Shared in-place editing chrome: outside the prose and anchored to its pane. */
-.ticket-detail,
-.context-view-wrapper {
-  position: relative;
-}
-.floating-edit-position {
-  position: absolute;
-  z-index: 10;
-  bottom: 16px;
-  inset-inline: 12px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  pointer-events: none;
-}
-.floating-edit-position[hidden],
-.floating-edit-bar[hidden] {
-  display: none;
-}
-/* An inactive draft can fail while another field owns the one control bar. */
-.floating-edit-position[data-inactive] {
-  padding-bottom: 48px;
-}
-.floating-edit-feedback {
-  width: min(100%, 640px);
-  max-height: 50dvh;
-  overflow-y: auto;
-  pointer-events: auto;
-}
-.floating-edit-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 40px;
-  max-width: 100%;
-  padding: 0 6px 0 12px;
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-menu);
-  background: var(--popover);
-  color: var(--foreground);
-  pointer-events: auto;
-}
-.floating-edit-status {
-  flex: none;
-  width: 112px;
-  font-size: var(--text-caption);
-  line-height: 16px;
-  color: var(--muted-foreground);
-  white-space: nowrap;
-}
-.floating-edit-status > [role="status"] {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
 .floating-edit-tools {
   display: flex;
   align-items: center;
@@ -5170,69 +3343,10 @@ kbd,
   padding-inline: 4px;
   border-inline: 1px solid var(--group-hairline);
 }
-.floating-edit-bar [data-slot="button"][data-size="icon-sm"] {
-  width: 28px;
-  height: 28px;
-}
-.floating-edit-bar [data-slot="button"][data-size="sm"] {
-  height: 28px;
-}
-.floating-edit-bar [data-slot="button"] > svg {
-  width: 14px;
-  height: 14px;
-}
-.description-reading:focus-visible {
-  outline: 2px solid var(--input-focus);
-  outline-offset: 4px;
-  border-radius: var(--radius-card);
-}
-.markdown-editor[data-chrome="floating"] {
-  background: transparent;
-  box-shadow: none;
-  border-radius: var(--radius-card);
-}
-.markdown-editor[data-chrome="floating"]:focus-within {
-  outline: var(--focus-field-outline-width) solid var(--input-focus);
-  outline-offset: 0;
-}
 
 .ui-popover[data-variant="compact-list"] {
   width: 260px;
   padding: 4px;
-}
-/* Task text has the same inset in reading and rich editing. */
-.markdown-document li.task-list-item,
-.rich-document li:has(> input[type="checkbox"]) {
-  position: relative;
-  margin-left: -20px;
-  padding-inline-start: 26px;
-}
-.markdown-document li.task-list-item > .markdown-check,
-.markdown-document li.task-list-item > p:first-child > .markdown-check,
-.rich-document li > input[type="checkbox"] {
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block-start: 3px;
-  inset-block-start: calc((1lh - 18px) / 2);
-  margin: 0;
-}
-.markdown-document li[data-task-editable] {
-  cursor: pointer;
-}
-.markdown-document li[data-task-editable] :is(ul, ol) {
-  cursor: auto;
-}
-.markdown-check:focus-visible {
-  outline: var(--focus-outline-width) solid var(--ring);
-  outline-offset: var(--focus-outline-offset);
-}
-
-.markdown-editor[data-chrome="floating"] .markdown-document,
-.markdown-editor[data-chrome="floating"]
-  .markdown-document
-  :is(h2, h3, h4, h5, h6) {
-  font-size: inherit;
-  line-height: inherit;
 }
 
 /* A quiet label for a capability still being tried. */
@@ -5252,32 +3366,6 @@ kbd,
   background: var(--accent);
 }
 
-.ui-progress-key {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  white-space: nowrap;
-}
-.ui-progress-key i {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-segment);
-  background: var(--track);
-}
-.ui-progress-key [data-segment="done"] {
-  background: var(--seg-done);
-}
-.ui-progress-key [data-segment="review"] {
-  background: var(--seg-review);
-}
-.ui-progress-key [data-segment="progress"] {
-  background: var(--seg-progress);
-}
-
 .ui-popover[data-variant="constrained-list"] {
   max-height: var(--radix-popover-content-available-height);
   overflow-y: auto;
@@ -5287,27 +3375,12 @@ kbd,
 .ui-popover[data-variant="constrained-list"][data-choices] {
   width: min(250px, calc(100vw - 24px));
 }
-.ui-popover[data-choices] [data-slot="command"] {
-  gap: 4px;
-}
-.ui-popover[data-choices] [data-slot="command-group"] {
-  padding: 0;
-}
 
 /* A constrained choice list keeps search visible and scrolls its results. */
 .ui-popover[data-pin-search] {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-.ui-popover[data-pin-search] > [data-slot="command"] {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.ui-popover[data-pin-search]
-  > [data-slot="command"]
-  > [data-slot="command-input-wrapper"] {
-  flex: none;
 }
 
 .ticket-tag-marker[data-marker-size="picker"] > :is(svg, img) {
@@ -5324,503 +3397,19 @@ kbd,
   background: var(--muted-foreground);
 }
 
-/* Documents use the shared pane, navigator and reading roles (S13). */
-.documents-list-view {
-  box-shadow: inset -1px 0 var(--border);
-  padding-right: 1px;
-}
-:where([data-width~="max-879"]) .documents-list-view {
-  box-shadow: none;
-  padding-right: 0;
-}
-.documents-page .document-list-open {
-  border: 0;
-  background: transparent;
-  color: var(--foreground);
-  font: inherit;
-  font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: var(--text-ui-line);
-  cursor: pointer;
-}
-.ui-item-navigator[data-open] {
-  background: var(--accent);
-}
-/* The open Document keeps its fill under the pointer and the keyboard. */
-.document-list .ui-item-navigator[data-open]:is(:hover, :focus-within) {
-  background: var(--accent);
-}
-.ui-item-navigator:has(.document-list-open:focus-visible) {
-  outline: var(--focus-outline-width) solid var(--ring);
-  outline-offset: var(--focus-outline-inset);
-}
-.document-list-open:focus-visible {
-  outline: none;
-}
-.document-list-meta,
-.document-list-date {
-  color: var(--muted-foreground);
-}
-.document-list-meta,
-.document-list-date {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-/* [tabindex] outranks the rule that clears a scripted focus ring: the time is reached by key. */
-.document-list time[tabindex]:focus-visible {
-  outline: var(--focus-outline-width) solid var(--ring);
-  outline-offset: var(--focus-outline-inset);
-  border-radius: var(--radius-segment);
-}
-.document-bar {
-  box-shadow: inset 0 -1px 0 0 var(--header-boundary);
-  background: var(--surface);
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.document-bar .ui-button {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  color: var(--icon-foreground);
-}
-.document-bar
-  .ui-button:is(:hover, [aria-pressed="true"], [data-state="open"]) {
-  background: var(--accent);
-  color: var(--foreground);
-}
-.document-bar kbd {
-  background: var(--recessed);
-  box-shadow: none;
-  color: var(--muted-foreground);
-}
-.document-crumb-sep {
-  color: var(--muted-foreground);
-}
-.document-crumb-title {
-  color: var(--foreground);
-}
-.document-title,
-.ui-input-title {
-  font-size: var(--text-hero);
-  line-height: var(--text-hero-line);
-  font-weight: 400;
-  letter-spacing: var(--text-hero-tracking);
-}
-.ui-input-title {
-  background: transparent;
-  box-shadow: none;
-}
-.document-status {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.document-meta {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.document-meta .document-status {
-  font-size: inherit;
-  line-height: inherit;
-}
-.document-meta .ui-button-link {
-  color: inherit;
-}
-.document-meta-sep {
-  color: var(--disabled-foreground);
-}
-.document-workspace .document-body {
-  --text-editor: var(--text-doc);
-  --text-editor-line: var(--text-doc-line);
-}
-.document-workspace .document-body :is(.markdown-document, .rich-document) {
-  color: var(--foreground);
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  :is(p, li):not(blockquote *) {
-  font-size: inherit;
-  line-height: inherit;
-}
-.document-workspace .document-body .rich-document > * {
-  margin-block: 0;
-}
-/* Blocks are 16px apart, in reading and in rich editing. */
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  > *
-  + * {
-  margin-top: 16px;
-}
-/* The heading ladder: 20/28 for a part, 18/26 for a section, then the body size in medium. */
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  :is(h1, h2, h3, h4, h5, h6) {
-  color: var(--foreground);
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
-  font-weight: 500;
-  letter-spacing: normal;
-}
-.document-workspace .document-body :is(.markdown-document, .rich-document) h2 {
-  font-size: var(--text-reading-heading);
-  line-height: var(--text-reading-heading-line);
-}
-.document-workspace .document-body :is(.markdown-document, .rich-document) h1 {
-  font-size: var(--text-ticket-title-compact);
-  line-height: var(--text-ticket-title-compact-line);
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  :is(h4, h5, h6) {
-  color: var(--muted-foreground);
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  > :is(h1, h2):not(:first-child) {
-  margin-top: 32px;
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  > :is(h3, h4, h5, h6):not(:first-child) {
-  margin-top: 24px;
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  > :is(h1, h2, h3, h4, h5, h6) {
-  margin-bottom: 0;
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  > :is(h1, h2, h3, h4, h5, h6)
-  + :not(:first-child) {
-  margin-top: 8px;
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  li
-  + li {
-  margin-top: 4px;
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  li
-  > :is(ul, ol) {
-  margin-top: var(--reading-space-item);
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  blockquote {
-  padding-left: 16px;
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  :is(code, pre) {
-  font-size: var(--text-code);
-  line-height: var(--text-code-line);
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  .ui-record-link {
-  color: var(--quiet-link-foreground);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-thickness: 1px;
-}
-.document-workspace
-  .document-body
-  :is(.markdown-document, .rich-document)
-  .ui-record-link
-  .ui-reference {
-  font: inherit;
-  letter-spacing: 0;
-  font-variant-numeric: tabular-nums;
-}
-/* Tables: 13/18 in 40px rows, the first column stays while the others scroll. */
-.document-workspace .document-body table {
-  width: 100%;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.document-workspace .document-body :is(th, td) {
-  height: 40px;
-  min-width: 72px;
-  max-width: 320px;
-  padding-block: 8px;
-  overflow-wrap: break-word;
-  color: var(--foreground);
-  font: inherit;
-}
-.document-workspace .document-body table:has(tr > :nth-child(7)) :is(th, td) {
-  min-width: 112px;
-}
-.document-workspace .document-body th {
-  color: var(--muted-foreground);
-}
-.document-workspace .document-body :is(th, td):first-child {
-  position: sticky;
-  z-index: 1;
-  left: 0;
-  background: var(--surface);
-}
-.document-workspace .document-body td {
-  box-shadow: inset 0 -1px 0 var(--hairline);
-}
-.document-workspace .document-body th {
-  box-shadow: inset 0 -1px 0 var(--border);
-}
-/* A soft edge says columns are hidden on the right; the first layer covers it at the end. */
-.document-workspace .document-body .markdown-table-scroll {
-  background:
-    linear-gradient(to left, var(--surface) 50%, transparent) right / 48px 100%
-      no-repeat local,
-    linear-gradient(to left, var(--accent), transparent) right / 16px 100%
-      no-repeat scroll;
-}
-.document-workspace .document-body .md-callout-head,
-.document-workspace .document-body .md-callout-body {
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
-}
-/* The column holds the text; a wide table may use the reader's width inside
-   its gutters, centred on the column, and scrolls only beyond that. */
-.document-workspace
-  .document-body
-  .markdown-document
-  > :not(.markdown-table-scroll),
-.document-workspace .document-body > .markdown-editor {
-  width: 100%;
-  max-width: var(--reading-column);
-  margin-inline: auto;
-}
-.document-workspace .document-body .markdown-table-scroll {
-  width: max-content;
-  min-width: min(100%, var(--reading-column));
-  max-width: 100%;
-  margin-inline: auto;
-}
-.document-workspace .document-body .markdown-editor {
-  margin-block: 0;
-  background: transparent;
-  box-shadow: none;
-}
-.document-workspace
-  .document-body
-  .markdown-editor[data-chrome="floating"]
-  .rich-document {
-  padding: 0;
-  min-height: 0;
-}
-.document-end {
-  color: var(--icon-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.document-end section > h2 {
-  color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 500;
-}
-.document-end .connected-label {
-  line-height: var(--text-ui-line);
-}
-.document-linked-role {
-  color: var(--muted-foreground);
-}
-.document-end p {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.document-details dt {
-  color: var(--muted-foreground);
-}
-
-.ui-input-title {
-  padding: 0;
-  background: transparent;
-  box-shadow: none;
-}
 .ui-skeleton[data-shape="circle"] {
   border-radius: var(--radius-pill);
 }
-.document-list li[data-pinned] .document-list-pin {
-  opacity: 1;
-  pointer-events: auto;
-}
-.document-list
-  li[data-pinned]
-  .document-list-pin
-  > [data-slot="button"][aria-pressed="true"]:not(:hover, :focus-visible) {
-  background: transparent;
-  color: var(--muted-foreground);
-}
-
-/* Shared file presentation, referenced by library, ticket, Document and Chat previews. */
-.attachment-inline-preview {
-  color: var(--muted-foreground);
-  border-radius: var(--radius-segment);
-}
-.attachment-preview-image {
-  background: repeating-conic-gradient(
-      var(--accent) 0 25%,
-      var(--surface) 0 50%
-    )
-    0 0 / 16px 16px;
-  box-shadow: var(--shadow-border-base);
-}
-.attachment-preview-text {
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-  color: var(--foreground);
-  font-family: var(--font-mono);
-  font-size: var(--text-code);
-  line-height: var(--text-code-line);
-}
-.attachment-preview-text-note {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.attachment-facts {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.attachment-facts dt {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.attachment-facts-name {
-  font-family: var(--font-mono);
-  font-size: var(--text-code);
-}
-.attachment-facts-muted {
-  color: var(--muted-foreground);
-}
-.attachment-uses small {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.file-thumb {
-  border-radius: var(--radius);
-  background: var(--recessed);
-  box-shadow: var(--shadow-border-base);
-}
-.file-thumb[data-size="row"] {
-  border-radius: var(--radius-segment);
-}
-.file-thumb[data-image] {
-  background: repeating-conic-gradient(
-      var(--accent) 0 25%,
-      var(--surface) 0 50%
-    )
-    0 0 / 8px 8px;
-}
-.file-thumb svg {
-  color: var(--muted-foreground);
-}
-.file-thumb[data-size="navigator"],
-.file-thumb[data-size="stack"] {
-  border-radius: var(--radius-segment);
-}
-
-/* Library navigator and file-preview visual variants (S13/S14). */
-.attachment-list-pane {
-  border-inline-end: 1px solid var(--border);
-}
-.attachment-workspace:is([data-empty], [data-narrow]) .attachment-list-pane {
-  border-inline-end: 0;
-}
-.attachment-mrow-main {
-  border: 0;
-  background: transparent;
-  color: var(--foreground);
-  font: inherit;
-  border-radius: var(--radius-card);
-}
-.attachment-mrow-main:focus-visible {
-  outline: var(--focus-outline-width) solid var(--ring);
-  outline-offset: var(--focus-outline-inset);
-}
-.attachment-mrow-name {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.attachment-mrow-caption {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.attachment-mrow-caption time {
-  font-variant-numeric: tabular-nums;
-}
-.ui-notice-hint {
-  border-radius: var(--radius-panel);
-  box-shadow: inset 0 0 0 1px var(--border);
-  background: transparent;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-ui-line);
-}
-.attachment-preview-stage {
-  background: var(--recessed);
-}
-.attachment-preview-title > :is(h2, [data-slot="dialog-title"]) {
-  color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 500;
-  /* A file name at 14px reads at its own width, not the document title's tight tracking. */
-  letter-spacing: normal;
-}
-
 .ui-notice-hint {
   flex-direction: row;
   align-items: center;
   padding: 14px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
   line-height: calc(var(--text-caption-line) + 2px);
   border-radius: calc(var(--radius-panel) - 2px);
   box-shadow: inset 0 0 0 1.25px var(--border);
-}
-.attachment-preview-title > h2:focus {
-  outline: none;
-}
-
-/* Document relationship groups share the section typography and neutral rows. */
-.linked-work-document .linked-work-group {
-  color: var(--muted-foreground);
-}
-.linked-work-document .reference-row:hover {
-  background: var(--hover);
-}
-.ui-comment-row-meta time:focus-visible {
-  outline-offset: var(--focus-outline-inset);
-}
-.ticket-header-title {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
 }
 
 .evidence-kind-icon {
@@ -5830,95 +3419,7 @@ kbd,
   width: 16px;
   height: 16px;
 }
-.ui-comment-row-meta time {
-  display: inline-block;
-}
-/* Triage shares the Card surface; its reading hierarchy sits above a Ticket. */
-.ui-card-triage {
-  background: var(--card);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card);
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
-}
-.ui-card-triage [data-slot="triage-context"],
-.ui-card-triage [data-slot="triage-reason"] {
-  color: var(--muted-foreground);
-  font-size: var(--text-preview);
-  line-height: var(--text-preview-line);
-}
-.ui-card-triage [data-slot="triage-context"] {
-  line-height: var(--text-ui-line);
-}
-.ui-card-triage [data-slot="triage-context"] > span:first-of-type {
-  color: var(--foreground);
-  font-weight: 500;
-}
-.ui-card-triage p {
-  margin: 8px 0 0;
-}
-.ui-card-triage [data-slot="triage-evidence"] {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
 
-.ui-card-triage [data-slot="triage-evidence"] [data-slot="button"] {
-  min-height: 0;
-  height: auto;
-  padding: 0;
-  font-size: inherit;
-  line-height: inherit;
-}
-
-/* S06 and S09 share the shell while retaining their own fixed bands. */
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"]) {
-  --dialog-top: 96px;
-  width: min(560px, calc(100vw - 32px));
-  background: var(--popover);
-}
-.ui-dialog[data-surface="modal-capture"] {
-  width: min(760px, calc(100vw - 32px));
-}
-/* A short Agent dialog stands in the middle too, and keeps its own overlay. */
-.ui-dialog[data-surface="centered"] {
-  --dialog-top: 16px;
-  top: 50%;
-  translate: -50% -50%;
-  transform-origin: 50% 50%;
-  max-height: calc(100dvh - 32px);
-}
-.ui-dialog[data-surface="centered"] .dialog-shell-compact-header {
-  border-bottom: 1px solid var(--border);
-  box-shadow: none;
-}
-/* New ticket stands in the middle of the window. */
-.ui-dialog[data-surface="create"] {
-  --dialog-top: 16px;
-  top: 50%;
-  translate: -50% -50%;
-  transform-origin: 50% 50%;
-  max-height: calc(100dvh - 32px);
-  width: min(640px, calc(100vw - 32px));
-}
-:where(.ui-dialog[data-surface="create"]) {
-  /* Excluding size properties cancels the glide; theme colors still win. */
-  transition-property: none;
-}
-.ui-dialog[data-surface="create"][data-resizing] {
-  /* Expand and collapse glide, and only then: a window resize must not (the
-     dialog sets data-resizing for the length of the spring). Height between
-     auto and a length interpolates where the webview supports
-     interpolate-size; elsewhere it snaps, as it did. */
-  interpolate-size: allow-keywords;
-  transition:
-    width var(--spring-smooth-t) var(--spring-smooth),
-    height var(--spring-smooth-t) var(--spring-smooth);
-}
-.ui-dialog[data-surface="create"][data-expanded] {
-  width: min(880px, calc(100vw - 32px));
-  height: min(800px, calc(100dvh - 32px));
-}
 .dialog-shell-compact-header {
   height: 48px;
   flex: none;
@@ -5926,140 +3427,6 @@ kbd,
   align-items: center;
   padding: 0 96px 0 16px;
   box-shadow: inset 0 -1px 0 var(--group-hairline);
-}
-.dialog-shell-compact-header [data-slot="dialog-title"] {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-  font-weight: 500;
-  letter-spacing: normal;
-}
-.dialog-shell-compact-actions {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-/* A dialog's shortcut hint is set in the interface face, like its label. */
-.dialog-shell-footer .ui-button-key-hint {
-  font-family: inherit;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
-}
-/* A dialog's header buttons are 28px, smaller than a toolbar's. */
-.ui-dialog .dialog-shell-compact-actions .ui-button,
-.ui-dialog [data-slot="dialog-close"].ui-button[data-size="icon-sm"] {
-  width: 28px;
-  height: 28px;
-}
-.ui-dialog[data-surface="create"][data-expanded] .dialog-shell-body {
-  flex: 1;
-}
-.ui-dialog[data-surface="create"] .dialog-shell-note {
-  min-width: 0;
-}
-/* The focus ring is the field's outline: it takes 8px of inset on each side,
-   cancelled by a negative margin, so the text stays on the dialog's edge and
-   the ring sits clear of the first letter. */
-.ui-input[data-variant="document-title"],
-.ui-input[data-variant="capture-title"] {
-  width: calc(100% + 16px);
-  margin-inline: -8px;
-  padding: 0 8px;
-  background: transparent;
-  box-shadow: none;
-  font-weight: 500;
-}
-.ui-input[data-variant="document-title"] {
-  height: 32px;
-  font-size: var(--text-title);
-  line-height: var(--text-title-line);
-}
-.ui-input[data-variant="capture-title"],
-.capture-fixed-title {
-  font-weight: 500;
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-}
-.ui-input[data-variant="capture-title"] {
-  height: 26px;
-}
-.ui-dialog[data-surface="capture"] .markdown-editor,
-.ui-dialog[data-surface="modal-capture"] .markdown-editor {
-  --text-editor: var(--text-doc);
-  --text-editor-line: var(--text-doc-line);
-  box-shadow: none;
-  background: transparent;
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .rich-document {
-  padding: 0;
-  min-height: 24px;
-}
-@media (max-width: 480px) {
-  /* Share the first row with the actions while keeping their tab order. */
-  .ui-dialog[data-surface="modal-capture"] .dialog-shell-form {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, auto);
-  }
-  .ui-dialog[data-surface="modal-capture"] .dialog-shell-form > * {
-    grid-column: 1 / -1;
-  }
-  .ui-dialog[data-surface="modal-capture"] .dialog-shell-compact-header {
-    grid-area: 1 / 1;
-    align-self: center;
-    padding-right: 8px;
-  }
-  .ui-dialog[data-surface="modal-capture"] .dialog-shell-compact-actions {
-    position: static;
-    grid-area: 1 / 2;
-    justify-content: flex-end;
-    max-width: none;
-    padding: 4px 8px 4px 0;
-  }
-  .ui-dialog[data-surface="modal-capture"]
-    .dialog-shell-compact-actions
-    > .document-status {
-    display: inline-flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: visible;
-    white-space: normal;
-    text-wrap: pretty;
-    overflow-wrap: anywhere;
-  }
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .document-main {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0;
-  min-width: 0;
-}
-/* The modal's editable body scrolls below the title and meta line. Its
-   inset focus outline stays in sight when the prose extends past the fold. */
-.ui-dialog[data-surface="modal-capture"] .document-main {
-  overflow: visible;
-}
-.ui-dialog[data-surface="modal-capture"] .document-body {
-  min-height: 0;
-  overflow: auto;
-  margin-inline: -4px;
-  padding: 2px 4px;
-  border-radius: var(--radius);
-}
-.ui-dialog[data-surface="modal-capture"]
-  .document-body:has(.rich-document:focus-visible) {
-  outline: 2px solid var(--input-focus);
-  outline-offset: var(--focus-outline-inset);
-}
-.ui-dialog[data-surface="modal-capture"]
-  .markdown-editor:has(.rich-document:focus-visible) {
-  outline: none;
 }
 .ui-badge-linked {
   display: inline-flex;
@@ -6077,21 +3444,6 @@ kbd,
 .ui-badge-linked > svg {
   width: 12px;
   height: 12px;
-}
-
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .dialog-shell-compact-header
-  [data-slot="dialog-title"] {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .dialog-shell-note {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 8px;
 }
 
 .ui-button-property {
@@ -6185,35 +3537,6 @@ kbd,
   > span:last-child {
   white-space: normal;
 }
-.ui-palette-failure {
-  flex: none;
-  padding: 8px 16px;
-}
-@media (max-width: 440px) {
-  .ui-palette-failure,
-  .ui-palette-failure .ui-notice {
-    padding: 4px;
-  }
-  .ui-palette-failure .ui-notice {
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .ui-palette-failure .ui-notice-description {
-    flex-basis: 100%;
-    font-size: var(--text-caption);
-    line-height: var(--text-caption-line);
-  }
-}
-@media (max-width: 340px) {
-  .ui-palette-failure + .ui-palette-footer > span:nth-child(3) {
-    display: none;
-  }
-}
-@media (max-height: 360px) {
-  [data-variant="palette"]:has(.ui-palette-failure) [cmdk-group-heading] {
-    position: static;
-  }
-}
 
 @media (pointer: coarse) {
   .ui-shell-notice-slot {
@@ -6267,127 +3590,5 @@ kbd,
   .sidebar-group,
   .sidebar-nav li {
     flex-shrink: 0;
-  }
-  .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-    .dialog-shell-compact-header {
-    height: 48px;
-  }
-  .floating-edit-bar {
-    height: 48px;
-  }
-  .dialog-shell-compact-actions {
-    top: 2px;
-    max-width: calc(100% - 154px);
-  }
-  .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-    .dialog-shell-compact-actions {
-    top: 2px;
-  }
-  .dialog-shell-compact-actions > .document-status {
-    display: block;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}
-
-/* Workspace upgrade wait: the recovery screen's column with a steps card. */
-.recovery-screen[data-leaving] {
-  opacity: 0;
-  transition: opacity var(--dur-exit) var(--ease-in);
-}
-.upgrade-steps {
-  margin-top: 24px;
-  align-self: stretch;
-}
-.upgrade-step-trail {
-  display: flex;
-  grid-column: 2;
-  grid-row: 1 / 3;
-  align-items: center;
-  align-self: center;
-  gap: 8px;
-}
-.upgrade-step-percent {
-  min-width: 4ch;
-  text-align: right;
-}
-.upgrade-waiting {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 24px;
-}
-.recovery-screen .upgrade-steps [data-slot="steps"] {
-  background: var(--background);
-  box-shadow: 0 0 0 1px var(--border);
-}
-.recovery-screen .upgrade-steps [data-slot="steps"] [data-slot="step"] {
-  grid-template-columns: 20px minmax(0, 1fr);
-  gap: 12px;
-  min-height: 56px;
-  padding: 12px 16px;
-  box-shadow: none;
-}
-.recovery-screen
-  .upgrade-steps
-  [data-slot="steps"]
-  [data-slot="step"]
-  + [data-slot="step"] {
-  box-shadow: inset 0 1px var(--hairline);
-}
-.recovery-screen
-  .upgrade-steps
-  [data-slot="steps"]
-  [data-slot="step"]
-  [data-slot="step-number"] {
-  width: 20px;
-  height: 20px;
-  font-variant-numeric: normal;
-}
-.recovery-screen
-  .upgrade-steps
-  [data-slot="steps"]
-  [data-state="done"]
-  [data-slot="step-number"] {
-  background: var(--recessed);
-  color: var(--foreground);
-}
-.recovery-screen
-  .upgrade-steps
-  [data-slot="steps"]
-  [data-state="current"]
-  [data-slot="step-number"] {
-  background: var(--primary);
-  color: var(--primary-foreground);
-}
-.recovery-screen
-  .upgrade-steps
-  [data-slot="steps"]
-  [data-slot="step"]
-  > span:last-child {
-  gap: 0 16px;
-}
-.recovery-screen :is(.upgrade-step-trail, .upgrade-step-percent) {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-variant-numeric: tabular-nums;
-}
-.recovery-screen .ui-progress {
-  background: var(--accent);
-}
-.recovery-screen .ui-progress-indicator {
-  background: var(--primary);
-}
-@media (max-width: 530px) {
-  .recovery-screen .upgrade-steps [data-slot="steps"] [data-slot="step"] {
-    align-items: flex-start;
-    padding: 12px;
-  }
-  .recovery-screen [data-slot="step"] .upgrade-step-trail {
-    grid-column: 1 / -1;
-    grid-row: 3;
-    margin-top: 4px;
   }
 }

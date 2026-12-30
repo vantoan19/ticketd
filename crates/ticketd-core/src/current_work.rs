@@ -6,6 +6,7 @@ use crate::{Error, LibraryTagFilter, TagCollection, Workspace};
 use rusqlite::params_from_iter;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// The Plan a group is named for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,13 +50,16 @@ const CLASSIFIED: &str = "SELECT d.id AS id, d.updated_at AS updated_at,
     CASE WHEN d.role IS NULL THEN (EXISTS (SELECT 1 FROM plan_documents pd WHERE pd.document_id = d.id) OR EXISTS (SELECT 1 {LINKED_TICKETS} WHERE t.trashed = 0)) ELSE 1 END AS linked
     FROM documents d WHERE d.trashed = 0 AND ((d.role IS NULL AND (?1 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1)) OR (d.role IS NOT NULL AND d.project_id IS NOT NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.id = d.project_id AND p.archived = 1)))";
 
-fn classified() -> String {
-    CLASSIFIED
-        .replace(
-            "{LINKED_TICKETS}",
-            &crate::document_links::document_linked_tickets_from("d.id", "t"),
-        )
-        .replace("{OPEN}", crate::documents::OPEN_TICKET_STATUSES)
+fn classified() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        CLASSIFIED
+            .replace(
+                "{LINKED_TICKETS}",
+                &crate::document_links::document_linked_tickets_from("d.id", "t"),
+            )
+            .replace("{OPEN}", crate::documents::OPEN_TICKET_STATUSES)
+    })
 }
 
 impl Workspace {
@@ -76,7 +80,7 @@ impl Workspace {
             let mut values = vec![include_support.into()];
             let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
             let classified = classified();
-            let mut statement = self.connection.prepare(&format!(
+            let mut statement = self.connection.prepare_cached(&format!(
                 "SELECT id, updated_at, coalesce(own_plan, ticket_plan), open_ticket OR own_plan IS NOT NULL, linked FROM ({classified}{tags})"
             ))?;
             let mut current: Vec<(String, String, Option<String>)> = Vec::new();
@@ -101,13 +105,14 @@ impl Workspace {
             }
             let mut trash_values = Vec::new();
             let trash_tags = filter.conditions(TagCollection::Documents, "d", &mut trash_values)?;
-            let trashed: u32 = self.connection.query_row(
-                &format!("SELECT count(*) FROM documents d WHERE d.trashed = 1{trash_tags}"),
-                params_from_iter(trash_values),
-                |row| row.get(0),
-            )?;
+            let trashed: u32 = self
+                .connection
+                .prepare_cached(&format!(
+                    "SELECT count(*) FROM documents d WHERE d.trashed = 1{trash_tags}"
+                ))?
+                .query_row(params_from_iter(trash_values), |row| row.get(0))?;
             let mut plans: HashMap<String, (CurrentWorkPlan, Option<String>)> = HashMap::new();
-            let mut statement = self.connection.prepare(
+            let mut statement = self.connection.prepare_cached(
                 "SELECT id, name, spec_document_id FROM plans WHERE archived = 0",
             )?;
             for row in statement.query_map([], |row| {
@@ -126,7 +131,7 @@ impl Workspace {
                 &current.iter().map(|(id, ..)| id.as_str()).collect::<Vec<_>>(),
             )?;
             let columns = summary_columns();
-            let mut statement = self.connection.prepare(&format!(
+            let mut statement = self.connection.prepare_cached(&format!(
                 "SELECT {columns} FROM documents d WHERE d.id IN (SELECT value FROM json_each(?1))"
             ))?;
             let mut summaries: HashMap<String, DocumentSummary> = HashMap::new();
@@ -184,7 +189,7 @@ impl Workspace {
             });
             let mut values = Vec::new();
             let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
-            let mut statement = self.connection.prepare(&format!(
+            let mut statement = self.connection.prepare_cached(&format!(
                 "SELECT {columns} FROM documents d
                  LEFT JOIN projects p ON p.id = d.project_id
                  WHERE d.trashed = 0 AND d.role IS NOT NULL AND (d.project_id IS NULL OR p.archived = 0){tags}
@@ -272,8 +277,15 @@ impl Workspace {
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let classified = classified();
         let columns = summary_columns();
-        let mut statement = self.connection.prepare(&format!(
-            "SELECT {columns} FROM documents d JOIN ({classified}{tags}) c ON c.id = d.id WHERE {condition} ORDER BY d.updated_at DESC, d.id LIMIT ?2 OFFSET ?3"
+        let mut statement = self.connection.prepare_cached(&format!(
+            "WITH page AS (
+                SELECT c.id AS doc_id, c.updated_at AS doc_updated_at
+                FROM ({classified}{tags}) c
+                WHERE {condition}
+                ORDER BY c.updated_at DESC, c.id LIMIT ?2 OFFSET ?3
+             )
+             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             ORDER BY page.doc_updated_at DESC, page.doc_id"
         ))?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
@@ -307,8 +319,15 @@ impl Workspace {
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let columns = summary_columns();
         let heading = crate::documents::HEADING;
-        let mut statement = self.connection.prepare(&format!(
-            "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags} ORDER BY lower({heading}), d.id LIMIT ?1 OFFSET ?2"
+        let mut statement = self.connection.prepare_cached(&format!(
+            "WITH page AS (
+                SELECT d.id AS doc_id, lower({heading}) AS doc_title
+                FROM documents d
+                WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags}
+                ORDER BY doc_title, d.id LIMIT ?1 OFFSET ?2
+             )
+             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             ORDER BY page.doc_title, page.doc_id"
         ))?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?
@@ -391,7 +410,7 @@ mod tests {
         .unwrap();
         assert!(!by_title_rows.is_empty());
         by_title_plan.assert_target_first_document_tickets_plan("documents_by_title_page", |sql| {
-            sql.contains("ORDER BY lower(")
+            sql.contains("ORDER BY page.doc_title")
         });
     }
 

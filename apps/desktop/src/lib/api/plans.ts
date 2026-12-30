@@ -1,219 +1,90 @@
-import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { invoke, toFailure } from "@/lib/api/bridge-failure";
-import { lazySchema } from "@/lib/api/lazy-schema";
-import { z } from "zod";
-import { ticketStatuses } from "@/lib/statuses";
-import { attachmentSchema } from "./attachments";
-import {
-  evidencePageSchema,
-  evidenceSchema,
-  statusCountsSchema,
-  ticketSchema,
-  type Evidence,
-  type EvidenceInput,
-} from "./client";
-import {
-  planFeedEntrySchema,
-  planRecordSchema,
-  planUpdateSchema,
-  type PlanFeedEntry,
-  type PlanRecord,
-  type PlanUpdate,
-} from "./plan-records";
-import { latestUpdateSchema } from "./progress";
-const planSchema = lazySchema(() =>
-  z.object({
-    id: z.string(),
-    name: z.string(),
-    archived: z.boolean(),
-    purpose: z.string().default(""),
-  }),
-);
-const activePlanCountsSchema = lazySchema(() => {
-  const outcome = z.union([
-    statusCountsSchema.omit({ counted: true, total: true }),
-    z
-      .object({ code: z.literal("failed"), message: z.string() })
-      .transform(toFailure),
-  ]);
-  return z.record(
-    z.string().min(1),
-    z.unknown().transform((value) => {
-      const parsed = outcome.safeParse(value);
-      return parsed.success ? parsed.data : new Error(parsed.error.message);
-    }),
-  );
-});
-const workGroupSchema = lazySchema(() =>
-  z.enum([
-    "In review",
-    "In progress",
-    "Ready",
-    "Blocked",
-    "Held by source",
-    "Done",
-    "Not counted",
-  ]),
-);
-const workBlockerSchema = lazySchema(() =>
-  ticketSchema.shape.prerequisites.element.extend({
-    inside_plan: z.boolean(),
-  }),
-);
-const workMemberSchema = lazySchema(() =>
-  z.object({
-    group: workGroupSchema,
-    unblocks: z.number().int().nonnegative(),
-    waits_on: z.array(workBlockerSchema),
-    section_order: z.number().int().nonnegative(),
-    strip_order: z.number().int().nonnegative().nullable(),
-  }),
-);
-const workSummarySchema = lazySchema(() =>
-  z.object({
-    ready: z.number().int().nonnegative(),
-    blocked: z.number().int().nonnegative(),
-    wrap_up: z.boolean(),
-    updated_at: z.string().nullable(),
-    latest_activity_at: z.iso.datetime({ offset: true }).nullable(),
-  }),
-);
-const flowSchema = lazySchema(() =>
-  z.object({
-    members: z.array(
-      z.object({
-        reference: z.string(),
-        title: z.string(),
-        status: z.enum(ticketStatuses),
-        project_status: projectStatusRefSchema.optional(),
-        availability: z.enum(["Ready", "Blocked"]).nullable(),
-      }),
-    ),
-    work: z
-      .object({
-        lanes: z.tuple([
-          z.array(z.string()),
-          z.array(z.string()),
-          z.array(z.string()),
-        ]),
-        edges: z.array(
-          z.object({ blocker: z.string(), dependent: z.string() }),
-        ),
-        undrawn: z.number().int().nonnegative(),
-        tickets: z.record(
-          z.string(),
-          z.object({
-            waits_on: z.array(workBlockerSchema),
-            blocks: z.array(z.string()),
-            cycle: z.boolean(),
-          }),
-        ),
-      })
-      .nullable(),
-    omitted: z.boolean(),
-  }),
-);
-const viewSchema = lazySchema(() =>
-  z.object({
-    plan: z.object({
-      ...planSchema.shape,
-      spec_document_id: z.string().nullable().default(null),
-    }),
-    documents: z
-      .array(
-        z.object({
-          id: z.string(),
-          heading: z.string(),
-          trashed: z.boolean(),
-          origin_ticket: z.string().nullish(),
-        }),
-      )
-      .default([]),
-    counts: z.object({
-      todo: z.number(),
-      in_progress: z.number(),
-      in_review: z.number(),
-      done: z.number(),
-      canceled: z.number(),
-      duplicate: z.number().default(0),
-    }),
-    latest_updates: z.record(z.string(), latestUpdateSchema).default({}),
-    status_since: z
-      .record(z.string(), z.iso.datetime({ offset: true }))
-      .default({}),
-    pull_request: z.string().nullable().default(null),
-    work: z
-      .object({
-        members: z.record(z.string(), workMemberSchema),
-        wrap_up: z.array(z.string()).nullable(),
-      })
-      .nullable()
-      .default(null),
-    work_summary: workSummarySchema.nullable().default(null),
-    members: z.array(
-      z.object({
-        id: ticketSchema.shape.id.optional(),
-        reference: z.string(),
-        title: z.string(),
-        status: z.string(),
-        project_status: projectStatusRefSchema.optional(),
-        project_id: z.string().nullable(),
-        availability: z.string().nullable().default(null),
-        prerequisites: ticketSchema.shape.prerequisites.default([]),
-        parent: ticketSchema.shape.parent.default(null),
-        children: ticketSchema.shape.children.default([]),
-        updated_at: ticketSchema.shape.updated_at,
-        latest_update: ticketSchema.shape.latest_update,
-      }),
-    ),
-  }),
-);
+import { g } from "@/lib/wire-guard";
+import type { Evidence, EvidenceInput } from "./client-evidence-schemas";
+import type { PlanFeedEntry, PlanRecord, PlanUpdate } from "./plan-records";
+import type {
+  Plan,
+  PlanActivity,
+  PlanCounts,
+  PlanFlowSnapshot,
+  PlanTicketFiles,
+  PlanWorkGroup,
+  PlanWorkMember,
+  PlanWorkSummary,
+  View,
+} from "./plans-lazy";
 
-const activitySchema = lazySchema(() => {
-  const common = {
-    reference: z.string(),
-    title: z.string(),
-    timestamp: z.iso.datetime({ offset: true }),
-    editing_agent: z.string().nullable(),
-  };
-  const status = z.enum(ticketStatuses);
-  return z.array(
-    z.discriminatedUnion("kind", [
-      z.object({
-        ...common,
-        kind: z.literal("status"),
-        from: status,
-        to: status,
-        from_project_status: projectStatusRefSchema.optional(),
-        to_project_status: projectStatusRefSchema.optional(),
-      }),
-      z.object({ ...common, kind: z.literal("joined") }),
-      z.object({ ...common, kind: z.literal("update"), brief: z.string() }),
-    ]),
-  );
+export type {
+  Plan,
+  PlanActivity,
+  PlanCounts,
+  PlanFlowSnapshot,
+  PlanTicketFiles,
+  PlanWorkGroup,
+  PlanWorkMember,
+  PlanWorkSummary,
+  View,
+};
+
+const activePlanCountItemSchema = g.object({
+  counted_statuses: g.record(g.string(), g.string()).optional(),
+  project_statuses: g.record(g.string(), g.number()).optional(),
+  todo: g.number().int().nonnegative(),
+  in_progress: g.number().int().nonnegative(),
+  in_review: g.number().int().nonnegative(),
+  done: g.number().int().nonnegative(),
+  canceled: g.number().int().nonnegative(),
+  duplicate: g.number().int().nonnegative(),
 });
 
-const filesSchema = lazySchema(() =>
-  z.array(
-    z.object({
-      reference: z.string(),
-      title: z.string(),
-      status: z.enum(ticketStatuses),
-      project_status: projectStatusRefSchema.optional(),
-      files: z.array(attachmentSchema).min(1),
-    }),
-  ),
+const activePlanOutcomeSchema = g.union([
+  activePlanCountItemSchema,
+  g
+    .object({ code: g.literal("failed"), message: g.string() })
+    .transform(toFailure),
+]);
+
+const activePlanCountsSchema = g.record(
+  g.string().min(1),
+  g.unknown().transform((value) => {
+    const parsed = activePlanOutcomeSchema.safeParse(value);
+    return parsed.success ? parsed.data : new Error(parsed.error.message);
+  }),
 );
 
-export type Plan = z.infer<typeof planSchema>;
-export type View = z.infer<typeof viewSchema>;
-export type PlanCounts = View["counts"];
-export type PlanWorkGroup = z.infer<typeof workGroupSchema>;
-export type PlanWorkMember = z.infer<typeof workMemberSchema>;
-export type PlanWorkSummary = z.infer<typeof workSummarySchema>;
-export type PlanFlowSnapshot = z.infer<typeof flowSchema>;
-export type PlanActivity = z.infer<typeof activitySchema>[number];
-export type PlanTicketFiles = z.infer<typeof filesSchema>[number];
+let resolvedLazy: typeof import("./plans-lazy") | null = null;
+let loadingLazy: Promise<typeof import("./plans-lazy")> | null = null;
+function loadLazy() {
+  if (resolvedLazy) return Promise.resolve(resolvedLazy);
+  return (loadingLazy ??= import("./plans-lazy")
+    .then((mod) => {
+      resolvedLazy = mod;
+      return mod;
+    })
+    .catch((err: unknown) => {
+      loadingLazy = null;
+      throw err;
+    }));
+}
+
+export function preloadPlansLazy(): Promise<void> {
+  return loadLazy().then(() => {});
+}
+
+async function parseLazy<T>(
+  raw: Promise<unknown>,
+  parse: (
+    parsers: (typeof import("./plans-lazy"))["plansLazyParsers"],
+    reply: unknown,
+  ) => T,
+): Promise<T> {
+  const loading = resolvedLazy ? null : loadLazy();
+  loading?.catch(() => {});
+  const reply = await raw;
+  const mod = resolvedLazy ?? (await loading!);
+  return parse(mod.plansLazyParsers, reply);
+}
+
 export const plansClient = {
   async activeCounts(ids: string[]) {
     return activePlanCountsSchema.parse(
@@ -221,13 +92,15 @@ export const plansClient = {
     );
   },
   async files(id: string) {
-    return filesSchema.parse(await invoke("plan_files", { id }));
+    return parseLazy(invoke("plan_files", { id }), (p, r) => p.files(r));
   },
   async openPullRequest(id: string, url: string) {
     await invoke("open_plan_pull_request", { id, url });
   },
   async activity(id: string, limit: number) {
-    return activitySchema.parse(await invoke("plan_activity", { id, limit }));
+    return parseLazy(invoke("plan_activity", { id, limit }), (p, r) =>
+      p.activity(r),
+    );
   },
   async setDocument(planId: string, documentId: string, present: boolean) {
     await invoke("set_plan_document", {
@@ -245,30 +118,32 @@ export const plansClient = {
     });
   },
   async flow(id: string) {
-    return flowSchema.parse(await invoke("plan_flow", { id }));
+    return parseLazy(invoke("plan_flow", { id }), (p, r) => p.flow(r));
   },
   async index(id: string) {
-    return viewSchema.parse(
-      await invoke("show_plan", {
+    return parseLazy(
+      invoke("show_plan", {
         id,
         limit: 0,
         offset: 0,
         includeMembers: false,
         workSummary: true,
       }),
+      (p, r) => p.view(r),
     );
   },
   async show(id: string, limit?: number, offset = 0, includeMembers = true) {
-    return viewSchema.parse(
-      await invoke("show_plan", {
+    return parseLazy(
+      invoke("show_plan", {
         id,
         ...(limit !== undefined && { limit, offset }),
         ...(!includeMembers && { includeMembers }),
       }),
+      (p, r) => p.view(r),
     );
   },
   async create(name: string) {
-    return planSchema.parse(await invoke("create_plan", { name }));
+    return parseLazy(invoke("create_plan", { name }), (p, r) => p.plan(r));
   },
   async change(id: string, name: string | null, archived: boolean | null) {
     await invoke("change_plan", { id, name, archived });
@@ -280,11 +155,11 @@ export const plansClient = {
     await invoke("set_plan", { reference, plan });
   },
   async record(planId: string): Promise<PlanRecord> {
-    return planRecordSchema.parse(await invoke("plan_record", { planId }));
+    return parseLazy(invoke("plan_record", { planId }), (p, r) => p.record(r));
   },
   async evidencePage(planId: string, offset: number) {
-    return evidencePageSchema.parse(
-      await invoke("plan_evidence_page", { planId, offset }),
+    return parseLazy(invoke("plan_evidence_page", { planId, offset }), (p, r) =>
+      p.evidencePage(r),
     );
   },
   async recordFeed(
@@ -293,19 +168,20 @@ export const plansClient = {
     offset = 0,
     updatesOnly?: boolean,
   ): Promise<PlanFeedEntry[]> {
-    return z.array(planFeedEntrySchema).parse(
-      await invoke("plan_record_feed", {
+    return parseLazy(
+      invoke("plan_record_feed", {
         planId,
         limit,
         offset,
         ...(updatesOnly !== undefined && { updatesOnly }),
       }),
+      (p, r) => p.recordFeed(r),
     );
   },
   async update(planId: string, id: string): Promise<PlanUpdate | null> {
-    return planUpdateSchema
-      .nullable()
-      .parse(await invoke("get_plan_update", { planId, id }));
+    return parseLazy(invoke("get_plan_update", { planId, id }), (p, r) =>
+      p.nullableUpdate(r),
+    );
   },
   async addUpdate(
     planId: string,
@@ -313,14 +189,15 @@ export const plansClient = {
     details?: string | null,
     existingDocumentId?: string | null,
   ): Promise<PlanUpdate> {
-    return planUpdateSchema.parse(
-      await invoke("add_plan_update", {
+    return parseLazy(
+      invoke("add_plan_update", {
         planId,
         brief,
         details: details ?? null,
         existingDocumentId: existingDocumentId ?? null,
         requestId: crypto.randomUUID(),
       }),
+      (p, r) => p.update(r),
     );
   },
   async editUpdate(
@@ -328,13 +205,14 @@ export const plansClient = {
     id: string,
     brief: string,
   ): Promise<PlanUpdate> {
-    return planUpdateSchema.parse(
-      await invoke("edit_plan_update", {
+    return parseLazy(
+      invoke("edit_plan_update", {
         planId,
         id,
         patch: { brief },
         requestId: crypto.randomUUID(),
       }),
+      (p, r) => p.update(r),
     );
   },
   async deleteUpdate(planId: string, id: string): Promise<void> {
@@ -349,12 +227,9 @@ export const plansClient = {
     input: EvidenceInput,
     requestId: string,
   ): Promise<Evidence> {
-    return evidenceSchema.parse(
-      await invoke("add_plan_evidence", {
-        planId,
-        input,
-        requestId,
-      }),
+    return parseLazy(
+      invoke("add_plan_evidence", { planId, input, requestId }),
+      (p, r) => p.evidence(r),
     );
   },
   async editEvidence(
@@ -363,13 +238,9 @@ export const plansClient = {
     input: EvidenceInput,
     requestId: string,
   ): Promise<Evidence> {
-    return evidenceSchema.parse(
-      await invoke("edit_plan_evidence", {
-        planId,
-        id,
-        input,
-        requestId,
-      }),
+    return parseLazy(
+      invoke("edit_plan_evidence", { planId, id, input, requestId }),
+      (p, r) => p.evidence(r),
     );
   },
   async deleteEvidence(
@@ -377,11 +248,7 @@ export const plansClient = {
     id: string,
     requestId: string,
   ): Promise<void> {
-    await invoke("delete_plan_evidence", {
-      planId,
-      id,
-      requestId,
-    });
+    await invoke("delete_plan_evidence", { planId, id, requestId });
   },
   async setFile(
     planId: string,

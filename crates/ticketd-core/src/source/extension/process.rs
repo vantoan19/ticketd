@@ -24,8 +24,8 @@ use super::{
     logs::ExtensionLog,
     redaction::Redactions,
     wire::{
-        CancelMethod, CancelNotification, CancelParams, JsonRpc, ProgressNotification,
-        REQUEST_CANCELED, Response, RpcErrorExt,
+        CancelMethod, CancelNotification, CancelParams, Failure, JsonRpc, ProgressMethod,
+        ProgressParams, REQUEST_CANCELED, Response, RpcError, RpcErrorExt, Success,
     },
 };
 
@@ -109,6 +109,35 @@ impl CallControl<'_> {
 enum Inbound {
     Progress(RefreshProgress),
     Reply(Response<Value>),
+}
+
+#[derive(Default)]
+enum Present<T> {
+    #[default]
+    Absent,
+    Value(T),
+}
+
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Present<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::deserialize(deserializer).map(Self::Value)
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InboundEnvelope {
+    jsonrpc: JsonRpc,
+    #[serde(default)]
+    id: Present<u64>,
+    #[serde(default)]
+    result: Present<Value>,
+    #[serde(default)]
+    error: Present<RpcError>,
+    #[serde(default)]
+    method: Present<ProgressMethod>,
+    #[serde(default)]
+    params: Present<ProgressParams>,
 }
 
 pub(super) struct Process {
@@ -285,28 +314,50 @@ impl Process {
             line = self.stdout.read() => line?,
             _ = watch_for_exit(&mut self.child, polls) => return Err(Fault::Crash),
         };
-        if let Ok(progress) = serde_json::from_slice::<ProgressNotification>(&line)
-            && progress.params.id == id
-            && progress
-                .params
-                .total
-                .is_none_or(|total| progress.params.completed <= total)
-        {
-            let _ = (progress.jsonrpc, progress.method);
-            return Ok(Inbound::Progress(RefreshProgress {
-                completed: progress.params.completed,
-                total: progress.params.total,
-            }));
-        }
-        match serde_json::from_slice::<Response<Value>>(&line) {
-            Ok(Response::Success(reply)) if reply.id == id => {
-                let _ = reply.jsonrpc;
-                Ok(Inbound::Reply(Response::Success(reply)))
+        let envelope: InboundEnvelope = serde_json::from_slice(&line)
+            .map_err(|_| Fault::Framing("unexpected source extension stdout".into()))?;
+        match (
+            envelope.id,
+            envelope.result,
+            envelope.error,
+            envelope.method,
+            envelope.params,
+        ) {
+            (
+                Present::Absent,
+                Present::Absent,
+                Present::Absent,
+                Present::Value(method),
+                Present::Value(params),
+            ) if params.id == id && params.total.is_none_or(|total| params.completed <= total) => {
+                let _ = (envelope.jsonrpc, method);
+                Ok(Inbound::Progress(RefreshProgress {
+                    completed: params.completed,
+                    total: params.total,
+                }))
             }
-            Ok(Response::Failure(reply)) if reply.id == id => {
-                let _ = reply.jsonrpc;
-                Ok(Inbound::Reply(Response::Failure(reply)))
-            }
+            (
+                Present::Value(reply_id),
+                Present::Value(result),
+                Present::Absent,
+                Present::Absent,
+                Present::Absent,
+            ) if reply_id == id => Ok(Inbound::Reply(Response::Success(Success {
+                jsonrpc: envelope.jsonrpc,
+                id: reply_id,
+                result,
+            }))),
+            (
+                Present::Value(reply_id),
+                Present::Absent,
+                Present::Value(error),
+                Present::Absent,
+                Present::Absent,
+            ) if reply_id == id => Ok(Inbound::Reply(Response::Failure(Failure {
+                jsonrpc: envelope.jsonrpc,
+                id: reply_id,
+                error,
+            }))),
             _ => Err(Fault::Framing("unexpected source extension stdout".into())),
         }
     }

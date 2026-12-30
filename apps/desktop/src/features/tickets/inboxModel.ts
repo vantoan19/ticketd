@@ -6,25 +6,10 @@ import { progressBrief } from "./progress-brief";
 export type { Entry } from "@/lib/api/inbox";
 import type { Entry } from "@/lib/api/inbox";
 import type { Ticket } from "@/lib/api/client";
-import type { ChatStatus, ChatSummary } from "@/features/chats/client";
-import { needsYou as chatNeedsYou } from "@/features/chats/model";
-
-/**
- * Why the Ticket an Inbox entry names cannot be changed, or null when it can:
- * `undefined` is a Ticket not read yet, `null` one the core says is gone.
- * A reminder is the person's own and does not change the Ticket, so
- * `allowTrashed` lets a Ticket in Trash keep one (spec 4.6; the core allows it).
- */
-export function ticketUnavailable(
-  record: Ticket | null | undefined,
-  { allowTrashed = false }: { allowTrashed?: boolean } = {},
-): string | null {
-  if (record === undefined) return "The Ticket is still loading.";
-  if (record === null) return "The Ticket no longer exists.";
-  return record.trashed && !allowTrashed
-    ? "Restore the Ticket to reply or change it."
-    : null;
-}
+import type { ChatSummary } from "@/features/chats/client";
+import { ticketUnavailable } from "./ticket-availability";
+import { sameTransition, waitingChats } from "./inbox-attention-model";
+export { sameTransition, ticketUnavailable, waitingChats };
 
 /** A recognized closure is recorded by the owning source. */
 export function reviewClosingSource(ticket: Ticket | null | undefined) {
@@ -427,7 +412,6 @@ export function needsYou(
   }
   return false;
 }
-
 export function attentionGroup(
   entry: { read: boolean; timestamp: string },
   now: Date,
@@ -435,29 +419,4 @@ export function attentionGroup(
   return entry.read && dayGroup(entry.timestamp, now) !== "Today"
     ? "Earlier"
     : "Updates";
-}
-
-/** Chats waiting on the person: the Chat overview's own rule, deduplicated by Chat ID in first-seen order. */
-export function waitingChats<T extends { id: string; status: ChatStatus }>(
-  chats: T[],
-): T[] {
-  const seen = new Set<string>();
-  const waiting: T[] = [];
-  for (const chat of chats) {
-    if (!chatNeedsYou(chat.status) || seen.has(chat.id)) continue;
-    seen.add(chat.id);
-    waiting.push(chat);
-  }
-  return waiting;
-}
-
-/** Exact host transition identity for an explicitly restored review, without rewriting attribution. */
-export function sameTransition(first: HistoryEntry, second: HistoryEntry) {
-  return (
-    first.kind === second.kind &&
-    first.from_value === second.from_value &&
-    first.to_value === second.to_value &&
-    first.timestamp === second.timestamp &&
-    first.editing_agent === second.editing_agent
-  );
 }

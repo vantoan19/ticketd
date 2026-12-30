@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { useSteady } from "@/lib/steady";
 import {
   describeFailure,
   type FailureDescription,
@@ -122,7 +124,7 @@ export function RestorePointsProvider({ children }: { children: ReactNode }) {
     };
   }, [refresh]);
 
-  async function save() {
+  const save = useSteady(async () => {
     if (saving.current || daily) return;
     saving.current = true;
     setManual(true);
@@ -145,21 +147,21 @@ export function RestorePointsProvider({ children }: { children: ReactNode }) {
       saving.current = false;
       setManual(false);
     }
-  }
+  });
 
-  return (
-    <RestorePointsContext
-      value={{
-        listing,
-        busy: manual || daily,
-        saveFailure,
-        dailyFailure,
-        message,
-        save,
-        refresh,
-      }}
-    >
-      {children}
-    </RestorePointsContext>
+  const busy = manual || daily;
+  const value = useMemo(
+    () => ({
+      listing,
+      busy,
+      saveFailure,
+      dailyFailure,
+      message,
+      save,
+      refresh,
+    }),
+    [listing, busy, saveFailure, dailyFailure, message, save, refresh],
   );
+
+  return <RestorePointsContext value={value}>{children}</RestorePointsContext>;
 }

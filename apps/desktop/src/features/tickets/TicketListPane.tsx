@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -13,7 +14,6 @@ import {
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import { blur, exitTransition } from "@/lib/motion-tokens";
-import { ArchiveRestore, Layers, Ticket as TicketIcon, X } from "@/lib/icons";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Kbd } from "@/components/ui/kbd";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
@@ -34,24 +34,22 @@ import {
 import { HiddenContext } from "@/lib/workspace-reads";
 import { emptyCopy } from "@/lib/empty-copy";
 import { noun } from "@/lib/format";
-import {
-  usePlanAction,
-  type PlanViewState,
-} from "@/features/plans/usePlanView";
-import { PlanEmptyState } from "@/features/plans/PlanEmptyState";
+import type { PlanViewState } from "@/features/plans/usePlanView";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { plansClient } from "@/lib/api/plans";
 import { allowRemoval } from "@/lib/removal-guard";
-import { BulkControls } from "@/features/tickets/BulkControls";
-import { MarkDuplicateDialog } from "@/features/tickets/MarkDuplicateDialog";
+import { lazyView } from "@/app/lazy-view";
+import { useVisited } from "@/hooks/use-visited";
+import { LazyTicketContextMenuBody } from "@/features/tickets/TicketContextTarget";
+import { LazyMarkDuplicateDialog } from "@/features/tickets/LazyPickers";
 import { TicketFilters } from "@/features/tickets/TicketFilters";
 import { useListCascade } from "@/features/tickets/use-list-cascade";
 import {
   useFiltersMenu,
   type FiltersMenuState,
 } from "@/features/tickets/filters-menu";
-import { SourceFilter, SourceRefresh } from "@/features/tickets/SourceFilter";
 import { TicketList } from "@/features/tickets/TicketList";
-import { TicketBoard } from "./TicketBoard";
+import { LazyTicketBoard } from "./LazyTicketBoard";
 import { TicketLayoutAnchor } from "./TicketLayoutAnchor";
 import { BoardUnlocks } from "./BoardUnlocks";
 import {
@@ -73,6 +71,22 @@ import {
 
 const EMPTY_SELECTION: string[] = [];
 
+const LazyBulkControls = lazyView(() =>
+  import("@/features/tickets/BulkControls").then(
+    (module) => module.BulkControls,
+  ),
+);
+const LazySourceFilter = lazyView(() =>
+  import("@/features/tickets/SourceFilter").then(
+    (module) => module.SourceFilter,
+  ),
+);
+const LazySourceRefresh = lazyView(() =>
+  import("@/features/tickets/SourceFilter").then(
+    (module) => module.SourceRefresh,
+  ),
+);
+
 type Props = Parameters<typeof TicketListBody>[0];
 
 /**
@@ -93,6 +107,7 @@ function TicketListBody({
   bulk,
   listRef,
   planState,
+  planBoardEmpty,
   onOpen,
   onCreate,
   filtersMenu: sharedFiltersMenu,
@@ -109,7 +124,9 @@ function TicketListBody({
   workspace: TicketWorkspace;
   bulk: BulkEdit;
   listRef: RefObject<HTMLElement | null>;
-  planState: PlanViewState;
+  planState?: PlanViewState | undefined;
+  /** Plan-scoped empty board state, supplied lazily by PlanWorkspaceShell. */
+  planBoardEmpty?: ReactNode | undefined;
   onOpen: (reference: string, options?: RecordClickOptions) => void;
   onCreate: (trigger: HTMLButtonElement, status?: string) => void;
   /** The Plan header's Filters menu, which the chip row shares. */
@@ -290,7 +307,12 @@ function TicketListBody({
   const tabNavigator = navigator ? (selectedOverride ?? null) : null;
   // A Plan scope shows the Plan's own header instead of a plain title.
   const [markingDuplicate, setMarkingDuplicate] = useState(false);
-  const planAction = usePlanAction(planState);
+  const [duplicateMounted, setDuplicateMounted] = useState(false);
+  useEffect(() => {
+    if (workspace.layout === "board") {
+      void LazyTicketBoard.preload().catch(() => {});
+    }
+  }, [workspace.layout]);
   const lastRemoval = useRef(0);
   // The header's Filters menu and the chip row under it share one menu; in a
   // Plan scope the menu sits in the Plan header, which passes its state in.
@@ -302,7 +324,7 @@ function TicketListBody({
   const planWritable = scopedPlan !== undefined && !scopedPlan.archived;
   const removePlanTicket = useCallback(
     (ticket: BrowseTicket) => {
-      if (!scopedPlan) return null;
+      if (!scopedPlan || !planState) return null;
       return (
         <IconButton
           disabled={planState.pending}
@@ -314,22 +336,42 @@ function TicketListBody({
             if (!allowRemoval(lastRemoval)) return;
             const { reference } = ticket;
             const { id, name } = scopedPlan;
-            void planAction(
-              () => plansClient.setMember(reference, null),
-              `remove ${reference} from ${name}`,
-              {
-                message: `Removed ${reference} from ${name}`,
-                undo: () =>
-                  planState.apply(() => plansClient.setMember(reference, id)),
-              },
-            );
+            const runRemove = async () => {
+              try {
+                await planState.apply(() =>
+                  plansClient.setMember(reference, null),
+                );
+                statusLine.show({
+                  message: `Removed ${reference} from ${name}`,
+                  undo: () =>
+                    planState.apply(() => plansClient.setMember(reference, id)),
+                });
+              } catch (reason) {
+                const failure = describeFailure(
+                  reason,
+                  `remove ${reference} from ${name}`,
+                );
+                statusLine.show({
+                  tone: "error",
+                  message: `${failure.title}. ${failure.sentence}`,
+                  details: failure.details,
+                  ...(failure.action === "retry" && {
+                    action: {
+                      label: "Retry",
+                      run: () => void runRemove(),
+                    },
+                  }),
+                });
+              }
+            };
+            void runRemove();
           }}
         >
-          <X />
+          <DesktopIcon name="X" size="inherit" />
         </IconButton>
       );
     },
-    [scopedPlan, planState, planAction],
+    [scopedPlan, planState, statusLine],
   );
   const scopedProject =
     !trash && !scopedPlan
@@ -409,15 +451,17 @@ function TicketListBody({
     total === 0 &&
     tickets.length === 0 &&
     !filtered;
-  const visibleTickets = waiting
-    ? tickets
-    : tickets.filter(
-        (item) =>
-          filter === "all" ||
-          (filter === "unlinked"
-            ? item.project_id === null
-            : item.project_id === filter),
-      );
+  const visibleTickets = useMemo(
+    () =>
+      waiting || filter === "all"
+        ? tickets
+        : tickets.filter((item) =>
+            filter === "unlinked"
+              ? item.project_id === null
+              : item.project_id === filter,
+          ),
+    [waiting, filter, tickets],
+  );
   const visibleTicketsRef = useRef(visibleTickets);
   useEffect(() => {
     visibleTicketsRef.current = visibleTickets;
@@ -459,6 +503,13 @@ function TicketListBody({
     !trash &&
     viewMatches &&
     (bulk.selection.length > 0 || bulk.failure || bulk.notice || bulk.pending);
+  const bulkVisited = useVisited(
+    !trash &&
+      workspace.layout === "list" &&
+      viewMatches &&
+      (bulk.selection.length > 0 ||
+        Boolean(bulk.failure || bulk.notice || bulk.pending)),
+  );
   const filterProps = {
     ...filterPropsOf(workspace),
     menu: filtersMenu,
@@ -599,7 +650,7 @@ function TicketListBody({
     />
   ) : planScope ? (
     <EmptyState
-      icon={<Layers />}
+      icon={<DesktopIcon name="Layers" size="inherit" />}
       {...copyProps(
         emptyCopy(addDisabled ? "plan-archived" : "plan-empty", {
           name: scopedPlan?.name ?? scopeName,
@@ -611,7 +662,7 @@ function TicketListBody({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => planState.setAdding(true)}
+              onClick={() => planState?.setAdding(true)}
             >
               Add to Plan…
             </Button>
@@ -628,22 +679,22 @@ function TicketListBody({
     />
   ) : navigation.kind === "ready" ? (
     <EmptyState
-      icon={<TicketIcon />}
+      icon={<DesktopIcon name="Ticket" size="inherit" />}
       {...copyProps(emptyCopy("tickets-ready"))}
     />
   ) : navigation.kind === "progress" ? (
     <EmptyState
-      icon={<TicketIcon />}
+      icon={<DesktopIcon name="Ticket" size="inherit" />}
       {...copyProps(emptyCopy("tickets-progress"))}
     />
   ) : navigation.project === "unlinked" ? (
     <EmptyState
-      icon={<TicketIcon />}
+      icon={<DesktopIcon name="Ticket" size="inherit" />}
       {...copyProps(emptyCopy("tickets-no-project"))}
     />
   ) : navigation.project !== "all" ? (
     <EmptyState
-      icon={<TicketIcon />}
+      icon={<DesktopIcon name="Ticket" size="inherit" />}
       {...copyProps(
         emptyCopy(
           archivedProject ? "tickets-project-archived" : "tickets-project",
@@ -665,7 +716,7 @@ function TicketListBody({
     />
   ) : (
     <EmptyState
-      icon={<TicketIcon />}
+      icon={<DesktopIcon name="Ticket" size="inherit" />}
       {...copyProps(emptyCopy("tickets-first-run"))}
       action={
         <Button
@@ -689,6 +740,21 @@ function TicketListBody({
       ref={listRef}
       tabIndex={-1}
       aria-labelledby="tickets-heading"
+      onContextMenuCapture={() => {
+        void LazyTicketContextMenuBody.preload({ speculative: true }).catch(
+          () => {},
+        );
+      }}
+      onKeyDownCapture={(event) => {
+        if (
+          event.key === "ContextMenu" ||
+          (event.shiftKey && event.key === "F10")
+        ) {
+          void LazyTicketContextMenuBody.preload({ speculative: true }).catch(
+            () => {},
+          );
+        }
+      }}
       onFocusCapture={(event) => {
         lastFocused.current = event.target;
       }}
@@ -726,7 +792,7 @@ function TicketListBody({
               {archivedProject && (
                 <PaneHeaderButton
                   variant="outline"
-                  icon={<ArchiveRestore />}
+                  icon={<DesktopIcon name="ArchiveArrowUp" size="inherit" />}
                   label="Reactivate"
                   disabled={projectLifecycle.pending.has(archivedProject.id)}
                   onClick={(event) => {
@@ -740,7 +806,7 @@ function TicketListBody({
                 />
               )}
               {configuredSources.length > 0 && (
-                <SourceRefresh
+                <LazySourceRefresh
                   providers={configuredSources}
                   state={sourceRefresh}
                   tickets={tickets}
@@ -804,7 +870,7 @@ function TicketListBody({
         <>
           {!trash && (configuredSources.length > 0 || source !== "all") && (
             <>
-              <SourceFilter
+              <LazySourceFilter
                 value={source}
                 onChange={setSource}
                 counts={sourceCounts}
@@ -837,23 +903,18 @@ function TicketListBody({
               header and the Display menu stay put. */}
           <Presence mode="wait" initial={false}>
             {workspace.layout === "board" ? (
-              <TicketBoard
+              <LazyTicketBoard
                 key="board"
                 workspace={workspace}
                 visible={visible && !hidden}
                 reveal={workspace.revealReady ? workspace.reveal : null}
                 onRevealed={workspace.clearReveal}
                 empty={
-                  !boardEmpty ? null : scopedPlan &&
-                    !filtered &&
-                    planState.view?.members.length === 0 ? (
-                    <PlanEmptyState
-                      view={planState.view}
-                      onAdd={() => planState.setAdding(true)}
-                    />
-                  ) : (
-                    emptyView
-                  )
+                  !boardEmpty
+                    ? null
+                    : scopedPlan && !filtered && planBoardEmpty
+                      ? planBoardEmpty
+                      : emptyView
                 }
                 onOpen={onOpen}
                 {...(!addDisabled &&
@@ -977,9 +1038,10 @@ function TicketListBody({
                                 status: string,
                                 trigger: HTMLButtonElement,
                               ) => {
-                                if (status === "Duplicate")
+                                if (status === "Duplicate") {
+                                  setDuplicateMounted(true);
                                   setMarkingDuplicate(true);
-                                else onCreate(trigger, status);
+                                } else onCreate(trigger, status);
                               },
                             }),
                           },
@@ -1036,22 +1098,27 @@ function TicketListBody({
           </Presence>
         </>
       }
-      <MarkDuplicateDialog
-        open={markingDuplicate}
-        onOpenChange={setMarkingDuplicate}
-      />
+      {duplicateMounted && (
+        <LazyMarkDuplicateDialog
+          open={markingDuplicate}
+          onOpenChange={setMarkingDuplicate}
+        />
+      )}
       <ListOverlays>
-        {/* Mounted while the list owns or has no active bulk state so exit animation stays smooth. */}
-        {!trash && workspace.layout === "list" && viewMatches && (
-          <BulkControls
-            bulk={bulk}
-            visible={visibleTickets}
-            total={total}
-            matchingReferences={matchingReferences}
-            projects={projects}
-            plans={plans}
-          />
-        )}
+        {/* Mounted from first bulk activity onward so exit animation and completion notices stay smooth. */}
+        {!trash &&
+          workspace.layout === "list" &&
+          viewMatches &&
+          bulkVisited && (
+            <LazyBulkControls
+              bulk={bulk}
+              visible={visibleTickets}
+              total={total}
+              matchingReferences={matchingReferences}
+              projects={projects}
+              plans={plans}
+            />
+          )}
       </ListOverlays>
     </section>
   );

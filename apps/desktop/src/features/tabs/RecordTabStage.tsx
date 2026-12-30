@@ -1,5 +1,13 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
@@ -15,7 +23,11 @@ import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { useCopy } from "@/components/ui/use-copy";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { ArtifactTabStage } from "@/features/artifacts/chat/ArtifactTabStage";
+const ArtifactTabStage = lazy(() =>
+  import("@/features/artifacts/chat/ArtifactTabStage").then((module) => ({
+    default: module.ArtifactTabStage,
+  })),
+);
 import { PlanNavigation } from "@/features/documents/navigation";
 import { PlanOverview } from "@/features/plans/PlanOverview";
 import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overview-work";
@@ -660,15 +672,17 @@ export function RecordTabStage({
           onCloseTab={onCloseTab}
         />
       ) : recordKind === "artifact" && onVersion ? (
-        <ArtifactTabStage
-          key={id}
-          id={id}
-          version={version}
-          title={title}
-          active={active}
-          onVersion={onVersion}
-          onUpdateTitle={onUpdateTitle}
-        />
+        <Suspense fallback={null}>
+          <ArtifactTabStage
+            key={id}
+            id={id}
+            version={version}
+            title={title}
+            active={active}
+            onVersion={onVersion}
+            onUpdateTitle={onUpdateTitle}
+          />
+        </Suspense>
       ) : (
         <div
           className="main-tab-placeholder"

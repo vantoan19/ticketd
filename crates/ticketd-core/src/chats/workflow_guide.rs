@@ -11,8 +11,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    ChatLink, ChatLinkKind, DocumentRole, EffectiveGuideSource, EffectiveWorkflowGuide, Error,
-    Project, Workspace,
+    Chat, ChatLink, ChatLinkKind, DocumentRole, EffectiveGuideSource, EffectiveWorkflowGuide,
+    Error, Project, Workspace,
     instructions::{guide_display_title, selected_guide_on},
 };
 
@@ -76,11 +76,8 @@ fn hash(markdown: &str) -> String {
 
 fn stored(connection: &Connection, chat_id: &str) -> Result<Option<String>, Error> {
     connection
-        .query_row(
-            "SELECT workflow_guide FROM chats WHERE id = ?1",
-            [chat_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT workflow_guide FROM chats WHERE id = ?1")?
+        .query_row([chat_id], |row| row.get(0))
         .optional()?
         .ok_or_else(|| Error::ChatNotFound(chat_id.to_owned()))
 }
@@ -95,23 +92,22 @@ fn load_live_guide(
         None => (None, None),
     };
     Ok(connection
-        .query_row(
+        .prepare_cached(
             "SELECT d.id, d.title, d.body
              FROM documents d
              WHERE d.id = ?1 AND d.role = 'workflow_guide' AND d.trashed = 0",
-            [guide_id],
-            |row| {
-                let markdown: String = row.get(2)?;
-                Ok(ChatWorkflowGuide {
-                    document_id: row.get(0)?,
-                    title: guide_display_title(row.get::<_, Option<String>>(1)?.as_deref()),
-                    markdown_hash: hash(&markdown),
-                    markdown,
-                    project_id: project_id.clone(),
-                    project_name: project_name.clone(),
-                })
-            },
-        )
+        )?
+        .query_row([guide_id], |row| {
+            let markdown: String = row.get(2)?;
+            Ok(ChatWorkflowGuide {
+                document_id: row.get(0)?,
+                title: guide_display_title(row.get::<_, Option<String>>(1)?.as_deref()),
+                markdown_hash: hash(&markdown),
+                markdown,
+                project_id: project_id.clone(),
+                project_name: project_name.clone(),
+            })
+        })
         .optional()?)
 }
 
@@ -175,36 +171,36 @@ fn resolve_scope_project(
         };
         return Ok(Some((project, matched_by)));
     }
-    let mut linked_project_ids = BTreeSet::new();
+    let mut project_ids = Vec::new();
+    let mut ticket_ids = Vec::new();
     for link in links {
         match link.kind {
-            ChatLinkKind::Project => {
-                let active_id: Option<String> = connection
-                    .query_row(
-                        "SELECT id FROM projects WHERE id = ?1 AND archived = 0",
-                        [&link.id],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                if let Some(id) = active_id {
-                    linked_project_ids.insert(id);
-                }
-            }
-            ChatLinkKind::Ticket => {
-                let active_id: Option<String> = connection
-                    .query_row(
-                        "SELECT p.id FROM tickets t
-                         JOIN projects p ON p.id = t.project_id
-                         WHERE t.id = ?1 AND t.trashed = 0 AND p.archived = 0",
-                        [&link.id],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                if let Some(id) = active_id {
-                    linked_project_ids.insert(id);
-                }
-            }
+            ChatLinkKind::Project => project_ids.push(link.id.as_str()),
+            ChatLinkKind::Ticket => ticket_ids.push(link.id.as_str()),
             ChatLinkKind::Document | ChatLinkKind::Plan => {}
+        }
+    }
+    let mut linked_project_ids = BTreeSet::new();
+    if !project_ids.is_empty() {
+        let json = serde_json::to_string(&project_ids)?;
+        let mut statement = connection.prepare_cached(
+            "SELECT id FROM projects
+             WHERE id IN (SELECT value FROM json_each(?1)) AND archived = 0",
+        )?;
+        for id in statement.query_map([&json], |row| row.get::<_, String>(0))? {
+            linked_project_ids.insert(id?);
+        }
+    }
+    if !ticket_ids.is_empty() && linked_project_ids.len() <= 1 {
+        let json = serde_json::to_string(&ticket_ids)?;
+        let mut statement = connection.prepare_cached(
+            "SELECT DISTINCT p.id FROM tickets t
+             JOIN projects p ON p.id = t.project_id
+             WHERE t.id IN (SELECT value FROM json_each(?1))
+               AND t.trashed = 0 AND p.archived = 0",
+        )?;
+        for id in statement.query_map([&json], |row| row.get::<_, String>(0))? {
+            linked_project_ids.insert(id?);
         }
     }
     if linked_project_ids.len() == 1
@@ -218,21 +214,14 @@ fn resolve_scope_project(
     Ok(None)
 }
 
-fn resolve_chat_project_on(
+fn resolve_chat_project_for_folder(
     connection: &Connection,
     chat_id: &str,
+    execution_folder: &str,
     adding: &[ChatLink],
 ) -> Result<Option<Project>, Error> {
-    let execution_folder: String = connection
-        .query_row(
-            "SELECT execution_folder FROM chats WHERE id = ?1",
-            [chat_id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or_else(|| Error::ChatNotFound(chat_id.to_owned()))?;
     let worktree_id = crate::managed_worktrees::chat_worktree_id(connection, chat_id)?;
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT kind, target_id FROM chat_links WHERE chat_id = ?1 ORDER BY kind, target_id",
     )?;
     let mut links = Vec::new();
@@ -251,19 +240,30 @@ fn resolve_chat_project_on(
     }
     drop(statement);
     links.extend_from_slice(adding);
-    let folder = (!execution_folder.is_empty()).then(|| Path::new(&execution_folder));
+    let folder = (!execution_folder.is_empty()).then(|| Path::new(execution_folder));
     resolve_scope_project(connection, folder, worktree_id, &links)
         .map(|matched| matched.map(|(project, _)| project))
+}
+
+fn resolve_chat_project_on(
+    connection: &Connection,
+    chat_id: &str,
+    adding: &[ChatLink],
+) -> Result<Option<Project>, Error> {
+    let execution_folder: String = connection
+        .prepare_cached("SELECT execution_folder FROM chats WHERE id = ?1")?
+        .query_row([chat_id], |row| row.get(0))
+        .optional()?
+        .ok_or_else(|| Error::ChatNotFound(chat_id.to_owned()))?;
+    resolve_chat_project_for_folder(connection, chat_id, &execution_folder, adding)
 }
 
 /// Call in the transaction recording the first possible submission. SQL NULL
 /// is a Chat still waiting for its first submission; JSON null is frozen Workspace absence.
 pub(super) fn freeze(connection: &Connection, chat_id: &str) -> Result<(), Error> {
-    let pending: bool = connection.query_row(
-        "SELECT workflow_guide IS NULL FROM chats WHERE id = ?1",
-        [chat_id],
-        |row| row.get(0),
-    )?;
+    let pending: bool = connection
+        .prepare_cached("SELECT workflow_guide IS NULL FROM chats WHERE id = ?1")?
+        .query_row([chat_id], |row| row.get(0))?;
     if !pending {
         return Ok(());
     }
@@ -302,6 +302,18 @@ impl Workspace {
     /// unambiguous active linked Project / linked non-trashed ticket -> Workspace fallback).
     pub fn resolve_chat_project(&self, chat_id: &str) -> Result<Option<Project>, Error> {
         self.resolve_chat_project_with(chat_id, &[])
+    }
+
+    /// [`Self::resolve_chat_project`] reusing an already-loaded [`Chat`].
+    pub fn resolve_chat_project_for(&self, chat: &Chat) -> Result<Option<Project>, Error> {
+        self.read(|workspace| {
+            resolve_chat_project_for_folder(
+                &workspace.connection,
+                &chat.id,
+                &chat.execution_folder,
+                &[],
+            )
+        })
     }
 
     /// [`Workspace::resolve_chat_project`] once `adding` is linked, as a send does.
@@ -401,17 +413,14 @@ impl Workspace {
             };
             let current = workspace
                 .connection
-                .query_row(
-                    "SELECT body, role, trashed FROM documents WHERE id = ?1",
-                    [&guide.document_id],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, Option<DocumentRole>>(1)?,
-                            row.get::<_, bool>(2)?,
-                        ))
-                    },
-                )
+                .prepare_cached("SELECT body, role, trashed FROM documents WHERE id = ?1")?
+                .query_row([&guide.document_id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<DocumentRole>>(1)?,
+                        row.get::<_, bool>(2)?,
+                    ))
+                })
                 .optional()?;
             Ok(ChatWorkflowGuideView {
                 guide: Some(ChatWorkflowGuideStatus {

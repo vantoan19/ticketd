@@ -35,10 +35,11 @@ pub struct TicketRowPage {
     pub next_offset: Option<u32>,
 }
 
-use crate::{Error, Ticket, Workspace, listed_ticket_from_row, read_scope, relationships};
+use crate::{Error, Ticket, Workspace, read_scope, relationships};
 use crate::{Status, StatusCounts};
-use rusqlite::{Connection, params, params_from_iter, types::Value};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -373,14 +374,18 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// The tickets whose title, reference, body or an Activity brief the trigram indexes
-/// say may hold the phrase bound to the parameter `phrase` names, which is read twice. Every one of them is then
-/// checked with the comparison search has always made.
-fn trigram_hits(phrase: &str) -> String {
-    format!(
-        "SELECT ht.id FROM ticket_search_fts JOIN tickets ht ON ht.rowid = ticket_search_fts.rowid WHERE ticket_search_fts MATCH {phrase}
-         UNION SELECT ha.ticket_id FROM activity_search_fts JOIN activities ha ON ha.rowid = activity_search_fts.rowid WHERE activity_search_fts MATCH {phrase}"
-    )
+/// The ticket numbers (`rowid`s) whose title, reference, body or an Activity brief the
+/// trigram indexes say may hold the phrase bound to the parameter `phrase` names, which
+/// is read twice. Every one of them is then checked with the comparison search has always made.
+fn trigram_hits(phrase: &str, include_activities: bool) -> String {
+    if include_activities {
+        format!(
+            "SELECT rowid FROM ticket_search_fts WHERE ticket_search_fts MATCH {phrase}
+             UNION SELECT ht.number FROM activity_search_fts JOIN activities ha ON ha.rowid = activity_search_fts.rowid JOIN tickets ht ON ht.id = ha.ticket_id WHERE activity_search_fts MATCH {phrase}"
+        )
+    } else {
+        format!("SELECT rowid FROM ticket_search_fts WHERE ticket_search_fts MATCH {phrase}")
+    }
 }
 
 /// The `trashed` term of a page query. Newest first, a page reads tickets in number order
@@ -393,18 +398,330 @@ pub(crate) fn trashed_column(order: TicketOrder) -> &'static str {
     }
 }
 
-/// The `ORDER BY` of a page.
-fn order_by(
-    filter: &TicketFilter,
+fn has_non_status_filters(filter: &TicketFilter) -> bool {
+    !filter.query.is_empty()
+        || filter.project.is_some()
+        || filter.unlinked
+        || filter.workspace_status_scope
+        || filter.plan.is_some()
+        || filter.board_unmapped_status
+        || !filter.project_statuses.is_empty()
+        || !filter.tags.is_empty()
+        || !filter.tag_ids.is_empty()
+        || !filter.tag_groups.is_empty()
+        || filter.availability.is_some()
+        || filter.family.is_some()
+        || filter.source.is_some()
+        || !filter.fields.is_empty()
+        || filter.sort.is_some()
+}
+
+fn is_updated_desc(filter: &TicketFilter) -> bool {
+    filter
+        .sort
+        .as_ref()
+        .is_some_and(|s| s.by == "updated" && s.descending)
+}
+
+fn effective_order(filter: &TicketFilter, has_project_statuses: bool) -> TicketOrder {
+    if !has_project_statuses
+        && filter.status.is_some()
+        && filter.project_statuses.is_empty()
+        && ((filter.sort.is_none() && filter.fields.is_empty()) || is_updated_desc(filter))
+    {
+        TicketOrder::Newest
+    } else {
+        filter.order
+    }
+}
+
+fn trashed_column_for(filter: &TicketFilter, order: TicketOrder) -> &'static str {
+    if filter.plan.is_some() || (is_updated_desc(filter) && filter.project.is_none()) {
+        "t.trashed"
+    } else {
+        trashed_column(order)
+    }
+}
+
+/// The `(order_sql, outer_order)` of a page when no custom status columns affect workflow rank.
+fn simple_order_clauses(
+    order: TicketOrder,
     sorted: &crate::field_views::Sorted,
-    values: &mut Vec<Value>,
-) -> String {
-    match filter.order {
-        TicketOrder::Newest => format!(" ORDER BY {}", sorted.order),
+) -> (String, String) {
+    match order {
+        TicketOrder::Newest => (
+            format!(" ORDER BY {}", sorted.order),
+            format!(" ORDER BY {}", rewrite_outer_order(&sorted.outer_order)),
+        ),
         TicketOrder::Workflow => {
-            crate::status_columns::workflow_order_sql(filter, &sorted.order, values)
+            let status_order = Status::workflow_order_sql("t.status");
+            (
+                format!(" ORDER BY {status_order}, {}", sorted.order),
+                format!(
+                    " ORDER BY {status_order}, {}",
+                    rewrite_outer_order(&sorted.outer_order)
+                ),
+            )
         }
     }
+}
+
+/// Builds the `WITH page AS MATERIALIZED (...)` prefix and the outer `ORDER BY ...` suffix,
+/// appending any workflow-order bind parameters to `values` (before `LIMIT ? OFFSET ?`).
+fn page_cte_sql(
+    connection: &Connection,
+    filter: &TicketFilter,
+    sorted: &crate::field_views::Sorted,
+    workflow_layout: Option<&crate::status_columns::BoardStatusLayout>,
+    conditions: &str,
+    include_sort_value: bool,
+    values: &mut Vec<Value>,
+) -> Result<(String, String), Error> {
+    let order = effective_order(filter, workflow_layout.is_some());
+    let trashed = trashed_column_for(filter, order);
+    if order == TicketOrder::Workflow
+        && let Some(layout) = workflow_layout
+    {
+        let forward = if include_sort_value {
+            sorted.value_keys
+        } else {
+            ""
+        };
+        let order_sql = crate::status_columns::workflow_order_sql(
+            connection,
+            filter,
+            layout,
+            &sorted.order,
+            values,
+        )?;
+        let cte = format!(
+            "WITH page AS MATERIALIZED ( \
+                 SELECT _rowid{forward}, ROW_NUMBER() OVER () AS _pos FROM ( \
+                     SELECT t.rowid AS _rowid{} \
+                       FROM tickets t{} \
+                      WHERE {trashed} = 0{conditions}{order_sql} LIMIT ? OFFSET ? \
+                 ) \
+             )",
+            sorted.key_columns, sorted.join,
+        );
+        Ok((cte, " ORDER BY p._pos".to_owned()))
+    } else {
+        let (order_sql, outer_order) = simple_order_clauses(order, sorted);
+        let cte = format!(
+            "WITH page AS MATERIALIZED ( \
+                 SELECT t.rowid AS _rowid{} \
+                   FROM tickets t{} \
+                  WHERE {trashed} = 0{conditions}{order_sql} LIMIT ? OFFSET ? \
+             )",
+            sorted.key_columns, sorted.join,
+        );
+        Ok((cte, outer_order))
+    }
+}
+
+fn resolve_workflow_layout(
+    connection: &Connection,
+    filter: &TicketFilter,
+    presence: crate::hydrate::TablePresence,
+) -> Result<Option<crate::status_columns::BoardStatusLayout>, Error> {
+    if filter.order == TicketOrder::Workflow && presence.project_statuses {
+        let layout = crate::status_columns::board_layout(connection, filter)?;
+        Ok((!layout.columns.is_empty()).then_some(layout))
+    } else {
+        Ok(None)
+    }
+}
+
+const SPARSE_STATUS_PROBE_LIMIT: i64 = 512;
+const SPARSE_TAG_PROBE_LIMIT: i64 = 512;
+
+struct WorkflowBucket {
+    status: Status,
+    take: i64,
+    skip: i64,
+    use_index: bool,
+}
+
+fn probe_status_count(connection: &Connection, status: &str) -> Result<i64, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM tickets WHERE trashed = 0 AND status = ?1 LIMIT 512)",
+        )?
+        .query_row([status], |row| row.get(0))?)
+}
+
+fn workflow_status_counts(connection: &Connection) -> Result<[i64; 6], Error> {
+    let mut counts = [0_i64; 6];
+    let mut statement = connection
+        .prepare_cached("SELECT status, COUNT(*) FROM tickets WHERE trashed = 0 GROUP BY status")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let status: String = row.get(0)?;
+        let count: i64 = row.get(1)?;
+        if let Ok(status) = status.parse::<Status>() {
+            counts[status.workflow_rank() as usize] = count;
+        }
+    }
+    Ok(counts)
+}
+
+fn plan_workflow_buckets(counts: &[i64; 6], limit: i64, offset: i64) -> Vec<WorkflowBucket> {
+    let total: i64 = counts.iter().copied().sum();
+    if total == 0 || limit <= 0 || offset >= total {
+        return Vec::new();
+    }
+    let mut buckets = Vec::new();
+    let mut prior: i64 = 0;
+    let mut remaining = limit;
+    for (index, &status) in Status::WORKFLOW_ORDER.iter().enumerate() {
+        let cur_cnt = counts[index];
+        if cur_cnt <= 0 {
+            continue;
+        }
+        let bucket_end = prior.saturating_add(cur_cnt);
+        if bucket_end > offset && remaining > 0 {
+            let skip = (offset - prior).max(0);
+            let available = cur_cnt - skip;
+            let take = remaining.min(available);
+            if take > 0 {
+                let use_index = cur_cnt <= SPARSE_STATUS_PROBE_LIMIT
+                    || i128::from(skip + take) * i128::from(total)
+                        > i128::from(cur_cnt) * i128::from(cur_cnt) / 4;
+                buckets.push(WorkflowBucket {
+                    status,
+                    take,
+                    skip,
+                    use_index,
+                });
+                remaining -= take;
+                if remaining == 0 {
+                    break;
+                }
+            }
+        }
+        prior = bucket_end;
+    }
+    buckets
+}
+
+fn workflow_bucketed_inlined_sql(
+    outer_columns: &str,
+    activity_join: &str,
+    buckets: &[WorkflowBucket],
+) -> (String, Vec<Value>) {
+    if let [only] = buckets {
+        return (
+            fixed_status_inlined_sql(outer_columns, activity_join, only.use_index),
+            vec![
+                only.status.to_string().into(),
+                only.take.into(),
+                only.skip.into(),
+            ],
+        );
+    }
+    let mut arms = Vec::with_capacity(buckets.len());
+    let mut values = Vec::with_capacity(buckets.len() * 3);
+    for (pos, bucket) in buckets.iter().enumerate() {
+        let trashed = if bucket.use_index {
+            "t.trashed"
+        } else {
+            "+t.trashed"
+        };
+        arms.push(format!(
+            "SELECT * FROM ( \
+                 SELECT t.rowid AS _rowid, {pos} AS _bucket, t.number FROM tickets t \
+                  WHERE {trashed} = 0 AND t.status = ? \
+                  ORDER BY t.number DESC \
+                  LIMIT ? OFFSET ? \
+             )"
+        ));
+        values.push(bucket.status.to_string().into());
+        values.push(bucket.take.into());
+        values.push(bucket.skip.into());
+    }
+    let sql = format!(
+        "WITH page AS MATERIALIZED ({}) \
+         SELECT {outer_columns} \
+           FROM page p \
+           JOIN tickets t ON t.rowid = p._rowid \
+           {activity_join} \
+          ORDER BY p._bucket, p.number DESC",
+        arms.join(" UNION ALL ")
+    );
+    (sql, values)
+}
+
+fn fixed_status_inlined_sql(outer_columns: &str, activity_join: &str, use_index: bool) -> String {
+    let trashed = if use_index { "t.trashed" } else { "+t.trashed" };
+    format!(
+        "WITH page AS MATERIALIZED ( \
+             SELECT t.rowid AS _rowid, t.number FROM tickets t \
+              WHERE {trashed} = 0 AND t.status = ?1 \
+              ORDER BY t.number DESC \
+              LIMIT ?2 OFFSET ?3 \
+         ) \
+         SELECT {outer_columns} \
+           FROM page p \
+           JOIN tickets t ON t.rowid = p._rowid \
+           {activity_join} \
+          ORDER BY p.number DESC"
+    )
+}
+
+fn rewrite_outer_order(outer_order: &str) -> String {
+    outer_order
+        .replace("t._sk0", "p._sk0")
+        .replace("t._sk1", "p._sk1")
+}
+
+/// Four-table presence snapshot for filter conditions so empty auxiliary tables skip
+/// correlated subqueries in listing and counting queries alike.
+#[derive(Debug, Clone, Copy)]
+struct FilterPresence {
+    activities: bool,
+    external_ownership: bool,
+    dependencies: bool,
+    ticket_tags: bool,
+}
+
+impl From<crate::hydrate::TablePresence> for FilterPresence {
+    fn from(presence: crate::hydrate::TablePresence) -> Self {
+        Self {
+            activities: presence.activities,
+            external_ownership: presence.external_ownership,
+            dependencies: presence.dependencies,
+            ticket_tags: presence.ticket_tags,
+        }
+    }
+}
+
+impl FilterPresence {
+    fn probe(connection: &Connection) -> Result<Self, Error> {
+        Ok(connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM activities),
+                        EXISTS(SELECT 1 FROM external_ownership),
+                        EXISTS(SELECT 1 FROM dependencies),
+                        EXISTS(SELECT 1 FROM ticket_tags)",
+            )?
+            .query_row([], |row| {
+                Ok(Self {
+                    activities: row.get(0)?,
+                    external_ownership: row.get(1)?,
+                    dependencies: row.get(2)?,
+                    ticket_tags: row.get(3)?,
+                })
+            })?)
+    }
+}
+
+fn needs_filter_presence(filter: &TicketFilter) -> bool {
+    matches!(SearchQuery::of(&filter.query), SearchQuery::Long { .. })
+        || filter.availability.is_some()
+        || filter.source.is_some()
+        || !filter.tags.is_empty()
+        || !filter.tag_ids.is_empty()
+        || !filter.tag_groups.is_empty()
 }
 
 /// What a search for some text reads. A trigram index can only narrow a search for three
@@ -434,6 +751,228 @@ impl<'a> SearchQuery<'a> {
     }
 }
 
+/// Columns projected for [`TicketMetadata`] queries; matches [`ticket_metadata_from_row`].
+pub(crate) fn metadata_columns() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, {}",
+            crate::readiness::indicator_sql("t"),
+            crate::statuses::ref_sql("t")
+        )
+    })
+}
+
+fn metadata_columns_with(presence: crate::hydrate::TablePresence) -> String {
+    let status_col = if presence.project_statuses {
+        "t.project_status_id"
+    } else {
+        "NULL"
+    };
+    format!(
+        "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, {status_col}",
+        crate::readiness::indicator_sql_with(
+            "t",
+            presence.external_ownership,
+            presence.dependencies,
+        ),
+    )
+}
+
+fn ticket_metadata_raw_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(TicketMetadata, Option<String>)> {
+    let status: String = row.get(3)?;
+    Ok((
+        TicketMetadata {
+            id: row.get(0)?,
+            reference: row.get(1)?,
+            title: row.get(2)?,
+            status: status.parse().map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    3,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?,
+            trashed: row.get(4)?,
+            project_id: row.get(5)?,
+            plan_id: row.get(6)?,
+            availability: row.get(8)?,
+            updated_at: row.get(7)?,
+            project_status: None,
+            source: None,
+            prerequisites: None,
+        },
+        row.get(9)?,
+    ))
+}
+
+pub(crate) fn ticket_metadata_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<TicketMetadata> {
+    let status: String = row.get(3)?;
+    Ok(TicketMetadata {
+        id: row.get(0)?,
+        reference: row.get(1)?,
+        title: row.get(2)?,
+        status: status.parse().map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                3,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?,
+        trashed: row.get(4)?,
+        project_id: row.get(5)?,
+        plan_id: row.get(6)?,
+        availability: row.get(8)?,
+        updated_at: row.get(7)?,
+        project_status: row.get(9)?,
+        source: None,
+        prerequisites: None,
+    })
+}
+
+/// Hydrates bounded prerequisites (up to 50 per ticket) and source availability projections
+/// onto `items`. Returns `true` if any ticket had more than 50 prerequisites (omitted).
+pub(crate) fn hydrate_metadata_details(
+    tx: &Connection,
+    items: &mut [TicketMetadata],
+) -> Result<bool, Error> {
+    if items.is_empty() {
+        return Ok(false);
+    }
+    let presence = crate::hydrate::TablePresence::probe(tx)?;
+    hydrate_metadata_details_with(tx, items, presence)
+}
+
+fn hydrate_metadata_details_with(
+    tx: &Connection,
+    items: &mut [TicketMetadata],
+    presence: crate::hydrate::TablePresence,
+) -> Result<bool, Error> {
+    if items.is_empty() {
+        return Ok(false);
+    }
+    let ids_json = if presence.external_identities || presence.dependencies {
+        Some(serde_json::to_string(
+            &items
+                .iter()
+                .map(|ticket| ticket.id.as_str())
+                .collect::<Vec<_>>(),
+        )?)
+    } else {
+        None
+    };
+    let sourced: std::collections::HashSet<String> = if presence.external_identities
+        && let Some(ids_json) = ids_json.as_deref()
+    {
+        let mut sourced_stmt = tx.prepare_cached(
+            "SELECT ticket_id FROM external_identities WHERE ticket_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        sourced_stmt
+            .query_map([ids_json], |row| row.get(0))?
+            .collect::<Result<_, _>>()?
+    } else {
+        std::collections::HashSet::new()
+    };
+    let mut by_ticket: std::collections::HashMap<String, Vec<crate::relationships::Prerequisite>> =
+        std::collections::HashMap::new();
+    if presence.dependencies
+        && let Some(ids_json) = ids_json.as_deref()
+    {
+        let (project_col, status_col) = if presence.project_statuses {
+            ("t.project_id", "t.project_status_id")
+        } else {
+            ("NULL", "NULL")
+        };
+        let mut prereq_stmt = tx.prepare_cached(&format!(
+            "SELECT dependent_id, reference, title, status, trashed, project_id, project_status_id
+             FROM (
+                 SELECT d.dependent_id, t.reference, t.title, t.status, t.trashed, t.number,
+                        {project_col} AS project_id,
+                        {status_col} AS project_status_id,
+                        ROW_NUMBER() OVER (PARTITION BY d.dependent_id ORDER BY d.blocker_id) AS rn
+                 FROM dependencies d
+                 JOIN tickets t ON t.id = d.blocker_id
+                 WHERE d.dependent_id IN (SELECT value FROM json_each(?1))
+             )
+             WHERE rn <= 51
+             ORDER BY dependent_id, number",
+        ))?;
+        let mut raw: Vec<(
+            String,
+            crate::relationships::Prerequisite,
+            Option<String>,
+            Option<String>,
+        )> = prereq_stmt
+            .query_map([ids_json], |row| {
+                let status: String = row.get(3)?;
+                let status: Status = status.parse().map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        3,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?;
+                Ok((
+                    row.get::<_, String>(0)?,
+                    crate::relationships::Prerequisite {
+                        reference: row.get(1)?,
+                        title: row.get(2)?,
+                        trashed: row.get(4)?,
+                        project_status: None,
+                        unresolved: crate::readiness::unresolved(status),
+                        status,
+                    },
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            })?
+            .collect::<Result<_, _>>()?;
+        drop(prereq_stmt);
+        if presence.project_statuses && !raw.is_empty() {
+            let keys: Vec<_> = raw
+                .iter()
+                .map(|(_, blocker, project_id, stored)| {
+                    (project_id.as_deref(), blocker.status, stored.as_deref())
+                })
+                .collect();
+            let refs = crate::statuses::hydrate_refs(tx, &keys)?;
+            for ((_, blocker, _, _), status_ref) in raw.iter_mut().zip(refs) {
+                blocker.project_status = status_ref;
+            }
+        }
+        for (ticket_id, blocker, _, _) in raw {
+            by_ticket.entry(ticket_id).or_default().push(blocker);
+        }
+    }
+    let sourced_ids: Vec<&str> = if sourced.is_empty() {
+        Vec::new()
+    } else {
+        items
+            .iter()
+            .filter(|ticket| sourced.contains(&ticket.id))
+            .map(|ticket| ticket.id.as_str())
+            .collect()
+    };
+    let mut availability = if sourced_ids.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        crate::source::availability_projections(tx, &sourced_ids)?
+    };
+    let mut omitted = false;
+    for ticket in items {
+        ticket.source = availability.remove(&ticket.id);
+        let mut blockers = by_ticket.remove(&ticket.id).unwrap_or_default();
+        omitted |= blockers.len() > 50;
+        blockers.truncate(50);
+        ticket.prerequisites = Some(blockers);
+    }
+    Ok(omitted)
+}
+
 impl Workspace {
     /// The conditions a filter adds to `tickets t WHERE t.trashed = 0`, as `" AND ..."` clauses.
     /// Listing and counting share them, so a count always describes the tickets the list pages
@@ -442,8 +981,22 @@ impl Workspace {
         &self,
         filter: &TicketFilter,
     ) -> Result<(String, Vec<Value>), Error> {
+        let presence = if needs_filter_presence(filter) {
+            Some(FilterPresence::probe(&self.connection)?)
+        } else {
+            None
+        };
+        self.filter_conditions_with(filter, presence, true)
+    }
+
+    fn filter_conditions_with(
+        &self,
+        filter: &TicketFilter,
+        presence: Option<FilterPresence>,
+        drive_tags_always: bool,
+    ) -> Result<(String, Vec<Value>), Error> {
         if let Some(project) = &filter.project {
-            self.show_project(project)?;
+            crate::projects::exists(&self.connection, project)?;
         }
         if let Some(plan) = &filter.plan {
             crate::plans::get(&self.connection, plan)?;
@@ -458,15 +1011,30 @@ impl Workspace {
         match SearchQuery::of(&filter.query) {
             SearchQuery::Empty => {}
             SearchQuery::Short(query) => {
-                sql.push_str(" AND instr(lower(t.title), lower(?)) > 0");
-                values.push(query.to_owned().into());
+                sql.push_str(" AND instr(lower(t.title), ?) > 0");
+                values.push(query.to_ascii_lowercase().into());
             }
             SearchQuery::Long { text, phrase } => {
-                sql.push_str(&format!(" AND t.id IN ({}) AND (instr(lower(t.title), lower(?)) > 0 OR instr(lower(t.body), lower(?)) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), lower(?)) > 0))", trigram_hits("?")));
-                values.push(phrase.clone().into());
-                values.push(phrase.into());
-                for _ in 0..3 {
-                    values.push(text.to_owned().into());
+                let lower = text.to_ascii_lowercase();
+                let include_activities = presence.is_none_or(|p| p.activities);
+                if include_activities {
+                    sql.push_str(&format!(
+                        " AND t.number IN ({}) AND (instr(lower(t.title), ?) > 0 OR instr(lower(t.body), ?) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), ?) > 0))",
+                        trigram_hits("?", true)
+                    ));
+                    values.push(phrase.clone().into());
+                    values.push(phrase.into());
+                    values.push(lower.clone().into());
+                    values.push(lower.clone().into());
+                    values.push(lower.into());
+                } else {
+                    sql.push_str(&format!(
+                        " AND t.number IN ({}) AND (instr(lower(t.title), ?) > 0 OR instr(lower(t.body), ?) > 0)",
+                        trigram_hits("?", false)
+                    ));
+                    values.push(phrase.into());
+                    values.push(lower.clone().into());
+                    values.push(lower.into());
                 }
             }
         }
@@ -491,68 +1059,263 @@ impl Workspace {
             sql.push_str(&any);
             values.extend(more);
         }
-        for tag in &filter.tags {
-            let tag = tag.trim().to_lowercase();
-            if tag.is_empty() {
-                return Err(Error::EmptyTag);
+        let has_ticket_tags = presence.is_none_or(|p| p.ticket_tags);
+        let mut required_tags: Vec<String> = Vec::new();
+        let mut positive_groups: Vec<Vec<String>> = Vec::new();
+        let mut tags_impossible = false;
+        if !filter.tags.is_empty() {
+            let mut normalized = Vec::with_capacity(filter.tags.len());
+            for tag in &filter.tags {
+                let tag = tag.trim().to_lowercase();
+                if tag.is_empty() {
+                    return Err(Error::EmptyTag);
+                }
+                normalized.push(tag);
             }
-            sql.push_str(" AND EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name = ?)");
-            values.push(tag.into());
-        }
-        for tag_id in &filter.tag_ids {
-            sql.push_str(
-                " AND EXISTS (
-                    SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name =
-                        (SELECT tag_name FROM ticket_tag_definitions WHERE id = ?)
-                )",
-            );
-            values.push(tag_id.clone().into());
-        }
-        for group in &filter.tag_groups {
-            // The scalar subquery returns one tag ID or NULL, so NULL is the
-            // empty choice. A removed group cannot match an empty choice.
-            let choices: Vec<_> = group
-                .tag_ids
-                .iter()
-                .map(Some)
-                .chain(group.include_empty.then_some(None))
-                .collect();
-            if choices.is_empty() {
-                continue;
+            if has_ticket_tags {
+                for tag in normalized {
+                    if !required_tags.contains(&tag) {
+                        required_tags.push(tag);
+                    }
+                }
+            } else {
+                tags_impossible = true;
             }
-            sql.push_str(
-                " AND EXISTS (
-                    SELECT 1 FROM ticket_tag_groups g, json_each(?) choice
-                    WHERE g.id = ? AND (g.scope & 1) <> 0 AND choice.value IS (
-                        SELECT tag.id FROM ticket_tags tt
-                        JOIN ticket_tag_definitions tag ON tag.tag_name = tt.tag_name
-                        WHERE tt.ticket_id = t.id AND tag.group_id = g.id
-                    )
-                )",
-            );
-            values.push(serde_json::to_string(&choices)?.into());
-            values.push(group.group_id.clone().into());
+        }
+        if !filter.tag_ids.is_empty() {
+            if has_ticket_tags && !tags_impossible {
+                let mut lookup = self
+                    .connection
+                    .prepare_cached("SELECT tag_name FROM ticket_tag_definitions WHERE id = ?1")?;
+                for tag_id in &filter.tag_ids {
+                    let tag_name: Option<String> =
+                        lookup.query_row([tag_id], |row| row.get(0)).optional()?;
+                    match tag_name {
+                        Some(tag_name) => {
+                            if !required_tags.contains(&tag_name) {
+                                required_tags.push(tag_name);
+                            }
+                        }
+                        None => {
+                            tags_impossible = true;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                tags_impossible = true;
+            }
+        }
+        if !filter.tag_groups.is_empty() {
+            let mut group_exists_stmt = self.connection.prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM ticket_tag_groups WHERE id = ?1 AND (scope & 1) <> 0)",
+            )?;
+            let mut group_tags_stmt = self.connection.prepare_cached(
+                "SELECT id, tag_name FROM ticket_tag_definitions WHERE group_id = ?1",
+            )?;
+            for group in &filter.tag_groups {
+                if group.tag_ids.is_empty() && !group.include_empty {
+                    continue;
+                }
+                let active: bool =
+                    group_exists_stmt.query_row([&group.group_id], |row| row.get(0))?;
+                if !active {
+                    // A removed or out-of-scope group cannot match even an empty choice.
+                    tags_impossible = true;
+                    continue;
+                }
+                if !has_ticket_tags {
+                    if !group.include_empty {
+                        tags_impossible = true;
+                    }
+                    continue;
+                }
+                let mut wanted = Vec::new();
+                let mut excluded = Vec::new();
+                let mut rows = group_tags_stmt.query([&group.group_id])?;
+                while let Some(row) = rows.next()? {
+                    let id: String = row.get(0)?;
+                    let tag_name: String = row.get(1)?;
+                    if group.tag_ids.iter().any(|choice| choice == &id) {
+                        wanted.push(tag_name);
+                    } else {
+                        excluded.push(tag_name);
+                    }
+                }
+                if group.include_empty {
+                    // Each ticket holds at most one tag per group, so matching `wanted` or empty
+                    // is equivalent to holding none of the remaining tags in this group.
+                    match excluded.as_slice() {
+                        [] => {}
+                        [only] => {
+                            sql.push_str(" AND NOT EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name = ?)");
+                            values.push(only.clone().into());
+                        }
+                        _ => {
+                            sql.push_str(" AND NOT EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name IN (SELECT value FROM json_each(?)))");
+                            values.push(serde_json::to_string(&excluded)?.into());
+                        }
+                    }
+                } else {
+                    match wanted.as_slice() {
+                        [] => tags_impossible = true,
+                        [only] => {
+                            if !required_tags.contains(only) {
+                                required_tags.push(only.clone());
+                            }
+                        }
+                        _ => positive_groups.push(wanted),
+                    }
+                }
+            }
+        }
+        if tags_impossible {
+            sql.push_str(" AND 0");
+        } else if !required_tags.is_empty() || !positive_groups.is_empty() {
+            let mut tag_counts: std::collections::HashMap<String, i64> =
+                std::collections::HashMap::new();
+            let mut empty_match = false;
+            let mut live_groups: Vec<(Vec<String>, i64)> = Vec::new();
+            {
+                let mut probe_stmt = self.connection.prepare_cached(
+                    "SELECT COUNT(*) FROM (SELECT 1 FROM ticket_tags WHERE tag_name = ?1 LIMIT 512)",
+                )?;
+                let mut probe_tag = |tag: &str| -> Result<i64, Error> {
+                    if let Some(&count) = tag_counts.get(tag) {
+                        return Ok(count);
+                    }
+                    let count: i64 = probe_stmt.query_row([tag], |row| row.get(0))?;
+                    tag_counts.insert(tag.to_owned(), count);
+                    Ok(count)
+                };
+                for tag in &required_tags {
+                    if probe_tag(tag)? == 0 {
+                        empty_match = true;
+                        break;
+                    }
+                }
+                if !empty_match {
+                    for wanted in positive_groups {
+                        let mut live = Vec::with_capacity(wanted.len());
+                        let mut sum_count: i64 = 0;
+                        for tag in wanted {
+                            let count = probe_tag(&tag)?;
+                            if count > 0 {
+                                sum_count = sum_count.saturating_add(count);
+                                live.push(tag);
+                            }
+                        }
+                        match live.len() {
+                            0 => {
+                                empty_match = true;
+                                break;
+                            }
+                            1 => {
+                                if let Some(only) = live.into_iter().next()
+                                    && !required_tags.contains(&only)
+                                {
+                                    required_tags.push(only);
+                                }
+                            }
+                            _ => live_groups.push((live, sum_count)),
+                        }
+                    }
+                }
+            }
+            if empty_match {
+                sql.push_str(" AND 0");
+            } else {
+                let best_req = required_tags
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, tag)| tag_counts.get(tag).copied().map(|cnt| (idx, cnt)))
+                    .min_by_key(|&(_, cnt)| cnt);
+                let best_grp = live_groups
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, (_, cnt))| (idx, *cnt))
+                    .min_by_key(|&(_, cnt)| cnt);
+                let mut drive_req: Option<usize> = None;
+                let mut drive_grp: Option<usize> = None;
+                match (best_req, best_grp) {
+                    (Some((req_idx, req_cnt)), Some((grp_idx, grp_cnt))) => {
+                        if req_cnt <= grp_cnt {
+                            if drive_tags_always || req_cnt < SPARSE_TAG_PROBE_LIMIT {
+                                drive_req = Some(req_idx);
+                            }
+                        } else if drive_tags_always || grp_cnt < SPARSE_TAG_PROBE_LIMIT {
+                            drive_grp = Some(grp_idx);
+                        }
+                    }
+                    (Some((req_idx, req_cnt)), None) => {
+                        if drive_tags_always || req_cnt < SPARSE_TAG_PROBE_LIMIT {
+                            drive_req = Some(req_idx);
+                        }
+                    }
+                    (None, Some((grp_idx, grp_cnt))) => {
+                        if drive_tags_always || grp_cnt < SPARSE_TAG_PROBE_LIMIT {
+                            drive_grp = Some(grp_idx);
+                        }
+                    }
+                    (None, None) => {}
+                }
+                for (idx, tag) in required_tags.into_iter().enumerate() {
+                    if drive_req == Some(idx) {
+                        sql.push_str(" AND t.id IN (SELECT tt.ticket_id FROM ticket_tags tt WHERE tt.tag_name = ?)");
+                    } else {
+                        sql.push_str(" AND EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name = ?)");
+                    }
+                    values.push(tag.into());
+                }
+                for (idx, (wanted, _)) in live_groups.into_iter().enumerate() {
+                    if drive_grp == Some(idx) {
+                        sql.push_str(" AND t.id IN (SELECT tt.ticket_id FROM ticket_tags tt WHERE tt.tag_name IN (SELECT value FROM json_each(?)))");
+                    } else {
+                        sql.push_str(" AND EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_name IN (SELECT value FROM json_each(?)))");
+                    }
+                    values.push(serde_json::to_string(&wanted)?.into());
+                }
+            }
         }
         if let Some(availability) = filter.availability {
+            let has_external_ownership = presence.is_none_or(|p| p.external_ownership);
+            let has_dependencies = presence.is_none_or(|p| p.dependencies);
             sql.push_str(" AND ");
             sql.push_str(&match availability {
-                Availability::Ready => crate::readiness::ready_sql("t"),
-                Availability::Blocked => crate::readiness::blocked_sql("t"),
+                Availability::Ready => {
+                    crate::readiness::ready_sql_with("t", has_external_ownership, has_dependencies)
+                }
+                Availability::Blocked => crate::readiness::blocked_sql_with(
+                    "t",
+                    has_external_ownership,
+                    has_dependencies,
+                ),
             });
         }
         if let Some(family) = family {
-            sql.push_str(" AND (t.id = ? OR EXISTS (SELECT 1 FROM ticket_parents p WHERE p.parent_id = ? AND p.child_id = t.id))");
+            sql.push_str(
+                " AND t.id IN (SELECT ? UNION SELECT p.child_id FROM ticket_parents p WHERE p.parent_id = ?)",
+            );
             values.push(family.clone().into());
             values.push(family.into());
         }
+        let has_external_ownership = presence.is_none_or(|p| p.external_ownership);
         match &filter.source {
             None => {}
-            Some(crate::source::SourceFilter::Local) => sql.push_str(
-                " AND NOT EXISTS (SELECT 1 FROM external_ownership o WHERE o.ticket_id = t.id AND o.authority = 'external')",
-            ),
+            Some(crate::source::SourceFilter::Local) => {
+                if has_external_ownership {
+                    sql.push_str(
+                        " AND NOT EXISTS (SELECT 1 FROM external_ownership o WHERE o.ticket_id = t.id AND o.authority = 'external')",
+                    );
+                }
+            }
             Some(crate::source::SourceFilter::Provider(provider)) => {
-                sql.push_str(" AND EXISTS (SELECT 1 FROM external_ownership o JOIN external_identities i ON i.ticket_id = o.ticket_id WHERE o.ticket_id = t.id AND o.authority = 'external' AND i.provider = ?)");
-                values.push(provider.clone().into());
+                if has_external_ownership {
+                    sql.push_str(" AND EXISTS (SELECT 1 FROM external_ownership o JOIN external_identities i ON i.ticket_id = o.ticket_id WHERE o.ticket_id = t.id AND o.authority = 'external' AND i.provider = ?)");
+                    values.push(provider.clone().into());
+                } else {
+                    sql.push_str(" AND 0");
+                }
             }
         }
         let (by_field, more) = crate::field_views::conditions(&self.connection, filter)?;
@@ -565,25 +1328,98 @@ impl Workspace {
     /// Each individual tag and every active group must match.
     pub fn find_tickets(&self, filter: &TicketFilter) -> Result<Vec<Ticket>, Error> {
         read_scope::run(&self.connection, |connection| {
-            let (conditions, mut values) = self.filter_conditions(filter)?;
-            let trashed = trashed_column(filter.order);
-            let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number FROM tickets t WHERE {trashed} = 0{conditions}",
-                crate::readiness::indicator_sql("t")
-            );
-            let sorted = crate::field_views::sorted(connection, filter)?;
-            sql.push_str(&order_by(filter, &sorted, &mut values));
-            values.extend(sorted.order_values);
-            sql.push_str(" LIMIT ? OFFSET ?");
-            values.push(i64::from(filter.limit.clamp(1, 100)).into());
-            values.push(i64::from(filter.offset).into());
-            let mut statement = connection.prepare_cached(&sql)?;
-            let mut tickets = statement
-                .query_map(params_from_iter(values), listed_ticket_from_row)?
-                .collect::<Result<Vec<_>, _>>()?;
-            crate::hydrate::hydrate(connection, &mut tickets)?;
-            Ok(tickets)
+            let presence = crate::hydrate::TablePresence::probe(connection)?;
+            self.find_tickets_on(connection, filter, presence)
         })
+    }
+
+    fn find_tickets_on(
+        &self,
+        connection: &Connection,
+        filter: &TicketFilter,
+        presence: crate::hydrate::TablePresence,
+    ) -> Result<Vec<Ticket>, Error> {
+        let indicator = crate::readiness::indicator_sql_with(
+            "t",
+            presence.external_ownership,
+            presence.dependencies,
+        );
+        let (meta_cols, activity_join) = crate::hydrate::inlined_meta_sql("t", presence);
+        let outer_columns = format!(
+            "t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, \
+             {indicator}, t.number AS local_number, {meta_cols}"
+        );
+        let workflow_layout = resolve_workflow_layout(connection, filter, presence)?;
+        let has_workflow_columns = workflow_layout.is_some();
+        let limit = i64::from(filter.limit.clamp(1, 100));
+        let offset = i64::from(filter.offset);
+        let (sql, values): (String, Vec<Value>) = if filter.order == TicketOrder::Workflow
+            && filter.status.is_none()
+            && !has_non_status_filters(filter)
+            && !has_workflow_columns
+        {
+            let counts = workflow_status_counts(connection)?;
+            let buckets = plan_workflow_buckets(&counts, limit, offset);
+            if buckets.is_empty() {
+                return Ok(Vec::new());
+            }
+            workflow_bucketed_inlined_sql(&outer_columns, &activity_join, &buckets)
+        } else if let Some(status) = filter.status
+            && !has_non_status_filters(filter)
+            && (filter.order == TicketOrder::Newest || !has_workflow_columns)
+        {
+            let status_name = status.to_string();
+            let probe = probe_status_count(connection, &status_name)?;
+            if probe == 0 || (probe < SPARSE_STATUS_PROBE_LIMIT && probe <= offset) {
+                return Ok(Vec::new());
+            }
+            let use_index =
+                probe < SPARSE_STATUS_PROBE_LIMIT || offset >= SPARSE_STATUS_PROBE_LIMIT;
+            (
+                fixed_status_inlined_sql(&outer_columns, &activity_join, use_index),
+                vec![status_name.into(), limit.into(), offset.into()],
+            )
+        } else {
+            let (conditions, mut values) =
+                self.filter_conditions_with(filter, Some(presence.into()), false)?;
+            let sorted = crate::field_views::sorted(connection, filter)?;
+            let (page_cte, outer_order) = page_cte_sql(
+                connection,
+                filter,
+                &sorted,
+                workflow_layout.as_ref(),
+                &conditions,
+                false,
+                &mut values,
+            )?;
+            let sql = format!(
+                "{page_cte} \
+                 SELECT {outer_columns} \
+                   FROM page p \
+                   JOIN tickets t ON t.rowid = p._rowid \
+                   {activity_join}{outer_order}"
+            );
+            values.splice(0..0, sorted.join_values);
+            values.push(limit.into());
+            values.push(offset.into());
+            (sql, values)
+        };
+        let mut statement = connection.prepare_cached(&sql)?;
+        let pairs = statement
+            .query_map(
+                params_from_iter(values),
+                crate::hydrate::listed_ticket_with_meta_from_row,
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(statement);
+        let mut tickets = Vec::with_capacity(pairs.len());
+        let mut flags = Vec::with_capacity(pairs.len());
+        for (ticket, meta_flags) in pairs {
+            tickets.push(ticket);
+            flags.push(meta_flags);
+        }
+        crate::hydrate::hydrate_inlined_with_presence(connection, &mut tickets, &flags, presence)?;
+        Ok(tickets)
     }
 
     /// The `limit` tickets out of the Trash whose content or organization changed last,
@@ -615,74 +1451,164 @@ impl Workspace {
         look_ahead: bool,
     ) -> Result<TicketRowPage, Error> {
         let limit = filter.limit.clamp(1, 100);
+        let fetch_limit = i64::from(limit) + i64::from(look_ahead);
+        let offset = i64::from(filter.offset);
         read_scope::run(&self.connection, |connection| {
-            let (conditions, mut values) = self.filter_conditions(filter)?;
-            let trashed = trashed_column(filter.order);
-            let sorted = crate::field_views::sorted(connection, filter)?;
-            let status = crate::statuses::ref_sql("t");
-            let fields = crate::fields::row_sql("t");
-            // SQLite checks these uncorrelated guards once per page.
-            let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id,
-                        t.plan_id, t.updated_at, {}, t.number,
-                        CASE WHEN EXISTS (SELECT 1 FROM project_statuses) THEN {status} END,
-                        {},
-                        CASE WHEN EXISTS (SELECT 1 FROM ticket_field_values)
-                             THEN {fields} ELSE '[]' END,
-                        {}
-                   FROM tickets t WHERE {trashed} = 0{conditions}",
-                crate::readiness::indicator_sql("t"),
+            let presence = crate::hydrate::TablePresence::probe(connection)?;
+            let workflow_layout = resolve_workflow_layout(connection, filter, presence)?;
+            let has_workflow_columns = workflow_layout.is_some();
+            let status_col = if presence.project_statuses {
+                "t.project_status_id"
+            } else {
+                "NULL"
+            };
+            let base_columns = format!(
+                "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {status_col}, {}",
+                crate::readiness::indicator_sql_with(
+                    "t",
+                    presence.external_ownership,
+                    presence.dependencies,
+                ),
                 crate::assigned_agent::ref_sql("t"),
-                sorted.value
             );
-            sql.push_str(&order_by(filter, &sorted, &mut values));
-            // The row's own column comes before the conditions.
-            values.splice(0..0, sorted.value_values);
-            values.extend(sorted.order_values);
-            sql.push_str(" LIMIT ? OFFSET ?");
-            values.push((i64::from(limit) + i64::from(look_ahead)).into());
-            values.push(i64::from(filter.offset).into());
+            let (sql, values): (String, Vec<Value>) = if filter.order == TicketOrder::Workflow
+                && filter.status.is_none()
+                && !has_non_status_filters(filter)
+                && !has_workflow_columns
+            {
+                let counts = workflow_status_counts(connection)?;
+                let buckets = plan_workflow_buckets(&counts, fetch_limit, offset);
+                if buckets.is_empty() {
+                    return Ok(TicketRowPage {
+                        rows: Vec::new(),
+                        next_offset: None,
+                    });
+                }
+                let columns = format!("{base_columns}, NULL");
+                workflow_bucketed_inlined_sql(&columns, "", &buckets)
+            } else if let Some(status) = filter.status
+                && !has_non_status_filters(filter)
+                && (filter.order == TicketOrder::Newest || !has_workflow_columns)
+            {
+                let status_name = status.to_string();
+                let probe = probe_status_count(connection, &status_name)?;
+                if probe == 0 || (probe < SPARSE_STATUS_PROBE_LIMIT && probe <= offset) {
+                    return Ok(TicketRowPage {
+                        rows: Vec::new(),
+                        next_offset: None,
+                    });
+                }
+                let use_index =
+                    probe < SPARSE_STATUS_PROBE_LIMIT || offset >= SPARSE_STATUS_PROBE_LIMIT;
+                let columns = format!("{base_columns}, NULL");
+                (
+                    fixed_status_inlined_sql(&columns, "", use_index),
+                    vec![status_name.into(), fetch_limit.into(), offset.into()],
+                )
+            } else {
+                let (conditions, mut values) =
+                    self.filter_conditions_with(filter, Some(presence.into()), false)?;
+                let sorted = crate::field_views::sorted(connection, filter)?;
+                let (page_cte, outer_order) = page_cte_sql(
+                    connection,
+                    filter,
+                    &sorted,
+                    workflow_layout.as_ref(),
+                    &conditions,
+                    true,
+                    &mut values,
+                )?;
+                let sql = format!(
+                    "{page_cte} \
+                     SELECT {base_columns}, {} \
+                       FROM page p \
+                       JOIN tickets t ON t.rowid = p._rowid{outer_order}",
+                    sorted.value,
+                );
+                values.splice(0..0, sorted.join_values);
+                values.push(fetch_limit.into());
+                values.push(offset.into());
+                values.extend(sorted.value_values);
+                (sql, values)
+            };
             let mut statement = connection.prepare_cached(&sql)?;
-            let mut rows = statement
+            let pairs = statement
                 .query_map(params_from_iter(values), |row| {
-                    Ok(TicketRow {
-                        id: row.get(0)?,
-                        reference: row.get(1)?,
-                        title: row.get(2)?,
-                        status: row.get::<_, String>(3)?.parse().map_err(|error| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                3,
-                                rusqlite::types::Type::Text,
-                                Box::new(error),
-                            )
-                        })?,
-                        trashed: row.get(4)?,
-                        project_id: row.get(5)?,
-                        plan_id: row.get(6)?,
-                        updated_at: row.get(7)?,
-                        availability: row.get(8)?,
-                        local_number: row.get(9)?,
-                        project_status: row.get(10)?,
-                        assigned_agent: row.get(11)?,
-                        fields: row.get::<_, crate::fields::RowFields>(12)?.0,
-                        tags: Vec::new(),
-                        latest_update: None,
-                        source: None,
-                        parent: None,
-                        duplicate_of: None,
-                        prerequisites: PrerequisiteCounts::default(),
-                        first_unresolved: None,
-                        publication_pending: false,
-                        cover_image: None,
-                        sort_value: row.get(13)?,
-                    })
+                    Ok((
+                        TicketRow {
+                            id: row.get(0)?,
+                            reference: row.get(1)?,
+                            title: row.get(2)?,
+                            status: row.get::<_, String>(3)?.parse().map_err(|error| {
+                                rusqlite::Error::FromSqlConversionFailure(
+                                    3,
+                                    rusqlite::types::Type::Text,
+                                    Box::new(error),
+                                )
+                            })?,
+                            trashed: row.get(4)?,
+                            project_id: row.get(5)?,
+                            plan_id: row.get(6)?,
+                            updated_at: row.get(7)?,
+                            availability: row.get(8)?,
+                            local_number: row.get(9)?,
+                            project_status: None,
+                            assigned_agent: row.get(11)?,
+                            fields: Vec::new(),
+                            tags: Vec::new(),
+                            latest_update: None,
+                            source: None,
+                            parent: None,
+                            duplicate_of: None,
+                            prerequisites: PrerequisiteCounts::default(),
+                            first_unresolved: None,
+                            publication_pending: false,
+                            cover_image: None,
+                            sort_value: row.get(12)?,
+                        },
+                        row.get::<_, Option<String>>(10)?,
+                    ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
             let next_offset =
-                (rows.len() > limit as usize).then(|| filter.offset.saturating_add(limit));
-            rows.truncate(limit as usize);
-            crate::hydrate::rows(connection, &mut rows)?;
+                (pairs.len() > limit as usize).then(|| filter.offset.saturating_add(limit));
+            let take = pairs.len().min(limit as usize);
+            let mut rows = Vec::with_capacity(take);
+            let mut stored_status_ids = if presence.project_statuses {
+                Vec::with_capacity(take)
+            } else {
+                Vec::new()
+            };
+            for (row, stored_status_id) in pairs.into_iter().take(take) {
+                rows.push(row);
+                if presence.project_statuses {
+                    stored_status_ids.push(stored_status_id);
+                }
+            }
+            if !rows.is_empty() && presence.project_statuses {
+                let keys: Vec<_> = rows
+                    .iter()
+                    .zip(&stored_status_ids)
+                    .map(|(row, stored)| (row.project_id.as_deref(), row.status, stored.as_deref()))
+                    .collect();
+                let refs = crate::statuses::hydrate_refs(connection, &keys)?;
+                for (row, status_ref) in rows.iter_mut().zip(refs) {
+                    row.project_status = status_ref;
+                }
+            }
+            if !rows.is_empty() && presence.ticket_field_values {
+                let ids = serde_json::to_string(
+                    &rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                )?;
+                let mut fields_by_ticket = crate::fields::of_tickets(connection, &ids)?;
+                for row in &mut rows {
+                    if let Some(fields) = fields_by_ticket.remove(&row.id) {
+                        row.fields = fields;
+                    }
+                }
+            }
+            crate::hydrate::rows_with_presence(connection, &mut rows, presence)?;
             Ok(TicketRowPage { rows, next_offset })
         })
     }
@@ -698,72 +1624,120 @@ impl Workspace {
         prerequisites: bool,
     ) -> Result<TicketMetadataPage, Error> {
         read_scope::run(&self.connection, |tx| {
-            let (conditions, mut values) = self.filter_conditions(filter)?;
-            let trashed = trashed_column(filter.order);
-            let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, {} FROM tickets t WHERE {trashed} = 0{conditions}",
-                crate::readiness::indicator_sql("t"),
-                crate::statuses::ref_sql("t")
-            );
-            if let Some(selection) = selection {
-                let (column, named) = match selection {
-                    MetadataSelection::Ids(ids) => ("id", ids),
-                    MetadataSelection::References(references) => ("reference", references),
-                };
-                if named.len() > 250 {
-                    return Err(Error::InvalidBatch(
-                        "Metadata selection exceeds 250 identities".into(),
+            let presence = crate::hydrate::TablePresence::probe(tx)?;
+            let workflow_layout = resolve_workflow_layout(tx, filter, presence)?;
+            let has_workflow_columns = workflow_layout.is_some();
+            let columns = metadata_columns_with(presence);
+            let limit = i64::from(filter.limit.clamp(1, 100));
+            let offset = i64::from(filter.offset);
+            let (sql, values): (String, Vec<Value>) = if selection.is_none()
+                && filter.order == TicketOrder::Workflow
+                && filter.status.is_none()
+                && !has_non_status_filters(filter)
+                && !has_workflow_columns
+            {
+                let counts = workflow_status_counts(tx)?;
+                let buckets = plan_workflow_buckets(&counts, limit, offset);
+                if buckets.is_empty() {
+                    return Ok(TicketMetadataPage {
+                        items: Vec::new(),
+                        omitted: false,
+                    });
+                }
+                workflow_bucketed_inlined_sql(&columns, "", &buckets)
+            } else if selection.is_none()
+                && let Some(status) = filter.status
+                && !has_non_status_filters(filter)
+                && (filter.order == TicketOrder::Newest || !has_workflow_columns)
+            {
+                let status_name = status.to_string();
+                let probe = probe_status_count(tx, &status_name)?;
+                if probe == 0 || (probe < SPARSE_STATUS_PROBE_LIMIT && probe <= offset) {
+                    return Ok(TicketMetadataPage {
+                        items: Vec::new(),
+                        omitted: false,
+                    });
+                }
+                let use_index =
+                    probe < SPARSE_STATUS_PROBE_LIMIT || offset >= SPARSE_STATUS_PROBE_LIMIT;
+                (
+                    fixed_status_inlined_sql(&columns, "", use_index),
+                    vec![status_name.into(), limit.into(), offset.into()],
+                )
+            } else {
+                let (mut conditions, mut values) =
+                    self.filter_conditions_with(filter, Some(presence.into()), false)?;
+                if let Some(selection) = selection {
+                    let (column, named) = match selection {
+                        MetadataSelection::Ids(ids) => ("id", ids),
+                        MetadataSelection::References(references) => ("reference", references),
+                    };
+                    if named.len() > 250 {
+                        return Err(Error::InvalidBatch(
+                            "Metadata selection exceeds 250 identities".into(),
+                        ));
+                    }
+                    values.push(serde_json::to_string(named)?.into());
+                    conditions.push_str(&format!(
+                        " AND t.{column} IN (SELECT value FROM json_each(?))"
                     ));
                 }
-                sql.push_str(&format!(
-                    " AND t.{column} IN ({})",
-                    vec!["?"; named.len()].join(",")
-                ));
-                values.extend(named.iter().cloned().map(Value::from));
-            }
-            let sorted = crate::field_views::sorted(tx, filter)?;
-            sql.push_str(&order_by(filter, &sorted, &mut values));
-            values.extend(sorted.order_values);
-            sql.push_str(" LIMIT ? OFFSET ?");
-            values.push(i64::from(filter.limit.clamp(1, 100)).into());
-            values.push(i64::from(filter.offset).into());
-            let mut statement = tx.prepare(&sql)?;
-            let mut items = statement
-                .query_map(params_from_iter(values), |row| {
-                    let status: String = row.get(3)?;
-                    Ok(TicketMetadata {
-                        id: row.get(0)?,
-                        reference: row.get(1)?,
-                        title: row.get(2)?,
-                        status: status.parse().map_err(|error| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                3,
-                                rusqlite::types::Type::Text,
-                                Box::new(error),
-                            )
-                        })?,
-                        trashed: row.get(4)?,
-                        project_id: row.get(5)?,
-                        plan_id: row.get(6)?,
-                        availability: row.get(8)?,
-                        updated_at: row.get(7)?,
-                        project_status: row.get(9)?,
-                        source: None,
-                        prerequisites: None,
-                    })
-                })?
+                let sorted = crate::field_views::sorted(tx, filter)?;
+                let (page_cte, outer_order) = page_cte_sql(
+                    tx,
+                    filter,
+                    &sorted,
+                    workflow_layout.as_ref(),
+                    &conditions,
+                    false,
+                    &mut values,
+                )?;
+                let sql = format!(
+                    "{page_cte} \
+                     SELECT {columns} \
+                       FROM page p \
+                       JOIN tickets t ON t.rowid = p._rowid{outer_order}"
+                );
+                values.splice(0..0, sorted.join_values);
+                values.push(limit.into());
+                values.push(offset.into());
+                (sql, values)
+            };
+            let mut statement = tx.prepare_cached(&sql)?;
+            let pairs = statement
+                .query_map(params_from_iter(values), ticket_metadata_raw_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
-            let mut omitted = false;
-            for ticket in &mut items {
-                if prerequisites {
-                    ticket.source = crate::source::availability_projection(tx, &ticket.id)?;
-                    let mut blockers = relationships::prerequisites(tx, &ticket.id, Some(51))?;
-                    omitted |= blockers.len() > 50;
-                    blockers.truncate(50);
-                    ticket.prerequisites = Some(blockers);
+            let mut items = Vec::with_capacity(pairs.len());
+            let mut stored_status_ids = if presence.project_statuses {
+                Vec::with_capacity(pairs.len())
+            } else {
+                Vec::new()
+            };
+            for (item, stored_status_id) in pairs {
+                items.push(item);
+                if presence.project_statuses {
+                    stored_status_ids.push(stored_status_id);
                 }
             }
+            if !items.is_empty() && presence.project_statuses {
+                let keys: Vec<_> = items
+                    .iter()
+                    .zip(&stored_status_ids)
+                    .map(|(item, stored)| {
+                        (item.project_id.as_deref(), item.status, stored.as_deref())
+                    })
+                    .collect();
+                let refs = crate::statuses::hydrate_refs(tx, &keys)?;
+                for (item, status_ref) in items.iter_mut().zip(refs) {
+                    item.project_status = status_ref;
+                }
+            }
+            let omitted = if prerequisites {
+                hydrate_metadata_details_with(tx, &mut items, presence)?
+            } else {
+                false
+            };
             Ok(TicketMetadataPage { items, omitted })
         })
     }
@@ -774,16 +1748,36 @@ impl Workspace {
         filter: &TicketFilter,
     ) -> Result<Vec<TicketWithUpdate>, Error> {
         read_scope::run(&self.connection, |tx| {
-            self.find_tickets(filter)?
+            let presence = crate::hydrate::TablePresence::probe(tx)?;
+            let tickets = self.find_tickets_on(tx, filter, presence)?;
+            if tickets.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut updates = if presence.activities {
+                let with_activity: Vec<&str> = tickets
+                    .iter()
+                    .filter(|ticket| ticket.latest_update.is_some())
+                    .map(|ticket| ticket.id.as_str())
+                    .collect();
+                if with_activity.is_empty() {
+                    std::collections::HashMap::new()
+                } else {
+                    let ids = crate::hydrate::Ids::of(with_activity)?;
+                    crate::hydrate::latest_eligible_updates(tx, &ids)?
+                }
+            } else {
+                std::collections::HashMap::new()
+            };
+            Ok(tickets
                 .into_iter()
                 .map(|ticket| {
-                    let latest_update = crate::activities::latest(tx, &ticket.id)?;
-                    Ok(TicketWithUpdate {
+                    let latest_update = updates.remove(&ticket.id).and_then(|mut list| list.pop());
+                    TicketWithUpdate {
                         ticket,
                         latest_update,
-                    })
+                    }
                 })
-                .collect()
+                .collect())
         })
     }
 
@@ -820,42 +1814,88 @@ impl Workspace {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<Ticket>, Error> {
-        let (matched, phrase) = match SearchQuery::of(query) {
+        let search = SearchQuery::of(query);
+        let phrase = match search {
             SearchQuery::Empty => return Ok(Vec::new()),
-            SearchQuery::Short(_) => (
-                "(instr(lower(t.reference), lower(?1)) > 0 OR instr(lower(t.title), lower(?1)) > 0)"
-                    .to_owned(),
-                None,
-            ),
-            SearchQuery::Long { phrase, .. } => (
-                format!(
-                    "t.id IN ({}) AND (instr(lower(t.reference), lower(?1)) > 0 OR instr(lower(t.title), lower(?1)) > 0 OR instr(lower(t.body), lower(?1)) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), lower(?1)) > 0))",
-                    trigram_hits("?6")
-                ),
-                Some(phrase),
-            ),
+            SearchQuery::Short(_) => None,
+            SearchQuery::Long { phrase, .. } => Some(phrase),
         };
+        let lower_query = query.to_ascii_lowercase();
         read_scope::run(&self.connection, |connection| {
             if let Some(id) = project {
-                self.show_project(id)?;
+                crate::projects::exists(connection, id)?;
             }
-            let mut statement = connection.prepare_cached(&format!(
-            "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number FROM tickets t WHERE t.trashed = 0 AND (?2 IS NULL OR t.project_id = ?2) AND (?3 = 0 OR t.project_id IS NULL) AND {matched} ORDER BY CASE WHEN lower(t.reference) = lower(?1) OR lower(substr(t.reference, 3)) = lower(?1) THEN 0 WHEN instr(lower(t.reference), lower(?1)) > 0 THEN 1 ELSE 2 END, t.number DESC LIMIT ?4 OFFSET ?5",
-            crate::readiness::indicator_sql("t")
-        ))?;
-            let limit = limit.clamp(1, 100);
-            let rows = match &phrase {
-                Some(phrase) => statement.query_map(
-                    params![query, project, unlinked, limit, offset, phrase],
-                    listed_ticket_from_row,
-                )?,
-                None => statement.query_map(
-                    params![query, project, unlinked, limit, offset],
-                    listed_ticket_from_row,
-                )?,
+            let (project_clause, phrase_param) = match (project, unlinked) {
+                (Some(_), true) => return Ok(Vec::new()),
+                (Some(_), false) => (" AND t.project_id = ?4", "?5"),
+                (None, true) => (" AND t.project_id IS NULL", "?4"),
+                (None, false) => ("", "?4"),
             };
-            let mut tickets = rows.collect::<Result<Vec<_>, _>>()?;
-            crate::hydrate::hydrate(connection, &mut tickets)?;
+            let presence = crate::hydrate::TablePresence::probe(connection)?;
+            let matched = if phrase.is_none() {
+                "(instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0)".to_owned()
+            } else if presence.activities {
+                format!(
+                    "t.number IN ({}) AND (instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0 OR instr(lower(t.body), ?1) > 0 OR EXISTS (SELECT 1 FROM activities n WHERE n.ticket_id = t.id AND instr(lower(n.brief), ?1) > 0))",
+                    trigram_hits(phrase_param, true)
+                )
+            } else {
+                format!(
+                    "t.number IN ({}) AND (instr(lower(t.reference), ?1) > 0 OR instr(lower(t.title), ?1) > 0 OR instr(lower(t.body), ?1) > 0)",
+                    trigram_hits(phrase_param, false)
+                )
+            };
+            let (meta_cols, activity_join) = crate::hydrate::inlined_meta_sql("t", presence);
+            let mut statement = connection.prepare_cached(&format!(
+                "WITH page AS MATERIALIZED ( \
+                     SELECT t.rowid AS _rowid, t.number, \
+                            CASE WHEN lower(t.reference) = ?1 OR lower(substr(t.reference, 3)) = ?1 THEN 0 \
+                                 WHEN instr(lower(t.reference), ?1) > 0 THEN 1 \
+                                 ELSE 2 END AS _rank \
+                       FROM tickets t \
+                      WHERE t.trashed = 0{project_clause} AND {matched} \
+                      ORDER BY _rank, t.number DESC \
+                      LIMIT ?2 OFFSET ?3 \
+                 ) \
+                 SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number, {meta_cols} \
+                   FROM page p \
+                   JOIN tickets t ON t.rowid = p._rowid \
+                   {activity_join} \
+                  ORDER BY p._rank, p.number DESC",
+                crate::readiness::indicator_sql_with(
+                    "t",
+                    presence.external_ownership,
+                    presence.dependencies,
+                )
+            ))?;
+            let limit = i64::from(limit.clamp(1, 100));
+            let offset = i64::from(offset);
+            let mut values: Vec<Value> = vec![lower_query.into(), limit.into(), offset.into()];
+            if let Some(id) = project {
+                values.push(id.to_owned().into());
+            }
+            if let Some(phrase) = phrase {
+                values.push(phrase.into());
+            }
+            let pairs = statement
+                .query_map(
+                    params_from_iter(values),
+                    crate::hydrate::listed_ticket_with_meta_from_row,
+                )?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(statement);
+            let mut tickets = Vec::with_capacity(pairs.len());
+            let mut flags = Vec::with_capacity(pairs.len());
+            for (ticket, meta_flags) in pairs {
+                tickets.push(ticket);
+                flags.push(meta_flags);
+            }
+            crate::hydrate::hydrate_inlined_with_presence(
+                connection,
+                &mut tickets,
+                &flags,
+                presence,
+            )?;
             Ok(tickets)
         })
     }
@@ -1161,7 +2201,7 @@ mod tests {
                     assert_eq!(row.local_number, full.ticket.local_number.unwrap());
                 }
                 assert!(
-                    full_trace.statement_count() >= 50 && rows_trace.statement_count() < 10,
+                    full_trace.statement_count() < 15 && rows_trace.statement_count() < 10,
                     "{:?}, {bytes} description bytes: {} full SELECTs, {} compact SELECTs",
                     filter.status,
                     full_trace.statement_count(),

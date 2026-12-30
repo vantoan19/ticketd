@@ -104,14 +104,42 @@ pub(crate) fn keeping_profile<T>(
 ) -> Result<T, Error> {
     let before = profile(&crate::agents::read_agent(connection, agent_id)?);
     let result = change()?;
-    if profile(&crate::agents::read_agent(connection, agent_id)?) != before {
+    let after = crate::agents::read_agent(connection, agent_id)?;
+    record_if_changed(connection, agent_id, before, &after, cause)?;
+    Ok(result)
+}
+
+/// Like [`keeping_profile`], passing the already-read Agent into `change` and borrowing the
+/// updated Agent from its result to avoid redundant `read_agent` queries.
+pub(crate) fn keeping_profile_with<T>(
+    connection: &Connection,
+    agent_id: &str,
+    cause: RevisionCause,
+    change: impl FnOnce(Agent) -> Result<T, Error>,
+    after: impl FnOnce(&T) -> &Agent,
+) -> Result<T, Error> {
+    let current = crate::agents::read_agent(connection, agent_id)?;
+    let before = profile(&current);
+    let result = change(current)?;
+    record_if_changed(connection, agent_id, before, after(&result), cause)?;
+    Ok(result)
+}
+
+fn record_if_changed(
+    connection: &Connection,
+    agent_id: &str,
+    before: AgentChanges,
+    after: &Agent,
+    cause: RevisionCause,
+) -> Result<(), Error> {
+    if profile(after) != before {
         let before = ProposedChange::Agent {
             agent_id: Some(agent_id.to_owned()),
             changes: before,
         };
         remember(connection, agent_id, &before, cause)?;
     }
-    Ok(result)
+    Ok(())
 }
 
 const COLUMNS: &str = "id, configuration, cause, replaced_at";

@@ -1,10 +1,17 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { useContext } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
+import {
+  BrowserClientContext,
+  browserSupportClient,
+  isBrowserSupportedPlatform,
+  isWindowsPlatform,
+  useBrowserSupported,
+  type BrowserSupportClient,
+} from "@/lib/api/browser-support";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
-import { workspaceClient } from "@/lib/api/workspace";
 import type { BrowserBounds as WireBrowserBounds } from "@/lib/api/bindings/BrowserBounds";
 import type { BrowserEvent as WireBrowserEvent } from "@/lib/api/bindings/BrowserEvent";
 import type { BrowserPermissionKind as WireBrowserPermissionKind } from "@/lib/api/bindings/BrowserPermissionKind";
@@ -217,7 +224,6 @@ const browserEventSchema = lazySchema(() =>
   ]),
 );
 
-const supportedSchema = lazySchema(() => z.boolean());
 const closedTabsCountSchema = lazySchema(() => z.number().int().nonnegative());
 const unsolicitedPopupUrlSchema = lazySchema(() => z.string().nullable());
 
@@ -279,8 +285,7 @@ export interface OpenBrowserTabParams {
   visible: boolean;
 }
 
-export interface BrowserClient {
-  isSupported: () => Promise<boolean>;
+export interface BrowserClient extends BrowserSupportClient {
   openTab: (params: OpenBrowserTabParams) => Promise<BrowserTabInfo>;
   navigate: (tabId: string, url: string) => Promise<BrowserTabInfo>;
   goBack: (tabId: string) => Promise<void>;
@@ -294,7 +299,6 @@ export interface BrowserClient {
   closeOwnerTabs: (owner: MainObjectOwner) => Promise<number>;
   openUnsolicitedPopup: (tabId: string) => Promise<string | null>;
   clearBrowsingData: () => Promise<void>;
-  openExternalUrl: (url: string) => Promise<void>;
   /** Answers a `permission-requested` event; the answer is remembered per site. */
   answerPermission: (requestId: string, allow: boolean) => Promise<void>;
   /** Answers an `external-app-requested` event. */
@@ -314,37 +318,10 @@ export interface BrowserClient {
   ) => Promise<BrowserEventUnlisten>;
 }
 
-/**
- * Synchronous platform fallback used before the native `browser_is_supported`
- * answer arrives (or in non-Tauri browser previews). Returns `false` on Linux
- * so the Browser setting never flashes before hiding there.
- */
-export function isBrowserSupportedPlatform(): boolean {
-  const platform =
-    typeof navigator === "undefined" ? "" : navigator.platform || "";
-  return !/linux/i.test(platform);
-}
-
-/**
- * Returns whether the current desktop OS is Windows (for "Show in Explorer"
- * vs "Show in Finder" labels).
- */
-export function isWindowsPlatform(): boolean {
-  const platform =
-    typeof navigator === "undefined" ? "" : navigator.platform || "";
-  return /win/i.test(platform);
-}
+export { isBrowserSupportedPlatform, isWindowsPlatform, useBrowserSupported };
 
 export const browserClient: BrowserClient = {
-  async isSupported(): Promise<boolean> {
-    try {
-      const value = await invoke("browser_is_supported");
-      const parsed = supportedSchema.safeParse(value);
-      return parsed.success ? parsed.data : isBrowserSupportedPlatform();
-    } catch {
-      return isBrowserSupportedPlatform();
-    }
-  },
+  isSupported: browserSupportClient.isSupported,
   async openTab(params: OpenBrowserTabParams): Promise<BrowserTabInfo> {
     return browserTabInfoSchema.parse(
       await invoke("browser_open_tab", {
@@ -405,17 +382,7 @@ export const browserClient: BrowserClient = {
   async clearBrowsingData(): Promise<void> {
     await invoke("browser_clear_browsing_data");
   },
-  async openExternalUrl(url: string): Promise<void> {
-    try {
-      await invoke("browser_open_external_url", { url });
-    } catch (reason) {
-      if (url.startsWith("https://")) {
-        await workspaceClient.openLink(url);
-        return;
-      }
-      throw reason;
-    }
-  },
+  openExternalUrl: browserSupportClient.openExternalUrl,
   async answerPermission(requestId: string, allow: boolean): Promise<void> {
     await invoke("browser_answer_permission", { requestId, allow });
   },
@@ -453,40 +420,8 @@ export const browserClient: BrowserClient = {
   },
 };
 
-export const BrowserClientContext = createContext<BrowserClient>(browserClient);
+export { BrowserClientContext };
 
 export function useBrowserClient(): BrowserClient {
-  return useContext(BrowserClientContext);
-}
-
-/**
- * Whether embedded Browser tabs and Settings › Preferences › Browser are
- * supported on this computer. Resolves against the native `browser_is_supported`
- * command (`true` on macOS and Windows, `false` on Linux).
- */
-export function useBrowserSupported(
-  clientOverride?: Pick<BrowserClient, "isSupported">,
-  enabled = true,
-): boolean {
-  const contextClient = useBrowserClient();
-  const client = clientOverride ?? contextClient;
-  const [supported, setSupported] = useState<boolean>(() =>
-    isBrowserSupportedPlatform(),
-  );
-  useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    void client.isSupported().then(
-      (value) => {
-        if (live) setSupported(value);
-      },
-      () => {
-        if (live) setSupported(isBrowserSupportedPlatform());
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [client, enabled]);
-  return supported;
+  return useContext(BrowserClientContext) ?? browserClient;
 }

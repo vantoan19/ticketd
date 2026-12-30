@@ -4,7 +4,7 @@
 //! never synced or exported, and it goes when the Chat goes. It is keyed by the exact
 //! version, so what a Chat shows never moves to a newer one.
 
-use std::{fs, path::Path};
+use std::{collections::HashMap, fs, path::Path};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -151,30 +151,108 @@ impl Workspace {
     pub fn chat_artifacts(&self, chat_id: &str) -> Result<Vec<ChatArtifact>, Error> {
         let files = self.attachment_directory()?;
         crate::read_scope::run(&self.connection, |tx| {
-            let saved = tx
-                .prepare(
-                    "SELECT c.version_id, c.turn_id, c.saved_at, v.artifact_id
+            let mut found = tx
+                .prepare_cached(concat!(
+                    "SELECT c.version_id, c.turn_id, c.saved_at, v.artifact_id,
+                            a.title, a.type, v.number, a.current_version_id, v.primary_member,
+                            v.id IN (",
+                    artifacts::release::released_versions!(),
+                    ")
                      FROM chat_artifact_versions c
                      JOIN artifact_versions v ON v.id = c.version_id
-                     WHERE c.chat_id = ?1 ORDER BY c.rowid",
-                )?
+                     JOIN artifacts a ON a.id = v.artifact_id
+                     WHERE c.chat_id = ?1 ORDER BY c.rowid"
+                ))?
                 .query_map([chat_id], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                    ))
+                    Ok(ChatArtifact {
+                        turn_id: row.get(1)?,
+                        saved_at: row.get(2)?,
+                        card: ArtifactCard {
+                            artifact_id: row.get(3)?,
+                            version_id: row.get(0)?,
+                            title: row.get(4)?,
+                            artifact_type: artifacts::artifact_type(row, 5)?,
+                            number: row.get(6)?,
+                            current_version_id: row.get(7)?,
+                            released: row.get(9)?,
+                            incomplete: false,
+                            primary: row.get(8)?,
+                            primary_filename: String::new(),
+                            thumbnail: None,
+                        },
+                    })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut found = Vec::with_capacity(saved.len());
-            for (version_id, turn_id, saved_at, artifact_id) in saved {
-                if let Some(card) = card(tx, &files, &artifact_id, &version_id)? {
-                    found.push(ChatArtifact {
-                        turn_id,
-                        saved_at,
-                        card,
-                    });
+            if found.is_empty() {
+                return Ok(found);
+            }
+            let version_ids_json = {
+                let version_ids: Vec<&str> = found
+                    .iter()
+                    .map(|item| item.card.version_id.as_str())
+                    .collect();
+                serde_json::to_string(&version_ids)?
+            };
+            let by_version: HashMap<String, usize> = found
+                .iter()
+                .enumerate()
+                .map(|(idx, item)| (item.card.version_id.clone(), idx))
+                .collect();
+            let mut winner_payloads: Vec<Option<String>> = vec![None; found.len()];
+            {
+                let mut statement = tx.prepare_cached(
+                    "SELECT version_id, name, attachment_id, payload_id, filename, size_bytes
+                     FROM artifact_members
+                     WHERE version_id IN (SELECT value FROM json_each(?1))
+                     ORDER BY version_id, position",
+                )?;
+                let mut rows = statement.query([&version_ids_json])?;
+                while let Some(row) = rows.next()? {
+                    let version_id: String = row.get(0)?;
+                    let Some(&idx) = by_version.get(version_id.as_str()) else {
+                        continue;
+                    };
+                    let card = &mut found[idx].card;
+                    let is_primary = row.get::<_, String>(1)? == card.primary;
+                    let attachment_id: String = row.get(2)?;
+                    let payload_id: String = row.get(3)?;
+                    let filename: String = row.get(4)?;
+                    let size: u64 = row.get(5)?;
+                    let locator = artifacts::locator(&attachment_id, &payload_id, &filename);
+                    let here = fs::metadata(files.join(&locator))
+                        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == size);
+                    card.incomplete |= !here;
+                    if is_primary {
+                        card.primary_filename.clone_from(&filename);
+                    }
+                    if here
+                        && crate::artifact_library::stands_for(
+                            &filename,
+                            is_primary,
+                            card.thumbnail.as_ref(),
+                        )
+                    {
+                        card.thumbnail = Some(ArtifactThumbnail {
+                            target: None,
+                            attachment_id,
+                            locator,
+                        });
+                        winner_payloads[idx] = Some(payload_id);
+                    }
+                }
+            }
+            let mut target_slots: Vec<usize> = Vec::new();
+            let mut target_requests: Vec<(&str, &str, &str)> = Vec::new();
+            for (idx, (item, payload_id)) in found.iter().zip(&winner_payloads).enumerate() {
+                if let (Some(thumb), Some(payload_id)) = (&item.card.thumbnail, payload_id) {
+                    target_slots.push(idx);
+                    target_requests.push((thumb.attachment_id.as_str(), payload_id.as_str(), ""));
+                }
+            }
+            let targets = artifacts::view::member_targets(tx, &target_requests)?;
+            for (idx, target) in target_slots.into_iter().zip(targets) {
+                if let Some(thumb) = &mut found[idx].card.thumbnail {
+                    thumb.target = target;
                 }
             }
             Ok(found)
@@ -223,72 +301,76 @@ fn card(
     version_id: &str,
 ) -> Result<Option<ArtifactCard>, Error> {
     let found = connection
-        .query_row(
-            concat!(
-                "SELECT a.title, a.type, v.number, a.current_version_id, v.primary_member,
-                        v.id IN (",
-                artifacts::release::released_versions!(),
-                ")
-                 FROM artifacts a JOIN artifact_versions v ON v.artifact_id = a.id
-                 WHERE a.id = ?1 AND v.id = ?2"
-            ),
-            [artifact_id, version_id],
-            |row| {
-                Ok((
-                    ArtifactCard {
-                        artifact_id: artifact_id.to_owned(),
-                        version_id: version_id.to_owned(),
-                        title: row.get(0)?,
-                        artifact_type: artifacts::artifact_type(row, 1)?,
-                        number: row.get(2)?,
-                        current_version_id: row.get(3)?,
-                        released: row.get(5)?,
-                        incomplete: false,
-                        primary: String::new(),
-                        primary_filename: String::new(),
-                        thumbnail: None,
-                    },
-                    row.get::<_, String>(4)?,
-                ))
-            },
-        )
+        .prepare_cached(concat!(
+            "SELECT a.title, a.type, v.number, a.current_version_id, v.primary_member,
+                    v.id IN (",
+            artifacts::release::released_versions!(),
+            ")
+             FROM artifacts a JOIN artifact_versions v ON v.artifact_id = a.id
+             WHERE a.id = ?1 AND v.id = ?2"
+        ))?
+        .query_row([artifact_id, version_id], |row| {
+            Ok((
+                ArtifactCard {
+                    artifact_id: artifact_id.to_owned(),
+                    version_id: version_id.to_owned(),
+                    title: row.get(0)?,
+                    artifact_type: artifacts::artifact_type(row, 1)?,
+                    number: row.get(2)?,
+                    current_version_id: row.get(3)?,
+                    released: row.get(5)?,
+                    incomplete: false,
+                    primary: String::new(),
+                    primary_filename: String::new(),
+                    thumbnail: None,
+                },
+                row.get::<_, String>(4)?,
+            ))
+        })
         .optional()?;
     let Some((mut card, primary)) = found else {
         return Ok(None);
     };
     card.primary.clone_from(&primary);
-    let mut statement = connection.prepare_cached(
-        "SELECT name, attachment_id, payload_id, filename, size_bytes
-         FROM artifact_members WHERE version_id = ?1 ORDER BY position",
-    )?;
-    let mut rows = statement.query([version_id])?;
-    while let Some(row) = rows.next()? {
-        let is_primary = row.get::<_, String>(0)? == primary;
-        let attachment_id: String = row.get(1)?;
-        let payload_id: String = row.get(2)?;
-        let filename: String = row.get(3)?;
-        let size: u64 = row.get(4)?;
-        let locator = artifacts::locator(&attachment_id, &payload_id, &filename);
-        let here = fs::metadata(files.join(&locator))
-            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == size);
-        card.incomplete |= !here;
-        if is_primary {
-            card.primary_filename.clone_from(&filename);
+    let mut winner_payload_id = None;
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT name, attachment_id, payload_id, filename, size_bytes
+             FROM artifact_members WHERE version_id = ?1 ORDER BY position",
+        )?;
+        let mut rows = statement.query([version_id])?;
+        while let Some(row) = rows.next()? {
+            let is_primary = row.get::<_, String>(0)? == primary;
+            let attachment_id: String = row.get(1)?;
+            let payload_id: String = row.get(2)?;
+            let filename: String = row.get(3)?;
+            let size: u64 = row.get(4)?;
+            let locator = artifacts::locator(&attachment_id, &payload_id, &filename);
+            let here = fs::metadata(files.join(&locator))
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == size);
+            card.incomplete |= !here;
+            if is_primary {
+                card.primary_filename.clone_from(&filename);
+            }
+            if here
+                && crate::artifact_library::stands_for(
+                    &filename,
+                    is_primary,
+                    card.thumbnail.as_ref(),
+                )
+            {
+                card.thumbnail = Some(ArtifactThumbnail {
+                    target: None,
+                    attachment_id,
+                    locator,
+                });
+                winner_payload_id = Some(payload_id);
+            }
         }
-        if here
-            && crate::artifact_library::stands_for(&filename, is_primary, card.thumbnail.as_ref())
-        {
-            card.thumbnail = Some(ArtifactThumbnail {
-                target: artifacts::view::member_target(
-                    connection,
-                    &attachment_id,
-                    &payload_id,
-                    "",
-                )?,
-                attachment_id,
-                locator,
-            });
-        }
+    }
+    if let (Some(thumb), Some(payload_id)) = (&mut card.thumbnail, winner_payload_id) {
+        thumb.target =
+            artifacts::view::member_target(connection, &thumb.attachment_id, &payload_id, "")?;
     }
     Ok(Some(card))
 }

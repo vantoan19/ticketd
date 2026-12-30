@@ -196,27 +196,24 @@ fn update_row(conn: &Connection, row: &rusqlite::Row<'_>) -> Result<PlanUpdate, 
     };
     if let Some(document) = &update.supporting_document_id {
         update.details = conn
-            .query_row(
-                &format!(
-                    "SELECT {}, d.trashed, d.originating_plan_update_id IS NOT ?2 FROM documents d WHERE d.id = ?1",
-                    crate::documents::HEADING
-                ),
-                params![document, update.id],
-                |r| {
-                    Ok(UpdateDetails {
-                        heading: r.get(0)?,
-                        trashed: r.get(1)?,
-                        attached: r.get(2)?,
-                    })
-                },
-            )
+            .prepare_cached(&format!(
+                "SELECT {}, d.trashed, d.originating_plan_update_id IS NOT ?2 FROM documents d WHERE d.id = ?1",
+                crate::documents::HEADING
+            ))?
+            .query_row(params![document, update.id], |r| {
+                Ok(UpdateDetails {
+                    heading: r.get(0)?,
+                    trashed: r.get(1)?,
+                    attached: r.get(2)?,
+                })
+            })
             .optional()?;
     }
     Ok(update)
 }
 
 fn get_update(conn: &Connection, plan_id: &str, id: &str) -> Result<PlanUpdate, Error> {
-    let mut statement = conn.prepare(&format!(
+    let mut statement = conn.prepare_cached(&format!(
         "SELECT {UPDATE_COLUMNS} FROM plan_updates WHERE plan_id = ?1 AND id = ?2"
     ))?;
     let mut rows = statement.query(params![plan_id, id])?;
@@ -251,11 +248,10 @@ fn edit_evidence(
 }
 
 fn get_evidence(conn: &Connection, plan_id: &str, id: &str) -> Result<Evidence, Error> {
-    conn.query_row(
-        &format!("SELECT {EVIDENCE_COLUMNS} FROM plan_evidence WHERE plan_id = ?1 AND id = ?2"),
-        params![plan_id, id],
-        evidence::row,
-    )
+    conn.prepare_cached(&format!(
+        "SELECT {EVIDENCE_COLUMNS} FROM plan_evidence WHERE plan_id = ?1 AND id = ?2"
+    ))?
+    .query_row(params![plan_id, id], evidence::row)
     .optional()?
     .ok_or_else(|| Error::EvidenceNotFound(id.to_owned()))
 }
@@ -311,38 +307,23 @@ pub(crate) fn record_event(
     Ok(())
 }
 
-fn event_from(conn: &Connection, row: &rusqlite::Row<'_>, at: usize) -> Result<PlanEvent, Error> {
-    // Columns from `at`: id, plan_id, occurred_at, editing_agent, kind, from, to, evidence_kind.
-    let kind: String = row.get(at + 4)?;
-    let from: Option<String> = row.get(at + 5)?;
-    let to: Option<String> = row.get(at + 6)?;
-    let evidence_kind: Option<String> = row.get(at + 7)?;
+fn event_from(row: &rusqlite::Row<'_>) -> Result<PlanEvent, Error> {
+    // Columns: 1=id, 2=plan_id, 3=at, 4=editing_agent, 8=kind, 9=from, 10=to, 11=evidence_kind, 12=doc_heading.
+    let kind: String = row.get(8)?;
+    let from: Option<String> = row.get(9)?;
+    let to: Option<String> = row.get(10)?;
+    let evidence_kind: Option<String> = row.get(11)?;
     let change = match kind.as_str() {
         "plan_renamed" => PlanEventChange::PlanRenamed {
             from: from.unwrap_or_default(),
             to: to.unwrap_or_default(),
         },
         "plan_purpose_changed" => PlanEventChange::PlanPurposeChanged,
-        "plan_spec_changed" => {
-            let to_heading = match &to {
-                Some(id) => conn
-                    .query_row(
-                        &format!(
-                            "SELECT {} FROM documents d WHERE d.id = ?1",
-                            crate::documents::HEADING
-                        ),
-                        [id],
-                        |r| r.get(0),
-                    )
-                    .optional()?,
-                None => None,
-            };
-            PlanEventChange::PlanSpecChanged {
-                from,
-                to,
-                to_heading,
-            }
-        }
+        "plan_spec_changed" => PlanEventChange::PlanSpecChanged {
+            from,
+            to,
+            to_heading: row.get(12)?,
+        },
         "plan_archived_or_reactivated" => PlanEventChange::PlanArchivedOrReactivated {
             archived: to.as_deref() == Some("archived"),
         },
@@ -360,55 +341,32 @@ fn event_from(conn: &Connection, row: &rusqlite::Row<'_>, at: usize) -> Result<P
         _ => return Err(rusqlite::Error::InvalidQuery.into()),
     };
     Ok(PlanEvent {
-        id: row.get(at)?,
-        plan_id: row.get(at + 1)?,
-        occurred_at: row.get(at + 2)?,
-        editing_agent: row.get(at + 3)?,
+        id: row.get(1)?,
+        plan_id: row.get(2)?,
+        occurred_at: row.get(3)?,
+        editing_agent: row.get(4)?,
         change,
     })
 }
 
 fn latest(conn: &Connection, plan_id: &str) -> Result<Option<LatestUpdate>, Error> {
     Ok(conn
-        .query_row(
+        .prepare_cached(
             "SELECT id, brief, reported_at, updated_at, editing_agent, supporting_document_id
              FROM plan_updates WHERE plan_id = ?1 ORDER BY reported_at DESC, number DESC LIMIT 1",
-            [plan_id],
-            |row| {
-                Ok(LatestUpdate {
-                    activity_id: row.get(0)?,
-                    brief: UpdateBrief::of(&row.get::<_, String>(1)?),
-                    reported_at: row.get(2)?,
-                    updated_at: row.get(3)?,
-                    editing_agent: row.get(4)?,
-                    supporting_document_id: row.get(5)?,
-                    origin: None,
-                })
-            },
-        )
+        )?
+        .query_row([plan_id], |row| {
+            Ok(LatestUpdate {
+                activity_id: row.get(0)?,
+                brief: UpdateBrief::of(&row.get::<_, String>(1)?),
+                reported_at: row.get(2)?,
+                updated_at: row.get(3)?,
+                editing_agent: row.get(4)?,
+                supporting_document_id: row.get(5)?,
+                origin: None,
+            })
+        })
         .optional()?)
-}
-
-fn evidence_newest_first(conn: &Connection, plan_id: &str) -> Result<Vec<Evidence>, Error> {
-    let mut statement = conn.prepare(&format!(
-        "SELECT {EVIDENCE_COLUMNS} FROM plan_evidence WHERE plan_id = ?1
-         ORDER BY created_at DESC, number DESC"
-    ))?;
-    Ok(statement
-        .query_map([plan_id], evidence::row)?
-        .collect::<Result<_, _>>()?)
-}
-
-fn proof(conn: &Connection, plan_id: &str) -> Result<Vec<Evidence>, Error> {
-    let mut statement = conn.prepare(&format!(
-        "SELECT {EVIDENCE_COLUMNS} FROM plan_evidence WHERE plan_id = ?1
-           AND kind IN ('pull_request', 'verification', 'branch')
-         ORDER BY CASE kind WHEN 'pull_request' THEN 0 WHEN 'verification' THEN 1 ELSE 2 END,
-                  created_at DESC, number DESC LIMIT 2"
-    ))?;
-    Ok(statement
-        .query_map([plan_id], evidence::row)?
-        .collect::<Result<_, _>>()?)
 }
 
 fn view_page(
@@ -417,40 +375,69 @@ fn view_page(
     limit: u32,
     offset: u32,
 ) -> Result<EvidenceViewPage, Error> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {EVIDENCE_COLUMNS} FROM plan_evidence WHERE plan_id = ?1
+         ORDER BY created_at DESC, number DESC"
+    ))?;
+    let until = offset.saturating_add(limit.clamp(1, 100));
     let mut linked = Vec::new();
-    let mut ordinary = Vec::new();
-    for item in evidence_newest_first(conn, plan_id)? {
-        match (item.kind == EvidenceKind::PullRequest)
-            .then(|| GithubPullRequest::from_url(&item.value))
+    let mut items = Vec::new();
+    let mut ordinary_total: u32 = 0;
+    let mut proof_top2 = evidence::ProofTop2::default();
+    let mut rows = statement.query([plan_id])?;
+    while let Some(next) = rows.next()? {
+        let kind_str = next
+            .get_ref(1)?
+            .as_str()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let kind = evidence::parse_kind(kind_str).ok_or(rusqlite::Error::InvalidQuery)?;
+        let pr_key = if kind == EvidenceKind::PullRequest {
+            let value_str = next
+                .get_ref(3)?
+                .as_str()
+                .map_err(|_| rusqlite::Error::InvalidQuery)?;
+            GithubPullRequest::from_url(value_str)
+        } else {
+            None
+        };
+        let accepted_rank = (offset == 0)
+            .then(|| evidence::proof_rank(kind))
             .flatten()
-        {
-            Some(key) => linked.push((key, item)),
-            None => ordinary.push(item),
+            .filter(|&rank| proof_top2.would_accept(rank));
+        if let Some(key) = pr_key {
+            let item = evidence::row(next)?;
+            if let Some(rank) = accepted_rank {
+                proof_top2.push(rank, item.clone());
+            }
+            linked.push((key, item));
+        } else {
+            let want_item = (offset..until).contains(&ordinary_total);
+            match (want_item, accepted_rank) {
+                (true, Some(rank)) => {
+                    let item = evidence::row(next)?;
+                    proof_top2.push(rank, item.clone());
+                    items.push(item);
+                }
+                (true, None) => items.push(evidence::row(next)?),
+                (false, Some(rank)) => proof_top2.push(rank, evidence::row(next)?),
+                (false, None) => {}
+            }
+            ordinary_total += 1;
         }
     }
     let pull_requests = group_linked_evidence(linked);
     let linked_total: usize = pull_requests.iter().map(|group| group.evidence.len()).sum();
-    let ordinary_total = ordinary.len() as u32;
-    let items = ordinary
-        .into_iter()
-        .skip(offset as usize)
-        .take(limit.clamp(1, 100) as usize)
-        .collect();
     Ok(EvidenceViewPage {
         items,
         total: ordinary_total + linked_total as u32,
         ordinary_total,
-        proof: if offset == 0 {
-            proof(conn, plan_id)?
-        } else {
-            Vec::new()
-        },
+        proof: proof_top2.into_vec(),
         pull_requests,
     })
 }
 
 fn files(conn: &Connection, plan_id: &str) -> Result<Vec<Attachment>, Error> {
-    let mut statement = conn.prepare(&format!(
+    let mut statement = conn.prepare_cached(&format!(
         "SELECT {ATTACHMENT_COLUMNS} FROM attachments a
          JOIN plan_attachments p ON p.attachment_id = a.id
          WHERE p.plan_id = ?1 AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m
@@ -464,34 +451,29 @@ fn files(conn: &Connection, plan_id: &str) -> Result<Vec<Attachment>, Error> {
 
 fn seen_through(conn: &Connection, plan_id: &str) -> Result<Option<String>, Error> {
     Ok(conn
-        .query_row(
-            "SELECT seen_through FROM plan_update_reads WHERE plan_id = ?1",
-            [plan_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT seen_through FROM plan_update_reads WHERE plan_id = ?1")?
+        .query_row([plan_id], |row| row.get(0))
         .optional()?)
 }
 
 fn advance_read_marker(conn: &Connection, plan_id: &str, through: &str) -> Result<(), Error> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO plan_update_reads (plan_id, seen_through) VALUES (?1, ?2)
          ON CONFLICT(plan_id) DO UPDATE SET seen_through = max(seen_through, excluded.seen_through)",
-        params![plan_id, through],
-    )?;
+    )?
+    .execute(params![plan_id, through])?;
     Ok(())
 }
 
 fn count(conn: &Connection, table: &str, plan_id: &str) -> Result<u32, Error> {
-    Ok(conn.query_row(
-        &format!("SELECT COUNT(*) FROM {table} WHERE plan_id = ?1"),
-        [plan_id],
-        |row| row.get(0),
-    )?)
+    Ok(conn
+        .prepare_cached(&format!("SELECT COUNT(*) FROM {table} WHERE plan_id = ?1"))?
+        .query_row([plan_id], |row| row.get(0))?)
 }
 
 /// The newest Plan evidence, for `plan context`.
 pub(crate) fn context_evidence(conn: &Connection, plan_id: &str) -> Result<Vec<Evidence>, Error> {
-    let mut statement = conn.prepare(&format!(
+    let mut statement = conn.prepare_cached(&format!(
         "SELECT {EVIDENCE_COLUMNS} FROM plan_evidence WHERE plan_id = ?1
          ORDER BY created_at DESC, number DESC LIMIT 21"
     ))?;
@@ -502,7 +484,7 @@ pub(crate) fn context_evidence(conn: &Connection, plan_id: &str) -> Result<Vec<E
 
 /// Direct Plan files, for `plan context`: at most 21, so the caller can tell more exist.
 pub(crate) fn context_files(conn: &Connection, plan_id: &str) -> Result<Vec<Attachment>, Error> {
-    let mut statement = conn.prepare(&format!(
+    let mut statement = conn.prepare_cached(&format!(
         "SELECT {ATTACHMENT_COLUMNS} FROM attachments a
          JOIN plan_attachments p ON p.attachment_id = a.id
          WHERE p.plan_id = ?1 ORDER BY a.rowid LIMIT 21"
@@ -558,49 +540,102 @@ impl Workspace {
     ) -> Result<Vec<PlanFeedEntry>, Error> {
         read_scope::run(&self.connection, |tx| {
             plans::get(tx, plan_id)?;
-            let events = if updates_only {
-                String::new()
+            let heading = crate::documents::HEADING;
+            let sql = if updates_only {
+                format!(
+                    "WITH page AS MATERIALIZED (
+                        SELECT number AS seq, reported_at AS at
+                          FROM plan_updates WHERE plan_id = ?1
+                         ORDER BY reported_at DESC, number DESC LIMIT ?2 OFFSET ?3
+                     )
+                     SELECT 1, u.id, u.plan_id, page.at, u.editing_agent,
+                            u.brief, u.supporting_document_id, u.updated_at,
+                            NULL, NULL, NULL, NULL,
+                            CASE WHEN d.id IS NOT NULL THEN {heading} END,
+                            d.trashed,
+                            d.originating_plan_update_id IS NOT u.id
+                       FROM page
+                       JOIN plan_updates u ON u.number = page.seq
+                       LEFT JOIN documents d ON d.id = u.supporting_document_id
+                      ORDER BY page.at DESC, page.seq DESC"
+                )
             } else {
-                "UNION ALL SELECT 0, number, id, plan_id, occurred_at, editing_agent, kind, from_value, to_value, evidence_kind, NULL, NULL
-                 FROM plan_events WHERE plan_id = ?1"
-                    .to_owned()
+                format!(
+                    "WITH page AS MATERIALIZED (
+                        SELECT * FROM (
+                            SELECT 1 AS authored, number AS seq, reported_at AS at
+                              FROM plan_updates WHERE plan_id = ?1
+                             ORDER BY reported_at DESC, number DESC
+                             LIMIT (?2 + ?3)
+                        )
+                        UNION ALL
+                        SELECT * FROM (
+                            SELECT 0 AS authored, number AS seq, occurred_at AS at
+                              FROM plan_events WHERE plan_id = ?1
+                             ORDER BY occurred_at DESC, number DESC
+                             LIMIT (?2 + ?3)
+                        )
+                        ORDER BY at DESC, authored DESC, seq DESC
+                        LIMIT ?2 OFFSET ?3
+                     )
+                     SELECT page.authored,
+                            CASE WHEN page.authored = 1 THEN u.id ELSE e.id END,
+                            CASE WHEN page.authored = 1 THEN u.plan_id ELSE e.plan_id END,
+                            page.at,
+                            CASE WHEN page.authored = 1 THEN u.editing_agent ELSE e.editing_agent END,
+                            u.brief,
+                            u.supporting_document_id,
+                            u.updated_at,
+                            e.kind,
+                            e.from_value,
+                            e.to_value,
+                            e.evidence_kind,
+                            CASE WHEN d.id IS NOT NULL THEN {heading} END,
+                            d.trashed,
+                            d.originating_plan_update_id IS NOT u.id
+                       FROM page
+                       LEFT JOIN plan_updates u ON page.authored = 1 AND u.number = page.seq
+                       LEFT JOIN plan_events e ON page.authored = 0 AND e.number = page.seq
+                       LEFT JOIN documents d ON d.id = CASE
+                           WHEN page.authored = 1 THEN u.supporting_document_id
+                           WHEN e.kind = 'plan_spec_changed' THEN e.to_value
+                       END
+                      ORDER BY page.at DESC, page.authored DESC, page.seq DESC"
+                )
             };
-            let sql = format!(
-                "SELECT * FROM (
-                    SELECT 1 AS authored, number AS seq, id, plan_id, reported_at AS at, editing_agent,
-                           brief, supporting_document_id, updated_at, NULL, NULL, NULL
-                      FROM plan_updates WHERE plan_id = ?1
-                    {events}
-                 ) ORDER BY at DESC, authored DESC, seq DESC LIMIT ?2 OFFSET ?3"
-            );
-            let mut statement = tx.prepare(&sql)?;
-            let mut rows = statement.query(params![plan_id, limit.clamp(1, 100), offset])?;
+            let mut statement = tx.prepare_cached(&sql)?;
+            let mut rows = statement.query(params![
+                plan_id,
+                i64::from(limit.clamp(1, 100)),
+                i64::from(offset)
+            ])?;
             let mut feed = Vec::new();
             while let Some(row) = rows.next()? {
                 if row.get::<_, i64>(0)? == 1 {
+                    let details = match row.get::<_, Option<String>>(12)? {
+                        Some(heading) => Some(UpdateDetails {
+                            heading,
+                            trashed: row.get(13)?,
+                            attached: row.get(14)?,
+                        }),
+                        None => None,
+                    };
                     feed.push(PlanFeedEntry::Authored {
                         update: PlanUpdate {
-                            id: row.get(2)?,
-                            plan_id: row.get(3)?,
-                            reported_at: row.get(4)?,
-                            editing_agent: row.get(5)?,
-                            brief: row.get(6)?,
-                            supporting_document_id: row.get(7)?,
-                            updated_at: row.get(8)?,
-                            details: None,
+                            id: row.get(1)?,
+                            plan_id: row.get(2)?,
+                            reported_at: row.get(3)?,
+                            editing_agent: row.get(4)?,
+                            brief: row.get(5)?,
+                            supporting_document_id: row.get(6)?,
+                            updated_at: row.get(7)?,
+                            details,
                         },
                     });
                 } else {
                     feed.push(PlanFeedEntry::Automatic {
-                        event: event_from(tx, row, 2)?,
+                        event: event_from(row)?,
                     });
-                }
-            }
-            drop(rows);
-            drop(statement);
-            for entry in &mut feed {
-                if let PlanFeedEntry::Authored { update } = entry {
-                    *update = get_update(tx, plan_id, &update.id)?;
                 }
             }
             Ok(feed)
@@ -859,7 +894,7 @@ impl Workspace {
     ) -> Result<Vec<Evidence>, Error> {
         read_scope::run(&self.connection, |tx| {
             plans::get(tx, plan_id)?;
-            let mut statement = tx.prepare(&format!(
+            let mut statement = tx.prepare_cached(&format!(
                 "SELECT {EVIDENCE_COLUMNS} FROM plan_evidence WHERE plan_id = ?1
                  ORDER BY number LIMIT ?2 OFFSET ?3"
             ))?;

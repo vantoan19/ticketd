@@ -363,18 +363,46 @@ impl Prompt {
     fn tool_update(
         &mut self,
         update: acp::ToolCallUpdate,
+        raw_output: Option<&Value>,
+        allow_coalesce: bool,
         children: &mut BTreeMap<String, TrackedChild>,
         events: &mut Vec<EventKind>,
     ) -> bool {
         let id = update.tool_call_id;
+        let existed = self.tools.contains_key(&id);
         let tool = self
             .tools
             .entry(id.clone())
             .or_insert_with(|| steps::Tool::new(id.clone()));
         let update_files =
             update.fields.content.is_some() || tool.status() != acp::ToolCallStatus::Completed;
-        tool.merge(update.fields);
+        let only_output_changed = tool.merge(update.fields, raw_output);
+        if allow_coalesce
+            && existed
+            && only_output_changed
+            && !self.denied.contains(&id)
+            && !self.cancelled_approvals.contains(&id)
+            && tool.should_coalesce_live_output(std::time::Instant::now())
+        {
+            tool.mark_coalesced();
+            return false;
+        }
         self.report_tool(&id, update_files, children, events)
+    }
+    fn flush_coalesced_tools(
+        &mut self,
+        children: &mut BTreeMap<String, TrackedChild>,
+        events: &mut Vec<EventKind>,
+    ) {
+        let pending: Vec<acp::ToolCallId> = self
+            .tools
+            .iter()
+            .filter(|(_, tool)| tool.has_coalesced_output())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in pending {
+            self.report_tool(&id, false, children, events);
+        }
     }
     fn cancel_approval(&mut self, id: &acp::ToolCallId) {
         // An output-only update can repeat a failure the harness already reported.
@@ -529,9 +557,10 @@ impl Prompt {
         if let Some(child) = &child {
             self.announce_acp(child, children, events);
         }
-        let Some(tool) = self.tools.get(id) else {
+        let Some(tool) = self.tools.get_mut(id) else {
             return false;
         };
+        tool.note_emitted(std::time::Instant::now());
         let declined = self.denied.contains(id);
         let (event, command_unavailable) = tool.observed(
             self.turn.clone(),
@@ -1128,7 +1157,7 @@ impl Session {
                         .advance(Advance::Main, &prompt.tools, &mut events);
                 }
             }
-            acp::SessionUpdate::ToolCall(tool) => {
+            acp::SessionUpdate::ToolCall(mut tool) => {
                 if child_of(&tool.tool_call_id).is_none()
                     && tool.name.as_deref() == Some(QUESTION_TOOL)
                 {
@@ -1183,12 +1212,12 @@ impl Session {
                             &prompt.tools,
                             &mut events,
                         );
-                        let raw = (tool.kind == acp::ToolKind::Execute)
-                            .then(|| tool.raw_output.clone())
-                            .flatten();
-                        prompt
-                            .tools
-                            .insert(id.clone(), steps::Tool::from_call(tool));
+                        let is_execute = tool.kind == acp::ToolKind::Execute;
+                        let raw = tool.raw_output.take();
+                        prompt.tools.insert(
+                            id.clone(),
+                            steps::Tool::from_call_with_raw_output(tool, raw.as_ref()),
+                        );
                         if let Some(caller) = &owner_child
                             && let Some(entry) = self.children.get_mut(caller)
                         {
@@ -1204,14 +1233,14 @@ impl Session {
                             &id,
                             None,
                             prompt.tools.get(&id),
-                            raw.as_ref(),
+                            is_execute.then_some(raw.as_ref()).flatten(),
                             None,
                             &mut events,
                         );
                     }
                 }
             }
-            acp::SessionUpdate::ToolCallUpdate(update) => {
+            acp::SessionUpdate::ToolCallUpdate(mut update) => {
                 let is_question = child_of(&update.tool_call_id).is_none()
                     && self
                         .prompt
@@ -1274,22 +1303,31 @@ impl Session {
                         self.note_brain_child(caller);
                     }
                     if let Some(prompt) = &mut self.prompt {
-                        let raw = (self.executes.tracks(&id)
+                        let is_execute = self.executes.tracks(&id)
                             || update.fields.kind == Some(acp::ToolKind::Execute)
-                            || prompt.tools.get(&id).is_some_and(steps::Tool::is_execute))
-                        .then(|| update.fields.raw_output.clone())
-                        .flatten();
-                        let content = update
-                            .fields
-                            .content
-                            .as_deref()
-                            .and_then(steps::content_text);
-                        prompt.tool_update(update, &mut self.children, &mut events);
+                            || prompt.tools.get(&id).is_some_and(steps::Tool::is_execute);
+                        let raw = update.fields.raw_output.take();
+                        let content = is_execute
+                            .then(|| {
+                                update
+                                    .fields
+                                    .content
+                                    .as_deref()
+                                    .and_then(steps::content_text)
+                            })
+                            .flatten();
+                        prompt.tool_update(
+                            update,
+                            raw.as_ref(),
+                            true,
+                            &mut self.children,
+                            &mut events,
+                        );
                         self.executes.observe(
                             &id,
                             status,
                             prompt.tools.get(&id),
-                            raw.as_ref(),
+                            is_execute.then_some(raw.as_ref()).flatten(),
                             content,
                             &mut events,
                         );
@@ -1449,7 +1487,13 @@ impl Session {
             prompt.flush_message(&mut events);
             prompt.flush_thought(&mut events);
         }
-        if prompt.tool_update(request.tool_call, &mut self.children, &mut events) {
+        if prompt.tool_update(
+            request.tool_call,
+            None,
+            false,
+            &mut self.children,
+            &mut events,
+        ) {
             if !reason.is_empty() {
                 reason.insert(0, '\n');
             }
@@ -1577,6 +1621,7 @@ impl Session {
         events.extend(rejection);
         events.extend(processing);
         if let Some(prompt) = &mut self.prompt {
+            prompt.flush_coalesced_tools(&mut self.children, &mut events);
             prompt.flush_message(&mut events);
             if thought_nonempty {
                 events.push(prompt.take_thought(false));
@@ -2195,10 +2240,11 @@ impl Peer for Session {
             queued.append(events);
             *events = queued;
         }
-        if let Some(prompt) = &mut self.prompt
-            && prompt.thought.len() > prompt.checkpointed_thought_bytes
-        {
-            events.push(prompt.take_thought(true));
+        if let Some(prompt) = &mut self.prompt {
+            prompt.flush_coalesced_tools(&mut self.children, events);
+            if prompt.thought.len() > prompt.checkpointed_thought_bytes {
+                events.push(prompt.take_thought(true));
+            }
         }
     }
 

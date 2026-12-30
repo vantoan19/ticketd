@@ -10,7 +10,8 @@ import {
   within,
 } from "@testing-library/react";
 import { renderWithReads as render } from "@/test/render-with-reads";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { invoke } from "@tauri-apps/api/core";
 import { hostFailure, syncStatus } from "@/features/sync/sync-fixtures";
 import { SyncStatusContext } from "@/features/sync/sync-status";
@@ -28,6 +29,10 @@ import {
   useInboxTriage,
 } from "@/features/tickets/inbox-triage-context";
 import { deferred } from "@/lib/workspace-reads/test-support";
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 const hours = (n: number) => new Date(Date.now() - n * 3600000).toISOString();
 

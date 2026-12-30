@@ -34,6 +34,7 @@ import {
   writeTabsPanelWidth,
 } from "@/features/tabs/tabs-storage";
 import { shortcutLabel } from "@/lib/shortcuts";
+import "./main-object-layout.css";
 import "./tabs-panel.css";
 
 export type TabsPanelItem = {

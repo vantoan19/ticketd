@@ -75,7 +75,7 @@ export {
   type MainObjectTabsExtensions,
 } from "./main-object-tabs-context";
 
-export { RecordTabStage, type RecordTabStageProps } from "./RecordTabStage";
+export { type RecordTabStageProps } from "./RecordTabStage";
 export {
   createRecordTabExtension,
   type RecordTabExtensionOptions,

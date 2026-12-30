@@ -1,4 +1,5 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import "./steps.css";
 import "./patterns.css";
 import {
   Children,

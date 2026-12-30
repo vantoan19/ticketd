@@ -1,6 +1,7 @@
 import * as React from "react";
 import { cn } from "cn";
 import { Slot } from "radix-ui";
+import "./card.css";
 
 type Props = React.ComponentProps<"div"> & { asChild?: boolean };
 

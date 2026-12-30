@@ -27,8 +27,38 @@ function pieces(text: string): string[] {
     ? Array.from(segmenter.segment(text), (part) => part.segment)
     : Array.from(text);
 }
-const dropFirst = (text: string) => pieces(text).slice(1).join("");
-const dropLast = (text: string) => pieces(text).slice(0, -1).join("");
+function fitEnd(end: string, width: number, measure: Measure): string {
+  if (end.length <= 1 || measure(`…${end}`) <= width) return end;
+  const parts = pieces(end);
+  let lo = 1;
+  let hi = parts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const candidate = parts.slice(mid).join("");
+    if (candidate.length <= 1 || measure(`…${candidate}`) <= width) hi = mid;
+    else lo = mid + 1;
+  }
+  return parts.slice(lo).join("");
+}
+
+function fitHead(
+  head: string,
+  end: string,
+  width: number,
+  measure: Measure,
+): string {
+  if (!head || measure(`${head}…${end}`) <= width) return head;
+  const parts = pieces(head);
+  let lo = 0;
+  let hi = parts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    const candidate = parts.slice(0, mid).join("");
+    if (measure(`${candidate}…${end}`) <= width) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo === 0 ? "" : parts.slice(0, lo).join("");
+}
 /** The last whole letters of `text` that fit in `units` UTF-16 units (at least one). */
 function lastUnits(text: string, units: number): string {
   let out = "";
@@ -150,10 +180,13 @@ export function fitName(
   if (measure(rest) <= width) return { text: name, cut: false };
   // The end comes from the second line, never from the first, and gives up
   // letters until it fits: a wide script can make 14 of them wider than a line.
-  let end = keptEnd(rest, keep);
-  while (end.length > 1 && measure(`…${end}`) > width) end = dropFirst(end);
-  let head = rest.slice(0, Math.max(0, rest.length - end.length));
-  while (head && measure(`${head}…${end}`) > width) head = dropLast(head);
+  const end = fitEnd(keptEnd(rest, keep), width, measure);
+  let head = fitHead(
+    rest.slice(0, Math.max(0, rest.length - end.length)),
+    end,
+    width,
+    measure,
+  );
   // The cut falls between words when there is a word to fall between, and the
   // ellipsis sits against the words it joins, not against a separator.
   const wholeWords = head.match(/^(.*[-_. ])[^-_. ]*$/)?.[1];
@@ -186,10 +219,13 @@ export function fitTitle(
   measure: Measure,
 ): FittedName {
   if (width <= 0 || measure(name) <= width) return { text: name, cut: false };
-  let tail = lastUnits(name, KEEP);
+  const tail = fitEnd(lastUnits(name, KEEP), width, measure);
   // A title narrower than its kept end gives up letters from that end too.
-  while (tail.length > 1 && measure(`…${tail}`) > width) tail = dropFirst(tail);
-  let head = name.slice(0, Math.max(0, name.length - tail.length));
-  while (head && measure(`${head}…${tail}`) > width) head = dropLast(head);
+  const head = fitHead(
+    name.slice(0, Math.max(0, name.length - tail.length)),
+    tail,
+    width,
+    measure,
+  );
   return { text: `${head}…${tail}`, cut: true };
 }

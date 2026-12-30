@@ -1,4 +1,5 @@
 import { EmptyState } from "@/components/ui/empty-state";
+import "@/components/ui/disclosure.css";
 import { Tooltip } from "@/components/ui/tooltip";
 import { CommentRow, EventRow, Timeline } from "@/components/ui/timeline";
 import { FailureState } from "@/components/ui/failure-alert";

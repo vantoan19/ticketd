@@ -6,6 +6,8 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
     Moves,
 )]);
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
@@ -143,6 +145,20 @@ fn worker_from_row(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Ti
     })
 }
 
+fn attempt_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketWorkAttempt> {
+    Ok(TicketWorkAttempt {
+        id: row.get(0)?,
+        ticket_id: row.get(1)?,
+        chat_id: row.get(2)?,
+        worker: worker_from_row(row, 3)?,
+        task: row.get(4)?,
+        started_at: row.get(5)?,
+        state: named(row, 6)?,
+        result_activity_id: row.get(7)?,
+        origin: crate::provenance::projected(row, 8)?,
+    })
+}
+
 fn attempts(
     connection: &Connection,
     where_clause: &str,
@@ -151,25 +167,13 @@ fn attempts(
     // The attempt begins with an ordinary Activity and shares its original origin.
     let origin =
         crate::provenance::projection(crate::provenance::Kind::Activity, "w.id", "w.ticket_id");
-    let mut statement = connection.prepare(&format!(
+    let mut statement = connection.prepare_cached(&format!(
         "SELECT w.id, w.ticket_id, w.chat_id, w.worker, w.task, w.started_at,
                 {STATE}, w.result_activity_id, {origin}
          FROM ticket_work_attempts w {JOINS} WHERE {where_clause}
          ORDER BY w.rowid DESC"
     ))?;
-    let rows = statement.query_map(params_from_iter(parameter), |row| {
-        Ok(TicketWorkAttempt {
-            id: row.get(0)?,
-            ticket_id: row.get(1)?,
-            chat_id: row.get(2)?,
-            worker: worker_from_row(row, 3)?,
-            task: row.get(4)?,
-            started_at: row.get(5)?,
-            state: named(row, 6)?,
-            result_activity_id: row.get(7)?,
-            origin: crate::provenance::projected(row, 8)?,
-        })
-    })?;
+    let rows = statement.query_map(params_from_iter(parameter), attempt_from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -432,8 +436,8 @@ impl Workspace {
 
     pub fn ticket_work_attempts(&self, reference: &str) -> Result<Vec<TicketWorkAttempt>, Error> {
         self.read(|connection| {
-            let ticket = self.show_ticket(reference)?;
-            attempts(&connection.connection, "w.ticket_id = ?1", Some(&ticket.id))
+            let id = crate::relationships::id(&connection.connection, reference)?;
+            attempts(&connection.connection, "w.ticket_id = ?1", Some(&id))
         })
     }
 
@@ -453,12 +457,37 @@ impl Workspace {
     /// A main turn with explicit focus does not fall back to its linked ticket,
     /// including when its interruption has been dismissed.
     pub fn main_turn_has_ticket_work(&self, chat: &str, turn: &str) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM ticket_work_attempts
-                WHERE chat_id = ?1 AND worker_key = 'main' AND turn_id = ?2)",
-            params![chat, turn],
-            |row| row.get(0),
-        )?)
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM ticket_work_attempts
+                    WHERE chat_id = ?1 AND worker_key = 'main' AND turn_id = ?2)",
+            )?
+            .query_row(params![chat, turn], |row| row.get(0))?)
+    }
+
+    /// Batched [`Self::main_turn_has_ticket_work`] for `(chat_id, turn_id)` pairs.
+    /// Returns the set of `chat_id`s whose supplied main turn has recorded ticket work.
+    pub fn main_turn_has_ticket_work_batch(
+        &self,
+        pairs: &[(&str, &str)],
+    ) -> Result<HashSet<String>, Error> {
+        if pairs.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let encoded = serde_json::to_string(pairs)?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT DISTINCT w.chat_id
+             FROM json_each(?1) p
+             JOIN ticket_work_attempts w
+               ON w.chat_id = json_extract(p.value, '$[0]')
+              AND w.worker_key = 'main'
+              AND w.turn_id = json_extract(p.value, '$[1]')",
+        )?;
+        let rows = statement
+            .query_map([&encoded], |row| row.get::<_, String>(0))?
+            .collect::<Result<HashSet<_>, _>>()?;
+        Ok(rows)
     }
 
     /// The highest-priority live request whose owner still uses the Chat's
@@ -473,9 +502,8 @@ impl Workspace {
         }
         Ok(self
             .connection
-            .query_row(
-                &format!(
-                    "SELECT i.kind FROM chat_interactions i
+            .prepare_cached(&format!(
+                "SELECT i.kind FROM chat_interactions i
                 WHERE i.chat_id = ?1 AND i.id IN (SELECT value FROM json_each(?2))
                   AND i.state = 'pending' AND NOT EXISTS (
                     SELECT 1 FROM ticket_work_attempts w {JOINS}
@@ -483,10 +511,10 @@ impl Workspace {
                       AND w.worker_key = COALESCE('sub:' || i.sub_agent_id, 'main')
                       AND ({LIFETIME}) IN ('active', 'running'))
                 ORDER BY i.kind LIMIT 1"
-                ),
-                params![chat, serde_json::to_string(live)?],
-                |row| named(row, 0),
-            )
+            ))?
+            .query_row(params![chat, serde_json::to_string(live)?], |row| {
+                named(row, 0)
+            })
             .optional()?)
     }
 
@@ -494,15 +522,28 @@ impl Workspace {
     /// turn or run. A finished attempt can still anchor a later request.
     pub fn active_ticket_work_focus(&self) -> Result<Vec<TicketWorkAttempt>, Error> {
         self.read(|connection| {
-            attempts(
-                &connection.connection,
-                &format!(
-                    "({LIFETIME}) IN ('active', 'running') AND w.worker_key NOT LIKE 'unknown:%'
-                     AND w.rowid = (SELECT MAX(latest.rowid) FROM ticket_work_attempts latest
-                                    WHERE latest.chat_id = w.chat_id AND latest.worker_key = w.worker_key)"
-                ),
-                None,
-            )
+            let origin = crate::provenance::projection(
+                crate::provenance::Kind::Activity,
+                "w.id",
+                "w.ticket_id",
+            );
+            let mut statement = connection.connection.prepare_cached(&format!(
+                "WITH latest AS (
+                     SELECT MAX(rowid) AS max_rowid
+                     FROM ticket_work_attempts
+                     WHERE worker_key NOT LIKE 'unknown:%'
+                     GROUP BY chat_id, worker_key
+                 )
+                 SELECT w.id, w.ticket_id, w.chat_id, w.worker, w.task, w.started_at,
+                        {STATE}, w.result_activity_id, {origin}
+                 FROM latest
+                 JOIN ticket_work_attempts w ON w.rowid = latest.max_rowid
+                 {JOINS}
+                 WHERE ({LIFETIME}) IN ('active', 'running')
+                 ORDER BY w.rowid DESC"
+            ))?;
+            let rows = statement.query_map([], attempt_from_row)?;
+            Ok(rows.collect::<Result<_, _>>()?)
         })
     }
 

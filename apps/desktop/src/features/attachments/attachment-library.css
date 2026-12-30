@@ -1,5 +1,36 @@
 @import "../../components/ui/surface-roles/attachments-attachment-library.css";
 
+/* Library navigator and file-preview visual variants (S13/S14). */
+.attachment-list-pane {
+  border-inline-end: 1px solid var(--border);
+}
+.attachment-workspace:is([data-empty], [data-narrow]) .attachment-list-pane {
+  border-inline-end: 0;
+}
+.attachment-mrow-main {
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  border-radius: var(--radius-card);
+}
+.attachment-mrow-main:focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
+}
+.attachment-mrow-name {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.attachment-mrow-caption {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.attachment-mrow-caption time {
+  font-variant-numeric: tabular-nums;
+}
+
 /* S14: a fixed navigator and a preview; narrow panels take turns. */
 .attachment-library-host {
   display: flex;

@@ -13,8 +13,10 @@
 //! [`Workspace::address_chat_input`] and publication is decided from committed Chat
 //! facts by [`Workspace::publish_agent_answers`].
 
+use std::collections::{HashMap, HashSet};
+
 use crate::ArtifactPin;
-use crate::chats::addressing::quoted;
+use crate::chats::addressing::{SettledStatus, quoted, settled_statuses};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
@@ -227,6 +229,17 @@ const COLUMNS: &str = "id, discussion_id, agent_id, agent_name, chat_id, questio
     approved, question_entry_id, answer_entry_id, stopped, generation, \
     given_entry_id";
 
+pub(super) const COLUMNS_R: &str = "r.id, r.discussion_id, r.agent_id, r.agent_name, r.chat_id, \
+    r.question, r.excluded, r.approved, r.question_entry_id, r.answer_entry_id, r.stopped, \
+    r.generation, r.given_entry_id";
+
+pub(super) struct ViewHints {
+    pub(super) message_id: Option<String>,
+    pub(super) was_resumed: bool,
+    pub(super) resumed_turn_id: Option<String>,
+    pub(super) chat_queue_paused: Option<bool>,
+}
+
 fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
     Ok(Stored {
         id: row.get(0)?,
@@ -415,29 +428,46 @@ impl Workspace {
             return Ok(None);
         };
         let thread = format!("discussion:{discussion_id}:thread");
-        for request in stored(&self.connection, "chat_id = ?1", chat_id)?
-            .into_iter()
-            .rev()
-            .filter(|request| request.discussion_id == discussion_id)
-            .filter(|request| request.agent_id == agent_id)
-        {
-            let excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
-            if excluded.contains(&thread) {
-                continue;
-            }
-            // The first send counts too: the latest resume may not have left yet.
-            for input in [
-                saved_input(&self.connection, &request.id)?,
-                input_of(&self.connection, &request.id)?,
-            ] {
-                if let Some(message) = input
-                    && self.input_was_handed_over(&message)?
-                {
-                    return Ok(Some(request.question_entry_id));
-                }
-            }
-        }
-        Ok(None)
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT r.question_entry_id
+                 FROM agent_requests r
+                 WHERE r.chat_id = ?1
+                   AND r.discussion_id = ?2
+                   AND r.agent_id = ?3
+                   AND (r.excluded = '[]' OR NOT EXISTS (
+                       SELECT 1 FROM json_each(r.excluded) e WHERE e.value = ?4
+                   ))
+                   AND (
+                       EXISTS (
+                           SELECT 1 FROM request_outcomes ro
+                           JOIN chat_submission_attempts a
+                             ON json_valid(ro.outcome)
+                            AND json_type(ro.outcome) = 'text'
+                            AND a.message_id = json_extract(ro.outcome, '$')
+                            AND a.delivery IN ('possible', 'acknowledged', 'uncertain')
+                           WHERE ro.id = r.id
+                       )
+                       OR (
+                           r.resume_command IS NOT NULL AND EXISTS (
+                               SELECT 1 FROM request_outcomes ro
+                               JOIN chat_submission_attempts a
+                                 ON json_valid(ro.outcome)
+                                AND json_type(ro.outcome) = 'text'
+                                AND a.message_id = json_extract(ro.outcome, '$')
+                                AND a.delivery IN ('possible', 'acknowledged', 'uncertain')
+                               WHERE ro.id = r.resume_command
+                           )
+                       )
+                   )
+                 ORDER BY r.rowid DESC
+                 LIMIT 1",
+            )?
+            .query_row(params![chat_id, discussion_id, agent_id, thread], |row| {
+                row.get(0)
+            })
+            .optional()?)
     }
 
     /// What was written in the discussion after the entry `given` and before the entry
@@ -451,62 +481,114 @@ impl Workspace {
         given: Option<&str>,
         before: Option<&str>,
     ) -> Result<Option<String>, Error> {
-        let asked: Vec<_> = match chat_id {
-            Some(chat_id) => stored(&self.connection, "chat_id = ?1", chat_id)?
-                .into_iter()
-                .filter(|request| request.discussion_id == discussion_id)
-                .filter(|request| request.agent_id == agent_id)
-                .collect(),
-            None => Vec::new(),
+        let own_answers: std::collections::HashSet<String> = match chat_id {
+            Some(chat_id) => self
+                .connection
+                .prepare_cached(
+                    "SELECT answer_entry_id FROM agent_requests
+                     WHERE chat_id = ?1 AND discussion_id = ?2 AND agent_id = ?3
+                       AND answer_entry_id IS NOT NULL",
+                )?
+                .query_map(params![chat_id, discussion_id, agent_id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?,
+            None => std::collections::HashSet::new(),
         };
-        let mut statement = self.connection.prepare(
-            "SELECT id, editing_agent, body FROM discussion_entries
-             WHERE discussion_id = ?1 ORDER BY created_at, id",
-        )?;
-        let entries = statement
-            .query_map([discussion_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut earlier: Vec<_> = entries
-            .into_iter()
-            .take_while(|(id, ..)| Some(id.as_str()) != before)
-            .collect();
-        let last = given.and_then(|given| earlier.iter().rposition(|(id, ..)| id == given));
-        if let Some(last) = last {
-            earlier.drain(..=last);
-        }
-        // Its own answers are in its session already.
-        earlier.retain(|(id, ..)| {
-            !asked
-                .iter()
-                .any(|request| request.answer_entry_id.as_deref() == Some(id))
-        });
-        if earlier.is_empty() {
-            return Ok(None);
-        }
+        let entry_created_at = |entry_id: &str| -> Result<Option<String>, Error> {
+            Ok(self
+                .connection
+                .prepare_cached(
+                    "SELECT created_at FROM discussion_entries
+                     WHERE id = ?1 AND discussion_id = ?2",
+                )?
+                .query_row(params![entry_id, discussion_id], |row| row.get(0))
+                .optional()?)
+        };
+        let before_bound: Option<(String, &str)> = match before {
+            Some(id) => entry_created_at(id)?.map(|ts| (ts, id)),
+            None => None,
+        };
+        let given_bound: Option<(String, &str)> = match given {
+            Some(id) => entry_created_at(id)?
+                .filter(|ts| {
+                    before_bound
+                        .as_ref()
+                        .is_none_or(|(b_ts, b_id)| (ts.as_str(), id) < (b_ts.as_str(), *b_id))
+                })
+                .map(|ts| (ts, id)),
+            None => None,
+        };
+        let seen_before = given_bound.is_some();
         let mut kept = Vec::new();
         let mut room = THREAD_CHARS;
-        for (_, agent, body) in earlier.iter().rev() {
-            let text: String = body.chars().take(room).collect();
-            room -= text.chars().count();
-            kept.push(format!(
-                "{}:\n{}",
-                agent.as_deref().unwrap_or("The person"),
-                quoted(&text)
-            ));
-            if room == 0 {
-                break;
+        let mut collect = |mut rows: rusqlite::Rows<'_>| -> Result<(), Error> {
+            while let Some(row) = rows.next()? {
+                let id = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+                if own_answers.contains(id) {
+                    continue;
+                }
+                let agent = row
+                    .get_ref(1)?
+                    .as_str_or_null()
+                    .map_err(rusqlite::Error::from)?;
+                let body = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+                let text: String = body.chars().take(room).collect();
+                room -= text.chars().count();
+                kept.push(format!(
+                    "{}:\n{}",
+                    agent.unwrap_or("The person"),
+                    quoted(&text)
+                ));
+                if room == 0 {
+                    break;
+                }
             }
+            Ok(())
+        };
+        match (&before_bound, &given_bound) {
+            (Some((b_ts, b_id)), Some((g_ts, g_id))) => {
+                let mut stmt = self.connection.prepare_cached(
+                    "SELECT id, editing_agent, body FROM discussion_entries
+                     WHERE discussion_id = ?1
+                       AND (created_at, id) < (?2, ?3)
+                       AND (created_at, id) > (?4, ?5)
+                     ORDER BY created_at DESC, id DESC",
+                )?;
+                collect(stmt.query(params![discussion_id, b_ts, b_id, g_ts, g_id])?)?;
+            }
+            (Some((b_ts, b_id)), None) => {
+                let mut stmt = self.connection.prepare_cached(
+                    "SELECT id, editing_agent, body FROM discussion_entries
+                     WHERE discussion_id = ?1
+                       AND (created_at, id) < (?2, ?3)
+                     ORDER BY created_at DESC, id DESC",
+                )?;
+                collect(stmt.query(params![discussion_id, b_ts, b_id])?)?;
+            }
+            (None, Some((g_ts, g_id))) => {
+                let mut stmt = self.connection.prepare_cached(
+                    "SELECT id, editing_agent, body FROM discussion_entries
+                     WHERE discussion_id = ?1
+                       AND (created_at, id) > (?2, ?3)
+                     ORDER BY created_at DESC, id DESC",
+                )?;
+                collect(stmt.query(params![discussion_id, g_ts, g_id])?)?;
+            }
+            (None, None) => {
+                let mut stmt = self.connection.prepare_cached(
+                    "SELECT id, editing_agent, body FROM discussion_entries
+                     WHERE discussion_id = ?1
+                     ORDER BY created_at DESC, id DESC",
+                )?;
+                collect(stmt.query([discussion_id])?)?;
+            }
+        }
+        if kept.is_empty() {
+            return Ok(None);
         }
         kept.reverse();
         Ok(Some(format!(
             "{}{}:\n\n{}",
-            if last.is_some() {
+            if seen_before {
                 "Added to this discussion since you were last asked"
             } else {
                 "Earlier comments and replies in this discussion. You have not seen them before"
@@ -776,28 +858,44 @@ impl Workspace {
     /// A Plan is filed under no Project of its own; its spec's is the one it is about.
     fn plan_project(&self, plan: &crate::plans::Plan) -> Result<Option<String>, Error> {
         match &plan.spec_document_id {
-            Some(spec) => Ok(self.show_document(spec)?.project_id),
+            Some(spec) => self
+                .connection
+                .prepare_cached("SELECT project_id FROM documents WHERE id = ?1")?
+                .query_row([spec], |row| row.get(0))
+                .optional()?
+                .ok_or_else(|| Error::DocumentNotFound(spec.clone())),
             None => Ok(None),
         }
     }
 
     fn document_place(&self, document_id: &str, quote: Option<&str>) -> Result<Place, Error> {
-        let document = self.show_document(document_id)?;
-        if document.trashed {
-            return Err(Error::DocumentTrashed(document.id));
+        let heading = crate::documents::HEADING;
+        let (title, trashed, project_id, body): (String, bool, Option<String>, Option<String>) =
+            self.connection
+                .prepare_cached(&format!(
+                    "SELECT CASE WHEN d.title IS NOT NULL THEN d.title ELSE {heading} END,
+                            d.trashed, d.project_id,
+                            CASE WHEN ?2 AND d.trashed = 0 THEN d.body END
+                     FROM documents d WHERE d.id = ?1"
+                ))?
+                .query_row(params![document_id, quote.is_some()], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .optional()?
+                .ok_or_else(|| Error::DocumentNotFound(document_id.to_owned()))?;
+        if trashed {
+            return Err(Error::DocumentTrashed(document_id.to_owned()));
         }
-        let title = document.title.as_deref().unwrap_or(&document.heading);
-        let about = format!(
-            "Document {title:?}. Read it with `ticketd document show {}`.",
-            document.id
-        );
+        let about =
+            format!("Document {title:?}. Read it with `ticketd document show {document_id}`.");
         let excerpt = quote
-            .and_then(|quote| crate::discussions::paragraph_around(&document.body, quote))
+            .zip(body.as_deref())
+            .and_then(|(quote, body)| crate::discussions::paragraph_around(body, quote))
             .map(|text| text.chars().take(EXCERPT_CHARS).collect::<String>());
         Ok(Place {
             topic: format!("{title}\n{}", quote.unwrap_or_default()),
-            link: format!("ticketd://document/{}", document.id),
-            project_id: document.project_id,
+            link: format!("ticketd://document/{document_id}"),
+            project_id,
             about,
             quote: quote.map(str::to_owned),
             excerpt,
@@ -807,44 +905,63 @@ impl Workspace {
     /// A Ticket's description or one of its updates.
     fn ticket_place(&self, source: &DiscussionSource, quote: Option<&str>) -> Result<Place, Error> {
         let ticket_id = source.ticket_id().unwrap_or(&source.id);
-        let reference: String = self
+        let update_activity = source.update_ids().map(|(_, activity_id)| activity_id);
+        let need_ticket_body = quote.is_some() && update_activity.is_none();
+        let (reference, title, trashed, project_id, ticket_body): (
+            String,
+            String,
+            bool,
+            Option<String>,
+            Option<String>,
+        ) = self
             .connection
-            .query_row(
-                "SELECT reference FROM tickets WHERE id = ?1",
-                [ticket_id],
-                |row| row.get(0),
-            )
+            .prepare_cached(
+                "SELECT reference, title, trashed, project_id,
+                        CASE WHEN ?2 AND trashed = 0 THEN body END
+                 FROM tickets WHERE id = ?1",
+            )?
+            .query_row(params![ticket_id, need_ticket_body], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
             .optional()?
             .ok_or_else(|| Error::NotFound(ticket_id.to_owned()))?;
-        let ticket = self.show_ticket(&reference)?;
-        if ticket.trashed {
+        if trashed {
             return Err(Error::Trashed(reference));
         }
-        let (what, body) = match source.update_ids() {
-            None => ("Ticket", ticket.body),
-            Some((_, activity_id)) => (
-                "An update on Ticket",
-                self.connection
-                    .query_row(
-                        "SELECT brief FROM activities WHERE ticket_id = ?1 AND id = ?2",
-                        [ticket_id, activity_id],
-                        |row| row.get(0),
-                    )
+        let (what, body) = match update_activity {
+            None => ("Ticket", ticket_body),
+            Some(activity_id) => {
+                let brief: Option<String> = self
+                    .connection
+                    .prepare_cached(
+                        "SELECT CASE WHEN ?3 THEN brief END
+                         FROM activities WHERE ticket_id = ?1 AND id = ?2",
+                    )?
+                    .query_row(params![ticket_id, activity_id, quote.is_some()], |row| {
+                        row.get(0)
+                    })
                     .optional()?
-                    .ok_or_else(|| Error::ActivityNotFound(activity_id.to_owned()))?,
-            ),
+                    .ok_or_else(|| Error::ActivityNotFound(activity_id.to_owned()))?;
+                ("An update on Ticket", brief)
+            }
         };
         let excerpt = quote
-            .and_then(|quote| crate::discussions::paragraph_around(&body, quote))
+            .zip(body.as_deref())
+            .and_then(|(quote, body)| crate::discussions::paragraph_around(body, quote))
             .map(|text| text.chars().take(EXCERPT_CHARS).collect::<String>());
         Ok(Place {
             about: format!(
-                "{what} {reference} {:?}. Read it with `ticketd show {reference}`.",
-                ticket.title
+                "{what} {reference} {title:?}. Read it with `ticketd show {reference}`."
             ),
-            topic: format!("{}\n{}", ticket.title, quote.unwrap_or_default()),
+            topic: format!("{title}\n{}", quote.unwrap_or_default()),
             link: format!("ticketd://ticket/{reference}"),
-            project_id: ticket.project_id,
+            project_id,
             quote: quote.map(str::to_owned),
             excerpt,
         })
@@ -900,16 +1017,21 @@ impl Workspace {
 
     /// The Project whose facts belong in a discussion. A File is in no one Project.
     pub(crate) fn discussion_project(&self, discussion_id: &str) -> Result<Option<String>, Error> {
-        let source = self.discussion(discussion_id, 1, 0)?.discussion.source;
+        let source = crate::discussions::source_of(&self.connection, discussion_id)?;
         match source.kind {
-            DiscussionSourceKind::Document => Ok(self.show_document(&source.id)?.project_id),
+            DiscussionSourceKind::Document => self
+                .connection
+                .prepare_cached("SELECT project_id FROM documents WHERE id = ?1")?
+                .query_row([&source.id], |row| row.get(0))
+                .optional()?
+                .ok_or_else(|| Error::DocumentNotFound(source.id)),
             DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
                 let ticket_id = source.ticket_id().unwrap_or(&source.id);
-                Ok(self.connection.query_row(
-                    "SELECT project_id FROM tickets WHERE id = ?1",
-                    [ticket_id],
-                    |row| row.get(0),
-                )?)
+                self.connection
+                    .prepare_cached("SELECT project_id FROM tickets WHERE id = ?1")?
+                    .query_row([ticket_id], |row| row.get(0))
+                    .optional()?
+                    .ok_or_else(|| Error::NotFound(ticket_id.to_owned()))
             }
             DiscussionSourceKind::Attachment | DiscussionSourceKind::Artifact => Ok(None),
             DiscussionSourceKind::Plan => {
@@ -1237,15 +1359,15 @@ impl Workspace {
         }
         let mut chat = request.chat.clone();
         chat.harness = harness.to_owned();
-        let discussion = self.discussion(&request.discussion_id, 1, 0)?.discussion;
+        let source = crate::discussions::source_of(&self.connection, &request.discussion_id)?;
         // Chats have no File link; the discussion itself leads back to the location.
-        let link = match discussion.source.kind {
+        let link = match source.kind {
             DiscussionSourceKind::Document => Some(ChatLink {
                 kind: ChatLinkKind::Document,
-                id: discussion.source.id,
+                id: source.id,
             }),
             DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => {
-                discussion.source.ticket_id().map(|id| ChatLink {
+                source.ticket_id().map(|id| ChatLink {
                     kind: ChatLinkKind::Ticket,
                     id: id.to_owned(),
                 })
@@ -1253,7 +1375,7 @@ impl Workspace {
             DiscussionSourceKind::Attachment | DiscussionSourceKind::Artifact => None,
             DiscussionSourceKind::Plan => Some(ChatLink {
                 kind: ChatLinkKind::Plan,
-                id: discussion.source.id,
+                id: source.id,
             }),
         };
         if let Some(link) = link
@@ -1333,84 +1455,301 @@ impl Workspace {
     /// Every request made from a discussion on this desktop, oldest first.
     pub fn agent_requests(&self, discussion_id: &str) -> Result<Vec<AgentRequest>, Error> {
         self.read(|workspace| {
-            stored(&workspace.connection, "discussion_id = ?1", discussion_id)?
+            let rows = {
+                let mut statement = workspace.connection.prepare_cached(&format!(
+                    "SELECT {COLUMNS_R}, r.resume_command IS NOT NULL, r.resumed_turn_id,
+                            ro.outcome, c.queue_paused
+                     FROM agent_requests r
+                     LEFT JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                     LEFT JOIN chats c ON c.id = r.chat_id
+                     WHERE r.discussion_id = ?1
+                     ORDER BY r.rowid"
+                ))?;
+                statement
+                    .query_map([discussion_id], |row| {
+                        Ok((
+                            stored_row(row)?,
+                            row.get::<_, bool>(13)?,
+                            row.get::<_, Option<String>>(14)?,
+                            row.get::<_, Option<String>>(15)?,
+                            row.get::<_, Option<bool>>(16)?,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            if rows.is_empty() {
+                return Ok(Vec::new());
+            }
+            let generation = crate::chats::journal::workspace_generation(&workspace.connection)?;
+            let items = rows
                 .into_iter()
-                .map(|request| workspace.view(request))
-                .collect()
+                .map(
+                    |(request, was_resumed, resumed_turn_id, outcome, chat_queue_paused)| {
+                        let message_id =
+                            outcome.and_then(|json| serde_json::from_str::<String>(&json).ok());
+                        (
+                            request,
+                            ViewHints {
+                                message_id,
+                                was_resumed,
+                                resumed_turn_id,
+                                chat_queue_paused,
+                            },
+                        )
+                    },
+                )
+                .collect();
+            workspace.view_many(&generation, items)
+        })
+    }
+
+    /// Change requests made from a discussion, with each request's raw baseline JSON.
+    pub(crate) fn discussion_change_request_rows(
+        &self,
+        discussion_id: &str,
+    ) -> Result<Vec<(AgentRequest, String)>, Error> {
+        self.read(|workspace| {
+            let rows = {
+                let mut statement = workspace.connection.prepare_cached(&format!(
+                    "SELECT {COLUMNS_R}, r.resume_command IS NOT NULL, r.resumed_turn_id,
+                            ro.outcome, c.queue_paused, dcr.baseline
+                     FROM agent_requests r
+                     JOIN discussion_change_requests dcr ON dcr.request_id = r.id
+                     LEFT JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                     LEFT JOIN chats c ON c.id = r.chat_id
+                     WHERE r.discussion_id = ?1
+                     ORDER BY r.rowid"
+                ))?;
+                statement
+                    .query_map([discussion_id], |row| {
+                        Ok((
+                            stored_row(row)?,
+                            row.get::<_, bool>(13)?,
+                            row.get::<_, Option<String>>(14)?,
+                            row.get::<_, Option<String>>(15)?,
+                            row.get::<_, Option<bool>>(16)?,
+                            row.get::<_, String>(17)?,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            if rows.is_empty() {
+                return Ok(Vec::new());
+            }
+            let generation = crate::chats::journal::workspace_generation(&workspace.connection)?;
+            let mut items = Vec::with_capacity(rows.len());
+            let mut baselines = Vec::with_capacity(rows.len());
+            for (request, was_resumed, resumed_turn_id, outcome, chat_queue_paused, baseline) in
+                rows
+            {
+                let message_id =
+                    outcome.and_then(|json| serde_json::from_str::<String>(&json).ok());
+                items.push((
+                    request,
+                    ViewHints {
+                        message_id,
+                        was_resumed,
+                        resumed_turn_id,
+                        chat_queue_paused,
+                    },
+                ));
+                baselines.push(baseline);
+            }
+            let views = workspace.view_many(&generation, items)?;
+            Ok(views.into_iter().zip(baselines).collect())
         })
     }
 
     fn view(&self, request: Stored) -> Result<AgentRequest, Error> {
-        let message_id = input_of(&self.connection, &request.id)?;
-        let restored =
-            request.generation != crate::chats::journal::workspace_generation(&self.connection)?;
-        let state = if request.answer_entry_id.is_some() {
-            AgentRequestState::Answered
-        } else if request.stopped || restored {
-            AgentRequestState::Stopped
+        let (was_resumed, resumed_turn_id, outcome, chat_queue_paused): (
+            bool,
+            Option<String>,
+            Option<String>,
+            Option<bool>,
+        ) = self
+            .connection
+            .prepare_cached(
+                "SELECT r.resume_command IS NOT NULL, r.resumed_turn_id, ro.outcome, c.queue_paused
+                 FROM agent_requests r
+                 LEFT JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                 LEFT JOIN chats c ON c.id = r.chat_id
+                 WHERE r.id = ?1",
+            )?
+            .query_row([&request.id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?;
+        let generation = crate::chats::journal::workspace_generation(&self.connection)?;
+        let message_id = outcome.and_then(|json| serde_json::from_str::<String>(&json).ok());
+        self.view_many(
+            &generation,
+            vec![(
+                request,
+                ViewHints {
+                    message_id,
+                    was_resumed,
+                    resumed_turn_id,
+                    chat_queue_paused,
+                },
+            )],
+        )?
+        .pop()
+        .ok_or_else(|| Error::Chat("the request is unknown".to_owned()))
+    }
+
+    fn view_many(
+        &self,
+        generation: &str,
+        items: Vec<(Stored, ViewHints)>,
+    ) -> Result<Vec<AgentRequest>, Error> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut status_slots: Vec<usize> = Vec::new();
+        let mut status_pairs: Vec<(&str, &str)> = Vec::new();
+        for (idx, (request, hints)) in items.iter().enumerate() {
+            let restored = request.generation != generation;
+            if request.answer_entry_id.is_none()
+                && !request.stopped
+                && !restored
+                && let Some(message) = hints.message_id.as_deref()
+            {
+                status_slots.push(idx);
+                status_pairs.push((request.chat_id.as_str(), message));
+            }
+        }
+        let mut statuses: Vec<Option<SettledStatus>> = vec![None; items.len()];
+        if !status_pairs.is_empty() {
+            for (idx, status) in status_slots
+                .into_iter()
+                .zip(settled_statuses(&self.connection, &status_pairs)?)
+            {
+                statuses[idx] = Some(status);
+            }
+        }
+
+        let mut latest_turn_chats: Vec<&str> = Vec::new();
+        let mut latest_turn_seen: HashSet<&str> = HashSet::new();
+        for (idx, (request, hints)) in items.iter().enumerate() {
+            let restored = request.generation != generation;
+            let open = request.answer_entry_id.is_none() && !request.stopped && !restored;
+            let needs_latest_turn = matches!(
+                statuses[idx],
+                Some(SettledStatus::Unanswered {
+                    state: ChatTurnState::Interrupted | ChatTurnState::Unknown,
+                    ..
+                })
+            ) || (open
+                && hints.was_resumed
+                && hints.message_id.is_none()
+                && hints.resumed_turn_id.is_some());
+            if needs_latest_turn && latest_turn_seen.insert(request.chat_id.as_str()) {
+                latest_turn_chats.push(request.chat_id.as_str());
+            }
+        }
+        let latest_turns: HashMap<String, Option<String>> = if latest_turn_chats.is_empty() {
+            HashMap::new()
         } else {
-            match &message_id {
-                // A resume that never left is not on its way: the person decides again.
-                None if self.was_resumed(&request.id)? => AgentRequestState::Unanswered,
-                None => AgentRequestState::Waiting,
-                Some(message) => match self.chat_settled_result(&request.chat_id, message) {
-                    Ok(ChatSettledResult::Waiting) => {
-                        if self.input_was_handed_over(message)? {
+            let chats_json = serde_json::to_string(&latest_turn_chats)?;
+            let mut statement = self.connection.prepare_cached(
+                "SELECT j.value,
+                        (SELECT t.id FROM chat_turns t
+                         WHERE t.chat_id = j.value
+                         ORDER BY t.position DESC LIMIT 1)
+                 FROM json_each(?1) j",
+            )?;
+            statement
+                .query_map([&chats_json], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })?
+                .collect::<Result<_, _>>()?
+        };
+
+        let mut requests = Vec::with_capacity(items.len());
+        for ((request, hints), status) in items.into_iter().zip(statuses) {
+            let restored = request.generation != generation;
+            let open = request.answer_entry_id.is_none() && !request.stopped && !restored;
+            let mut interrupted_turn_id: Option<String> = None;
+            let state = if request.answer_entry_id.is_some() {
+                AgentRequestState::Answered
+            } else if request.stopped || restored {
+                AgentRequestState::Stopped
+            } else {
+                match (&hints.message_id, status) {
+                    // A resume that never left is not on its way: the person decides again.
+                    (None, _) if hints.was_resumed => AgentRequestState::Unanswered,
+                    (None, _) => AgentRequestState::Waiting,
+                    (Some(_), Some(SettledStatus::Waiting { handed_over })) => {
+                        if handed_over {
                             AgentRequestState::Working
                         } else {
                             AgentRequestState::Waiting
                         }
                     }
-                    Ok(ChatSettledResult::Unconfirmed) => AgentRequestState::Unconfirmed,
+                    (Some(_), Some(SettledStatus::Unconfirmed)) => AgentRequestState::Unconfirmed,
                     // Settled but not yet written to the discussion.
-                    Ok(ChatSettledResult::Answered { .. }) => AgentRequestState::Working,
-                    Ok(ChatSettledResult::Unanswered { .. }) => AgentRequestState::Unanswered,
-                    Ok(ChatSettledResult::SetAside) | Err(Error::Chat(_)) => {
+                    (Some(_), Some(SettledStatus::Answered { .. })) => AgentRequestState::Working,
+                    (Some(_), Some(SettledStatus::Unanswered { turn_id, state })) => {
+                        if matches!(state, ChatTurnState::Interrupted | ChatTurnState::Unknown) {
+                            interrupted_turn_id = Some(turn_id);
+                        }
+                        AgentRequestState::Unanswered
+                    }
+                    (Some(_), Some(SettledStatus::SetAside | SettledStatus::Missing) | None) => {
                         AgentRequestState::Stopped
                     }
-                    Err(error) => return Err(error),
-                },
-            }
-        };
-        let resumable =
-            self.interrupted_input(&request)?.is_some() || self.unsent_resume(&request)?.is_some();
-        let paused = state == AgentRequestState::Waiting
-            && message_id.is_some()
-            && self.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?1 AND queue_paused = 1)",
-                [&request.chat_id],
-                |row| row.get(0),
-            )?;
-        Ok(AgentRequest {
-            id: request.id,
-            discussion_id: request.discussion_id,
-            agent_id: request.agent_id,
-            agent_name: request.agent_name,
-            chat_id: request.chat_id,
-            question_entry_id: request.question_entry_id,
-            answer_entry_id: request.answer_entry_id,
-            resumable,
-            paused,
-            message_id,
-            state,
-        })
-    }
-
-    fn was_resumed(&self, request_id: &str) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT resume_command IS NOT NULL FROM agent_requests WHERE id = ?1",
-            [request_id],
-            |row| row.get(0),
-        )?)
+                }
+            };
+            let interrupted = match interrupted_turn_id {
+                Some(turn_id) => {
+                    latest_turns
+                        .get(&request.chat_id)
+                        .and_then(|latest| latest.as_deref())
+                        == Some(turn_id.as_str())
+                }
+                None => false,
+            };
+            let unsent_resume = if !interrupted
+                && open
+                && hints.was_resumed
+                && hints.message_id.is_none()
+                && let Some(resumed_turn_id) = &hints.resumed_turn_id
+            {
+                latest_turns
+                    .get(&request.chat_id)
+                    .and_then(|latest| latest.as_deref())
+                    == Some(resumed_turn_id.as_str())
+            } else {
+                false
+            };
+            let resumable = interrupted || unsent_resume;
+            let paused = state == AgentRequestState::Waiting
+                && hints.message_id.is_some()
+                && hints.chat_queue_paused.unwrap_or(false);
+            requests.push(AgentRequest {
+                id: request.id,
+                discussion_id: request.discussion_id,
+                agent_id: request.agent_id,
+                agent_name: request.agent_name,
+                chat_id: request.chat_id,
+                question_entry_id: request.question_entry_id,
+                answer_entry_id: request.answer_entry_id,
+                resumable,
+                paused,
+                message_id: hints.message_id,
+                state,
+            });
+        }
+        Ok(requests)
     }
 
     fn input_was_handed_over(&self, message_id: &str) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM chat_submission_attempts
-             WHERE message_id = ?1 AND delivery IN ('possible', 'acknowledged', 'uncertain'))",
-            [message_id],
-            |row| row.get(0),
-        )?)
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM chat_submission_attempts
+                 WHERE message_id = ?1 AND delivery IN ('possible', 'acknowledged', 'uncertain'))",
+            )?
+            .query_row([message_id], |row| row.get(0))?)
     }
 
     /// The saved facts for one question, each its own section so that it can be left
@@ -1460,18 +1799,21 @@ impl Workspace {
         if self.chat_session_unknown(chat_id, participant)? {
             return Ok(true);
         }
-        for (section_id, version) in self.chat_session_memories(chat_id, participant)? {
+        let session_memories = self.chat_session_memories(chat_id, participant)?;
+        let mut to_check = Vec::new();
+        for (section_id, version) in &session_memories {
             let Some(memory_id) = section_id.strip_prefix(MEMORY_SECTION) else {
                 continue;
             };
-            if section_id != WITHHELD_MEMORY
-                && (excluded.contains(&section_id)
-                    || self.memory_withdrawn(memory_id, &version, project_id)?)
-            {
+            if section_id == WITHHELD_MEMORY {
+                continue;
+            }
+            if excluded.contains(section_id) {
                 return Ok(true);
             }
+            to_check.push((memory_id, version.as_str()));
         }
-        Ok(false)
+        self.any_memory_withdrawn(&to_check, project_id)
     }
 
     /// An Agent's Home Chat is addressed to it for its saved facts; its defaults are
@@ -1520,19 +1862,27 @@ impl Workspace {
                     None => workspace.address_home_input(chat_id, message_id),
                 };
             };
-            let requests = stored(&workspace.connection, "chat_id = ?1", chat_id)?;
-            let mut own = None;
-            for request in &requests {
-                if input_of(&workspace.connection, &request.id)?.as_deref() == Some(message_id) {
-                    own = Some(request);
-                }
-            }
+            let outcome = serde_json::to_string(message_id)?;
+            let found: Option<(Stored, bool)> = workspace
+                .connection
+                .prepare_cached(&format!(
+                    "SELECT {COLUMNS_R}, CASE WHEN ro.outcome = ?2 THEN 1 ELSE 0 END AS is_own
+                     FROM agent_requests r
+                     LEFT JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                     WHERE r.chat_id = ?1
+                     ORDER BY CASE WHEN ro.outcome = ?2 THEN 1 ELSE 0 END DESC, r.rowid DESC
+                     LIMIT 1"
+                ))?
+                .query_row(params![chat_id, outcome], |row| {
+                    Ok((stored_row(row)?, row.get(13)?))
+                })
+                .optional()?;
             // Words typed in the Chat go to whoever was asked last. They publish
             // nothing: only a send from the discussion carries that right.
-            let Some(request) = own.or_else(|| requests.last()) else {
+            let Some((request, is_own)) = found else {
                 return Ok(Addressing::Ordinary);
             };
-            if own.is_some() && request.stopped {
+            if is_own && request.stopped {
                 return Ok(held("you stopped this request"));
             }
             if request.generation
@@ -1544,13 +1894,13 @@ impl Workspace {
             }
             let mut excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
             // A fact is left out of the one message the person removed it from.
-            if own.is_none() {
+            if !is_own {
                 excluded = follow_up_exclusions(excluded, workspace.left_out(chat_id, message_id)?);
             }
             let question = workspace.chat_input_text(message_id)?;
             let harness = workspace.chat(chat_id)?.harness;
             // The Agent may have been set to another app since it was asked here.
-            match workspace.agent(&request.agent_id) {
+            let agent_model = match workspace.agent(&request.agent_id) {
                 Ok(agent) if agent.runs_with.harness.as_str() != harness => {
                     return Ok(held(&chat::other_app(
                         &harness,
@@ -1558,22 +1908,25 @@ impl Workspace {
                         agent.runs_with.harness.as_str(),
                     )));
                 }
-                Ok(_) | Err(Error::AutomationAgentNotFound(_)) => {}
+                Ok(agent) => Some(agent.runs_with.model),
+                Err(Error::AutomationAgentNotFound(_)) => None,
                 Err(error) => return Err(error),
-            }
-            let change = match own {
-                Some(request) => workspace.change_instruction(&request.id)?,
-                None => None,
             };
-            let thread = match own {
-                Some(own) => workspace.unseen_thread(
-                    &own.discussion_id,
-                    &own.agent_id,
+            let change = if is_own {
+                workspace.change_instruction(&request.id)?
+            } else {
+                None
+            };
+            let thread = if is_own {
+                workspace.unseen_thread(
+                    &request.discussion_id,
+                    &request.agent_id,
                     Some(chat_id),
-                    own.given_entry_id.as_deref(),
-                    Some(&own.question_entry_id),
-                )?,
-                None => None,
+                    request.given_entry_id.as_deref(),
+                    Some(&request.question_entry_id),
+                )?
+            } else {
+                None
             };
             let asked = Asked {
                 question: &question,
@@ -1582,16 +1935,15 @@ impl Workspace {
                 change: change.as_deref(),
                 thread: thread.as_deref(),
             };
-            let sections = match own {
-                None => workspace.context_for_words(&discussion_id, &request.agent_id, asked),
-                Some(_) => {
-                    match workspace.agent_context(&discussion_id, &request.agent_id, asked) {
-                        Err(error) => match unreadable_source(&error) {
-                            Some(reason) => return Ok(held(reason)),
-                            None => Err(error),
-                        },
-                        sections => sections,
-                    }
+            let sections = if !is_own {
+                workspace.context_for_words(&discussion_id, &request.agent_id, asked)
+            } else {
+                match workspace.agent_context(&discussion_id, &request.agent_id, asked) {
+                    Err(error) => match unreadable_source(&error) {
+                        Some(reason) => return Ok(held(reason)),
+                        None => Err(error),
+                    },
+                    sections => sections,
                 }
             };
             let sections = match sections {
@@ -1601,7 +1953,7 @@ impl Workspace {
                 }
                 Err(error) => return Err(error),
             };
-            if own.is_some() && approved(&sections)? != request.approved {
+            if is_own && approved(&sections)? != request.approved {
                 return Ok(held(
                     "what you asked about changed since you sent this; review it and send again",
                 ));
@@ -1613,11 +1965,15 @@ impl Workspace {
                 project.as_deref(),
                 &excluded,
             )?;
+            let model = match agent_model {
+                Some(model) => model,
+                None => workspace.agent(&request.agent_id)?.runs_with.model,
+            };
             Ok(Addressing::Addressed(AddressedInput {
-                participant: request.agent_id.clone(),
+                participant: request.agent_id,
                 sections,
                 retire_session,
-                model: SessionModel::Own(workspace.agent(&request.agent_id)?.runs_with.model),
+                model: SessionModel::Own(model),
             }))
         })
     }
@@ -1629,12 +1985,19 @@ impl Workspace {
 
     /// The request whose current input is `message_id`.
     fn request_of_input(&self, chat_id: &str, message_id: &str) -> Result<Option<Stored>, Error> {
-        for request in stored(&self.connection, "chat_id = ?1", chat_id)? {
-            if input_of(&self.connection, &request.id)?.as_deref() == Some(message_id) {
-                return Ok(Some(request));
-            }
-        }
-        Ok(None)
+        let outcome = serde_json::to_string(message_id)?;
+        Ok(self
+            .connection
+            .prepare_cached(&format!(
+                "SELECT {COLUMNS_R}
+                 FROM agent_requests r
+                 JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                 WHERE r.chat_id = ?1 AND ro.outcome = ?2
+                 ORDER BY r.rowid
+                 LIMIT 1"
+            ))?
+            .query_row(params![chat_id, outcome], stored_row)
+            .optional()?)
     }
 
     /// The source material the person approved for the lead's input, which is all an
@@ -1679,42 +2042,34 @@ impl Workspace {
         Ok((Some(request.id), sections))
     }
 
-    /// A resume whose question was never saved to the Chat: sending it failed, or ticketd
-    /// quit first. Only while the Turn it goes on from is still the Chat's last: once the
-    /// person carried on, the old question stays unsent. Returns the command and question.
-    fn unsent_resume(&self, request: &Stored) -> Result<Option<(String, String)>, Error> {
-        if request.stopped
-            || request.answer_entry_id.is_some()
-            || request.generation != crate::chats::journal::workspace_generation(&self.connection)?
-        {
-            return Ok(None);
-        }
-        let command: Option<String> = self
-            .connection
-            .query_row(
-                "SELECT resume_command FROM agent_requests r WHERE id = ?1
-                 AND resumed_turn_id = (SELECT id FROM chat_turns
-                      WHERE chat_id = r.chat_id ORDER BY position DESC LIMIT 1)",
-                [&request.id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
-        Ok(match command {
-            Some(command) if saved_input(&self.connection, &command)?.is_none() => {
-                Some((command, request.question.clone()))
-            }
-            _ => None,
-        })
-    }
-
-    /// [`Workspace::unsent_resume`] for each request of a Chat.
+    /// Resumes whose question was never saved to the Chat: sending failed, or ticketd
+    /// quit first. Only while the Turn each goes on from is still the Chat's last.
     pub(crate) fn unsent_resumes(&self, chat_id: &str) -> Result<Vec<(String, String)>, Error> {
-        let mut unsent = Vec::new();
-        for request in stored(&self.connection, "chat_id = ?1", chat_id)? {
-            unsent.extend(self.unsent_resume(&request)?);
-        }
-        Ok(unsent)
+        let generation = crate::chats::journal::workspace_generation(&self.connection)?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT r.resume_command, r.question
+             FROM agent_requests r
+             WHERE r.chat_id = ?1
+               AND r.stopped = 0
+               AND r.answer_entry_id IS NULL
+               AND r.generation = ?2
+               AND r.resume_command IS NOT NULL
+               AND r.resumed_turn_id = (
+                   SELECT id FROM chat_turns WHERE chat_id = r.chat_id
+                   ORDER BY position DESC LIMIT 1
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM request_outcomes ro
+                   WHERE ro.id = r.resume_command
+                     AND json_valid(ro.outcome) AND json_type(ro.outcome) = 'text'
+               )
+             ORDER BY r.rowid",
+        )?;
+        Ok(statement
+            .query_map(params![chat_id, generation], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<Result<_, _>>()?)
     }
 
     /// For a request the person resumes: the command ID to save its question under
@@ -1742,40 +2097,56 @@ impl Workspace {
         Ok(Some((command, request.question)))
     }
 
-    /// The input of an open request whose Turn was cut off, by a quit or a lost
-    /// connection, with nothing said in the Chat since. Only a manual resume sends it
+    /// Inputs of open requests of a Chat whose Turn was cut off, by a quit or a lost
+    /// connection, with nothing said in the Chat since. Only a manual resume sends them
     /// again.
-    fn interrupted_input(&self, request: &Stored) -> Result<Option<String>, Error> {
-        if request.stopped
-            || request.answer_entry_id.is_some()
-            || request.generation != crate::chats::journal::workspace_generation(&self.connection)?
-        {
-            return Ok(None);
-        }
-        let Some(message) = input_of(&self.connection, &request.id)? else {
-            return Ok(None);
+    pub(crate) fn interrupted_request_inputs(&self, chat_id: &str) -> Result<Vec<String>, Error> {
+        let generation = crate::chats::journal::workspace_generation(&self.connection)?;
+        let candidates: Vec<String> = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT json_extract(ro.outcome, '$')
+                 FROM agent_requests r
+                 JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                 WHERE r.chat_id = ?1
+                   AND r.stopped = 0
+                   AND r.answer_entry_id IS NULL
+                   AND r.generation = ?2
+                   AND json_valid(ro.outcome)
+                   AND json_type(ro.outcome) = 'text'
+                 ORDER BY r.rowid",
+            )?;
+            statement
+                .query_map(params![chat_id, generation], |row| row.get(0))?
+                .collect::<Result<_, _>>()?
         };
-        let cut_off = match self.chat_settled_result(&request.chat_id, &message) {
-            Ok(ChatSettledResult::Unanswered {
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let latest_turn: Option<String> = self
+            .connection
+            .prepare_cached(
+                "SELECT id FROM chat_turns WHERE chat_id = ?1 ORDER BY position DESC LIMIT 1",
+            )?
+            .query_row([chat_id], |row| row.get(0))
+            .optional()?;
+        let Some(latest_turn) = latest_turn else {
+            return Ok(Vec::new());
+        };
+        let pairs: Vec<(&str, &str)> = candidates
+            .iter()
+            .map(|message| (chat_id, message.as_str()))
+            .collect();
+        let statuses = settled_statuses(&self.connection, &pairs)?;
+        let mut inputs = Vec::new();
+        for (message, status) in candidates.into_iter().zip(statuses) {
+            if let SettledStatus::Unanswered {
                 turn_id,
                 state: ChatTurnState::Interrupted | ChatTurnState::Unknown,
-            }) => self.connection.query_row(
-                "SELECT id = ?2 FROM chat_turns WHERE chat_id = ?1
-                 ORDER BY position DESC LIMIT 1",
-                [&request.chat_id, &turn_id],
-                |row| row.get::<_, bool>(0),
-            )?,
-            Ok(_) | Err(Error::Chat(_)) => false,
-            Err(error) => return Err(error),
-        };
-        Ok(cut_off.then_some(message))
-    }
-
-    /// [`Workspace::interrupted_input`] for each request of a Chat.
-    pub(crate) fn interrupted_request_inputs(&self, chat_id: &str) -> Result<Vec<String>, Error> {
-        let mut inputs = Vec::new();
-        for request in stored(&self.connection, "chat_id = ?1", chat_id)? {
-            inputs.extend(self.interrupted_input(&request)?);
+            } = status
+                && turn_id == latest_turn
+            {
+                inputs.push(message);
+            }
         }
         Ok(inputs)
     }
@@ -1827,19 +2198,66 @@ impl Workspace {
     /// restart or missed notification; it never runs a Harness. Returns the requests
     /// it answered.
     pub fn publish_agent_answers(&mut self) -> Result<Vec<AgentRequest>, Error> {
-        let open: Vec<String> = {
-            let mut statement = self.connection.prepare(
-                "SELECT id FROM agent_requests
-                 WHERE answer_entry_id IS NULL AND stopped = 0 ORDER BY rowid",
+        let generation = crate::chats::journal::workspace_generation(&self.connection)?;
+        let open: Vec<(String, String, String, String)> = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT r.id, r.chat_id, r.agent_id, ro.outcome
+                 FROM agent_requests r
+                 JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                 WHERE r.answer_entry_id IS NULL
+                   AND r.stopped = 0
+                   AND r.generation = ?1
+                   AND json_valid(ro.outcome)
+                   AND json_type(ro.outcome) = 'text'
+                   AND EXISTS (
+                       SELECT 1 FROM chat_submission_attempts a
+                       WHERE a.message_id = json_extract(ro.outcome, '$')
+                         AND a.delivery IN ('possible', 'acknowledged', 'uncertain')
+                   )
+                 ORDER BY r.rowid",
             )?;
             statement
-                .query_map([], |row| row.get(0))?
+                .query_map([&generation], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })?
                 .collect::<Result<_, _>>()?
         };
+        let candidates: Vec<(String, String, String, String)> = open
+            .into_iter()
+            .filter_map(|(id, chat_id, agent_id, outcome)| {
+                let message = serde_json::from_str::<String>(&outcome).ok()?;
+                Some((id, chat_id, agent_id, message))
+            })
+            .collect();
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let statuses = self.read(|workspace| {
+            let pairs: Vec<(&str, &str)> = candidates
+                .iter()
+                .map(|(_, chat_id, _, message)| (chat_id.as_str(), message.as_str()))
+                .collect();
+            settled_statuses(&workspace.connection, &pairs)
+        })?;
         let mut published = Vec::new();
-        for id in open {
+        for ((id, _, agent_id, _), status) in candidates.into_iter().zip(statuses) {
             // Most still wait. Only a settled one is worth the write lock.
-            if self.publishable(&id)?.is_none() {
+            let turn_id = match status {
+                SettledStatus::Answered { turn_id } => turn_id,
+                SettledStatus::Missing => {
+                    return Err(Error::Chat("saved input is missing".to_owned()));
+                }
+                _ => continue,
+            };
+            let answered_by_it: bool = self
+                .connection
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM chat_context_receipts r
+                     JOIN chat_submission_attempts a ON a.id = r.attempt_id
+                     WHERE a.turn_id = ?1 AND r.participant = ?2)",
+                )?
+                .query_row([&turn_id, &agent_id], |row| row.get(0))?;
+            if !answered_by_it {
                 continue;
             }
             match self.publish_answer(&id) {

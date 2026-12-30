@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::{
     Asked, ChatFollowUp, MEMORY_SECTION, NEW_DISCUSSION, defaults_section, follow_up_exclusions,
-    held, input_of, profile_section, stored,
+    held, profile_section, stored,
 };
 use crate::chats::addressing::ParticipantKey;
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
@@ -354,13 +354,25 @@ impl Workspace {
     pub fn chat_agents(&self, chat_id: &str) -> Result<ChatAgents, Error> {
         self.read(|workspace| {
             let chat = workspace.chat(chat_id)?;
+            let home_owner = workspace.home_chat_agent(chat_id)?;
+            let current_home_owner = match &home_owner {
+                Some(owner) if workspace.agent_home(owner)?.chat_id.as_deref() == Some(chat_id) => {
+                    Some(owner.as_str())
+                }
+                _ => None,
+            };
             let answering = match workspace.chat_discussion(chat_id)? {
-                Some(_) => stored(&workspace.connection, "chat_id = ?1", chat_id)?
-                    .pop()
-                    .map(|request| request.agent_id),
+                Some(_) => workspace
+                    .connection
+                    .prepare_cached(
+                        "SELECT agent_id FROM agent_requests
+                         WHERE chat_id = ?1 ORDER BY rowid DESC LIMIT 1",
+                    )?
+                    .query_row([chat_id], |row| row.get::<_, String>(0))
+                    .optional()?,
                 None => match workspace.chat_started_for(chat_id)? {
                     Some(to) => Some(to.agent_id),
-                    None => workspace.home_chat_agent(chat_id)?,
+                    None => home_owner.clone(),
                 },
             };
             let (follows, followed_by) = workspace.chat_follow_ups(chat_id)?;
@@ -373,7 +385,7 @@ impl Workspace {
                 follows,
                 followed_by,
             };
-            for agent in workspace.agents()? {
+            for agent in crate::agents::chat_choices(&workspace.connection)? {
                 let choice = ChatAgentChoice {
                     id: agent.id,
                     name: agent.name,
@@ -382,10 +394,10 @@ impl Workspace {
                 if answering.as_deref() == Some(choice.id.as_str()) {
                     agents.answering = Some(choice.clone());
                 }
-                if workspace.agent_home(&choice.id)?.chat_id.as_deref() == Some(chat_id) {
+                if current_home_owner == Some(choice.id.as_str()) {
                     continue;
                 }
-                let harness = agent.runs_with.harness.as_str();
+                let harness = agent.harness.as_str();
                 if harness == chat.harness {
                     agents.choices.push(choice);
                 } else {
@@ -403,50 +415,69 @@ impl Workspace {
 
     /// The context sections a saved input typed in this Chat leaves out.
     pub(super) fn left_out(&self, chat_id: &str, message_id: &str) -> Result<Vec<String>, Error> {
-        Ok(self
-            .chat_exclusions(chat_id)?
-            .into_iter()
-            .find(|skips| skips.message_id == message_id)
-            .map(|skips| skips.excluded)
-            .unwrap_or_default())
-    }
-
-    fn chat_exclusions(&self, chat_id: &str) -> Result<Vec<ChatInputSkips>, Error> {
-        let mut statement = self.connection.prepare(
-            "SELECT id, excluded FROM chat_input_exclusions WHERE chat_id = ?1 ORDER BY rowid",
-        )?;
-        let rows = statement
-            .query_map([chat_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut skips = Vec::new();
-        for (request_id, excluded) in rows {
-            if let Some(message_id) = input_of(&self.connection, &request_id)? {
-                skips.push(ChatInputSkips {
-                    message_id,
-                    excluded: serde_json::from_str(&excluded)?,
-                });
-            }
+        let outcome = serde_json::to_string(message_id)?;
+        let excluded: Option<String> = self
+            .connection
+            .prepare_cached(
+                "SELECT e.excluded
+                 FROM chat_input_exclusions e
+                 LEFT JOIN agent_requests ar ON ar.id = e.id
+                 JOIN request_outcomes ro ON ro.id = COALESCE(ar.resume_command, e.id)
+                 WHERE e.chat_id = ?1 AND ro.outcome = ?2
+                 ORDER BY e.rowid
+                 LIMIT 1",
+            )?
+            .query_row(params![chat_id, outcome], |row| row.get(0))
+            .optional()?;
+        match excluded {
+            Some(excluded) => Ok(serde_json::from_str(&excluded)?),
+            None => Ok(Vec::new()),
         }
-        Ok(skips)
     }
 
     /// Every saved input that leaves something out, sent from either composer. Of a
     /// discussion's request only the saved facts are carried over to another send.
     fn chat_input_skips(&self, chat_id: &str) -> Result<Vec<ChatInputSkips>, Error> {
-        let mut skips = self.chat_exclusions(chat_id)?;
-        for request in stored(&self.connection, "chat_id = ?1", chat_id)? {
-            let mut excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
-            excluded.retain(|id| id.starts_with(MEMORY_SECTION));
-            if !excluded.is_empty()
-                && let Some(message_id) = input_of(&self.connection, &request.id)?
-            {
-                skips.push(ChatInputSkips {
-                    message_id,
-                    excluded,
-                });
+        let mut statement = self.connection.prepare_cached(
+            "SELECT r.src, r.excluded, ro.outcome
+             FROM (
+                 SELECT 0 AS src, e.rowid AS ord, e.excluded, COALESCE(ar.resume_command, e.id) AS cmd_id
+                 FROM chat_input_exclusions e
+                 LEFT JOIN agent_requests ar ON ar.id = e.id
+                 WHERE e.chat_id = ?1
+                 UNION ALL
+                 SELECT 1 AS src, ar.rowid AS ord, ar.excluded, COALESCE(ar.resume_command, ar.id) AS cmd_id
+                 FROM agent_requests ar
+                 WHERE ar.chat_id = ?1 AND ar.excluded <> '[]'
+             ) r
+             JOIN request_outcomes ro ON ro.id = r.cmd_id
+             ORDER BY r.src, r.ord",
+        )?;
+        let rows = statement
+            .query_map([chat_id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut skips = Vec::new();
+        for (src, excluded_json, outcome) in rows {
+            let Ok(message_id) = serde_json::from_str::<String>(&outcome) else {
+                continue;
+            };
+            let mut excluded: Vec<String> = serde_json::from_str(&excluded_json)?;
+            if src == 1 {
+                excluded.retain(|id| id.starts_with(MEMORY_SECTION));
+                if excluded.is_empty() {
+                    continue;
+                }
             }
+            skips.push(ChatInputSkips {
+                message_id,
+                excluded,
+            });
         }
         Ok(skips)
     }
@@ -469,30 +500,35 @@ impl Workspace {
     /// oldest request first. Removing an Agent keeps these.
     pub fn chat_agent_inputs(&self, chat_id: &str) -> Result<Vec<ChatAgentInput>, Error> {
         self.read(|workspace| {
-            let mut requests: Vec<(String, String, String)> =
-                stored(&workspace.connection, "chat_id = ?1", chat_id)?
-                    .into_iter()
-                    .map(|request| (request.id, request.agent_id, request.agent_name))
-                    .collect();
-            let mut statement = workspace.connection.prepare(
-                "SELECT id, agent_id, agent_name FROM chat_agent_requests
-                 WHERE chat_id = ?1 ORDER BY rowid",
+            let mut statement = workspace.connection.prepare_cached(
+                "SELECT r.agent_id, r.agent_name, ro.outcome
+                 FROM (
+                     SELECT 0 AS src, rowid AS ord, agent_id, agent_name,
+                            COALESCE(resume_command, id) AS cmd_id
+                     FROM agent_requests
+                     WHERE chat_id = ?1
+                     UNION ALL
+                     SELECT 1 AS src, c.rowid AS ord, c.agent_id, c.agent_name,
+                            COALESCE(ar.resume_command, c.id) AS cmd_id
+                     FROM chat_agent_requests c
+                     LEFT JOIN agent_requests ar ON ar.id = c.id
+                     WHERE c.chat_id = ?1
+                 ) r
+                 JOIN request_outcomes ro ON ro.id = r.cmd_id
+                 ORDER BY r.src, r.ord",
             )?;
-            for row in
-                statement.query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-            {
-                requests.push(row?);
-            }
+            let mut rows = statement.query([chat_id])?;
             let mut seen = BTreeSet::new();
             let mut inputs = Vec::new();
-            for (request_id, agent_id, agent_name) in requests {
-                if let Some(message_id) = input_of(&workspace.connection, &request_id)?
+            while let Some(row) = rows.next()? {
+                let outcome: String = row.get(2)?;
+                if let Ok(message_id) = serde_json::from_str::<String>(&outcome)
                     && seen.insert(message_id.clone())
                 {
                     inputs.push(ChatAgentInput {
                         message_id,
-                        agent_id,
-                        agent_name,
+                        agent_id: row.get(0)?,
+                        agent_name: row.get(1)?,
                     });
                 }
             }
@@ -506,28 +542,34 @@ impl Workspace {
         chat_id: &str,
         message_id: &str,
     ) -> Result<Option<Addressing>, Error> {
-        let mut statement = self.connection.prepare(
-            "SELECT id, agent_id, agent_name FROM chat_agent_requests WHERE chat_id = ?1",
-        )?;
-        let requests = statement
-            .query_map([chat_id], |row| {
+        let outcome = serde_json::to_string(message_id)?;
+        let found: Option<(String, Recipient)> = self
+            .connection
+            .prepare_cached(
+                "SELECT r.id, r.agent_id, r.agent_name
+                 FROM chat_agent_requests r
+                 LEFT JOIN agent_requests ar ON ar.id = r.id
+                 JOIN request_outcomes ro ON ro.id = COALESCE(ar.resume_command, r.id)
+                 WHERE r.chat_id = ?1 AND ro.outcome = ?2
+                 ORDER BY r.rowid
+                 LIMIT 1",
+            )?
+            .query_row(params![chat_id, outcome], |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
+                    row.get(0)?,
                     Recipient {
                         agent_id: row.get(1)?,
                         agent_name: row.get(2)?,
                     },
                 ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        for (request_id, recipient) in requests {
-            if input_of(&self.connection, &request_id)?.as_deref() == Some(message_id) {
-                return self
-                    .guest_addressing(chat_id, message_id, recipient, Some(&request_id))
-                    .map(Some);
-            }
+            })
+            .optional()?;
+        match found {
+            Some((request_id, recipient)) => self
+                .guest_addressing(chat_id, message_id, recipient, Some(&request_id))
+                .map(Some),
+            None => Ok(None),
         }
-        Ok(None)
     }
 
     /// `request_id` is the one the input was addressed with, if it was.

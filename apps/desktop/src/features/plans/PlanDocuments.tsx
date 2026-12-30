@@ -37,7 +37,7 @@ import {
 } from "@/components/ui/popover";
 import { RecordLink } from "@/components/ui/record-link";
 import { DocumentNavigation } from "@/features/documents/navigation";
-import { DocumentPicker } from "@/features/tickets/DocumentPicker";
+import { LazyDocumentPicker } from "@/features/tickets/LazyPickers";
 import "./plan-pickers.css";
 import { plansClient, type View } from "@/lib/api/plans";
 import { usePlanAction, type PlanViewState } from "./usePlanView";
@@ -280,24 +280,26 @@ export function PlanDocumentPicker({
         }}
       >
         <div className="plan-link-document">
-          <DocumentPicker
-            includeSupport
-            exclude={view.documents.map((doc) => doc.id)}
-            onPick={(doc) => {
-              onLinkingChange(false);
-              void act(
-                () => plansClient.setDocument(planId, doc.id, true),
-                `link ${doc.heading} to ${planName}`,
-                {
-                  message: `Linked ${doc.heading} to ${planName}`,
-                  undo: () =>
-                    state.apply(() =>
-                      plansClient.setDocument(planId, doc.id, false),
-                    ),
-                },
-              );
-            }}
-          />
+          {linking && (
+            <LazyDocumentPicker
+              includeSupport
+              exclude={view.documents.map((doc) => doc.id)}
+              onPick={(doc) => {
+                onLinkingChange(false);
+                void act(
+                  () => plansClient.setDocument(planId, doc.id, true),
+                  `link ${doc.heading} to ${planName}`,
+                  {
+                    message: `Linked ${doc.heading} to ${planName}`,
+                    undo: () =>
+                      state.apply(() =>
+                        plansClient.setDocument(planId, doc.id, false),
+                      ),
+                  },
+                );
+              }}
+            />
+          )}
         </div>
       </PopoverContent>
     </Popover>

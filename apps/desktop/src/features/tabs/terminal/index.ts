@@ -1,5 +1,4 @@
 export {
-  TerminalTabView,
   type TerminalTabViewProps,
   type XtermHandle,
   type XtermHandleFactory,

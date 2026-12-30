@@ -520,6 +520,25 @@ pub enum Item {
     },
 }
 
+impl Item {
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::User { id, .. }
+            | Self::Response { id, .. }
+            | Self::Steps { id, .. }
+            | Self::Records { id, .. }
+            | Self::Turn { id, .. }
+            | Self::Request { id, .. }
+            | Self::Marker { id, .. }
+            | Self::Session { id, .. }
+            | Self::SubAgent { id, .. }
+            | Self::Reasoning { id, .. }
+            | Self::Plan { id, .. }
+            | Self::Files { id, .. } => id,
+        }
+    }
+}
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 /// Who started a turn the person did not: the Chat's harness resuming the main agent by
 /// itself (`harness`), ticketd waking it after a sub-agent finished (`ticketd`), or
@@ -1105,6 +1124,8 @@ pub struct Tracker {
     decided: Decided,
     /// The latest turn's tool calls, to show again when an approval for one is decided.
     turn_tools: HashMap<String, TrackedTool>,
+    /// The turn `turn_tools` tracks.
+    turn_tools_turn: Option<String>,
     /// Tool calls whose approval was just decided, to show again with the decision.
     refold: Vec<String>,
     /// Assistant messages that are not complete; they stop streaming when their turn ends.
@@ -1126,16 +1147,28 @@ pub struct Tracker {
     /// Reasoning, plan and files records of the latest turn: how they read depends on
     /// whether it still runs.
     reports: HashMap<String, ChatTool>,
+    /// The turn `reports` tracks.
+    reports_turn: Option<String>,
     /// Every sub-agent of the Chat with its runs, oldest first. A run row names its
     /// sub-agent here, and a Step finds the run it ran in by where it was recorded.
     sub_agents: Vec<ChatSubAgent>,
+    /// Parsed JSON fields of each sub-agent's `payload`, keyed by `native_id`, refreshed
+    /// only when a sub-agent is inserted or its `payload` changes.
+    sub_agent_payloads: HashMap<String, ParsedSubAgentPayload>,
     /// Every background task of the Chat, oldest first.
     background_tasks: Vec<ChatBackgroundTask>,
     /// The Steps sub-agents ran, by tool id: they are kept apart from the main agent's
     /// turn, and read again when their run ends.
-    sub_agent_tools: HashMap<String, ChatTool>,
-    /// Earlier Step evidence contributes to counts without reopening transcript rows.
-    pub(crate) older_sub_agent_tools: Vec<ChatTool>,
+    sub_agent_tools: HashMap<String, TrackedTool>,
+    /// Secondary owner index of `sub_agent_tools` ids, keyed by sub-agent `native_id`.
+    sub_agent_tool_ids_by_owner: HashMap<String, HashSet<String>>,
+    /// Only the sub-agent tool calls that mutated ticketd records, keyed by sub-agent id.
+    sub_agent_changes: HashMap<String, Vec<ChatTool>>,
+    /// Earlier Step evidence contributes to counts without reopening transcript rows,
+    /// grouped by sub-agent `native_id` and deduplicated against `sub_agent_tools`.
+    older_sub_agent_tools_by_owner: HashMap<String, Vec<ChatTool>>,
+    /// Fast membership set of tool ids stored in `older_sub_agent_tools_by_owner`.
+    older_sub_agent_tool_ids: HashSet<String>,
     /// Each sub-agent's latest complete assistant message `(position, text)`.
     sub_agent_results: HashMap<String, (i64, String)>,
     /// Set while the Steps before this position are still being read: what a sub-agent that
@@ -1144,8 +1177,70 @@ pub struct Tracker {
     /// What each finished Step of a sub-agent adds to its row, by tool id. The row is told
     /// again on every change of the Chat, and reading a Step's input is most of that work.
     step_tallies: HashMap<String, StepTally>,
+    /// Cached telemetry for finished sub-agents, invalidated when their tools or starter
+    /// metadata change or when `tallied_in` changes.
+    sub_agent_telemetry: HashMap<String, CachedSubAgentTelemetry>,
+    /// Sub-agent ids whose cached telemetry must be recomputed on the next `tally_steps`.
+    dirty_sub_agents: HashSet<String>,
+    /// Sub-agent tool ids not yet checked into `step_tallies` (or still running).
+    untallied_tools: HashSet<String>,
     /// The Chat folder the tallies name files from.
     tallied_in: String,
+}
+
+#[derive(Debug, Clone)]
+struct ParsedSubAgentPayload {
+    title: String,
+    kind: Option<String>,
+    prompt: Option<String>,
+    usage: Option<SubAgentUsage>,
+    model: Option<String>,
+    model_name: Option<String>,
+}
+
+impl ParsedSubAgentPayload {
+    fn parse(raw: &str) -> Self {
+        let payload = serde_json::from_str::<serde_json::Value>(raw).ok();
+        let said_non_empty = |key: &str| {
+            payload
+                .as_ref()
+                .and_then(|value| value.get(key))
+                .and_then(serde_json::Value::as_str)
+                .filter(|said| !said.trim().is_empty())
+                .map(str::to_owned)
+        };
+        let said_raw = |key: &str| {
+            payload
+                .as_ref()
+                .and_then(|value| value.get(key))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
+        let title = payload
+            .as_ref()
+            .and_then(ticketd_core::sub_agent_title)
+            .unwrap_or_else(|| "Sub-agent".to_owned());
+        let usage = payload
+            .as_ref()
+            .and_then(|value| value.get("usage"))
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        Self {
+            title,
+            kind: said_non_empty("subagent_type"),
+            prompt: said_non_empty("prompt"),
+            usage,
+            model: said_raw("model"),
+            model_name: said_raw("model_name"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct CachedSubAgentTelemetry {
+    steps: usize,
+    files_changed: usize,
+    files: Vec<FileView>,
+    folder: Option<String>,
 }
 
 /// What one Step adds to its sub-agent's row and Details rail.
@@ -1168,12 +1263,15 @@ pub(crate) struct OlderSteps {
 }
 
 impl OlderSteps {
-    pub(crate) fn read(tools: Vec<ChatTool>, chat: &Chat) -> Self {
-        let tallies = tools
-            .iter()
-            .filter(|tool| tool.state != ChatToolState::Running)
-            .map(|tool| (tool.id.clone(), StepTally::read(tool, chat)))
-            .collect();
+    pub(crate) fn read(mut tools: Vec<ChatTool>, chat: &Chat) -> Self {
+        let mut tallies = HashMap::new();
+        for tool in &mut tools {
+            if tool.state != ChatToolState::Running {
+                tallies.insert(tool.id.clone(), StepTally::read(tool, chat));
+                // `StepTally::read` never reads tool output.
+                tool.output = None;
+            }
+        }
         Self {
             tools,
             tallies,
@@ -1377,6 +1475,15 @@ impl Tracker {
     pub fn from_snapshot(items: &[ChatItem], sub_agents: &[ChatSubAgent]) -> Self {
         let mut tracker = Self::from_items(items);
         tracker.sub_agents = sub_agents.to_vec();
+        tracker.sub_agent_payloads = sub_agents
+            .iter()
+            .map(|record| {
+                (
+                    record.native_id.clone(),
+                    ParsedSubAgentPayload::parse(&record.payload),
+                )
+            })
+            .collect();
         tracker
     }
 
@@ -1393,12 +1500,41 @@ impl Tracker {
         rebuilt.step_tallies = std::mem::take(&mut self.step_tallies);
         rebuilt.tallied_in = std::mem::take(&mut self.tallied_in);
         rebuilt.sub_agents = std::mem::take(&mut self.sub_agents);
+        rebuilt.sub_agent_payloads = std::mem::take(&mut self.sub_agent_payloads);
         rebuilt.background_tasks = std::mem::take(&mut self.background_tasks);
-        rebuilt.older_sub_agent_tools = std::mem::take(&mut self.older_sub_agent_tools);
+        rebuilt.older_sub_agent_tools_by_owner =
+            std::mem::take(&mut self.older_sub_agent_tools_by_owner);
+        rebuilt.older_sub_agent_tool_ids.clear();
         rebuilt.steps_unread_before = self.steps_unread_before.and(start);
-        rebuilt
-            .older_sub_agent_tools
-            .retain(|tool| start.is_some_and(|start| tool.position < start));
+        rebuilt.older_sub_agent_tools_by_owner.retain(|_, tools| {
+            tools.retain(|tool| {
+                let keep = start.is_some_and(|start| tool.position < start)
+                    && !rebuilt.sub_agent_tools.contains_key(&tool.id);
+                if keep {
+                    rebuilt.older_sub_agent_tool_ids.insert(tool.id.clone());
+                }
+                keep
+            });
+            !tools.is_empty()
+        });
+        rebuilt.sub_agent_telemetry.clear();
+        rebuilt.dirty_sub_agents.extend(
+            rebuilt
+                .sub_agents
+                .iter()
+                .map(|record| record.native_id.clone()),
+        );
+        rebuilt.untallied_tools.extend(
+            rebuilt
+                .older_sub_agent_tools_by_owner
+                .values()
+                .flatten()
+                .filter(|tool| {
+                    tool.state == ChatToolState::Running
+                        || !rebuilt.step_tallies.contains_key(&tool.id)
+                })
+                .map(|tool| tool.id.clone()),
+        );
         // A live text delta can reach the view before its first stored checkpoint.
         rebuilt.open.extend(std::mem::take(&mut self.open));
         rebuilt.refold.clear();
@@ -1406,22 +1542,149 @@ impl Tracker {
     }
 
     /// Reads the finished sub-agent Steps not read yet, so telling the Chat's state again
-    /// reads only what changed.
-    pub(crate) fn tally_steps(&mut self, chat: &Chat) {
+    /// reads only what changed. Returns `true` when step tallies or cached sub-agent
+    /// telemetry changed.
+    pub(crate) fn tally_steps(&mut self, chat: &Chat) -> bool {
+        let mut changed = false;
         if self.tallied_in != chat.execution_folder {
+            changed = true;
             self.tallied_in.clone_from(&chat.execution_folder);
             self.step_tallies.clear();
+            self.sub_agent_telemetry.clear();
+            self.dirty_sub_agents.extend(
+                self.sub_agents
+                    .iter()
+                    .map(|record| record.native_id.clone()),
+            );
+            self.untallied_tools
+                .extend(self.sub_agent_tools.keys().cloned());
+            self.untallied_tools.extend(
+                self.older_sub_agent_tools_by_owner
+                    .values()
+                    .flatten()
+                    .map(|tool| tool.id.clone()),
+            );
         }
-        let older = self
-            .older_sub_agent_tools
-            .iter()
-            .filter(|tool| !self.sub_agent_tools.contains_key(&tool.id));
-        for tool in self.sub_agent_tools.values().chain(older) {
-            if tool.state != ChatToolState::Running && !self.step_tallies.contains_key(&tool.id) {
-                self.step_tallies
-                    .insert(tool.id.clone(), StepTally::read(tool, chat));
+        if !self.untallied_tools.is_empty() {
+            let pending = std::mem::take(&mut self.untallied_tools);
+            let mut older_by_id: Option<HashMap<&str, &ChatTool>> = None;
+            for tool_id in pending {
+                let tool = self
+                    .sub_agent_tools
+                    .get(&tool_id)
+                    .map(|kept| &kept.tool)
+                    .or_else(|| {
+                        if !self.older_sub_agent_tool_ids.contains(&tool_id) {
+                            return None;
+                        }
+                        older_by_id
+                            .get_or_insert_with(|| {
+                                self.older_sub_agent_tools_by_owner
+                                    .values()
+                                    .flatten()
+                                    .map(|tool| (tool.id.as_str(), tool))
+                                    .collect()
+                            })
+                            .get(tool_id.as_str())
+                            .copied()
+                    });
+                let Some(tool) = tool else {
+                    continue;
+                };
+                if tool.state == ChatToolState::Running {
+                    self.untallied_tools.insert(tool_id);
+                    if let ChatOwner::SubAgent { native_id } = &tool.owner {
+                        self.dirty_sub_agents.insert(native_id.clone());
+                    }
+                    continue;
+                }
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    self.step_tallies.entry(tool_id)
+                {
+                    entry.insert(StepTally::read(tool, chat));
+                    changed = true;
+                    if let ChatOwner::SubAgent { native_id } = &tool.owner {
+                        self.dirty_sub_agents.insert(native_id.clone());
+                    }
+                }
             }
         }
+        if self.dirty_sub_agents.is_empty() {
+            return changed;
+        }
+        let dirty = std::mem::take(&mut self.dirty_sub_agents);
+        let mut finished_dirty: Vec<usize> = Vec::new();
+        for (index, record) in self.sub_agents.iter().enumerate() {
+            if !dirty.contains(record.native_id.as_str()) {
+                continue;
+            }
+            if record
+                .latest()
+                .is_some_and(|run| run.state == ChatSubAgentState::Running)
+            {
+                if self.sub_agent_telemetry.remove(&record.native_id).is_some() {
+                    changed = true;
+                }
+                self.dirty_sub_agents.insert(record.native_id.clone());
+            } else {
+                finished_dirty.push(index);
+            }
+        }
+        if finished_dirty.is_empty() {
+            return changed;
+        }
+        let starters: HashSet<&str> = self
+            .sub_agents
+            .iter()
+            .flat_map(|record| {
+                record
+                    .tool_id
+                    .iter()
+                    .chain(record.runs.iter().filter_map(|run| run.tool_id.as_ref()))
+            })
+            .map(String::as_str)
+            .collect();
+        for index in finished_dirty {
+            let record = &self.sub_agents[index];
+            let tools = self.tools_for_sub_agent(&record.native_id);
+            if tools.is_empty() {
+                if self.sub_agent_telemetry.remove(&record.native_id).is_some() {
+                    changed = true;
+                }
+                continue;
+            }
+            if tools
+                .iter()
+                .any(|tool| tool.state == ChatToolState::Running)
+            {
+                if self.sub_agent_telemetry.remove(&record.native_id).is_some() {
+                    changed = true;
+                }
+                self.dirty_sub_agents.insert(record.native_id.clone());
+                continue;
+            }
+            let telemetry = self
+                .compute_sub_agent_telemetry(chat, record, &tools, &starters)
+                .0;
+            self.sub_agent_telemetry
+                .insert(record.native_id.clone(), telemetry);
+            changed = true;
+        }
+        changed
+    }
+
+    fn tools_for_sub_agent(&self, native_id: &str) -> Vec<&ChatTool> {
+        let mut tools = Vec::new();
+        if let Some(ids) = self.sub_agent_tool_ids_by_owner.get(native_id) {
+            tools.extend(
+                ids.iter()
+                    .filter_map(|id| self.sub_agent_tools.get(id).map(|kept| &kept.tool)),
+            );
+        }
+        if let Some(older) = self.older_sub_agent_tools_by_owner.get(native_id) {
+            tools.extend(older.iter());
+        }
+        tools
     }
 
     /// Adds the Steps that ran before the history. The history can have reached some of them
@@ -1436,7 +1699,26 @@ impl Tracker {
                 .retain(|id, _| !self.sub_agent_tools.contains_key(id));
             self.step_tallies.extend(older.tallies);
         }
-        self.older_sub_agent_tools = older.tools;
+        self.older_sub_agent_tools_by_owner.clear();
+        self.older_sub_agent_tool_ids.clear();
+        for tool in older.tools {
+            if let ChatOwner::SubAgent { native_id } = &tool.owner {
+                self.dirty_sub_agents.insert(native_id.clone());
+                if self.sub_agent_tools.contains_key(&tool.id) {
+                    continue;
+                }
+                if tool.state == ChatToolState::Running || !self.step_tallies.contains_key(&tool.id)
+                {
+                    self.untallied_tools.insert(tool.id.clone());
+                }
+                self.older_sub_agent_tool_ids.insert(tool.id.clone());
+                self.older_sub_agent_tools_by_owner
+                    .entry(native_id.clone())
+                    .or_default()
+                    .push(tool);
+            }
+        }
+        self.sub_agent_telemetry.clear();
         self.steps_unread_before = None;
     }
 
@@ -1468,13 +1750,41 @@ impl Tracker {
 
     /// A sub-agent's record changed.
     pub fn note_sub_agent(&mut self, record: &ChatSubAgent) {
-        match self
+        let (starters_changed, payload_changed) = match self
             .sub_agents
             .iter_mut()
             .find(|kept| kept.native_id == record.native_id)
         {
-            Some(kept) => *kept = record.clone(),
-            None => self.sub_agents.push(record.clone()),
+            Some(kept) => {
+                let payload_changed = kept.payload != record.payload;
+                let changed = kept.tool_id != record.tool_id
+                    || kept.runs.len() != record.runs.len()
+                    || kept
+                        .runs
+                        .iter()
+                        .zip(&record.runs)
+                        .any(|(a, b)| a.tool_id != b.tool_id);
+                *kept = record.clone();
+                (changed, payload_changed)
+            }
+            None => {
+                self.sub_agents.push(record.clone());
+                (true, true)
+            }
+        };
+        if payload_changed || !self.sub_agent_payloads.contains_key(&record.native_id) {
+            self.sub_agent_payloads.insert(
+                record.native_id.clone(),
+                ParsedSubAgentPayload::parse(&record.payload),
+            );
+        }
+        if starters_changed {
+            self.sub_agent_telemetry.clear();
+            self.dirty_sub_agents
+                .extend(self.sub_agents.iter().map(|agent| agent.native_id.clone()));
+        } else {
+            self.sub_agent_telemetry.remove(&record.native_id);
+            self.dirty_sub_agents.insert(record.native_id.clone());
         }
     }
 
@@ -1523,16 +1833,18 @@ impl Tracker {
         native_id: &str,
         run: Option<&ChatSubAgentRun>,
     ) -> Vec<ChatAgentChange> {
+        let target_run = run.map(|run| run.id.as_str());
         let mut calls: Vec<&ChatTool> = self
-            .sub_agent_tools
-            .values()
+            .sub_agent_changes
+            .get(native_id)
+            .into_iter()
+            .flatten()
             .filter(|kept| {
                 kept.id != tool.id
-                    && kept.owner == owner_of(native_id)
                     && self
                         .run_at(native_id, kept.position)
                         .map(|run| run.id.as_str())
-                        == run.map(|run| run.id.as_str())
+                        == target_run
             })
             .collect();
         calls.sort_by_key(|call| call.position);
@@ -1548,9 +1860,11 @@ impl Tracker {
     /// The Steps a sub-agent ran, to read again when its run changes.
     pub fn sub_agent_steps(&self, native_id: &str) -> Vec<ChatItem> {
         let mut tools: Vec<&ChatTool> = self
-            .sub_agent_tools
-            .values()
-            .filter(|tool| tool.owner == owner_of(native_id))
+            .sub_agent_tool_ids_by_owner
+            .get(native_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.sub_agent_tools.get(id).map(|kept| &kept.tool))
             .collect();
         tools.sort_by_key(|tool| tool.position);
         tools.into_iter().cloned().map(ChatItem::Tool).collect()
@@ -1569,28 +1883,39 @@ impl Tracker {
         live: &ChatLive,
         linked_tickets: &HashMap<String, Vec<SubAgentLinkedTicket>>,
     ) -> Vec<SubAgentView> {
+        let cache_valid = self.tallied_in == chat.execution_folder;
+        let can_use_cache = |record: &ChatSubAgent| {
+            cache_valid
+                && !self.dirty_sub_agents.contains(record.native_id.as_str())
+                && record
+                    .latest()
+                    .is_some_and(|run| run.state != ChatSubAgentState::Running)
+                && self.sub_agent_telemetry.contains_key(&record.native_id)
+        };
+        let needs_tools = self.sub_agents.iter().any(|record| !can_use_cache(record));
         let mut tools_by_owner: HashMap<&str, Vec<&ChatTool>> = HashMap::new();
-        for tool in self.sub_agent_tools.values().chain(
-            self.older_sub_agent_tools
-                .iter()
-                .filter(|tool| !self.sub_agent_tools.contains_key(&tool.id)),
-        ) {
-            if let ChatOwner::SubAgent { native_id } = &tool.owner {
-                tools_by_owner.entry(native_id).or_default().push(tool);
+        let mut starters: HashSet<&str> = HashSet::new();
+        if needs_tools {
+            for record in &self.sub_agents {
+                if !can_use_cache(record) {
+                    let tools = self.tools_for_sub_agent(&record.native_id);
+                    if !tools.is_empty() {
+                        tools_by_owner.insert(record.native_id.as_str(), tools);
+                    }
+                }
             }
+            starters = self
+                .sub_agents
+                .iter()
+                .flat_map(|record| {
+                    record
+                        .tool_id
+                        .iter()
+                        .chain(record.runs.iter().filter_map(|run| run.tool_id.as_ref()))
+                })
+                .map(String::as_str)
+                .collect();
         }
-        // The calls that started a sub-agent, whose row tells them.
-        let starters: HashSet<&str> = self
-            .sub_agents
-            .iter()
-            .flat_map(|record| {
-                record
-                    .tool_id
-                    .iter()
-                    .chain(record.runs.iter().filter_map(|run| run.tool_id.as_ref()))
-            })
-            .map(String::as_str)
-            .collect();
         self.sub_agents
             .iter()
             .filter_map(|record| {
@@ -1598,7 +1923,13 @@ impl Tracker {
                     .get(&record.native_id)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
-                let mut view = sub_agent_view(record, chat, live, tickets)?;
+                let mut view = sub_agent_view(
+                    record,
+                    self.sub_agent_payloads.get(&record.native_id),
+                    chat,
+                    live,
+                    tickets,
+                )?;
                 if let Some(latest) = record.latest()
                     && latest.state == ChatSubAgentState::Completed
                     && let Some((position, text)) = self.sub_agent_results.get(&record.native_id)
@@ -1606,8 +1937,22 @@ impl Tracker {
                 {
                     view.result = Some(text.clone());
                 }
-                if let Some(tools) = tools_by_owner.get(record.native_id.as_str()) {
-                    self.note_sub_agent_telemetry(chat, record, tools, &starters, &mut view);
+                if can_use_cache(record)
+                    && let Some(cached) = self.sub_agent_telemetry.get(&record.native_id)
+                {
+                    view.current_step = None;
+                    view.steps_count = Some(cached.steps);
+                    view.files_changed = Some(cached.files_changed);
+                    view.files = cached.files.clone();
+                    view.folder = cached.folder.clone();
+                } else if let Some(tools) = tools_by_owner.get(record.native_id.as_str()) {
+                    let (cached, current_step) =
+                        self.compute_sub_agent_telemetry(chat, record, tools, &starters);
+                    view.current_step = current_step;
+                    view.steps_count = Some(cached.steps);
+                    view.files_changed = Some(cached.files_changed);
+                    view.files = cached.files;
+                    view.folder = cached.folder;
                 }
                 let began = record.runs.first().map(|run| run.position);
                 if self
@@ -1622,14 +1967,13 @@ impl Tracker {
             .collect()
     }
 
-    fn note_sub_agent_telemetry(
+    fn compute_sub_agent_telemetry(
         &self,
         chat: &Chat,
         record: &ChatSubAgent,
         tools: &[&ChatTool],
         starters: &HashSet<&str>,
-        view: &mut SubAgentView,
-    ) {
+    ) -> (CachedSubAgentTelemetry, Option<String>) {
         let folder = &chat.execution_folder;
         let normalized = |file: &str| {
             std::path::Path::new(&shown_path(file, folder, None))
@@ -1720,11 +2064,8 @@ impl Tracker {
                 current = Some(tool);
             }
         }
-        view.current_step = current.and_then(|tool| running_words(tool, chat));
-        view.steps_count = Some(steps);
-        view.files_changed = Some(files.len());
-        view.files = file_entries.into_iter().map(|(file, _)| file).collect();
-        view.folder = last_dir.and_then(|dir| {
+        let current_step = current.and_then(|tool| running_words(tool, chat));
+        let folder = last_dir.and_then(|dir| {
             let shown = shown_path(&dir, folder, None);
             if shown == "." || shown.is_empty() {
                 return None;
@@ -1735,6 +2076,15 @@ impl Tracker {
             }
             Some(shown)
         });
+        (
+            CachedSubAgentTelemetry {
+                steps,
+                files_changed: files.len(),
+                files: file_entries.into_iter().map(|(file, _)| file).collect(),
+                folder,
+            },
+            current_step,
+        )
     }
 
     /// The decision the Chat offers: the latest message still waiting.
@@ -1855,7 +2205,43 @@ impl Tracker {
             ChatItem::Tool(tool) if tool.owner != ChatOwner::Main => {
                 self.touch(tool.started_at.as_deref());
                 self.step_tallies.remove(&tool.id);
-                self.sub_agent_tools.insert(tool.id.clone(), tool.clone());
+                self.untallied_tools.insert(tool.id.clone());
+                if let ChatOwner::SubAgent { native_id } = &tool.owner {
+                    self.sub_agent_telemetry.remove(native_id);
+                    self.dirty_sub_agents.insert(native_id.clone());
+                    let changes = agent_changes(tool).filter(|list| !list.is_empty());
+                    if changes.is_some() {
+                        let list = self.sub_agent_changes.entry(native_id.clone()).or_default();
+                        match list.iter_mut().find(|kept| kept.id == tool.id) {
+                            Some(kept) => *kept = tool.clone(),
+                            None => list.push(tool.clone()),
+                        }
+                    } else if let Some(list) = self.sub_agent_changes.get_mut(native_id) {
+                        list.retain(|kept| kept.id != tool.id);
+                        if list.is_empty() {
+                            self.sub_agent_changes.remove(native_id);
+                        }
+                    }
+                    if self.older_sub_agent_tool_ids.remove(&tool.id)
+                        && let Some(older) = self.older_sub_agent_tools_by_owner.get_mut(native_id)
+                    {
+                        older.retain(|kept| kept.id != tool.id);
+                        if older.is_empty() {
+                            self.older_sub_agent_tools_by_owner.remove(native_id);
+                        }
+                    }
+                    self.sub_agent_tool_ids_by_owner
+                        .entry(native_id.clone())
+                        .or_default()
+                        .insert(tool.id.clone());
+                }
+                self.sub_agent_tools.insert(
+                    tool.id.clone(),
+                    TrackedTool {
+                        tool: tool.clone(),
+                        steps: None,
+                    },
+                );
             }
             ChatItem::SubAgentRun(run) => {
                 self.touch(Some(run.started_at.as_str()));
@@ -1870,11 +2256,16 @@ impl Tracker {
                         None => record.runs.push(run.clone()),
                     }
                 }
+                self.sub_agent_telemetry.remove(&run.sub_agent);
+                self.dirty_sub_agents.insert(run.sub_agent.clone());
             }
             ChatItem::Tool(tool) if chat_reports::is_report(tool) && tool.turn_id.is_some() => {
                 self.touch(tool.started_at.as_deref());
                 // Only the latest turn can still be running.
-                self.reports.retain(|_, kept| kept.turn_id == tool.turn_id);
+                if self.reports_turn != tool.turn_id {
+                    self.reports.clear();
+                    self.reports_turn.clone_from(&tool.turn_id);
+                }
                 self.reports.insert(tool.id.clone(), tool.clone());
             }
             ChatItem::Tool(tool) => {
@@ -1907,8 +2298,10 @@ impl Tracker {
                     }
                 }
                 // Only the latest turn's calls can still be asked about.
-                self.turn_tools
-                    .retain(|_, kept| kept.tool.turn_id == tool.turn_id);
+                if self.turn_tools_turn.as_deref() != Some(turn_id.as_str()) {
+                    self.turn_tools.clear();
+                    self.turn_tools_turn = Some(turn_id.clone());
+                }
                 self.turn_tools.insert(
                     tool.id.clone(),
                     TrackedTool {
@@ -2095,8 +2488,21 @@ impl Tracker {
     fn tool(&self, id: &str) -> Option<&ChatTool> {
         self.turn_tools
             .get(id)
-            .map(|kept| &kept.tool)
             .or_else(|| self.sub_agent_tools.get(id))
+            .map(|kept| &kept.tool)
+    }
+
+    /// Whether a finished `SubAgentRun` record update changes how any sub-agent Step reads.
+    pub(crate) fn sub_agent_run_affects_steps(&self, run: &ChatSubAgentRun) -> bool {
+        self.sub_agents
+            .iter()
+            .find(|record| record.native_id == run.sub_agent)
+            .and_then(|record| record.runs.iter().find(|kept| kept.id == run.id))
+            .is_none_or(|kept| {
+                kept.state != run.state
+                    || kept.position != run.position
+                    || kept.terminal_only != run.terminal_only
+            })
     }
 
     /// Keep the Harness reader's result once the full output can be read from history.
@@ -2108,7 +2514,10 @@ impl Tracker {
                 ChatToolState::Completed | ChatToolState::Failed | ChatToolState::Declined
             )
             && steps.iter().any(|step| step.full_output.is_some())
-            && let Some(kept) = self.turn_tools.get_mut(&tool.id)
+            && let Some(kept) = self
+                .turn_tools
+                .get_mut(&tool.id)
+                .or_else(|| self.sub_agent_tools.get_mut(&tool.id))
             && kept.tool.output.is_some()
             && kept.tool == *tool
         {
@@ -2126,7 +2535,8 @@ impl Tracker {
             .filter_map(|request| request.tool_id.as_deref())
             .collect();
         let turn = self.turn_tools.values_mut().map(|kept| &mut kept.tool);
-        for tool in turn.chain(self.sub_agent_tools.values_mut()) {
+        let sub = self.sub_agent_tools.values_mut().map(|kept| &mut kept.tool);
+        for tool in turn.chain(sub) {
             if tool.state != ChatToolState::Running {
                 tool.output = None;
                 if !asked.contains(tool.id.as_str()) {
@@ -2141,15 +2551,24 @@ impl Tracker {
 
     #[cfg(test)]
     pub(crate) fn retained_output_capacity(&self) -> (usize, usize) {
-        let full = self
+        let full: usize = self
             .turn_tools
             .values()
+            .chain(self.sub_agent_tools.values())
             .filter_map(|kept| kept.tool.output.as_ref())
             .map(String::capacity)
+            .chain(
+                self.older_sub_agent_tools_by_owner
+                    .values()
+                    .flatten()
+                    .filter_map(|tool| tool.output.as_ref())
+                    .map(String::capacity),
+            )
             .sum();
         let previews = self
             .turn_tools
             .values()
+            .chain(self.sub_agent_tools.values())
             .filter_map(|kept| kept.steps.as_ref())
             .flatten()
             .filter_map(|step| step.output.as_ref())
@@ -2161,6 +2580,7 @@ impl Tracker {
     fn tool_steps(&self, tool: &ChatTool, harness: &str, chat: &Chat) -> Vec<Step> {
         self.turn_tools
             .get(&tool.id)
+            .or_else(|| self.sub_agent_tools.get(&tool.id))
             .and_then(|kept| kept.steps.as_ref().filter(|_| kept.tool == *tool))
             .cloned()
             .unwrap_or_else(|| steps(tool, harness, chat, home_folder().as_deref()))
@@ -3123,6 +3543,221 @@ fn turn_item(turn: &ChatTurn) -> Item {
     }
 }
 
+/// Whether a saved finished tool record's raw output can be dropped once its preview and
+/// `full_output` metadata have been projected.
+pub(crate) fn can_release_record_output(record: &ChatItem, shown: &[Item]) -> bool {
+    let (ChatItem::Tool(tool), [Item::Steps { steps, .. }]) = (record, shown) else {
+        return false;
+    };
+    matches!(
+        tool.state,
+        ChatToolState::Completed | ChatToolState::Failed | ChatToolState::Declined
+    ) && tool.output.is_some()
+        && tool.name != CONTEXT_RECORD_NAME
+        && !chat_reports::is_report(tool)
+        && tool.name != AGENT_CHANGES_RECORD_NAME
+        && steps.iter().any(|step| step.full_output.is_some())
+}
+
+fn background_task_changed(prev: &BackgroundTaskView, next: &BackgroundTaskView) -> bool {
+    let BackgroundTaskView {
+        id: p_id,
+        native_id: p_native_id,
+        kind: p_kind,
+        state: p_state,
+        owner: p_owner,
+        tool_id: p_tool_id,
+        title: p_title,
+        command: p_command,
+        summary: p_summary,
+        stopped_by: p_stopped_by,
+        stop_reason: p_stop_reason,
+        started_at: p_started_at,
+        ended_at: p_ended_at,
+        elapsed_ms: p_elapsed_ms,
+        stoppable: p_stoppable,
+        output_available: p_output_available,
+        output_source: p_output_source,
+        output_file: p_output_file,
+        exit_code: p_exit_code,
+    } = prev;
+    let BackgroundTaskView {
+        id: n_id,
+        native_id: n_native_id,
+        kind: n_kind,
+        state: n_state,
+        owner: n_owner,
+        tool_id: n_tool_id,
+        title: n_title,
+        command: n_command,
+        summary: n_summary,
+        stopped_by: n_stopped_by,
+        stop_reason: n_stop_reason,
+        started_at: n_started_at,
+        ended_at: n_ended_at,
+        elapsed_ms: n_elapsed_ms,
+        stoppable: n_stoppable,
+        output_available: n_output_available,
+        output_source: n_output_source,
+        output_file: n_output_file,
+        exit_code: n_exit_code,
+    } = next;
+    let elapsed_changed = if *p_state == "running" && *n_state == "running" {
+        false
+    } else {
+        p_elapsed_ms != n_elapsed_ms
+    };
+    p_id != n_id
+        || p_native_id != n_native_id
+        || p_kind != n_kind
+        || p_state != n_state
+        || p_owner != n_owner
+        || p_tool_id != n_tool_id
+        || p_title != n_title
+        || p_command != n_command
+        || p_summary != n_summary
+        || p_stopped_by != n_stopped_by
+        || p_stop_reason != n_stop_reason
+        || p_started_at != n_started_at
+        || p_ended_at != n_ended_at
+        || elapsed_changed
+        || p_stoppable != n_stoppable
+        || p_output_available != n_output_available
+        || p_output_source != n_output_source
+        || p_output_file != n_output_file
+        || p_exit_code != n_exit_code
+}
+
+/// Whether two `ChatState` snapshots differ materially. Running background tasks ignore
+/// `elapsed_ms` ticks so the UI is not re-emitted solely for elapsed time; whenever an emit
+/// does happen, callers still send the fresh `next` containing its live `elapsed_ms`.
+pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
+    let ChatState {
+        id: p_id,
+        title: p_title,
+        harness: p_harness,
+        codex_account: p_codex_account,
+        folder: p_folder,
+        retention: p_retention,
+        activity: p_activity,
+        turn_running: p_turn_running,
+        restart_notice: p_restart_notice,
+        continue_at: p_continue_at,
+        continued_from: p_continued_from,
+        editable_message_ids: p_editable_message_ids,
+        problem: p_problem,
+        storage_problem: p_storage_problem,
+        doing: p_doing,
+        opening: p_opening,
+        catching_up: p_catching_up,
+        steering: p_steering,
+        stopping: p_stopping,
+        saving_history: p_saving_history,
+        can_retry_stop: p_can_retry_stop,
+        links: p_links,
+        queue: p_queue,
+        queue_paused: p_queue_paused,
+        workflow_guide: p_workflow_guide,
+        workflow_guide_source: p_workflow_guide_source,
+        context: p_context,
+        settings: p_settings,
+        unseen: p_unseen,
+        muted: p_muted,
+        pinned: p_pinned,
+        has_composer: p_has_composer,
+        automation_ended_without_work: p_automation_ended_without_work,
+        read_through: p_read_through,
+        trashed_links: p_trashed_links,
+        commands: p_commands,
+        sub_agents: p_sub_agents,
+        background_tasks: p_background_tasks,
+    } = prev;
+    let ChatState {
+        id: n_id,
+        title: n_title,
+        harness: n_harness,
+        codex_account: n_codex_account,
+        folder: n_folder,
+        retention: n_retention,
+        activity: n_activity,
+        turn_running: n_turn_running,
+        restart_notice: n_restart_notice,
+        continue_at: n_continue_at,
+        continued_from: n_continued_from,
+        editable_message_ids: n_editable_message_ids,
+        problem: n_problem,
+        storage_problem: n_storage_problem,
+        doing: n_doing,
+        opening: n_opening,
+        catching_up: n_catching_up,
+        steering: n_steering,
+        stopping: n_stopping,
+        saving_history: n_saving_history,
+        can_retry_stop: n_can_retry_stop,
+        links: n_links,
+        queue: n_queue,
+        queue_paused: n_queue_paused,
+        workflow_guide: n_workflow_guide,
+        workflow_guide_source: n_workflow_guide_source,
+        context: n_context,
+        settings: n_settings,
+        unseen: n_unseen,
+        muted: n_muted,
+        pinned: n_pinned,
+        has_composer: n_has_composer,
+        automation_ended_without_work: n_automation_ended_without_work,
+        read_through: n_read_through,
+        trashed_links: n_trashed_links,
+        commands: n_commands,
+        sub_agents: n_sub_agents,
+        background_tasks: n_background_tasks,
+    } = next;
+    if p_background_tasks.len() != n_background_tasks.len() {
+        return true;
+    }
+    p_id != n_id
+        || p_title != n_title
+        || p_harness != n_harness
+        || p_codex_account != n_codex_account
+        || p_folder != n_folder
+        || p_retention != n_retention
+        || p_activity != n_activity
+        || p_turn_running != n_turn_running
+        || p_restart_notice != n_restart_notice
+        || p_continue_at != n_continue_at
+        || p_continued_from != n_continued_from
+        || p_editable_message_ids != n_editable_message_ids
+        || p_problem != n_problem
+        || p_storage_problem != n_storage_problem
+        || p_doing != n_doing
+        || p_opening != n_opening
+        || p_catching_up != n_catching_up
+        || p_steering != n_steering
+        || p_stopping != n_stopping
+        || p_saving_history != n_saving_history
+        || p_can_retry_stop != n_can_retry_stop
+        || p_links != n_links
+        || p_queue != n_queue
+        || p_queue_paused != n_queue_paused
+        || p_workflow_guide != n_workflow_guide
+        || p_workflow_guide_source != n_workflow_guide_source
+        || p_context != n_context
+        || p_settings != n_settings
+        || p_unseen != n_unseen
+        || p_muted != n_muted
+        || p_pinned != n_pinned
+        || p_has_composer != n_has_composer
+        || p_automation_ended_without_work != n_automation_ended_without_work
+        || p_read_through != n_read_through
+        || p_trashed_links != n_trashed_links
+        || p_commands != n_commands
+        || p_sub_agents != n_sub_agents
+        || p_background_tasks
+            .iter()
+            .zip(n_background_tasks.iter())
+            .any(|(a, b)| background_task_changed(a, b))
+}
+
 /// Whether a row can read differently when earlier context becomes visible.
 pub(crate) fn depends_on_history(item: &ChatItem) -> bool {
     match item {
@@ -3159,6 +3794,7 @@ pub fn items(
 }
 
 /// A sub-agent's `owner` on a Step: the native ID as given.
+#[cfg(test)]
 fn owner_of(native_id: &str) -> ChatOwner {
     ChatOwner::SubAgent {
         native_id: native_id.to_owned(),
@@ -3287,16 +3923,26 @@ fn model_label(reported: Option<&str>, recorded: Option<&str>, live: &ChatLive) 
     )
 }
 
+fn sub_agent_model_from(
+    model: Option<&str>,
+    model_name: Option<&str>,
+    harness: &str,
+    live: &ChatLive,
+) -> Option<String> {
+    let reports_model = descriptor(harness).is_none_or(|descriptor| descriptor.sub_agents.model);
+    model_label(model.filter(|_| reports_model), model_name, live)
+}
+
 /// The model a sub-agent's own frames reported, as the ticket's label names it.
 pub(crate) fn sub_agent_model(
     record: &ChatSubAgent,
     harness: &str,
     live: &ChatLive,
 ) -> Option<String> {
-    let reports_model = descriptor(harness).is_none_or(|descriptor| descriptor.sub_agents.model);
-    model_label(
-        record.said("model").filter(|_| reports_model).as_deref(),
+    sub_agent_model_from(
+        record.said("model").as_deref(),
         record.said("model_name").as_deref(),
+        harness,
         live,
     )
 }
@@ -3341,6 +3987,7 @@ pub(crate) fn running_words(tool: &ChatTool, chat: &Chat) -> Option<String> {
 /// A sub-agent as the screens read it, or `None` when it has no run yet.
 fn sub_agent_view(
     record: &ChatSubAgent,
+    parsed: Option<&ParsedSubAgentPayload>,
     chat: &Chat,
     live: &ChatLive,
     linked_tickets: &[SubAgentLinkedTicket],
@@ -3379,16 +4026,26 @@ fn sub_agent_view(
                 && live.sub_agent_direct_input.contains(&record.native_id),
         },
     );
-    let said = |key: &str| record.said(key).filter(|said| !said.trim().is_empty());
-    let title = record.title();
-    let prompt = said("prompt");
+    let owned_parsed;
+    let parsed = match parsed {
+        Some(cached) => cached,
+        None => {
+            owned_parsed = ParsedSubAgentPayload::parse(&record.payload);
+            &owned_parsed
+        }
+    };
     Some(SubAgentView {
         id: record.native_id.clone(),
         native_id: record.native_id.clone(),
         parent: record.parent.clone(),
-        title,
-        kind: said("subagent_type"),
-        model: sub_agent_model(record, &chat.harness, live),
+        title: parsed.title.clone(),
+        kind: parsed.kind.clone(),
+        model: sub_agent_model_from(
+            parsed.model.as_deref(),
+            parsed.model_name.as_deref(),
+            &chat.harness,
+            live,
+        ),
         status: status_word(latest.state),
         stopped_by: latest.stopped_by.map(stopper_word),
         stop_reason: latest.stop_reason.clone(),
@@ -3402,13 +4059,9 @@ fn sub_agent_view(
         files_changed: Some(0),
         folder: None,
         files: Vec::new(),
-        usage: capabilities
-            .usage
-            .then(|| serde_json::from_str::<serde_json::Value>(&record.payload).ok())
-            .flatten()
-            .and_then(|payload| serde_json::from_value(payload.get("usage")?.clone()).ok()),
+        usage: capabilities.usage.then(|| parsed.usage.clone()).flatten(),
         brief: Some(BriefView {
-            text: prompt.filter(|_| capabilities.brief),
+            text: parsed.prompt.clone().filter(|_| capabilities.brief),
             source: if record.parent.is_some() {
                 "sub_agent"
             } else {
@@ -9130,5 +9783,118 @@ mod tests {
                 .and_then(|brief| brief.text.as_deref())
                 .is_some_and(|text| text.starts_with("Scan the session routes"))
         );
+    }
+
+    #[test]
+    fn chat_state_changed_ignores_running_background_task_elapsed_ms_only() {
+        let base_task = super::BackgroundTaskView {
+            id: "bg-1".to_owned(),
+            native_id: "bg-1".to_owned(),
+            kind: "command",
+            state: "running",
+            owner: None,
+            tool_id: None,
+            title: "Build".to_owned(),
+            command: Some("cargo build".to_owned()),
+            summary: None,
+            stopped_by: None,
+            stop_reason: None,
+            started_at: "2026-01-01T00:00:00Z".to_owned(),
+            ended_at: None,
+            elapsed_ms: Some(1_000),
+            stoppable: true,
+            output_available: false,
+            output_source: "none",
+            output_file: None,
+            exit_code: None,
+        };
+        let chat = chat(None);
+        let tracker = Tracker::default();
+        let mut prev = chat_state(&chat, &ChatLive::idle(), &tracker, &Surroundings::default());
+        prev.background_tasks = vec![base_task];
+
+        let mut tick = prev.clone();
+        tick.background_tasks[0].elapsed_ms = Some(2_500);
+        assert!(
+            !super::chat_state_changed(&prev, &tick),
+            "elapsed_ms tick on a running background task should not emit a chat event"
+        );
+
+        let mut finished = prev.clone();
+        finished.background_tasks[0].state = "completed";
+        finished.background_tasks[0].elapsed_ms = Some(2_500);
+        assert!(super::chat_state_changed(&prev, &finished));
+
+        let mut completed_elapsed = finished.clone();
+        completed_elapsed.background_tasks[0].elapsed_ms = Some(2_600);
+        assert!(
+            super::chat_state_changed(&finished, &completed_elapsed),
+            "non-running task elapsed_ms changes remain significant"
+        );
+
+        let mut title_changed = tick.clone();
+        title_changed.title = "Renamed".to_owned();
+        assert!(super::chat_state_changed(&prev, &title_changed));
+    }
+
+    #[test]
+    fn sub_agent_telemetry_is_cached_once_finished_and_invalidated_on_new_tool() {
+        let mut chat = chat(None);
+        chat.harness = "claude".to_owned();
+        chat.execution_folder = "/repo".to_owned();
+        let sub_agent = sub_agent_record(
+            "sub-1",
+            Some("launch-1"),
+            json!({"description":"Audit","subagent_type":"research","prompt":"Check code"}),
+            vec![sub_agent_run("sub-1", 1, 1, ChatSubAgentState::Completed)],
+        );
+        let mut first_tool = tool(
+            "read",
+            r#"{"file_path":"/repo/a.rs"}"#,
+            ChatToolState::Completed,
+            None,
+        );
+        first_tool.id = "sub-tool-1".to_owned();
+        first_tool.position = 1;
+        first_tool.owner = ChatOwner::SubAgent {
+            native_id: "sub-1".to_owned(),
+        };
+        let mut tracker = Tracker::from_snapshot(&[ChatItem::Tool(first_tool)], &[sub_agent]);
+        tracker.tally_steps(&chat);
+        let _ = super::take_step_tally_reads();
+        let first = tracker.sub_agent_views(&chat, &ChatLive::idle());
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].title, "Audit");
+        assert_eq!(first[0].kind.as_deref(), Some("research"));
+        assert_eq!(
+            first[0].brief.as_ref().and_then(|b| b.text.as_deref()),
+            Some("Check code")
+        );
+        assert_eq!(first[0].steps_count, Some(1));
+        assert!(tracker.sub_agent_telemetry.contains_key("sub-1"));
+
+        // Second projection of finished sub-agent reuses cache with zero StepTally reads.
+        tracker.tally_steps(&chat);
+        let second = tracker.sub_agent_views(&chat, &ChatLive::idle());
+        assert_eq!(super::take_step_tally_reads(), 0);
+        assert_eq!(second, first);
+
+        // Adding a new tool invalidates the cached telemetry for that sub-agent only.
+        let mut second_tool = tool(
+            "read",
+            r#"{"file_path":"/repo/b.rs"}"#,
+            ChatToolState::Completed,
+            None,
+        );
+        second_tool.id = "sub-tool-2".to_owned();
+        second_tool.position = 2;
+        second_tool.owner = ChatOwner::SubAgent {
+            native_id: "sub-1".to_owned(),
+        };
+        tracker.note(&ChatItem::Tool(second_tool));
+        assert!(!tracker.sub_agent_telemetry.contains_key("sub-1"));
+        tracker.tally_steps(&chat);
+        let third = tracker.sub_agent_views(&chat, &ChatLive::idle());
+        assert_eq!(third[0].steps_count, Some(2));
     }
 }

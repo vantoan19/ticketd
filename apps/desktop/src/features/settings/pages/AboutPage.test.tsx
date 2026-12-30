@@ -8,7 +8,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { UpdatesProvider } from "@/features/updates/UpdatesProvider";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -28,6 +29,10 @@ vi.mock("@/lib/api/cli", () => ({
 vi.mock("@/lib/api/agent-skills", () => ({
   agentSkillsClient: { list: vi.fn(async () => []) },
 }));
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 beforeEach(() => {
   vi.mocked(workspaceClient.openLink).mockResolvedValue(undefined);

@@ -1,18 +1,5 @@
 import * as React from "react";
 import {
-  ContextMenuCheckboxItem,
-  ContextMenuItem,
-  ContextMenuLabel,
-  ContextMenuMeta,
-  ContextMenuRadioGroup,
-  ContextMenuRadioItem,
-  ContextMenuSeparator,
-  ContextMenuShortcut,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
-} from "@/components/ui/context-menu";
-import {
   DropdownMenuCheckboxItem,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -90,21 +77,6 @@ export const dropdownParts: MenuParts = {
   Sub: DropdownMenuSub,
   SubTrigger: DropdownMenuSubTrigger,
   SubContent: DropdownMenuSubContent,
-};
-
-export const contextParts: MenuParts = {
-  kind: "context",
-  Item: ContextMenuItem,
-  CheckboxItem: ContextMenuCheckboxItem,
-  RadioGroup: ContextMenuRadioGroup,
-  RadioItem: ContextMenuRadioItem,
-  Label: ContextMenuLabel,
-  Separator: ContextMenuSeparator,
-  Shortcut: ContextMenuShortcut,
-  Meta: ContextMenuMeta,
-  Sub: ContextMenuSub,
-  SubTrigger: ContextMenuSubTrigger,
-  SubContent: ContextMenuSubContent,
 };
 
 const PartsContext = React.createContext<MenuParts>(dropdownParts);

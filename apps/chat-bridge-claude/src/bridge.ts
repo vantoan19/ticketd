@@ -99,9 +99,10 @@ export interface BridgeDeps {
   /**
    * Settles once the host has taken what was written; SDK output is read no
    * further meanwhile, so a slow host holds Claude Code back instead of the
-   * bridge buffering without bound.
+   * bridge buffering without bound. Returns `undefined` synchronously when the
+   * output stream is not backpressured so streaming frames avoid extra ticks.
    */
-  writable: () => Promise<void>;
+  writable: () => void | Promise<void>;
 }
 
 type Json = Record<string, unknown>;
@@ -127,6 +128,8 @@ interface SessionState {
   generation: number;
   /** Unresolved inputs by the uuid sent to Claude Code, in submission order. */
   submissions: Map<string, Submission>;
+  /** Count of entries in `submissions` whose `evidence !== "processing"`. */
+  unprocessedSubmissions: number;
   inputQueue: SDKUserMessage[];
   /** Claude Code advertised `interrupt_cancel_queued_v1` on `system/init`. */
   cancelQueuedOnInterrupt: boolean;
@@ -304,8 +307,22 @@ function usageReport(info: unknown, report: unknown): UsageReport {
   };
 }
 
-const lineCount = (content: string) =>
-  content === "" ? 0 : content.replace(/\n$/, "").split("\n").length;
+function lineCount(content: string): number {
+  if (content.length === 0) return 0;
+  const end =
+    content.charCodeAt(content.length - 1) === 10
+      ? content.length - 1
+      : content.length;
+  let count = 1;
+  let pos = 0;
+  while (pos < end) {
+    const nl = content.indexOf("\n", pos);
+    if (nl === -1 || nl >= end) break;
+    count += 1;
+    pos = nl + 1;
+  }
+  return count;
+}
 
 /** Lines a reported patch adds and removes. */
 function patchCounts(hunks: unknown) {
@@ -662,20 +679,27 @@ export function createBridge(deps: BridgeDeps) {
         // The usage probe never forwards native stderr or account-bearing errors.
         { settingSources: ["user"], tools: [], stderr: () => {} },
         async (query) => {
-          const info = await query.accountInfo?.().catch(() => null);
-          try {
-            const native =
-              await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?.(
-                { skipBehaviors: true },
-              );
-            return usageReport(info, native);
-          } catch {
-            // Account info comes from the same SDK session independently of limits.
-            const fallback = usageReport(info, null);
-            return fallback.state === "signed_out"
-              ? fallback
-              : { ...fallback, state: "unavailable" };
+          const [info, nativeResult] = await Promise.all([
+            query.accountInfo?.().catch(() => null),
+            Promise.resolve()
+              .then(() =>
+                query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?.(
+                  { skipBehaviors: true },
+                ),
+              )
+              .then(
+                (native) => ({ ok: true as const, native }),
+                () => ({ ok: false as const }),
+              ),
+          ]);
+          if (nativeResult.ok) {
+            return usageReport(info, nativeResult.native);
           }
+          // Account info comes from the same SDK session independently of limits.
+          const fallback = usageReport(info, null);
+          return fallback.state === "signed_out"
+            ? fallback
+            : { ...fallback, state: "unavailable" };
         },
       );
     } catch {
@@ -700,12 +724,14 @@ export function createBridge(deps: BridgeDeps) {
           ? { settingSources: ["user"], tools: [], stderr: () => {} }
           : { stderr: () => {} },
         async (query) => {
-          const init = await query.initializationResult();
+          const [init, accountInfo] = await Promise.all([
+            query.initializationResult(),
+            includeUsage && typeof query.accountInfo === "function"
+              ? query.accountInfo().catch(() => null)
+              : Promise.resolve(null),
+          ]);
           models = (init.models ?? []).filter(isObject).flatMap(modelOption);
           const initAccount: unknown = (init as { account?: unknown }).account;
-          const accountInfo = includeUsage
-            ? await query.accountInfo?.().catch(() => null)
-            : null;
           const rawAccount = isObject(accountInfo)
             ? accountInfo
             : isObject(initAccount)
@@ -807,6 +833,7 @@ export function createBridge(deps: BridgeDeps) {
     const state: SessionState = {
       generation: command.generation,
       submissions: new Map(),
+      unprocessedSubmissions: 0,
       inputQueue: [],
       cancelQueuedOnInterrupt: false,
       queuedWaiters: new Set(),
@@ -997,6 +1024,7 @@ export function createBridge(deps: BridgeDeps) {
         command.abandon_steers?.includes(held.submissionId)
       ) {
         current.submissions.delete(uuid);
+        current.unprocessedSubmissions -= 1;
       }
     }
     const unresolved = [...current.submissions.values()];
@@ -1045,6 +1073,7 @@ export function createBridge(deps: BridgeDeps) {
       steer: command.steer === true,
       queued: false,
     });
+    current.unprocessedSubmissions += 1;
     current.inputQueue.push({
       type: "user",
       uuid,
@@ -1220,6 +1249,7 @@ export function createBridge(deps: BridgeDeps) {
       const submission = current.submissions.get(uuid);
       if (!submission || submission.evidence === "processing") continue;
       current.submissions.delete(uuid);
+      current.unprocessedSubmissions -= 1;
       const unread = current.inputQueue.findIndex((m) => m.uuid === uuid);
       if (unread >= 0) current.inputQueue.splice(unread, 1);
       rejected.push(submission.submissionId);
@@ -1485,7 +1515,8 @@ export function createBridge(deps: BridgeDeps) {
           );
           unmapped(current, message);
         }
-        await deps.writable();
+        const wait = deps.writable();
+        if (wait) await wait;
       }
       endSession(current, "output_ended", null);
     } catch (error) {
@@ -1651,6 +1682,15 @@ export function createBridge(deps: BridgeDeps) {
           : null;
         for (const block of blocks(inner.content)) {
           if (block.type !== "tool_result") continue;
+          const toolUseId = text(block.tool_use_id);
+          if (
+            toolUseId !== null &&
+            (current.toolNames.get(toolUseId) !== "Monitor" ||
+              (current.backgroundTasks.size === 0 &&
+                current.foregroundTasks.size === 0))
+          ) {
+            current.toolNames.delete(toolUseId);
+          }
           const full =
             text(block.content) ??
             blocks(block.content)
@@ -1662,7 +1702,7 @@ export function createBridge(deps: BridgeDeps) {
           emit({
             event: "tool_result",
             generation,
-            tool_use_id: text(block.tool_use_id),
+            tool_use_id: toolUseId,
             parent_tool_use_id: parent,
             uuid: parent === null ? text(message.uuid) : null,
             is_error: block.is_error === true,
@@ -2052,11 +2092,13 @@ export function createBridge(deps: BridgeDeps) {
       : strings([message.user_message_uuid]);
 
   function noteProcessing(current: Session, message: Json) {
+    if (current.unprocessedSubmissions === 0) return;
     const seen: string[] = [];
     for (const uuid of consumedUuids(message)) {
       const submission = current.submissions.get(uuid);
       if (!submission || submission.evidence === "processing") continue;
       submission.evidence = "processing";
+      current.unprocessedSubmissions -= 1;
       seen.push(submission.submissionId);
     }
     if (seen.length > 0) {
@@ -2109,6 +2151,9 @@ export function createBridge(deps: BridgeDeps) {
         continue;
       }
       resolved.push(submission.submissionId);
+      if (submission.evidence !== "processing") {
+        current.unprocessedSubmissions -= 1;
+      }
       current.submissions.delete(uuid);
     }
     emit({
@@ -2151,18 +2196,155 @@ export function createBridge(deps: BridgeDeps) {
       duration_ms: number(message.duration_ms),
       session_id: text(message.session_id),
     });
+    if (
+      current.backgroundTasks.size === 0 &&
+      current.foregroundTasks.size === 0
+    ) {
+      current.toolNames.clear();
+    }
     reportContextUsage(current);
   }
 
+  function boundedJsonStringify(
+    value: unknown,
+    limit: number,
+  ): { json: string; truncated: boolean } {
+    if (
+      value === undefined ||
+      typeof value === "function" ||
+      typeof value === "symbol"
+    ) {
+      return { json: "null", truncated: false };
+    }
+    let out = "";
+    let truncated = false;
+    const seen = new Set<object>();
+
+    const append = (chunk: string) => {
+      if (truncated) return;
+      if (out.length + chunk.length > limit) {
+        out += chunk.slice(0, limit - out.length);
+        truncated = true;
+      } else {
+        out += chunk;
+      }
+    };
+
+    const appendString = (str: string) => {
+      if (truncated) return;
+      const remaining = limit - out.length;
+      if (str.length > remaining) {
+        const cut = remaining + 1;
+        const last = str.charCodeAt(cut - 1);
+        const prefix =
+          last >= 0xd800 && last <= 0xdbff
+            ? str.slice(0, cut + 1)
+            : str.slice(0, cut);
+        append(JSON.stringify(prefix));
+        truncated = true;
+      } else {
+        append(JSON.stringify(str));
+      }
+    };
+
+    const write = (current: unknown): void => {
+      if (truncated) return;
+      if (
+        current !== null &&
+        typeof current === "object" &&
+        "toJSON" in current &&
+        typeof (current as { toJSON?: unknown }).toJSON === "function"
+      ) {
+        current = (current as { toJSON: () => unknown }).toJSON();
+      }
+      if (current === null) {
+        append("null");
+        return;
+      }
+      switch (typeof current) {
+        case "string":
+          appendString(current);
+          return;
+        case "number":
+          append(Number.isFinite(current) ? String(current) : "null");
+          return;
+        case "boolean":
+          append(current ? "true" : "false");
+          return;
+        case "object": {
+          if (seen.has(current)) {
+            appendString("[Circular]");
+            return;
+          }
+          seen.add(current);
+          try {
+            if (Array.isArray(current)) {
+              append("[");
+              for (let i = 0; i < current.length && !truncated; i += 1) {
+                if (i > 0) append(",");
+                const item: unknown = current[i];
+                if (
+                  item === undefined ||
+                  typeof item === "function" ||
+                  typeof item === "symbol"
+                ) {
+                  append("null");
+                } else {
+                  write(item);
+                }
+              }
+              append("]");
+              return;
+            }
+            if (isObject(current)) {
+              append("{");
+              let first = true;
+              for (const key of Object.keys(current)) {
+                if (truncated) break;
+                const entry = current[key];
+                if (
+                  entry === undefined ||
+                  typeof entry === "function" ||
+                  typeof entry === "symbol"
+                ) {
+                  continue;
+                }
+                if (!first) append(",");
+                first = false;
+                appendString(key);
+                append(":");
+                write(entry);
+              }
+              append("}");
+              return;
+            }
+            append("null");
+            return;
+          } finally {
+            seen.delete(current);
+          }
+        }
+        default:
+          append("null");
+      }
+    };
+
+    write(value);
+    return { json: out, truncated };
+  }
+
   function unmapped(current: Session, message: unknown) {
-    const json = JSON.stringify(message) ?? "null";
+    const { json, truncated } = boundedJsonStringify(
+      message,
+      MAX_UNMAPPED_JSON_CHARS,
+    );
     emit({
       event: "sdk_message_unmapped",
       generation: current.generation,
       sdk_type: isObject(message) ? text(message.type) : null,
       sdk_subtype: isObject(message) ? text(message.subtype) : null,
-      json: json.slice(0, MAX_UNMAPPED_JSON_CHARS),
-      truncated: json.length > MAX_UNMAPPED_JSON_CHARS,
+      json,
+      truncated,
     });
   }
 

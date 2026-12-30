@@ -53,18 +53,13 @@ pub(in crate::sync) fn prepare_root(
     remote: &dyn RemoteStorage,
     folder: &str,
     format: u64,
-    mut content: String,
+    content: String,
 ) -> Result<(Option<String>, String), Error> {
     if format != FORMAT && content.len() as u64 <= MAX_FILE_BYTES {
         return Ok((None, content));
     }
-    if format != FORMAT {
-        let mut json: serde_json::Value = serde_json::from_str(&content)?;
-        json["format"] = FORMAT.into();
-        content = serde_json::to_string(&json)?;
-    }
-    // Publish immutable pages before the root points to them. A failed root
-    // write leaves the old version readable, and a retry reuses identical pages.
+    // Callers upgrade the serialized format to `FORMAT` before paging so no
+    // intermediate DOM re-parse is needed here.
     let pages = write_pages(remote, folder, content.as_bytes())?;
     let root = serde_json::to_string(&Root {
         format: FORMAT,

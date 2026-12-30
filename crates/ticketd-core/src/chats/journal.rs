@@ -17,8 +17,10 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
 
 use std::{
     borrow::Borrow,
+    collections::HashMap,
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -125,11 +127,9 @@ pub(crate) fn renew_generation(connection: &Connection) -> Result<(), Error> {
 }
 
 pub(crate) fn workspace_generation(connection: &Connection) -> Result<String, Error> {
-    Ok(connection.query_row(
-        "SELECT generation FROM chat_workspace_generation WHERE id = 1",
-        [],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached("SELECT generation FROM chat_workspace_generation WHERE id = 1")?
+        .query_row([], |row| row.get(0))?)
 }
 
 fn read_workspace_generation(path: &Path) -> Result<Option<String>, Error> {
@@ -634,7 +634,7 @@ impl ChatJournalCutoff {
 /// An accepted batch, with the identity and Workspace required for safe replay.
 pub struct JournaledChatBatch {
     position: u64,
-    batch: ChatObservationBatch,
+    batch: Arc<ChatObservationBatch>,
     id: String,
     workspace: JournalWorkspace,
 }
@@ -650,7 +650,7 @@ impl JournaledChatBatch {
 }
 
 /// One on-disk Workspace generation at its canonical local path.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct JournalWorkspace {
     path: PathBuf,
     file: FileIdentity,
@@ -695,31 +695,146 @@ impl Workspace {
                     return Err(journal_error(WORKSPACE_REPLACED));
                 }
                 let previous = connection
-                    .query_row(
+                    .prepare_cached(
                         "SELECT change_position FROM chat_observation_receipts WHERE batch_id = ?1",
-                        [&entry.id],
-                        |row| row.get(0),
-                    )
+                    )?
+                    .query_row([&entry.id], |row| row.get(0))
                     .optional()?;
                 if let Some(previous) = previous {
                     return observation_batch::applied(connection, &entry.batch, previous);
                 }
                 let position = observation_batch::apply(connection, &entry.batch)?;
-                connection.execute(
-                    "INSERT INTO chat_observation_receipts VALUES (?1, ?2)",
-                    params![entry.id, position],
-                )?;
+                connection
+                    .prepare_cached("INSERT INTO chat_observation_receipts VALUES (?1, ?2)")?
+                    .execute(params![entry.id, position])?;
                 observation_batch::applied(connection, &entry.batch, position)
             })
         })
     }
 
+    /// Applies or replays multiple contiguous batches in one Workspace transaction, checking
+    /// file identity once and trimming `chat_changes` once per affected Chat.
+    pub fn apply_journaled_chat_batches_with_replies<E: Borrow<JournaledChatBatch>>(
+        &mut self,
+        entries: &[E],
+    ) -> Result<Vec<observation_batch::AppliedChatObservations>, Error> {
+        let Some(first) = entries.first().map(Borrow::borrow) else {
+            return Ok(Vec::new());
+        };
+        if workspace_path(self)? != first.workspace.path || !first.workspace.still_at_path()? {
+            return Err(journal_error(WORKSPACE_REPLACED));
+        }
+        for entry in entries.iter().skip(1) {
+            if entry.borrow().workspace != first.workspace {
+                return Err(journal_error(WORKSPACE_REPLACED));
+            }
+        }
+        self.with_chat_busy_timeout(Duration::from_millis(100), |workspace| {
+            workspace.chat_write(|connection| {
+                if workspace_generation(connection)? != first.workspace.generation {
+                    return Err(journal_error(WORKSPACE_REPLACED));
+                }
+                let mut results = Vec::with_capacity(entries.len());
+                let mut trimmed_chats: Vec<&str> = Vec::new();
+                for entry in entries {
+                    let entry = entry.borrow();
+                    let previous = connection
+                        .prepare_cached(
+                            "SELECT change_position FROM chat_observation_receipts WHERE batch_id = ?1",
+                        )?
+                        .query_row([&entry.id], |row| row.get(0))
+                        .optional()?;
+                    if let Some(previous) = previous {
+                        results.push(observation_batch::applied(
+                            connection,
+                            &entry.batch,
+                            previous,
+                        )?);
+                        continue;
+                    }
+                    let position = apply_batch_without_trim(connection, &entry.batch)?;
+                    connection
+                        .prepare_cached("INSERT INTO chat_observation_receipts VALUES (?1, ?2)")?
+                        .execute(params![entry.id, position])?;
+                    let chat_id = entry.batch.chat_id.as_str();
+                    if !trimmed_chats.contains(&chat_id) {
+                        trimmed_chats.push(chat_id);
+                    }
+                    results.push(observation_batch::applied(
+                        connection,
+                        &entry.batch,
+                        position,
+                    )?);
+                }
+                for chat_id in trimmed_chats {
+                    super::trim(connection, chat_id)?;
+                }
+                Ok(results)
+            })
+        })
+    }
+
+    fn matches_journal_workspace(&self, bound: &JournalWorkspace) -> Result<bool, Error> {
+        Ok(workspace_path(self)? == bound.path
+            && bound.still_at_path()?
+            && workspace_generation(&self.connection)? == bound.generation)
+    }
+
     /// Whether an opened Workspace is still the one bound to the Chat journal owner.
     pub fn matches_chat_journal(&self, journal: &ChatJournal) -> Result<bool, Error> {
-        Ok(workspace_path(self)? == journal.workspace.path
-            && journal.workspace.still_at_path()?
-            && workspace_generation(&self.connection)? == journal.workspace.generation)
+        self.matches_journal_workspace(&journal.workspace)
     }
+}
+
+fn apply_batch_without_trim(
+    connection: &Connection,
+    batch: &ChatObservationBatch,
+) -> Result<i64, Error> {
+    let chat_id = &batch.chat_id;
+    super::ensure_chat_exists(connection, chat_id)?;
+    if batch.pause_queue {
+        super::set_queue_paused(connection, chat_id, true)?;
+        super::log(connection, chat_id, "chat", chat_id)?;
+    }
+    let mut start = batch.turn_start.clone();
+    let mut end = batch.turn_end.clone();
+    for observation in &batch.observations {
+        crate::write_scope::run_savepoint(connection, || {
+            let receipt = match observation {
+                super::ChatObservation::TurnStarted { .. } => start.as_mut(),
+                super::ChatObservation::TurnEnded { .. }
+                | super::ChatObservation::CaptureAgentChanges { .. } => end.as_mut(),
+                _ => None,
+            };
+            if let Err(error) = super::observe(connection, chat_id, observation, receipt) {
+                let Error::Chat(reason) = error else {
+                    return Err(error);
+                };
+                crate::write_scope::rewind_savepoint(connection)?;
+                super::observe(
+                    connection,
+                    chat_id,
+                    &super::ChatObservation::Notice {
+                        notice_id: Uuid::new_v4().to_string(),
+                        text: format!("An observation was not recorded: {reason}"),
+                        from_harness: false,
+                    },
+                    None,
+                )?;
+            }
+            Ok(())
+        })?;
+    }
+    if let Some(loss) = &batch.runtime_loss {
+        super::lose_contact(
+            connection,
+            chat_id,
+            &loss.detail,
+            &loss.ending,
+            end.as_mut(),
+        )?;
+    }
+    super::head(connection)
 }
 
 /// The sole owner of a Workspace path's durable Chat journal.
@@ -731,7 +846,13 @@ pub struct ChatJournal {
     workspace: JournalWorkspace,
     key: String,
     max_bytes: usize,
+    pending: Option<(usize, usize)>,
+    generation_ensured: bool,
 }
+
+/// Lock-free predicate checking whether an opened Workspace still matches a journal's
+/// currently bound path, file identity, and workspace generation.
+pub type WorkspaceMatcher = Arc<dyn Fn(&Workspace) -> Result<bool, Error> + Send + Sync>;
 
 impl ChatJournal {
     pub fn open(workspace: &Workspace, max_bytes: usize) -> Result<Self, Error> {
@@ -811,6 +932,8 @@ impl ChatJournal {
             workspace,
             key: key.value,
             max_bytes,
+            pending: None,
+            generation_ensured: false,
         };
         journal.verify_files_at_path()?;
         Ok(journal)
@@ -873,6 +996,21 @@ impl ChatJournal {
         self.workspace.still_at_path()
     }
 
+    /// Returns a lock-free predicate checking whether this journal's currently bound
+    /// Workspace file still resides at its canonical path with the same file identity.
+    pub fn workspace_watch(&self) -> Arc<dyn Fn() -> Result<bool, Error> + Send + Sync> {
+        let path = self.workspace.path.clone();
+        let file = self.workspace.file.clone();
+        Arc::new(move || Ok(file_identity(&path)?.as_ref() == Some(&file)))
+    }
+
+    /// Returns a lock-free predicate checking whether an opened Workspace still matches
+    /// this journal's currently bound path, file identity, and workspace generation.
+    pub fn workspace_matcher(&self) -> WorkspaceMatcher {
+        let bound = self.workspace.clone();
+        Arc::new(move |workspace| workspace.matches_journal_workspace(&bound))
+    }
+
     fn verify_files_at_path(&self) -> Result<(), Error> {
         Self::verify_files(&self.workspace, &self.owner_file, &self.sidecar_file)
     }
@@ -926,7 +1064,13 @@ impl ChatJournal {
         key.verify_legacy(&self.connection, STATE_TABLE)?;
         self.key = key.value;
         self.workspace = next;
+        self.invalidate_cache();
         Ok(())
+    }
+
+    fn invalidate_cache(&mut self) {
+        self.pending = None;
+        self.generation_ensured = false;
     }
 
     /// Requires a new local SQLite write before the host can recover admission.
@@ -936,67 +1080,199 @@ impl ChatJournal {
 
     fn check_admission(&mut self) -> Result<(), Error> {
         self.verify_admission_target()?;
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
-        Self::ensure_room(&transaction, &self.key, self.max_bytes, 1)?;
-        Self::ensure_generation(&transaction, &self.key)?;
-        // Touch a page on every probe without advancing the cutoff.
-        transaction.execute_batch(
-            "CREATE TABLE IF NOT EXISTS chat_pending_write_probe (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                bit INTEGER NOT NULL CHECK (bit IN (0, 1))
-            );
-            INSERT INTO chat_pending_write_probe VALUES (1, 0)
-            ON CONFLICT (id) DO UPDATE SET bit = 1 - bit;",
-        )?;
-        transaction.commit()?;
-        self.verify_admission_target()?;
-        Ok(())
+        let pending = self.pending;
+        let generation_ensured = self.generation_ensured;
+        let result = (|| -> Result<(usize, usize), Error> {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
+            let (count, bytes) = match pending {
+                Some(cached) => cached,
+                None => Self::query_pending(&transaction, &self.key)?,
+            };
+            Self::check_room(count, bytes, self.max_bytes, 1)?;
+            if !generation_ensured {
+                Self::ensure_generation(&transaction, &self.key)?;
+            }
+            // Touch a page on every probe without advancing the cutoff.
+            transaction.execute_batch(
+                "CREATE TABLE IF NOT EXISTS chat_pending_write_probe (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    bit INTEGER NOT NULL CHECK (bit IN (0, 1))
+                );
+                INSERT INTO chat_pending_write_probe VALUES (1, 0)
+                ON CONFLICT (id) DO UPDATE SET bit = 1 - bit;",
+            )?;
+            transaction.commit()?;
+            Ok((count, bytes))
+        })();
+        match result {
+            Ok((count, bytes)) => {
+                self.pending = Some((count, bytes));
+                self.generation_ensured = true;
+                self.verify_admission_target()?;
+                Ok(())
+            }
+            Err(error) => {
+                self.invalidate_cache();
+                Err(error)
+            }
+        }
     }
 
     pub fn accept(&mut self, batch: impl Borrow<ChatObservationBatch>) -> Result<u64, Error> {
-        self.append(batch.borrow()).map_err(unavailable)
+        let payload =
+            serde_json::to_vec(batch.borrow()).map_err(|error| unavailable(error.into()))?;
+        self.append_encoded(&payload).map_err(unavailable)
     }
 
-    fn append(&mut self, batch: &ChatObservationBatch) -> Result<u64, Error> {
-        let payload = serde_json::to_vec(batch)?;
-        self.verify_admission_target()?;
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
-        Self::ensure_room(&transaction, &self.key, self.max_bytes, payload.len())?;
-        Self::ensure_generation(&transaction, &self.key)?;
-        let position: u64 = transaction.query_row(
-            "INSERT INTO chat_pending_observations (generation, batch_id, payload)
-             VALUES (?1, ?2, ?3) RETURNING position",
-            params![self.key, Uuid::new_v4().to_string(), payload],
-            |row| row.get(0),
-        )?;
-        transaction.execute(
-            "UPDATE chat_pending_journals SET accepted = ?2 WHERE generation = ?1",
-            params![self.key, position],
-        )?;
-        transaction.commit()?;
-        self.verify_admission_target()?;
-        Ok(position)
+    pub fn accept_encoded(&mut self, payload: &[u8]) -> Result<u64, Error> {
+        self.append_encoded(payload).map_err(unavailable)
     }
 
-    fn ensure_room(
-        connection: &Connection,
-        key: &str,
+    /// Accepts the maximal non-empty contiguous prefix of `payloads` that fits within
+    /// the journal's pending batch and byte limits in one `synchronous = EXTRA` sidecar
+    /// transaction. Returns `LIMIT_REACHED` only when even the first payload does not fit.
+    pub fn accept_encoded_batch(&mut self, payloads: &[&[u8]]) -> Result<Vec<u64>, Error> {
+        self.append_encoded_batch(payloads).map_err(unavailable)
+    }
+
+    fn append_encoded(&mut self, payload: &[u8]) -> Result<u64, Error> {
+        self.verify_admission_target()?;
+        let pending = self.pending;
+        let generation_ensured = self.generation_ensured;
+        let result = (|| -> Result<(u64, usize, usize), Error> {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
+            let (count, bytes) = match pending {
+                Some(cached) => cached,
+                None => Self::query_pending(&transaction, &self.key)?,
+            };
+            Self::check_room(count, bytes, self.max_bytes, payload.len())?;
+            if !generation_ensured {
+                Self::ensure_generation(&transaction, &self.key)?;
+            }
+            let position: u64 = transaction
+                .prepare_cached(
+                    "INSERT INTO chat_pending_observations (generation, batch_id, payload)
+                     VALUES (?1, ?2, ?3) RETURNING position",
+                )?
+                .query_row(
+                    params![self.key, Uuid::new_v4().to_string(), payload],
+                    |row| row.get(0),
+                )?;
+            transaction
+                .prepare_cached(
+                    "UPDATE chat_pending_journals SET accepted = ?2 WHERE generation = ?1",
+                )?
+                .execute(params![self.key, position])?;
+            transaction.commit()?;
+            Ok((position, count, bytes))
+        })();
+        match result {
+            Ok((position, count, bytes)) => {
+                self.pending = Some((count.saturating_add(1), bytes.saturating_add(payload.len())));
+                self.generation_ensured = true;
+                self.verify_admission_target()?;
+                Ok(position)
+            }
+            Err(error) => {
+                self.invalidate_cache();
+                Err(error)
+            }
+        }
+    }
+
+    fn append_encoded_batch(&mut self, payloads: &[&[u8]]) -> Result<Vec<u64>, Error> {
+        match payloads {
+            [] => return Ok(Vec::new()),
+            [single] => return self.append_encoded(single).map(|position| vec![position]),
+            _ => {}
+        }
+        self.verify_admission_target()?;
+        let pending = self.pending;
+        let generation_ensured = self.generation_ensured;
+        let result = (|| -> Result<(Vec<u64>, usize, usize), Error> {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
+            let (mut count, mut bytes) = match pending {
+                Some(cached) => cached,
+                None => Self::query_pending(&transaction, &self.key)?,
+            };
+            let mut fit_count = 0usize;
+            for payload in payloads {
+                if Self::check_room(count, bytes, self.max_bytes, payload.len()).is_err() {
+                    break;
+                }
+                count = count.saturating_add(1);
+                bytes = bytes.saturating_add(payload.len());
+                fit_count += 1;
+            }
+            if fit_count == 0 {
+                return Err(journal_error(LIMIT_REACHED));
+            }
+            if !generation_ensured {
+                Self::ensure_generation(&transaction, &self.key)?;
+            }
+            let mut positions = Vec::with_capacity(fit_count);
+            {
+                let mut insert = transaction.prepare_cached(
+                    "INSERT INTO chat_pending_observations (generation, batch_id, payload)
+                     VALUES (?1, ?2, ?3) RETURNING position",
+                )?;
+                for payload in payloads.iter().take(fit_count) {
+                    let position: u64 = insert.query_row(
+                        params![self.key, Uuid::new_v4().to_string(), *payload],
+                        |row| row.get(0),
+                    )?;
+                    positions.push(position);
+                }
+            }
+            if let Some(&last_position) = positions.last() {
+                transaction
+                    .prepare_cached(
+                        "UPDATE chat_pending_journals SET accepted = ?2 WHERE generation = ?1",
+                    )?
+                    .execute(params![self.key, last_position])?;
+            }
+            transaction.commit()?;
+            Ok((positions, count, bytes))
+        })();
+        match result {
+            Ok((positions, count, bytes)) => {
+                self.pending = Some((count, bytes));
+                self.generation_ensured = true;
+                self.verify_admission_target()?;
+                Ok(positions)
+            }
+            Err(error) => {
+                self.invalidate_cache();
+                Err(error)
+            }
+        }
+    }
+
+    fn query_pending(connection: &Connection, key: &str) -> Result<(usize, usize), Error> {
+        // Older generations retain their accepted tails independently of the current budget.
+        Ok(connection
+            .prepare_cached(
+                "SELECT count(*), coalesce(sum(length(payload)), 0) FROM chat_pending_observations
+                 WHERE generation = ?1",
+            )?
+            .query_row([key], |row| Ok((row.get(0)?, row.get(1)?)))?)
+    }
+
+    fn check_room(
+        count: usize,
+        bytes: usize,
         max_bytes: usize,
         incoming: usize,
     ) -> Result<(), Error> {
-        // Older generations retain their accepted tails independently of the current budget.
-        let (count, bytes): (usize, usize) = connection.query_row(
-            "SELECT count(*), coalesce(sum(length(payload)), 0) FROM chat_pending_observations
-             WHERE generation = ?1",
-            [key],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
         if count >= MAX_PENDING_BATCHES || incoming > max_bytes.saturating_sub(bytes) {
             return Err(journal_error(LIMIT_REACHED));
         }
@@ -1004,11 +1280,12 @@ impl ChatJournal {
     }
 
     fn ensure_generation(connection: &Connection, key: &str) -> Result<(), Error> {
-        connection.execute(
-            "INSERT INTO chat_pending_journals (generation, journal_id) VALUES (?1, ?2)
-             ON CONFLICT (generation) DO NOTHING",
-            params![key, Uuid::new_v4().to_string()],
-        )?;
+        connection
+            .prepare_cached(
+                "INSERT INTO chat_pending_journals (generation, journal_id) VALUES (?1, ?2)
+                 ON CONFLICT (generation) DO NOTHING",
+            )?
+            .execute(params![key, Uuid::new_v4().to_string()])?;
         Ok(())
     }
 
@@ -1016,56 +1293,294 @@ impl ChatJournal {
         self.first_pending().map_err(unavailable)
     }
 
+    /// Reads the oldest pending batch, reusing an in-memory copy when the sidecar's
+    /// head position matches `cached` so the JSON payload BLOB need not be re-read or parsed.
+    pub fn first_cached(
+        &self,
+        cached: impl FnOnce(u64) -> Option<Arc<ChatObservationBatch>>,
+    ) -> Result<Option<JournaledChatBatch>, Error> {
+        self.first_pending_cached(cached).map_err(unavailable)
+    }
+
     fn first_pending(&self) -> Result<Option<JournaledChatBatch>, Error> {
         let pending = self
             .connection
-            .query_row(
+            .prepare_cached(
                 "SELECT position, batch_id, payload FROM chat_pending_observations
-             WHERE generation = ?1 ORDER BY position LIMIT 1",
-                [&self.key],
-                |row| {
-                    Ok((
-                        row.get::<_, u64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Vec<u8>>(2)?,
-                    ))
-                },
-            )
+                 WHERE generation = ?1 ORDER BY position LIMIT 1",
+            )?
+            .query_row([&self.key], |row| {
+                Ok((
+                    row.get::<_, u64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                ))
+            })
             .optional()?;
         pending
             .map(|(position, id, payload)| {
                 Ok(JournaledChatBatch {
                     position,
                     id,
-                    batch: serde_json::from_slice(&payload)?,
+                    batch: Arc::new(serde_json::from_slice(&payload)?),
                     workspace: self.workspace.clone(),
                 })
             })
             .transpose()
     }
 
+    fn first_pending_cached(
+        &self,
+        cached: impl FnOnce(u64) -> Option<Arc<ChatObservationBatch>>,
+    ) -> Result<Option<JournaledChatBatch>, Error> {
+        let head = self
+            .connection
+            .prepare_cached(
+                "SELECT position, batch_id FROM chat_pending_observations
+                 WHERE generation = ?1 ORDER BY position LIMIT 1",
+            )?
+            .query_row([&self.key], |row| {
+                Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
+            })
+            .optional()?;
+        let Some((position, id)) = head else {
+            return Ok(None);
+        };
+        let batch = if let Some(batch) = cached(position) {
+            batch
+        } else {
+            let payload: Vec<u8> = self
+                .connection
+                .prepare_cached(
+                    "SELECT payload FROM chat_pending_observations
+                     WHERE generation = ?1 AND position = ?2",
+                )?
+                .query_row(params![&self.key, position], |row| row.get(0))?;
+            Arc::new(serde_json::from_slice(&payload)?)
+        };
+        Ok(Some(JournaledChatBatch {
+            position,
+            id,
+            batch,
+            workspace: self.workspace.clone(),
+        }))
+    }
+
+    /// Reads up to `max_entries` oldest pending batches (bounded by `max_bytes`, always
+    /// returning at least the head entry when non-empty), reusing in-memory copies when
+    /// `cached` matches their positions.
+    pub fn peek_batch_cached(
+        &self,
+        max_entries: usize,
+        max_bytes: usize,
+        cached: impl FnMut(u64) -> Option<Arc<ChatObservationBatch>>,
+    ) -> Result<Vec<JournaledChatBatch>, Error> {
+        self.peek_pending_batch_cached(max_entries, max_bytes, cached)
+            .map_err(unavailable)
+    }
+
+    fn peek_pending_batch_cached(
+        &self,
+        max_entries: usize,
+        max_bytes: usize,
+        mut cached: impl FnMut(u64) -> Option<Arc<ChatObservationBatch>>,
+    ) -> Result<Vec<JournaledChatBatch>, Error> {
+        if max_entries == 0 {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<(u64, String, usize)> = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT position, batch_id, length(payload) FROM chat_pending_observations
+                 WHERE generation = ?1 ORDER BY position LIMIT ?2",
+            )?;
+            statement
+                .query_map(params![&self.key, max_entries as i64], |row| {
+                    Ok((
+                        row.get::<_, u64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, usize>(2)?,
+                    ))
+                })?
+                .collect::<Result<_, _>>()?
+        };
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut selected: Vec<(u64, String, Option<Arc<ChatObservationBatch>>)> =
+            Vec::with_capacity(rows.len());
+        let mut miss_positions: Vec<u64> = Vec::new();
+        let mut total_bytes = 0usize;
+        for (position, id, payload_len) in rows {
+            if !selected.is_empty() && total_bytes.saturating_add(payload_len) > max_bytes {
+                break;
+            }
+            total_bytes = total_bytes.saturating_add(payload_len);
+            let batch = cached(position);
+            if batch.is_none() {
+                miss_positions.push(position);
+            }
+            selected.push((position, id, batch));
+        }
+        let mut missing_payloads: HashMap<u64, Vec<u8>> = HashMap::new();
+        match miss_positions.as_slice() {
+            [] => {}
+            [position] => {
+                let position = *position;
+                let payload: Vec<u8> = self
+                    .connection
+                    .prepare_cached(
+                        "SELECT payload FROM chat_pending_observations
+                         WHERE generation = ?1 AND position = ?2",
+                    )?
+                    .query_row(params![&self.key, position], |row| row.get(0))?;
+                missing_payloads.insert(position, payload);
+            }
+            positions => {
+                let positions_json = serde_json::to_string(positions)?;
+                let mut statement = self.connection.prepare_cached(
+                    "SELECT position, payload FROM chat_pending_observations
+                     WHERE generation = ?1 AND position IN (SELECT value FROM json_each(?2))",
+                )?;
+                let mut payload_rows = statement.query(params![&self.key, &positions_json])?;
+                missing_payloads.reserve(positions.len());
+                while let Some(row) = payload_rows.next()? {
+                    missing_payloads.insert(row.get(0)?, row.get(1)?);
+                }
+            }
+        }
+        let mut entries = Vec::with_capacity(selected.len());
+        for (position, id, cached_batch) in selected {
+            let batch = match cached_batch {
+                Some(batch) => batch,
+                None => {
+                    let payload = missing_payloads
+                        .remove(&position)
+                        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                    Arc::new(serde_json::from_slice(&payload)?)
+                }
+            };
+            entries.push(JournaledChatBatch {
+                position,
+                id,
+                batch,
+                workspace: self.workspace.clone(),
+            });
+        }
+        Ok(entries)
+    }
+
     pub fn confirm(&mut self, position: u64) -> Result<(), Error> {
         self.retire(position).map_err(unavailable)
     }
 
+    /// Confirms a contiguous prefix `first..=last` (with `expected_count` entries) in one
+    /// `synchronous = EXTRA` sidecar transaction.
+    pub fn confirm_batch(
+        &mut self,
+        first: u64,
+        last: u64,
+        expected_count: usize,
+    ) -> Result<(), Error> {
+        self.retire_batch(first, last, expected_count)
+            .map_err(unavailable)
+    }
+
     fn retire(&mut self, position: u64) -> Result<(), Error> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let removed = transaction.execute(
-            "DELETE FROM chat_pending_observations WHERE generation = ?1 AND position = ?2
-             AND position = (SELECT min(position) FROM chat_pending_observations WHERE generation = ?1)",
-            params![self.key, position],
-        )?;
-        if removed != 1 {
+        let result = (|| -> Result<usize, Error> {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let retired_bytes: Option<usize> = transaction
+                .prepare_cached(
+                    "DELETE FROM chat_pending_observations WHERE generation = ?1 AND position = ?2
+                     AND position = (SELECT min(position) FROM chat_pending_observations WHERE generation = ?1)
+                     RETURNING length(payload)",
+                )?
+                .query_row(params![self.key, position], |row| row.get(0))
+                .optional()?;
+            let Some(retired_bytes) = retired_bytes else {
+                return Err(journal_error("Chat history was confirmed out of order."));
+            };
+            transaction
+                .prepare_cached(
+                    "UPDATE chat_pending_journals SET settled = ?2 WHERE generation = ?1",
+                )?
+                .execute(params![self.key, position])?;
+            transaction.commit()?;
+            Ok(retired_bytes)
+        })();
+        match result {
+            Ok(retired_bytes) => {
+                if let Some((count, bytes)) = self.pending {
+                    self.pending =
+                        Some((count.saturating_sub(1), bytes.saturating_sub(retired_bytes)));
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.invalidate_cache();
+                Err(error)
+            }
+        }
+    }
+
+    fn retire_batch(&mut self, first: u64, last: u64, expected_count: usize) -> Result<(), Error> {
+        if expected_count == 0 || first > last {
             return Err(journal_error("Chat history was confirmed out of order."));
         }
-        transaction.execute(
-            "UPDATE chat_pending_journals SET settled = ?2 WHERE generation = ?1",
-            params![self.key, position],
-        )?;
-        transaction.commit()?;
-        Ok(())
+        let result = (|| -> Result<(usize, usize), Error> {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let min_pos: Option<u64> = transaction
+                .prepare_cached(
+                    "SELECT min(position) FROM chat_pending_observations WHERE generation = ?1",
+                )?
+                .query_row([&self.key], |row| row.get(0))?;
+            if min_pos != Some(first) {
+                return Err(journal_error("Chat history was confirmed out of order."));
+            }
+            let (removed, retired_bytes) = {
+                let mut statement = transaction.prepare_cached(
+                    "DELETE FROM chat_pending_observations
+                     WHERE generation = ?1 AND position >= ?2 AND position <= ?3
+                     RETURNING length(payload)",
+                )?;
+                let mut rows = statement.query(params![self.key, first, last])?;
+                let mut removed = 0usize;
+                let mut retired_bytes = 0usize;
+                while let Some(row) = rows.next()? {
+                    removed += 1;
+                    retired_bytes = retired_bytes.saturating_add(row.get::<_, usize>(0)?);
+                }
+                (removed, retired_bytes)
+            };
+            if removed != expected_count {
+                return Err(journal_error("Chat history was confirmed out of order."));
+            }
+            transaction
+                .prepare_cached(
+                    "UPDATE chat_pending_journals SET settled = ?2 WHERE generation = ?1",
+                )?
+                .execute(params![self.key, last])?;
+            transaction.commit()?;
+            Ok((removed, retired_bytes))
+        })();
+        match result {
+            Ok((removed, retired_bytes)) => {
+                if let Some((count, bytes)) = self.pending {
+                    self.pending = Some((
+                        count.saturating_sub(removed),
+                        bytes.saturating_sub(retired_bytes),
+                    ));
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.invalidate_cache();
+                Err(error)
+            }
+        }
     }
 }
 

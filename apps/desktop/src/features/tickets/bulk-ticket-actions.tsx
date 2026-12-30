@@ -13,6 +13,7 @@ import {
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
+import "./bulk-controls.css";
 import {
   client,
   type BulkChange,

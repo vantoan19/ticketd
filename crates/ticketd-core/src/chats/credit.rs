@@ -125,40 +125,35 @@ pub(super) fn open_window(
     writes: &[ChatPlannedWrite],
 ) -> Result<(), Error> {
     let running: Option<bool> = connection
-        .query_row(
-            "SELECT state = 'running' FROM chat_tools WHERE id = ?1 AND chat_id = ?2",
-            params![tool_id, chat_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT state = 'running' FROM chat_tools WHERE id = ?1 AND chat_id = ?2")?
+        .query_row(params![tool_id, chat_id], |row| row.get(0))
         .optional()?;
     let Some(running) = running else {
         return Err(invalid(format!(
             "'{tool_id}' is not a Step of this Chat to open a window for"
         )));
     };
-    connection.execute(
-        &format!(
+    connection
+        .prepare_cached(&format!(
             "INSERT OR IGNORE INTO chat_step_windows (tool_id, chat_id, history_start, activities_start, link_obs_start, history_end, activities_end, link_obs_end, writes)
              SELECT ?1, ?2, h, a, l, CASE WHEN ?3 THEN NULL ELSE h END, CASE WHEN ?3 THEN NULL ELSE a END, CASE WHEN ?3 THEN NULL ELSE l END, ?4
              FROM (SELECT json_extract({FEED_HEADS}, '$.history') AS h, json_extract({FEED_HEADS}, '$.activities') AS a, json_extract({FEED_HEADS}, '$.link_obs') AS l)"
-        ),
-        params![tool_id, chat_id, running, serde_json::to_string(writes)?],
-    )?;
+        ))?
+        .execute(params![tool_id, chat_id, running, serde_json::to_string(writes)?])?;
     Ok(())
 }
 
 /// The Step is over: its window closes at the feeds' present heads.
 pub(super) fn close_window(connection: &Connection, tool_id: &str) -> Result<(), Error> {
-    let changed = connection.execute(
-        &format!(
+    let changed = connection
+        .prepare_cached(&format!(
             "UPDATE chat_step_windows SET
                  history_end = json_extract({FEED_HEADS}, '$.history'),
                  activities_end = json_extract({FEED_HEADS}, '$.activities'),
                  link_obs_end = json_extract({FEED_HEADS}, '$.link_obs')
              WHERE tool_id = ?1 AND history_end IS NULL"
-        ),
-        [tool_id],
-    )?;
+        ))?
+        .execute([tool_id])?;
     if changed > 0 {
         super::auto_link::materialize_window(connection, tool_id)?;
     }
@@ -167,25 +162,17 @@ pub(super) fn close_window(connection: &Connection, tool_id: &str) -> Result<(),
 
 /// The harness is gone: no Step of the Chat is running any more.
 pub(super) fn close_windows(connection: &Connection, chat_id: &str) -> Result<(), Error> {
-    connection.execute(
-        &format!(
+    connection
+        .prepare_cached(&format!(
             "UPDATE chat_step_windows SET
                  history_end = json_extract({FEED_HEADS}, '$.history'),
                  activities_end = json_extract({FEED_HEADS}, '$.activities'),
                  link_obs_end = json_extract({FEED_HEADS}, '$.link_obs')
              WHERE chat_id = ?1 AND history_end IS NULL"
-        ),
-        [chat_id],
-    )?;
+        ))?
+        .execute([chat_id])?;
     super::auto_link::materialize_chat(connection, chat_id, true)?;
     Ok(())
-}
-
-pub(super) fn key_matches(id: &str, key: &str) -> bool {
-    id == key
-        || id
-            .strip_suffix(key)
-            .is_some_and(|before| before.ends_with(':'))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -314,7 +301,7 @@ impl Placing {
         activities.sort_unstable();
         // SQLite drives this join from the covering Step index. Check for a window
         // first so a Chat with none doesn't walk every Step just to find that out.
-        let mut statement = connection.prepare(include_str!("credit_windows.sql"))?;
+        let mut statement = connection.prepare_cached(include_str!("credit_windows.sql"))?;
         let mut rows = statement.query([chat_id])?;
         while let Some(row) = rows.next()? {
             let mut window = Window {
@@ -348,7 +335,7 @@ impl Placing {
         let Some(&longest) = lengths.last() else {
             return Ok(steps);
         };
-        let mut statement = connection.prepare(
+        let mut statement = connection.prepare_cached(
             "SELECT id, sub_agent_id, position FROM chat_tools WHERE chat_id = ?1 ORDER BY position",
         )?;
         let mut rows = statement.query([chat_id])?;
@@ -626,7 +613,7 @@ fn ticket_writes(
         None => (None, None),
     };
     let ids = serde_json::to_string(&[ticket_id])?;
-    let mut statement = connection.prepare(TICKET_WRITES)?;
+    let mut statement = connection.prepare_cached(TICKET_WRITES)?;
     let writes = statement
         .query_map(
             params![ids, activities, statuses, include_work, false],
@@ -676,28 +663,43 @@ pub(super) fn writing_agents_at_work(
     connection: &Connection,
     tickets: &BTreeMap<String, String>,
 ) -> Result<HashMap<String, Vec<TicketWritingAgent>>, Error> {
+    if tickets.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let any_active: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM chat_turns WHERE state = 'active')
+                 OR EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE state = 'running' AND terminal_only = 0)",
+        )?
+        .query_row([], |row| row.get(0))?;
+    if !any_active {
+        return Ok(tickets.keys().map(|id| (id.clone(), Vec::new())).collect());
+    }
     // Keep a group even for tickets with no writes. Within a batch, json_each keys
     // index these groups in the same order as the map's ticket IDs.
     let mut requested: Vec<_> = (0..tickets.len()).map(|_| Vec::new()).collect();
-    if !tickets.is_empty() {
-        let mut statement = connection.prepare(TICKET_WRITES)?;
-        let mut keys = tickets.keys();
-        for batch in requested.chunks_mut(TICKETS_PER_WRITE_QUERY) {
-            let ids = serde_json::to_string(&keys.by_ref().take(batch.len()).collect::<Vec<_>>())?;
-            let mut rows = statement.query(params![ids, Null, Null, false, true])?;
-            while let Some(row) = rows.next()? {
-                let index = row.get::<_, usize>(5)?;
-                batch[index].push(write_from_row(row)?);
-            }
+    let mut statement = connection.prepare_cached(TICKET_WRITES)?;
+    let mut keys = tickets.keys();
+    for batch in requested.chunks_mut(TICKETS_PER_WRITE_QUERY) {
+        let ids = serde_json::to_string(&keys.by_ref().take(batch.len()).collect::<Vec<_>>())?;
+        let mut rows = statement.query(params![ids, Null, Null, false, true])?;
+        while let Some(row) = rows.next()? {
+            let index = row.get::<_, usize>(5)?;
+            batch[index].push(write_from_row(row)?);
         }
     }
+    drop(statement);
     let placings = Placing::load(connection, requested.iter().flatten())?;
+    let mut running_cache: HashMap<(String, Option<String>), bool> = HashMap::new();
     tickets
         .iter()
         .zip(requested)
         .map(|((id, reference), writes)| {
             let credits = place_writes(writes, reference, &placings);
-            Ok((id.clone(), agents_for_credits(connection, credits)?))
+            Ok((
+                id.clone(),
+                agents_for_credits_cached(connection, credits, &mut running_cache)?,
+            ))
         })
         .collect()
 }
@@ -705,6 +707,15 @@ pub(super) fn writing_agents_at_work(
 fn agents_for_credits(
     connection: &Connection,
     credits: TicketWriteCredits,
+) -> Result<Vec<TicketWritingAgent>, Error> {
+    let mut running_cache = HashMap::new();
+    agents_for_credits_cached(connection, credits, &mut running_cache)
+}
+
+fn agents_for_credits_cached(
+    connection: &Connection,
+    credits: TicketWriteCredits,
+    running_cache: &mut HashMap<(String, Option<String>), bool>,
 ) -> Result<Vec<TicketWritingAgent>, Error> {
     let mut every: Vec<&ChatWriteCredit> = credits
         .statuses
@@ -717,24 +728,32 @@ fn agents_for_credits(
     agents
         .into_iter()
         .map(|credit| {
-            let running = match &credit.sub_agent {
-                Some(native_id) => connection
-                    .prepare_cached(
-                        "SELECT r.state = 'running' FROM chat_sub_agent_runs r
-                         JOIN chat_sub_agents s ON s.id = r.sub_agent_id
-                         WHERE s.chat_id = ?1 AND s.native_id = ?2 AND r.terminal_only = 0
-                         ORDER BY r.run DESC LIMIT 1",
-                    )?
-                    .query_row(params![credit.chat_id, native_id], |row| row.get(0))
-                    .optional()?
-                    .unwrap_or(false),
-                None => connection
-                    .prepare_cached(
-                        "SELECT EXISTS(
-                             SELECT 1 FROM chat_turns WHERE chat_id = ?1 AND state = 'active'
-                         )",
-                    )?
-                    .query_row([&credit.chat_id], |row| row.get(0))?,
+            let key = (credit.chat_id.clone(), credit.sub_agent.clone());
+            let running = match running_cache.get(&key) {
+                Some(cached) => *cached,
+                None => {
+                    let value = match &credit.sub_agent {
+                        Some(native_id) => connection
+                            .prepare_cached(
+                                "SELECT r.state = 'running' FROM chat_sub_agent_runs r
+                                 JOIN chat_sub_agents s ON s.id = r.sub_agent_id
+                                 WHERE s.chat_id = ?1 AND s.native_id = ?2 AND r.terminal_only = 0
+                                 ORDER BY r.run DESC LIMIT 1",
+                            )?
+                            .query_row(params![credit.chat_id, native_id], |row| row.get(0))
+                            .optional()?
+                            .unwrap_or(false),
+                        None => connection
+                            .prepare_cached(
+                                "SELECT EXISTS(
+                                     SELECT 1 FROM chat_turns WHERE chat_id = ?1 AND state = 'active'
+                                 )",
+                            )?
+                            .query_row([&credit.chat_id], |row| row.get(0))?,
+                    };
+                    running_cache.insert(key, value);
+                    value
+                }
             };
             Ok(TicketWritingAgent {
                 chat_id: credit.chat_id.clone(),
@@ -755,47 +774,172 @@ pub(super) fn sub_agent_changes(
     from: i64,
     until: Option<i64>,
 ) -> Result<Vec<ChatAgentChange>, Error> {
-    let mut statement = connection.prepare(
-        "SELECT 0, h.number, NULL, w.call_id, t.reference, t.title, h.from_value, h.to_value, h.timestamp,
-             (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
-             (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id)
-         FROM ticket_history h JOIN tickets t ON t.id = h.ticket_id
-         JOIN chat_record_writes w ON w.history_number = h.number
-         WHERE w.chat_id = ?1 AND h.kind = 'status'
-             AND (h.from_value <> h.to_value OR h.from_status_id IS NOT h.to_status_id)
-         UNION ALL
-         SELECT 1, a.number, a.id, w.call_id, t.reference, t.title, '', a.brief, a.reported_at, NULL, NULL
-         FROM activities a JOIN tickets t ON t.id = a.ticket_id
-         JOIN chat_record_writes w ON w.activity_id = a.id
-         WHERE w.chat_id = ?1
-         ORDER BY 9, 1, 2",
+    struct RunWindow {
+        history: (i64, Option<i64>),
+        activities: (i64, Option<i64>),
+        open: bool,
+    }
+
+    impl RunWindow {
+        fn holds(&self, feed: Feed, number: i64) -> bool {
+            let (start, end) = match feed {
+                Feed::Status => self.history,
+                Feed::Activity => self.activities,
+            };
+            number > start && end.map_or(self.open, |end| number <= end)
+        }
+    }
+
+    let mut step_ids = Vec::new();
+    let mut run_windows = Vec::new();
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT t.id, w.history_start, w.history_end, w.activities_start, w.activities_end,
+                    t.state = 'running'
+             FROM chat_tools t
+             LEFT JOIN chat_step_windows w ON w.tool_id = t.id
+             WHERE t.chat_id = ?1 AND t.sub_agent_id = ?2
+               AND t.position >= ?3 AND (?4 IS NULL OR t.position < ?4)",
+        )?;
+        let mut rows = statement.query(params![chat_id, native_id, from, until])?;
+        while let Some(row) = rows.next()? {
+            step_ids.push(row.get::<_, String>(0)?);
+            if let (Some(history_start), Some(activities_start)) =
+                (row.get::<_, Option<i64>>(1)?, row.get::<_, Option<i64>>(3)?)
+            {
+                run_windows.push(RunWindow {
+                    history: (history_start, row.get(2)?),
+                    activities: (activities_start, row.get(4)?),
+                    open: row.get(5)?,
+                });
+            }
+        }
+    }
+    if step_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    if run_windows.is_empty() {
+        let has_keyed_writes: bool = connection
+            .prepare_cached(
+                "SELECT EXISTS(
+                     SELECT 1 FROM chat_record_writes
+                     WHERE history_number >= -9223372036854775807
+                       AND history_number < ''
+                       AND typeof(history_number) = 'integer'
+                       AND chat_id = ?1
+                       AND call_id IS NOT NULL
+                 ) OR EXISTS(
+                     SELECT 1 FROM chat_record_writes
+                     WHERE activity_id >= ''
+                       AND activity_id < X''
+                       AND typeof(activity_id) = 'text'
+                       AND chat_id = ?1
+                       AND call_id IS NOT NULL
+                 )",
+            )?
+            .query_row([chat_id], |row| row.get(0))?;
+        if !has_keyed_writes {
+            return Ok(Vec::new());
+        }
+    }
+    let mut candidate_call_ids = HashSet::with_capacity(step_ids.len());
+    for id in &step_ids {
+        candidate_call_ids.insert(id.as_str());
+        for (colon, _) in id.rmatch_indices(':') {
+            candidate_call_ids.insert(&id[colon + 1..]);
+        }
+    }
+    let mut statement = connection.prepare_cached(
+        "SELECT * FROM (
+             SELECT
+                 0 AS feed,
+                 h.number AS number,
+                 NULL AS activity_id,
+                 w.call_id,
+                 t.reference,
+                 t.title,
+                 h.from_value,
+                 h.to_value,
+                 h.timestamp AS at,
+                 (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id) AS from_ref,
+                 (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id) AS to_ref
+             FROM chat_record_writes w
+             JOIN ticket_history h
+               ON h.number = w.history_number
+              AND h.kind = 'status'
+              AND (h.from_value <> h.to_value OR h.from_status_id IS NOT h.to_status_id)
+             JOIN tickets t ON t.id = h.ticket_id
+             WHERE w.history_number >= -9223372036854775807
+               AND w.history_number < ''
+               AND typeof(w.history_number) = 'integer'
+               AND w.chat_id = ?1
+             UNION ALL
+             SELECT
+                 1 AS feed,
+                 a.number AS number,
+                 a.id AS activity_id,
+                 w.call_id,
+                 t.reference,
+                 t.title,
+                 '',
+                 a.brief,
+                 a.reported_at AS at,
+                 NULL AS from_ref,
+                 NULL AS to_ref
+             FROM chat_record_writes w
+             JOIN activities a ON a.id = w.activity_id
+             JOIN tickets t ON t.id = a.ticket_id
+             WHERE w.activity_id >= ''
+               AND w.activity_id < X''
+               AND typeof(w.activity_id) = 'text'
+               AND w.chat_id = ?1
+         )
+         ORDER BY at, feed, number",
     )?;
-    let rows = statement
-        .query_map([chat_id], |row| {
-            let status = row.get::<_, i64>(0)? == 0;
-            Ok((
-                Write {
-                    feed: if status { Feed::Status } else { Feed::Activity },
-                    number: row.get(1)?,
-                    activity_id: row.get(2)?,
-                    chat_id: chat_id.to_owned(),
-                    call_id: row.get(3)?,
-                },
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, String>(7)?,
-                row.get::<_, Option<crate::ProjectStatusRef>>(9)?,
-                row.get::<_, Option<crate::ProjectStatusRef>>(10)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let placings = Placing::load(connection, rows.iter().map(|(write, ..)| write))?;
+    let mut candidate_rows = Vec::new();
+    let mut rows = statement.query([chat_id])?;
+    while let Some(row) = rows.next()? {
+        let feed = if row.get::<_, i64>(0)? == 0 {
+            Feed::Status
+        } else {
+            Feed::Activity
+        };
+        let number: i64 = row.get(1)?;
+        let call_id: Option<String> = row.get(3)?;
+        let is_candidate = match call_id.as_deref() {
+            Some(key) => candidate_call_ids.contains(key),
+            None => run_windows.iter().any(|window| window.holds(feed, number)),
+        };
+        if !is_candidate {
+            continue;
+        }
+        candidate_rows.push((
+            Write {
+                feed,
+                number,
+                activity_id: row.get(2)?,
+                chat_id: chat_id.to_owned(),
+                call_id,
+            },
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, String>(7)?,
+            row.get::<_, Option<crate::ProjectStatusRef>>(9)?,
+            row.get::<_, Option<crate::ProjectStatusRef>>(10)?,
+        ));
+    }
+    drop(rows);
+    drop(statement);
+    if candidate_rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placings = Placing::load(connection, candidate_rows.iter().map(|(write, ..)| write))?;
     let Some(placing) = placings.get(chat_id) else {
         return Ok(Vec::new());
     };
     let mut changes = Vec::new();
-    for (write, reference, title, from_value, to_value, from_ref, to_ref) in rows {
+    for (write, reference, title, from_value, to_value, from_ref, to_ref) in candidate_rows {
         let Some((owner, position)) = placing.place(&write, &reference) else {
             continue;
         };

@@ -1066,7 +1066,10 @@ async function projectInstructions(page, capture) {
 
   await openArchivedTopic.click();
   await heading(page, "Instructions for tickets").waitFor();
-  await page.getByText(/^Legacy API is archived/).waitFor();
+  await page
+    .locator(".documents-page")
+    .getByText(/^Legacy API is archived/)
+    .waitFor();
   assert.equal(await button(page, "Edit").count(), 0);
   await capture("Project-Archived-topic");
 

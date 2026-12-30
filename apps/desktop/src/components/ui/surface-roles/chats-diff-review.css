@@ -143,3 +143,25 @@
   font-size: var(--text-diff);
   line-height: var(--text-diff-line);
 }
+
+.chat-unified-diff :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
+  color: var(--syntax-keyword);
+}
+.chat-unified-diff :is(.hljs-title, .hljs-function) {
+  color: var(--syntax-title);
+}
+.chat-unified-diff :is(.hljs-string, .hljs-attr) {
+  color: var(--syntax-string);
+}
+.chat-unified-diff .hljs-number {
+  color: var(--syntax-number);
+}
+.chat-unified-diff .hljs-comment {
+  color: var(--syntax-comment);
+}
+.diff-line-row .diff-line-code :is(.hljs-keyword, .hljs-literal) {
+  color: var(--syntax-keyword-diff);
+}
+.diff-line-row .diff-line-code .hljs-comment {
+  color: var(--syntax-comment-diff);
+}

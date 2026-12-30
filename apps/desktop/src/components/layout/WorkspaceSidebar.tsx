@@ -11,7 +11,7 @@ import {
   type DesktopIconName,
 } from "@/components/ui/desktop-icon";
 import { useVisited } from "@/hooks/use-visited";
-import { usePlanProgress } from "@/features/plans/plan-reads";
+import { usePlanProgress } from "@/features/plans/plan-progress-read";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { PlanRing } from "@/features/plans/PlanProgress";
 import { PlanRowMenu } from "@/features/plans/PlanRowMenu";
@@ -27,44 +27,38 @@ import {
   SidebarMenuButton,
 } from "@/components/ui/sidebar";
 import { useSidebar } from "@/components/ui/use-sidebar";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { formatCount } from "@/lib/format";
 import { CrossfadeText, Presence } from "@/components/ui/motion";
 import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
-import { SheetClose } from "@/components/ui/sheet";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Project } from "@/lib/api/client";
 import type { SidebarCounts } from "@/lib/api/counts";
 import {
-  cloneElement,
-  isValidElement,
   memo,
   useContext,
   useId,
+  useMemo,
   type ReactElement,
-  type ReactNode,
   type RefObject,
 } from "react";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { setPreference, useSidebarFolded } from "@/lib/preferences";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
-import { useChatOverview, useChatRequests } from "@/features/chats/use-chats";
+import {
+  useChatOverview,
+  useChatRequests,
+} from "@/features/chats/chat-contexts";
 import { SidebarAgents } from "@/features/agents/SidebarAgents";
 import type { AgentRoute } from "@/features/agents/route";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
+import { lazyView } from "@/lib/lazy-view";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
-import { useMenuParts } from "@/components/ui/menu-parts";
+import type {
+  CollapsedGroupEntry,
+  SidebarNavAction,
+} from "@/components/layout/SidebarMenus";
 import { inboxClient } from "@/lib/api/inbox";
 import { useInboxAction } from "@/features/tickets/use-inbox-action";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
@@ -80,6 +74,50 @@ const mainPane = {
   set current(_element: HTMLElement | null) {},
 };
 
+const LazySidebarNavRows = lazyView(() =>
+  import("@/components/layout/SidebarMenus").then(
+    (module) => module.SidebarNavRows,
+  ),
+);
+
+const preloadSidebarNavRows = () =>
+  LazySidebarNavRows.isLoaded() ? undefined : LazySidebarNavRows.preload();
+
+function CollapsedGroupMenuFallback({
+  label,
+  icon,
+  entries,
+  manage,
+}: {
+  label: string;
+  icon: DesktopIconName;
+  entries: CollapsedGroupEntry[];
+  manage: { label: string; current: boolean; onSelect: () => void };
+}) {
+  const current = entries.find((entry) => entry.active);
+  const name = current ? `${label}, ${current.label}` : label;
+  return (
+    <SidebarMenuItem>
+      <Tooltip content={name} side="right">
+        <SidebarMenuButton
+          isActive={!!current || manage.current}
+          aria-label={name}
+        >
+          <DesktopIcon name={icon} />
+        </SidebarMenuButton>
+      </Tooltip>
+    </SidebarMenuItem>
+  );
+}
+
+const GroupMenu = lazyView(
+  () =>
+    import("@/components/layout/SidebarMenus").then(
+      (module) => module.CollapsedGroupMenu,
+    ),
+  CollapsedGroupMenuFallback,
+);
+
 /**
  * A sidebar nav item's right-click menu: Open, then the item's one quick
  * action when it has one (New ticket, New Chat, Mark all as read).
@@ -94,52 +132,18 @@ function SidebarNavMenu({
   label: string;
   selected?: boolean | undefined;
   onOpen: () => void;
-  action?: {
-    label: string;
-    icon: ReactNode;
-    run: () => void;
-    disabled?: boolean;
-    reason?: string;
-  };
+  action?: SidebarNavAction;
   children: ReactElement;
 }) {
   return (
     <ContextMenuTarget
       label={`${label} actions`}
       selected={selected}
-      menu={() => <SidebarNavRows onOpen={onOpen} action={action} />}
+      preload={preloadSidebarNavRows}
+      menu={() => <LazySidebarNavRows onOpen={onOpen} action={action} />}
     >
       {children}
     </ContextMenuTarget>
-  );
-}
-
-function SidebarNavRows({
-  onOpen,
-  action,
-}: {
-  onOpen: () => void;
-  action: Parameters<typeof SidebarNavMenu>[0]["action"];
-}) {
-  const { Item, Shortcut } = useMenuParts();
-  return (
-    <>
-      <Item onSelect={onOpen}>
-        <DesktopIcon name="ArrowUpRight" />
-        Open
-        <Shortcut>↵</Shortcut>
-      </Item>
-      {action && (
-        <Item
-          disabled={action.disabled ?? false}
-          {...(action.reason && { reason: action.reason })}
-          onSelect={action.run}
-        >
-          {action.icon}
-          {action.label}
-        </Item>
-      )}
-    </>
   );
 }
 
@@ -178,10 +182,12 @@ function GroupHeading({
   label,
   current,
   onOpen,
+  onWarm,
 }: {
   label: string;
   current: boolean;
   onOpen: () => void;
+  onWarm?: (() => void) | undefined;
 }) {
   return (
     <div className="sidebar-heading">
@@ -190,6 +196,8 @@ function GroupHeading({
         className="sidebar-heading-link"
         aria-current={current ? "page" : undefined}
         onClick={onOpen}
+        onPointerEnter={onWarm}
+        onFocus={onWarm}
       >
         {label}
       </button>
@@ -197,81 +205,7 @@ function GroupHeading({
   );
 }
 
-type GroupEntry = {
-  key: string;
-  label: string;
-  active: boolean;
-  /** The entry's own icon, as on its expanded row. */
-  icon: ReactNode;
-  onSelect: () => void;
-  count?: string;
-  reviewCount?: number;
-};
-
-/**
- * A group on the folded rail: one icon that opens a menu of the group's
- * entries, so the rail holds a few fixed destinations and never scrolls. The
- * menu is headed by the group's name, gives each entry its row's icon, marks
- * the current one with a check, and ends with the group's page.
- */
-function GroupMenu({
-  label,
-  icon,
-  entries,
-  manage,
-}: {
-  label: string;
-  icon: DesktopIconName;
-  entries: GroupEntry[];
-  manage: { label: string; current: boolean; onSelect: () => void };
-}) {
-  const current = entries.find((entry) => entry.active);
-  const name = current ? `${label}, ${current.label}` : label;
-  return (
-    <SidebarMenuItem>
-      <DropdownMenu>
-        <Tooltip content={name} side="right">
-          <DropdownMenuTrigger asChild>
-            <SidebarMenuButton
-              isActive={!!current || manage.current}
-              aria-label={name}
-            >
-              <DesktopIcon name={icon} />
-            </SidebarMenuButton>
-          </DropdownMenuTrigger>
-        </Tooltip>
-        <DropdownMenuContent
-          side="right"
-          align="start"
-          data-menu="sidebar-group"
-        >
-          <DropdownMenuLabel>{label}</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={current?.key ?? ""}>
-            {entries.map((entry) => (
-              <DropdownMenuRadioItem
-                key={entry.key}
-                value={entry.key}
-                onSelect={entry.onSelect}
-              >
-                {/* A menu row draws its icon at 14px; the row's is 16px. */}
-                {isValidElement<{ size: number }>(entry.icon) &&
-                entry.icon.type === DesktopIcon
-                  ? cloneElement(entry.icon, { size: 14 })
-                  : entry.icon}
-                {entry.label}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={manage.onSelect}>
-            <DesktopIcon name="Rows3" size={14} />
-            {manage.label}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </SidebarMenuItem>
-  );
-}
+type GroupEntry = CollapsedGroupEntry;
 
 /** Keep visited rows alive so a resize or reorder cannot discard an open Plan dialog. */
 function PlanSidebarItem({
@@ -409,7 +343,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   agentRoute = null,
   workflowProject = null,
   onOpenAgents,
+  onPreloadView,
 }: {
+  /** Preloads a sidebar destination's lazy view chunk on hover/focus. */
+  onPreloadView?:
+    ((view: View, graphOrigin?: string | null) => void) | undefined;
   /** The Agents page on screen, if Agents is. */
   agentRoute?: AgentRoute | null;
   /** The Project whose workflow page is open. */
@@ -447,7 +385,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   // While the workspace graph is open no other entry reads as current.
   const view: View | null = workspaceGraphOpen ? null : viewName;
   // The close button and its Sheet must switch layouts together.
-  const { isMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebar();
   const sidebarFolded = useSidebarFolded();
   // The sheet below 768px is never collapsed to icons.
   const collapsed = !isMobile && sidebarFolded;
@@ -459,9 +397,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     undefined,
     true,
   );
-  const unreadEntries = attention?.entries.filter((entry) => !entry.read) ?? [];
+  const hasUnread = attention?.entries.some((entry) => !entry.read) ?? false;
   const markAllRead = () => {
-    const ids = unreadEntries.map((entry) => entry.id);
+    const ids =
+      attention?.entries
+        .filter((entry) => !entry.read)
+        .map((entry) => entry.id) ?? [];
     if (!ids.length) return;
     void performInbox(
       "Marked Inbox entries read",
@@ -505,28 +446,35 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const chatsName = ["Chats", ...chatCounts].join(", ");
   const projectRowTokens = rowTokens();
   const recentFirst = useRecentFirst();
-  const projectEntries: GroupEntry[] = [
-    ...recentFirst(projects)
-      .filter((project) => !project.archived)
-      .map((p) => ({
-        key: p.id,
-        label: p.name,
-        active:
-          (navigation.project === p.id && view === "tickets") ||
-          workflowProject === p.id,
-        icon: projectIcon(),
-        onSelect: () => scope("all", p.id),
-      })),
-    {
-      key: "unlinked",
-      label: "No project",
-      active: navigation.project === "unlinked" && view === "tickets",
-      icon: projectIcon(true),
-      onSelect: () => scope("all", "unlinked"),
-    },
-  ];
+  const projectsById = useMemo(
+    () => new Map(projects.map((project) => [project.id, project])),
+    [projects],
+  );
+  const projectEntries = useMemo<GroupEntry[]>(
+    () => [
+      ...recentFirst(projects)
+        .filter((project) => !project.archived)
+        .map((p) => ({
+          key: p.id,
+          label: p.name,
+          active:
+            (navigation.project === p.id && view === "tickets") ||
+            workflowProject === p.id,
+          icon: projectIcon(),
+          onSelect: () => scope("all", p.id),
+        })),
+      {
+        key: "unlinked",
+        label: "No project",
+        active: navigation.project === "unlinked" && view === "tickets",
+        icon: projectIcon(true),
+        onSelect: () => scope("all", "unlinked"),
+      },
+    ],
+    [projects, recentFirst, navigation.project, view, workflowProject, scope],
+  );
   const withProjectMenu = (entry: GroupEntry, button: ReactElement) => {
-    const project = projects.find(({ id }) => id === entry.key);
+    const project = projectsById.get(entry.key);
     return project ? (
       <ProjectSidebarMenu
         project={project}
@@ -543,26 +491,30 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     );
   };
   const planScopeDescription = useId();
-  const planEntries: GroupEntry[] = recentFirst(plans)
-    .filter((plan) => !plan.archived)
-    .map((plan) => {
-      const progress = planProgress(plan.id);
-      return {
-        key: plan.id,
-        label: plan.name,
-        active: navigation.plan === plan.id && view === "tickets",
-        icon: progress ? (
-          <PlanRing name={plan.name} counts={progress} decorative />
-        ) : (
-          <DesktopIcon name="Layers" />
-        ),
-        count: progress
-          ? `${progress.done}/${progress.todo + progress.in_progress + progress.in_review + progress.done}`
-          : "",
-        reviewCount: progress?.in_review ?? 0,
-        onSelect: () => scope("all", "all", plan.id),
-      };
-    });
+  const planEntries = useMemo<GroupEntry[]>(
+    () =>
+      recentFirst(plans)
+        .filter((plan) => !plan.archived)
+        .map((plan) => {
+          const progress = planProgress(plan.id);
+          return {
+            key: plan.id,
+            label: plan.name,
+            active: navigation.plan === plan.id && view === "tickets",
+            icon: progress ? (
+              <PlanRing name={plan.name} counts={progress} decorative />
+            ) : (
+              <DesktopIcon name="Layers" />
+            ),
+            count: progress
+              ? `${progress.done}/${progress.todo + progress.in_progress + progress.in_review + progress.done}`
+              : "",
+            reviewCount: progress?.in_review ?? 0,
+            onSelect: () => scope("all", "all", plan.id),
+          };
+        }),
+    [plans, recentFirst, planProgress, navigation.plan, view, scope],
+  );
   const { setBody, more: moreBelow } = useMoreBelow();
   const projectFold = useFoldedRows("projects");
   const planFold = useFoldedRows("plans");
@@ -585,6 +537,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     runsWaiting > 0
       ? `Automations, ${runsWaiting} ${runsWaiting === 1 ? "run needs" : "runs need"} you`
       : "Automations";
+  const warm = (target: View, graphOrigin?: string | null) =>
+    onPreloadView
+      ? {
+          onPointerEnter: () => onPreloadView(target, graphOrigin),
+          onFocus: () => onPreloadView(target, graphOrigin),
+        }
+      : {};
   return (
     // The sidebar sits outside the content pane's status line; its menus
     // report on that pane's line.
@@ -596,6 +555,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         data-collapsed={collapsed || undefined}
         data-more-below={moreBelow || undefined}
         closeOnAction
+        mobileSheetDescription="Workspace views, projects, and Plans."
       >
         <SidebarHeader
           className="sidebar-header"
@@ -647,11 +607,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               </Button>
             </Tooltip>
             {isMobile && (
-              <SheetClose asChild>
-                <IconButton label="Close navigation" tooltipSide="bottom">
-                  <DesktopIcon name="X" />
-                </IconButton>
-              </SheetClose>
+              <IconButton
+                label="Close navigation"
+                tooltipSide="bottom"
+                onClick={() => setOpenMobile(false)}
+              >
+                <DesktopIcon name="X" />
+              </IconButton>
             )}
           </div>
           <div className="sidebar-nav sidebar-jump">
@@ -703,8 +665,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     label: "Mark all as read",
                     icon: <DesktopIcon name="CheckCheck" />,
                     run: markAllRead,
-                    disabled: unreadEntries.length === 0,
-                    ...(unreadEntries.length === 0 && {
+                    disabled: !hasUnread,
+                    ...(!hasUnread && {
                       reason: "Nothing unread.",
                     }),
                   }}
@@ -714,6 +676,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     tooltip={inboxLabel}
                     aria-label={inboxLabel}
                     onClick={() => setView("inbox")}
+                    {...warm("inbox")}
                   >
                     <DesktopIcon name="Inbox" />{" "}
                     <span className="sidebar-label">Inbox</span>
@@ -789,6 +752,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     tooltip={chatsLabel}
                     aria-label={chatsName}
                     onClick={() => setView("chats")}
+                    {...warm("chats")}
                   >
                     <DesktopIcon name="MessagesSquare" />{" "}
                     <span className="sidebar-label">Chats</span>
@@ -813,6 +777,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   isActive={view === "agents"}
                   tooltip="Agents"
                   onClick={() => setView("agents")}
+                  {...warm("agents")}
                 >
                   <DesktopIcon name="Bot" />{" "}
                   <span className="sidebar-label">Agents</span>
@@ -824,6 +789,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   tooltip={automationsLabel}
                   aria-label={automationsLabel}
                   onClick={() => setView("automations")}
+                  {...warm("automations")}
                 >
                   <DesktopIcon name="Workflow" />{" "}
                   <span className="sidebar-label">Automations</span>
@@ -888,6 +854,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       view === "projects" || view === "archived-projects"
                     }
                     onOpen={() => setView("projects")}
+                    onWarm={
+                      onPreloadView
+                        ? () => onPreloadView("projects")
+                        : undefined
+                    }
                   />
                   <nav aria-label="Project scopes" className="sidebar-nav">
                     <SidebarMenu>
@@ -957,6 +928,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     label="Plans"
                     current={view === "plans"}
                     onOpen={() => setView("plans")}
+                    onWarm={
+                      onPreloadView ? () => onPreloadView("plans") : undefined
+                    }
                   />
                   <nav aria-label="Plan scopes" className="sidebar-nav">
                     <SidebarMenu>
@@ -993,6 +967,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       isActive={view === "documents"}
                       tooltip="Documents"
                       onClick={() => setView("documents")}
+                      {...warm("documents")}
                     >
                       <DesktopIcon name="FileText" />{" "}
                       <span className="sidebar-label">Documents</span>
@@ -1003,6 +978,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       isActive={view === "artifacts"}
                       tooltip="Artifacts"
                       onClick={() => setView("artifacts")}
+                      {...warm("artifacts")}
                     >
                       <DesktopIcon name="Box" />{" "}
                       <span className="sidebar-label">Artifacts</span>
@@ -1013,6 +989,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       isActive={view === "whiteboards"}
                       tooltip="Whiteboards"
                       onClick={() => setView("whiteboards")}
+                      {...warm("whiteboards")}
                     >
                       <DesktopIcon name="Whiteboard" />{" "}
                       <span className="sidebar-label">Whiteboards</span>
@@ -1024,6 +1001,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                         isActive={workspaceGraphOpen}
                         tooltip="Workspace graph"
                         onClick={() => openGraph?.("__workspace__")}
+                        {...warm("tickets", "__workspace__")}
                       >
                         <DesktopIcon name="Network" />{" "}
                         <span className="sidebar-label">Workspace graph</span>
@@ -1046,6 +1024,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             <SidebarSettingsButton
               current={view === "settings"}
               onClick={() => setView("settings")}
+              onPreload={
+                onPreloadView ? () => onPreloadView("settings") : undefined
+              }
             />
             <IconButton
               label="Trash"

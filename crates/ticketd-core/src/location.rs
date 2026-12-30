@@ -137,6 +137,15 @@ pub struct WorkspaceInfo {
 }
 
 impl Workspace {
+    /// Full path of the workspace file on disk, without querying table counts or file metadata.
+    pub fn file_path(&self) -> Result<PathBuf, Error> {
+        self.connection
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .ok_or_else(|| Error::Backup("workspace has no file path".into()))
+    }
+
     pub fn workspace_info(&self) -> Result<WorkspaceInfo, Error> {
         self.read(|_| {
             let path = self

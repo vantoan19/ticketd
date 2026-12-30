@@ -13,8 +13,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{
-    Creation, StoredWorktree, WorktreeAvailability, checked_git, current_ref, error, git_command,
-    resolve_commit,
+    Creation, StoredWorktree, WorktreeAvailability, checked_git, error, git_command, resolve_commit,
 };
 use crate::{
     Error, Workspace,
@@ -377,6 +376,28 @@ fn absent(path: &Path) -> io::Result<bool> {
     }
 }
 
+fn read_head(root: &Path) -> Result<(String, Option<String>), Error> {
+    let result = checked_git(
+        root,
+        &["rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD"],
+        "could not resolve Git HEAD",
+    )?;
+    let stdout = std::str::from_utf8(&result.stdout)
+        .map_err(|_| error("Git returned a ref that is not valid Unicode"))?;
+    let mut lines = stdout.lines();
+    let Some(commit) = lines.next().filter(|line| !line.is_empty()) else {
+        return Err(error("Git did not return a HEAD commit"));
+    };
+    let reference = lines
+        .next()
+        .filter(|line| !line.is_empty() && *line != "HEAD")
+        .map(str::to_owned);
+    if lines.next().is_some() {
+        return Err(error("Git returned unexpected HEAD output"));
+    }
+    Ok((commit.to_owned(), reference))
+}
+
 fn inspect_git(
     stored: &StoredWorktree,
     preview: &mut WorktreeRemovalPreview,
@@ -388,14 +409,49 @@ fn inspect_git(
     // Guard Git itself against unexpected mounts and nested Git metadata.
     let size = check_checkout_boundaries(root)?;
     preview.size_bytes = Some(size);
-    let registration = git_registration(&stored.creation, root)
+    let (registration, head, index_check, status) = std::thread::scope(|scope| {
+        let registration = scope.spawn(|| git_registration(&stored.creation, root));
+        let head = scope.spawn(|| read_head(root));
+        let index_check = scope.spawn(|| check_index(root));
+        let status = checked_git(
+            root,
+            &[
+                "--no-optional-locks",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.ignoreStat=false",
+                "-c",
+                "core.trustctime=true",
+                "-c",
+                "core.checkStat=default",
+                "-c",
+                "core.untrackedCache=false",
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--no-renames",
+                "--untracked-files=all",
+                "--ignored=matching",
+                "--ignore-submodules=none",
+            ],
+            "could not check Git status",
+        );
+        let registration = registration
+            .join()
+            .unwrap_or_else(|_| Err(error("could not inspect Git worktree registration")));
+        let head = head
+            .join()
+            .unwrap_or_else(|_| Err(error("could not resolve Git HEAD")));
+        let index_check = index_check.join().unwrap_or(Err(GitUnavailable));
+        (registration, head, index_check, status)
+    });
+    let registration = registration
         .map_err(|_| GitUnavailable)?
         .ok_or(Unverified)?;
-    let reference = current_ref(root, "HEAD")
-        .map_err(|_| GitUnavailable)?
-        .ok_or(DetachedHead)?;
+    let (commit, head_ref) = head.map_err(|_| GitUnavailable)?;
+    let reference = head_ref.ok_or(DetachedHead)?;
     let branch = reference.strip_prefix("refs/heads/").ok_or(DetachedHead)?;
-    let commit = resolve_commit(root, "HEAD").map_err(|_| GitUnavailable)?;
     preview.branch = Some(branch.to_owned());
     preview.commit = Some(commit.clone());
     if registration.locked {
@@ -408,32 +464,8 @@ fn inspect_git(
     }
     let admin = &stored.creation.admin.as_ref().ok_or(Unverified)?.path;
     check_git_activity(&stored.creation, admin, &reference)?;
-    check_index(root)?;
-    let git = checked_git(
-        root,
-        &[
-            "--no-optional-locks",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.ignoreStat=false",
-            "-c",
-            "core.trustctime=true",
-            "-c",
-            "core.checkStat=default",
-            "-c",
-            "core.untrackedCache=false",
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--no-renames",
-            "--untracked-files=all",
-            "--ignored=matching",
-            "--ignore-submodules=none",
-        ],
-        "could not check Git status",
-    )
-    .map_err(|_| GitUnavailable)?;
+    index_check?;
+    let git = status.map_err(|_| GitUnavailable)?;
     let mut ignored = Vec::new();
     let mut clean = true;
     for entry in nul_records(&git.stdout).ok_or(GitUnavailable)? {
@@ -477,8 +509,16 @@ impl GitReview {
             return Err(FilesystemBoundary);
         }
         let ignored = self.ignored.iter().map(Vec::as_slice).collect();
-        let (size, files) = filesystem_state(root, &ignored)?;
-        let attached = git_registration(&stored.creation, root)
+        let (files_result, registration) = std::thread::scope(|scope| {
+            let registration = scope.spawn(|| git_registration(&stored.creation, root));
+            let files_result = filesystem_state(root, &ignored);
+            let registration = registration
+                .join()
+                .unwrap_or_else(|_| Err(error("could not verify Git worktree registration")));
+            (files_result, registration)
+        });
+        let (size, files) = files_result?;
+        let attached = registration
             .map_err(|_| GitUnavailable)?
             .is_some_and(|registration| {
                 !registration.locked
@@ -647,7 +687,52 @@ pub(super) fn check_checkout_boundaries(root: &Path) -> Result<u64, WorktreeRemo
     if !boundary::is_on_parent_mount(root).map_err(|_| FilesystemBoundary)? {
         return Err(FilesystemBoundary);
     }
-    filesystem_state(root, &HashSet::new()).map(|(size, _)| size)
+    let mut size = 0_u64;
+    let mut complete = true;
+    let mut nested_git = false;
+    boundary::walk(
+        root,
+        |path| !path.ancestors().skip(1).any(is_git_entry),
+        |_| false,
+        |path, entry| {
+            if is_git_entry(path) {
+                if path == Path::new(".git") {
+                    complete &= matches!(entry, Entry::File { .. });
+                } else {
+                    nested_git = true;
+                }
+                return;
+            }
+            match entry {
+                Entry::Directory => {}
+                Entry::File {
+                    bytes,
+                    modified: Some(_),
+                    ..
+                } => {
+                    if let Some(total) = size.checked_add(bytes) {
+                        size = total;
+                    } else {
+                        complete = false;
+                    }
+                }
+                Entry::Symlink => {
+                    if fs::read_link(root.join(path)).is_err() {
+                        complete = false;
+                    }
+                }
+                _ => complete = false,
+            }
+        },
+    )
+    .map_err(|_| FilesystemBoundary)?;
+    if !complete {
+        return Err(FilesystemBoundary);
+    }
+    if nested_git {
+        return Err(WorktreeRemovalBlocker::UnsupportedSubmodule);
+    }
+    Ok(size)
 }
 
 fn filesystem_state(
@@ -727,7 +812,8 @@ fn ignored_file(path: &Path, ignored: &HashSet<&[u8]>) -> bool {
     let Some(path) = worktree_storage::git_path(path) else {
         return true;
     };
-    ignored.contains(path.as_slice())
+    let path = path.as_ref();
+    ignored.contains(path)
         || path
             .iter()
             .enumerate()

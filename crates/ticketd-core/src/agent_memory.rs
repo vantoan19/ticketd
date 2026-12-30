@@ -6,7 +6,7 @@
 //! record without the text, which no older copy can overwrite. Memory text is kept out of
 //! Workspace search, lookup and discussion records.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -227,19 +227,17 @@ fn not_found(id: &str) -> Error {
 }
 
 fn owned_by_an_agent(connection: &Connection, agent_id: &str) -> Result<bool, Error> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM automation_agents WHERE id = ?1 AND trashed = 0)",
-        [agent_id],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM automation_agents WHERE id = ?1 AND trashed = 0)",
+        )?
+        .query_row([agent_id], |row| row.get(0))?)
 }
 
 fn project_exists(connection: &Connection, id: &str) -> Result<bool, Error> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
-        [id],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)")?
+        .query_row([id], |row| row.get(0))?)
 }
 
 fn checked<'a>(
@@ -293,16 +291,18 @@ fn insert(
     Ok(id)
 }
 
+/// Sorted stop-word list for [`terms`] and [`Workspace::recall_agent_memories`].
+const COMMON: &[&str] = &[
+    "and", "are", "but", "can", "for", "from", "has", "have", "how", "into", "its", "not", "our",
+    "should", "that", "the", "their", "then", "there", "these", "they", "this", "use", "was",
+    "what", "when", "which", "who", "why", "will", "with", "would", "you", "your",
+];
+
 /// Words worth matching: three characters or more, without the commonest ones.
 fn terms(text: &str) -> BTreeSet<String> {
-    const COMMON: &[&str] = &[
-        "and", "are", "but", "can", "for", "from", "has", "have", "how", "into", "its", "not",
-        "our", "should", "that", "the", "their", "then", "there", "these", "they", "this", "use",
-        "was", "what", "when", "which", "who", "why", "will", "with", "would", "you", "your",
-    ];
     text.split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
-        .filter(|word| word.chars().count() >= 3 && !COMMON.contains(&word.as_str()))
+        .filter(|word| word.chars().count() >= 3 && COMMON.binary_search(&word.as_str()).is_err())
         .collect()
 }
 
@@ -461,20 +461,44 @@ impl Workspace {
         })
     }
 
-    /// Whether the memory revision a session was given may no longer be there: it was
-    /// forgotten, corrected, disputed or does not apply to `project_id` any more.
-    pub(crate) fn memory_withdrawn(
+    /// Whether any `(id, revision)` memory pair a session was given may no longer be
+    /// there: it was forgotten, corrected, disputed, or does not apply to `project_id`
+    /// any more. Checks all pairs in a single batched query.
+    pub(crate) fn any_memory_withdrawn(
         &self,
-        id: &str,
-        revision: &str,
+        memories: &[(&str, &str)],
         project_id: Option<&str>,
     ) -> Result<bool, Error> {
-        let project = self.memory_project(project_id)?;
-        match self.agent_memory(id) {
-            Ok(memory) => Ok(memory.revision != revision || !recallable(&memory, project)),
-            Err(Error::AgentMemoryNotFound(_)) => Ok(true),
-            Err(error) => Err(error),
+        if memories.is_empty() {
+            return Ok(false);
         }
+        let project = self.memory_project(project_id)?;
+        let mut unique_ids: Vec<&str> = memories.iter().map(|(id, _)| *id).collect();
+        unique_ids.sort_unstable();
+        unique_ids.dedup();
+        let ids_json = serde_json::to_string(&unique_ids)?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, project_id, all_projects, text
+             FROM agent_memories
+             WHERE id IN (SELECT value FROM json_each(?1))
+               AND forgotten = 0
+               AND alternatives = '[]'
+               AND ((all_projects = 1 AND project_id IS NULL)
+                    OR (all_projects = 0 AND project_id = ?2))",
+        )?;
+        let mut rows = statement.query(params![ids_json, project])?;
+        let mut current: HashMap<String, String> = HashMap::with_capacity(unique_ids.len());
+        while let Some(found) = rows.next()? {
+            let mem_scope = scope(found.get(1)?, found.get(2)?);
+            let text: String = found.get(3)?;
+            current.insert(found.get(0)?, revision(&text, mem_scope.as_ref()));
+        }
+        for &(id, expected_revision) in memories {
+            if current.get(id).map(String::as_str) != Some(expected_revision) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The memories to send with one question: this Agent's saved facts in scope that
@@ -483,38 +507,101 @@ impl Workspace {
         &self,
         recall: &MemoryRecall<'_>,
     ) -> Result<Vec<AgentMemory>, Error> {
+        struct RecallCandidate {
+            score: usize,
+            id: String,
+            agent_id: String,
+            scope: Option<MemoryScope>,
+            text: String,
+            source: Option<String>,
+            created_at: String,
+        }
         if !owned_by_an_agent(&self.connection, recall.agent_id)? {
             return Ok(Vec::new());
         }
         let project = self.memory_project(recall.project_id)?;
-        let asked = terms(recall.query);
-        let mut matches: Vec<(usize, AgentMemory)> =
-            saved(&self.connection, "agent_id", recall.agent_id)?
-                .into_iter()
-                .filter(|memory| {
-                    !recall.excluded.contains(&memory.id) && recallable(memory, project)
-                })
-                .filter_map(|memory| {
-                    let words = terms(&memory.text);
-                    let score = asked
-                        .iter()
-                        .filter(|asked| words.iter().any(|word| same_word(asked, word)))
-                        .count()
-                        + usize::from(
-                            recall.source.is_some() && memory.source.as_deref() == recall.source,
-                        );
-                    (score > 0).then_some((score, memory))
-                })
-                .collect();
+        let asked: Vec<String> = terms(recall.query).into_iter().collect();
+        if asked.is_empty() && recall.source.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT {SHARED}
+             FROM agent_memories
+             WHERE forgotten = 0
+               AND alternatives = '[]'
+               AND agent_id = ?1
+               AND ((all_projects = 1 AND project_id IS NULL)
+                    OR (all_projects = 0 AND project_id = ?2))
+             ORDER BY created_at DESC, rowid DESC"
+        ))?;
+        let mut rows = statement.query(params![recall.agent_id, project])?;
+        let mut candidates = Vec::new();
+        let mut word_buf = String::new();
+        let mut matched = vec![false; asked.len()];
+        while let Some(found) = rows.next()? {
+            let id = found.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            if recall.excluded.iter().any(|excluded| excluded == id) {
+                continue;
+            }
+            let text = found.get_ref(4)?.as_str().map_err(rusqlite::Error::from)?;
+            let source = found
+                .get_ref(5)?
+                .as_str_or_null()
+                .map_err(rusqlite::Error::from)?;
+            let mut score = usize::from(recall.source.is_some() && source == recall.source);
+            if !asked.is_empty() {
+                matched.fill(false);
+                let mut remaining = asked.len();
+                for raw_word in text.split(|c: char| !c.is_alphanumeric()) {
+                    if remaining == 0 {
+                        break;
+                    }
+                    word_buf.clear();
+                    let char_count = if raw_word.is_ascii() {
+                        if raw_word.len() < 3 {
+                            continue;
+                        }
+                        word_buf.push_str(raw_word);
+                        word_buf.make_ascii_lowercase();
+                        word_buf.len()
+                    } else {
+                        word_buf.push_str(&raw_word.to_lowercase());
+                        word_buf.chars().count()
+                    };
+                    if char_count < 3 || COMMON.binary_search(&word_buf.as_str()).is_ok() {
+                        continue;
+                    }
+                    for (asked_word, seen) in asked.iter().zip(matched.iter_mut()) {
+                        if !*seen && same_word(asked_word, word_buf.as_str()) {
+                            *seen = true;
+                            score += 1;
+                            remaining -= 1;
+                        }
+                    }
+                }
+            }
+            if score == 0 {
+                continue;
+            }
+            let mem_scope = scope(found.get(2)?, found.get(3)?);
+            candidates.push(RecallCandidate {
+                score,
+                id: id.to_owned(),
+                agent_id: found.get(1)?,
+                scope: mem_scope,
+                text: text.to_owned(),
+                source: source.map(str::to_owned),
+                created_at: found.get(6)?,
+            });
+        }
         // Stable, so equal matches stay newest first.
-        matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.score));
         let mut spent = 0;
-        Ok(matches
+        Ok(candidates
             .into_iter()
-            .map(|(_, memory)| memory)
-            .filter(|memory| {
+            .filter(|candidate| {
                 // About four characters to a token.
-                let tokens = memory.text.chars().count().div_ceil(4);
+                let tokens = candidate.text.chars().count().div_ceil(4);
                 let fits = spent + tokens <= RECALL_TOKENS;
                 if fits {
                     spent += tokens;
@@ -522,18 +609,22 @@ impl Workspace {
                 fits
             })
             .take(RECALL_LIMIT)
+            .map(|candidate| {
+                let rev = revision(&candidate.text, candidate.scope.as_ref());
+                AgentMemory {
+                    id: candidate.id,
+                    agent_id: candidate.agent_id,
+                    scope: candidate.scope,
+                    text: candidate.text,
+                    status: MemoryStatus::Saved,
+                    source: candidate.source,
+                    created_at: candidate.created_at,
+                    revision: rev,
+                    alternatives: Vec::new(),
+                }
+            })
             .collect())
     }
-}
-
-/// Saved, undisputed, and in scope where `project` is the question's existing Project.
-fn recallable(memory: &AgentMemory, project: Option<&str>) -> bool {
-    memory.status == MemoryStatus::Saved
-        && match &memory.scope {
-            Some(MemoryScope::AllProjects) => true,
-            Some(MemoryScope::Project { project_id }) => project == Some(project_id),
-            None => false,
-        }
 }
 
 fn forget(connection: &Connection, id: &str) -> Result<(), Error> {
@@ -579,18 +670,28 @@ fn forget_everywhere(connection: &Connection, id: &str) -> Result<(), Error> {
 pub(crate) fn forget_deleted_agents(connection: &Connection) -> Result<(), Error> {
     const GONE: &str = "agent_id IN (SELECT id FROM automation_agents WHERE trashed = 1)";
     let memories = connection
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT id FROM agent_memories WHERE forgotten = 0 AND {GONE}"
         ))?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
+    let has_suggestions: bool = connection
+        .prepare_cached(&format!(
+            "SELECT EXISTS(SELECT 1 FROM agent_memory_suggestions WHERE {GONE})"
+        ))?
+        .query_row([], |row| row.get(0))?;
+    if memories.is_empty() && !has_suggestions {
+        return Ok(());
+    }
     for id in memories {
         forget_everywhere(connection, &id)?;
     }
-    connection.execute(
-        &format!("DELETE FROM agent_memory_suggestions WHERE {GONE}"),
-        [],
-    )?;
+    if has_suggestions {
+        connection.execute(
+            &format!("DELETE FROM agent_memory_suggestions WHERE {GONE}"),
+            [],
+        )?;
+    }
     Ok(())
 }
 

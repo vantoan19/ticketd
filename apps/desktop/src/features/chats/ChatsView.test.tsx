@@ -12,7 +12,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import {
   ChatClientContext,
@@ -39,6 +39,7 @@ import { setTranscriptDetail } from "@/features/chats/transcript-detail";
 import { rememberHarness } from "@/features/chats/harness-selection";
 import {
   createHostChatClient,
+  preloadFullHostChatClient,
   type HostBridge,
 } from "@/features/chats/host-client";
 import { StatusLineRegion } from "@/components/ui/status-line";
@@ -107,6 +108,10 @@ const approval: TranscriptItem = {
   free_text: false,
   state: "pending",
 };
+
+beforeAll(async () => {
+  await preloadFullHostChatClient();
+});
 
 async function open(
   chats: MockChat[],
@@ -4049,7 +4054,7 @@ test("a reconnect keeps the first prompt of a Chat that opened empty", async () 
 });
 
 test("typing into a Chat draft leaves the loaded transcript alone", async () => {
-  const renderTranscript = vi.spyOn(transcript, "Transcript");
+  const renderTranscript = vi.spyOn(transcript.Transcript, "type");
   const client = await open(
     one({ id: "c1", title: "Long Chat" }, [
       youSaid,

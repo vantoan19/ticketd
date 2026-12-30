@@ -24,17 +24,9 @@
       "count": 3
     }
   },
-  "src/components/ui/resizable.tsx": {
-    "shadcn/no-restyle": {
-      "count": 5
-    }
-  },
   "src/components/ui/sidebar.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 10
-    },
-    "shadcn/no-restyle": {
-      "count": 7
+      "count": 8
     }
   },
   "src/features/tickets/Duplicates.tsx": {
@@ -55,11 +47,6 @@
   "src/features/tickets/TicketProperties.tsx": {
     "shadcn/no-restyle": {
       "count": 1
-    }
-  },
-  "src/features/tickets/TicketWorkspaceView.tsx": {
-    "shadcn/no-restyle": {
-      "count": 6
     }
   }
 }

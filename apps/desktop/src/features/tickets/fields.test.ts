@@ -7,12 +7,14 @@ import {
   formatNumber,
   keptFields,
   localToday,
+  weekStart,
+} from "./fields";
+import {
   monthDays,
   parseDay,
   parseNumber,
   weekdayHeads,
-  weekStart,
-} from "./fields";
+} from "./fields-editor";
 
 const field = (id: string, more: Partial<ProjectField> = {}): ProjectField => ({
   id,

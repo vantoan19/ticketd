@@ -307,12 +307,17 @@ it("keeps public/startup.css color tokens identical to styles.css", () => {
 
 it("awaits ticketdThemePainted before mounting React in main.tsx", () => {
   const mainTsx = readFileSync(join(desktop, "src", "main.tsx"), "utf8");
+  const bootMountTsx = readFileSync(
+    join(desktop, "src", "app", "boot-mount.tsx"),
+    "utf8",
+  );
   const awaitIdx = mainTsx.indexOf(
     "Promise.resolve(window.ticketdThemePainted)",
   );
-  const rootIdx = mainTsx.indexOf("applicationRoot = createRoot(root");
+  const mountIdx = mainTsx.indexOf("mountMainShell(root");
   expect(awaitIdx).toBeGreaterThan(-1);
-  expect(rootIdx).toBeGreaterThan(awaitIdx);
+  expect(mountIdx).toBeGreaterThan(awaitIdx);
+  expect(bootMountTsx).toContain("createRoot(root");
 });
 
 it("opens an unchosen sidebar folded only between 768px and 1179px", () => {

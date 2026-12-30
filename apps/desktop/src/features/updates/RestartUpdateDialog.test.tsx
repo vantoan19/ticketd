@@ -10,10 +10,15 @@ import {
 } from "@testing-library/react";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import type { UpdateInfo } from "./client";
 import { UpdatesProvider } from "./UpdatesProvider";
 import { useUpdates } from "./update-state";
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 afterEach(() => {
   cleanup();

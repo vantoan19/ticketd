@@ -245,17 +245,6 @@ pub(crate) fn handles(connection: &Connection) -> Result<BTreeMap<String, String
     Ok(handles)
 }
 
-/// Saves the Agent's derived handle, so that a later rename cannot move it.
-fn give_handle(connection: &Connection, id: &str) -> Result<(), Error> {
-    if let Some(handle) = handles(connection)?.get(id) {
-        connection.execute(
-            "UPDATE automation_agents SET handle = ?2 WHERE id = ?1 AND handle = ''",
-            params![id, handle],
-        )?;
-    }
-    Ok(())
-}
-
 fn invalid(reason: impl Into<String>) -> Error {
     Error::InvalidAgent(reason.into())
 }
@@ -285,6 +274,122 @@ fn valid_handle(handle: &str) -> Result<String, Error> {
     Ok(handle)
 }
 
+pub(crate) fn exists(connection: &Connection, id: &str) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM automation_agents WHERE id = ?1 AND trashed = 0)",
+        )?
+        .query_row([id], |row| row.get(0))?)
+}
+
+/// Live Agents' `(id, name, resolved_handle)` in display order, without reading
+/// large Markdown columns (`instructions`, `preferences`) or parsing `advisers`.
+pub(crate) fn summaries(connection: &Connection) -> Result<Vec<(String, String, String)>, Error> {
+    let handles = handles(connection)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT id, name FROM automation_agents WHERE trashed = 0 ORDER BY name COLLATE NOCASE, id",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut items = Vec::with_capacity(handles.len());
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let handle = handles.get(&id).cloned().unwrap_or_default();
+        items.push((id, row.get(1)?, handle));
+    }
+    Ok(items)
+}
+
+/// Lightweight Agent summary for Chat composers without reading Markdown bodies or advisers.
+pub(crate) struct AgentChoiceSummary {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) handle: String,
+    pub(crate) harness: AgentHarness,
+}
+
+/// Live Agents' `(id, name, resolved_handle, runs_with_harness)` in display order,
+/// without reading large Markdown columns (`instructions`, `preferences`) or parsing `advisers`.
+pub(crate) fn chat_choices(connection: &Connection) -> Result<Vec<AgentChoiceSummary>, Error> {
+    let rows = {
+        let mut statement = connection.prepare_cached(
+            "SELECT id, name, handle, COALESCE(chat_harness, harness)
+             FROM automation_agents
+             WHERE trashed = 0
+             ORDER BY name COLLATE NOCASE, id",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let derived = if rows.iter().any(|(_, _, handle, _)| handle.is_empty()) {
+        Some(handles(connection)?)
+    } else {
+        None
+    };
+    let mut items = Vec::with_capacity(rows.len());
+    for (id, name, handle, harness_key) in rows {
+        let handle = if handle.is_empty() {
+            derived
+                .as_ref()
+                .and_then(|map| map.get(&id))
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            handle
+        };
+        items.push(AgentChoiceSummary {
+            id,
+            name,
+            handle,
+            harness: parse_harness(harness_key)?,
+        });
+    }
+    Ok(items)
+}
+
+fn parse_agent_row(
+    row: &rusqlite::Row<'_>,
+    id: String,
+    handle: String,
+    handle_ambiguous: bool,
+    handles: &BTreeMap<String, String>,
+) -> Result<Agent, Error> {
+    let unattended = RunsWith {
+        harness: parse_harness(row.get(6)?)?,
+        model: row.get(7)?,
+    };
+    let runs_with = match row.get::<_, Option<String>>(8)? {
+        Some(chosen) => RunsWith {
+            harness: parse_harness(chosen)?,
+            model: row.get(9)?,
+        },
+        None => unattended,
+    };
+    Ok(Agent {
+        handle_ambiguous,
+        handle,
+        name: row.get(1)?,
+        avatar: row.get(2)?,
+        description: row.get(3)?,
+        instructions: row.get(4)?,
+        preferences: row.get(5)?,
+        runs_with,
+        // Kept as saved, so an Agent that has not synced yet is not dropped.
+        advisers: serde_json::from_str::<Vec<String>>(&row.get::<_, String>(10)?)?
+            .into_iter()
+            .filter(|adviser| handles.contains_key(adviser))
+            .collect(),
+        id,
+    })
+}
+
 pub(crate) fn read_agents(connection: &Connection) -> Result<Vec<Agent>, Error> {
     let handles = handles(connection)?;
     let mut uses = BTreeMap::<&str, usize>::new();
@@ -300,112 +405,267 @@ pub(crate) fn read_agents(connection: &Connection) -> Result<Vec<Agent>, Error> 
     let mut agents = Vec::new();
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
-        let unattended = RunsWith {
-            harness: harness(row.get(6)?)?,
-            model: row.get(7)?,
-        };
-        let runs_with = match row.get::<_, Option<String>>(8)? {
-            Some(chosen) => RunsWith {
-                harness: harness(chosen)?,
-                model: row.get(9)?,
-            },
-            None => unattended,
-        };
         let handle = handles.get(&id).cloned().unwrap_or_default();
-        agents.push(Agent {
-            handle_ambiguous: uses.get(handle.as_str()).is_some_and(|count| *count > 1),
-            handle,
-            name: row.get(1)?,
-            avatar: row.get(2)?,
-            description: row.get(3)?,
-            instructions: row.get(4)?,
-            preferences: row.get(5)?,
-            runs_with,
-            // Kept as saved, so an Agent that has not synced yet is not dropped.
-            advisers: serde_json::from_str::<Vec<String>>(&row.get::<_, String>(10)?)?
-                .into_iter()
-                .filter(|adviser| handles.contains_key(adviser))
-                .collect(),
+        let handle_ambiguous = uses.get(handle.as_str()).is_some_and(|count| *count > 1);
+        agents.push(parse_agent_row(
+            row,
             id,
-        });
+            handle,
+            handle_ambiguous,
+            &handles,
+        )?);
     }
     Ok(agents)
 }
 
-fn harness(key: String) -> Result<AgentHarness, Error> {
+pub(crate) fn parse_harness(key: String) -> Result<AgentHarness, Error> {
     key.try_into()
         .map_err(|error: crate::harnesses::InvalidHarnessKey| invalid(error.to_string()))
 }
 
+fn read_agent_with_handles(
+    connection: &Connection,
+    id: &str,
+    handles: &BTreeMap<String, String>,
+) -> Result<Agent, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT id, name, avatar, description, instructions, preferences,
+                harness, model, chat_harness, chat_model, advisers
+         FROM automation_agents WHERE id = ?1 AND trashed = 0",
+    )?;
+    let mut rows = statement.query([id])?;
+    let Some(row) = rows.next()? else {
+        return Err(Error::AutomationAgentNotFound(id.to_owned()));
+    };
+    let id: String = row.get(0)?;
+    let handle = handles.get(&id).cloned().unwrap_or_default();
+    let handle_ambiguous = handles
+        .values()
+        .filter(|candidate| candidate.as_str() == handle.as_str())
+        .count()
+        > 1;
+    parse_agent_row(row, id, handle, handle_ambiguous, handles)
+}
+
 pub(crate) fn read_agent(connection: &Connection, id: &str) -> Result<Agent, Error> {
-    read_agents(connection)?
-        .into_iter()
-        .find(|agent| agent.id == id)
-        .ok_or_else(|| Error::AutomationAgentNotFound(id.to_owned()))
+    let mut statement = connection.prepare_cached(
+        "SELECT a.id, a.name, a.avatar, a.description, a.instructions, a.preferences,
+                a.harness, a.model, a.chat_harness, a.chat_model, a.advisers, a.handle,
+                CASE WHEN a.handle <> '' THEN
+                    EXISTS(SELECT 1 FROM automation_agents o
+                           WHERE o.trashed = 0 AND o.handle = a.handle AND o.id <> a.id)
+                ELSE 0 END
+         FROM automation_agents a
+         WHERE a.id = ?1 AND a.trashed = 0",
+    )?;
+    let mut rows = statement.query([id])?;
+    let Some(row) = rows.next()? else {
+        return Err(Error::AutomationAgentNotFound(id.to_owned()));
+    };
+    let id: String = row.get(0)?;
+    let name: String = row.get(1)?;
+    let avatar: String = row.get(2)?;
+    let description: String = row.get(3)?;
+    let instructions: String = row.get(4)?;
+    let preferences: String = row.get(5)?;
+    let unattended = RunsWith {
+        harness: parse_harness(row.get(6)?)?,
+        model: row.get(7)?,
+    };
+    let runs_with = match row.get::<_, Option<String>>(8)? {
+        Some(chosen) => RunsWith {
+            harness: parse_harness(chosen)?,
+            model: row.get(9)?,
+        },
+        None => unattended,
+    };
+    let advisers_json: String = row.get(10)?;
+    let saved_handle: String = row.get(11)?;
+    let saved_ambiguous: bool = row.get(12)?;
+    drop(rows);
+    drop(statement);
+
+    let (handle, handle_ambiguous, advisers) = if saved_handle.is_empty() {
+        let all_handles = handles(connection)?;
+        let handle = all_handles.get(&id).cloned().unwrap_or_default();
+        let handle_ambiguous = all_handles
+            .values()
+            .filter(|candidate| candidate.as_str() == handle.as_str())
+            .count()
+            > 1;
+        let advisers = if advisers_json == "[]" {
+            Vec::new()
+        } else {
+            serde_json::from_str::<Vec<String>>(&advisers_json)?
+                .into_iter()
+                .filter(|adviser| all_handles.contains_key(adviser))
+                .collect()
+        };
+        (handle, handle_ambiguous, advisers)
+    } else {
+        let advisers = if advisers_json == "[]" {
+            Vec::new()
+        } else {
+            let raw: Vec<String> = serde_json::from_str(&advisers_json)?;
+            if raw.is_empty() {
+                Vec::new()
+            } else {
+                let live: BTreeSet<String> = connection
+                    .prepare_cached(
+                        "SELECT id FROM automation_agents
+                         WHERE trashed = 0 AND id IN (SELECT value FROM json_each(?1))",
+                    )?
+                    .query_map([&advisers_json], |row| row.get(0))?
+                    .collect::<Result<_, _>>()?;
+                raw.into_iter()
+                    .filter(|adviser| live.contains(adviser))
+                    .collect()
+            }
+        };
+        (saved_handle, saved_ambiguous, advisers)
+    };
+    Ok(Agent {
+        id,
+        name,
+        handle,
+        handle_ambiguous,
+        avatar,
+        description,
+        instructions,
+        preferences,
+        runs_with,
+        advisers,
+    })
 }
 
 /// Writes the fields `changes` carries over the saved Agent `id`.
 fn apply(connection: &Connection, id: &str, changes: AgentChanges) -> Result<AgentSaved, Error> {
     let current = read_agent(connection, id)?;
-    give_handle(connection, id)?;
-    let automations = crate::automations::using_agent(connection, id)?;
-    let text = |column: &str, value: &str| {
-        connection.execute(
-            &format!("UPDATE automation_agents SET {column} = ?2 WHERE id = ?1"),
-            params![id, value],
-        )
+    apply_to(connection, current, changes)
+}
+
+/// Writes the fields `changes` carries over the already-loaded saved Agent `current`.
+fn apply_to(
+    connection: &Connection,
+    current: Agent,
+    changes: AgentChanges,
+) -> Result<AgentSaved, Error> {
+    let id = current.id.as_str();
+    let name = match changes.name {
+        Some(name) => {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(invalid("an Agent needs a name"));
+            }
+            bounded(name, AUTOMATION_NAME_LIMIT, "a name")?;
+            Some(name.to_owned())
+        }
+        None => None,
     };
-    if let Some(name) = changes.name {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(invalid("an Agent needs a name"));
-        }
-        bounded(name, AUTOMATION_NAME_LIMIT, "a name")?;
-        text("name", name)?;
-    }
-    if let Some(handle) = changes.handle {
-        let handle = valid_handle(&handle)?;
-        if handles(connection)?
-            .iter()
-            .any(|(other, taken)| other != id && *taken == handle)
-        {
-            return Err(invalid(format!("another Agent already uses @{handle}")));
-        }
-        text("handle", &handle)?;
-    }
-    if let Some(avatar) = changes.avatar {
-        let avatar = avatar.trim();
-        bounded(avatar, AVATAR_LIMIT, "an avatar")?;
-        text("avatar", avatar)?;
-    }
-    if let Some(description) = changes.description {
-        let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
-        bounded(&description, DESCRIPTION_LIMIT, "a description")?;
-        text("description", &description)?;
-    }
-    if let Some(instructions) = changes.instructions {
-        bounded(&instructions, MARKDOWN_LIMIT, "instructions")?;
-        text("instructions", &instructions)?;
-    }
-    if let Some(preferences) = changes.preferences {
-        bounded(&preferences, MARKDOWN_LIMIT, "preferences")?;
-        text("preferences", &preferences)?;
-    }
-    if let Some(advisers) = changes.advisers {
-        let live = handles(connection)?;
-        let mut chosen = Vec::new();
-        for adviser in advisers {
-            if adviser == id {
-                return Err(invalid("an Agent cannot be its own adviser"));
+    let mut live_handles: Option<BTreeMap<String, String>> = None;
+    let handle = match changes.handle {
+        Some(handle) => {
+            let handle = valid_handle(&handle)?;
+            let taken = live_handles.insert(handles(connection)?);
+            if taken
+                .iter()
+                .any(|(other, used)| other != id && *used == handle)
+            {
+                return Err(invalid(format!("another Agent already uses @{handle}")));
             }
-            if !live.contains_key(&adviser) {
-                return Err(invalid("an adviser must be a saved Agent"));
-            }
-            if !chosen.contains(&adviser) {
-                chosen.push(adviser);
-            }
+            Some(handle)
         }
-        text("advisers", &serde_json::to_string(&chosen)?)?;
+        None => None,
+    };
+    let avatar = match changes.avatar {
+        Some(avatar) => {
+            let avatar = avatar.trim();
+            bounded(avatar, AVATAR_LIMIT, "an avatar")?;
+            Some(avatar.to_owned())
+        }
+        None => None,
+    };
+    let description = match changes.description {
+        Some(description) => {
+            let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
+            bounded(&description, DESCRIPTION_LIMIT, "a description")?;
+            Some(description)
+        }
+        None => None,
+    };
+    let instructions = match changes.instructions {
+        Some(instructions) => {
+            bounded(&instructions, MARKDOWN_LIMIT, "instructions")?;
+            Some(instructions)
+        }
+        None => None,
+    };
+    let preferences = match changes.preferences {
+        Some(preferences) => {
+            bounded(&preferences, MARKDOWN_LIMIT, "preferences")?;
+            Some(preferences)
+        }
+        None => None,
+    };
+    let advisers = match changes.advisers {
+        Some(advisers) => {
+            let live = match &live_handles {
+                Some(map) => map,
+                None => live_handles.insert(handles(connection)?),
+            };
+            let mut chosen = Vec::new();
+            for adviser in advisers {
+                if adviser == id {
+                    return Err(invalid("an Agent cannot be its own adviser"));
+                }
+                if !live.contains_key(&adviser) {
+                    return Err(invalid("an adviser must be a saved Agent"));
+                }
+                if !chosen.contains(&adviser) {
+                    chosen.push(adviser);
+                }
+            }
+            Some(serde_json::to_string(&chosen)?)
+        }
+        None => None,
+    };
+    let has_field_update = name.is_some()
+        || handle.is_some()
+        || avatar.is_some()
+        || description.is_some()
+        || instructions.is_some()
+        || preferences.is_some()
+        || advisers.is_some();
+    if has_field_update {
+        connection
+            .prepare_cached(
+                "UPDATE automation_agents
+                 SET name = COALESCE(?2, name),
+                     handle = COALESCE(?3, NULLIF(handle, ''), ?9),
+                     avatar = COALESCE(?4, avatar),
+                     description = COALESCE(?5, description),
+                     instructions = COALESCE(?6, instructions),
+                     preferences = COALESCE(?7, preferences),
+                     advisers = COALESCE(?8, advisers)
+                 WHERE id = ?1",
+            )?
+            .execute(params![
+                id,
+                name,
+                handle,
+                avatar,
+                description,
+                instructions,
+                preferences,
+                advisers,
+                current.handle,
+            ])?;
+    } else {
+        connection
+            .prepare_cached(
+                "UPDATE automation_agents SET handle = ?2 WHERE id = ?1 AND handle = ''",
+            )?
+            .execute(params![id, current.handle])?;
     }
     let mut unattended_kept = None;
     if let Some(runs_with) = changes.runs_with
@@ -413,6 +673,7 @@ fn apply(connection: &Connection, id: &str, changes: AgentChanges) -> Result<Age
     {
         unattended_kept = set_runs_with(connection, id, runs_with)?;
     }
+    let automations = crate::automations::using_agent(connection, id)?;
     Ok(AgentSaved {
         agent: read_agent(connection, id)?,
         automations,
@@ -482,21 +743,25 @@ impl Workspace {
 
     /// The Agent with this ID, or with this handle (with or without its `@`).
     pub fn find_agent(&self, reference: &str) -> Result<Agent, Error> {
-        let agents = self.agents()?;
-        if let Some(agent) = agents.iter().find(|agent| agent.id == reference) {
-            return Ok(agent.clone());
-        }
-        let handle = reference.trim_start_matches('@').to_lowercase();
-        let mut matches = agents.into_iter().filter(|agent| agent.handle == handle);
-        let agent = matches
-            .next()
-            .ok_or_else(|| Error::AutomationAgentNotFound(reference.to_owned()))?;
-        if matches.next().is_some() {
-            return Err(invalid(format!(
-                "more than one Agent uses @{handle}. Use an Agent ID, or give one of them another handle."
-            )));
-        }
-        Ok(agent)
+        crate::read_scope::run(&self.connection, |connection| {
+            let handles = handles(connection)?;
+            if handles.contains_key(reference) {
+                return read_agent_with_handles(connection, reference, &handles);
+            }
+            let handle = reference.trim_start_matches('@').to_lowercase();
+            let mut matches = handles
+                .iter()
+                .filter(|(_, candidate)| candidate.as_str() == handle.as_str());
+            let (id, _) = matches
+                .next()
+                .ok_or_else(|| Error::AutomationAgentNotFound(reference.to_owned()))?;
+            if matches.next().is_some() {
+                return Err(invalid(format!(
+                    "more than one Agent uses @{handle}. Use an Agent ID, or give one of them another handle."
+                )));
+            }
+            read_agent_with_handles(connection, id, &handles)
+        })
     }
 
     /// A new Agent. It gets the default unattended limits, which allow reading only.
@@ -542,7 +807,13 @@ impl Workspace {
         cause: RevisionCause,
     ) -> Result<AgentSaved, Error> {
         crate::write_scope::run(&self.connection, |tx| {
-            crate::change_history::keeping_profile(tx, id, cause, || apply(tx, id, changes))
+            crate::change_history::keeping_profile_with(
+                tx,
+                id,
+                cause,
+                |current| apply_to(tx, current, changes),
+                |saved| &saved.agent,
+            )
         })
     }
 }

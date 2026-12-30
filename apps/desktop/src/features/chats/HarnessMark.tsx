@@ -1,4 +1,4 @@
-import { SquareTerminal } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { cn } from "cn";
 import { useHarnessCatalog } from "./harness-catalog";
 
@@ -81,7 +81,7 @@ export function HarnessMark({
           />
         </svg>
       ) : (
-        <SquareTerminal size={16} aria-hidden="true" />
+        <DesktopIcon name="SquareTerminal" size={16} />
       )}
     </span>
   );

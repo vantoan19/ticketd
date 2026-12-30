@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { PaneHeader } from "@/components/ui/list-header";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Kbd } from "@/components/ui/kbd";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useSyncStatus } from "@/features/sync/sync-status";

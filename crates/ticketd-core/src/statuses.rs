@@ -6,10 +6,10 @@
 //! the status a ticket shows, and [`write`] and [`set_project`] are the two writes that
 //! keep the pair valid. The database refuses any other pair.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, Value, ValueRef};
+use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -179,10 +179,145 @@ pub(crate) fn shown_sql(row: &str) -> String {
 /// The `project_status` of the ticket row `row`, read as a [`ProjectStatusRef`].
 pub(crate) fn ref_sql(row: &str) -> String {
     format!(
-        "(SELECT json_object('id', ps_s.id, 'name', ps_s.name, 'color', ps_s.color) \
-         FROM project_statuses ps_s WHERE ps_s.id = {})",
-        shown_sql(row)
+        "CASE WHEN {row}.project_status_id IS NOT NULL THEN \
+             (SELECT json_object('id', ps_s.id, 'name', ps_s.name, 'color', ps_s.color) \
+              FROM project_statuses ps_s WHERE ps_s.id = {row}.project_status_id) \
+         ELSE \
+             (SELECT json_object('id', ps_s.id, 'name', ps_s.name, 'color', ps_s.color) \
+              FROM project_statuses ps_s \
+              WHERE ps_s.project_id IS {} AND ps_s.kind = {row}.status AND ps_s.trashed = 0 \
+              ORDER BY ps_s.is_default DESC, ps_s.position, ps_s.id LIMIT 1) \
+         END",
+        owner_sql(&format!("{row}.project_id"))
     )
+}
+
+/// Resolve the [`ProjectStatusRef`] shown by each `(project_id, status, project_status_id)`
+/// entry in constant queries, matching [`ref_sql`].
+pub(crate) fn hydrate_refs(
+    connection: &Connection,
+    items: &[(Option<&str>, Status, Option<&str>)],
+) -> Result<Vec<Option<ProjectStatusRef>>, Error> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut explicit_ids: HashSet<&str> = HashSet::new();
+    let mut implicit_projects: HashSet<&str> = HashSet::new();
+    let mut has_implicit = false;
+    for &(project_id, _, stored_id) in items {
+        match stored_id {
+            Some(id) => {
+                explicit_ids.insert(id);
+            }
+            None => {
+                has_implicit = true;
+                if let Some(pid) = project_id {
+                    implicit_projects.insert(pid);
+                }
+            }
+        }
+    }
+    let mut by_id: HashMap<String, ProjectStatusRef> = HashMap::new();
+    let mut defaults_workspace: [Option<ProjectStatusRef>; 6] = Default::default();
+    let mut defaults_private: HashMap<String, [Option<ProjectStatusRef>; 6]> = HashMap::new();
+    if has_implicit {
+        let mut stmt = connection.prepare_cached(
+            "SELECT project_id, kind, id, name, color
+               FROM project_statuses
+              WHERE trashed = 0
+              ORDER BY project_id, kind, is_default DESC, position, id",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let project_id: Option<String> = row.get(0)?;
+            let kind_str: String = row.get(1)?;
+            let id: String = row.get(2)?;
+            let name: String = row.get(3)?;
+            let color_str: String = row.get(4)?;
+            let color: TicketTagColor = serde_json::from_value(color_str.into())?;
+            let status_ref = ProjectStatusRef {
+                id: id.clone(),
+                name,
+                color,
+            };
+            if explicit_ids.contains(id.as_str()) {
+                by_id.insert(id, status_ref.clone());
+            }
+            if let Ok(kind) = kind_str.parse::<Status>() {
+                let slot_idx = kind.workflow_rank() as usize;
+                match project_id {
+                    None => {
+                        if defaults_workspace[slot_idx].is_none() {
+                            defaults_workspace[slot_idx] = Some(status_ref);
+                        }
+                    }
+                    Some(pid) => {
+                        let entry = defaults_private.entry(pid).or_default();
+                        if entry[slot_idx].is_none() {
+                            entry[slot_idx] = Some(status_ref);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let missing_explicit: Vec<&str> = explicit_ids
+        .into_iter()
+        .filter(|id| !by_id.contains_key(*id))
+        .collect();
+    if !missing_explicit.is_empty() {
+        let ids_json = serde_json::to_string(&missing_explicit)?;
+        let mut stmt = connection.prepare_cached(
+            "SELECT id, name, color FROM project_statuses
+              WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut rows = stmt.query([ids_json])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            let color_str: String = row.get(2)?;
+            let color: TicketTagColor = serde_json::from_value(color_str.into())?;
+            by_id.insert(id.clone(), ProjectStatusRef { id, name, color });
+        }
+    }
+    let mut project_sources: HashMap<String, Option<String>> = HashMap::new();
+    if !implicit_projects.is_empty() {
+        let project_list: Vec<&str> = implicit_projects.into_iter().collect();
+        let projects_json = serde_json::to_string(&project_list)?;
+        let mut stmt = connection.prepare_cached(
+            "SELECT id, status_source FROM projects
+              WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut rows = stmt.query([projects_json])?;
+        while let Some(row) = rows.next()? {
+            project_sources.insert(row.get(0)?, row.get(1)?);
+        }
+    }
+    let mut resolved = Vec::with_capacity(items.len());
+    for &(project_id, kind, stored_id) in items {
+        let status_ref = match stored_id {
+            Some(id) => by_id.get(id).cloned(),
+            None => {
+                let slot = kind.workflow_rank() as usize;
+                match project_id {
+                    None => defaults_workspace[slot].clone(),
+                    Some(pid) => match project_sources.get(pid).and_then(|s| s.as_deref()) {
+                        Some("workspace") => defaults_workspace[slot].clone(),
+                        Some("private") => defaults_private
+                            .get(pid)
+                            .and_then(|by_kind| by_kind[slot].clone()),
+                        Some("built_in") => None,
+                        _ => match defaults_private.get(pid) {
+                            Some(by_kind) => by_kind[slot].clone(),
+                            None => defaults_workspace[slot].clone(),
+                        },
+                    },
+                }
+            }
+        };
+        resolved.push(status_ref);
+    }
+    Ok(resolved)
 }
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
@@ -453,13 +588,40 @@ pub struct ProjectStatusEdit {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Row {
+pub(crate) struct Row {
     id: String,
     name: String,
     kind: Status,
     color: TicketTagColor,
     position: i64,
     default: bool,
+}
+
+/// The statuses effective for `project_id` (resolving Workspace / Private / BuiltIn ownership).
+pub(crate) fn rows_for_project(
+    connection: &Connection,
+    project_id: Option<&str>,
+) -> Result<Vec<Row>, Error> {
+    let owner = owner_of(connection, project_id)?;
+    rows(connection, owner.as_deref())
+}
+
+fn default_row_for(rows: &[Row], kind: Status) -> Option<&Row> {
+    rows.iter()
+        .filter(|row| row.kind == kind)
+        .min_by_key(|row| (!row.default, row.position, row.id.as_str()))
+}
+
+pub(crate) fn default_id_in(rows: &[Row], kind: Status) -> Option<String> {
+    default_row_for(rows, kind).map(|row| row.id.clone())
+}
+
+pub(crate) fn default_ref_in(rows: &[Row], kind: Status) -> Option<ProjectStatusRef> {
+    default_row_for(rows, kind).map(Row::reference)
+}
+
+pub(crate) fn belongs_in(rows: &[Row], id: &str, kind: Status) -> bool {
+    rows.iter().any(|row| row.id == id && row.kind == kind)
 }
 
 /// The Project's own statuses, in order.
@@ -503,6 +665,36 @@ pub(crate) fn default_of(
     Ok(connection
         .prepare_cached(&format!("SELECT {}", default_sql(&owner_sql("?1"), "?2")))?
         .query_row(params![project_id, kind.to_string()], |row| row.get(0))?)
+}
+
+/// The default status of `kind` in the Project or Workspace as a [`ProjectStatusRef`], if any.
+pub(crate) fn default_ref_of(
+    connection: &Connection,
+    project_id: Option<&str>,
+    kind: Status,
+) -> Result<Option<ProjectStatusRef>, Error> {
+    Ok(connection
+        .prepare_cached(&format!(
+            "SELECT id, name, color FROM project_statuses
+              WHERE project_id IS {} AND kind = ?2 AND trashed = 0
+              ORDER BY is_default DESC, position, id LIMIT 1",
+            owner_sql("?1")
+        ))?
+        .query_row(params![project_id, kind.to_string()], |row| {
+            let color: String = row.get(2)?;
+            Ok(ProjectStatusRef {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                color: serde_json::from_value(color.into()).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        2,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?,
+            })
+        })
+        .optional()?)
 }
 
 /// Whether `id` is a status of `kind` that the Project has.
@@ -578,11 +770,9 @@ pub(crate) fn write_kind(
     ticket_id: &str,
     kind: Status,
 ) -> Result<(), Error> {
-    let project: Option<String> = connection.query_row(
-        "SELECT project_id FROM tickets WHERE id = ?1",
-        [ticket_id],
-        |row| row.get(0),
-    )?;
+    let project: Option<String> = connection
+        .prepare_cached("SELECT project_id FROM tickets WHERE id = ?1")?
+        .query_row([ticket_id], |row| row.get(0))?;
     let status = default_of(connection, project.as_deref(), kind)?;
     write(connection, ticket_id, kind, status.as_deref(), None, None)
 }
@@ -617,19 +807,23 @@ pub(crate) fn set_project(
     ticket_id: &str,
     project_id: Option<&str>,
 ) -> Result<(), Error> {
-    let (current, kind): (Option<String>, String) = connection.query_row(
-        "SELECT project_id, status FROM tickets WHERE id = ?1",
-        [ticket_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let (current, kind, stored): (Option<String>, String, Option<String>) = connection
+        .prepare_cached("SELECT project_id, status, project_status_id FROM tickets WHERE id = ?1")?
+        .query_row([ticket_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
     if current.as_deref() == project_id {
         return Ok(());
     }
-    let (stored, shown) = of_ticket(connection, ticket_id)?;
     let status = if owner_of(connection, current.as_deref())? == owner_of(connection, project_id)? {
         stored
     } else {
-        carried(connection, shown.as_deref(), project_id, kind.parse()?)?
+        let kind: Status = kind.parse()?;
+        let shown = match stored {
+            Some(id) => Some(id),
+            None => default_of(connection, current.as_deref(), kind)?,
+        };
+        carried(connection, shown.as_deref(), project_id, kind)?
     };
     connection
         .prepare_cached("UPDATE tickets SET project_id = ?1, project_status_id = ?2 WHERE id = ?3")?
@@ -658,11 +852,11 @@ pub(crate) fn stranded(connection: &Connection, status_id: &str) -> Result<Vec<S
 /// Give a stranded ticket the status it would take on a move to its own Project. Its
 /// kind stays.
 pub(crate) fn reshow(connection: &Connection, ticket_id: &str) -> Result<(), Error> {
-    let (project, kind, stored): (Option<String>, String, Option<String>) = connection.query_row(
-        "SELECT project_id, status, project_status_id FROM tickets WHERE id = ?1",
-        [ticket_id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
+    let (project, kind, stored): (Option<String>, String, Option<String>) = connection
+        .prepare_cached("SELECT project_id, status, project_status_id FROM tickets WHERE id = ?1")?
+        .query_row([ticket_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
     let kind: Status = kind.parse()?;
     let status = carried(connection, stored.as_deref(), project.as_deref(), kind)?;
     write(connection, ticket_id, kind, status.as_deref(), None, None)
@@ -681,9 +875,12 @@ pub(crate) fn resolve(
     project_id: Option<&str>,
     text: &str,
 ) -> Result<Named, Error> {
-    let owner = owner_of(connection, project_id)?;
-    let own = rows(connection, owner.as_deref())?;
-    if let Some(row) = find(&own, text)? {
+    let own = rows_for_project(connection, project_id)?;
+    resolve_in(&own, text)
+}
+
+pub(crate) fn resolve_in(own: &[Row], text: &str) -> Result<Named, Error> {
+    if let Some(row) = find(own, text)? {
         return Ok(Named::Status {
             id: row.id.clone(),
             kind: row.kind,
@@ -692,7 +889,7 @@ pub(crate) fn resolve(
     if let Some(kind) = Status::parse_loose(text) {
         return Ok(Named::Kind(kind));
     }
-    let mut choices: Vec<String> = own.into_iter().map(|row| row.name).collect();
+    let mut choices: Vec<String> = own.iter().map(|row| row.name.clone()).collect();
     for kind in Status::ALL.map(|kind| kind.to_string()) {
         if !choices
             .iter()
@@ -713,8 +910,12 @@ pub(crate) fn named(
     project_id: Option<&str>,
     name: &str,
 ) -> Result<Option<String>, Error> {
-    let owner = owner_of(connection, project_id)?;
-    Ok(find(&rows(connection, owner.as_deref())?, name)?.map(|row| row.id.clone()))
+    let own = rows_for_project(connection, project_id)?;
+    named_in(&own, name)
+}
+
+pub(crate) fn named_in(own: &[Row], name: &str) -> Result<Option<String>, Error> {
+    Ok(find(own, name)?.map(|row| row.id.clone()))
 }
 
 impl Row {
@@ -833,13 +1034,13 @@ fn insert(
     row: &Row,
     on_conflict: &str,
 ) -> Result<(), Error> {
-    connection.execute(
-        &format!(
+    connection
+        .prepare_cached(&format!(
             "INSERT INTO project_statuses
                  (id, project_id, name, kind, color, position, is_default)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) {on_conflict}"
-        ),
-        params![
+        ))?
+        .execute(params![
             row.id,
             project_id,
             row.name,
@@ -847,8 +1048,7 @@ fn insert(
             row.color.as_str(),
             row.position,
             row.default
-        ],
-    )?;
+        ])?;
     Ok(())
 }
 
@@ -923,7 +1123,7 @@ fn first_rows(project_id: Option<&str>) -> Vec<Row> {
 /// The Project's statuses, creating them first if this is its first change.
 fn own_rows(connection: &Connection, project_id: Option<&str>) -> Result<Vec<Row>, Error> {
     if let Some(project_id) = project_id {
-        projects::ensure_active(connection, project_id)?;
+        projects::ensure_active_id(connection, project_id)?;
         if project_source(connection, project_id)? != ProjectStatusSource::Private {
             source_choice::copy_for_edit(connection, project_id)?;
         }
@@ -934,17 +1134,18 @@ fn own_rows(connection: &Connection, project_id: Option<&str>) -> Result<Vec<Row
     }
     // Their IDs are fixed. Two desktops can between them have deleted all four, so bring
     // the rows back where they are still there.
-    for row in first_rows(project_id) {
+    let first = first_rows(project_id);
+    for row in &first {
         insert(
             connection,
             project_id,
-            &row,
+            row,
             "ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
                  color = excluded.color, position = excluded.position,
                  is_default = excluded.is_default, trashed = 0",
         )?;
     }
-    rows(connection, project_id)
+    Ok(first)
 }
 
 fn require_private_edit(connection: &Connection, project: Option<&str>) -> Result<(), Error> {
@@ -981,10 +1182,9 @@ fn position_at(
         .map(|row| (row.id.as_str(), row.position))
         .collect();
     ordered_names::position_at(&order, index, |id, position| {
-        connection.execute(
-            "UPDATE project_statuses SET position = ?1 WHERE id = ?2",
-            params![position, id],
-        )?;
+        connection
+            .prepare_cached("UPDATE project_statuses SET position = ?1 WHERE id = ?2")?
+            .execute(params![position, id])?;
         Ok(())
     })
 }
@@ -993,14 +1193,20 @@ fn position_at(
 /// status that is.
 fn pin(connection: &Connection, project_id: Option<&str>, kind: Status) -> Result<(), Error> {
     if let Some(shown) = default_of(connection, project_id, kind)? {
-        connection.execute(
-            &format!(
-                "UPDATE tickets SET project_status_id = ?1
-              WHERE {} IS ?2 AND status = ?3 AND project_status_id IS NULL",
-                owner_sql("tickets.project_id")
-            ),
-            params![shown, project_id, kind.to_string()],
+        let mut values: Vec<Value> = vec![shown.into()];
+        let scope = crate::status_columns::owner_filter_sql(
+            connection,
+            project_id,
+            "tickets",
+            &mut values,
         )?;
+        values.push(kind.to_string().into());
+        connection
+            .prepare_cached(&format!(
+                "UPDATE tickets SET project_status_id = ?
+              WHERE {scope} AND status = ? AND project_status_id IS NULL",
+            ))?
+            .execute(params_from_iter(values))?;
     }
     Ok(())
 }
@@ -1020,36 +1226,53 @@ fn keep_default(
     Ok(())
 }
 
-/// Move one ticket between two statuses of its Project, with all that a status change
-/// brings. A ticket in Trash moves too. Returns the number of its history row.
-fn move_ticket(
+fn has_external_tickets(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM external_ownership WHERE authority = 'external')",
+        )?
+        .query_row([], |row| row.get(0))?)
+}
+
+fn has_ticket_follows(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM ticket_follows)")?
+        .query_row([], |row| row.get(0))?)
+}
+
+/// Move one pre-loaded ticket between two statuses of its Project, with all that a status
+/// change brings. A ticket in Trash moves too. Avoids re-reading the ticket row (and body)
+/// unless external status guarding applies, and returns the newly written status history number.
+fn move_loaded_ticket(
     scope: &WriteScope<'_>,
-    reference: &str,
+    (ticket_id, reference, current_kind): (&str, &str, Status),
     (from, from_kind): (Option<&str>, Status),
     (to, to_kind): (Option<&str>, Status),
     agent: Option<&str>,
+    has_external: bool,
+    has_follows: bool,
 ) -> Result<i64, Error> {
-    let ticket = scope.ticket_even_if_trashed(reference)?;
-    source::guard_change(scope, &ticket, None, None, to_kind)?;
+    if has_external && to_kind != current_kind {
+        let ticket = scope.ticket_even_if_trashed(reference)?;
+        source::guard_change(scope, &ticket, None, None, to_kind)?;
+    }
     let review = (to_kind == Status::InReview && from_kind != to_kind)
         .then(|| inbox::ReviewNotificationBoundary::capture(scope))
         .transpose()?;
-    write(scope, &ticket.id, to_kind, to, None, None)?;
+    write(scope, ticket_id, to_kind, to, None, None)?;
     let (from_value, to_value) = (from_kind.to_string(), to_kind.to_string());
     match review {
-        Some(review) => review.record(scope, &ticket.id, &from_value, agent)?,
-        None => history::record(scope, &ticket.id, "status", &from_value, &to_value, agent)?,
+        Some(review) => review.record(scope, ticket_id, &from_value, agent, (from, to)),
+        None => history::record_status_with_context(
+            scope,
+            ticket_id,
+            (&from_value, &to_value),
+            (agent, None),
+            (from, to),
+            false,
+            has_follows,
+        ),
     }
-    history::set_status_ids(scope, &ticket.id, from, to)?;
-    last_status_change(scope, &ticket.id)
-}
-
-fn last_status_change(connection: &Connection, ticket_id: &str) -> Result<i64, Error> {
-    Ok(connection.query_row(
-        "SELECT COALESCE(MAX(number), 0) FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'",
-        [ticket_id],
-        |row| row.get(0),
-    )?)
 }
 
 /// A Project keeps a status of the kinds Todo and Done.
@@ -1101,41 +1324,57 @@ fn suggested(all: &[Row], row: &Row) -> Option<ProjectStatusRef> {
         .map(Row::reference)
 }
 
-struct AffectedTicket {
-    reference: String,
-    trashed: bool,
-    project: Option<(String, String)>,
-}
-
-/// The tickets showing an owned status, including those in Trash.
-fn showing(
+fn showing_filter(
     connection: &Connection,
     project_id: Option<&str>,
     row: &Row,
-) -> Result<Vec<AffectedTicket>, Error> {
-    let (scope, filter, value) = if rows(connection, project_id)?.is_empty() {
+    has_own: bool,
+) -> Result<(String, Vec<Value>), Error> {
+    let mut values: Vec<Value> = Vec::new();
+    if !has_own {
         // A preview can name a starter before it is stored.
-        let scope = project_id.map_or_else(|| owner_sql("t.project_id"), |_| "t.project_id".into());
-        (scope, "t.status = ?2".into(), row.kind.to_string())
+        let scope = match project_id {
+            Some(pid) => {
+                values.push(pid.to_owned().into());
+                "t.project_id = ?".to_owned()
+            }
+            None => crate::status_columns::owner_filter_sql(connection, None, "t", &mut values)?,
+        };
+        values.push(row.kind.to_string().into());
+        return Ok((format!("{scope} AND t.status = ?"), values));
+    }
+    let scope = crate::status_columns::owner_filter_sql(connection, project_id, "t", &mut values)?;
+    let is_default = default_of(connection, project_id, row.kind)?.as_deref() == Some(&row.id);
+    if is_default {
+        values.push(row.id.clone().into());
+        values.push(row.kind.to_string().into());
+        Ok((
+            format!(
+                "{scope} AND (t.project_status_id = ? OR (t.project_status_id IS NULL AND t.status = ?))"
+            ),
+            values,
+        ))
     } else {
-        (
-            owner_sql("t.project_id"),
-            format!("{} = ?2", shown_sql("t")),
-            row.id.clone(),
-        )
-    };
+        values.push(row.id.clone().into());
+        Ok((format!("{scope} AND t.project_status_id = ?"), values))
+    }
+}
+
+/// The `(id, reference, status)` of tickets showing an owned status, those in Trash included.
+fn showing_tickets(
+    connection: &Connection,
+    project_id: Option<&str>,
+    row: &Row,
+    has_own: bool,
+) -> Result<Vec<(String, String, String)>, Error> {
+    let (filter, values) = showing_filter(connection, project_id, row, has_own)?;
     Ok(connection
-        .prepare(&format!(
-            "SELECT t.reference, t.trashed, p.id, p.name FROM tickets t
-                LEFT JOIN projects p ON p.id = t.project_id
-                WHERE {scope} IS ?1 AND {filter} ORDER BY t.number"
+        .prepare_cached(&format!(
+            "SELECT t.id, t.reference, t.status FROM tickets t
+              WHERE {filter} ORDER BY t.number"
         ))?
-        .query_map(params![project_id, value], |ticket| {
-            Ok(AffectedTicket {
-                reference: ticket.get(0)?,
-                trashed: ticket.get(1)?,
-                project: ticket.get::<_, Option<String>>(2)?.zip(ticket.get(3)?),
-            })
+        .query_map(params_from_iter(values), |ticket| {
+            Ok((ticket.get(0)?, ticket.get(1)?, ticket.get(2)?))
         })?
         .collect::<Result<_, _>>()?)
 }
@@ -1144,28 +1383,44 @@ fn status_impact(
     connection: &Connection,
     project_id: Option<&str>,
     row: &Row,
+    has_own: bool,
     target: Option<ProjectStatusRef>,
 ) -> Result<StatusChangePreview, Error> {
-    let tickets = showing(connection, project_id, row)?;
-    let mut projects = BTreeMap::new();
-    for ticket in &tickets {
-        if let Some((id, name)) = &ticket.project {
-            let project = projects.entry(id).or_insert_with(|| StatusImpactProject {
-                id: id.clone(),
-                name: name.clone(),
-                tickets: 0,
-                trashed_tickets: 0,
+    let (filter, values) = showing_filter(connection, project_id, row, has_own)?;
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT p.id, p.name, COUNT(*), COALESCE(SUM(CASE WHEN t.trashed != 0 THEN 1 ELSE 0 END), 0)
+           FROM tickets t
+           LEFT JOIN projects p ON p.id = t.project_id
+          WHERE {filter}
+          GROUP BY p.id
+          ORDER BY p.id"
+    ))?;
+    let mut rows = statement.query(params_from_iter(values))?;
+    let mut tickets = 0u64;
+    let mut trashed_tickets = 0u64;
+    let mut projects = Vec::new();
+    while let Some(row) = rows.next()? {
+        let project: Option<String> = row.get(0)?;
+        let name: Option<String> = row.get(1)?;
+        let count: u64 = row.get(2)?;
+        let trashed: u64 = row.get(3)?;
+        tickets += count;
+        trashed_tickets += trashed;
+        if let Some((id, name)) = project.zip(name) {
+            projects.push(StatusImpactProject {
+                id,
+                name,
+                tickets: count,
+                trashed_tickets: trashed,
             });
-            project.tickets += 1;
-            project.trashed_tickets += u64::from(ticket.trashed);
         }
     }
     Ok(StatusChangePreview {
-        tickets: tickets.len() as u64,
-        trashed_tickets: tickets.iter().filter(|ticket| ticket.trashed).count() as u64,
+        tickets,
+        trashed_tickets,
         automations: automations::enabled_using_status(connection, &row.id)?.len() as u64,
         target,
-        projects: projects.into_values().collect(),
+        projects,
     })
 }
 
@@ -1191,68 +1446,107 @@ fn change_kind(
         params![kind.to_string(), !another(kind), row.id],
     )?;
     let tickets = scope
-        .prepare("SELECT reference FROM tickets WHERE project_status_id = ?1 ORDER BY number")?
-        .query_map([&row.id], |ticket| ticket.get::<_, String>(0))?
+        .prepare_cached(
+            "SELECT id, reference, status FROM tickets WHERE project_status_id = ?1 ORDER BY number",
+        )?
+        .query_map([&row.id], |ticket| {
+            Ok((
+                ticket.get::<_, String>(0)?,
+                ticket.get::<_, String>(1)?,
+                ticket.get::<_, String>(2)?,
+            ))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
-    let own_actor = events::actor(scope)?;
-    events::set_actor(scope, Some(Acting::StatusSetup))?;
-    for reference in tickets {
-        move_ticket(
-            scope,
-            &reference,
-            (Some(&row.id), row.kind),
-            (Some(&row.id), kind),
-            None,
-        )?;
+    if !tickets.is_empty() {
+        let has_external = has_external_tickets(scope)?;
+        let has_follows = has_ticket_follows(scope)?;
+        let own_actor = events::actor(scope)?;
+        events::set_actor(scope, Some(Acting::StatusSetup))?;
+        {
+            let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
+            for (ticket_id, reference, current_status) in tickets {
+                move_loaded_ticket(
+                    scope,
+                    (&ticket_id, &reference, current_status.parse()?),
+                    (Some(&row.id), row.kind),
+                    (Some(&row.id), kind),
+                    None,
+                    has_external,
+                    has_follows,
+                )?;
+            }
+        }
+        events::set_actor(scope, own_actor)?;
     }
-    events::set_actor(scope, own_actor)?;
     keep_default(scope, project_id, row.kind)?;
     keep_default(scope, project_id, kind)
 }
 
 fn list(connection: &Connection, project_id: Option<&str>) -> Result<ProjectStatuses, Error> {
     if let Some(project_id) = project_id {
-        projects::find(connection, project_id)?;
+        projects::exists(connection, project_id)?;
     }
     let owner = owner_of(connection, project_id)?;
     let statuses_in_scope = rows(connection, owner.as_deref())?;
-    let population = if project_id.is_some() {
-        "t.project_id".into()
+    let defaults: Vec<(Status, &str)> = Status::ALL
+        .into_iter()
+        .filter_map(|kind| {
+            statuses_in_scope
+                .iter()
+                .filter(|row| row.kind == kind)
+                .min_by_key(|row| (!row.default, row.position, row.id.as_str()))
+                .map(|row| (kind, row.id.as_str()))
+        })
+        .collect();
+    let default_for = |kind: Status| defaults.iter().find(|(k, _)| *k == kind).map(|(_, id)| *id);
+    let counts = if let Some(project_id) = project_id {
+        connection
+            .prepare_cached(
+                "SELECT t.project_status_id, t.status, COUNT(*) FROM tickets t
+                  WHERE t.project_id = ?1 AND t.trashed = 0 GROUP BY t.status, t.project_status_id",
+            )?
+            .query_map([project_id], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, u64>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
     } else {
-        owner_sql("t.project_id")
+        let mut values: Vec<Value> = Vec::new();
+        let scope = crate::status_columns::owner_filter_sql(connection, None, "t", &mut values)?;
+        connection
+            .prepare_cached(&format!(
+                "SELECT t.project_status_id, t.status, COUNT(*) FROM tickets t
+                  WHERE {scope} AND t.trashed = 0 GROUP BY t.status, t.project_status_id",
+            ))?
+            .query_map(params_from_iter(values), |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, u64>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
     };
-    let counts = connection
-        .prepare(&format!(
-            "SELECT t.project_status_id, t.status, COUNT(*) FROM tickets t
-              WHERE {population} IS ?1 AND t.trashed = 0 GROUP BY 1, 2"
-        ))?
-        .query_map([project_id], |row| {
-            Ok((
-                row.get::<_, Option<String>>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, u64>(2)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let default = |kind: Status| {
-        statuses_in_scope
-            .iter()
-            .filter(|row| row.kind == kind)
-            .min_by_key(|row| !row.default)
-    };
-    let count = |id: Option<&str>, kind: Status| {
-        counts
-            .iter()
-            .filter(|(shown, status, _)| {
-                shown
-                    .as_deref()
-                    .or_else(|| default(kind).map(|row| row.id.as_str()))
-                    == id
-                    && *status == kind.to_string()
-            })
-            .map(|(_, _, count)| count)
-            .sum()
-    };
+    let mut by_id: std::collections::HashMap<(&str, u8), u64> = std::collections::HashMap::new();
+    let mut by_kind: Vec<(Status, u64)> = Vec::new();
+    for (stored_id, status, count) in &counts {
+        let Ok(kind) = status.parse::<Status>() else {
+            continue;
+        };
+        match stored_id.as_deref().or_else(|| default_for(kind)) {
+            Some(id) => *by_id.entry((id, kind as u8)).or_default() += count,
+            None => {
+                if let Some((_, total)) = by_kind.iter_mut().find(|(k, _)| *k == kind) {
+                    *total += count;
+                } else {
+                    by_kind.push((kind, *count));
+                }
+            }
+        }
+    }
     let mut statuses = Vec::new();
     for row in &statuses_in_scope {
         statuses.push(ProjectStatus {
@@ -1260,19 +1554,26 @@ fn list(connection: &Connection, project_id: Option<&str>) -> Result<ProjectStat
             name: row.name.clone(),
             kind: row.kind,
             color: row.color,
-            default: default(row.kind).is_some_and(|default| default.id == row.id),
-            tickets: count(Some(&row.id), row.kind),
+            default: default_for(row.kind) == Some(row.id.as_str()),
+            tickets: by_id
+                .get(&(row.id.as_str(), row.kind as u8))
+                .copied()
+                .unwrap_or(0),
         });
     }
     for (kind, color) in BUILT_IN {
-        if default(kind).is_none() {
+        if default_for(kind).is_none() {
+            let tickets = by_kind
+                .iter()
+                .find(|(k, _)| *k == kind)
+                .map_or(0, |(_, total)| *total);
             statuses.push(ProjectStatus {
                 id: None,
                 name: kind.to_string(),
                 kind,
                 color,
                 default: true,
-                tickets: count(None, kind),
+                tickets,
             });
         }
     }
@@ -1471,7 +1772,8 @@ impl Workspace {
                 }
             }
             let mut all = rows(connection, project_id)?;
-            if all.is_empty() {
+            let has_own = !all.is_empty();
+            if !has_own {
                 all = first_rows(project_id);
             }
             let row = required(&all, status, project_id)?;
@@ -1487,7 +1789,7 @@ impl Workspace {
                 }
                 None => suggested(&all, row),
             };
-            status_impact(connection, project_id, row, target)
+            status_impact(connection, project_id, row, has_own, target)
         })
     }
 
@@ -1499,7 +1801,8 @@ impl Workspace {
     ) -> Result<StatusChangePreview, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             let mut all = rows(connection, None)?;
-            if all.is_empty() {
+            let has_own = !all.is_empty();
+            if !has_own {
                 all = first_rows(None);
             }
             let row = required(&all, status, None)?;
@@ -1519,7 +1822,7 @@ impl Workspace {
                 });
             }
             keep_one(connection, None, &all, row)?;
-            status_impact(connection, None, row, target)
+            status_impact(connection, None, row, has_own, target)
         })
     }
 
@@ -1582,16 +1885,16 @@ impl Workspace {
             let target = to
                 .map(|to| source_choice::required_after_copy(&others, to, project_id))
                 .transpose()?;
-            let references = showing(scope, project_id, row)?;
+            let moving = showing_tickets(scope, project_id, row, true)?;
             keep_default(scope, project_id, row.kind)?;
             let switched_off = automations::enabled_using_status(scope, &row.id)?;
             // Only the last Canceled status may go without a target.
-            if target.is_none() && !references.is_empty() && !falls_back(&existing, row) {
+            if target.is_none() && !moving.is_empty() && !falls_back(&existing, row) {
                 return Err(Error::ProjectStatus(format!(
                     "{} has {} ticket{}; name the status they move to, for example '{}'",
                     row.name,
-                    references.len(),
-                    if references.len() == 1 { "" } else { "s" },
+                    moving.len(),
+                    if moving.len() == 1 { "" } else { "s" },
                     suggested(&existing, row).map_or_else(String::new, |status| status.name)
                 )));
             }
@@ -1611,19 +1914,33 @@ impl Workspace {
                 Some(target) => (Some(target.id.as_str()), target.kind),
                 None => (None, row.kind),
             };
-            let own_actor = events::actor(scope)?;
-            events::set_actor(scope, Some(Acting::StatusSetup))?;
-            let mut tickets = Vec::new();
-            for ticket in references {
-                let reference = ticket.reference;
-                let from = (Some(row.id.as_str()), row.kind);
-                let history_number = move_ticket(scope, &reference, from, to, agent)?;
-                tickets.push(RemovedStatusTicket {
-                    reference,
-                    history_number,
-                });
+            let mut tickets = Vec::with_capacity(moving.len());
+            if !moving.is_empty() {
+                let has_external = has_external_tickets(scope)?;
+                let has_follows = has_ticket_follows(scope)?;
+                let own_actor = events::actor(scope)?;
+                events::set_actor(scope, Some(Acting::StatusSetup))?;
+                {
+                    let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
+                    let from = (Some(row.id.as_str()), row.kind);
+                    for (ticket_id, reference, current_status) in moving {
+                        let history_number = move_loaded_ticket(
+                            scope,
+                            (&ticket_id, &reference, current_status.parse()?),
+                            from,
+                            to,
+                            agent,
+                            has_external,
+                            has_follows,
+                        )?;
+                        tickets.push(RemovedStatusTicket {
+                            reference,
+                            history_number,
+                        });
+                    }
+                }
+                events::set_actor(scope, own_actor)?;
             }
-            events::set_actor(scope, own_actor)?;
             keep_default(scope, project_id, row.kind)?;
             Ok(RemovedProjectStatus {
                 project_id: project_id.unwrap_or_default().to_owned(),
@@ -1663,10 +1980,17 @@ impl Workspace {
         project_id: Option<&str>,
         removal: &RemovedProjectStatus,
     ) -> Result<Vec<String>, Error> {
+        struct UndoCandidate {
+            ticket_id: String,
+            reference: String,
+            status: String,
+            project_status_id: Option<String>,
+            latest_history_number: i64,
+        }
         let id = removal.status.id.as_str();
         write_scope::run(&self.connection, |scope| {
             if let Some(project_id) = project_id {
-                projects::ensure_active(scope, project_id)?;
+                projects::ensure_active_id(scope, project_id)?;
             }
             require_private_edit(scope, project_id)?;
             let (name, kind, default): (String, String, bool) = scope
@@ -1717,44 +2041,83 @@ impl Workspace {
                 "UPDATE project_statuses SET trashed = 0, is_default = 0 WHERE id = ?1",
                 [id],
             )?;
-            let own_actor = events::actor(scope)?;
-            events::set_actor(scope, Some(Acting::StatusSetup))?;
             let mut skipped = Vec::new();
-            for ticket in &removal.tickets {
-                // The history row is the receipt: it must be this removal's move, and
-                // still the ticket's last status change.
-                let moved: Option<(String, String, String, Option<String>)> = scope
-                    .query_row(
-                        &format!("SELECT t.id, t.reference, t.status, t.project_status_id FROM ticket_history h
+            if !removal.tickets.is_empty() {
+                // Batch-read all candidate receipts and their latest status-change numbers.
+                let numbers: Vec<i64> = removal
+                    .tickets
+                    .iter()
+                    .map(|ticket| ticket.history_number)
+                    .collect();
+                let numbers_json = serde_json::to_string(&numbers)?;
+                let mut values: Vec<Value> = vec![numbers_json.into(), id.to_owned().into()];
+                let scope_cond =
+                    crate::status_columns::owner_filter_sql(scope, project_id, "t", &mut values)?;
+                let mut candidates: std::collections::HashMap<i64, UndoCandidate> = scope
+                    .prepare_cached(&format!(
+                        "SELECT h.number, t.id, t.reference, t.status, t.project_status_id,
+                                (SELECT COALESCE(MAX(h2.number), 0) FROM ticket_history h2
+                                  WHERE h2.ticket_id = t.id AND h2.kind = 'status')
+                           FROM json_each(?) j
+                           JOIN ticket_history h ON h.number = j.value
                            JOIN tickets t ON t.id = h.ticket_id
-                          WHERE h.number = ?1 AND h.from_status_id = ?2
-                            AND {} IS ?3 AND t.project_status_id IS h.to_status_id", owner_sql("t.project_id")),
-                        params![ticket.history_number, id, project_id],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                    )
-                    .optional()?;
-                let Some((ticket_id, reference, current, shown)) = moved else {
-                    skipped.push(ticket.reference.clone());
-                    continue;
-                };
-                if last_status_change(scope, &ticket_id)? != ticket.history_number {
-                    skipped.push(reference);
-                    continue;
+                          WHERE h.from_status_id = ?
+                            AND {scope_cond}
+                            AND t.project_status_id IS h.to_status_id",
+                    ))?
+                    .query_map(params_from_iter(values), |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            UndoCandidate {
+                                ticket_id: row.get(1)?,
+                                reference: row.get(2)?,
+                                status: row.get(3)?,
+                                project_status_id: row.get(4)?,
+                                latest_history_number: row.get(5)?,
+                            },
+                        ))
+                    })?
+                    .collect::<Result<_, _>>()?;
+                let has_external = has_external_tickets(scope)?;
+                let has_follows = has_ticket_follows(scope)?;
+                let own_actor = events::actor(scope)?;
+                events::set_actor(scope, Some(Acting::StatusSetup))?;
+                {
+                    let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
+                    for ticket in &removal.tickets {
+                        let Some(candidate) = candidates.remove(&ticket.history_number) else {
+                            skipped.push(ticket.reference.clone());
+                            continue;
+                        };
+                        if candidate.latest_history_number != ticket.history_number {
+                            skipped.push(candidate.reference);
+                            continue;
+                        }
+                        let current_kind: Status = candidate.status.parse()?;
+                        match move_loaded_ticket(
+                            scope,
+                            (&candidate.ticket_id, &candidate.reference, current_kind),
+                            (
+                                candidate
+                                    .project_status_id
+                                    .as_deref()
+                                    .or(unnamed.as_deref()),
+                                current_kind,
+                            ),
+                            (Some(id), kind),
+                            None,
+                            has_external,
+                            has_follows,
+                        ) {
+                            Ok(_) => {}
+                            // Its source decides the status now.
+                            Err(Error::ExternalStatus { .. }) => skipped.push(candidate.reference),
+                            Err(error) => return Err(error),
+                        }
+                    }
                 }
-                match move_ticket(
-                    scope,
-                    &reference,
-                    (shown.as_deref().or(unnamed.as_deref()), current.parse()?),
-                    (Some(id), kind),
-                    None,
-                ) {
-                    Ok(_) => {}
-                    // Its source decides the status now.
-                    Err(Error::ExternalStatus { .. }) => skipped.push(reference),
-                    Err(error) => return Err(error),
-                }
+                events::set_actor(scope, own_actor)?;
             }
-            events::set_actor(scope, own_actor)?;
             if default {
                 // Tickets naming only the kind stay where they are.
                 pin(scope, project_id, kind)?;

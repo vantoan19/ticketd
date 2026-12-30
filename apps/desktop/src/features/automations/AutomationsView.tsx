@@ -1,13 +1,17 @@
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import {
+  memo,
   use,
   useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
+import { useSteady } from "@/lib/steady";
+import { keepUnchanged } from "@/lib/workspace-reads";
 import {
   ArrowRight,
   Bot,
@@ -35,7 +39,11 @@ import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
-import { useGroupedListFocus } from "@/components/ui/use-grouped-list";
+import {
+  sameRowProps,
+  useGroupedListFocus,
+  type GroupedListItemProps,
+} from "@/components/ui/use-grouped-list";
 import { Item } from "@/components/ui/item";
 import {
   ResizableHandle,
@@ -84,7 +92,7 @@ import {
 } from "@/components/ui/desktop-icon";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 import { useOnWorkspaceChange } from "@/lib/workspace-change";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import "@/features/chats/chats.css";
 import "@/features/automations/automations.css";
 
@@ -192,6 +200,116 @@ function libraryGroups(automations: Automation[]) {
     .filter((item) => item.automations.length > 0);
 }
 
+type AutomationRunSummary = {
+  latest: ListedRun;
+  hasActive: boolean;
+  needsYou: boolean;
+};
+
+const AutomationRow = memo(function AutomationRow({
+  automation,
+  latest,
+  stopsRuns,
+  selected,
+  projects,
+  workspaceStatuses,
+  roving,
+  onOpen,
+  onSetEnabled,
+  onRename,
+  onDuplicate,
+  onDelete,
+}: {
+  automation: Automation;
+  latest: ListedRun | undefined;
+  stopsRuns: boolean;
+  selected: boolean;
+  projects: Project[];
+  workspaceStatuses: readonly ProjectStatusColumn[] | undefined;
+  roving: GroupedListItemProps;
+  onOpen: (id: string) => void;
+  onSetEnabled: (automation: Automation, enabled: boolean) => void;
+  onRename: (automation: Automation) => void;
+  onDuplicate: (id: string) => void;
+  onDelete: (automation: Automation) => void;
+}) {
+  const byHand = automation.trigger?.kind === "by_hand";
+  const problem = automation.problems[0]?.message;
+  // Off says so; one that can run says how its latest run stands.
+  const state = automation.arrived_off
+    ? "Off on this desktop"
+    : !automation.enabled && !byHand
+      ? "Off"
+      : latest
+        ? runStatusText(latest)
+        : byHand
+          ? null
+          : "On";
+  return (
+    <li>
+      <ContextMenuTarget
+        label={`${automation.name.trim() || "New Automation"} actions`}
+        selected={selected}
+        menu={() => (
+          <AutomationRowActions
+            automation={automation}
+            stopsRuns={stopsRuns}
+            onOpen={() => onOpen(automation.id)}
+            onSetEnabled={(enabled) => onSetEnabled(automation, enabled)}
+            onRename={() => onRename(automation)}
+            onDuplicate={() => onDuplicate(automation.id)}
+            onDelete={() => onDelete(automation)}
+          />
+        )}
+      >
+        <Item asChild variant="navigator">
+          <button
+            type="button"
+            className="chat-row"
+            data-automation-id={automation.id}
+            data-needs-setup={problem ? "" : undefined}
+            {...roving}
+            // One that is run by hand is neither on nor off.
+            data-off={
+              (!automation.enabled && automation.trigger?.kind !== "by_hand") ||
+              undefined
+            }
+            aria-current={selected ? "true" : undefined}
+            onClick={() => onOpen(automation.id)}
+          >
+            <span className="chat-row-mark">
+              <DesktopIcon name={triggerIcon(automation.trigger)} size={15} />
+            </span>
+            <Tooltip
+              overflowOnly
+              content={automation.name.trim() || "New Automation"}
+            >
+              <span className="chat-row-title">
+                {automation.name.trim() || "New Automation"}
+              </span>
+            </Tooltip>
+            <span className="chat-row-time">
+              {latest && chatTime(latest.created_at)}
+            </span>
+            <span className="chat-row-sub">
+              <span>
+                {startedBy(automation.trigger, projects, workspaceStatuses)}
+              </span>
+              {problem ? (
+                <Tooltip overflowOnly content={problem}>
+                  <span className="mgmt-automation-state">Needs setup</span>
+                </Tooltip>
+              ) : (
+                state && <span className="mgmt-automation-state">{state}</span>
+              )}
+            </span>
+          </button>
+        </Item>
+      </ContextMenuTarget>
+    </li>
+  );
+}, sameRowProps);
+
 /**
  * The Automations screen, in the Chats list-and-detail split. The list header
  * switches between Automations, Agents and Runs. An Automation or an agent
@@ -291,10 +409,10 @@ export function AutomationsView({
         // Read before a save that has been made since: it would put the old
         // definition back under the editor. The save's own change reads again.
         if (saved === saves.current) {
-          setAutomations(foundAutomations);
-          setAgents(foundAgents);
+          setAutomations((prev) => keepUnchanged(prev, foundAutomations));
+          setAgents((prev) => keepUnchanged(prev, foundAgents));
         }
-        setRuns(foundRuns);
+        setRuns((prev) => keepUnchanged(prev, foundRuns));
         setError(null);
       },
       (reason: unknown) => setError({ reason }),
@@ -304,9 +422,12 @@ export function AutomationsView({
   const [workspaceStatuses, setWorkspaceStatuses] =
     useState<ProjectStatusColumn[]>();
   const loadWorkspaceStatuses = useCallback(() => {
-    void client.workspaceStatusColumns().then(setWorkspaceStatuses, () => {
-      // Keep the last catalog when a read fails.
-    });
+    void client.workspaceStatusColumns().then(
+      (found) => setWorkspaceStatuses((prev) => keepUnchanged(prev, found)),
+      () => {
+        // Keep the last catalog when a read fails.
+      },
+    );
   }, []);
   useEffect(loadWorkspaceStatuses, [loadWorkspaceStatuses]);
   /** The projects, read only when a trigger names a status, to say which. */
@@ -318,9 +439,12 @@ export function AutomationsView({
     ) ?? false;
   const readProjects = useCallback(() => {
     if (namesStatus)
-      void client.listProjects().then(setProjects, () => {
-        // The row can still say the exact Workspace status when it is known.
-      });
+      void client.listProjects().then(
+        (found) => setProjects((prev) => keepUnchanged(prev, found)),
+        () => {
+          // The row can still say the exact Workspace status when it is known.
+        },
+      );
   }, [namesStatus]);
   useEffect(readProjects, [readProjects]);
   // A status renamed elsewhere is named again, too.
@@ -375,7 +499,26 @@ export function AutomationsView({
 
   const openId = openIds[tab];
   const automationList = useRef<HTMLUListElement>(null);
-  const groups = libraryGroups(automations ?? []);
+  const groups = useMemo(() => libraryGroups(automations ?? []), [automations]);
+  const runsByAutomation = useMemo(() => {
+    const map = new Map<string, AutomationRunSummary>();
+    if (!runs) return map;
+    for (const item of runs) {
+      const active = item.status === "queued" || item.status === "running";
+      const existing = map.get(item.automation_id);
+      if (!existing) {
+        map.set(item.automation_id, {
+          latest: item,
+          hasActive: active,
+          needsYou: item.needs_you,
+        });
+      } else {
+        if (active) existing.hasActive = true;
+        if (item.needs_you) existing.needsYou = true;
+      }
+    }
+    return map;
+  }, [runs]);
   const automationFocus = useGroupedListFocus(
     automationList,
     (groups?.flatMap((group) => group.automations) ?? automations ?? []).map(
@@ -626,104 +769,44 @@ export function AutomationsView({
       ))}
     </div>
   );
+  const onOpenRow = useSteady((id: string) => setOpenId(id));
+  const onSetRowEnabled = useSteady(
+    (automation: Automation, enabled: boolean) =>
+      enabled
+        ? void setEnabled(automation.id, true)
+        : askFromRow(automation, "turn-off"),
+  );
+  const onRenameRow = useSteady((automation: Automation) =>
+    setRowDialog({
+      kind: "rename",
+      automation,
+      name: automation.name,
+    }),
+  );
+  const onDuplicateRow = useSteady(
+    (id: string) => void added(automationsClient.duplicateAutomation(id)),
+  );
+  const onDeleteRow = useSteady((automation: Automation) =>
+    askFromRow(automation, "delete"),
+  );
   const automationRow = (automation: Automation) => {
-    // Runs arrive newest first: the first of its runs is the latest.
-    const latest = runs?.find((item) => item.automation_id === automation.id);
-    const byHand = automation.trigger?.kind === "by_hand";
-    const problem = automation.problems[0]?.message;
-    // Off says so; one that can run says how its latest run stands.
-    const state = automation.arrived_off
-      ? "Off on this desktop"
-      : !automation.enabled && !byHand
-        ? "Off"
-        : latest
-          ? runStatusText(latest)
-          : byHand
-            ? null
-            : "On";
+    const summary = runsByAutomation.get(automation.id);
     return (
-      <li key={automation.id}>
-        <ContextMenuTarget
-          label={`${automation.name.trim() || "New Automation"} actions`}
-          selected={automation.id === openId}
-          menu={() => (
-            <AutomationRowActions
-              automation={automation}
-              stopsRuns={
-                runs?.some(
-                  (item) =>
-                    item.automation_id === automation.id &&
-                    (item.status === "queued" || item.status === "running"),
-                ) ?? false
-              }
-              onOpen={() => setOpenId(automation.id)}
-              onSetEnabled={(enabled) =>
-                enabled
-                  ? void setEnabled(automation.id, true)
-                  : askFromRow(automation, "turn-off")
-              }
-              onRename={() =>
-                setRowDialog({
-                  kind: "rename",
-                  automation,
-                  name: automation.name,
-                })
-              }
-              onDuplicate={() =>
-                void added(automationsClient.duplicateAutomation(automation.id))
-              }
-              onDelete={() => askFromRow(automation, "delete")}
-            />
-          )}
-        >
-          <Item asChild variant="navigator">
-            <button
-              type="button"
-              className="chat-row"
-              data-automation-id={automation.id}
-              data-needs-setup={problem ? "" : undefined}
-              {...automationFocus.item(automation.id)}
-              // One that is run by hand is neither on nor off.
-              data-off={
-                (!automation.enabled &&
-                  automation.trigger?.kind !== "by_hand") ||
-                undefined
-              }
-              aria-current={automation.id === openId ? "true" : undefined}
-              onClick={() => setOpenId(automation.id)}
-            >
-              <span className="chat-row-mark">
-                <DesktopIcon name={triggerIcon(automation.trigger)} size={15} />
-              </span>
-              <Tooltip
-                overflowOnly
-                content={automation.name.trim() || "New Automation"}
-              >
-                <span className="chat-row-title">
-                  {automation.name.trim() || "New Automation"}
-                </span>
-              </Tooltip>
-              <span className="chat-row-time">
-                {latest && chatTime(latest.created_at)}
-              </span>
-              <span className="chat-row-sub">
-                <span>
-                  {startedBy(automation.trigger, projects, workspaceStatuses)}
-                </span>
-                {problem ? (
-                  <Tooltip overflowOnly content={problem}>
-                    <span className="mgmt-automation-state">Needs setup</span>
-                  </Tooltip>
-                ) : (
-                  state && (
-                    <span className="mgmt-automation-state">{state}</span>
-                  )
-                )}
-              </span>
-            </button>
-          </Item>
-        </ContextMenuTarget>
-      </li>
+      <AutomationRow
+        key={automation.id}
+        automation={automation}
+        latest={summary?.latest}
+        stopsRuns={summary?.hasActive ?? false}
+        selected={automation.id === openId}
+        projects={projects}
+        workspaceStatuses={workspaceStatuses}
+        roving={automationFocus.item(automation.id)}
+        onOpen={onOpenRow}
+        onSetEnabled={onSetRowEnabled}
+        onRename={onRenameRow}
+        onDuplicate={onDuplicateRow}
+        onDelete={onDeleteRow}
+      />
     );
   };
 
@@ -927,11 +1010,7 @@ export function AutomationsView({
       automation={openAutomation}
       agents={agents ?? []}
       {...paneProps}
-      needsYou={
-        runs?.some(
-          (item) => item.automation_id === openAutomation.id && item.needs_you,
-        ) ?? false
-      }
+      needsYou={runsByAutomation.get(openAutomation.id)?.needsYou ?? false}
       openRun={run}
       onOpenRun={setRun}
       onChange={(definition, typing) =>

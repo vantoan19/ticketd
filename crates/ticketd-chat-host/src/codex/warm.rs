@@ -285,6 +285,28 @@ impl WarmPool {
         guard.entry = Some(entry);
     }
 
+    async fn close_slots(slots: Vec<Arc<AsyncMutex<Slot>>>) {
+        if slots.len() <= 1 {
+            for slot in slots {
+                let entry = slot.lock().await.take();
+                if let Some(entry) = entry {
+                    entry.server.close().await;
+                }
+            }
+            return;
+        }
+        let mut set = tokio::task::JoinSet::new();
+        for slot in slots {
+            set.spawn(async move {
+                let entry = slot.lock().await.take();
+                if let Some(entry) = entry {
+                    entry.server.close().await;
+                }
+            });
+        }
+        while set.join_next().await.is_some() {}
+    }
+
     async fn evict_matching(&self, predicate: impl Fn(&WarmKey) -> bool) {
         let slots: Vec<_> = {
             let mut map = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
@@ -293,12 +315,7 @@ impl WarmPool {
                 .filter_map(|key| map.remove(&key))
                 .collect()
         };
-        for slot in slots {
-            let entry = slot.lock().await.take();
-            if let Some(entry) = entry {
-                entry.server.close().await;
-            }
-        }
+        Self::close_slots(slots).await;
     }
 
     /// Closes and removes any cached helper for `key`.
@@ -363,11 +380,6 @@ impl WarmPool {
             let mut map = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
             map.drain().map(|(_, slot)| slot).collect()
         };
-        for slot in slots {
-            let entry = slot.lock().await.take();
-            if let Some(entry) = entry {
-                entry.server.close().await;
-            }
-        }
+        Self::close_slots(slots).await;
     }
 }

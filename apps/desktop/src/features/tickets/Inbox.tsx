@@ -15,20 +15,19 @@ import {
   type TriageSelection,
 } from "./inbox-triage-context";
 import type { Attention } from "./use-inbox-attention";
-import {
-  matchesShortcut,
-  shortcutLabel,
-  ariaKeyShortcuts,
-} from "@/lib/shortcuts";
-import { emptyCopy } from "@/lib/empty-copy";
+import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { GROUPED_CONFLICTS } from "@/features/sync/sync-status";
 import {
+  memo,
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
+import { useSteady } from "@/lib/steady";
 import {
   ArrowUpRight,
   Check,
@@ -49,16 +48,8 @@ import {
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { Pager } from "@/components/ui/pager";
-import { Button, ButtonKeyHint } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
@@ -72,8 +63,8 @@ import {
 } from "@/features/documents/navigation";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { Time } from "@/components/ui/time";
-import { formatTime, plural } from "@/lib/format";
-import { useNow } from "@/lib/use-now";
+import { formatTime, plural, startOfLocalDay } from "@/lib/format";
+import { useNowSelector } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
 import { browserClient } from "@/lib/api/browser";
 import { DraftRecoveryReadyContext } from "@/lib/draft-recovery-context";
@@ -104,8 +95,8 @@ import "./inbox.css";
 import { EntrySlot, UnreadDot } from "./inbox-motion";
 import { useHeldArrivals, useNewEntries } from "./inbox-arrivals";
 import { Reference } from "@/components/ui/reference";
+import { lazyView } from "@/app/lazy-view";
 import { ChatStatus } from "@/features/chats/ChatStatus";
-import { ConflictReview } from "@/features/sync-review/ConflictReview";
 import {
   fromConflict,
   useSyncEntries,
@@ -122,7 +113,7 @@ import { syncReview, type ConflictSummary } from "@/lib/sync-review-api";
 import { InboxAttentionProvider } from "./inbox-attention";
 import { useInboxAttention } from "./use-inbox-attention";
 import { useChatClient, type ChatSummary } from "@/features/chats/client";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { client, type Ticket } from "@/lib/api/client";
@@ -131,7 +122,16 @@ import { completeTicketReview } from "./use-ticket-review-decision";
 import { useTicket, useTicketChanged } from "./open-ticket";
 import { useRequestedTicket } from "./ticket-agent-context";
 import { InboxReviewPreview } from "./InboxReviewPreview";
+import { Snooze } from "./Snooze";
 import { Count } from "@/components/ui/count";
+
+export { Snooze } from "./Snooze";
+
+const ConflictReview = lazyView(() =>
+  import("@/features/sync-review/ConflictReview").then(
+    (module) => module.ConflictReview,
+  ),
+);
 const PAGE_SIZE = 50;
 const MARK_BATCH = 100;
 const OLDER_REVIEWS = "Reviews older than seven days";
@@ -241,103 +241,6 @@ function EntryIcon({ entry }: { entry: Entry }) {
     <Link2 aria-hidden="true" />
   ) : (
     <Circle aria-hidden="true" />
-  );
-}
-
-function SnoozeButton({
-  label,
-  disabledReason,
-  ...props
-}: React.ComponentProps<typeof Button> & {
-  label: string;
-  disabledReason?: string | null | undefined;
-}) {
-  return (
-    <Tooltip
-      content={
-        disabledReason ??
-        (label === "Snooze"
-          ? "Snooze this reminder"
-          : "Remind me on this Ticket")
-      }
-      shortcut={shortcutLabel("inbox-remind")}
-    >
-      <Button
-        variant="ghost"
-        size="compact"
-        aria-keyshortcuts={ariaKeyShortcuts("inbox-remind")}
-        {...props}
-      >
-        <DesktopIcon name="Clock" size={14} />
-        {label}
-        <ButtonKeyHint>{shortcutLabel("inbox-remind")}</ButtonKeyHint>
-      </Button>
-    </Tooltip>
-  );
-}
-
-/** Snooze is a menu whose rows say when the reminder comes back (list I-03). */
-export function Snooze({
-  entry,
-  snooze,
-  openRequest,
-  label,
-  disabled = false,
-  disabledReason,
-}: {
-  entry: Pick<Entry, "reference">;
-  label?: string;
-  disabled?: boolean;
-  disabledReason?: string | null | undefined;
-  snooze: (choice: SnoozeChoice) => Promise<void>;
-  /** Bumped by H on the row, to open the menu from the keyboard. */
-  openRequest: number;
-}) {
-  const [open, setOpen] = useState(false);
-  const [seen, setSeen] = useState(openRequest);
-  if (seen !== openRequest) {
-    setSeen(openRequest);
-    setOpen(true);
-  }
-  const now = new Date();
-  return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        {label ? (
-          <SnoozeButton
-            label={label}
-            disabled={disabled}
-            disabledReason={disabledReason}
-          />
-        ) : (
-          <IconButton
-            disabled={disabled}
-            label={`Snooze reminder for ${entry.reference}`}
-            tooltipSide="top"
-            aria-keyshortcuts="H"
-          >
-            <Clock />
-          </IconButton>
-        )}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" aria-label="Snooze until">
-        <DropdownMenuLabel>Snooze until</DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        {snoozeChoices.map((choice) => (
-          <DropdownMenuItem
-            key={choice.value}
-            disabled={disabled}
-            onSelect={() => void snooze(choice.value)}
-          >
-            <Clock aria-hidden="true" />
-            {choice.label}
-            <span className="inbox-snooze-time">
-              {formatTime(new Date(snoozeInstant(choice.value, now)))}
-            </span>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 
@@ -544,7 +447,7 @@ function InboxRowMenu({
  * the end, with the exact time in its tooltip. Actions overlay the time on
  * hover or focus. E marks the focused row read or unread; H snoozes it.
  */
-function InboxRow({
+const InboxRow = memo(function InboxRow({
   reference,
   title,
   summary,
@@ -720,7 +623,180 @@ function InboxRow({
       </ContextMenuTarget>
     </EntrySlot>
   );
-}
+});
+
+const InboxEntryRow = memo(function InboxEntryRow({
+  entry,
+  row,
+  currentRead,
+  reviewStatus,
+  reviewOwn,
+  isNeedsYou,
+  sourceEntries,
+  arriving,
+  current,
+  blocked,
+  pending,
+  old,
+  reviewNumber,
+  canDismissReminder,
+  hasOpenRun,
+  onOpenEntry,
+  onMarkIds,
+  onSnoozeEntry,
+  onDismissReviews,
+  onDismissRun,
+  onDismissReminder,
+  onOpenReviewSource,
+  onCompleteReview,
+  onAskForChange,
+}: {
+  entry: Entry;
+  row: Entry[];
+  currentRead: boolean;
+  reviewStatus: string | undefined;
+  reviewOwn: { id: string; name: string; color: string } | undefined;
+  isNeedsYou: boolean;
+  sourceEntries: Parameters<typeof summarize>[1];
+  arriving: boolean;
+  current: boolean;
+  blocked: string | null;
+  pending: boolean;
+  old: boolean;
+  reviewNumber: number | undefined;
+  canDismissReminder: boolean;
+  hasOpenRun: boolean;
+  onOpenEntry: (entry: Entry) => void;
+  onMarkIds: (ids: number[], read: boolean) => void;
+  onSnoozeEntry: (entry: Entry, choice: SnoozeChoice) => Promise<void>;
+  onDismissReviews: (items: readonly Entry[]) => void;
+  onDismissRun: (entry: Entry) => void;
+  onDismissReminder: (entry: Entry) => void;
+  onOpenReviewSource: (url: string) => void;
+  onCompleteReview: (
+    entry: Entry,
+    changed: (ticket: Ticket) => Promise<void>,
+  ) => void;
+  onAskForChange: (entry: Entry) => void;
+}) {
+  const noun = entryNoun(entry);
+  const reviewActions: InboxRowActions["reviewActions"] =
+    entry.review_cycle && reviewNumber !== undefined
+      ? {
+          number: reviewNumber,
+          pending,
+          openSource: onOpenReviewSource,
+          complete: (changed) => onCompleteReview(entry, changed),
+          askForChange: () => onAskForChange(entry),
+        }
+      : undefined;
+  const action = entry.review_cycle ? (
+    <span className="inbox-review-actions">
+      {old && (
+        <Button
+          variant="ghost"
+          size="compact"
+          disabled={!!blocked || pending}
+          onClick={() => onDismissReviews([entry])}
+        >
+          Dismiss
+        </Button>
+      )}
+      <Button
+        variant="secondary"
+        size="compact"
+        onClick={() => onOpenEntry(entry)}
+      >
+        Review
+      </Button>
+    </span>
+  ) : entry.run_needs_you && hasOpenRun ? (
+    <Button
+      variant="outline"
+      size="sm"
+      data-inbox-primary
+      onClick={() => onOpenEntry(entry)}
+    >
+      Fix
+    </Button>
+  ) : undefined;
+  const onDismiss = entry.review_cycle
+    ? () => onDismissReviews([entry])
+    : entry.run_needs_you
+      ? () => onDismissRun(entry)
+      : undefined;
+  return (
+    <InboxRow
+      arriving={arriving}
+      reference={entry.reference || null}
+      ticketActions={!!entry.reference && entry.kind !== "automation_run"}
+      reviewActions={reviewActions}
+      title={entry.title}
+      summary={
+        reviewStatus && reviewStatus !== "In review" ? (
+          <>Review resolved · {reviewOwn?.name ?? reviewStatus}</>
+        ) : isNeedsYou && entry.kind === "status" ? (
+          <>
+            <span className="inbox-agent-name">{entry.editing_agent}</span>{" "}
+            moved it to {entry.to_project_status?.name ?? "In review"}, waiting
+            for you
+          </>
+        ) : entry.kind === "activity" &&
+          !entry.deleted &&
+          entry.editing_agent ? (
+          <>
+            <span className="inbox-agent-name">{entry.editing_agent}</span>:{" "}
+            {progressBrief(entry.to_value)}
+          </>
+        ) : (
+          summarize(entry, sourceEntries)
+        )
+      }
+      icon={
+        <EntryIcon
+          entry={
+            reviewStatus
+              ? {
+                  ...entry,
+                  to_value: reviewStatus,
+                  to_project_status: reviewOwn,
+                }
+              : entry
+          }
+        />
+      }
+      read={currentRead}
+      more={row.length - 1}
+      timestamp={entry.timestamp}
+      current={current}
+      markLabel={`Mark ${entry.reference || entry.title} ${noun} ${currentRead ? "unread" : "read"}`}
+      onOpen={() => onOpenEntry(entry)}
+      action={action}
+      {...(onDismiss && { onDismiss })}
+      disabledReason={blocked}
+      onMark={() =>
+        onMarkIds(
+          row.map(({ id }) => id),
+          !currentRead,
+        )
+      }
+      {...(entry.kind === "reminder" && {
+        onDismissReminder: canDismissReminder
+          ? () => onDismissReminder(entry)
+          : undefined,
+        onSnooze: (choice: SnoozeChoice) => void onSnoozeEntry(entry, choice),
+        snooze: (request: number) => (
+          <Snooze
+            entry={entry}
+            openRequest={request}
+            disabled={!!blocked || pending}
+            snooze={(choice) => onSnoozeEntry(entry, choice)}
+          />
+        ),
+      })}
+    />
+  );
+});
 
 /** A conflict or a notice from sync, drawn as any other Inbox row. */
 function SyncRow({
@@ -813,73 +889,124 @@ function InboxContent({
 }) {
   const { entries: sourceEntries } = useSources();
   const rawAttention = useInboxAttention()!;
-  const liveNow = useNow();
-  const attention = {
-    ...rawAttention,
-    ...projectInboxAttention(rawAttention, liveNow),
-  };
+  const hasTimeSensitive =
+    rawAttention.reminders.size > 0 ||
+    rawAttention.entries.some((entry) => Boolean(entry.review_cycle)) ||
+    rawAttention.waitingChats.some(
+      (chat) =>
+        chat.problem === "usage_limit" && chat.limit_resets_at !== undefined,
+    ) ||
+    rawAttention.chats.some(
+      (chat) =>
+        (chat.problem === "usage_limit" &&
+          chat.limit_resets_at !== undefined) ||
+        Boolean(chat.today_answer),
+    );
+  const liveNow = useNowSelector((tick) =>
+    hasTimeSensitive ? tick : startOfLocalDay(new Date(tick)),
+  );
+  const attention = useMemo(
+    () => ({
+      ...rawAttention,
+      ...projectInboxAttention(rawAttention, liveNow),
+    }),
+    [rawAttention, liveNow],
+  );
   const triage = useInboxTriage();
   const [held, setHeld] = useState<Attention | null>(null);
   const [heldSync, setHeldSync] = useState<SyncEntry[] | null>(null);
   const [heldTime, setHeldTime] = useState<number | null>(null);
   const arrivalHold = useHeldArrivals();
   const known = arrivalHold.held;
-  const currentReviewIds = new Set(
-    attention.entries
-      .filter((entry) => entry.review_cycle)
-      .map((entry) => entry.id),
+  const snapshot = useMemo(() => {
+    if (!held) return attention;
+    const currentReviewIds = new Set(
+      attention.entries
+        .filter((entry) => entry.review_cycle)
+        .map((entry) => entry.id),
+    );
+    return {
+      ...held,
+      entries: held.entries.filter(
+        (entry) => !entry.review_cycle || currentReviewIds.has(entry.id),
+      ),
+    };
+  }, [held, attention]);
+  const projection = useMemo(
+    () =>
+      known
+        ? {
+            ...snapshot,
+            entries: snapshot.entries.filter(({ id }) =>
+              known.has(`entry:${id}`),
+            ),
+            waitingChats: snapshot.waitingChats.filter(({ id }) =>
+              known.has(`chat:${id}`),
+            ),
+          }
+        : snapshot,
+    [snapshot, known],
   );
-  const snapshot = held
-    ? {
-        ...held,
-        entries: held.entries.filter(
-          (entry) => !entry.review_cycle || currentReviewIds.has(entry.id),
-        ),
-      }
-    : attention;
-  const projection = known
-    ? {
-        ...snapshot,
-        entries: snapshot.entries.filter(({ id }) => known.has(`entry:${id}`)),
-        waitingChats: snapshot.waitingChats.filter(({ id }) =>
-          known.has(`chat:${id}`),
-        ),
-      }
-    : snapshot;
   const chats = useChatClient();
   const chatFeature = useChatRequests();
   const now = heldTime ?? liveNow;
   const [pages, setPages] = useState(1);
   // Attention never disappears behind update paging, even when its event is old.
-  const urgent = projection.entries.filter((entry) =>
-    needsYou(entry, projection, new Date(now)),
-  );
-  const older = projection.entries.filter((entry) =>
-    olderReview(entry, new Date(now)),
-  );
-  const updates = projection.entries.filter(
-    (entry) =>
-      !olderReview(entry, new Date(now)) &&
-      !needsYou(entry, projection, new Date(now)),
-  );
-  // Folded before paged, so a page is fifty rows and a row holds every update.
-  const updateRows = foldRows(updates, new Date(now));
-  const shownRows = updateRows.slice(0, pages * PAGE_SIZE);
-  const hiddenRows = updateRows.slice(pages * PAGE_SIZE);
-  const folded = new Map(updateRows.map((row) => [row[0]!.id, row]));
+  const {
+    urgent,
+    older,
+    updateRows,
+    shownRows,
+    hiddenRows,
+    folded,
+    entries,
+    hiddenCounts,
+    nowDate,
+  } = useMemo(() => {
+    const at = new Date(now);
+    const urgentItems: Entry[] = [];
+    const olderItems: Entry[] = [];
+    const updateItems: Entry[] = [];
+    for (const entry of projection.entries) {
+      const isUrgent = needsYou(entry, projection, at);
+      const isOlder = olderReview(entry, at);
+      if (isUrgent) urgentItems.push(entry);
+      if (isOlder) olderItems.push(entry);
+      if (!isUrgent && !isOlder) updateItems.push(entry);
+    }
+    // Folded before paged, so a page is fifty rows and a row holds every update.
+    const allUpdateRows = foldRows(updateItems, at);
+    const visibleRows = allUpdateRows.slice(0, pages * PAGE_SIZE);
+    const pagedOutRows = allUpdateRows.slice(pages * PAGE_SIZE);
+    const foldedMap = new Map(allUpdateRows.map((row) => [row[0]!.id, row]));
+    const visibleEntries = [
+      ...urgentItems,
+      ...visibleRows.flatMap((row) => row),
+    ];
+    // Everything is loaded; only the rows are paged. Headings count them all.
+    const hidden = new Map<string, number>();
+    for (const entry of pagedOutRows.flat()) {
+      const group = attentionGroup(entry, at);
+      hidden.set(group, (hidden.get(group) ?? 0) + 1);
+    }
+    return {
+      urgent: urgentItems,
+      older: olderItems,
+      updateRows: allUpdateRows,
+      shownRows: visibleRows,
+      hiddenRows: pagedOutRows,
+      folded: foldedMap,
+      entries: visibleEntries,
+      hiddenCounts: hidden,
+      nowDate: at,
+    };
+  }, [projection, now, pages]);
   const rowEntries = (entry: Entry) => folded.get(entry.id) ?? [entry];
   /** Whether this selection is the row's: any of its updates counts. */
   const inRow = (row: TriageSelection, id: string) =>
     row.kind === "entry"
       ? rowEntries(row.entry).some((one) => id === `entry:${one.id}`)
       : triageId(row) === id;
-  const entries = [...urgent, ...shownRows.flatMap((row) => row)];
-  // Everything is loaded; only the rows are paged. Headings count them all.
-  const hiddenCounts = new Map<string, number>();
-  for (const entry of hiddenRows.flat()) {
-    const group = attentionGroup(entry, new Date(now));
-    hiddenCounts.set(group, (hiddenCounts.get(group) ?? 0) + 1);
-  }
   const more = hiddenRows.length > 0;
   const [expandedPlans, setExpandedPlans] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -1159,33 +1286,36 @@ function InboxContent({
     }
     sync.reload();
   }
-  const syncShown = (heldSync ?? sync.entries).filter(
-    ({ id }) => !known || known.has(`sync:${id}`),
+  const syncShown = useMemo(
+    () =>
+      (heldSync ?? sync.entries).filter(
+        ({ id }) => !known || known.has(`sync:${id}`),
+      ),
+    [heldSync, sync.entries, known],
   );
   // What is waiting behind "N new": live, and not in the list as shown.
-  const listed = new Set([
-    ...projection.entries.map(({ id }) => `entry:${id}`),
-    ...projection.waitingChats.map(({ id }) => `chat:${id}`),
-    ...syncShown.map(({ id }) => `sync:${id}`),
-  ]);
-  const newEntries = attention.entries.filter(
-    ({ id }) => !listed.has(`entry:${id}`),
-  );
-  const newChats = attention.waitingChats.filter(
-    ({ id }) => !listed.has(`chat:${id}`),
-  );
-  const newCount =
-    held || known
-      ? newEntries.length +
+  const { newCount, newNeedsYou } = useMemo(() => {
+    if (!held && !known) return { newCount: 0, newNeedsYou: 0 };
+    const listed = new Set([
+      ...projection.entries.map(({ id }) => `entry:${id}`),
+      ...projection.waitingChats.map(({ id }) => `chat:${id}`),
+      ...syncShown.map(({ id }) => `sync:${id}`),
+    ]);
+    const newEntries = attention.entries.filter(
+      ({ id }) => !listed.has(`entry:${id}`),
+    );
+    const newChats = attention.waitingChats.filter(
+      ({ id }) => !listed.has(`chat:${id}`),
+    );
+    const liveAt = new Date(liveNow);
+    return {
+      newCount:
+        newEntries.length +
         newChats.length +
-        sync.entries.filter(({ id }) => !listed.has(`sync:${id}`)).length
-      : 0;
-  const newNeedsYou = countInboxNeeds(
-    newEntries,
-    newChats,
-    attention,
-    new Date(liveNow),
-  );
+        sync.entries.filter(({ id }) => !listed.has(`sync:${id}`)).length,
+      newNeedsYou: countInboxNeeds(newEntries, newChats, attention, liveAt),
+    };
+  }, [held, known, projection, syncShown, attention, sync.entries, liveNow]);
   // Holding waits for both reads: an unread list would hold nothing at all.
   arrivalHold.settle(
     {
@@ -1224,74 +1354,96 @@ function InboxContent({
     }
     focusFirst.current = true;
   }
-  const unreadShown = entries.filter(
-    (e) =>
-      !(attention.entries.find((entry) => entry.id === e.id)?.read ?? e.read),
+  const attentionReadById = useMemo(
+    () => new Map(attention.entries.map((entry) => [entry.id, entry.read])),
+    [attention.entries],
   );
-  const unreadSync = syncShown
-    .filter(
-      (e) =>
-        !(sync.entries.find((current) => current.id === e.id)?.read ?? e.read),
-    )
-    .map((e) => e.id);
+  const syncReadById = useMemo(
+    () => new Map(sync.entries.map((entry) => [entry.id, entry.read])),
+    [sync.entries],
+  );
+  const waitingChatById = useMemo(
+    () => new Map(attention.waitingChats.map((chat) => [chat.id, chat])),
+    [attention.waitingChats],
+  );
+  const activeChatById = useMemo(
+    () => new Map(attention.chats.map((chat) => [chat.id, chat])),
+    [attention.chats],
+  );
+  const unreadShown = useMemo(
+    () => entries.filter((e) => !(attentionReadById.get(e.id) ?? e.read)),
+    [entries, attentionReadById],
+  );
+  const unreadSync = useMemo(
+    () =>
+      syncShown
+        .filter((e) => !(syncReadById.get(e.id) ?? e.read))
+        .map((e) => e.id),
+    [syncShown, syncReadById],
+  );
   // A conflict still waiting for review needs you as much as an approval does.
-  const unreadConflicts = syncShown.some(
-    (e) => e.conflict && unreadSync.includes(e.id),
-  );
+  const unreadConflicts = useMemo(() => {
+    const unreadSyncSet = new Set(unreadSync);
+    return syncShown.some((e) => e.conflict && unreadSyncSet.has(e.id));
+  }, [syncShown, unreadSync]);
   // A held row shows what the Chat is now, not what it was when held: the
   // live waiting list, then the live active list (a Chat that resumed has left
   // the first), and the held value only for one in neither (an archived Chat).
   const currentChat = (chat: ChatSummary) =>
-    attention.waitingChats.find((current) => current.id === chat.id) ??
-    attention.chats.find((current) => current.id === chat.id) ??
-    chat;
+    waitingChatById.get(chat.id) ?? activeChatById.get(chat.id) ?? chat;
   const chatUnseen = (chat: ChatSummary) => currentChat(chat).status.unseen;
   const unreadWaiting = projection.waitingChats.filter(chatUnseen);
   const unreadCount =
     unreadShown.length + unreadSync.length + unreadWaiting.length;
   // Many records from one sync share a group, so they do not bury the rest.
-  const conflicts = syncShown.filter((entry) => entry.conflict);
+  const conflicts = useMemo(
+    () => syncShown.filter((entry) => entry.conflict),
+    [syncShown],
+  );
   const together = conflicts.length > GROUPED_CONFLICTS;
   const [allConflicts, setAllConflicts] = useState(false);
-  const grouped = new Map<string, (Entry | SyncEntry)[]>([
-    ["Needs you", []],
-    [OLDER_REVIEWS, []],
-    [CONFLICT_GROUP, []],
-    ["Updates", []],
-    ["Earlier", []],
-  ]);
-  for (const entry of [
-    ...urgent,
-    ...older,
-    ...shownRows.map((row) => row[0]!),
-    ...syncShown,
-  ].sort((a, b) => b.timestamp.localeCompare(a.timestamp))) {
-    const group =
-      together && "summary" in entry && entry.conflict
-        ? CONFLICT_GROUP
-        : "summary" in entry
-          ? entry.conflict
-            ? "Needs you"
-            : attentionGroup(entry, new Date(now))
-          : olderReview(entry, new Date(now))
-            ? OLDER_REVIEWS
-            : needsYou(entry, projection, new Date(now))
+  const grouped = useMemo(() => {
+    const map = new Map<string, (Entry | SyncEntry)[]>([
+      ["Needs you", []],
+      [OLDER_REVIEWS, []],
+      [CONFLICT_GROUP, []],
+      ["Updates", []],
+      ["Earlier", []],
+    ]);
+    for (const entry of [
+      ...urgent,
+      ...older,
+      ...shownRows.map((row) => row[0]!),
+      ...syncShown,
+    ].sort((a, b) => b.timestamp.localeCompare(a.timestamp))) {
+      const group =
+        together && "summary" in entry && entry.conflict
+          ? CONFLICT_GROUP
+          : "summary" in entry
+            ? entry.conflict
               ? "Needs you"
-              : attentionGroup(entry, new Date(now));
-    grouped.get(group)?.push(entry);
-  }
-  grouped.get("Needs you")?.sort((a, b) => {
-    const priority = (entry: Entry | SyncEntry) => {
-      if ("kind" in entry && entry.kind === "reminder") return 2;
-      return "kind" in entry && entry.kind === "status" ? 1 : 0;
-    };
-    return (
-      priority(a) - priority(b) ||
-      (priority(a) === 0 ? a.timestamp.localeCompare(b.timestamp) : 0)
-    );
-  });
+              : attentionGroup(entry, nowDate)
+            : olderReview(entry, nowDate)
+              ? OLDER_REVIEWS
+              : needsYou(entry, projection, nowDate)
+                ? "Needs you"
+                : attentionGroup(entry, nowDate);
+      map.get(group)?.push(entry);
+    }
+    map.get("Needs you")?.sort((a, b) => {
+      const priority = (entry: Entry | SyncEntry) => {
+        if ("kind" in entry && entry.kind === "reminder") return 2;
+        return "kind" in entry && entry.kind === "status" ? 1 : 0;
+      };
+      return (
+        priority(a) - priority(b) ||
+        (priority(a) === 0 ? a.timestamp.localeCompare(b.timestamp) : 0)
+      );
+    });
+    return map;
+  }, [urgent, older, shownRows, syncShown, together, nowDate, projection]);
   const isRead = (entry: Entry) =>
-    attention.entries.find(({ id }) => id === entry.id)?.read ?? entry.read;
+    attentionReadById.get(entry.id) ?? entry.read;
   const groups = [...grouped].filter(
     ([group, items]) =>
       items.length || (group === "Needs you" && projection.waitingChats.length),
@@ -1427,36 +1579,47 @@ function InboxContent({
       else select(entry.reference);
     }
   }
-  function reviewMenu(entry: Entry) {
-    const number = selectedReviewNumber(entry, attention);
-    if (number === undefined) return;
-    return {
-      number,
-      pending,
-      openSource: (url: string) =>
-        void perform(
-          "",
-          () => browserClient.openExternalUrl(url),
-          undefined,
-          "open the review at its source",
-        ),
-      complete: (changed: (ticket: Ticket) => Promise<void>) => {
-        const isCurrent = guardSelection();
-        completeReviews([entry], {
-          changed,
-          advance: () => {
-            if (isCurrent()) advancePlanReview(entry);
+  const onOpenEntry = useSteady((entry: Entry) =>
+    openSelection({ kind: "entry", entry }),
+  );
+  const onMarkIds = useSteady((ids: number[], read: boolean) => {
+    void mark(ids, read);
+  });
+  const onSnoozeEntry = useSteady((entry: Entry, choice: SnoozeChoice) =>
+    snooze(entry, choice),
+  );
+  const onDismissReviews = useSteady((items: readonly Entry[]) =>
+    dismissReviews(items),
+  );
+  const onDismissRun = useSteady((entry: Entry) => {
+    void perform("Dismissed", async () => {
+      await automationsClient.dismissRun(entry.from_value);
+      setHeld(
+        (value) =>
+          value && {
+            ...value,
+            entries: value.entries.map((one) =>
+              one.id === entry.id
+                ? {
+                    ...one,
+                    read: true,
+                    run_needs_you: false,
+                  }
+                : one,
+            ),
           },
-        });
-      },
-      askForChange: () =>
-        openSelection(
-          { kind: "entry", entry, askForChange: true },
-          undefined,
-          false,
-        ),
-    };
-  }
+      );
+    });
+  });
+  const onDismissReminder = useSteady((entry: Entry) => dismissReminder(entry));
+  const onOpenReviewSource = useSteady((url: string) => {
+    void perform(
+      "",
+      () => browserClient.openExternalUrl(url),
+      undefined,
+      "open the review at its source",
+    );
+  });
   function advancePlanReview(entry: Entry) {
     const id = entry.review_cycle?.plan_id;
     const plan =
@@ -1469,6 +1632,36 @@ function InboxContent({
     const next = plan[index + 1] ?? plan[0];
     if (next && next.id !== entry.id)
       openSelection({ kind: "entry", entry: next });
+  }
+  const onCompleteReview = useSteady(
+    (entry: Entry, changed: (ticket: Ticket) => Promise<void>) => {
+      const isCurrent = guardSelection();
+      completeReviews([entry], {
+        changed,
+        advance: () => {
+          if (isCurrent()) advancePlanReview(entry);
+        },
+      });
+    },
+  );
+  const onAskForChange = useSteady((entry: Entry) =>
+    openSelection(
+      { kind: "entry", entry, askForChange: true },
+      undefined,
+      false,
+    ),
+  );
+  function reviewMenu(entry: Entry) {
+    const number = selectedReviewNumber(entry, attention);
+    if (number === undefined) return;
+    return {
+      number,
+      pending,
+      openSource: onOpenReviewSource,
+      complete: (changed: (ticket: Ticket) => Promise<void>) =>
+        onCompleteReview(entry, changed),
+      askForChange: () => onAskForChange(entry),
+    };
   }
   const hiddenQueue: TriageSelection[] = hiddenRows.map((row) => ({
     kind: "entry",
@@ -1975,9 +2168,7 @@ function InboxContent({
                         ...(group === CONFLICT_GROUP && {
                           summary: `${e.fields} · also changed on another computer`,
                         }),
-                        read:
-                          sync.entries.find((entry) => entry.id === e.id)
-                            ?.read ?? e.read,
+                        read: syncReadById.get(e.id) ?? e.read,
                       }}
                       disabledReason={blocked}
                       mark={(read) => void markSync([e.id], read)}
@@ -2004,10 +2195,10 @@ function InboxContent({
                   : undefined;
                 const groupKey = `${group}:${planId}`;
                 const expanded = expandedPlans.has(groupKey);
-                const openReview = (entry: Entry) =>
-                  openSelection({ kind: "entry", entry });
                 if (members && (members.length > 1 || expanded)) {
                   if (members[0]?.id !== e.id) return null;
+                  const openReview = (entry: Entry) =>
+                    openSelection({ kind: "entry", entry });
                   const showPlan =
                     openPlan && planId ? () => openPlan(planId) : undefined;
                   const moveAll = () => {
@@ -2167,7 +2358,6 @@ function InboxContent({
                     </li>
                   );
                 }
-                const noun = entryNoun(e);
                 const row = rowEntries(e);
                 const currentRead = row.every(isRead);
                 const reviewStatus =
@@ -2179,144 +2369,43 @@ function InboxContent({
                   ? attention.projectStatuses?.get(e.reference)
                   : undefined;
                 return (
-                  <InboxRow
+                  <InboxEntryRow
                     key={e.id}
+                    entry={e}
+                    row={row}
+                    currentRead={currentRead}
+                    reviewStatus={reviewStatus}
+                    reviewOwn={reviewOwn}
+                    isNeedsYou={needsYou(e, projection, nowDate)}
+                    sourceEntries={sourceEntries}
                     arriving={arrivals.has(String(e.id))}
-                    reference={e.reference || null}
-                    ticketActions={!!e.reference && e.kind !== "automation_run"}
-                    reviewActions={e.review_cycle ? reviewMenu(e) : undefined}
-                    title={e.title}
-                    summary={
-                      reviewStatus && reviewStatus !== "In review" ? (
-                        <>Review resolved · {reviewOwn?.name ?? reviewStatus}</>
-                      ) : needsYou(e, projection, new Date(now)) &&
-                        e.kind === "status" ? (
-                        <>
-                          <span className="inbox-agent-name">
-                            {e.editing_agent}
-                          </span>{" "}
-                          moved it to {e.to_project_status?.name ?? "In review"}
-                          , waiting for you
-                        </>
-                      ) : e.kind === "activity" &&
-                        !e.deleted &&
-                        e.editing_agent ? (
-                        <>
-                          <span className="inbox-agent-name">
-                            {e.editing_agent}
-                          </span>
-                          : {progressBrief(e.to_value)}
-                        </>
-                      ) : (
-                        summarize(e, sourceEntries)
-                      )
-                    }
-                    icon={
-                      <EntryIcon
-                        entry={
-                          reviewStatus
-                            ? {
-                                ...e,
-                                to_value: reviewStatus,
-                                to_project_status: reviewOwn,
-                              }
-                            : e
-                        }
-                      />
-                    }
-                    read={currentRead}
-                    more={row.length - 1}
-                    timestamp={e.timestamp}
                     current={
                       triage
                         ? row.some((one) => selectedId === `entry:${one.id}`)
                         : selected === e.reference
                     }
-                    markLabel={`Mark ${e.reference || e.title} ${noun} ${currentRead ? "unread" : "read"}`}
-                    onOpen={() => openSelection({ kind: "entry", entry: e })}
-                    action={
-                      e.run_needs_you &&
-                      openRun && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          data-inbox-primary
-                          onClick={() =>
-                            openSelection({ kind: "entry", entry: e })
-                          }
-                        >
-                          Fix
-                        </Button>
-                      )
+                    blocked={blocked}
+                    pending={pending}
+                    old={old}
+                    reviewNumber={
+                      e.review_cycle
+                        ? selectedReviewNumber(e, attention)
+                        : undefined
                     }
-                    {...(e.run_needs_you && {
-                      onDismiss: () =>
-                        void perform("Dismissed", async () => {
-                          await automationsClient.dismissRun(e.from_value);
-                          setHeld(
-                            (value) =>
-                              value && {
-                                ...value,
-                                entries: value.entries.map((one) =>
-                                  one.id === e.id
-                                    ? {
-                                        ...one,
-                                        read: true,
-                                        run_needs_you: false,
-                                      }
-                                    : one,
-                                ),
-                              },
-                          );
-                        }),
-                    })}
-                    {...(e.review_cycle && {
-                      onDismiss: () => dismissReviews([e]),
-                      action: (
-                        <span className="inbox-review-actions">
-                          {old && (
-                            <Button
-                              variant="ghost"
-                              size="compact"
-                              disabled={!!blocked || pending}
-                              onClick={() => dismissReviews([e])}
-                            >
-                              Dismiss
-                            </Button>
-                          )}
-                          <Button
-                            variant="secondary"
-                            size="compact"
-                            onClick={() => openReview(e)}
-                          >
-                            Review
-                          </Button>
-                        </span>
-                      ),
-                    })}
-                    disabledReason={blocked}
-                    onMark={() =>
-                      void mark(
-                        row.map(({ id }) => id),
-                        !currentRead,
-                      )
+                    canDismissReminder={
+                      e.kind === "reminder" &&
+                      attention.reminders.get(e.reference) === e.to_value
                     }
-                    {...(e.kind === "reminder" && {
-                      onDismissReminder:
-                        attention.reminders.get(e.reference) === e.to_value
-                          ? () => dismissReminder(e)
-                          : undefined,
-                      onSnooze: (choice: SnoozeChoice) =>
-                        void snooze(e, choice),
-                      snooze: (request: number) => (
-                        <Snooze
-                          entry={e}
-                          openRequest={request}
-                          disabled={!!blocked || pending}
-                          snooze={(choice) => snooze(e, choice)}
-                        />
-                      ),
-                    })}
+                    hasOpenRun={Boolean(openRun)}
+                    onOpenEntry={onOpenEntry}
+                    onMarkIds={onMarkIds}
+                    onSnoozeEntry={onSnoozeEntry}
+                    onDismissReviews={onDismissReviews}
+                    onDismissRun={onDismissRun}
+                    onDismissReminder={onDismissReminder}
+                    onOpenReviewSource={onOpenReviewSource}
+                    onCompleteReview={onCompleteReview}
+                    onAskForChange={onAskForChange}
                   />
                 );
               })}

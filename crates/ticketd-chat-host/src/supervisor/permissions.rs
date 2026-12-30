@@ -366,13 +366,14 @@ impl Supervisor {
     }
 
     /// Sends the changes held during a turn once no turn runs or is starting.
-    pub(super) fn send_held_settings(&mut self) {
+    /// Returns whether a held setting was dispatched.
+    pub(super) fn send_held_settings(&mut self) -> bool {
         if self.active.is_some()
             || self.dispatching.is_some()
             || self.unconfirmed_start.is_some()
             || self.setting_on_its_way()
         {
-            return;
+            return false;
         }
         let change = self.runtime.as_mut().and_then(|runtime| {
             runtime
@@ -385,6 +386,9 @@ impl Supervisor {
             change.state = SettingChangeState::Sent;
             let (setting, value) = (change.setting, change.value.clone());
             self.send_setting(setting, value);
+            true
+        } else {
+            false
         }
     }
 

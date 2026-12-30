@@ -1,3 +1,368 @@
 .ui-dialog [data-slot="command"][data-variant="palette"] {
   max-height: var(--palette-height);
 }
+
+.create-panel {
+  width: min(720px, calc(100vw - 32px));
+  max-width: min(720px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: 24px;
+}
+.panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+@media (max-width: 440px) {
+  .create-actions {
+    flex-wrap: wrap;
+  }
+}
+
+/* In a dialog a field's focus ring stands 1px off its fill. */
+.ui-dialog :is(.ui-input, .ui-select):focus-visible {
+  outline-offset: 1px;
+}
+
+/* Dialogs are anchored at the top and grow downward, so a result, a note or
+   a typed search never re-centres them (DESIGN.md section 11). */
+.ui-dialog {
+  --dialog-top: max(48px, 12vh);
+  transform-origin: 50% 0;
+  top: var(--dialog-top);
+  left: 50%;
+  translate: -50% 0;
+  width: min(512px, calc(100vw - 32px));
+  max-height: calc(100dvh - var(--dialog-top) - 16px);
+  overflow-y: auto;
+}
+.ui-dialog[data-size="default"] {
+  border-radius: var(--radius-tray);
+}
+.ui-dialog[data-size="sm"] {
+  width: min(480px, calc(100vw - 32px));
+}
+.ui-dialog[data-size="md"] {
+  width: min(640px, calc(100vw - 32px));
+}
+.ui-dialog[data-size="lg"] {
+  width: min(920px, calc(100vw - 32px));
+}
+.ui-dialog[data-size="viewer"] {
+  --dialog-top: 40px;
+  top: var(--dialog-top);
+  translate: -50% 0;
+  width: min(1200px, calc(100vw - 48px));
+  height: calc(100dvh - 64px);
+}
+@media (max-width: 879px) {
+  .ui-dialog[data-size="viewer"] {
+    --dialog-top: 12px;
+    width: calc(100vw - 24px);
+    height: calc(100dvh - 24px);
+  }
+}
+/* Command palette: centred by its full height, so the field keeps its place
+   while the results change. */
+.ui-dialog[data-size="palette"] {
+  --palette-height: min(612px, calc(100dvh - 32px));
+  --dialog-top: calc((100dvh - var(--palette-height)) / 2);
+  width: min(680px, calc(100vw - 32px));
+  background: var(--popover);
+  overflow: hidden;
+}
+.ui-overlay:has(+ .ui-dialog[data-size="palette"]) {
+  background: var(--scrim-soft);
+}
+
+/* Every dialog shell keeps its header and footer in place: a tall body (an
+   alert, a long review, the New ticket editor growing its toolbar) scrolls
+   inside instead of pushing the footer out. */
+.ui-dialog:has(.dialog-shell-form) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.dialog-shell-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.dialog-shell-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+/* One inset for every dialog: 16px, a 16/24 title, fields as 32px recessed
+   wells, a hairline above the footer. */
+.dialog-shell-header {
+  padding: 16px 48px 0 16px;
+}
+.dialog-shell-header:only-child,
+.dialog-shell-header:has(+ .dialog-shell-footer) {
+  padding-block-end: 16px;
+}
+.dialog-shell-header [data-slot="dialog-title"] {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+  letter-spacing: normal;
+}
+.dialog-shell-header [data-slot="dialog-description"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.dialog-shell-body {
+  padding: 16px;
+}
+.dialog-shell-body [data-slot="field-label"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+}
+:where(.dialog-shell-body)
+  :is(input.ui-input, textarea.ui-input, .ui-select):where(
+    :not([data-variant])
+  ) {
+  background: var(--recessed);
+  box-shadow: none;
+}
+:where(.dialog-shell-body) input.ui-input:where(:not([data-variant])) {
+  height: 32px;
+  padding-inline: 8px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+:where(.dialog-shell-body) .ui-select:where(:not([data-variant])) {
+  height: 32px;
+  padding-inline: 12px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+:where(.dialog-shell-body) textarea.ui-input:where(:not([data-variant])) {
+  min-height: 72px;
+  padding: 6px 8px;
+}
+.dialog-shell-footer .ui-button {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.dialog-shell-footer
+  .ui-button:not(.ui-button-primary, .ui-button-destructive) {
+  font-weight: 400;
+}
+.ui-dialog [data-slot="dialog-title"][data-has-lead] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ui-dialog [data-slot="dialog-title-icon"] {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.dialog-shell-note {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: right;
+  text-wrap: pretty;
+}
+.dialog-shell-body[data-boundary="divider"] {
+  margin-top: 20px;
+  border-top: 1px solid var(--group-hairline);
+}
+/* Search, create and Capture dim less than a confirm does. */
+.ui-overlay:is([data-surface="create"], [data-surface="modal-capture"]) {
+  background: var(--scrim-soft);
+}
+
+/* S06 and S09 share the shell while retaining their own fixed bands. */
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"]) {
+  --dialog-top: 96px;
+  width: min(560px, calc(100vw - 32px));
+  background: var(--popover);
+}
+.ui-dialog[data-surface="modal-capture"] {
+  width: min(760px, calc(100vw - 32px));
+}
+/* A short Agent dialog stands in the middle too, and keeps its own overlay. */
+.ui-dialog[data-surface="centered"] {
+  --dialog-top: 16px;
+  top: 50%;
+  translate: -50% -50%;
+  transform-origin: 50% 50%;
+  max-height: calc(100dvh - 32px);
+}
+.ui-dialog[data-surface="centered"] .dialog-shell-compact-header {
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+}
+/* New ticket stands in the middle of the window. */
+.ui-dialog[data-surface="create"] {
+  --dialog-top: 16px;
+  top: 50%;
+  translate: -50% -50%;
+  transform-origin: 50% 50%;
+  max-height: calc(100dvh - 32px);
+  width: min(640px, calc(100vw - 32px));
+}
+:where(.ui-dialog[data-surface="create"]) {
+  /* Excluding size properties cancels the glide; theme colors still win. */
+  transition-property: none;
+}
+.ui-dialog[data-surface="create"][data-resizing] {
+  interpolate-size: allow-keywords;
+  transition:
+    width var(--spring-smooth-t) var(--spring-smooth),
+    height var(--spring-smooth-t) var(--spring-smooth);
+}
+.ui-dialog[data-surface="create"][data-expanded] {
+  width: min(880px, calc(100vw - 32px));
+  height: min(800px, calc(100dvh - 32px));
+}
+.dialog-shell-compact-header [data-slot="dialog-title"] {
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+  font-weight: 500;
+  letter-spacing: normal;
+}
+.dialog-shell-compact-actions {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+/* A dialog's shortcut hint is set in the interface face, like its label. */
+.dialog-shell-footer .ui-button-key-hint {
+  font-family: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+/* A dialog's header buttons are 28px, smaller than a toolbar's. */
+.ui-dialog .dialog-shell-compact-actions .ui-button,
+.ui-dialog [data-slot="dialog-close"].ui-button[data-size="icon-sm"] {
+  width: 28px;
+  height: 28px;
+}
+.ui-dialog[data-surface="create"][data-expanded] .dialog-shell-body {
+  flex: 1;
+}
+.ui-dialog[data-surface="create"] .dialog-shell-note {
+  min-width: 0;
+}
+.ui-dialog[data-surface="capture"] .markdown-editor,
+.ui-dialog[data-surface="modal-capture"] .markdown-editor {
+  --text-editor: var(--text-doc);
+  --text-editor-line: var(--text-doc-line);
+  box-shadow: none;
+  background: transparent;
+}
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+  .rich-document {
+  padding: 0;
+  min-height: 24px;
+}
+@media (max-width: 480px) {
+  /* Share the first row with the actions while keeping their tab order. */
+  .ui-dialog[data-surface="modal-capture"] .dialog-shell-form {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, auto);
+  }
+  .ui-dialog[data-surface="modal-capture"] .dialog-shell-form > * {
+    grid-column: 1 / -1;
+  }
+  .ui-dialog[data-surface="modal-capture"] .dialog-shell-compact-header {
+    grid-area: 1 / 1;
+    align-self: center;
+    padding-right: 8px;
+  }
+  .ui-dialog[data-surface="modal-capture"] .dialog-shell-compact-actions {
+    position: static;
+    grid-area: 1 / 2;
+    justify-content: flex-end;
+    max-width: none;
+    padding: 4px 8px 4px 0;
+  }
+  .ui-dialog[data-surface="modal-capture"]
+    .dialog-shell-compact-actions
+    > .document-status {
+    display: inline-flex;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: visible;
+    white-space: normal;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+}
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+  .document-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  min-width: 0;
+}
+/* The modal's editable body scrolls below the title and meta line. Its
+   inset focus outline stays in sight when the prose extends past the fold. */
+.ui-dialog[data-surface="modal-capture"] .document-main {
+  overflow: visible;
+}
+.ui-dialog[data-surface="modal-capture"] .document-body {
+  min-height: 0;
+  overflow: auto;
+  margin-inline: -4px;
+  padding: 2px 4px;
+  border-radius: var(--radius);
+}
+.ui-dialog[data-surface="modal-capture"]
+  .document-body:has(.rich-document:focus-visible) {
+  outline: 2px solid var(--input-focus);
+  outline-offset: var(--focus-outline-inset);
+}
+.ui-dialog[data-surface="modal-capture"]
+  .markdown-editor:has(.rich-document:focus-visible) {
+  outline: none;
+}
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+  .dialog-shell-compact-header
+  [data-slot="dialog-title"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+  .dialog-shell-note {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+@media (pointer: coarse) {
+  .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+    .dialog-shell-compact-header {
+    height: 48px;
+  }
+  .dialog-shell-compact-actions {
+    top: 2px;
+    max-width: calc(100% - 154px);
+  }
+  .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
+    .dialog-shell-compact-actions {
+    top: 2px;
+  }
+  .dialog-shell-compact-actions > .document-status {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

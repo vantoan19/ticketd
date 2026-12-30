@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { tagCollectionSchema, type TagCollection } from "./ticket-tag-groups";
+import type { TagCollection } from "./ticket-tag-groups";
+import { tagCollectionZodSchema as tagCollectionSchema } from "./zod-shared";
 import { invoke } from "@/lib/api/bridge-failure";
 
 type TagMembership = { id: string; group_id: string | null };

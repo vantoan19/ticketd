@@ -18,7 +18,7 @@ import { SettingsStateProvider } from "@/features/settings/settings-state";
 import { SettingsView } from "@/features/settings/SettingsView";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
 import { agentSkillsClient } from "@/lib/api/agent-skills";
-import { browserClient } from "@/lib/api/browser";
+import { browserSupportClient } from "@/lib/api/browser-support";
 import { cliClient } from "@/lib/api/cli";
 import { sourcesClient } from "@/lib/api/sources";
 import { terminalClient, type TerminalSettings } from "@/lib/api/terminal";
@@ -246,7 +246,7 @@ test("shows inline load error with retry and compact save error while preserving
 });
 
 test("Settings shows Terminal in Preferences and Search on all platforms including Linux", async () => {
-  vi.spyOn(browserClient, "isSupported").mockResolvedValue(false);
+  vi.spyOn(browserSupportClient, "isSupported").mockResolvedValue(false);
   vi.spyOn(terminalClient, "settings").mockResolvedValue({
     default_folder: null,
   });

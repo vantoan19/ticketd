@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { readKey, type ReadSpec } from "./catalog";
@@ -24,10 +25,14 @@ export function useReadMany<V>(
 ) {
   const reads = useReads("useReadMany");
   const shown = useVisible() && active;
-  const unique = [...new Set(ids)];
-  const queries = useQueries(
-    {
-      queries: unique.map((id) => ({
+  const idsKey = ids.length === 0 ? "" : `\x01${ids.join("\0")}`;
+  const unique = useMemo(
+    () => (idsKey === "" ? [] : [...new Set(idsKey.slice(1).split("\0"))]),
+    [idsKey],
+  );
+  const queryOptions = useMemo(
+    () =>
+      unique.map((id) => ({
         queryKey: readKey(spec, id),
         queryFn: ({ signal }: { signal: AbortSignal }) =>
           reads.gate(
@@ -42,30 +47,28 @@ export function useReadMany<V>(
           ...("pollWhile" in spec && { pollWhile: spec.pollWhile }),
         },
       })),
+    [unique, spec, reads, shown],
+  );
+  const queries = useQueries(
+    {
+      queries: queryOptions,
     },
     reads.client,
   );
-  const outcomes = new Map(
-    unique.map((id, index) => [id, queries[index]] as const),
+  const outcomes = useMemo(
+    () => new Map(unique.map((id, index) => [id, queries[index]] as const)),
+    [unique, queries],
   );
-  const retry = useLatest(async (id?: string) => {
-    if (!shown) return;
-    const keys = id === undefined ? unique : [id];
-    await Promise.all(
-      keys.map((key) => {
-        const refetch = outcomes.get(key)?.refetch;
-        if (refetch) return reads.reread(readKey(spec, key), refetch);
-      }),
-    );
-  });
-  return {
-    shown,
-    value: (id: string) => outcomes.get(id)?.data,
-    current: (id: string) => {
+  const value = useCallback((id: string) => outcomes.get(id)?.data, [outcomes]);
+  const current = useCallback(
+    (id: string) => {
       const entry = outcomes.get(id);
       return Boolean(entry?.isSuccess && !entry.isStale);
     },
-    failure: (id: string) => {
+    [outcomes],
+  );
+  const failure = useCallback(
+    (id: string) => {
       const entry = outcomes.get(id);
       const error =
         entry?.error ??
@@ -77,6 +80,26 @@ export function useReadMany<V>(
             typeof spec.failure === "string" ? spec.failure : spec.failure(id),
           );
     },
-    retry,
-  };
+    [outcomes, reads, spec],
+  );
+  const retry = useLatest(async (id?: string) => {
+    if (!shown) return;
+    const keys = id === undefined ? unique : [id];
+    await Promise.all(
+      keys.map((key) => {
+        const refetch = outcomes.get(key)?.refetch;
+        if (refetch) return reads.reread(readKey(spec, key), refetch);
+      }),
+    );
+  });
+  return useMemo(
+    () => ({
+      shown,
+      value,
+      current,
+      failure,
+      retry,
+    }),
+    [shown, value, current, failure, retry],
+  );
 }

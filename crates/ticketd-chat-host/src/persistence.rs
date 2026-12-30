@@ -19,6 +19,11 @@ use crate::{TurnEnding, WorkspaceOpener};
 
 const MAX_PENDING_BATCHES: usize = 4096;
 pub(crate) const MAX_PENDING_BYTES: usize = 32 * 1024 * 1024;
+const MAX_CACHED_BATCHES: usize = 64;
+const MAX_CACHED_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_DRAIN_BATCH_ENTRIES: usize = 16;
+const MAX_REPLAY_BATCH_ENTRIES: usize = 64;
+pub(crate) const MAX_DRAIN_BATCH_BYTES: usize = 1024 * 1024;
 const WORKSPACE_RETRY: Duration = Duration::from_millis(125);
 const WORKSPACE_CHANGED: &str = "The Workspace changed while this Chat was running.";
 const LIMIT_REACHED: &str = "Chat history waiting to save reached its local limit. Wait for the Workspace to become writable, then retry storage.";
@@ -71,15 +76,107 @@ impl PendingObservation {
         };
         Ok(applied.sub_agent_replies)
     }
+
+    fn apply_batch(
+        entries: &[Self],
+        workspace: &mut Workspace,
+        lifecycle: &HostLifecycle,
+    ) -> Result<Vec<(String, bool)>, Error> {
+        let Some((first, rest)) = entries.split_first() else {
+            return Ok(Vec::new());
+        };
+        if rest.is_empty() {
+            return first.apply(workspace, lifecycle);
+        }
+        let durable: Vec<&JournaledChatBatch> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Self::Durable(entry) => Some(entry.as_ref()),
+                #[cfg(any(test, feature = "test-support"))]
+                Self::Memory { .. } => None,
+            })
+            .collect();
+        if durable.len() == entries.len() {
+            let applied = workspace.apply_journaled_chat_batches_with_replies(&durable)?;
+            return Ok(applied
+                .into_iter()
+                .flat_map(|item| item.sub_agent_replies)
+                .collect());
+        }
+        let mut replies = Vec::new();
+        for entry in entries {
+            replies.extend(entry.apply(workspace, lifecycle)?);
+        }
+        Ok(replies)
+    }
+}
+
+type WorkspaceWatch = Arc<dyn Fn() -> Result<bool, Error> + Send + Sync>;
+type WorkspaceMatcher = Arc<dyn Fn(&Workspace) -> Result<bool, Error> + Send + Sync>;
+
+pub(crate) type EncodedBatch = (Arc<ChatObservationBatch>, Arc<[u8]>);
+
+pub(crate) struct WorkspaceBinding {
+    still_at_path: WorkspaceWatch,
+    matches_workspace: WorkspaceMatcher,
+}
+
+impl WorkspaceBinding {
+    fn still_at_path(&self) -> Result<bool, Error> {
+        (self.still_at_path)()
+    }
+
+    fn matches_workspace(&self, workspace: &Workspace) -> Result<bool, Error> {
+        (self.matches_workspace)(workspace)
+    }
 }
 
 pub(crate) trait PendingStore: Send {
     fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error>;
+    fn accept_encoded(
+        &mut self,
+        generation: u64,
+        batch: Arc<ChatObservationBatch>,
+        _encoded: &[u8],
+    ) -> Result<u64, Error> {
+        self.accept(generation, &batch)
+    }
+    fn accept_encoded_batch(
+        &mut self,
+        generation: u64,
+        entries: &[EncodedBatch],
+    ) -> Result<Vec<u64>, Error> {
+        let mut positions = Vec::with_capacity(entries.len());
+        for (batch, encoded) in entries {
+            match self.accept_encoded(generation, batch.clone(), encoded) {
+                Ok(position) => positions.push(position),
+                Err(_) if !positions.is_empty() => break,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(positions)
+    }
     fn max_batch_bytes(&self) -> usize {
         MAX_PENDING_BYTES
     }
     fn first(&self) -> Result<Option<PendingObservation>, Error>;
+    fn peek_batch(
+        &self,
+        max_entries: usize,
+        _max_bytes: usize,
+    ) -> Result<Vec<PendingObservation>, Error> {
+        if max_entries == 0 {
+            return Ok(Vec::new());
+        }
+        Ok(self.first()?.into_iter().collect())
+    }
     fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error>;
+    fn committed_batch(&mut self, entries: &[PendingObservation]) -> Result<(), Error> {
+        for entry in entries {
+            self.committed(entry)?;
+        }
+        Ok(())
+    }
 
     fn check_writable(&mut self) -> Result<(), Error> {
         Ok(())
@@ -89,12 +186,12 @@ pub(crate) trait PendingStore: Send {
         Ok(true)
     }
 
-    fn matches_workspace(&self, _workspace: &Workspace) -> Result<bool, Error> {
-        Ok(true)
+    fn workspace_binding(&self) -> Option<Arc<WorkspaceBinding>> {
+        None
     }
 
-    fn verify_admission_target(&self) -> Result<(), Error> {
-        Ok(())
+    fn matches_workspace(&self, _workspace: &Workspace) -> Result<bool, Error> {
+        Ok(true)
     }
 
     fn rebind(&mut self, _workspace: &Workspace) -> Result<(), Error> {
@@ -108,6 +205,8 @@ pub(crate) type BeforeCleanup = Box<dyn Fn(&ChatObservationBatch) + Send>;
 pub(crate) struct DurableStore {
     journal: ChatJournal,
     max_bytes: usize,
+    cached: HashMap<u64, (Arc<ChatObservationBatch>, usize)>,
+    cached_bytes: usize,
     #[cfg(any(test, feature = "test-support"))]
     before_cleanup: Option<BeforeCleanup>,
 }
@@ -121,9 +220,20 @@ impl DurableStore {
         Ok(Self {
             journal: ChatJournal::open_without_busy_wait(workspace, max_bytes)?,
             max_bytes,
+            cached: HashMap::new(),
+            cached_bytes: 0,
             #[cfg(any(test, feature = "test-support"))]
             before_cleanup,
         })
+    }
+
+    fn cache_batch(&mut self, position: u64, batch: Arc<ChatObservationBatch>, bytes: usize) {
+        if self.cached.len() < MAX_CACHED_BATCHES
+            && bytes <= MAX_CACHED_BYTES.saturating_sub(self.cached_bytes)
+        {
+            self.cached_bytes += bytes;
+            self.cached.insert(position, (batch, bytes));
+        }
     }
 }
 
@@ -136,10 +246,60 @@ impl PendingStore for DurableStore {
         self.journal.accept(batch)
     }
 
+    fn accept_encoded(
+        &mut self,
+        _generation: u64,
+        batch: Arc<ChatObservationBatch>,
+        encoded: &[u8],
+    ) -> Result<u64, Error> {
+        let position = self.journal.accept_encoded(encoded)?;
+        self.cache_batch(position, batch, encoded.len());
+        Ok(position)
+    }
+
+    fn accept_encoded_batch(
+        &mut self,
+        _generation: u64,
+        entries: &[EncodedBatch],
+    ) -> Result<Vec<u64>, Error> {
+        let payloads: Vec<&[u8]> = entries
+            .iter()
+            .map(|(_, encoded)| encoded.as_ref())
+            .collect();
+        let positions = self.journal.accept_encoded_batch(&payloads)?;
+        for ((batch, encoded), &position) in entries.iter().zip(&positions) {
+            self.cache_batch(position, batch.clone(), encoded.len());
+        }
+        Ok(positions)
+    }
+
     fn first(&self) -> Result<Option<PendingObservation>, Error> {
         self.journal
-            .first()
+            .first_cached(|position| self.cached.get(&position).map(|(batch, _)| batch.clone()))
             .map(|pending| pending.map(|entry| PendingObservation::Durable(Arc::new(entry))))
+    }
+
+    fn peek_batch(
+        &self,
+        max_entries: usize,
+        max_bytes: usize,
+    ) -> Result<Vec<PendingObservation>, Error> {
+        #[cfg(any(test, feature = "test-support"))]
+        let max_entries = if self.before_cleanup.is_some() {
+            max_entries.min(1)
+        } else {
+            max_entries
+        };
+        self.journal
+            .peek_batch_cached(max_entries, max_bytes, |position| {
+                self.cached.get(&position).map(|(batch, _)| batch.clone())
+            })
+            .map(|entries| {
+                entries
+                    .into_iter()
+                    .map(|entry| PendingObservation::Durable(Arc::new(entry)))
+                    .collect()
+            })
     }
 
     fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error> {
@@ -147,7 +307,38 @@ impl PendingStore for DurableStore {
         if let Some(before_cleanup) = &self.before_cleanup {
             before_cleanup(entry.batch());
         }
-        self.journal.confirm(entry.position())
+        self.journal.confirm(entry.position())?;
+        if let Some((_, bytes)) = self.cached.remove(&entry.position()) {
+            self.cached_bytes -= bytes;
+        }
+        Ok(())
+    }
+
+    fn committed_batch(&mut self, entries: &[PendingObservation]) -> Result<(), Error> {
+        let Some((first, rest)) = entries.split_first() else {
+            return Ok(());
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        if self.before_cleanup.is_some() {
+            for entry in entries {
+                self.committed(entry)?;
+            }
+            return Ok(());
+        }
+        if rest.is_empty() {
+            return self.committed(first);
+        }
+        let last = rest
+            .last()
+            .map_or(first.position(), PendingObservation::position);
+        self.journal
+            .confirm_batch(first.position(), last, entries.len())?;
+        for entry in entries {
+            if let Some((_, bytes)) = self.cached.remove(&entry.position()) {
+                self.cached_bytes -= bytes;
+            }
+        }
+        Ok(())
     }
 
     fn check_writable(&mut self) -> Result<(), Error> {
@@ -158,15 +349,20 @@ impl PendingStore for DurableStore {
         self.journal.workspace_still_at_path()
     }
 
+    fn workspace_binding(&self) -> Option<Arc<WorkspaceBinding>> {
+        Some(Arc::new(WorkspaceBinding {
+            still_at_path: self.journal.workspace_watch(),
+            matches_workspace: self.journal.workspace_matcher(),
+        }))
+    }
+
     fn matches_workspace(&self, workspace: &Workspace) -> Result<bool, Error> {
         workspace.matches_chat_journal(&self.journal)
     }
 
-    fn verify_admission_target(&self) -> Result<(), Error> {
-        self.journal.verify_admission_target()
-    }
-
     fn rebind(&mut self, workspace: &Workspace) -> Result<(), Error> {
+        self.cached.clear();
+        self.cached_bytes = 0;
         self.journal.rebind(workspace)
     }
 }
@@ -177,9 +373,17 @@ pub(crate) fn replay_before_reconciliation(
     lifecycle: &HostLifecycle,
 ) -> Result<(), Error> {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while let Some(entry) = replay_with_retry(deadline, || store.first())? {
-        replay_with_retry(deadline, || entry.apply(workspace, lifecycle))?;
-        replay_with_retry(deadline, || store.committed(&entry))?;
+    loop {
+        let entries = replay_with_retry(deadline, || {
+            store.peek_batch(MAX_REPLAY_BATCH_ENTRIES, MAX_DRAIN_BATCH_BYTES)
+        })?;
+        if entries.is_empty() {
+            break;
+        }
+        replay_with_retry(deadline, || {
+            PendingObservation::apply_batch(&entries, workspace, lifecycle)
+        })?;
+        replay_with_retry(deadline, || store.committed_batch(&entries))?;
     }
     replay_with_retry(deadline, || store.check_writable())?;
     let restarted = TurnEnding::ContactLost(Some("ticketd was restarted".to_owned()));
@@ -243,24 +447,42 @@ impl PendingStore for MemoryStore {
 
     fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error> {
         let bytes = batch_bytes(batch)?;
-        if self.pending.len() >= MAX_PENDING_BATCHES || bytes > self.max_bytes - self.bytes {
-            return Err(Error::ChatJournal(LIMIT_REACHED.into()));
-        }
-        self.latest += 1;
-        self.bytes += bytes;
-        self.pending.push_back((
-            PendingObservation::Memory {
-                position: self.latest,
-                generation,
-                batch: Arc::new(batch.clone()),
-            },
-            bytes,
-        ));
-        Ok(self.latest)
+        self.accept_with_len(generation, Arc::new(batch.clone()), bytes)
+    }
+
+    fn accept_encoded(
+        &mut self,
+        generation: u64,
+        batch: Arc<ChatObservationBatch>,
+        encoded: &[u8],
+    ) -> Result<u64, Error> {
+        self.accept_with_len(generation, batch, encoded.len())
     }
 
     fn first(&self) -> Result<Option<PendingObservation>, Error> {
         Ok(self.pending.front().map(|(entry, _)| entry.clone()))
+    }
+
+    fn peek_batch(
+        &self,
+        max_entries: usize,
+        max_bytes: usize,
+    ) -> Result<Vec<PendingObservation>, Error> {
+        if max_entries == 0 {
+            return Ok(Vec::new());
+        }
+        let mut entries = Vec::new();
+        let mut total_bytes = 0usize;
+        for (entry, bytes) in &self.pending {
+            if entries.len() >= max_entries
+                || (!entries.is_empty() && total_bytes.saturating_add(*bytes) > max_bytes)
+            {
+                break;
+            }
+            total_bytes = total_bytes.saturating_add(*bytes);
+            entries.push(entry.clone());
+        }
+        Ok(entries)
     }
 
     fn committed(&mut self, entry: &PendingObservation) -> Result<(), Error> {
@@ -277,15 +499,48 @@ impl PendingStore for MemoryStore {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl MemoryStore {
+    fn accept_with_len(
+        &mut self,
+        generation: u64,
+        batch: Arc<ChatObservationBatch>,
+        bytes: usize,
+    ) -> Result<u64, Error> {
+        if self.pending.len() >= MAX_PENDING_BATCHES || bytes > self.max_bytes - self.bytes {
+            return Err(Error::ChatJournal(LIMIT_REACHED.into()));
+        }
+        self.latest += 1;
+        self.bytes += bytes;
+        self.pending.push_back((
+            PendingObservation::Memory {
+                position: self.latest,
+                generation,
+                batch,
+            },
+            bytes,
+        ));
+        Ok(self.latest)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
 fn batch_bytes(batch: &ChatObservationBatch) -> Result<usize, Error> {
     serde_json::to_vec(batch)
         .map(|payload| payload.len())
         .map_err(|error| Error::ChatJournal(format!("Chat history could not be encoded: {error}")))
 }
 
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Admission {
     Accepted(u64),
+    Busy,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum BatchAdmission {
+    Accepted(Vec<u64>),
     Busy,
 }
 
@@ -362,6 +617,7 @@ pub(crate) struct Persistence {
     // Take the store before state when an operation needs both. SQLite calls keep
     // the journal binding serialized without holding the drain state lock.
     store: Mutex<Box<dyn PendingStore>>,
+    watched_workspace: Mutex<Option<Arc<WorkspaceBinding>>>,
     max_batch_bytes: usize,
     state: Mutex<State>,
     active_drains: watch::Sender<usize>,
@@ -378,9 +634,11 @@ impl Persistence {
         receipt_reader: ChatReceiptReader,
         store: Box<dyn PendingStore>,
     ) -> Arc<Self> {
+        let watched_workspace = store.workspace_binding();
         Arc::new(Self {
             max_batch_bytes: store.max_batch_bytes(),
             store: Mutex::new(store),
+            watched_workspace: Mutex::new(watched_workspace),
             state: Mutex::new(State {
                 draining: false,
                 drain_paused: false,
@@ -472,12 +730,14 @@ impl Persistence {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn try_accept(
         self: &Arc<Self>,
         generation: u64,
-        batch: &ChatObservationBatch,
+        batch: Arc<ChatObservationBatch>,
+        encoded: Option<&[u8]>,
     ) -> Result<Admission, String> {
-        let result = self.try_accept_batch(generation, batch);
+        let result = self.try_accept_batch(generation, batch.clone(), encoded);
         if let Err(error) = &result {
             let mut replies = self.state();
             for id in batch.sub_agent_reply_ids() {
@@ -491,10 +751,12 @@ impl Persistence {
         result
     }
 
+    #[cfg(test)]
     fn try_accept_batch(
         self: &Arc<Self>,
         generation: u64,
-        batch: &ChatObservationBatch,
+        batch: Arc<ChatObservationBatch>,
+        encoded: Option<&[u8]>,
     ) -> Result<Admission, String> {
         if generation != self.lifecycle.workspace_generation() {
             return Err(WORKSPACE_CHANGED.into());
@@ -517,18 +779,16 @@ impl Persistence {
                 return Err(error.clone());
             }
         }
-        if let Err(error) = store.verify_admission_target() {
-            if error.kind() == FailureKind::WorkspaceLocked {
-                return Ok(Admission::Busy);
-            }
-            return Err(self.fail_admission(batch, &error));
-        }
-        let position = match store.accept(generation, batch) {
+        let accepted = match encoded {
+            Some(bytes) => store.accept_encoded(generation, batch.clone(), bytes),
+            None => store.accept(generation, &batch),
+        };
+        let position = match accepted {
             Ok(position) => position,
             Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
                 return Ok(Admission::Busy);
             }
-            Err(error) => return Err(self.fail_admission(batch, &error)),
+            Err(error) => return Err(self.fail_admission(&batch, &error)),
         };
         let mut state = self.state();
         state.accepted = position;
@@ -541,6 +801,78 @@ impl Persistence {
         Ok(Admission::Accepted(position))
     }
 
+    pub(crate) fn try_accept_many(
+        self: &Arc<Self>,
+        generation: u64,
+        entries: Vec<EncodedBatch>,
+    ) -> Result<BatchAdmission, String> {
+        let result = self.try_accept_many_batches(generation, &entries);
+        if let Err(error) = &result {
+            let mut replies = self.state();
+            for (batch, _) in &entries {
+                for id in batch.sub_agent_reply_ids() {
+                    if let Some(pending) = replies.sub_agent_replies.remove(id) {
+                        let _ = pending
+                            .reply
+                            .send(Err(HostError::StorageFailed(error.clone())));
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    fn try_accept_many_batches(
+        self: &Arc<Self>,
+        generation: u64,
+        entries: &[EncodedBatch],
+    ) -> Result<BatchAdmission, String> {
+        let Some((first_batch, _)) = entries.first() else {
+            return Ok(BatchAdmission::Accepted(Vec::new()));
+        };
+        if generation != self.lifecycle.workspace_generation() {
+            return Err(WORKSPACE_CHANGED.into());
+        }
+        let mut store = match self.store.try_lock() {
+            Ok(store) => store,
+            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(TryLockError::WouldBlock) => return Ok(BatchAdmission::Busy),
+        };
+        if generation != self.lifecycle.workspace_generation() {
+            return Err(WORKSPACE_CHANGED.into());
+        }
+        {
+            let report = self.confirmation.borrow();
+            if let Some(error) = report
+                .failure
+                .as_ref()
+                .or(report.admission_failure.as_ref())
+            {
+                return Err(error.clone());
+            }
+        }
+        let positions = match store.accept_encoded_batch(generation, entries) {
+            Ok(positions) => positions,
+            Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
+                return Ok(BatchAdmission::Busy);
+            }
+            Err(error) => return Err(self.fail_admission(first_batch, &error)),
+        };
+        if let Some(&last_position) = positions.last() {
+            let mut state = self.state();
+            state.accepted = last_position;
+            for (batch, _) in entries.iter().take(positions.len()) {
+                for id in batch.sub_agent_reply_ids() {
+                    if let Some(pending) = state.sub_agent_replies.get_mut(id) {
+                        pending.admitted = true;
+                    }
+                }
+            }
+            self.start(&mut state);
+        }
+        Ok(BatchAdmission::Accepted(positions))
+    }
+
     pub(crate) fn recovery_batch_limit(&self) -> usize {
         self.max_batch_bytes.min(MAX_PENDING_BYTES)
     }
@@ -549,8 +881,11 @@ impl Persistence {
         self: &Arc<Self>,
         generation: u64,
         batch: &ChatObservationBatch,
-    ) -> Result<DeferredObservationBudget, String> {
-        let bytes = batch_bytes(batch).map_err(|error| error.to_string())?;
+    ) -> Result<(DeferredObservationBudget, Arc<[u8]>), String> {
+        let encoded: Arc<[u8]> = serde_json::to_vec(batch)
+            .map_err(|error| format!("Chat history could not be encoded: {error}"))?
+            .into();
+        let bytes = encoded.len();
         let mut state = self.state();
         if generation != self.lifecycle.workspace_generation() {
             return Err(WORKSPACE_CHANGED.into());
@@ -568,11 +903,14 @@ impl Persistence {
         }
         state.deferred_batches += 1;
         state.deferred_bytes += bytes;
-        Ok(DeferredObservationBudget {
-            persistence: self.clone(),
-            epoch: state.epoch,
-            bytes,
-        })
+        Ok((
+            DeferredObservationBudget {
+                persistence: self.clone(),
+                epoch: state.epoch,
+                bytes,
+            },
+            encoded,
+        ))
     }
 
     fn fail_admission(&self, batch: &ChatObservationBatch, error: &Error) -> String {
@@ -673,60 +1011,315 @@ impl Persistence {
     }
 
     async fn drain(self: &Arc<Self>, epoch: u64) {
+        let mut next_entries: Vec<PendingObservation> = Vec::new();
+        let mut waiting: Option<Instant> = None;
         loop {
             if !self.continue_drain(epoch) {
                 return;
             }
+            let initial = std::mem::take(&mut next_entries);
             let persistence = self.clone();
-            let first = tokio::task::spawn_blocking(move || {
-                let store = persistence.store();
-                if !persistence.continue_drain(epoch) {
-                    return Ok(None);
-                }
-                let first = store.first()?;
-                if first.is_none() {
-                    // Serialize the idle transition with acceptance, so a newly
-                    // accepted batch always sees a drain running or starts one.
-                    persistence.state().draining = false;
-                }
-                Ok::<_, Error>(first)
-            })
-            .await;
-            let error = match first {
-                Ok(Ok(Some(entry))) => {
-                    let span = tracing::debug_span!(parent: None, "apply_chat_observations",
-                        chat_id = %entry.batch().chat_id, position = entry.position());
-                    if !self.apply(entry, span, epoch).await {
-                        return;
+            let step =
+                tokio::task::spawn_blocking(move || persistence.drain_batch(initial, epoch)).await;
+            let step = match step {
+                Ok(step) => step,
+                Err(error) => {
+                    let mut state = self.state();
+                    if state.epoch == epoch {
+                        self.fail(&mut state, error.to_string());
                     }
-                    continue;
+                    return;
                 }
-                Ok(Ok(None)) => return,
-                Ok(Err(error)) if error.kind() == FailureKind::WorkspaceLocked => {
-                    sleep(WORKSPACE_RETRY).await;
-                    continue;
-                }
-                Ok(Err(error)) => {
-                    tracing::error!(
-                        error_kind = error.diagnostic_name(),
-                        "chat backlog could not be read"
-                    );
-                    error.to_string()
-                }
-                Err(error) => error.to_string(),
             };
-            let mut state = self.state();
-            if state.epoch == epoch {
-                self.fail(&mut state, error);
+            match step {
+                DrainStep::Done { confirmed, span } => {
+                    if confirmed && let Some(started) = waiting.take() {
+                        let log_resumed = || {
+                            tracing::info!(
+                                wait_ms = started.elapsed().as_millis(),
+                                pending_batches = 0u64,
+                                "chat save resumed"
+                            );
+                        };
+                        if let Some(span) = span {
+                            span.in_scope(log_resumed);
+                        } else {
+                            log_resumed();
+                        }
+                    }
+                    return;
+                }
+                DrainStep::Continue {
+                    next,
+                    remaining,
+                    span,
+                } => {
+                    if let Some(started) = waiting.take() {
+                        span.in_scope(|| {
+                            tracing::info!(
+                                wait_ms = started.elapsed().as_millis(),
+                                pending_batches = remaining,
+                                "chat save resumed"
+                            )
+                        });
+                    }
+                    next_entries = next;
+                }
+                DrainStep::PollLocked => {
+                    sleep(WORKSPACE_RETRY).await;
+                }
+                DrainStep::ApplyLocked {
+                    entries,
+                    operation,
+                    span,
+                } => {
+                    {
+                        let state = self.state();
+                        if state.epoch != epoch {
+                            return;
+                        }
+                        let position = entries.first().map_or(0, PendingObservation::position);
+                        self.record_wait(&mut waiting, &state, &span, operation, position);
+                    }
+                    next_entries = entries;
+                    sleep(WORKSPACE_RETRY).await;
+                }
+                DrainStep::ConfirmLocked { entries, span } => {
+                    {
+                        let state = self.state();
+                        if state.epoch != epoch {
+                            return;
+                        }
+                        let position = entries.first().map_or(0, PendingObservation::position);
+                        self.record_wait(&mut waiting, &state, &span, "confirm", position);
+                    }
+                    sleep(WORKSPACE_RETRY).await;
+                    match self
+                        .confirm_pending(entries, &mut waiting, span, epoch)
+                        .await
+                    {
+                        ApplyNext::Next(next) => {
+                            next_entries = next;
+                        }
+                        ApplyNext::Poll => {}
+                        ApplyNext::Done => return,
+                    }
+                }
+                DrainStep::Failed {
+                    operation,
+                    error,
+                    span,
+                } => {
+                    let log_failure = || match operation {
+                        "poll" => tracing::error!(
+                            error_kind = error.diagnostic_name(),
+                            "chat backlog could not be read"
+                        ),
+                        "confirm" => tracing::error!(
+                            error_kind = error.diagnostic_name(),
+                            "chat journal could not confirm the saved batch"
+                        ),
+                        _ => tracing::error!(
+                            operation,
+                            error_kind = error.diagnostic_name(),
+                            "chat save failed"
+                        ),
+                    };
+                    if let Some(span) = span {
+                        span.in_scope(log_failure);
+                    } else {
+                        log_failure();
+                    }
+                    let mut state = self.state();
+                    if state.epoch == epoch {
+                        self.fail(&mut state, error.to_string());
+                    }
+                    return;
+                }
             }
-            return;
         }
     }
 
+    fn drain_batch(self: &Arc<Self>, initial: Vec<PendingObservation>, epoch: u64) -> DrainStep {
+        let entries = if !initial.is_empty() {
+            initial
+        } else {
+            let store = self.store();
+            if !self.continue_drain(epoch) {
+                return DrainStep::Done {
+                    confirmed: false,
+                    span: None,
+                };
+            }
+            match store.peek_batch(MAX_DRAIN_BATCH_ENTRIES, MAX_DRAIN_BATCH_BYTES) {
+                Ok(entries) if !entries.is_empty() => entries,
+                Ok(_) => {
+                    // Serialize the idle transition with acceptance, so a newly
+                    // accepted batch always sees a drain running or starts one.
+                    self.state().draining = false;
+                    return DrainStep::Done {
+                        confirmed: false,
+                        span: None,
+                    };
+                }
+                Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
+                    return DrainStep::PollLocked;
+                }
+                Err(error) => {
+                    return DrainStep::Failed {
+                        operation: "poll",
+                        error,
+                        span: None,
+                    };
+                }
+            }
+        };
+        let Some(first) = entries.first() else {
+            return DrainStep::Done {
+                confirmed: false,
+                span: None,
+            };
+        };
+        let span = tracing::debug_span!(
+            parent: None,
+            "apply_chat_observations",
+            chat_id = %first.batch().chat_id,
+            position = first.position()
+        );
+        span.clone().in_scope(|| {
+            let mut workspace = match (self.open)() {
+                Ok(workspace) => workspace,
+                Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
+                    return DrainStep::ApplyLocked {
+                        entries,
+                        operation: "checkout",
+                        span,
+                    };
+                }
+                Err(error) => {
+                    return DrainStep::Failed {
+                        operation: "checkout",
+                        error,
+                        span: Some(span),
+                    };
+                }
+            };
+            if !self.continue_drain(epoch) {
+                return DrainStep::Done {
+                    confirmed: false,
+                    span: Some(span),
+                };
+            }
+            let replies =
+                match PendingObservation::apply_batch(&entries, &mut workspace, &self.lifecycle) {
+                    Ok(replies) => replies,
+                    Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
+                        return DrainStep::ApplyLocked {
+                            entries,
+                            operation: "apply",
+                            span,
+                        };
+                    }
+                    Err(error) => {
+                        return DrainStep::Failed {
+                            operation: "apply",
+                            error,
+                            span: Some(span),
+                        };
+                    }
+                };
+            drop(workspace);
+            {
+                let mut state = self.state();
+                if state.epoch != epoch {
+                    return DrainStep::Done {
+                        confirmed: false,
+                        span: Some(span),
+                    };
+                }
+                for (id, accepted) in replies {
+                    if let Some(pending) = state.sub_agent_replies.remove(&id) {
+                        let _ = pending.reply.send(Ok(accepted));
+                    }
+                }
+            }
+            let last_position = entries.last().map_or(0, PendingObservation::position);
+            let (more, remaining, next) = {
+                let mut store = self.store();
+                if !self.continue_drain(epoch) {
+                    return DrainStep::Done {
+                        confirmed: false,
+                        span: Some(span),
+                    };
+                }
+                if let Err(error) = store.committed_batch(&entries) {
+                    if error.kind() == FailureKind::WorkspaceLocked {
+                        return DrainStep::ConfirmLocked { entries, span };
+                    }
+                    return DrainStep::Failed {
+                        operation: "confirm",
+                        error,
+                        span: Some(span),
+                    };
+                }
+                // An append updates accepted and starts the drain under `state`.
+                // Holding `store` serializes the idle transition, and releasing
+                // `state` before peeking keeps SQLite calls off the state lock.
+                let (more, remaining) = {
+                    let mut state = self.state();
+                    if state.epoch != epoch {
+                        return DrainStep::Done {
+                            confirmed: true,
+                            span: Some(span),
+                        };
+                    }
+                    let more = state.accepted > last_position && !state.drain_paused;
+                    let remaining = state.accepted.saturating_sub(last_position);
+                    state.draining = more;
+                    self.confirmation.send_modify(|report| {
+                        report.committed = last_position;
+                        report.waiting_for_workspace = false;
+                        report.failure = None;
+                    });
+                    (more, remaining)
+                };
+                let next = if more {
+                    store
+                        .peek_batch(MAX_DRAIN_BATCH_ENTRIES, MAX_DRAIN_BATCH_BYTES)
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                (more, remaining, next)
+            };
+            if !more {
+                DrainStep::Done {
+                    confirmed: true,
+                    span: Some(span),
+                }
+            } else {
+                DrainStep::Continue {
+                    next,
+                    remaining,
+                    span,
+                }
+            }
+        })
+    }
+
     pub(crate) fn needs_rebind(&self) -> Result<bool, Error> {
-        let store = self.store();
-        let recovering = self.state().recovering;
-        Ok(recovering || !store.workspace_still_at_path()?)
+        if self.state().recovering {
+            return Ok(true);
+        }
+        let binding = self
+            .watched_workspace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match binding {
+            Some(binding) => Ok(!binding.still_at_path()?),
+            None => Ok(!self.store().workspace_still_at_path()?),
+        }
     }
 
     pub(crate) fn workspace_opener(self: &Arc<Self>, generation: u64) -> WorkspaceOpener {
@@ -740,9 +1333,16 @@ impl Persistence {
 
     fn verify_workspace(&self, workspace: &Workspace, generation: u64) -> Result<(), Error> {
         // A replacement advances the generation before installing its binding.
-        if self.store().matches_workspace(workspace)?
-            && self.lifecycle.workspace_generation() == generation
-        {
+        let binding = self
+            .watched_workspace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let matches = match binding {
+            Some(binding) => binding.matches_workspace(workspace)?,
+            None => self.store().matches_workspace(workspace)?,
+        };
+        if matches && self.lifecycle.workspace_generation() == generation {
             Ok(())
         } else {
             Err(Error::ChatJournal(WORKSPACE_CHANGED.into()))
@@ -767,6 +1367,10 @@ impl Persistence {
                 }
             }
             store.rebind(workspace)?;
+            *self
+                .watched_workspace
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = store.workspace_binding();
         }
         if self.state().recovering {
             replay_before_reconciliation(workspace, store.as_mut(), &self.lifecycle)?;
@@ -799,120 +1403,91 @@ impl Persistence {
         }
     }
 
-    async fn apply(
+    async fn confirm_pending(
         self: &Arc<Self>,
-        entry: PendingObservation,
+        entries: Vec<PendingObservation>,
+        waiting: &mut Option<Instant>,
         span: tracing::Span,
         epoch: u64,
-    ) -> bool {
-        let mut waiting = None;
-        loop {
-            if !self.continue_drain(epoch) {
-                return false;
-            }
-            let open = self.open.clone();
-            let pending = entry.clone();
-            let lifecycle = self.lifecycle.clone();
-            let attempt = tokio::task::spawn_blocking(move || {
-                let mut workspace = open().map_err(|error| ("checkout", error))?;
-                pending
-                    .apply(&mut workspace, &lifecycle)
-                    .map_err(|error| ("apply", error))
-            })
-            .instrument(span.clone())
-            .await;
-            match attempt {
-                Ok(Ok(replies)) => {
-                    let mut state = self.state();
-                    if state.epoch != epoch {
-                        return false;
-                    }
-                    for (id, accepted) in replies {
-                        if let Some(pending) = state.sub_agent_replies.remove(&id) {
-                            let _ = pending.reply.send(Ok(accepted));
-                        }
-                    }
-                    break;
-                }
-                Ok(Err((operation, error))) if error.kind() == FailureKind::WorkspaceLocked => {
-                    {
-                        let state = self.state();
-                        if state.epoch != epoch {
-                            return false;
-                        }
-                        self.record_wait(&mut waiting, &state, &span, operation, entry.position());
-                    }
-                    sleep(WORKSPACE_RETRY).await;
-                }
-                Ok(Err((operation, error))) => {
-                    span.in_scope(|| {
-                        tracing::error!(
-                            operation,
-                            error_kind = error.diagnostic_name(),
-                            "chat save failed"
-                        );
-                    });
-                    let mut state = self.state();
-                    if state.epoch == epoch {
-                        self.fail(&mut state, error.to_string());
-                    }
-                    return false;
-                }
-                Err(error) => {
-                    let mut state = self.state();
-                    if state.epoch == epoch {
-                        self.fail(&mut state, error.to_string());
-                    }
-                    return false;
-                }
-            }
-        }
-        // The Workspace receipt has committed. Retry the same journal entry,
+    ) -> ApplyNext {
+        let first_position = entries.first().map_or(0, PendingObservation::position);
+        let last_position = entries.last().map_or(0, PendingObservation::position);
+        // The Workspace receipt has committed. Retry the same journal entries,
         // allowing a replacement to advance the epoch between attempts.
         loop {
             let persistence = self.clone();
-            let pending = entry.clone();
+            let pending = entries.clone();
             let confirmation = tokio::task::spawn_blocking(move || {
                 let mut store = persistence.store();
                 if !persistence.continue_drain(epoch) {
-                    return None;
+                    return Ok::<_, Error>(ConfirmOutcome::Stopped);
                 }
-                Some(store.committed(&pending))
+                store.committed_batch(&pending)?;
+                // An append updates accepted and starts the drain under `state`.
+                // Holding `store` serializes the idle transition, and releasing
+                // `state` before peeking keeps SQLite calls off the state lock.
+                let (more, remaining) = {
+                    let mut state = persistence.state();
+                    if state.epoch != epoch {
+                        return Ok(ConfirmOutcome::Stopped);
+                    }
+                    let more = state.accepted > last_position && !state.drain_paused;
+                    let remaining = state.accepted.saturating_sub(last_position);
+                    state.draining = more;
+                    persistence.confirmation.send_modify(|report| {
+                        report.committed = last_position;
+                        report.waiting_for_workspace = false;
+                        report.failure = None;
+                    });
+                    (more, remaining)
+                };
+                let next = if more {
+                    store
+                        .peek_batch(MAX_DRAIN_BATCH_ENTRIES, MAX_DRAIN_BATCH_BYTES)
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                Ok(ConfirmOutcome::Confirmed {
+                    more,
+                    remaining,
+                    next,
+                })
             })
             .instrument(span.clone())
             .await;
-            {
-                let mut state = self.state();
-                if state.epoch != epoch {
-                    return false;
-                }
-                match confirmation {
-                    Ok(Some(Ok(()))) => {
-                        if let Some(started) = waiting {
-                            span.in_scope(|| {
-                                tracing::info!(
-                                    wait_ms = started.elapsed().as_millis(),
-                                    pending_batches =
-                                        state.accepted.saturating_sub(entry.position()),
-                                    "chat save resumed"
-                                )
-                            });
-                        }
-                        // An append updates accepted and starts the drain under
-                        // this lock. Reaching its last position needs no store read.
-                        let more = state.accepted > entry.position() && !state.drain_paused;
-                        state.draining = more;
-                        self.confirmation.send_modify(|report| {
-                            report.committed = entry.position();
-                            report.waiting_for_workspace = false;
-                            report.failure = None;
+            match confirmation {
+                Ok(Ok(ConfirmOutcome::Confirmed {
+                    more,
+                    remaining,
+                    next,
+                })) => {
+                    if let Some(started) = waiting.take() {
+                        span.in_scope(|| {
+                            tracing::info!(
+                                wait_ms = started.elapsed().as_millis(),
+                                pending_batches = remaining,
+                                "chat save resumed"
+                            )
                         });
-                        return more;
                     }
-                    Ok(Some(Err(error))) if error.kind() == FailureKind::WorkspaceLocked => {
-                        self.record_wait(&mut waiting, &state, &span, "confirm", entry.position());
+                    return match (more, next.is_empty()) {
+                        (false, _) => ApplyNext::Done,
+                        (true, false) => ApplyNext::Next(next),
+                        (true, true) => ApplyNext::Poll,
+                    };
+                }
+                Ok(Ok(ConfirmOutcome::Stopped)) => return ApplyNext::Done,
+                Ok(Err(error)) if error.kind() == FailureKind::WorkspaceLocked => {
+                    let state = self.state();
+                    if state.epoch != epoch {
+                        return ApplyNext::Done;
                     }
-                    Ok(Some(Err(error))) => {
+                    self.record_wait(waiting, &state, &span, "confirm", first_position);
+                }
+                Ok(Err(error)) => {
+                    let mut state = self.state();
+                    if state.epoch == epoch {
                         span.in_scope(|| {
                             tracing::error!(
                                 error_kind = error.diagnostic_name(),
@@ -920,18 +1495,62 @@ impl Persistence {
                             )
                         });
                         self.fail(&mut state, error.to_string());
-                        return false;
                     }
-                    Ok(None) => return false,
-                    Err(error) => {
+                    return ApplyNext::Done;
+                }
+                Err(error) => {
+                    let mut state = self.state();
+                    if state.epoch == epoch {
                         self.fail(&mut state, error.to_string());
-                        return false;
                     }
+                    return ApplyNext::Done;
                 }
             }
             sleep(WORKSPACE_RETRY).await;
         }
     }
+}
+
+enum DrainStep {
+    Done {
+        confirmed: bool,
+        span: Option<tracing::Span>,
+    },
+    Continue {
+        next: Vec<PendingObservation>,
+        remaining: u64,
+        span: tracing::Span,
+    },
+    PollLocked,
+    ApplyLocked {
+        entries: Vec<PendingObservation>,
+        operation: &'static str,
+        span: tracing::Span,
+    },
+    ConfirmLocked {
+        entries: Vec<PendingObservation>,
+        span: tracing::Span,
+    },
+    Failed {
+        operation: &'static str,
+        error: Error,
+        span: Option<tracing::Span>,
+    },
+}
+
+enum ApplyNext {
+    Next(Vec<PendingObservation>),
+    Poll,
+    Done,
+}
+
+enum ConfirmOutcome {
+    Stopped,
+    Confirmed {
+        more: bool,
+        remaining: u64,
+        next: Vec<PendingObservation>,
+    },
 }
 
 #[cfg(test)]
@@ -1053,17 +1672,17 @@ mod tests {
         );
         let mut confirmations = persistence.confirmations();
         let batch = |chat: &str, id: &str| {
-            ChatObservationBatch::new(
+            Arc::new(ChatObservationBatch::new(
                 chat.to_owned(),
                 vec![ChatObservation::Notice {
                     notice_id: id.into(),
                     text: id.into(),
                     from_harness: true,
                 }],
-            )
+            ))
         };
         let Admission::Accepted(first) = persistence
-            .try_accept(0, &batch(&first_chat, "first"))
+            .try_accept(0, batch(&first_chat, "first"), None)
             .unwrap()
         else {
             panic!("the journal is available for the first batch");
@@ -1086,7 +1705,10 @@ mod tests {
             assert!(waiting.committed < first);
         }
         let later = batch(&second_chat, "later");
-        assert_eq!(persistence.try_accept(0, &later).unwrap(), Admission::Busy);
+        assert_eq!(
+            persistence.try_accept(0, later.clone(), None).unwrap(),
+            Admission::Busy
+        );
         assert!(confirmations.borrow().admission_failure.is_none());
         assert_eq!(persistence.state().accepted, first);
 
@@ -1094,7 +1716,7 @@ mod tests {
         let oversized = batch(&second_chat, &"x".repeat(1024));
         let failure = timeout(Duration::from_secs(10), async {
             loop {
-                match persistence.try_accept(0, &oversized) {
+                match persistence.try_accept(0, oversized.clone(), None) {
                     Ok(Admission::Busy) => tokio::task::yield_now().await,
                     Ok(Admission::Accepted(_)) => panic!("an oversized batch cannot be accepted"),
                     Err(error) => break error,
@@ -1122,7 +1744,7 @@ mod tests {
         persistence.retry_admission().unwrap();
         let later = timeout(Duration::from_secs(10), async {
             loop {
-                match persistence.try_accept(0, &later).unwrap() {
+                match persistence.try_accept(0, later.clone(), None).unwrap() {
                     Admission::Accepted(position) => break position,
                     Admission::Busy => tokio::task::yield_now().await,
                 }
@@ -1171,15 +1793,15 @@ mod tests {
         );
         let writer = Connection::open(&path).unwrap();
         writer.execute_batch("BEGIN IMMEDIATE").unwrap();
-        let batch = ChatObservationBatch::new(
+        let batch = Arc::new(ChatObservationBatch::new(
             chat.id,
             vec![ChatObservation::Notice {
                 notice_id: "pending".into(),
                 text: "pending".into(),
                 from_harness: true,
             }],
-        );
-        let Admission::Accepted(position) = persistence.try_accept(0, &batch).unwrap() else {
+        ));
+        let Admission::Accepted(position) = persistence.try_accept(0, batch, None).unwrap() else {
             panic!("the local journal can record history while the Workspace is busy");
         };
         let mut confirmations = persistence.confirmations();
@@ -1251,16 +1873,16 @@ mod tests {
             receipt_reader,
             Box::new(store),
         );
-        let batch = ChatObservationBatch::new(
+        let batch = Arc::new(ChatObservationBatch::new(
             chat.id,
             vec![ChatObservation::Notice {
                 notice_id: "after-swap".into(),
                 text: "Must not land in retired sidecar".into(),
                 from_harness: true,
             }],
-        );
+        ));
         // Workspace generation has not been refreshed yet; try_accept must still refuse it.
-        let error = persistence.try_accept(0, &batch).unwrap_err();
+        let error = persistence.try_accept(0, batch, None).unwrap_err();
         assert!(error.contains("local Chat journal"), "{error}");
         assert!(
             persistence

@@ -83,12 +83,6 @@ impl Chats {
         })
     }
 
-    pub(crate) fn weekday_planning_enabled(&self) -> bool {
-        self.workspace()
-            .and_then(|workspace| Ok(workspace.planning_settings()?.weekday))
-            .unwrap_or(false)
-    }
-
     pub(crate) async fn start_today_planning(
         self: &Arc<Self>,
         temporary_helper: Option<PlanningHelper>,

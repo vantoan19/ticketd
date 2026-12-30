@@ -27,18 +27,18 @@ pub(super) struct ArtifactView {
     exists: bool,
     /// Whether each member asked about so far can be opened.
     opened: RefCell<HashMap<(String, String), bool>>,
+    version_numbers: RefCell<HashMap<String, Option<u32>>>,
 }
 
 impl ArtifactView {
     pub(super) fn read(conn: &Connection, id: &str) -> Result<Self, Error> {
         Ok(Self {
             id: id.to_owned(),
-            exists: conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM artifacts WHERE id = ?1)",
-                [id],
-                |row| row.get(0),
-            )?,
+            exists: conn
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM artifacts WHERE id = ?1)")?
+                .query_row([id], |row| row.get(0))?,
             opened: RefCell::default(),
+            version_numbers: RefCell::default(),
         })
     }
 
@@ -52,9 +52,7 @@ impl ArtifactView {
             return Ok(*known);
         }
         let opens = match find_member(conn, &self.id, spot)? {
-            Some(member) => snapshot(conn, &member)?.is_some_and(|snapshot| {
-                crate::attachment_previews::open_snapshot(conn, &snapshot).is_ok()
-            }),
+            Some(member) => member_opens(conn, &member)?,
             None => false,
         };
         self.opened.borrow_mut().insert(key, opens);
@@ -72,6 +70,15 @@ impl ArtifactView {
             )?
             .query_row([&discussion.id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?;
+        self.complete_with_anchor(conn, discussion, stored)
+    }
+
+    pub(super) fn complete_with_anchor(
+        &self,
+        conn: &Connection,
+        discussion: &mut Discussion,
+        stored: Option<(String, String)>,
+    ) -> Result<(), Error> {
         let Some((pinned, original)) = stored else {
             discussion.anchor_state = AnchorState::Unavailable;
             return Ok(());
@@ -84,13 +91,19 @@ impl ArtifactView {
         };
         let number = |spot: &Option<ArtifactSpot>| -> Result<Option<u32>, Error> {
             let Some(spot) = spot else { return Ok(None) };
-            Ok(conn
-                .query_row(
+            if let Some(known) = self.version_numbers.borrow().get(&spot.version_id) {
+                return Ok(*known);
+            }
+            let found = conn
+                .prepare_cached(
                     "SELECT number FROM artifact_versions WHERE artifact_id = ?1 AND id = ?2",
-                    [&self.id, &spot.version_id],
-                    |row| row.get(0),
-                )
-                .optional()?)
+                )?
+                .query_row([&self.id, &spot.version_id], |row| row.get(0))
+                .optional()?;
+            self.version_numbers
+                .borrow_mut()
+                .insert(spot.version_id.clone(), found);
+            Ok(found)
         };
         let version_number = number(&pinned.artifact)?;
         let original_version_number = number(&original.artifact)?;
@@ -110,17 +123,23 @@ impl ArtifactView {
     }
 }
 
+/// Whether one member's pinned File bytes can be opened on this device.
+pub(super) fn member_opens(conn: &Connection, member: &ArtifactMember) -> Result<bool, Error> {
+    Ok(snapshot(conn, member)?
+        .is_some_and(|snapshot| crate::attachment_previews::open_snapshot(conn, &snapshot).is_ok()))
+}
+
 /// The member a spot names, or nothing while its version is not here.
 fn find_member(
     conn: &Connection,
     artifact_id: &str,
     spot: &ArtifactSpot,
 ) -> Result<Option<ArtifactMember>, Error> {
-    let known: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM artifact_versions WHERE artifact_id = ?1 AND id = ?2)",
-        [artifact_id, &spot.version_id],
-        |row| row.get(0),
-    )?;
+    let known: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM artifact_versions WHERE artifact_id = ?1 AND id = ?2)",
+        )?
+        .query_row([artifact_id, &spot.version_id], |row| row.get(0))?;
     if !known {
         return Ok(None);
     }
@@ -132,11 +151,9 @@ fn find_member(
 
 /// The File as it was in the version, or nothing where its bytes are not here.
 fn snapshot(conn: &Connection, member: &ArtifactMember) -> Result<Option<Attachment>, Error> {
-    let known: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)",
-        [&member.file_id],
-        |row| row.get(0),
-    )?;
+    let known: bool = conn
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)")?
+        .query_row([&member.file_id], |row| row.get(0))?;
     if !known {
         return Ok(None);
     }

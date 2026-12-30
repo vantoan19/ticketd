@@ -36,6 +36,59 @@ pub(super) const SNAPSHOT_GRACE: Duration = Duration::from_secs(3);
 /// under the journal's 32 MiB.
 const PENDING_OUTPUT_FLUSH_BYTES: usize = 2 * 1024 * 1024;
 
+/// Fixed-capacity UTF-8 tail buffer that avoids O(N) front drains on every push.
+#[derive(Debug, Default)]
+pub(super) struct BoundedTail {
+    buf: String,
+    start: usize,
+}
+
+impl BoundedTail {
+    fn from_bounded(text: String, limit: usize) -> (Self, u64) {
+        let mut tail = Self {
+            buf: text,
+            start: 0,
+        };
+        let dropped = tail.trim(limit);
+        (tail, dropped)
+    }
+
+    fn push_str(&mut self, text: &str, limit: usize) -> u64 {
+        self.buf.push_str(text);
+        self.trim(limit)
+    }
+
+    fn trim(&mut self, limit: usize) -> u64 {
+        let live = self.buf.len() - self.start;
+        if live <= limit {
+            return 0;
+        }
+        let old_start = self.start;
+        let mut new_start = self.buf.len() - limit;
+        while !self.buf.is_char_boundary(new_start) {
+            new_start += 1;
+        }
+        let dropped = (new_start - old_start) as u64;
+        self.start = new_start;
+        if self.start >= limit {
+            self.buf.drain(..self.start);
+            self.start = 0;
+        }
+        dropped
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.buf.len() - self.start
+    }
+
+    fn into_string(mut self) -> String {
+        if self.start > 0 {
+            self.buf.drain(..self.start);
+        }
+        self.buf
+    }
+}
+
 /// Who asked the harness to stop a task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TaskStop {
@@ -239,57 +292,60 @@ impl Supervisor {
     }
 
     /// Output is kept in order and written in batches (with the streamed text's
-    /// checkpoint), not row by row.
-    pub(super) fn task_output(&mut self, delta: BackgroundTaskOutputDelta) {
+    /// checkpoint), not row by row. Returns `false` when purely buffered below the
+    /// immediate-flush threshold so the supervisor loop can skip `pump`/`publish`.
+    pub(super) fn task_output(&mut self, delta: BackgroundTaskOutputDelta) -> bool {
         if delta.text.is_empty() {
-            return;
+            return false;
+        }
+        if self.task_output.is_empty() {
+            self.pending_task_output_bytes = 0;
         }
         let native = delta.task.0;
+        // Whatever one task would not keep is not worth holding here either; the count of
+        // what was dropped goes along, so the total stays right.
         match self
             .task_output
             .last_mut()
             .filter(|(task, run, _, _)| *task == native && *run == delta.run)
         {
-            Some((_, _, text, _)) => text.push_str(&delta.text),
-            None => self.task_output.push((native, delta.run, delta.text, 0)),
-        }
-        // Whatever one task would not keep is not worth holding here either; the count of
-        // what was dropped goes along, so the total stays right.
-        if let Some((_, _, text, dropped)) = self.task_output.last_mut()
-            && text.len() > BACKGROUND_TASK_OUTPUT_LIMIT
-        {
-            let mut cut = text.len() - BACKGROUND_TASK_OUTPUT_LIMIT;
-            while !text.is_char_boundary(cut) {
-                cut += 1;
+            Some((_, _, text, dropped)) => {
+                let old_len = text.len();
+                let cut = text.push_str(&delta.text, BACKGROUND_TASK_OUTPUT_LIMIT);
+                *dropped += cut;
+                self.pending_task_output_bytes =
+                    self.pending_task_output_bytes.saturating_sub(old_len) + text.len();
             }
-            text.drain(..cut);
-            *dropped += cut as u64;
+            None => {
+                let (tail, dropped) =
+                    BoundedTail::from_bounded(delta.text, BACKGROUND_TASK_OUTPUT_LIMIT);
+                self.pending_task_output_bytes += tail.len();
+                self.task_output.push((native, delta.run, tail, dropped));
+            }
         }
         // Different tasks never merge, so the whole buffer is bounded too: past this, it
         // is written at the next turn of the loop rather than at the checkpoint, long
         // before one batch could near the journal's limit.
-        let pending: usize = self
-            .task_output
-            .iter()
-            .map(|(_, _, text, _)| text.len())
-            .sum();
-        if pending >= PENDING_OUTPUT_FLUSH_BYTES {
+        if self.pending_task_output_bytes >= PENDING_OUTPUT_FLUSH_BYTES {
             self.checkpoint_at = Some(Instant::now());
+            true
         } else {
             self.checkpoint_at
                 .get_or_insert(Instant::now() + TEXT_CHECKPOINT_INTERVAL);
+            false
         }
     }
 
     /// Output waiting to be written, as observations, in order.
     pub(super) fn drain_task_output(&mut self) -> Vec<ChatObservation> {
+        self.pending_task_output_bytes = 0;
         self.task_output
             .drain(..)
             .map(
                 |(native_id, run_id, text, dropped_bytes)| ChatObservation::BackgroundTaskOutput {
                     native_id,
                     run_id,
-                    text,
+                    text: text.into_string(),
                     dropped_bytes,
                 },
             )
@@ -689,5 +745,6 @@ impl Supervisor {
         self.task_runs.clear();
         self.task_ends_before_start.clear();
         self.task_output.clear();
+        self.pending_task_output_bytes = 0;
     }
 }

@@ -460,10 +460,10 @@ fn finish_savepoint<T>(
 }
 
 fn leave<T>(connection: &Connection, open: Open, result: Result<T, Error>) -> Result<T, Error> {
-    // A write may create a ticket and then fill it in; it counts as one creation. A write
-    // that logged no event has nothing to fold.
+    // A write may create a ticket and then fill it in; it counts as one creation. Folding
+    // requires at least a `ticket.created` plus one follow-up event after `open.head`.
     let result = result.and_then(|value| {
-        if events::head(connection)? != open.head {
+        if events::head(connection)? >= open.head.saturating_add(2) {
             events::fold_into_creation(connection, open.head)?;
         }
         Ok(value)

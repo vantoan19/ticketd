@@ -4,7 +4,7 @@
 //! It is device-local. A Chat in no Home reads no profile here, so ordinary Chats work
 //! with no saved Agents and with the profiles unreadable.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -87,11 +87,8 @@ fn read_home(connection: &Connection, agent_id: &str) -> Result<AgentHome, Error
 
 fn home_agent_of(connection: &Connection, chat_id: &str) -> Result<Option<String>, Error> {
     Ok(connection
-        .query_row(
-            "SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1",
-            [chat_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1")?
+        .query_row([chat_id], |row| row.get(0))
         .optional()?)
 }
 
@@ -105,38 +102,58 @@ impl Workspace {
     /// Saved Agents that have a Chat here, by name.
     pub fn agent_chats(&self) -> Result<Vec<AgentChats>, Error> {
         self.read(|workspace| {
-            let mut by_agent: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-            let mut statement = workspace.connection.prepare(
+            let mut by_agent: HashMap<String, BTreeSet<String>> = HashMap::new();
+            let mut statement = workspace.connection.prepare_cached(
                 "SELECT agent_id, chat_id FROM agent_home_chats
-                 UNION SELECT participant, chat_id FROM chat_session_participants
-                 UNION SELECT participant, chat_id FROM chat_participants
-                 UNION SELECT agent_id, chat_id FROM agent_requests
-                 UNION SELECT agent_id, chat_id FROM chat_agent_requests",
+                 UNION ALL SELECT participant, chat_id FROM chat_session_participants
+                 UNION ALL SELECT participant, chat_id FROM chat_participants
+                 UNION ALL SELECT agent_id, chat_id FROM agent_requests
+                 UNION ALL SELECT agent_id, chat_id FROM chat_agent_requests",
             )?;
             let mut rows = statement.query([])?;
             while let Some(row) = rows.next()? {
                 // A guest's session is kept per Project, as `<agent>/project:<id>`.
-                let participant: String = row.get(0)?;
-                let agent_id = ParticipantKey::parse(&participant).agent_id;
-                by_agent
-                    .entry(agent_id.to_owned())
-                    .or_default()
-                    .insert(row.get(1)?);
+                let participant = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+                let agent_id = ParticipantKey::parse(participant).agent_id;
+                let chat_id: String = row.get(1)?;
+                if let Some(chats) = by_agent.get_mut(agent_id) {
+                    chats.insert(chat_id);
+                } else {
+                    by_agent
+                        .entry(agent_id.to_owned())
+                        .or_default()
+                        .insert(chat_id);
+                }
             }
+            drop(rows);
+            drop(statement);
             // Participants are opaque IDs to Chat; only saved Agents are listed.
-            Ok(workspace
-                .agents()?
-                .into_iter()
-                .filter_map(|agent| {
-                    let chat_ids = by_agent.remove(&agent.id)?;
-                    Some(AgentChats {
-                        agent_id: agent.id,
-                        name: agent.name,
-                        harness: agent.runs_with.harness.as_str().to_owned(),
-                        chat_ids: chat_ids.into_iter().collect(),
-                    })
-                })
-                .collect())
+            let mut agents_stmt = workspace.connection.prepare_cached(
+                "SELECT id, name, COALESCE(chat_harness, harness)
+                 FROM automation_agents
+                 WHERE trashed = 0
+                 ORDER BY name COLLATE NOCASE, id",
+            )?;
+            let mut agent_rows = agents_stmt.query([])?;
+            let mut chats = Vec::new();
+            while let Some(row) = agent_rows.next()? {
+                let id: String = row.get(0)?;
+                let Some(chat_ids) = by_agent.remove(&id) else {
+                    continue;
+                };
+                let harness: crate::AgentHarness = row.get::<_, String>(2)?.try_into().map_err(
+                    |error: crate::harnesses::InvalidHarnessKey| {
+                        Error::InvalidAgent(error.to_string())
+                    },
+                )?;
+                chats.push(AgentChats {
+                    agent_id: id,
+                    name: row.get(1)?,
+                    harness: harness.as_str().to_owned(),
+                    chat_ids: chat_ids.into_iter().collect(),
+                });
+            }
+            Ok(chats)
         })
     }
 
@@ -147,11 +164,15 @@ impl Workspace {
         agent_id: &str,
         replaces: Option<&str>,
     ) -> Result<(), Error> {
-        self.agent(agent_id)?;
-        if self.agent_home(agent_id)?.chat_id.as_deref() != replaces {
-            return Err(Error::AgentHomeChanged);
-        }
-        Ok(())
+        crate::read_scope::run(&self.connection, |connection| {
+            if !crate::agents::exists(connection, agent_id)? {
+                return Err(Error::AutomationAgentNotFound(agent_id.to_owned()));
+            }
+            if read_home(connection, agent_id)?.chat_id.as_deref() != replaces {
+                return Err(Error::AgentHomeChanged);
+            }
+            Ok(())
+        })
     }
 
     /// Makes `chat_id` the Agent's Home. Repeating it changes nothing.
@@ -170,7 +191,9 @@ impl Workspace {
                     Err(Error::AgentHomeChanged)
                 };
             }
-            crate::agents::read_agent(tx, agent_id)?;
+            if !crate::agents::exists(tx, agent_id)? {
+                return Err(Error::AutomationAgentNotFound(agent_id.to_owned()));
+            }
             if read_home(tx, agent_id)?.chat_id.as_deref() != replaces {
                 return Err(Error::AgentHomeChanged);
             }

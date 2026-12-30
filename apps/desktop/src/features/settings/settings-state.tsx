@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { agentSkillsClient, type AgentSkill } from "@/lib/api/agent-skills";
-import { useBrowserSupported } from "@/lib/api/browser";
+import { useBrowserSupported } from "@/lib/api/browser-support";
 import { client, type AgentUpdate } from "@/lib/api/client";
 import { cliClient, type CliStatus } from "@/lib/api/cli";
 import { useNotificationPermission } from "@/lib/notification-permission";
@@ -16,14 +16,13 @@ import { setPreference, usePreferences } from "@/lib/preferences";
 import { useOnWorkspaceChange } from "@/lib/workspace-change";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import { useSources } from "@/features/settings/sources/use-sources";
-import { deriveSetup } from "@/features/setup/setup-state";
-import { useChatClient } from "@/features/chats/client";
-import { harnessStore } from "@/features/chats/harness-store";
+import { useChatClient } from "@/features/chats/client-core";
 import {
   chatNeedsSetup,
   cliNeedsSetup,
   skillsNeedSetup,
 } from "@/features/settings/settings-indicators";
+import { deriveSetup } from "@/features/setup/setup-state";
 
 import { pageNeedingYou } from "@/features/settings/settings-needs";
 import { useNeedsFrom } from "@/features/settings/use-needs";
@@ -37,6 +36,27 @@ import {
   type SettingsRead,
   type SettingsTarget,
 } from "@/features/settings/use-settings-state";
+
+type SettingsStateLazy = typeof import("./settings-state-lazy");
+
+let resolvedSettingsLazy: SettingsStateLazy | null = null;
+let loadingSettingsLazy: Promise<SettingsStateLazy> | null = null;
+
+function loadSettingsLazy(): Promise<SettingsStateLazy> {
+  if (resolvedSettingsLazy) return Promise.resolve(resolvedSettingsLazy);
+  if (!loadingSettingsLazy) {
+    loadingSettingsLazy = import("./settings-state-lazy")
+      .then((module) => {
+        resolvedSettingsLazy = module;
+        return module;
+      })
+      .catch((error: unknown) => {
+        loadingSettingsLazy = null;
+        throw error;
+      });
+  }
+  return loadingSettingsLazy;
+}
 
 /** Holds what the nav and the pages share while Settings is open. */
 export function SettingsStateProvider({
@@ -56,6 +76,9 @@ export function SettingsStateProvider({
   needsPageRef?: RefObject<SettingsSectionId | null>;
   children: ReactNode;
 }) {
+  const [lazy, setLazy] = useState<SettingsStateLazy | null>(
+    () => resolvedSettingsLazy,
+  );
   const [query, setQuery] = useState("");
   const [navOpen, setNavOpen] = useState(false);
   const [target, setTarget] = useState<SettingsTarget | null>(null);
@@ -82,10 +105,29 @@ export function SettingsStateProvider({
   // The newest reading of each wins: the native checks answer in any order.
   const latest = useRef({ cli: 0, skills: 0 });
   const chats = useChatClient();
+
+  useEffect(() => {
+    if (lazy) return;
+    let current = true;
+    void loadSettingsLazy()
+      .then((module) => {
+        if (current) setLazy(module);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [lazy]);
+
   const refreshIndicators = useCallback(
     (section?: SettingsRead, options?: { refreshPath?: boolean }) => {
       const set = (key: IndicatorSection, value: boolean | undefined) =>
         setNeedsSetup((current) => {
+          if (
+            current[key] === value &&
+            (value !== undefined || !(key in current))
+          )
+            return current;
           const next = { ...current };
           if (value === undefined) delete next[key];
           else next[key] = value;
@@ -131,28 +173,39 @@ export function SettingsStateProvider({
             // Unread: the step stays unticked and the next reading tries again.
           }
         })();
-      if (reads("agents")) void harnessStore(chats).refresh();
+      if (reads("agents")) {
+        void loadSettingsLazy()
+          .then((mod) => mod.harnessStore(chats).refresh())
+          .catch(() => {});
+      }
     },
     [chats],
   );
   // The dot follows every answer to the agents' check, whoever asked: the
   // sidebar at startup, the page's Check again, or the window regaining focus.
   useEffect(() => {
-    const store = harnessStore(chats);
+    if (!lazy) return;
+    const store = lazy.harnessStore(chats);
     const follow = () => {
       const checks = store.getChecks();
       setNeedsSetup((current) => {
-        const next = { ...current };
-        if (checks.phase === "idle" || checks.phase === "failed")
+        if (checks.phase === "idle" || checks.phase === "failed") {
+          if (!("agents" in current)) return current;
+          const next = { ...current };
           delete next.agents;
-        else if (checks.harnesses.length)
-          next.agents = chatNeedsSetup([...checks.harnesses]);
-        return next;
+          return next;
+        }
+        if (checks.harnesses.length) {
+          const nextValue = chatNeedsSetup([...checks.harnesses]);
+          if (current.agents === nextValue) return current;
+          return { ...current, agents: nextValue };
+        }
+        return current;
       });
     };
     follow();
     return store.subscribe(follow);
-  }, [chats]);
+  }, [chats, lazy]);
   // Read once at startup, so the nav shows its dots on Settings' first frame
   // instead of popping them in, then again each time Settings opens. A reading
   // keeps the last result until the new one arrives. Pages refresh after they

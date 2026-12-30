@@ -195,18 +195,17 @@ impl Acting {
 
 /// The actor set on this connection, if any.
 pub(crate) fn actor(connection: &Connection) -> Result<Option<Acting>, Error> {
-    let marked: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'workspace_event_actor')",
-        [],
-        |row| row.get(0),
-    )?;
+    let marked: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE name = 'workspace_event_actor')",
+        )?
+        .query_row([], |row| row.get(0))?;
     if !marked {
         return Ok(None);
     }
     let kind: Option<String> = connection
-        .query_row("SELECT kind FROM workspace_event_actor", [], |row| {
-            row.get(0)
-        })
+        .prepare_cached("SELECT kind FROM workspace_event_actor")?
+        .query_row([], |row| row.get(0))
         .optional()?;
     Ok(kind.map(|kind| match kind.as_str() {
         "automation" => Acting::Automation,
@@ -264,13 +263,25 @@ pub(crate) fn head(connection: &Connection) -> Result<i64, Error> {
 /// The created event takes the values the ticket ended up with. Call it at the end of
 /// such a write, inside its transaction, with the head read at its start.
 pub(crate) fn fold_into_creation(connection: &Connection, since: i64) -> Result<(), Error> {
-    let created = created_values("tickets");
-    connection
+    let can_fold: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM workspace_events WHERE id > ?1 AND type = 'ticket.created')
+                AND EXISTS(SELECT 1 FROM workspace_events WHERE id > ?1 AND type IN ('ticket.updated', 'ticket.status_changed', 'ticket.assigned'))",
+        )?
+        .query_row([since], |row| row.get(0))?;
+    if !can_fold {
+        return Ok(());
+    }
+    let deleted = connection
         .prepare_cached(
             "DELETE FROM workspace_events WHERE id > ?1 AND type IN ('ticket.updated', 'ticket.status_changed', 'ticket.assigned')
              AND ticket_id IN (SELECT ticket_id FROM workspace_events WHERE id > ?1 AND type = 'ticket.created')",
         )?
         .execute([since])?;
+    if deleted == 0 {
+        return Ok(());
+    }
+    let created = created_values("tickets");
     connection
         .prepare_cached(&format!(
             "UPDATE workspace_events SET current = (SELECT {created} FROM tickets WHERE tickets.id = ticket_id)
@@ -280,8 +291,50 @@ pub(crate) fn fold_into_creation(connection: &Connection, since: i64) -> Result<
     Ok(())
 }
 
-fn parse<T: serde::de::DeserializeOwned>(text: String) -> Result<T, Error> {
-    Ok(serde_json::from_value(serde_json::Value::String(text))?)
+impl WorkspaceEventType {
+    fn from_stored(text: &str) -> Option<Self> {
+        match text {
+            "ticket.created" => Some(Self::TicketCreated),
+            "ticket.updated" => Some(Self::TicketUpdated),
+            "ticket.status_changed" => Some(Self::TicketStatusChanged),
+            "ticket.tag_added" => Some(Self::TicketTagAdded),
+            "ticket.tag_removed" => Some(Self::TicketTagRemoved),
+            "activity.created" => Some(Self::ActivityCreated),
+            "ticket.assigned" => Some(Self::TicketAssigned),
+            _ => None,
+        }
+    }
+}
+
+impl WorkspaceActor {
+    fn from_stored(text: &str) -> Option<Self> {
+        match text {
+            "person" => Some(Self::Person),
+            "automation" => Some(Self::Automation),
+            "sync" => Some(Self::Sync),
+            "workspace_sync" => Some(Self::WorkspaceSync),
+            "status_setup" => Some(Self::StatusSetup),
+            _ => None,
+        }
+    }
+}
+
+fn parse_event_type(text: &str) -> Result<WorkspaceEventType, Error> {
+    match WorkspaceEventType::from_stored(text) {
+        Some(kind) => Ok(kind),
+        None => Ok(serde_json::from_value(serde_json::Value::String(
+            text.to_owned(),
+        ))?),
+    }
+}
+
+fn parse_actor(text: &str) -> Result<WorkspaceActor, Error> {
+    match WorkspaceActor::from_stored(text) {
+        Some(actor) => Ok(actor),
+        None => Ok(serde_json::from_value(serde_json::Value::String(
+            text.to_owned(),
+        ))?),
+    }
 }
 
 /// `Workspace::workspace_events_after`, for a caller inside a transaction.
@@ -290,40 +343,40 @@ pub(crate) fn after(
     cursor: i64,
     limit: u32,
 ) -> Result<Vec<WorkspaceEvent>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT id, type, at, ticket_id, previous,
                 CASE WHEN type = 'ticket.status_changed' THEN json_remove(current, '$._inbox_review') ELSE current END,
                 actor FROM workspace_events
              WHERE id > ?1 ORDER BY id LIMIT ?2",
     )?;
-    let rows = statement
-        .query_map(params![cursor, limit], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, String>(6)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    rows.into_iter()
-        .map(|(id, kind, at, ticket_id, previous, current, actor)| {
-            let values =
-                |text: Option<String>| text.map(|text| serde_json::from_str(&text)).transpose();
-            Ok(WorkspaceEvent {
-                id,
-                kind: parse(kind)?,
-                at,
-                ticket_id,
-                previous: values(previous)?,
-                current: values(current)?,
-                actor: parse(actor)?,
-            })
-        })
-        .collect()
+    let mut rows = statement.query(params![cursor, limit])?;
+    let mut events = Vec::new();
+    while let Some(row) = rows.next()? {
+        let kind = parse_event_type(row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?)?;
+        let actor = parse_actor(row.get_ref(6)?.as_str().map_err(rusqlite::Error::from)?)?;
+        let previous = row
+            .get_ref(4)?
+            .as_str_or_null()
+            .map_err(rusqlite::Error::from)?
+            .map(serde_json::from_str)
+            .transpose()?;
+        let current = row
+            .get_ref(5)?
+            .as_str_or_null()
+            .map_err(rusqlite::Error::from)?
+            .map(serde_json::from_str)
+            .transpose()?;
+        events.push(WorkspaceEvent {
+            id: row.get(0)?,
+            kind,
+            at: row.get(2)?,
+            ticket_id: row.get(3)?,
+            previous,
+            current,
+            actor,
+        });
+    }
+    Ok(events)
 }
 
 impl Workspace {

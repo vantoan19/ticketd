@@ -8,7 +8,7 @@ import { BridgeFailure } from "@/lib/api/bridge-failure";
 import {
   ChatFeatureContext,
   useChatRequests,
-} from "@/features/chats/use-chats";
+} from "@/features/chats/chat-contexts";
 import { client, type ReviewDelivery, type Ticket } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {

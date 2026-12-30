@@ -1,4 +1,4 @@
-import { attachments } from "@/lib/api/attachments";
+import { readWorkspaceId } from "@/lib/api/workspace-id";
 import {
   readReviewRestorations,
   hasReviewRestorations,
@@ -19,17 +19,19 @@ import { inboxClient, type Entry } from "@/lib/api/inbox";
 import {
   unavailableChatClient,
   useChatClient,
-  type AttentionChats,
-  type ChatClient,
-  type ChatSummary,
+} from "@/features/chats/client-core";
+import type {
+  AttentionChats,
+  ChatClient,
+  ChatSummary,
 } from "@/features/chats/client";
 import {
   ChatSummaryListContext,
   useChatFeature,
-} from "@/features/chats/use-chats";
+} from "@/features/chats/chat-contexts";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { keepUnchanged, useVisible } from "@/lib/workspace-reads";
-import { useNow } from "@/lib/use-now";
+import { useNowSelector } from "@/lib/use-now";
 import {
   describeFailure,
   type FailureDescription,
@@ -151,9 +153,7 @@ async function readTicket(
     ),
   );
   if (canPruneRestorations()) pruneEmptyReviewRestorations();
-  const workspaceId = hasReviewRestorations()
-    ? await attachments.workspaceId()
-    : null;
+  const workspaceId = hasReviewRestorations() ? await readWorkspaceId() : null;
   const saved = workspaceId ? readReviewRestorations(workspaceId) : [];
   const currentTransitions = new Map(
     attention.reviews.map(({ reference, current_review_transition }) => [
@@ -252,6 +252,21 @@ function failedChat(previous: ChatRead, reason: unknown): ChatRead {
   };
 }
 
+function mapsEqual(
+  before: ReadonlyMap<unknown, unknown>,
+  next: ReadonlyMap<unknown, unknown>,
+): boolean {
+  if (before.size !== next.size) return false;
+  for (const [key, value] of before) {
+    if (!next.has(key)) return false;
+    const nextValue = next.get(key);
+    if (value !== nextValue && keepUnchanged(value, nextValue) !== value) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * What reads the same keeps its object, so nothing that shows it is drawn again.
  * Compare Maps and Sets by contents before sharing the rest of the snapshot.
@@ -267,11 +282,7 @@ function keepRead<TRead extends object>(last: TRead, next: TRead): TRead {
     }
     if (!(before instanceof Map) || !(value instanceof Map))
       return [name, value];
-    const entries = [...before];
-    return [
-      name,
-      keepUnchanged(entries, [...value]) === entries ? before : value,
-    ];
+    return [name, mapsEqual(before, value) ? before : value];
   });
   return keepUnchanged(last, Object.fromEntries(parts)) as TRead;
 }
@@ -380,7 +391,6 @@ export function InboxAttentionProvider({
   const visible = useVisible();
   const { revision: chatRevision, workspaceGeneration } = useChatFeature();
   const chats = useChatClient();
-  const now = useNow();
   const [attempt, setAttempt] = useState(0);
   const [chatAttempt, setChatAttempt] = useState(0);
   const scope = useMemo(
@@ -412,6 +422,20 @@ export function InboxAttentionProvider({
   );
   const { summaries, listError } = chatRead.state;
   const retryChat = useSteady(() => setChatAttempt((value) => value + 1));
+  const hasTimeSensitiveAttention =
+    state.reminders.size > 0 ||
+    state.entries.some((entry) => Boolean(entry.review_cycle)) ||
+    state.waitingChats.some(
+      (chat) =>
+        chat.problem === "usage_limit" && chat.limit_resets_at !== undefined,
+    ) ||
+    state.chats.some(
+      (chat) =>
+        (chat.problem === "usage_limit" &&
+          chat.limit_resets_at !== undefined) ||
+        Boolean(chat.today_answer),
+    );
+  const now = useNowSelector((tick) => (hasTimeSensitiveAttention ? tick : 0));
   const reachedQuota = (summaries?.active ?? [])
     .filter(
       (chat) =>
@@ -474,7 +498,7 @@ export function InboxAttentionProvider({
         throw new Error(
           "The Ticket changed again. Reload the Inbox before retrying Undo.",
         );
-      const workspaceId = await attachments.workspaceId();
+      const workspaceId = await readWorkspaceId();
       const saved = readReviewRestorations(workspaceId).filter(
         (item) => item.id !== entry.id,
       );

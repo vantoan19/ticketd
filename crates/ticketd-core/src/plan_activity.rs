@@ -59,12 +59,100 @@ impl Workspace {
     }
 }
 
+const LATEST_ACTIVITY_AT_SQL: &str = "SELECT
+    MAX((
+        SELECT timestamp FROM ticket_history
+        WHERE ticket_id = t.id AND (kind = 'status' OR (kind = 'plan' AND to_value = ?1))
+        ORDER BY timestamp DESC, number DESC LIMIT 1
+    )),
+    MAX((
+        SELECT MAX(reported_at) FROM activities
+        WHERE ticket_id = t.id
+    ))
+FROM tickets t
+WHERE t.plan_id = ?1 AND t.trashed = 0";
+
 pub(crate) fn latest_activity_at(conn: &Connection, id: &str) -> Result<Option<String>, Error> {
-    Ok(read_plan_activity(conn, id, 1, true)?
-        .into_iter()
-        .next()
-        .map(|event| event.timestamp))
+    let mut stmt = conn.prepare_cached(LATEST_ACTIVITY_AT_SQL)?;
+    let (history_max, activity_max): (Option<String>, Option<String>) =
+        stmt.query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(match (history_max, activity_max) {
+        (Some(a), Some(b)) => Some(if a >= b { a } else { b }),
+        (a, b) => a.or(b),
+    })
 }
+
+const LATEST_PLAN_ACTIVITY_SQL: &str = "WITH members AS MATERIALIZED (
+    SELECT id, reference, title
+    FROM tickets
+    WHERE plan_id = ?1 AND trashed = 0
+), candidates AS (
+    SELECT m.id, m.reference, m.title, h.kind, h.timestamp, h.editing_agent,
+           h.from_value, h.to_value, NULL AS brief, 0 AS authored, h.number,
+           h.from_status_id, h.to_status_id
+    FROM members m
+    JOIN ticket_history h ON h.number = (
+        SELECT number FROM ticket_history
+        WHERE ticket_id = m.id AND (kind = 'status' OR (kind = 'plan' AND to_value = ?1))
+        ORDER BY timestamp DESC, number DESC LIMIT 1
+    )
+    UNION ALL
+    SELECT m.id, m.reference, m.title, 'update', a.reported_at, a.editing_agent,
+           NULL, NULL, substr(a.brief, 1, 1024), 1, a.number, NULL, NULL
+    FROM members m
+    JOIN activities a ON a.number = (
+        SELECT number FROM activities
+        WHERE ticket_id = m.id
+        ORDER BY reported_at DESC, number DESC LIMIT 1
+    )
+), ranked AS (
+    SELECT *, row_number() OVER (
+        PARTITION BY id ORDER BY timestamp DESC, authored DESC, number DESC
+    ) AS member_order
+    FROM candidates
+), top_events AS MATERIALIZED (
+    SELECT reference, title, timestamp, editing_agent, kind, from_value, to_value, brief,
+           authored, number, from_status_id, to_status_id
+    FROM ranked
+    WHERE member_order = 1
+    ORDER BY timestamp DESC, authored DESC, number DESC
+    LIMIT ?2
+)
+SELECT reference, title, timestamp, editing_agent, kind, from_value, to_value, brief,
+    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = from_status_id),
+    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = to_status_id)
+FROM top_events
+ORDER BY timestamp DESC, authored DESC, number DESC";
+
+const PLAN_ACTIVITY_SQL: &str = "WITH members AS MATERIALIZED (
+    SELECT id, reference, title
+    FROM tickets
+    WHERE plan_id = ?1 AND trashed = 0
+), top_events AS MATERIALIZED (
+    SELECT reference, title, timestamp, editing_agent, kind, from_value, to_value, brief,
+           authored, number, from_status_id, to_status_id
+    FROM (
+        SELECT m.reference, m.title, h.kind, h.timestamp, h.editing_agent,
+               h.from_value, h.to_value, NULL AS brief, 0 AS authored, h.number,
+               h.from_status_id, h.to_status_id
+        FROM members m
+        JOIN ticket_history h ON h.ticket_id = m.id
+        WHERE h.kind = 'status' OR (h.kind = 'plan' AND h.to_value = ?1)
+        UNION ALL
+        SELECT m.reference, m.title, 'update' AS kind, a.reported_at AS timestamp, a.editing_agent,
+               NULL AS from_value, NULL AS to_value, substr(a.brief, 1, 1024) AS brief,
+               1 AS authored, a.number, NULL AS from_status_id, NULL AS to_status_id
+        FROM members m
+        JOIN activities a ON a.ticket_id = m.id
+    )
+    ORDER BY timestamp DESC, authored DESC, number DESC
+    LIMIT ?2
+)
+SELECT reference, title, timestamp, editing_agent, kind, from_value, to_value, brief,
+    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = from_status_id),
+    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = to_status_id)
+FROM top_events
+ORDER BY timestamp DESC, authored DESC, number DESC";
 
 fn read_plan_activity(
     conn: &Connection,
@@ -76,47 +164,14 @@ fn read_plan_activity(
     if limit == 0 {
         return Ok(Vec::new());
     }
-    // No event past the per-member limit in either stream can make the
-    // final page. The two correlated reads use the existing feed indexes.
-    let per_member = if latest_per_ticket { 1 } else { limit };
-    let mut stmt = conn.prepare(
-                "WITH candidates AS (
-                    SELECT t.id, t.reference, t.title, h.kind, h.timestamp, h.editing_agent,
-                           h.from_value, h.to_value, NULL AS brief, 0 AS authored, h.number,
-                           h.from_status_id, h.to_status_id
-                    FROM tickets t JOIN ticket_history h ON h.number IN (
-                        SELECT number FROM ticket_history
-                        WHERE ticket_id = t.id AND (kind = 'status' OR (kind = 'plan' AND to_value = ?1))
-                        ORDER BY timestamp DESC, number DESC LIMIT ?2
-                    )
-                    WHERE t.plan_id = ?1 AND t.trashed = 0
-                    UNION ALL
-                    SELECT t.id, t.reference, t.title, 'update', a.reported_at, a.editing_agent,
-                           NULL, NULL, substr(a.brief, 1, 1024), 1, a.number, NULL, NULL
-                    FROM tickets t JOIN activities a ON a.number IN (
-                        SELECT number FROM activities WHERE ticket_id = t.id
-                        ORDER BY reported_at DESC, number DESC LIMIT ?2
-                    )
-                    WHERE t.plan_id = ?1 AND t.trashed = 0
-                ), ranked AS (
-                    SELECT *, row_number() OVER (
-                        PARTITION BY id ORDER BY timestamp DESC, authored DESC, number DESC
-                    ) AS member_order
-                    FROM candidates
-                )
-                SELECT reference, title, timestamp, editing_agent, kind, from_value, to_value, brief,
-                    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = from_status_id),
-                    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = to_status_id)
-                FROM ranked
-                WHERE NOT ?3 OR member_order = 1
-                ORDER BY timestamp DESC, authored DESC, number DESC
-                LIMIT ?4",
-            )?;
+    let sql = if latest_per_ticket {
+        LATEST_PLAN_ACTIVITY_SQL
+    } else {
+        PLAN_ACTIVITY_SQL
+    };
+    let mut stmt = conn.prepare_cached(sql)?;
     Ok(stmt
-        .query_map(
-            params![id, per_member, latest_per_ticket, limit],
-            read_event,
-        )?
+        .query_map(params![id, limit], read_event)?
         .collect::<Result<Vec<_>, _>>()?)
 }
 
@@ -159,4 +214,60 @@ fn read_status(row: &Row<'_>, column: usize) -> rusqlite::Result<Status> {
             Box::new(error),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_activity_queries_do_not_scan_history_or_activities() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path().join("plan_activity.sqlite3")).unwrap();
+        for (name, sql) in [
+            ("all", PLAN_ACTIVITY_SQL),
+            ("latest", LATEST_PLAN_ACTIVITY_SQL),
+        ] {
+            let mut stmt = workspace
+                .connection
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            let details: Vec<String> = stmt
+                .query_map(params!["plan-1", 50u32], |row| row.get(3))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let plan = details.join("\n");
+            assert!(
+                !plan.contains("SCAN ticket_history"),
+                "{name} query scanned ticket_history:\n{plan}"
+            );
+            assert!(
+                !plan.contains("SCAN activities"),
+                "{name} query scanned activities:\n{plan}"
+            );
+        }
+        let mut stmt = workspace
+            .connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {LATEST_ACTIVITY_AT_SQL}"))
+            .unwrap();
+        let details: Vec<String> = stmt
+            .query_map(["plan-1"], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let plan = details.join("\n");
+        assert!(
+            !plan.contains("SCAN ticket_history"),
+            "latest_activity_at scanned ticket_history:\n{plan}"
+        );
+        assert!(
+            !plan.contains("SCAN activities"),
+            "latest_activity_at scanned activities:\n{plan}"
+        );
+        assert!(
+            !plan.contains("SCAN tickets"),
+            "latest_activity_at scanned tickets:\n{plan}"
+        );
+    }
 }

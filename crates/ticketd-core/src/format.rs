@@ -11,11 +11,11 @@
 //! the code that shipped it stops validating. `format-ledger.txt` and the fixtures in
 //! `tests/fixtures/format` exist to make such an edit show up in review.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
 use crate::Error;
 
@@ -39,13 +39,42 @@ pub const FORMAT_VERSION: i64 = 136;
 /// the run started from, `0` for a new Workspace.
 pub(crate) type Step = fn(&Transaction<'_>, i64) -> Result<(), Error>;
 
+struct OrderedMigrations {
+    ordered: Vec<&'static named::Migration>,
+    known: HashSet<&'static str>,
+}
+
 pub(crate) struct Schema {
     pub(crate) steps: &'static [(i64, Step)],
     pub(crate) storage: &'static [Storage],
     pub(crate) register_migration_functions: fn(&Connection) -> Result<(), Error>,
+    ordered_migrations: OnceLock<OrderedMigrations>,
 }
 
 impl Schema {
+    pub(crate) const fn new(
+        steps: &'static [(i64, Step)],
+        storage: &'static [Storage],
+        register_migration_functions: fn(&Connection) -> Result<(), Error>,
+    ) -> Self {
+        Self {
+            steps,
+            storage,
+            register_migration_functions,
+            ordered_migrations: OnceLock::new(),
+        }
+    }
+
+    fn ordered_migrations(&self) -> Result<&OrderedMigrations, Error> {
+        if let Some(cached) = self.ordered_migrations.get() {
+            return Ok(cached);
+        }
+        let ordered = named::ordered(table::migrations(self.storage))?;
+        let known = ordered.iter().map(|step| step.id).collect();
+        let cached = OrderedMigrations { ordered, known };
+        Ok(self.ordered_migrations.get_or_init(|| cached))
+    }
+
     pub(crate) fn exported_tables(&self) -> Result<Vec<(&'static str, &'static str)>, Error> {
         table::exported_tables(self.storage)
     }
@@ -98,22 +127,39 @@ impl Schema {
         connection: &Connection,
         version: i64,
     ) -> Result<bool, Error> {
+        self.needs_upgrade_with_applied(connection, version, None)
+    }
+
+    pub(crate) fn needs_upgrade_with_applied(
+        &self,
+        connection: &Connection,
+        version: i64,
+        applied: Option<&[String]>,
+    ) -> Result<bool, Error> {
         if version > FORMAT_VERSION {
             return Err(Error::NewerSchema(version));
         }
         if version < FORMAT_VERSION {
             return Ok(true);
         }
-        let applied = self.recorded_migrations(connection)?;
-        Ok(applied.len() < table::migrations(self.storage).count())
+        let fetched;
+        let applied_ids: &[String] = match applied {
+            Some(ids) => ids,
+            None => {
+                fetched = named::applied_vec(connection)?;
+                &fetched
+            }
+        };
+        named::validate_applied_ids(table::migrations(self.storage), applied_ids)
     }
 
     pub(crate) fn recorded_migrations(
         &self,
         connection: &Connection,
     ) -> Result<BTreeSet<String>, Error> {
+        let cached = self.ordered_migrations()?;
         let applied = named::applied(connection)?;
-        named::validate_applied(&named::ordered(table::migrations(self.storage))?, &applied)?;
+        named::validate_applied_with_known(&cached.ordered, &cached.known, &applied)?;
         Ok(applied)
     }
 
@@ -141,7 +187,7 @@ impl Schema {
             ladder,
             connection,
             (from, target),
-            &named::ordered(table::migrations(self.storage))?,
+            &self.ordered_migrations()?.ordered,
             None,
             after_step,
         )
@@ -156,32 +202,310 @@ fn run_migrations(
     selected: Option<&BTreeSet<String>>,
     mut after_step: impl FnMut(i64, &Connection) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    run_migrations_inner(
+        ladder,
+        connection,
+        (from, target),
+        ordered,
+        selected,
+        Some(&mut after_step),
+        false,
+    )
+}
+
+type AfterStep<'a> = &'a mut dyn FnMut(i64, &Connection) -> Result<(), Error>;
+
+struct DeferredTriggers {
+    tracked_tables: BTreeMap<String, i64>,
+    sync_capture_migrate: bool,
+    sync_unchanged_tickets: bool,
+    sync_capture_extra_ddl: BTreeMap<String, String>,
+}
+
+fn begin_deferred_triggers(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.execute_batch(
+        "CREATE TEMP TABLE _ticketd_defer_flags (
+             name TEXT PRIMARY KEY,
+             value INTEGER NOT NULL
+         );
+         CREATE TEMP TABLE _ticketd_defer_tracked_tables (
+             name TEXT PRIMARY KEY,
+             rowid_val INTEGER NOT NULL
+         );
+         CREATE TEMP TABLE _ticketd_defer_sync_ddl (
+             key TEXT PRIMARY KEY,
+             sql TEXT NOT NULL
+         );",
+    )?;
+    Ok(())
+}
+
+fn finish_deferred_triggers(tx: &Transaction<'_>) -> Result<(), Error> {
+    let mut tracked_tables = BTreeMap::new();
+    {
+        let mut statement = tx.prepare(
+            "SELECT name, rowid_val FROM temp._ticketd_defer_tracked_tables ORDER BY name",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            tracked_tables.insert(row.get(0)?, row.get(1)?);
+        }
+    }
+    let sync_capture_migrate: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM temp._ticketd_defer_flags WHERE name = 'sync_capture_migrate')",
+        [],
+        |row| row.get(0),
+    )?;
+    let sync_unchanged_tickets: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM temp._ticketd_defer_flags WHERE name = 'sync_unchanged_tickets')",
+        [],
+        |row| row.get(0),
+    )?;
+    let mut sync_capture_extra_ddl = BTreeMap::new();
+    {
+        let mut statement =
+            tx.prepare("SELECT key, sql FROM temp._ticketd_defer_sync_ddl ORDER BY key")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            sync_capture_extra_ddl.insert(row.get(0)?, row.get(1)?);
+        }
+    }
+    tx.execute_batch(
+        "DROP TABLE temp._ticketd_defer_flags;
+         DROP TABLE temp._ticketd_defer_tracked_tables;
+         DROP TABLE temp._ticketd_defer_sync_ddl;",
+    )?;
+    install_deferred_triggers(
+        tx,
+        DeferredTriggers {
+            tracked_tables,
+            sync_capture_migrate,
+            sync_unchanged_tickets,
+            sync_capture_extra_ddl,
+        },
+    )
+}
+
+/// Returns `true` when `connection` itself has an active fresh-migration deferral session.
+pub(crate) fn defer_fresh_triggers_active_on(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type = 'table' AND name = '_ticketd_defer_flags')",
+        )?
+        .query_row([], |row| row.get(0))?)
+}
+
+fn check_and_set_defer_flag(connection: &Connection, flag: &str) -> Result<Option<bool>, Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(None);
+    }
+    let ready: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM temp._ticketd_defer_flags WHERE name = ?1)",
+        [flag],
+        |row| row.get(0),
+    )?;
+    if !ready {
+        connection.execute(
+            "INSERT OR REPLACE INTO temp._ticketd_defer_flags (name, value) VALUES (?1, 1)",
+            [flag],
+        )?;
+    }
+    Ok(Some(ready))
+}
+
+pub(crate) fn defer_workspace_changes_ready(
+    connection: &Connection,
+) -> Result<Option<bool>, Error> {
+    check_and_set_defer_flag(connection, "workspace_changes_ready")
+}
+
+pub(crate) fn defer_track_table(
+    connection: &Connection,
+    table: &str,
+    rowid: i64,
+) -> Result<(), Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(());
+    }
+    connection.execute(
+        "INSERT OR REPLACE INTO temp._ticketd_defer_tracked_tables (name, rowid_val) VALUES (?1, ?2)",
+        params![table, rowid],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn defer_track_tables(
+    connection: &Connection,
+    tables: impl IntoIterator<Item = (String, i64)>,
+) -> Result<(), Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(());
+    }
+    let mut statement = connection.prepare(
+        "INSERT OR REPLACE INTO temp._ticketd_defer_tracked_tables (name, rowid_val) VALUES (?1, ?2)",
+    )?;
+    for (table, rowid) in tables {
+        statement.execute(params![table, rowid])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn defer_untrack_table(connection: &Connection, table: &str) -> Result<(), Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(());
+    }
+    connection.execute(
+        "DELETE FROM temp._ticketd_defer_tracked_tables WHERE name = ?1",
+        [table],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn defer_sync_capture_tables_ready(
+    connection: &Connection,
+) -> Result<Option<bool>, Error> {
+    check_and_set_defer_flag(connection, "sync_capture_tables_ready")
+}
+
+pub(crate) fn defer_sync_capture_migrate(connection: &Connection) -> Result<(), Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(());
+    }
+    connection.execute(
+        "INSERT OR REPLACE INTO temp._ticketd_defer_flags (name, value) VALUES ('sync_capture_migrate', 1)",
+        [],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn defer_sync_unchanged_tickets(connection: &Connection) -> Result<bool, Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(false);
+    }
+    connection.execute(
+        "INSERT OR REPLACE INTO temp._ticketd_defer_flags (name, value) VALUES ('sync_unchanged_tickets', 1)",
+        [],
+    )?;
+    Ok(true)
+}
+
+pub(crate) fn defer_sync_capture_ddl(
+    connection: &Connection,
+    key: &str,
+    sql: &str,
+) -> Result<(), Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(());
+    }
+    connection.execute(
+        "INSERT OR REPLACE INTO temp._ticketd_defer_sync_ddl (key, sql) VALUES (?1, ?2)",
+        [key, sql],
+    )?;
+    Ok(())
+}
+
+fn install_deferred_triggers(
+    tx: &Transaction<'_>,
+    deferred: DeferredTriggers,
+) -> Result<(), Error> {
+    let mut existing_tables: HashMap<String, i64> = HashMap::new();
+    {
+        let mut statement =
+            tx.prepare("SELECT name, rowid FROM sqlite_master WHERE type = 'table'")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            existing_tables.insert(row.get(0)?, row.get(1)?);
+        }
+    }
+    let mut ddl = String::with_capacity(64 * 1024);
+    crate::change_token::append_deferred_sql(&mut ddl, &deferred.tracked_tables, &existing_tables);
+    crate::sync::capture::append_deferred_sql(
+        tx,
+        &mut ddl,
+        &existing_tables,
+        deferred.sync_capture_migrate,
+        deferred.sync_unchanged_tickets,
+        &deferred.sync_capture_extra_ddl,
+    )?;
+    if !ddl.is_empty() {
+        tx.execute_batch(&ddl)?;
+    }
+    Ok(())
+}
+
+fn run_migrations_inner(
+    ladder: &[(i64, Step)],
+    connection: &mut Connection,
+    (from, target): (i64, i64),
+    ordered: &[&named::Migration],
+    selected: Option<&BTreeSet<String>>,
+    mut after_step: Option<AfterStep<'_>>,
+    defer_triggers: bool,
+) -> Result<(), Error> {
     // Schema51 rebuilds the parent attachment table without cascading into
     // reference/retention rows. Validate all foreign keys before committing.
     connection.pragma_update(None, "foreign_keys", "OFF")?;
+    let defer = defer_triggers
+        && from == 0
+        && target == FORMAT_VERSION
+        && selected.is_none()
+        && after_step.is_none();
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    for (version, step) in ladder
-        .iter()
-        .filter(|(version, _)| (from + 1..=target).contains(version))
-    {
-        let before = user_version(&transaction)?;
-        step(&transaction, from)?;
-        if user_version(&transaction)? != before {
-            return Err(Error::Backup(format!(
-                "format step {version} changed user_version itself; only the migration ladder writes it"
-            )));
+    if defer {
+        begin_deferred_triggers(&transaction)?;
+    }
+    if from == 0 && after_step.is_none() {
+        let mut last_version = None;
+        for (version, step) in ladder
+            .iter()
+            .filter(|(version, _)| (from + 1..=target).contains(version))
+        {
+            step(&transaction, from)?;
+            last_version = Some(*version);
         }
-        transaction.pragma_update(None, "user_version", version)?;
-        after_step(*version, &transaction)?;
+        if user_version(&transaction)? != 0 {
+            return Err(Error::Backup(
+                "a format step changed user_version itself; only the migration ladder writes it"
+                    .into(),
+            ));
+        }
+        if target != FORMAT_VERSION
+            && let Some(version) = last_version
+        {
+            transaction.pragma_update(None, "user_version", version)?;
+        }
+    } else {
+        let mut expected = from;
+        for (version, step) in ladder
+            .iter()
+            .filter(|(version, _)| (from + 1..=target).contains(version))
+        {
+            step(&transaction, from)?;
+            if user_version(&transaction)? != expected {
+                return Err(Error::Backup(format!(
+                    "format step {version} changed user_version itself; only the migration ladder writes it"
+                )));
+            }
+            transaction.pragma_update(None, "user_version", version)?;
+            expected = *version;
+            if let Some(observer) = after_step.as_deref_mut() {
+                observer(*version, &transaction)?;
+            }
+        }
     }
     if target == FORMAT_VERSION {
         if from < FORMAT_VERSION {
             transaction.execute_batch(named::CREATE_LEDGER)?;
-            // An earlier build of this branch numbered its epoch 135, before main's step 135
-            // added this column; a Workspace it moved there skips that step.
-            add_column_if_missing(&transaction, "chats", "codex_account", "TEXT")?;
+            if !defer {
+                // An earlier build of this branch numbered its epoch 135, before main's step 135
+                // added this column; a Workspace it moved there skips that step.
+                add_column_if_missing(&transaction, "chats", "codex_account", "TEXT")?;
+            }
         }
         named::apply(&transaction, ordered, selected)?;
+        if defer {
+            finish_deferred_triggers(&transaction)?;
+        }
         transaction.pragma_update(None, "user_version", FORMAT_VERSION)?;
     }
     let violations: i64 =
@@ -214,15 +538,17 @@ impl Schema {
         selected: Option<&BTreeSet<String>>,
     ) -> Result<Connection, Error> {
         let mut connection = Connection::open_in_memory()?;
+        connection.execute_batch("PRAGMA temp_store = MEMORY;")?;
         (self.register_migration_functions)(&connection)?;
-        let ordered = named::ordered(table::migrations(self.storage))?;
-        run_migrations(
+        let ordered = &self.ordered_migrations()?.ordered;
+        run_migrations_inner(
             self.steps,
             &mut connection,
             (0, version),
-            &ordered,
+            ordered,
             selected,
-            |_, _| Ok(()),
+            None,
+            true,
         )?;
         Ok(connection)
     }
@@ -237,22 +563,86 @@ pub(crate) fn is_empty_database(connection: &Connection) -> Result<bool, Error> 
     )?)
 }
 
+/// Whether initializing an empty Workspace built a fresh database for this caller or copied
+/// a cached template whose per-workspace identity rows must be refreshed.
+pub(crate) enum EmptyWorkspaceInit {
+    Fresh,
+    Cloned,
+}
+
+static TEMPLATE: OnceLock<Vec<u8>> = OnceLock::new();
+static BUILT_OBJECTS: OnceLock<Mutex<HashMap<i64, Objects>>> = OnceLock::new();
+
+fn write_bytes_in_place(path: &std::path::Path, bytes: &[u8], sync: bool) -> Result<(), Error> {
+    use std::io::Write as _;
+    // Write in place instead of replacing the file so callers that captured `FileIdentity`
+    // before opening keep the same inode.
+    let mut destination = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    destination.write_all(bytes)?;
+    if sync {
+        destination.sync_all()?;
+    }
+    Ok(())
+}
+
+fn serialize_connection(source: &Connection) -> Result<Vec<u8>, Error> {
+    if let Ok(data) = source.serialize(rusqlite::MAIN_DB) {
+        return Ok(data.to_vec());
+    }
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("template.sqlite3");
+    {
+        let mut destination = Connection::open(&path)?;
+        destination.execute_batch(
+            "PRAGMA synchronous = OFF;
+             PRAGMA journal_mode = OFF;
+             PRAGMA temp_store = MEMORY;",
+        )?;
+        let backup = rusqlite::backup::Backup::new(source, &mut destination)?;
+        backup.step(-1)?;
+        drop(backup);
+        destination.execute_batch("PRAGMA journal_mode = DELETE;")?;
+    }
+    Ok(std::fs::read(&path)?)
+}
+
 impl Schema {
-    /// Initializes a brand-new empty Workspace at `path` by cloning the ladder-built empty template
-    /// before the caller initializes its identity.
+    /// Initializes a brand-new empty Workspace at `path` from the ladder-built empty template.
+    ///
+    /// On the first empty Workspace in a process (when the in-process template cache is cold and
+    /// no shared test template is configured), `scratch(FORMAT_VERSION)` already has fresh random
+    /// identity rows (`device.code`, `attachment_workspace.id`, `chat_workspace_generation`) and
+    /// `workspace_changes.token == 0`, so its serialized image is written and synced directly and
+    /// cached for subsequent clones. Subsequent clones return [`EmptyWorkspaceInit::Cloned`] so
+    /// the caller refreshes per-workspace identity rows.
     ///
     /// The template comes from the numbered and named migrations (ADRs 0014 and 0051).
-    pub(crate) fn clone_empty_workspace(&self, path: &std::path::Path) -> Result<(), Error> {
+    pub(crate) fn clone_empty_workspace(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<EmptyWorkspaceInit, Error> {
+        if let Some(bytes) = TEMPLATE.get() {
+            write_bytes_in_place(path, bytes, false)?;
+            return Ok(EmptyWorkspaceInit::Cloned);
+        }
         #[cfg(any(test, feature = "test-template-db"))]
         if let Some(template_path) = self.shared_template_path()? {
-            return Self::clone_empty_workspace_from_file(template_path, path);
+            let bytes = std::fs::read(template_path)?;
+            write_bytes_in_place(path, &bytes, false)?;
+            let _ = TEMPLATE.set(bytes);
+            return Ok(EmptyWorkspaceInit::Cloned);
         }
-        let bytes = self.in_process_template_bytes()?;
-        std::fs::write(path, bytes)?;
-        Ok(())
+        let bytes = self.template_bytes_from_migrations()?;
+        write_bytes_in_place(path, &bytes, true)?;
+        let _ = TEMPLATE.set(bytes);
+        Ok(EmptyWorkspaceInit::Fresh)
     }
 
-    #[cfg(any(test, feature = "test-template-db"))]
+    #[cfg(test)]
     fn clone_empty_workspace_from_file(
         template_path: &std::path::Path,
         path: &std::path::Path,
@@ -273,23 +663,7 @@ impl Schema {
     /// Builds a single-file SQLite image of an empty Workspace at the current format.
     fn template_bytes_from_migrations(&self) -> Result<Vec<u8>, Error> {
         let source = self.scratch(FORMAT_VERSION)?;
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("template.sqlite3");
-        {
-            let mut destination = Connection::open(&path)?;
-            let backup = rusqlite::backup::Backup::new(&source, &mut destination)?;
-            backup.step(-1)?;
-        }
-        Ok(std::fs::read(&path)?)
-    }
-
-    fn in_process_template_bytes(&self) -> Result<&'static [u8], Error> {
-        static TEMPLATE: OnceLock<Vec<u8>> = OnceLock::new();
-        if let Some(bytes) = TEMPLATE.get() {
-            return Ok(bytes.as_slice());
-        }
-        let bytes = self.template_bytes_from_migrations()?;
-        Ok(TEMPLATE.get_or_init(|| bytes).as_slice())
+        serialize_connection(&source)
     }
 }
 
@@ -499,8 +873,7 @@ impl Schema {
     /// The ladder is fixed for the life of the process, so each version is built once and kept:
     /// every backup check asks, and building one takes dozens of migration steps.
     pub(crate) fn objects_at(&self, version: i64) -> Result<Objects, Error> {
-        static BUILT: OnceLock<Mutex<HashMap<i64, Objects>>> = OnceLock::new();
-        let built = BUILT.get_or_init(Default::default);
+        let built = BUILT_OBJECTS.get_or_init(Default::default);
         // A cache entry is written whole, so a panic elsewhere cannot leave one half-built.
         if let Some(objects) = built
             .lock()
@@ -524,7 +897,7 @@ impl Schema {
         applied: Option<&BTreeSet<String>>,
     ) -> Result<Objects, Error> {
         if let Some(applied) = applied
-            && applied.len() < table::migrations(self.storage).count()
+            && applied.len() < self.ordered_migrations()?.ordered.len()
         {
             return Objects::read(&self.scratch_with_migrations(version, Some(applied))?);
         }
@@ -542,16 +915,29 @@ impl Schema {
             )?;
             return Objects::read(&connection);
         }
-        Objects::read(&self.scratch(version)?)
+        if version == FORMAT_VERSION
+            && let Some(bytes) = TEMPLATE.get()
+        {
+            let mut connection = Connection::open_in_memory()?;
+            connection.deserialize_bytes(rusqlite::MAIN_DB, bytes.as_slice())?;
+            return Objects::read(&connection);
+        }
+        let source = self.scratch(version)?;
+        let objects = Objects::read(&source)?;
+        if version == FORMAT_VERSION
+            && TEMPLATE.get().is_none()
+            && let Ok(bytes) = serialize_connection(&source)
+        {
+            let _ = TEMPLATE.set(bytes);
+        }
+        Ok(objects)
     }
 }
 
 fn has_column(tx: &Connection, table: &str, column: &str) -> Result<bool, Error> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        [table, column],
-        |row| row.get(0),
-    )?)
+    Ok(tx
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)")?
+        .query_row([table, column], |row| row.get(0))?)
 }
 
 pub(crate) fn add_column_if_missing(

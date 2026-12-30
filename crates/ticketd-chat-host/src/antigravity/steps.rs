@@ -287,6 +287,8 @@ pub(super) struct Tool {
     raw_output: Option<String>,
     content_output: Option<String>,
     files: Vec<FileChange>,
+    last_emitted: Option<std::time::Instant>,
+    coalesced_output: bool,
 }
 
 impl Tool {
@@ -296,13 +298,23 @@ impl Tool {
             raw_output: None,
             content_output: None,
             files: Vec::new(),
+            last_emitted: None,
+            coalesced_output: false,
         }
     }
 
+    #[cfg(test)]
     pub(super) fn from_call(call: acp::ToolCall) -> Self {
+        Self::from_call_with_raw_output(call, None)
+    }
+
+    pub(super) fn from_call_with_raw_output(
+        call: acp::ToolCall,
+        raw_output: Option<&Value>,
+    ) -> Self {
         let update = acp::ToolCallUpdate::from(call);
         let mut tool = Self::new(update.tool_call_id);
-        tool.merge(update.fields);
+        tool.merge(update.fields, raw_output);
         tool
     }
 
@@ -338,35 +350,95 @@ impl Tool {
             .flatten()
     }
 
-    pub(super) fn merge(&mut self, mut update: acp::ToolCallUpdateFields) {
+    /// Merges `update` (and an optional pre-taken `raw_output`) into this tool.
+    /// Returns `true` when only live output changed while remaining `InProgress`.
+    pub(super) fn merge(
+        &mut self,
+        mut update: acp::ToolCallUpdateFields,
+        raw_output: Option<&Value>,
+    ) -> bool {
+        let mut non_output_changed = self.native.status != acp::ToolCallStatus::InProgress
+            || update
+                .status
+                .is_some_and(|status| status != self.native.status)
+            || update.kind.is_some_and(|kind| kind != self.native.kind)
+            || update
+                .title
+                .as_deref()
+                .is_some_and(|title| title != self.native.title)
+            || update
+                .name
+                .as_deref()
+                .is_some_and(|name| self.native.name.as_deref() != Some(name));
+
         if let Some(locations) = &mut update.locations {
             // Location metadata is opaque. The reader only uses the path and line.
-            for location in locations {
+            for location in locations.iter_mut() {
                 location.meta = None;
+            }
+            if *locations != self.native.locations {
+                non_output_changed = true;
             }
         }
         if let Some(input) = update.raw_input.take() {
+            let before = self.native.raw_input.clone();
             self.merge_input(input);
-        }
-        if let Some(output) = update.raw_output.take() {
-            let facts = raw_facts(&output);
-            // An update with no output string says nothing about the output so far.
-            if let Some(output) = facts.output.as_deref() {
-                self.raw_output = Some(output_tail(output));
+            if self.native.raw_input != before {
+                non_output_changed = true;
             }
-            self.native.raw_output = facts.exit_code.map(|code| json!({"exit_code": code}));
+        }
+        let owned_raw = update.raw_output.take();
+        if let Some(output) = raw_output.or(owned_raw.as_ref()) {
+            // An update with no output string says nothing about the output so far.
+            if let Some(text) = raw_output_str(output) {
+                self.raw_output = Some(output_tail(text));
+            }
+            let next_exit = raw_exit_code(output).map(|code| json!({"exit_code": code}));
+            if next_exit != self.native.raw_output {
+                non_output_changed = true;
+            }
+            self.native.raw_output = next_exit;
         }
         if let Some(content) = update.content.take() {
-            self.files = content
+            let next_files: Vec<FileChange> = content
                 .iter()
                 .filter_map(|part| match part {
                     acp::ToolCallContent::Diff(diff) => Some(file_change(diff)),
                     _ => None,
                 })
                 .collect();
+            if next_files != self.files {
+                non_output_changed = true;
+            }
+            self.files = next_files;
             self.content_output = content_text(&content).map(|text| output_tail(&text));
         }
         self.native.update(update);
+        !non_output_changed && self.native.status == acp::ToolCallStatus::InProgress
+    }
+
+    pub(super) fn should_coalesce_live_output(&self, now: std::time::Instant) -> bool {
+        const LIVE_TOOL_OUTPUT_COALESCE_AFTER_BYTES: usize = 8 * 1024;
+        const LIVE_TOOL_OUTPUT_COALESCE_INTERVAL: std::time::Duration =
+            std::time::Duration::from_millis(100);
+        self.output()
+            .is_some_and(|text| text.len() > LIVE_TOOL_OUTPUT_COALESCE_AFTER_BYTES)
+            && self.last_emitted.is_some_and(|last| {
+                now.saturating_duration_since(last) < LIVE_TOOL_OUTPUT_COALESCE_INTERVAL
+            })
+    }
+
+    pub(super) fn note_emitted(&mut self, now: std::time::Instant) {
+        self.last_emitted = Some(now);
+        self.coalesced_output = false;
+    }
+
+    pub(super) fn mark_coalesced(&mut self) {
+        self.coalesced_output = true;
+    }
+
+    pub(super) fn has_coalesced_output(&self) -> bool {
+        self.coalesced_output
     }
 
     pub(super) fn from_brain_call(item_id: String, name: &str, args: &Value) -> Self {
@@ -417,6 +489,8 @@ impl Tool {
             raw_output: None,
             content_output: None,
             files,
+            last_emitted: None,
+            coalesced_output: false,
         };
         if !args.is_null() {
             tool.merge_input(args.clone());
@@ -665,16 +739,22 @@ pub(super) struct RawFacts {
     pub(super) exit_code: Option<i64>,
 }
 
+fn raw_output_str(raw: &Value) -> Option<&str> {
+    raw.as_str()
+        .or_else(|| raw["output"].as_str())
+        .or_else(|| raw["combinedOutput"].as_str())
+}
+
+fn raw_exit_code(raw: &Value) -> Option<i64> {
+    raw["exit_code"]
+        .as_i64()
+        .or_else(|| raw["exitCode"].as_i64())
+}
+
 pub(super) fn raw_facts(raw: &Value) -> RawFacts {
     RawFacts {
-        output: raw
-            .as_str()
-            .or_else(|| raw["output"].as_str())
-            .or_else(|| raw["combinedOutput"].as_str())
-            .map(str::to_owned),
-        exit_code: raw["exit_code"]
-            .as_i64()
-            .or_else(|| raw["exitCode"].as_i64()),
+        output: raw_output_str(raw).map(str::to_owned),
+        exit_code: raw_exit_code(raw),
     }
 }
 

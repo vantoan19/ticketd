@@ -20,6 +20,8 @@ struct ProjectedBatch {
 #[derive(Default)]
 pub(crate) struct Preview {
     history: VecDeque<ProjectedBatch>,
+    /// Latest `(batch_position, item_position)` for each item still in `history`.
+    latest_by_item: HashMap<String, (u64, i64)>,
     /// Requests whose own batch has committed while the Harness still awaits a decision.
     live_requests: HashMap<String, ChatItem>,
     next_position: i64,
@@ -37,9 +39,9 @@ impl Preview {
             let position = self.next_position;
             if let Some(mut projection) = self.project(batch, observation, position, |_| None) {
                 if let Projection::Item { item, .. } = &mut projection
-                    && let Some(previous) = self.latest(item.id())
+                    && let Some(previous_position) = self.latest_position(item.id())
                 {
-                    set_position(item, previous.position());
+                    set_position(item, previous_position);
                 }
                 items.push(projection);
             }
@@ -60,6 +62,12 @@ impl Preview {
 
     pub(crate) fn accepted(&mut self, position: u64, items: Vec<Projection>) {
         if !items.is_empty() {
+            for projection in &items {
+                if let Some(item) = projection.item() {
+                    self.latest_by_item
+                        .insert(item.id().to_owned(), (position, item.position()));
+                }
+            }
             let bytes = items.iter().map(Projection::retained_bytes).sum();
             self.history.push_back(ProjectedBatch {
                 position,
@@ -94,6 +102,14 @@ impl Preview {
             cached.bound();
         }
         for projection in self.history.drain(..last).flat_map(|batch| batch.items) {
+            if let Some(item) = projection.item()
+                && self
+                    .latest_by_item
+                    .get(item.id())
+                    .is_some_and(|(batch_position, _)| *batch_position <= position)
+            {
+                self.latest_by_item.remove(item.id());
+            }
             if let Projection::Item {
                 item: ChatItem::Interaction(request),
                 ..
@@ -189,6 +205,10 @@ impl Preview {
             }
         }
         overlay.preview_tool_ids()
+    }
+
+    fn latest_position(&self, id: &str) -> Option<i64> {
+        self.latest_by_item.get(id).map(|(_, position)| *position)
     }
 
     fn latest(&self, id: &str) -> Option<&ChatItem> {
@@ -673,22 +693,72 @@ impl AttachedHistory {
     pub(crate) fn committed(&mut self, changes: &[ChatChange], sequence: i64) {
         // A fresh attachment can have a newer snapshot than the shared feed.
         let snapshot_sequence = self.0.sequence;
+        let use_index = changes.len() > 4;
+        let mut item_index: Option<HashMap<String, usize>> = None;
+        let mut sub_agent_index: Option<HashMap<String, usize>> = None;
+        let mut task_index: Option<HashMap<String, usize>> = None;
         for change in changes
             .iter()
             .filter(|change| change.sequence > snapshot_sequence)
         {
             match &change.record {
                 ChatRecord::Chat(chat) => self.0.chat = chat.clone(),
-                ChatRecord::Item(item) => self.item(item.clone()),
+                ChatRecord::Item(item) => {
+                    if use_index {
+                        let index = item_index.get_or_insert_with(|| {
+                            self.0
+                                .items
+                                .iter()
+                                .enumerate()
+                                .map(|(i, old)| (old.id().to_owned(), i))
+                                .collect()
+                        });
+                        self.item_indexed(item.clone(), index);
+                    } else {
+                        self.item(item.clone());
+                    }
+                }
                 ChatRecord::SubAgent(agent) => {
-                    if let Some(old) = self.0.sub_agents.iter_mut().find(|old| old.id == agent.id) {
+                    if use_index {
+                        let index = sub_agent_index.get_or_insert_with(|| {
+                            self.0
+                                .sub_agents
+                                .iter()
+                                .enumerate()
+                                .map(|(i, old)| (old.id.clone(), i))
+                                .collect()
+                        });
+                        if let Some(&pos) = index.get(&agent.id) {
+                            self.0.sub_agents[pos] = agent.clone();
+                        } else {
+                            index.insert(agent.id.clone(), self.0.sub_agents.len());
+                            self.0.sub_agents.push(agent.clone());
+                        }
+                    } else if let Some(old) =
+                        self.0.sub_agents.iter_mut().find(|old| old.id == agent.id)
+                    {
                         *old = agent.clone();
                     } else {
                         self.0.sub_agents.push(agent.clone());
                     }
                 }
                 ChatRecord::BackgroundTask(task) => {
-                    if let Some(old) = self
+                    if use_index {
+                        let index = task_index.get_or_insert_with(|| {
+                            self.0
+                                .background_tasks
+                                .iter()
+                                .enumerate()
+                                .map(|(i, old)| (old.id.clone(), i))
+                                .collect()
+                        });
+                        if let Some(&pos) = index.get(&task.id) {
+                            self.0.background_tasks[pos] = task.clone();
+                        } else {
+                            index.insert(task.id.clone(), self.0.background_tasks.len());
+                            self.0.background_tasks.push(task.clone());
+                        }
+                    } else if let Some(old) = self
                         .0
                         .background_tasks
                         .iter_mut()
@@ -705,8 +775,8 @@ impl AttachedHistory {
         self.bound();
     }
 
-    fn item(&mut self, item: ChatItem) {
-        if let ChatItem::Turn(turn) = &item {
+    fn update_active_turn(&mut self, item: &ChatItem) {
+        if let ChatItem::Turn(turn) = item {
             if turn.state == ChatTurnState::Active {
                 self.0.chat.active_turn = Some(turn.clone());
             } else if self
@@ -719,6 +789,26 @@ impl AttachedHistory {
                 self.0.chat.active_turn = None;
             }
         }
+    }
+
+    fn item_indexed(&mut self, item: ChatItem, index: &mut HashMap<String, usize>) {
+        self.update_active_turn(&item);
+        if let Some(&pos) = index.get(item.id()) {
+            self.0.items[pos] = item;
+        } else if !self.0.earlier
+            || self
+                .0
+                .items
+                .first()
+                .is_none_or(|first| item.position() >= first.position())
+        {
+            index.insert(item.id().to_owned(), self.0.items.len());
+            self.0.items.push(item);
+        }
+    }
+
+    fn item(&mut self, item: ChatItem) {
+        self.update_active_turn(&item);
         if let Some(old) = self.0.items.iter_mut().find(|old| old.id() == item.id()) {
             *old = item;
         } else if !self.0.earlier

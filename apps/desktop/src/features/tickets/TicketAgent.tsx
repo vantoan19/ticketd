@@ -20,7 +20,7 @@ import {
   useChatClient,
   type ChatSummary,
 } from "@/features/chats/client";
-import { useLinkedChats } from "@/features/chats/use-chats";
+import { useLinkedChats } from "@/features/chats/chat-contexts";
 import { useTicketAgents } from "@/features/chats/use-ticket-agents";
 import type { BrowseTicket } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";

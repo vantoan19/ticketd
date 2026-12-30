@@ -7,7 +7,7 @@
 //! `If-Match` on the ETag to update), so S3 itself refuses a write over another device's.
 //! Sync never deletes: a delete marker only appears when a person deletes in the bucket.
 //! Files over [`SINGLE_PART_LIMIT`] upload in parts (see `parts`).
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, SeekFrom, Write};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -176,6 +176,24 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn decode_sha256_hex(hex_str: &str) -> Option<[u8; 32]> {
+    let bytes = hex_str.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (slot, pair) in out.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        let nibble = |b: u8| match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        };
+        *slot = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+    }
+    Some(out)
+}
+
 /// A VersionId is opaque to ticketd: AWS documents ids with `+` and other characters a URL
 /// must encode, and the client encodes it as a query value. Only an empty or oversized id, or
 /// one with a control character, names no version.
@@ -259,6 +277,43 @@ struct Fetched {
     computed: String,
 }
 
+/// Cached metadata from a folder listing or prior `PUT`, used to attempt a conditional update
+/// directly with `If-Match` without a preceding `GET ?versions` lookup.
+#[derive(Clone)]
+struct CachedMeta {
+    version: String,
+    etag: String,
+    size: u64,
+    file_id: String,
+    created: String,
+    sha256: Option<String>,
+}
+
+#[derive(Default)]
+struct MetaCache {
+    /// Folders whose non-attachment listing has populated `entries`.
+    listed_records: HashSet<String>,
+    /// Folders whose attachment listing has populated `entries`.
+    listed_attachments: HashSet<String>,
+    /// Folders just created by this client (`ensure_folder` returned 200) and not yet listed,
+    /// where no external delete marker can exist for newly created keys.
+    fresh_folders: HashSet<String>,
+    entries: HashMap<(String, RemoteKey), CachedMeta>,
+    /// Keys whose cached metadata was evicted after an unexpected or failed operation; their
+    /// absence cannot be assumed in a fresh folder until a fresh listing or write.
+    uncertain: HashSet<(String, RemoteKey)>,
+}
+
+impl MetaCache {
+    fn is_listed(&self, folder: &str, kind: RemoteKind) -> bool {
+        if kind == RemoteKind::Attachment {
+            self.listed_attachments.contains(folder)
+        } else {
+            self.listed_records.contains(folder)
+        }
+    }
+}
+
 /// [`RemoteStorage`] on an S3 bucket. One value serves any number of Workspace folders under
 /// its prefix.
 pub struct S3Remote<'a> {
@@ -269,6 +324,8 @@ pub struct S3Remote<'a> {
     /// Folders whose marker was seen, so a write does not look for it every time. `list`
     /// looks afresh, so a folder removed from the bucket is noticed.
     known: Mutex<HashSet<String>>,
+    /// Cached version/ETag/identity metadata populated from listings and updated on writes.
+    cached_meta: Mutex<MetaCache>,
     /// Whether the bucket passed [`S3Remote::check_bucket`].
     checked: Mutex<Checked>,
 }
@@ -321,6 +378,7 @@ impl<'a> S3Remote<'a> {
             prefix,
             part_size: parts::PART_SIZE,
             known: Mutex::new(HashSet::new()),
+            cached_meta: Mutex::new(MetaCache::default()),
             checked: Mutex::new(Checked::default()),
         }
     }
@@ -418,7 +476,113 @@ impl<'a> S3Remote<'a> {
 
     fn forget(&self, folder: &str) -> RemoteError {
         lock(&self.known).remove(folder);
+        let mut cache = lock(&self.cached_meta);
+        cache.listed_records.remove(folder);
+        cache.listed_attachments.remove(folder);
+        cache.fresh_folders.remove(folder);
+        cache
+            .entries
+            .retain(|(cached_folder, _), _| cached_folder != folder);
+        cache
+            .uncertain
+            .retain(|(cached_folder, _)| cached_folder != folder);
         RemoteError::FolderMissing
+    }
+
+    fn cache_listing(
+        &self,
+        folder: &str,
+        seen: &BTreeMap<RemoteKey, Seen>,
+        include_attachments: bool,
+    ) {
+        let mut cache = lock(&self.cached_meta);
+        cache.fresh_folders.remove(folder);
+        cache.listed_records.insert(folder.to_owned());
+        if include_attachments {
+            cache.listed_attachments.insert(folder.to_owned());
+        }
+        cache.entries.retain(|(cached_folder, key), _| {
+            if cached_folder != folder
+                || (!include_attachments && key.kind == RemoteKind::Attachment)
+            {
+                return true;
+            }
+            seen.get(key)
+                .is_some_and(|entry| entry.newest.content.is_some())
+        });
+        cache.uncertain.retain(|(cached_folder, key)| {
+            cached_folder != folder || (!include_attachments && key.kind == RemoteKind::Attachment)
+        });
+        for (key, entry) in seen {
+            let cache_key = (folder.to_owned(), key.clone());
+            let Some(content) = entry.newest.content.as_ref() else {
+                continue;
+            };
+            let (file_id, created) = entry.marker.as_ref().map_or_else(
+                || (FIRST_FILE.to_owned(), FIRST_FILE_TIME.to_owned()),
+                |marker| (marker.version_id.clone(), marker.modified.clone()),
+            );
+            let sha256 = cache
+                .entries
+                .get(&cache_key)
+                .filter(|existing| {
+                    existing.version == entry.newest.version_id && existing.etag == content.etag
+                })
+                .and_then(|existing| existing.sha256.clone());
+            cache.entries.insert(
+                cache_key,
+                CachedMeta {
+                    version: entry.newest.version_id.clone(),
+                    etag: content.etag.clone(),
+                    size: content.size,
+                    file_id,
+                    created,
+                    sha256,
+                },
+            );
+        }
+    }
+
+    fn evict_cached_meta(&self, folder: &str, key: &RemoteKey) {
+        let mut cache = lock(&self.cached_meta);
+        let cache_key = (folder.to_owned(), key.clone());
+        cache.entries.remove(&cache_key);
+        cache.uncertain.insert(cache_key);
+    }
+
+    fn update_cached_meta(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+        file: &RemoteFile,
+        etag: Option<&str>,
+        sha256: String,
+    ) {
+        let mut cache = lock(&self.cached_meta);
+        if !cache.is_listed(folder, key.kind) {
+            return;
+        }
+        let cache_key = (folder.to_owned(), key.clone());
+        match etag.filter(|etag| !etag.is_empty()) {
+            Some(etag) => {
+                cache.uncertain.remove(&cache_key);
+                cache.entries.insert(
+                    cache_key,
+                    CachedMeta {
+                        version: file.version.clone(),
+                        etag: etag.to_owned(),
+                        size: file.size,
+                        file_id: file.file_id.clone(),
+                        created: file.created.clone(),
+                        sha256: Some(sha256),
+                    },
+                );
+            }
+            None => {
+                cache.entries.remove(&cache_key);
+                cache.uncertain.insert(cache_key);
+            }
+        }
     }
 
     /// The Workspace folder's readable name, or `None` when it has no marker.
@@ -509,65 +673,130 @@ impl<'a> S3Remote<'a> {
         version: &str,
         output: &mut dyn Write,
     ) -> Result<Option<Fetched>, RemoteError> {
+        const FETCH_WINDOW: usize = 4;
+        let query = [("versionId", version)];
+        let first_range = [("range", format!("bytes=0-{}", CHUNK - 1))];
+        let mut call = S3Call::get(object, &query);
+        call.headers = &first_range;
+        let mut response = self.client.send(&call)?;
+        if response.status == 416 {
+            // S3 refuses a range of an empty object.
+            response = self.client.send(&S3Call::get(object, &query))?;
+        }
+        let size = match response.status {
+            206 => {
+                let (first, last, size) =
+                    content_range(response.header("content-range")).ok_or_else(unreadable)?;
+                if first != 0 || last + 1 != response.body.len() as u64 {
+                    return Err(incomplete());
+                }
+                size
+            }
+            200 => response.body.len() as u64,
+            404 | 405 => return Ok(None),
+            400 if super::client::error_of(&response)
+                .is_some_and(|e| e.code == "InvalidArgument") =>
+            {
+                return Ok(None);
+            }
+            _ => return Err(refusal(&response)),
+        };
+        let recorded = response
+            .header(HASH_METADATA)
+            .map(str::to_ascii_lowercase)
+            .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
+        let etag = response.header("etag").map(str::to_owned);
         let mut hasher = Sha256::new();
-        let mut recorded = None;
-        let mut offset = 0_u64;
-        let mut total: Option<u64> = None;
-        loop {
-            let range = format!("bytes={offset}-{}", offset + CHUNK - 1);
-            let ranged = [("range", range)];
-            let query = [("versionId", version)];
+        hasher.update(&response.body);
+        output
+            .write_all(&response.body)
+            .map_err(|_| RemoteError::Other("cannot write the downloaded bytes".into()))?;
+        let mut offset = response.body.len() as u64;
+        if offset > size || (response.body.is_empty() && offset < size) {
+            return Err(incomplete());
+        }
+        type FetchedChunk = Result<Option<(u64, Vec<u8>)>, RemoteError>;
+        let fetch_chunk = |start: u64, end: u64| -> FetchedChunk {
+            let ranged = [("range", format!("bytes={start}-{end}"))];
             let mut call = S3Call::get(object, &query);
             call.headers = &ranged;
-            let mut response = self.client.send(&call)?;
-            if response.status == 416 && offset == 0 {
-                // S3 refuses a range of an empty object.
-                response = self.client.send(&S3Call::get(object, &query))?;
-            }
-            let from = offset;
+            let response = self.client.send(&call)?;
             match response.status {
                 206 => {
-                    let (first, last, size) =
+                    let (first, last, resp_size) =
                         content_range(response.header("content-range")).ok_or_else(unreadable)?;
-                    let consistent = first == from
+                    let etag_ok = match (&etag, response.header("etag")) {
+                        (Some(expected), Some(actual)) => expected == actual,
+                        _ => true,
+                    };
+                    let consistent = etag_ok
+                        && first == start
                         && last - first + 1 == response.body.len() as u64
-                        && total.is_none_or(|known| known == size);
-                    if !consistent {
+                        && resp_size == size;
+                    if !consistent || response.body.is_empty() {
                         return Err(incomplete());
                     }
-                    total = Some(size);
+                    Ok(Some((last, response.body)))
                 }
-                200 if offset == 0 => total = Some(response.body.len() as u64),
-                404 | 405 => return Ok(None),
+                404 | 405 => Ok(None),
                 400 if super::client::error_of(&response)
                     .is_some_and(|e| e.code == "InvalidArgument") =>
                 {
-                    return Ok(None);
+                    Ok(None)
                 }
-                _ => return Err(refusal(&response)),
+                _ => Err(refusal(&response)),
             }
-            if offset == 0 {
-                recorded = response
-                    .header(HASH_METADATA)
-                    .map(str::to_ascii_lowercase)
-                    .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
+        };
+        while offset < size {
+            let mut ranges: Vec<(u64, u64)> = Vec::with_capacity(FETCH_WINDOW);
+            let mut cursor = offset;
+            while cursor < size && ranges.len() < FETCH_WINDOW {
+                let end = (cursor + CHUNK - 1).min(size - 1);
+                ranges.push((cursor, end));
+                cursor = end + 1;
             }
-            hasher.update(&response.body);
-            output
-                .write_all(&response.body)
-                .map_err(|_| RemoteError::Other("cannot write the downloaded bytes".into()))?;
-            offset += response.body.len() as u64;
-            let size = total.ok_or_else(unreadable)?;
-            if offset > size || (response.body.is_empty() && offset < size) {
-                return Err(incomplete());
-            }
-            if offset == size {
-                return Ok(Some(Fetched {
-                    recorded,
-                    computed: hex(&hasher.finalize()),
-                }));
+            let chunks: Vec<FetchedChunk> = if ranges.len() == 1 {
+                let (start, end) = ranges[0];
+                vec![fetch_chunk(start, end)]
+            } else {
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = ranges
+                        .iter()
+                        .copied()
+                        .map(|(start, end)| scope.spawn(move || fetch_chunk(start, end)))
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|handle| {
+                            handle.join().unwrap_or_else(|_| {
+                                Err(RemoteError::Other("S3 range download panicked".into()))
+                            })
+                        })
+                        .collect()
+                })
+            };
+            for ((_, expected_end), chunk) in ranges.into_iter().zip(chunks) {
+                let Some((last, body)) = chunk? else {
+                    return Ok(None);
+                };
+                hasher.update(&body);
+                output
+                    .write_all(&body)
+                    .map_err(|_| RemoteError::Other("cannot write the downloaded bytes".into()))?;
+                offset += body.len() as u64;
+                if offset > size {
+                    return Err(incomplete());
+                }
+                if last < expected_end {
+                    // Server returned a shorter partial range than requested; continue from `offset`.
+                    break;
+                }
             }
         }
+        Ok(Some(Fetched {
+            recorded,
+            computed: hex(&hasher.finalize()),
+        }))
     }
 
     /// Whether the stored version already holds these bytes. Its SHA-256 is in its metadata
@@ -603,6 +832,470 @@ impl<'a> S3Remote<'a> {
             .fetch(object, version, &mut std::io::sink())?
             .is_some_and(|fetched| fetched.computed == hash))
     }
+
+    fn list_subfolders(
+        &self,
+        base: &str,
+        include_attachments: bool,
+    ) -> Result<Vec<String>, RemoteError> {
+        let mut subfolders = Vec::new();
+        let mut token: Option<String> = None;
+        loop {
+            let mut query = vec![("list-type", "2"), ("prefix", base), ("delimiter", "/")];
+            if let Some(token) = &token {
+                query.push(("continuation-token", token));
+            }
+            let response = self.client.send(&S3Call::get("", &query))?;
+            if response.status != 200 {
+                return Err(refusal(&response));
+            }
+            let page = prefixes_page(&response.body).ok_or_else(unreadable)?;
+            subfolders.extend(page.prefixes.into_iter().filter_map(|prefix| {
+                let name = prefix.strip_prefix(base)?.strip_suffix('/')?;
+                RemoteKind::ALL
+                    .into_iter()
+                    .any(|kind| {
+                        (include_attachments || kind != RemoteKind::Attachment)
+                            && subfolder(kind) == name
+                    })
+                    .then_some(prefix)
+            }));
+            let Some(next) = page.next_token else {
+                break;
+            };
+            advance(&mut token, next)?;
+        }
+        Ok(subfolders)
+    }
+
+    fn list_versions_subfolders(
+        &self,
+        folder: &str,
+        base: &str,
+        subfolders: &[String],
+    ) -> Result<BTreeMap<RemoteKey, Seen>, RemoteError> {
+        let mut seen: BTreeMap<RemoteKey, Seen> = BTreeMap::new();
+        if subfolders.len() <= 1 {
+            for prefix in subfolders {
+                self.list_versions_prefix(folder, base, prefix, &mut seen)?;
+            }
+            return Ok(seen);
+        }
+        let workers = subfolders.len().min(8);
+        let queue = Mutex::new(subfolders.iter());
+        let failed: Mutex<Option<RemoteError>> = Mutex::new(None);
+        let results: Result<Vec<BTreeMap<RemoteKey, Seen>>, RemoteError> =
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..workers)
+                    .map(|_| {
+                        scope.spawn(|| -> Result<BTreeMap<RemoteKey, Seen>, RemoteError> {
+                            let mut local = BTreeMap::new();
+                            loop {
+                                if lock(&failed).is_some() {
+                                    break;
+                                }
+                                let Some(prefix) = lock(&queue).next() else {
+                                    break;
+                                };
+                                if let Err(error) =
+                                    self.list_versions_prefix(folder, base, prefix, &mut local)
+                                {
+                                    lock(&failed).get_or_insert(error.clone());
+                                    return Err(error);
+                                }
+                            }
+                            Ok(local)
+                        })
+                    })
+                    .collect();
+                let mut maps = Vec::with_capacity(handles.len());
+                for handle in handles {
+                    maps.push(handle.join().unwrap_or_else(|_| {
+                        Err(RemoteError::Other("record listing panicked".into()))
+                    })?);
+                }
+                Ok(maps)
+            });
+        for local in results? {
+            seen.extend(local);
+        }
+        Ok(seen)
+    }
+
+    fn list_versions_prefix(
+        &self,
+        folder: &str,
+        base: &str,
+        prefix: &str,
+        seen: &mut BTreeMap<RemoteKey, Seen>,
+    ) -> Result<(), RemoteError> {
+        let mut cursor: Option<(String, Option<String>)> = None;
+        loop {
+            let mut query = vec![("versions", ""), ("prefix", prefix)];
+            if let Some((key, version)) = &cursor {
+                query.push(("key-marker", key));
+                if let Some(version) = version {
+                    query.push(("version-id-marker", version));
+                }
+            }
+            let response = self.client.send(&S3Call::get("", &query))?;
+            if response.status != 200 {
+                let error = refusal(&response);
+                return Err(if error == RemoteError::FolderMissing {
+                    self.forget(folder)
+                } else {
+                    error
+                });
+            }
+            let page = versions_page(&response.body).ok_or_else(unreadable)?;
+            for entry in page.entries {
+                let Some(key) = entry.key.strip_prefix(base).and_then(parse_file) else {
+                    continue;
+                };
+                match seen.get_mut(&key) {
+                    None => {
+                        let marker = entry.is_delete_marker().then(|| entry.clone());
+                        seen.insert(
+                            key,
+                            Seen {
+                                newest: entry,
+                                marker,
+                            },
+                        );
+                    }
+                    Some(known) => {
+                        if known.marker.is_none() && entry.is_delete_marker() {
+                            known.marker = Some(entry);
+                        }
+                    }
+                }
+            }
+            if !page.truncated {
+                break;
+            }
+            advance(
+                &mut cursor,
+                (
+                    page.next_key_marker.ok_or_else(unreadable)?,
+                    page.next_version_marker,
+                ),
+            )?;
+        }
+        Ok(())
+    }
+
+    // Mirrors RemoteStorage::write_with_digest's parameters for the shared single/multipart write path.
+    #[allow(clippy::too_many_arguments)]
+    fn write_inner(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+        name: &str,
+        expected: Option<&str>,
+        content: &mut dyn RemoteContent,
+        precomputed: Option<(&str, u64)>,
+        computed: Option<&mut Option<(String, u64)>>,
+    ) -> Result<RemoteFile, RemoteError> {
+        check(folder, Some(key))?;
+        let unreadable = |_| RemoteError::Other("cannot read the content to upload".into());
+        let size = content.seek(SeekFrom::End(0)).map_err(unreadable)?;
+        content.seek(SeekFrom::Start(0)).map_err(unreadable)?;
+        if size > SINGLE_PART_LIMIT {
+            self.evict_cached_meta(folder, key);
+            return self.write_in_parts(
+                folder,
+                key,
+                name,
+                expected,
+                content,
+                size,
+                precomputed,
+                computed,
+            );
+        }
+        let body = read_all(content)?;
+        if body.len() as u64 > SINGLE_PART_LIMIT {
+            return Err(RemoteError::Other(
+                "the file changed while it was being read".into(),
+            ));
+        }
+        let size = body.len() as u64;
+        let (hash, checksum_b64) = match precomputed {
+            Some((pre_hash, pre_size)) if pre_size == size => match decode_sha256_hex(pre_hash) {
+                Some(raw) => (pre_hash.to_ascii_lowercase(), STANDARD.encode(raw)),
+                None => {
+                    let digest = Sha256::digest(&body);
+                    (hex(&digest), STANDARD.encode(digest))
+                }
+            },
+            _ => {
+                let digest = Sha256::digest(&body);
+                (hex(&digest), STANDARD.encode(digest))
+            }
+        };
+        if let Some(slot) = computed {
+            *slot = Some((hash.clone(), size));
+        }
+        self.require_folder(folder)?;
+        let object = self.object_key(folder, key);
+
+        if let Some(expected_ver) = expected {
+            let cached = {
+                let cache = lock(&self.cached_meta);
+                cache
+                    .entries
+                    .get(&(folder.to_owned(), key.clone()))
+                    .filter(|meta| {
+                        meta.version == expected_ver
+                            && !meta.etag.is_empty()
+                            && (meta.size != size
+                                || meta.sha256.as_deref().is_some_and(|h| h != hash))
+                    })
+                    .cloned()
+            };
+            if let Some(cached) = cached {
+                let headers = [
+                    ("content-type", content_type(key.kind).to_owned()),
+                    (
+                        "content-disposition",
+                        format!("attachment; filename*=UTF-8''{}", encode(name)),
+                    ),
+                    (HASH_METADATA, hash.clone()),
+                    ("x-amz-checksum-sha256", checksum_b64.clone()),
+                    ("if-match", cached.etag),
+                ];
+                let response = self.client.send_with_sha256(
+                    &S3Call {
+                        method: "PUT",
+                        key: &object,
+                        query: &[],
+                        headers: &headers,
+                        body: &body,
+                    },
+                    Some(&hash),
+                )?;
+                match response.status {
+                    200 => {
+                        let version = match self.committed_version(&response) {
+                            Ok(version) => version,
+                            Err(error) => {
+                                self.evict_cached_meta(folder, key);
+                                return Err(error);
+                            }
+                        };
+                        let file = RemoteFile {
+                            key: key.clone(),
+                            name: file_name(key),
+                            version,
+                            size,
+                            file_id: cached.file_id,
+                            created: cached.created,
+                        };
+                        self.update_cached_meta(folder, key, &file, response.header("etag"), hash);
+                        return Ok(file);
+                    }
+                    412 | 404 => {
+                        self.evict_cached_meta(folder, key);
+                        if response.status == 404
+                            && super::client::error_of(&response)
+                                .is_some_and(|error| error.code == "NoSuchBucket")
+                        {
+                            return Err(self.forget(folder));
+                        }
+                    }
+                    409 => {
+                        self.evict_cached_meta(folder, key);
+                        self.client.wait(Duration::from_millis(100));
+                    }
+                    _ => {
+                        self.evict_cached_meta(folder, key);
+                        let error = refusal(&response);
+                        return Err(if error == RemoteError::FolderMissing {
+                            self.forget(folder)
+                        } else {
+                            error
+                        });
+                    }
+                }
+            }
+        } else {
+            // Restrict 1-RTT `If-None-Match: *` creates strictly to folders freshly created by
+            // `ensure_folder` in this session. On a listed shared bucket, another client could
+            // create and delete a key between listing and writing, in which case `If-None-Match: *`
+            // would succeed without revealing the delete marker's `(version_id, modified)` identity.
+            let known_fresh_absent = {
+                let cache = lock(&self.cached_meta);
+                let cache_key = (folder.to_owned(), key.clone());
+                cache.fresh_folders.contains(folder)
+                    && !cache.entries.contains_key(&cache_key)
+                    && !cache.uncertain.contains(&cache_key)
+            };
+            if known_fresh_absent {
+                let headers = [
+                    ("content-type", content_type(key.kind).to_owned()),
+                    (
+                        "content-disposition",
+                        format!("attachment; filename*=UTF-8''{}", encode(name)),
+                    ),
+                    (HASH_METADATA, hash.clone()),
+                    ("x-amz-checksum-sha256", checksum_b64.clone()),
+                    ("if-none-match", "*".to_owned()),
+                ];
+                let response = self.client.send_with_sha256(
+                    &S3Call {
+                        method: "PUT",
+                        key: &object,
+                        query: &[],
+                        headers: &headers,
+                        body: &body,
+                    },
+                    Some(&hash),
+                )?;
+                match response.status {
+                    200 => {
+                        let version = match self.committed_version(&response) {
+                            Ok(version) => version,
+                            Err(error) => {
+                                self.evict_cached_meta(folder, key);
+                                return Err(error);
+                            }
+                        };
+                        let file = RemoteFile {
+                            key: key.clone(),
+                            name: file_name(key),
+                            version,
+                            size,
+                            file_id: FIRST_FILE.to_owned(),
+                            created: FIRST_FILE_TIME.to_owned(),
+                        };
+                        self.update_cached_meta(folder, key, &file, response.header("etag"), hash);
+                        return Ok(file);
+                    }
+                    412 => {
+                        lock(&self.cached_meta).fresh_folders.remove(folder);
+                        self.evict_cached_meta(folder, key);
+                    }
+                    409 => {
+                        self.evict_cached_meta(folder, key);
+                        self.client.wait(Duration::from_millis(100));
+                    }
+                    _ => {
+                        self.evict_cached_meta(folder, key);
+                        let error = refusal(&response);
+                        return Err(if error == RemoteError::FolderMissing {
+                            self.forget(folder)
+                        } else {
+                            error
+                        });
+                    }
+                }
+            }
+        }
+
+        for attempt in 0..WRITE_ATTEMPTS {
+            let lookup = self.lookup(folder, key)?;
+            let stored = lookup.stored();
+            if let Some(stored) = &stored
+                && self.holds(&object, stored, size, &hash)?
+            {
+                // The bytes are already there, such as from a write whose answer was lost.
+                self.update_cached_meta(folder, key, &stored.file, Some(&stored.etag), hash);
+                return Ok(stored.file.clone());
+            }
+            let condition = condition_for(&stored, expected)?;
+            let headers = [
+                ("content-type", content_type(key.kind).to_owned()),
+                (
+                    "content-disposition",
+                    format!("attachment; filename*=UTF-8''{}", encode(name)),
+                ),
+                (HASH_METADATA, hash.clone()),
+                ("x-amz-checksum-sha256", checksum_b64.clone()),
+                condition,
+            ];
+            let response = self.client.send_with_sha256(
+                &S3Call {
+                    method: "PUT",
+                    key: &object,
+                    query: &[],
+                    headers: &headers,
+                    body: &body,
+                },
+                Some(&hash),
+            )?;
+            match response.status {
+                200 => {
+                    let version = match self.committed_version(&response) {
+                        Ok(version) => version,
+                        Err(error) => {
+                            self.evict_cached_meta(folder, key);
+                            return Err(error);
+                        }
+                    };
+                    let (file_id, created) = lookup.identity();
+                    let file = RemoteFile {
+                        key: key.clone(),
+                        name: file_name(key),
+                        version,
+                        size,
+                        file_id,
+                        created,
+                    };
+                    self.update_cached_meta(folder, key, &file, response.header("etag"), hash);
+                    return Ok(file);
+                }
+                // Another device wrote since the lookup; read what is stored now.
+                412 => self.evict_cached_meta(folder, key),
+                // The file went away since the lookup.
+                404 if stored.is_some() && condition_is_if_match(&headers) => {
+                    self.evict_cached_meta(folder, key);
+                    return Err(RemoteError::PreconditionFailed { current: None });
+                }
+                // Another conditional write to the key is still in progress.
+                409 => {
+                    self.evict_cached_meta(folder, key);
+                    self.client.wait(Duration::from_millis(100 << attempt));
+                }
+                _ => {
+                    self.evict_cached_meta(folder, key);
+                    let error = refusal(&response);
+                    return Err(if error == RemoteError::FolderMissing {
+                        self.forget(folder)
+                    } else {
+                        error
+                    });
+                }
+            }
+        }
+        Err(RemoteError::Other(
+            "S3 kept refusing the write because the file kept changing; it will be retried".into(),
+        ))
+    }
+}
+
+struct Seen {
+    newest: Listed,
+    marker: Option<Listed>,
+}
+
+fn finalize_seen(seen: BTreeMap<RemoteKey, Seen>) -> Vec<RemoteFile> {
+    seen.into_iter()
+        .filter_map(|(key, seen)| {
+            let content = seen.newest.content.as_ref()?;
+            let (file_id, created) = seen.marker.map_or_else(
+                || (FIRST_FILE.to_owned(), FIRST_FILE_TIME.to_owned()),
+                |marker| (marker.version_id, marker.modified),
+            );
+            Some(RemoteFile {
+                name: file_name(&key),
+                version: seen.newest.version_id.clone(),
+                size: content.size,
+                file_id,
+                created,
+                key,
+            })
+        })
+        .collect()
 }
 
 fn incomplete() -> RemoteError {
@@ -671,10 +1364,60 @@ impl RemoteStorage for S3Remote<'_> {
             advance(&mut token, next)?;
         }
         ids.sort();
-        let mut folders = Vec::new();
-        for id in ids {
+        if ids.len() <= 1 {
+            let mut folders = Vec::new();
+            for id in ids {
+                // A prefix without a marker is somebody else's data.
+                if let Some(name) = self.read_marker(&id)? {
+                    folders.push(RemoteFolder { id, name });
+                }
+            }
+            return Ok(folders);
+        }
+        type MarkerSlot = Mutex<Option<Result<Option<String>, RemoteError>>>;
+        let workers = ids.len().min(8);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        let results: Vec<MarkerSlot> = (0..ids.len()).map(|_| Mutex::new(None)).collect();
+        let run_worker = || {
+            loop {
+                if failed.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(id) = ids.get(index) else {
+                    break;
+                };
+                let outcome = self.read_marker(id);
+                if outcome.is_err() {
+                    failed.store(true, std::sync::atomic::Ordering::Release);
+                }
+                *lock(&results[index]) = Some(outcome);
+            }
+        };
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+            for _ in 1..workers {
+                handles.push(scope.spawn(run_worker));
+            }
+            run_worker();
+            for handle in handles {
+                if handle.join().is_err() {
+                    return Err(RemoteError::Other("folder marker lookup panicked".into()));
+                }
+            }
+            Ok(())
+        })?;
+        let mut folders = Vec::with_capacity(ids.len());
+        for (id, slot) in ids.into_iter().zip(results) {
+            let marker = slot
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner)
+                .ok_or_else(|| {
+                    RemoteError::Other("folder marker lookup did not finish".into())
+                })??;
             // A prefix without a marker is somebody else's data.
-            if let Some(name) = self.read_marker(&id)? {
+            if let Some(name) = marker {
                 folders.push(RemoteFolder { id, name });
             }
         }
@@ -697,8 +1440,18 @@ impl RemoteStorage for S3Remote<'_> {
                 body: name.as_bytes(),
             })?;
             match response.status {
-                // Created, or another device made the folder first: its name stays.
-                200 | 412 => {
+                // Created: the folder is empty, so every subfolder is known empty.
+                200 => {
+                    lock(&self.known).insert(folder.to_owned());
+                    let mut cache = lock(&self.cached_meta);
+                    cache.fresh_folders.insert(folder.to_owned());
+                    cache.listed_records.insert(folder.to_owned());
+                    cache.listed_attachments.insert(folder.to_owned());
+                    return Ok(());
+                }
+                // Another device made the folder first: its name stays, and its contents are
+                // not yet known to this client.
+                412 => {
                     lock(&self.known).insert(folder.to_owned());
                     return Ok(());
                 }
@@ -713,93 +1466,76 @@ impl RemoteStorage for S3Remote<'_> {
 
     fn list(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
         check(folder, None)?;
-        struct Seen {
-            newest: Listed,
-            marker: Option<Listed>,
-        }
         let base = self.folder_prefix(folder);
         let marker_key = self.marker_key(folder);
-        let mut marker_live = None;
-        let mut seen: BTreeMap<RemoteKey, Seen> = BTreeMap::new();
-        let mut cursor: Option<(String, Option<String>)> = None;
-        loop {
-            let mut query = vec![("versions", ""), ("prefix", base.as_str())];
-            if let Some((key, version)) = &cursor {
-                query.push(("key-marker", key));
-                if let Some(version) = version {
-                    query.push(("version-id-marker", version));
-                }
+        // Probe the folder marker via `versions` first so auth/version faults fail once on
+        // the marker call before fanning out across subfolders.
+        let marker = self.versions(&marker_key).map_err(|error| {
+            if error == RemoteError::FolderMissing {
+                self.forget(folder)
+            } else {
+                error
             }
-            let response = self.client.send(&S3Call::get("", &query))?;
-            if response.status != 200 {
-                let error = refusal(&response);
-                return Err(if error == RemoteError::FolderMissing {
-                    self.forget(folder)
-                } else {
-                    error
-                });
-            }
-            let page = versions_page(&response.body).ok_or_else(unreadable)?;
-            for entry in page.entries {
-                if entry.key == marker_key {
-                    // The first entry of a key is its newest.
-                    marker_live.get_or_insert(!entry.is_delete_marker());
-                    continue;
-                }
-                let Some(key) = entry.key.strip_prefix(base.as_str()).and_then(parse_file) else {
-                    continue;
-                };
-                match seen.get_mut(&key) {
-                    None => {
-                        let marker = entry.is_delete_marker().then(|| entry.clone());
-                        seen.insert(
-                            key,
-                            Seen {
-                                newest: entry,
-                                marker,
-                            },
-                        );
-                    }
-                    Some(known) => {
-                        if known.marker.is_none() && entry.is_delete_marker() {
-                            known.marker = Some(entry);
-                        }
-                    }
-                }
-            }
-            if !page.truncated {
-                break;
-            }
-            advance(
-                &mut cursor,
-                (
-                    page.next_key_marker.ok_or_else(unreadable)?,
-                    page.next_version_marker,
-                ),
-            )?;
-        }
-        if marker_live != Some(true) {
+        })?;
+        if !marker
+            .first()
+            .is_some_and(|entry| !entry.is_delete_marker())
+        {
             return Err(self.forget(folder));
         }
+        let subfolders = self.list_subfolders(&base, true).map_err(|error| {
+            if error == RemoteError::FolderMissing {
+                self.forget(folder)
+            } else {
+                error
+            }
+        })?;
+        let seen = self.list_versions_subfolders(folder, &base, &subfolders)?;
         lock(&self.known).insert(folder.to_owned());
-        Ok(seen
-            .into_iter()
-            .filter_map(|(key, seen)| {
-                let content = seen.newest.content.as_ref()?;
-                let (file_id, created) = seen.marker.map_or_else(
-                    || (FIRST_FILE.to_owned(), FIRST_FILE_TIME.to_owned()),
-                    |marker| (marker.version_id, marker.modified),
-                );
-                Some(RemoteFile {
-                    name: file_name(&key),
-                    version: seen.newest.version_id.clone(),
-                    size: content.size,
-                    file_id,
-                    created,
-                    key,
-                })
-            })
-            .collect())
+        self.cache_listing(folder, &seen, true);
+        Ok(finalize_seen(seen))
+    }
+
+    fn list_records(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        check(folder, None)?;
+        let marker_key = self.marker_key(folder);
+        let base = self.folder_prefix(folder);
+        let (marker_result, subfolders_result) = std::thread::scope(|scope| {
+            let marker_handle = scope.spawn(|| self.versions(&marker_key));
+            let prefixes_handle = scope.spawn(|| self.list_subfolders(&base, false));
+            (
+                marker_handle
+                    .join()
+                    .unwrap_or_else(|_| Err(RemoteError::Other("marker listing panicked".into()))),
+                prefixes_handle
+                    .join()
+                    .unwrap_or_else(|_| Err(RemoteError::Other("prefix listing panicked".into()))),
+            )
+        });
+        let marker = marker_result.map_err(|error| {
+            if error == RemoteError::FolderMissing {
+                self.forget(folder)
+            } else {
+                error
+            }
+        })?;
+        if !marker
+            .first()
+            .is_some_and(|entry| !entry.is_delete_marker())
+        {
+            return Err(self.forget(folder));
+        }
+        let subfolders = subfolders_result.map_err(|error| {
+            if error == RemoteError::FolderMissing {
+                self.forget(folder)
+            } else {
+                error
+            }
+        })?;
+        let seen = self.list_versions_subfolders(folder, &base, &subfolders)?;
+        lock(&self.known).insert(folder.to_owned());
+        self.cache_listing(folder, &seen, false);
+        Ok(finalize_seen(seen))
     }
 
     fn download(
@@ -832,86 +1568,30 @@ impl RemoteStorage for S3Remote<'_> {
         expected: Option<&str>,
         content: &mut dyn RemoteContent,
     ) -> Result<RemoteFile, RemoteError> {
-        check(folder, Some(key))?;
-        let unreadable = |_| RemoteError::Other("cannot read the content to upload".into());
-        let size = content.seek(SeekFrom::End(0)).map_err(unreadable)?;
-        content.seek(SeekFrom::Start(0)).map_err(unreadable)?;
-        if size > SINGLE_PART_LIMIT {
-            return self.write_in_parts(folder, key, name, expected, content, size);
-        }
-        let body = read_all(content)?;
-        if body.len() as u64 > SINGLE_PART_LIMIT {
-            return Err(RemoteError::Other(
-                "the file changed while it was being read".into(),
-            ));
-        }
-        let digest = Sha256::digest(&body);
-        let hash = hex(&digest);
-        let size = body.len() as u64;
-        self.require_folder(folder)?;
-        let object = self.object_key(folder, key);
+        self.write_inner(folder, key, name, expected, content, None, None)
+    }
 
-        for attempt in 0..WRITE_ATTEMPTS {
-            let lookup = self.lookup(folder, key)?;
-            let stored = lookup.stored();
-            if let Some(stored) = &stored
-                && self.holds(&object, stored, size, &hash)?
-            {
-                // The bytes are already there, such as from a write whose answer was lost.
-                return Ok(stored.file.clone());
-            }
-            let condition = condition_for(&stored, expected)?;
-            let headers = [
-                ("content-type", content_type(key.kind).to_owned()),
-                (
-                    "content-disposition",
-                    format!("attachment; filename*=UTF-8''{}", encode(name)),
-                ),
-                (HASH_METADATA, hash.clone()),
-                ("x-amz-checksum-sha256", STANDARD.encode(digest)),
-                condition,
-            ];
-            let response = self.client.send(&S3Call {
-                method: "PUT",
-                key: &object,
-                query: &[],
-                headers: &headers,
-                body: &body,
-            })?;
-            match response.status {
-                200 => {
-                    let version = self.committed_version(&response)?;
-                    let (file_id, created) = lookup.identity();
-                    return Ok(RemoteFile {
-                        key: key.clone(),
-                        name: file_name(key),
-                        version,
-                        size,
-                        file_id,
-                        created,
-                    });
-                }
-                // Another device wrote since the lookup; read what is stored now.
-                412 => {}
-                // The file went away since the lookup.
-                404 if stored.is_some() && condition_is_if_match(&headers) => {
-                    return Err(RemoteError::PreconditionFailed { current: None });
-                }
-                // Another conditional write to the key is still in progress.
-                409 => self.client.wait(Duration::from_millis(100 << attempt)),
-                _ => {
-                    let error = refusal(&response);
-                    return Err(if error == RemoteError::FolderMissing {
-                        self.forget(folder)
-                    } else {
-                        error
-                    });
-                }
-            }
-        }
-        Err(RemoteError::Other(
-            "S3 kept refusing the write because the file kept changing; it will be retried".into(),
-        ))
+    // Signature fixed by the RemoteStorage::write_with_digest trait method.
+    #[allow(clippy::too_many_arguments)]
+    fn write_with_digest(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+        name: &str,
+        expected: Option<&str>,
+        content: &mut dyn RemoteContent,
+        precomputed: Option<(&str, u64)>,
+        computed: &mut Option<(String, u64)>,
+    ) -> Result<RemoteFile, RemoteError> {
+        self.write_inner(
+            folder,
+            key,
+            name,
+            expected,
+            content,
+            precomputed,
+            Some(computed),
+        )
     }
 
     fn revisions(&self, folder: &str, key: &RemoteKey) -> Result<Vec<RemoteRevision>, RemoteError> {

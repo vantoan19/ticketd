@@ -1,7 +1,7 @@
 //! Autonomous Chat and sub-agent linking engine and deterministic observation
 //! materialization (format 126).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -349,15 +349,15 @@ pub(crate) fn resolve_cli_caller(
 }
 
 fn has_running_sub_agent(connection: &Connection, chat_id: &str) -> Result<bool, Error> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running' AND terminal_only = 0)",
-        [chat_id],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running' AND terminal_only = 0)",
+        )?
+        .query_row([chat_id], |row| row.get(0))?)
 }
 
 fn running_sub_agents(connection: &Connection, chat_id: &str) -> Result<HashSet<String>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT DISTINCT a.native_id
          FROM chat_sub_agent_runs r
          JOIN chat_sub_agents a ON a.id = r.sub_agent_id
@@ -370,44 +370,87 @@ fn running_sub_agents(connection: &Connection, chat_id: &str) -> Result<HashSet<
 }
 
 fn has_pending_observations(connection: &Connection, chat_id: &str) -> Result<bool, Error> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chat_link_observations WHERE chat_id = ?1 AND resolved = 0)",
-        [chat_id],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM chat_link_observations WHERE chat_id = ?1 AND resolved = 0)",
+        )?
+        .query_row([chat_id], |row| row.get(0))?)
 }
 
+#[derive(Default)]
 struct AttributionContext {
     windows: Vec<LinkWindow>,
-    steps: Vec<(String, Option<String>)>,
+    steps: HashMap<String, Option<String>>,
     running_sub_agents: HashSet<String>,
 }
 
 impl AttributionContext {
-    fn load(connection: &Connection, chat_id: &str) -> Result<Self, Error> {
-        let mut statement = connection.prepare(
-            "SELECT t.sub_agent_id, w.link_obs_start, w.link_obs_end, t.state = 'running', w.writes
-             FROM chat_step_windows w JOIN chat_tools t ON t.chat_id = w.chat_id AND t.id = w.tool_id
-             WHERE w.chat_id = ?1",
-        )?;
-        let windows = statement
-            .query_map([chat_id], |row| {
-                let writes: String = row.get(4)?;
-                Ok(LinkWindow {
-                    owner: row.get(0)?,
-                    link_obs: (row.get(1)?, row.get(2)?),
-                    open: row.get(3)?,
-                    writes: serde_json::from_str(&writes).unwrap_or_default(),
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut statement = connection.prepare(
-            "SELECT id, sub_agent_id FROM chat_tools WHERE chat_id = ?1 ORDER BY position",
-        )?;
-        let steps = statement
-            .query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        let running_sub_agents = running_sub_agents(connection, chat_id)?;
+    fn load(
+        connection: &Connection,
+        chat_id: &str,
+        observations: &[Observation],
+    ) -> Result<Self, Error> {
+        let min_seq = observations
+            .iter()
+            .filter(|obs| obs.call_id.is_none())
+            .map(|obs| obs.seq)
+            .min();
+        let (windows, running_sub_agents) = if let Some(min_seq) = min_seq {
+            let mut statement = connection.prepare_cached(
+                "SELECT t.sub_agent_id, w.link_obs_start, w.link_obs_end, t.state = 'running', w.writes
+                 FROM chat_step_windows w
+                 CROSS JOIN chat_tools t ON t.chat_id = w.chat_id AND t.id = w.tool_id
+                 WHERE w.chat_id = ?1 AND (w.link_obs_end IS NULL OR w.link_obs_end >= ?2)",
+            )?;
+            let windows = statement
+                .query_map(params![chat_id, min_seq], |row| {
+                    let writes: String = row.get(4)?;
+                    Ok(LinkWindow {
+                        owner: row.get(0)?,
+                        link_obs: (row.get(1)?, row.get(2)?),
+                        open: row.get(3)?,
+                        writes: serde_json::from_str(&writes).unwrap_or_default(),
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let running_sub_agents = running_sub_agents(connection, chat_id)?;
+            (windows, running_sub_agents)
+        } else {
+            (Vec::new(), HashSet::new())
+        };
+        let mut pending: HashSet<&str> = observations
+            .iter()
+            .filter_map(|obs| obs.call_id.as_deref())
+            .collect();
+        let mut steps = HashMap::new();
+        if !pending.is_empty() {
+            let lengths: BTreeSet<_> = pending.iter().map(|key| key.len()).collect();
+            let longest = lengths.last().copied().unwrap_or(0);
+            let mut statement = connection.prepare_cached(
+                "SELECT id, sub_agent_id FROM chat_tools WHERE chat_id = ?1 ORDER BY position",
+            )?;
+            let mut rows = statement.query([chat_id])?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let owner: Option<String> = row.get(1)?;
+                let suffixes = id
+                    .rmatch_indices(':')
+                    .map(|(colon, _)| &id[colon + 1..])
+                    .take_while(|key| key.len() <= longest);
+                for key in std::iter::once(id.as_str()).chain(suffixes) {
+                    if !lengths.contains(&key.len()) || !pending.remove(key) {
+                        continue;
+                    }
+                    steps.insert(key.to_owned(), owner.clone());
+                    if pending.is_empty() {
+                        break;
+                    }
+                }
+                if pending.is_empty() {
+                    break;
+                }
+            }
+        }
         Ok(Self {
             windows,
             steps,
@@ -416,10 +459,7 @@ impl AttributionContext {
     }
 
     fn by_key(&self, key: &str) -> Option<&Option<String>> {
-        self.steps
-            .iter()
-            .find(|(id, _)| super::credit::key_matches(id, key))
-            .map(|(_, owner)| owner)
+        self.steps.get(key)
     }
 }
 
@@ -537,7 +577,7 @@ fn load_unresolved_observations(
     connection: &Connection,
     chat_id: &str,
 ) -> Result<Vec<Observation>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT seq, call_id, action, kind, target_id, target_reference, in_plan_batch, plan_id
          FROM chat_link_observations
          WHERE chat_id = ?1 AND resolved = 0
@@ -565,7 +605,7 @@ fn load_chat_suppressions(
     chat_id: &str,
 ) -> Result<HashSet<(ChatLinkKind, String)>, Error> {
     let mut statement = connection
-        .prepare("SELECT kind, target_id FROM chat_link_suppressions WHERE chat_id = ?1")?;
+        .prepare_cached("SELECT kind, target_id FROM chat_link_suppressions WHERE chat_id = ?1")?;
     let rows = statement
         .query_map([chat_id], |row| {
             Ok((named(row, 0)?, row.get::<_, String>(1)?))
@@ -578,7 +618,7 @@ fn load_sub_agent_suppressions(
     connection: &Connection,
     chat_id: &str,
 ) -> Result<HashSet<(String, String)>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT sub_agent_id, ticket_id FROM chat_sub_agent_link_suppressions WHERE chat_id = ?1",
     )?;
     let rows = statement
@@ -754,8 +794,9 @@ pub(crate) fn materialize_chat(
     }
 
     let chat_links = {
-        let mut statement = connection
-            .prepare("SELECT kind, target_id FROM chat_links WHERE chat_id = ?1 ORDER BY rowid")?;
+        let mut statement = connection.prepare_cached(
+            "SELECT kind, target_id FROM chat_links WHERE chat_id = ?1 ORDER BY rowid",
+        )?;
         statement
             .query_map([chat_id], |row| {
                 Ok(ChatLink {
@@ -767,7 +808,7 @@ pub(crate) fn materialize_chat(
     };
     let chat_suppressions = load_chat_suppressions(connection, chat_id)?;
     let sub_agent_links = {
-        let mut statement = connection.prepare(
+        let mut statement = connection.prepare_cached(
             "SELECT sub_agent_id, ticket_id FROM chat_sub_agent_links WHERE chat_id = ?1 ORDER BY rowid",
         )?;
         statement
@@ -784,10 +825,11 @@ pub(crate) fn materialize_chat(
         sub_agent_links,
         sub_agent_suppressions,
     };
-    let ctx = AttributionContext::load(connection, chat_id)?;
+    let ctx = AttributionContext::load(connection, chat_id, &observations)?;
 
-    let mut chat_links_changed = false;
-    let mut changed_sub_agents: Vec<String> = Vec::new();
+    let mut resolved_seqs: Vec<i64> = Vec::new();
+    let mut outcomes: Vec<AutoLinkOutcome> = Vec::new();
+    let mut candidates_by_kind: HashMap<ChatLinkKind, HashSet<String>> = HashMap::new();
 
     for obs in observations {
         let seq = obs.seq;
@@ -796,51 +838,97 @@ pub(crate) fn materialize_chat(
         };
         if let Some(event) = observation_to_event(obs) {
             let outcome = AutoLinkEngine::transition(&mut state, &caller, event);
-            if let Some(link) = outcome.chat_link_added
-                && target_exists(connection, link.kind, &link.id)?
+            if let Some(link) = &outcome.chat_link_added {
+                candidates_by_kind
+                    .entry(link.kind)
+                    .or_default()
+                    .insert(link.id.clone());
+            }
+            if let Some((_, ticket_id)) = &outcome.sub_agent_link_added {
+                candidates_by_kind
+                    .entry(ChatLinkKind::Ticket)
+                    .or_default()
+                    .insert(ticket_id.clone());
+            }
+            if outcome.chat_link_added.is_some()
+                || outcome.chat_link_removed.is_some()
+                || outcome.sub_agent_link_added.is_some()
+                || outcome.sub_agent_link_removed.is_some()
             {
-                let inserted = connection.execute(
-                    "INSERT OR IGNORE INTO chat_links (chat_id, kind, target_id) VALUES (?1, ?2, ?3)",
-                    params![chat_id, name(link.kind)?, link.id],
-                )?;
-                if inserted > 0 {
-                    chat_links_changed = true;
-                }
-            }
-            if let Some(link) = outcome.chat_link_removed {
-                let deleted = connection.execute(
-                    "DELETE FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
-                    params![chat_id, name(link.kind)?, link.id],
-                )?;
-                if deleted > 0 {
-                    chat_links_changed = true;
-                }
-            }
-            if let Some((native_id, ticket_id)) = outcome.sub_agent_link_added
-                && target_exists(connection, ChatLinkKind::Ticket, &ticket_id)?
-            {
-                let inserted = connection.execute(
-                    "INSERT OR IGNORE INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, ?2, ?3)",
-                    params![chat_id, native_id, ticket_id],
-                )?;
-                if inserted > 0 && !changed_sub_agents.contains(&native_id) {
-                    changed_sub_agents.push(native_id);
-                }
-            }
-            if let Some((native_id, ticket_id)) = outcome.sub_agent_link_removed {
-                let deleted = connection.execute(
-                    "DELETE FROM chat_sub_agent_links WHERE chat_id = ?1 AND sub_agent_id = ?2 AND ticket_id = ?3",
-                    params![chat_id, native_id, ticket_id],
-                )?;
-                if deleted > 0 && !changed_sub_agents.contains(&native_id) {
-                    changed_sub_agents.push(native_id);
-                }
+                outcomes.push(outcome);
             }
         }
-        connection.execute(
-            "UPDATE chat_link_observations SET resolved = 1 WHERE seq = ?1",
-            [seq],
-        )?;
+        resolved_seqs.push(seq);
+    }
+
+    let existing_targets = if candidates_by_kind.is_empty() {
+        HashSet::new()
+    } else {
+        let lookup: HashMap<ChatLinkKind, Vec<String>> = candidates_by_kind
+            .into_iter()
+            .map(|(kind, ids)| (kind, ids.into_iter().collect()))
+            .collect();
+        existing_targets_by_kind(connection, &lookup)?
+    };
+
+    let mut chat_links_changed = false;
+    let mut changed_sub_agents: Vec<String> = Vec::new();
+
+    for outcome in outcomes {
+        if let Some(link) = outcome.chat_link_added
+            && existing_targets.contains(&(link.kind, link.id.clone()))
+        {
+            let inserted = connection
+                .prepare_cached(
+                    "INSERT OR IGNORE INTO chat_links (chat_id, kind, target_id) VALUES (?1, ?2, ?3)",
+                )?
+                .execute(params![chat_id, name(link.kind)?, link.id])?;
+            if inserted > 0 {
+                chat_links_changed = true;
+            }
+        }
+        if let Some(link) = outcome.chat_link_removed {
+            let deleted = connection
+                .prepare_cached(
+                    "DELETE FROM chat_links WHERE chat_id = ?1 AND kind = ?2 AND target_id = ?3",
+                )?
+                .execute(params![chat_id, name(link.kind)?, link.id])?;
+            if deleted > 0 {
+                chat_links_changed = true;
+            }
+        }
+        if let Some((native_id, ticket_id)) = outcome.sub_agent_link_added
+            && existing_targets.contains(&(ChatLinkKind::Ticket, ticket_id.clone()))
+        {
+            let inserted = connection
+                .prepare_cached(
+                    "INSERT OR IGNORE INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, ?2, ?3)",
+                )?
+                .execute(params![chat_id, native_id, ticket_id])?;
+            if inserted > 0 && !changed_sub_agents.contains(&native_id) {
+                changed_sub_agents.push(native_id);
+            }
+        }
+        if let Some((native_id, ticket_id)) = outcome.sub_agent_link_removed {
+            let deleted = connection
+                .prepare_cached(
+                    "DELETE FROM chat_sub_agent_links WHERE chat_id = ?1 AND sub_agent_id = ?2 AND ticket_id = ?3",
+                )?
+                .execute(params![chat_id, native_id, ticket_id])?;
+            if deleted > 0 && !changed_sub_agents.contains(&native_id) {
+                changed_sub_agents.push(native_id);
+            }
+        }
+    }
+
+    if !resolved_seqs.is_empty() {
+        let seqs_json = serde_json::to_string(&resolved_seqs)?;
+        connection
+            .prepare_cached(
+                "UPDATE chat_link_observations SET resolved = 1
+                 WHERE seq IN (SELECT value FROM json_each(?1))",
+            )?
+            .execute([&seqs_json])?;
     }
 
     if chat_links_changed {
@@ -875,7 +963,7 @@ fn resolve_state_in_memory(
     if observations.is_empty() {
         return Ok(false);
     }
-    let ctx = AttributionContext::load(connection, chat_id)?;
+    let ctx = AttributionContext::load(connection, chat_id, &observations)?;
     for obs in observations {
         let caller = match attribute_observation(&ctx, &obs, true) {
             Attribution::Settled(caller) => caller,
@@ -975,6 +1063,207 @@ fn existing_targets_by_kind(
     Ok(existing)
 }
 
+struct BatchedPendingObservations {
+    pending_json: String,
+    observations_by_chat: HashMap<String, Vec<Observation>>,
+    contexts_by_chat: HashMap<String, AttributionContext>,
+}
+
+impl BatchedPendingObservations {
+    fn load(connection: &Connection, chat_ids: &[&str]) -> Result<Option<Self>, Error> {
+        if chat_ids.is_empty() {
+            return Ok(None);
+        }
+        let ids = serde_json::to_string(chat_ids)?;
+        let mut statement = connection.prepare_cached(
+            "SELECT DISTINCT chat_id FROM chat_link_observations
+             WHERE resolved = 0 AND chat_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let pending: Vec<String> = statement
+            .query_map([&ids], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        if pending.is_empty() {
+            return Ok(None);
+        }
+        let pending_json = serde_json::to_string(&pending)?;
+
+        let mut observations_by_chat: HashMap<String, Vec<Observation>> = HashMap::new();
+        {
+            let mut statement = connection.prepare_cached(
+                "SELECT chat_id, seq, call_id, action, kind, target_id, target_reference, in_plan_batch, plan_id
+                 FROM chat_link_observations
+                 WHERE resolved = 0 AND chat_id IN (SELECT value FROM json_each(?1))
+                 ORDER BY chat_id, seq",
+            )?;
+            for row in statement.query_map([&pending_json], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    Observation {
+                        seq: row.get(1)?,
+                        call_id: row.get(2)?,
+                        action: row.get(3)?,
+                        kind: named(row, 4)?,
+                        target_id: row.get(5)?,
+                        target_reference: row.get(6)?,
+                        in_plan_batch: row.get(7)?,
+                        plan_id: row.get(8)?,
+                    },
+                ))
+            })? {
+                let (chat_id, obs) = row?;
+                observations_by_chat.entry(chat_id).or_default().push(obs);
+            }
+        }
+
+        let mut windows_by_chat: HashMap<String, Vec<LinkWindow>> = HashMap::new();
+        let mut running_sub_agents_by_chat: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut steps_by_chat: HashMap<String, HashMap<String, Option<String>>> = HashMap::new();
+        {
+            let mut needed_keys_by_chat: HashMap<&str, HashSet<&str>> = HashMap::new();
+            let mut min_seq_by_chat: HashMap<&str, i64> = HashMap::new();
+            for (chat_id, observations) in &observations_by_chat {
+                for obs in observations {
+                    if let Some(key) = obs.call_id.as_deref() {
+                        needed_keys_by_chat
+                            .entry(chat_id.as_str())
+                            .or_default()
+                            .insert(key);
+                    } else {
+                        min_seq_by_chat
+                            .entry(chat_id.as_str())
+                            .and_modify(|min| *min = (*min).min(obs.seq))
+                            .or_insert(obs.seq);
+                    }
+                }
+            }
+
+            if !min_seq_by_chat.is_empty() {
+                let global_min = min_seq_by_chat.values().copied().min().unwrap_or(0);
+                let unkeyed_ids: Vec<&str> = min_seq_by_chat.keys().copied().collect();
+                let unkeyed_json = serde_json::to_string(&unkeyed_ids)?;
+                {
+                    let mut statement = connection.prepare_cached(
+                        "SELECT w.chat_id, t.sub_agent_id, w.link_obs_start, w.link_obs_end, t.state = 'running', w.writes
+                         FROM chat_step_windows w
+                         CROSS JOIN chat_tools t ON t.chat_id = w.chat_id AND t.id = w.tool_id
+                         WHERE w.chat_id IN (SELECT value FROM json_each(?1))
+                           AND (w.link_obs_end IS NULL OR w.link_obs_end >= ?2)",
+                    )?;
+                    for row in statement.query_map(params![&unkeyed_json, global_min], |row| {
+                        let writes: String = row.get(5)?;
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            LinkWindow {
+                                owner: row.get(1)?,
+                                link_obs: (row.get(2)?, row.get(3)?),
+                                open: row.get(4)?,
+                                writes: serde_json::from_str(&writes).unwrap_or_default(),
+                            },
+                        ))
+                    })? {
+                        let (chat_id, window) = row?;
+                        if let Some(&min_seq) = min_seq_by_chat.get(chat_id.as_str())
+                            && window.link_obs.1.is_none_or(|end| end >= min_seq)
+                        {
+                            windows_by_chat.entry(chat_id).or_default().push(window);
+                        }
+                    }
+                }
+                {
+                    let mut statement = connection.prepare_cached(
+                        "SELECT DISTINCT r.chat_id, a.native_id
+                         FROM chat_sub_agent_runs r
+                         JOIN chat_sub_agents a ON a.id = r.sub_agent_id
+                         WHERE r.state = 'running' AND r.terminal_only = 0
+                           AND r.chat_id IN (SELECT value FROM json_each(?1))",
+                    )?;
+                    for row in statement.query_map([&unkeyed_json], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })? {
+                        let (chat_id, native_id) = row?;
+                        running_sub_agents_by_chat
+                            .entry(chat_id)
+                            .or_default()
+                            .insert(native_id);
+                    }
+                }
+            }
+
+            if !needed_keys_by_chat.is_empty() {
+                let keyed_ids: Vec<&str> = needed_keys_by_chat.keys().copied().collect();
+                let keyed_json = serde_json::to_string(&keyed_ids)?;
+                let lengths_by_chat: HashMap<&str, (BTreeSet<usize>, usize)> = needed_keys_by_chat
+                    .iter()
+                    .map(|(chat_id, keys)| {
+                        let lengths: BTreeSet<usize> = keys.iter().map(|key| key.len()).collect();
+                        let longest = lengths.last().copied().unwrap_or(0);
+                        (*chat_id, (lengths, longest))
+                    })
+                    .collect();
+                let mut statement = connection.prepare_cached(
+                    "SELECT chat_id, id, sub_agent_id FROM chat_tools
+                     WHERE chat_id IN (SELECT value FROM json_each(?1))
+                     ORDER BY chat_id, position",
+                )?;
+                let mut rows = statement.query([&keyed_json])?;
+                while let Some(row) = rows.next()? {
+                    let chat_id: String = row.get(0)?;
+                    let Some(pending_keys) = needed_keys_by_chat.get_mut(chat_id.as_str()) else {
+                        continue;
+                    };
+                    if pending_keys.is_empty() {
+                        continue;
+                    }
+                    let Some((lengths, longest)) = lengths_by_chat.get(chat_id.as_str()) else {
+                        continue;
+                    };
+                    let id: String = row.get(1)?;
+                    let owner: Option<String> = row.get(2)?;
+                    let suffixes = id
+                        .rmatch_indices(':')
+                        .map(|(colon, _)| &id[colon + 1..])
+                        .take_while(|key| key.len() <= *longest);
+                    for key in std::iter::once(id.as_str()).chain(suffixes) {
+                        if !lengths.contains(&key.len()) || !pending_keys.remove(key) {
+                            continue;
+                        }
+                        steps_by_chat
+                            .entry(chat_id.clone())
+                            .or_default()
+                            .insert(key.to_owned(), owner.clone());
+                        if pending_keys.is_empty() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut contexts_by_chat = HashMap::with_capacity(pending.len());
+        for chat_id in pending {
+            let windows = windows_by_chat.remove(&chat_id).unwrap_or_default();
+            let steps = steps_by_chat.remove(&chat_id).unwrap_or_default();
+            let running_sub_agents = running_sub_agents_by_chat
+                .remove(&chat_id)
+                .unwrap_or_default();
+            contexts_by_chat.insert(
+                chat_id,
+                AttributionContext {
+                    windows,
+                    steps,
+                    running_sub_agents,
+                },
+            );
+        }
+
+        Ok(Some(Self {
+            pending_json,
+            observations_by_chat,
+            contexts_by_chat,
+        }))
+    }
+}
+
 /// Overlay unresolved observations onto a batch of Chats for `chat_summaries` without
 /// executing any SQLite writes, keeping query count fixed regardless of Chat count.
 pub(crate) fn resolve_summaries_links_in_memory(
@@ -984,20 +1273,10 @@ pub(crate) fn resolve_summaries_links_in_memory(
     if chats.is_empty() {
         return Ok(());
     }
-    let ids = serde_json::to_string(&chats.iter().map(|chat| &chat.id).collect::<Vec<_>>())?;
-    let mut statement = connection.prepare_cached(
-        "SELECT DISTINCT chat_id FROM chat_link_observations
-         WHERE resolved = 0 AND chat_id IN (SELECT value FROM json_each(?1))",
-    )?;
-    let pending: HashSet<String> = statement
-        .query_map([&ids], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    if pending.is_empty() {
+    let chat_ids: Vec<&str> = chats.iter().map(|chat| chat.id.as_str()).collect();
+    let Some(mut batch) = BatchedPendingObservations::load(connection, &chat_ids)? else {
         return Ok(());
-    }
-
-    let pending_vec: Vec<&str> = pending.iter().map(String::as_str).collect();
-    let pending_json = serde_json::to_string(&pending_vec)?;
+    };
 
     let mut suppressions_by_chat: HashMap<String, HashSet<(ChatLinkKind, String)>> = HashMap::new();
     {
@@ -1005,7 +1284,7 @@ pub(crate) fn resolve_summaries_links_in_memory(
             "SELECT chat_id, kind, target_id FROM chat_link_suppressions
              WHERE chat_id IN (SELECT value FROM json_each(?1))",
         )?;
-        for row in statement.query_map([&pending_json], |row| {
+        for row in statement.query_map([&batch.pending_json], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 named(row, 1)?,
@@ -1020,103 +1299,11 @@ pub(crate) fn resolve_summaries_links_in_memory(
         }
     }
 
-    let mut observations_by_chat: HashMap<String, Vec<Observation>> = HashMap::new();
-    {
-        let mut statement = connection.prepare_cached(
-            "SELECT chat_id, seq, call_id, action, kind, target_id, target_reference, in_plan_batch, plan_id
-             FROM chat_link_observations
-             WHERE resolved = 0 AND chat_id IN (SELECT value FROM json_each(?1))
-             ORDER BY chat_id, seq",
-        )?;
-        for row in statement.query_map([&pending_json], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                Observation {
-                    seq: row.get(1)?,
-                    call_id: row.get(2)?,
-                    action: row.get(3)?,
-                    kind: named(row, 4)?,
-                    target_id: row.get(5)?,
-                    target_reference: row.get(6)?,
-                    in_plan_batch: row.get(7)?,
-                    plan_id: row.get(8)?,
-                },
-            ))
-        })? {
-            let (chat_id, obs) = row?;
-            observations_by_chat.entry(chat_id).or_default().push(obs);
-        }
-    }
-
-    let mut windows_by_chat: HashMap<String, Vec<LinkWindow>> = HashMap::new();
-    {
-        let mut statement = connection.prepare_cached(
-            "SELECT w.chat_id, t.sub_agent_id, w.link_obs_start, w.link_obs_end, t.state = 'running', w.writes
-             FROM chat_step_windows w JOIN chat_tools t ON t.id = w.tool_id
-             WHERE w.chat_id IN (SELECT value FROM json_each(?1))",
-        )?;
-        for row in statement.query_map([&pending_json], |row| {
-            let writes: String = row.get(5)?;
-            Ok((
-                row.get::<_, String>(0)?,
-                LinkWindow {
-                    owner: row.get(1)?,
-                    link_obs: (row.get(2)?, row.get(3)?),
-                    open: row.get(4)?,
-                    writes: serde_json::from_str(&writes).unwrap_or_default(),
-                },
-            ))
-        })? {
-            let (chat_id, window) = row?;
-            windows_by_chat.entry(chat_id).or_default().push(window);
-        }
-    }
-
-    let mut steps_by_chat: HashMap<String, Vec<(String, Option<String>)>> = HashMap::new();
-    {
-        let mut statement = connection.prepare_cached(
-            "SELECT chat_id, id, sub_agent_id FROM chat_tools
-             WHERE chat_id IN (SELECT value FROM json_each(?1))",
-        )?;
-        for row in statement.query_map([&pending_json], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                (row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?),
-            ))
-        })? {
-            let (chat_id, step) = row?;
-            steps_by_chat.entry(chat_id).or_default().push(step);
-        }
-    }
-
-    let mut running_sub_agents_by_chat: HashMap<String, HashSet<String>> = HashMap::new();
-    {
-        let mut statement = connection.prepare_cached(
-            "SELECT DISTINCT r.chat_id, a.native_id
-             FROM chat_sub_agent_runs r
-             JOIN chat_sub_agents a ON a.id = r.sub_agent_id
-             WHERE r.state = 'running' AND r.terminal_only = 0
-               AND r.chat_id IN (SELECT value FROM json_each(?1))",
-        )?;
-        for row in statement.query_map([&pending_json], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })? {
-            let (chat_id, native_id) = row?;
-            running_sub_agents_by_chat
-                .entry(chat_id)
-                .or_default()
-                .insert(native_id);
-        }
-    }
-
     let mut added_by_chat: Vec<(usize, Vec<ChatLink>)> = Vec::new();
     let mut candidates_by_kind: HashMap<ChatLinkKind, HashSet<String>> = HashMap::new();
 
     for (index, chat) in chats.iter_mut().enumerate() {
-        if !pending.contains(&chat.id) {
-            continue;
-        }
-        let Some(observations) = observations_by_chat.remove(&chat.id) else {
+        let Some(observations) = batch.observations_by_chat.remove(&chat.id) else {
             continue;
         };
         let mut state = AutoLinkState {
@@ -1125,13 +1312,7 @@ pub(crate) fn resolve_summaries_links_in_memory(
             sub_agent_links: Vec::new(),
             sub_agent_suppressions: HashSet::new(),
         };
-        let ctx = AttributionContext {
-            windows: windows_by_chat.remove(&chat.id).unwrap_or_default(),
-            steps: steps_by_chat.remove(&chat.id).unwrap_or_default(),
-            running_sub_agents: running_sub_agents_by_chat
-                .remove(&chat.id)
-                .unwrap_or_default(),
-        };
+        let ctx = batch.contexts_by_chat.remove(&chat.id).unwrap_or_default();
         let mut added = Vec::new();
         for obs in observations {
             let caller = match attribute_observation(&ctx, &obs, true) {
@@ -1168,6 +1349,96 @@ pub(crate) fn resolve_summaries_links_in_memory(
                 .collect();
             if !missing.is_empty() {
                 chats[index].links.retain(|link| !missing.contains(link));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Overlay unresolved observations onto a batch of Chats' `(sub_agent_id, ticket_id)`
+/// links in memory without executing any SQLite writes, keeping query count fixed
+/// regardless of Chat count.
+pub(crate) fn resolve_sub_agent_links_in_memory_batch(
+    connection: &Connection,
+    chat_ids: &[&str],
+    by_chat: &mut HashMap<String, Vec<(String, String)>>,
+) -> Result<(), Error> {
+    let Some(mut batch) = BatchedPendingObservations::load(connection, chat_ids)? else {
+        return Ok(());
+    };
+
+    let mut suppressions_by_chat: HashMap<String, HashSet<(String, String)>> = HashMap::new();
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT chat_id, sub_agent_id, ticket_id FROM chat_sub_agent_link_suppressions
+             WHERE chat_id IN (SELECT value FROM json_each(?1))",
+        )?;
+        for row in statement.query_map([&batch.pending_json], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })? {
+            let (chat_id, sub_agent_id, ticket_id) = row?;
+            suppressions_by_chat
+                .entry(chat_id)
+                .or_default()
+                .insert((sub_agent_id, ticket_id));
+        }
+    }
+
+    let mut added_by_chat: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    let mut candidate_tickets: HashSet<String> = HashSet::new();
+
+    for (chat_id, observations) in batch.observations_by_chat {
+        let mut state = AutoLinkState {
+            chat_links: Vec::new(),
+            chat_suppressions: HashSet::new(),
+            sub_agent_links: by_chat.remove(&chat_id).unwrap_or_default(),
+            sub_agent_suppressions: suppressions_by_chat.remove(&chat_id).unwrap_or_default(),
+        };
+        let ctx = batch.contexts_by_chat.remove(&chat_id).unwrap_or_default();
+        let mut added = Vec::new();
+        for obs in observations {
+            let caller = match attribute_observation(&ctx, &obs, true) {
+                Attribution::Settled(caller) => caller,
+                Attribution::Pending => Caller::Ambiguous,
+            };
+            if let Some(event) = observation_to_event(obs) {
+                let outcome = AutoLinkEngine::transition(&mut state, &caller, event);
+                if let Some(pair) = outcome.sub_agent_link_added {
+                    candidate_tickets.insert(pair.1.clone());
+                    added.push(pair);
+                }
+            }
+        }
+        if !state.sub_agent_links.is_empty() {
+            by_chat.insert(chat_id.clone(), state.sub_agent_links);
+        }
+        if !added.is_empty() {
+            added_by_chat.push((chat_id, added));
+        }
+    }
+
+    if !added_by_chat.is_empty() {
+        let mut lookup = HashMap::new();
+        lookup.insert(
+            ChatLinkKind::Ticket,
+            candidate_tickets.into_iter().collect::<Vec<_>>(),
+        );
+        let existing = existing_targets_by_kind(connection, &lookup)?;
+        for (chat_id, added) in added_by_chat {
+            let missing: HashSet<(String, String)> = added
+                .into_iter()
+                .filter(|(_, ticket_id)| {
+                    !existing.contains(&(ChatLinkKind::Ticket, ticket_id.clone()))
+                })
+                .collect();
+            if !missing.is_empty()
+                && let Some(pairs) = by_chat.get_mut(&chat_id)
+            {
+                pairs.retain(|pair| !missing.contains(pair));
             }
         }
     }

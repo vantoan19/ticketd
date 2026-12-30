@@ -9,17 +9,23 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { lazyView } from "@/app/lazy-view";
 import { BridgeFailure, invoke } from "@/lib/api/bridge-failure";
 import { describeFailure } from "@/lib/api/describe-failure";
 import type { MainObjectOwner } from "@/lib/api/bindings/MainObjectOwner";
 import type { TerminalInfo } from "@/lib/api/bindings/TerminalInfo";
-import { OwnerEndingDialog } from "@/features/tabs/OwnerEndingDialog";
 import type { OwnerEndingAction } from "@/features/tabs/owner-ending-copy";
 import {
   clearPersistedOwnerTabs,
   countPersistedBrowserTabs,
 } from "@/features/tabs/owner-tabs";
 import { notifyOwnerTerminalsChanged } from "@/features/tabs/terminal/use-owner-terminals";
+
+const LazyOwnerEndingDialog = lazyView(() =>
+  import("@/features/tabs/OwnerEndingDialog").then(
+    (module) => module.OwnerEndingDialog,
+  ),
+);
 
 export type { OwnerEndingAction } from "@/features/tabs/owner-ending-copy";
 export {
@@ -221,14 +227,26 @@ const OwnerEndingContext = createContext<OwnerEndingHostController | null>(
   null,
 );
 
+type LocalGuardState = {
+  checking: boolean;
+  prompt: PendingPrompt | null;
+  busy: boolean;
+  error: string | null;
+};
+
+const IDLE_LOCAL_GUARD: LocalGuardState = {
+  checking: false,
+  prompt: null,
+  busy: false,
+  error: null,
+};
+
 function useLocalOwnerEndingGuard(
   client: OwnerEndingSessionClient,
   storage?: Storage,
 ): OwnerEndingGuard {
-  const [checking, setChecking] = useState(false);
-  const [prompt, setPrompt] = useState<PendingPrompt | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<LocalGuardState>(IDLE_LOCAL_GUARD);
+  const { checking, prompt, busy, error } = state;
 
   const resolveBrowserTabCount = useCallback(
     (request: OwnerEndingRequest): number => {
@@ -251,7 +269,7 @@ function useLocalOwnerEndingGuard(
       request: OwnerEndingRequest,
       proceed: () => Promise<void> | void,
     ): Promise<boolean> => {
-      setChecking(true);
+      setState((prev) => (prev.checking ? prev : { ...prev, checking: true }));
       let runningTerminals: TerminalInfo[] = [];
       try {
         runningTerminals = await client.runningTerminalsForOwner(request.owner);
@@ -260,7 +278,9 @@ function useLocalOwnerEndingGuard(
           runningTerminals = [];
         }
       } finally {
-        setChecking(false);
+        setState((prev) =>
+          prev.checking ? { ...prev, checking: false } : prev,
+        );
       }
 
       if (runningTerminals.length === 0) {
@@ -273,6 +293,7 @@ function useLocalOwnerEndingGuard(
         return true;
       }
 
+      void LazyOwnerEndingDialog.preload({ speculative: true }).catch(() => {});
       const browserTabCount = resolveBrowserTabCount(request);
       const returnFocusRef = request.returnFocus;
       const resolveReturnFocus =
@@ -280,18 +301,21 @@ function useLocalOwnerEndingGuard(
         (returnFocusRef ? () => returnFocusRef.current : undefined);
 
       return new Promise<boolean>((resolve, reject) => {
-        setError(null);
-        setBusy(false);
-        setPrompt({
-          owner: request.owner,
-          name: request.name,
-          action: request.action,
-          resolveReturnFocus,
-          runningTerminals,
-          browserTabCount,
-          proceed,
-          resolve,
-          reject,
+        setState({
+          checking: false,
+          busy: false,
+          error: null,
+          prompt: {
+            owner: request.owner,
+            name: request.name,
+            action: request.action,
+            resolveReturnFocus,
+            runningTerminals,
+            browserTabCount,
+            proceed,
+            resolve,
+            reject,
+          },
         });
       });
     },
@@ -301,16 +325,14 @@ function useLocalOwnerEndingGuard(
   const handleCancel = useCallback(() => {
     if (!prompt || busy) return;
     const active = prompt;
-    setPrompt(null);
-    setError(null);
+    setState(IDLE_LOCAL_GUARD);
     active.resolve(false);
   }, [busy, prompt]);
 
   const handleConfirm = useCallback(() => {
     if (!prompt || busy) return;
     const active = prompt;
-    setBusy(true);
-    setError(null);
+    setState((prev) => ({ ...prev, busy: true, error: null }));
     void (async () => {
       try {
         await endOwnerSessions(active.owner, {
@@ -323,14 +345,15 @@ function useLocalOwnerEndingGuard(
           reason,
           "close running sessions before continuing",
         );
-        setError(`${described.title}. ${described.sentence}`);
-        setBusy(false);
+        setState((prev) => ({
+          ...prev,
+          busy: false,
+          error: `${described.title}. ${described.sentence}`,
+        }));
         return;
       }
 
-      setPrompt(null);
-      setBusy(false);
-      setError(null);
+      setState(IDLE_LOCAL_GUARD);
       try {
         await active.proceed();
         active.resolve(true);
@@ -341,7 +364,7 @@ function useLocalOwnerEndingGuard(
   }, [busy, client, prompt, storage]);
 
   const dialog = prompt
-    ? createElement(OwnerEndingDialog, {
+    ? createElement(LazyOwnerEndingDialog, {
         open: true,
         owner: prompt.owner,
         name: prompt.name,

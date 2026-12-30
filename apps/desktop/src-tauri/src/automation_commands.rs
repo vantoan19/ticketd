@@ -32,16 +32,15 @@ pub struct ListedAgent {
 pub fn automation_agent_list() -> Result<Vec<ListedAgent>, String> {
     open_workspace()
         .and_then(|workspace| {
-            workspace
+            let mut usage = workspace.automation_agent_usage()?;
+            Ok(workspace
                 .automation_agents()?
                 .into_iter()
-                .map(|agent| {
-                    Ok(ListedAgent {
-                        used_by: workspace.automations_using_agent(&agent.id)?,
-                        agent,
-                    })
+                .map(|agent| ListedAgent {
+                    used_by: usage.remove(&agent.id).unwrap_or_default(),
+                    agent,
                 })
-                .collect()
+                .collect())
         })
         .map_err(|error| error.to_string())
 }
@@ -419,6 +418,6 @@ command_family![
     automation_stop_and_turn_off,
     automation_runs_at_once: blocking,
     set_automation_runs_at_once: blocking,
-    start_at_login,
-    set_start_at_login,
+    start_at_login: blocking,
+    set_start_at_login: blocking,
 ];

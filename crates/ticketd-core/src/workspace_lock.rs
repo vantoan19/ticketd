@@ -35,13 +35,17 @@ pub(crate) fn lock_path(resolved: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-pub(crate) fn lock_file(path: &Path) -> Result<File, Error> {
-    let resolved = resolve(path)?;
-    let name = lock_path(&resolved);
+pub(crate) fn lock_file_resolved(resolved: &Path) -> Result<File, Error> {
+    let name = lock_path(resolved);
     Ok(OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(name)?)
+}
+
+pub(crate) fn lock_file(path: &Path) -> Result<File, Error> {
+    let resolved = resolve(path)?;
+    lock_file_resolved(&resolved)
 }

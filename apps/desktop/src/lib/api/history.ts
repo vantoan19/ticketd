@@ -1,37 +1,32 @@
 import { recordOriginSchema } from "@/lib/api/provenance";
 import { invoke } from "@/lib/api/bridge-failure";
 import { creditedSubAgentSchema } from "@/lib/api/credit";
-import { lazySchema } from "@/lib/api/lazy-schema";
-import { z } from "zod";
 import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
+import { g, type Infer } from "@/lib/wire-guard";
 
-const baseHistoryEntrySchema = lazySchema(() =>
-  z.object({
-    kind: z.string(),
-    from_value: z.string(),
-    to_value: z.string(),
-    timestamp: z.string(),
-    editing_agent: z.string().nullable(),
-    origin: recordOriginSchema.nullish(),
-    /** The Project's statuses on a `status` change; the values are kinds. */
-    from_project_status: projectStatusRefSchema.optional(),
-    to_project_status: projectStatusRefSchema.optional(),
-    /** The Agents' names on an `assigned_agent` change; the values are IDs. */
-    from_agent: z.string().optional(),
-    to_agent: z.string().optional(),
-    /** The field of a `field:<id>` change. */
-    field: z.object({ id: z.string(), name: z.string() }).optional(),
-  }),
-);
+const baseHistoryEntrySchema = g.object({
+  kind: g.string(),
+  from_value: g.string(),
+  to_value: g.string(),
+  timestamp: g.string(),
+  editing_agent: g.string().nullable(),
+  origin: recordOriginSchema.nullish(),
+  /** The Project's statuses on a `status` change; the values are kinds. */
+  from_project_status: projectStatusRefSchema.optional(),
+  to_project_status: projectStatusRefSchema.optional(),
+  /** The Agents' names on an `assigned_agent` change; the values are IDs. */
+  from_agent: g.string().optional(),
+  to_agent: g.string().optional(),
+  /** The field of a `field:<id>` change. */
+  field: g.object({ id: g.string(), name: g.string() }).optional(),
+});
 
-export const historyEntrySchema = lazySchema(() =>
-  baseHistoryEntrySchema.extend({
-    /** The sub-agent that made this change, on this computer. */
-    credited_to: creditedSubAgentSchema.nullish(),
-  }),
-);
+export const historyEntrySchema = baseHistoryEntrySchema.extend({
+  /** The sub-agent that made this change, on this computer. */
+  credited_to: creditedSubAgentSchema.nullish(),
+});
 
-export type Entry = z.infer<typeof historyEntrySchema>;
+export type Entry = Infer<typeof historyEntrySchema>;
 
 function parseEntries(value: unknown): Entry[] {
   if (!Array.isArray(value))

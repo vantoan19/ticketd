@@ -1,76 +1,90 @@
 import { invoke } from "@/lib/api/bridge-failure";
 import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { historyEntrySchema } from "@/lib/api/history";
-import { lazySchema } from "@/lib/api/lazy-schema";
 import { askForNotifications } from "@/lib/notification-permission";
 import { ticketStatuses } from "@/lib/statuses";
-import { z } from "zod";
+import { g } from "@/lib/wire-guard";
 import type { InboxAttention as WireInboxAttention } from "./bindings/InboxAttention";
 import type { InboxEntry as WireInboxEntry } from "./bindings/InboxEntry";
 import type { ValidatedWire } from "./validated-wire";
 
-const entrySchema = lazySchema(() =>
-  z.object({
-    id: z.number(),
-    reference: z.string(),
-    title: z.string(),
-    kind: z.string(),
-    from_value: z.string(),
-    to_value: z.string(),
-    from_project_status: projectStatusRefSchema.optional(),
-    to_project_status: projectStatusRefSchema.optional(),
-    timestamp: z.string(),
-    read: z.boolean(),
-    deleted: z.boolean().optional(),
-    review_cycle: z
-      .object({
-        id: z.string(),
-        plan_id: z.string().nullable(),
-        plan_name: z.string().nullable(),
-        started_at: z.string().nullable(),
-        deferred_until: z.iso.date().nullable(),
-      })
-      .optional(),
-    run_needs_you: z.boolean().optional(),
-    editing_agent: z
-      .string()
-      .nullish()
-      .transform((agent) => agent ?? null),
-  }),
-);
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isIsoDate(value: string): boolean {
+  const match = ISO_DATE_RE.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1) return false;
+  const maxDay =
+    month === 2
+      ? (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+        ? 29
+        : 28
+      : month === 4 || month === 6 || month === 9 || month === 11
+        ? 30
+        : 31;
+  return day <= maxDay;
+}
+
+const entrySchema = g.object({
+  id: g.number(),
+  reference: g.string(),
+  title: g.string(),
+  kind: g.string(),
+  from_value: g.string(),
+  to_value: g.string(),
+  from_project_status: projectStatusRefSchema.optional(),
+  to_project_status: projectStatusRefSchema.optional(),
+  timestamp: g.string(),
+  read: g.boolean(),
+  deleted: g.boolean().optional(),
+  review_cycle: g
+    .object({
+      id: g.string(),
+      plan_id: g.string().nullable(),
+      plan_name: g.string().nullable(),
+      started_at: g.string().nullable(),
+      deferred_until: g
+        .string()
+        .refine(isIsoDate, "Invalid ISO date")
+        .nullable(),
+    })
+    .optional(),
+  run_needs_you: g.boolean().optional(),
+  editing_agent: g
+    .string()
+    .nullish()
+    .transform((agent) => agent ?? null),
+});
 
 export type Entry = ValidatedWire<typeof entrySchema, WireInboxEntry>;
 
-const reviewStateSchema = lazySchema(() =>
-  z.object({
-    reference: z.string(),
-    status: z.enum(ticketStatuses),
-    project_status: projectStatusRefSchema.optional(),
-    latest_status_change: historyEntrySchema.nullable(),
-    status_history_number: z.number().int().positive().optional(),
-    current_review_entry_id: z.number().int().nullish(),
-    current_review_transition: historyEntrySchema.nullish(),
-  }),
-);
+const reviewStateSchema = g.object({
+  reference: g.string(),
+  status: g.enum(ticketStatuses),
+  project_status: projectStatusRefSchema.optional(),
+  latest_status_change: historyEntrySchema.nullable(),
+  status_history_number: g.number().int().positive().optional(),
+  current_review_entry_id: g.number().int().nullish(),
+  current_review_transition: historyEntrySchema.nullish(),
+});
 
-const reminderStateSchema = lazySchema(() =>
-  z.object({
-    reference: z.string(),
-    due_at: z.string(),
-  }),
-);
+const reminderStateSchema = g.object({
+  reference: g.string(),
+  due_at: g.string(),
+});
 
-const attentionSchema = lazySchema(() =>
-  z.object({
-    entries: z.array(entrySchema),
-    reviews: z.array(reviewStateSchema),
-    reminders: z.array(reminderStateSchema),
-    busy_tickets: z.array(z.string()).optional(),
-    closed_chat_tickets: z.array(z.string()).optional(),
-    closed_today_todos: z.array(z.string()).optional(),
-    open_today_ticket_todos: z.array(z.string()).optional(),
-  }),
-);
+const attentionSchema = g.object({
+  entries: g.array(entrySchema),
+  reviews: g.array(reviewStateSchema),
+  reminders: g.array(reminderStateSchema),
+  busy_tickets: g.array(g.string()).optional(),
+  closed_chat_tickets: g.array(g.string()).optional(),
+  closed_today_todos: g.array(g.string()).optional(),
+  open_today_ticket_todos: g.array(g.string()).optional(),
+});
 
 export type InboxAttention = ValidatedWire<
   typeof attentionSchema,
@@ -82,7 +96,7 @@ export const inboxClient = {
     return attentionSchema.parse(await invoke("inbox_attention"));
   },
   async list(options: { offset: number; limit: number; unreadOnly: boolean }) {
-    return z.array(entrySchema).parse(await invoke("inbox", options));
+    return g.array(entrySchema).parse(await invoke("inbox", options));
   },
   async setRead(
     ids: number[],
@@ -103,7 +117,7 @@ export const inboxClient = {
     await invoke("set_reviews_dismissed", { ids, dismissed, requestId });
   },
   async reminder(reference: string) {
-    return z
+    return g
       .string()
       .nullable()
       .parse(await invoke("reminder", { reference }));
@@ -123,7 +137,7 @@ export const inboxClient = {
     if (dueAt) void askForNotifications();
   },
   async isFollowing(reference: string) {
-    return z.boolean().parse(await invoke("is_following", { reference }));
+    return g.boolean().parse(await invoke("is_following", { reference }));
   },
   async setFollowing(reference: string, following: boolean) {
     await invoke("set_following", {

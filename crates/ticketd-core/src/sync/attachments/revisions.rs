@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{self, File},
 };
 
@@ -32,6 +32,35 @@ impl ManifestHistory {
             _ => None,
         }
     }
+
+    pub(super) fn has_retention(&self) -> bool {
+        match self {
+            Self::Readable(history) => history.entries.values().any(|stored| {
+                stored.revision.entry.replaced_at.is_some()
+                    || stored.revision.entry.expired_at.is_some()
+            }),
+            Self::Unreadable(value) => value
+                .get("entries")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|entries| {
+                    entries.values().any(|stored| {
+                        stored.get("revision").is_some_and(|revision| {
+                            revision.get("replaced_at").is_some()
+                                || revision.get("expired_at").is_some()
+                        })
+                    })
+                }),
+        }
+    }
+}
+
+pub(super) struct LocalRevisionSummary {
+    pub(super) id: String,
+    pub(super) payload_id: String,
+    pub(super) saved_at: Option<String>,
+    pub(super) label: Option<String>,
+    pub(super) replaced_at: Option<String>,
+    pub(super) expired_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +87,116 @@ impl History {
             .get(id)
             .and_then(|stored| stored.object.as_ref())
             .or_else(|| self.entries.get(&self.current)?.object.as_ref())
+    }
+
+    /// Zero-clone check matching [`Self::publish`]: returns true when publishing
+    /// this local history into `manifest` would make no change.
+    pub(super) fn matches_manifest(&self, id: &str, manifest: &Manifest) -> bool {
+        let Some(listed) = manifest.histories.get(id) else {
+            return false;
+        };
+        let ManifestHistory::Readable(listed) = listed else {
+            return true;
+        };
+        if !listed.usable() {
+            return true;
+        }
+        let incumbent = &listed.entries[&listed.current];
+        let contender = self.entries.get(&self.current).filter(|candidate| {
+            candidate.object.is_some()
+                && candidate.revision.entry.expired_at.is_none()
+                && order(&candidate.revision) > order(&incumbent.revision)
+                && !listed.entries.get(&self.current).is_some_and(|stored| {
+                    order(&stored.revision) > order(&candidate.revision)
+                        || (stored.revision.payload_id == candidate.revision.payload_id
+                            && stored.revision.entry.expired_at.is_some())
+                })
+        });
+        let (elected, payload) = match contender {
+            Some(candidate) => (
+                self.current.as_str(),
+                candidate.revision.payload_id.as_str(),
+            ),
+            None => (
+                listed.current.as_str(),
+                incumbent.revision.payload_id.as_str(),
+            ),
+        };
+        if listed.current != elected {
+            return false;
+        }
+        for (entry_id, candidate) in &self.entries {
+            let current = entry_id.as_str() == elected;
+            if current && candidate.revision.payload_id.as_str() != payload {
+                continue;
+            }
+            let Some(stored) = listed.entries.get(entry_id) else {
+                return false;
+            };
+            if order(&candidate.revision) > order(&stored.revision) {
+                return false;
+            }
+            if stored.revision.payload_id == candidate.revision.payload_id
+                && would_merge_retention(stored, candidate, current)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Sound read-only check: returns true if [`Self::apply`] could modify any
+    /// row for `id` given the preloaded local attachment/revision/merge state.
+    pub(super) fn needs_apply(
+        &self,
+        id: &str,
+        locator: &str,
+        version: Option<&str>,
+        sha256: Option<&str>,
+        local_revisions: Option<&[LocalRevisionSummary]>,
+        active_frozen_revision: Option<&str>,
+    ) -> bool {
+        let current = if let Some(frozen) = active_frozen_revision {
+            let Some(frozen) = self.entries.get(frozen) else {
+                return false;
+            };
+            frozen
+        } else {
+            &self.entries[&self.current]
+        };
+        let Some(object) = current.object.as_ref() else {
+            return true;
+        };
+        let Some(local_revs) = local_revisions.filter(|revs| !revs.is_empty()) else {
+            return true;
+        };
+        for stored in self.entries.values() {
+            let revision = &stored.revision;
+            let Some(local) = local_revs.iter().find(|rev| rev.id == revision.entry.id) else {
+                return true;
+            };
+            if order(revision) >= (local.saved_at.as_deref(), local.payload_id.as_str())
+                && (local.payload_id != revision.payload_id
+                    || (local.label.is_none() && revision.entry.label.is_some())
+                    || (local.replaced_at.is_none() && revision.entry.replaced_at.is_some())
+                    || (local.expired_at.is_none() && revision.entry.expired_at.is_some()))
+            {
+                return true;
+            }
+        }
+        if current.revision.locator(id) != locator {
+            return true;
+        }
+        if local_revs.iter().any(|rev| {
+            if rev.id == current.revision.entry.id {
+                rev.replaced_at.is_some() || rev.expired_at.is_some()
+            } else {
+                rev.replaced_at.is_none()
+            }
+        }) {
+            return true;
+        }
+        version != Some(object.version.as_str()) || sha256 != Some(object.sha256.as_str())
     }
 
     pub(super) fn publish(&self, id: &str, manifest: &mut Manifest) -> bool {
@@ -229,14 +368,48 @@ impl History {
         } else {
             "not_downloaded"
         };
-        connection.execute(
-            "INSERT INTO sync_attachments(id, sha256, version, state) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(id) DO UPDATE SET sha256 = excluded.sha256, version = excluded.version,
-                state = excluded.state, progress = 0, attempts = 0, failed = NULL
-             WHERE version IS NOT excluded.version OR sha256 IS NOT excluded.sha256 OR ?5",
-            params![id, object.sha256, object.version, state, locator_changed],
-        )?;
+        connection
+            .prepare_cached(
+                "INSERT INTO sync_attachments(id, sha256, version, state) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET sha256 = excluded.sha256, version = excluded.version,
+                    state = excluded.state, progress = 0, attempts = 0, failed = NULL
+                 WHERE version IS NOT excluded.version OR sha256 IS NOT excluded.sha256 OR ?5",
+            )?
+            .execute(params![
+                id,
+                object.sha256,
+                object.version,
+                state,
+                locator_changed
+            ])?;
         Ok(())
+    }
+}
+
+fn would_merge_retention(
+    stored: &StoredRevision,
+    candidate: &StoredRevision,
+    current: bool,
+) -> bool {
+    let entry = &stored.revision.entry;
+    let incoming = &candidate.revision.entry;
+    if current {
+        if entry.replaced_at.is_some() {
+            return true;
+        }
+    } else if entry.replaced_at.is_none() && incoming.replaced_at.is_some() {
+        return true;
+    }
+    if entry.label.is_none() && incoming.label.is_some() {
+        return true;
+    }
+    if stored.object.is_none() && candidate.object.is_some() {
+        return true;
+    }
+    if current || entry.label.is_some() {
+        entry.expired_at.is_some()
+    } else {
+        entry.expired_at.is_none() && incoming.expired_at.is_some()
     }
 }
 
@@ -268,14 +441,185 @@ fn merge_retention(stored: &mut StoredRevision, candidate: &StoredRevision, curr
     changed
 }
 
+/// Bulk-loaded snapshot of local attachment metadata, revisions, Artifact-protected
+/// payloads, and active merges for one attachment sync pass.
+#[derive(Default)]
+struct LocalAttachmentIndex {
+    attachments: HashMap<String, crate::Attachment>,
+    revisions: HashMap<String, Vec<Revision>>,
+    protected_payloads: HashMap<String, HashSet<String>>,
+    active_merges: HashMap<String, String>,
+}
+
+impl LocalAttachmentIndex {
+    fn load(
+        connection: &Connection,
+        ids: &[&str],
+        include_active_merges: bool,
+    ) -> Result<Self, Error> {
+        if ids.is_empty() {
+            return Ok(Self::default());
+        }
+        let ids_json = serde_json::to_string(ids)?;
+        let version: i64 = connection
+            .prepare_cached("PRAGMA user_version")?
+            .query_row([], |row| row.get(0))?;
+        let columns = match version {
+            54.. => "a.quarantined, a.added_at, a.purge_state",
+            53 => "a.quarantined, a.added_at, 'retained'",
+            _ => "0, NULL, 'retained'",
+        };
+        let uploaded_copy = if version >= 52 {
+            "EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=a.id)"
+        } else {
+            "0"
+        };
+        let mut attachments_map = HashMap::with_capacity(ids.len());
+        {
+            let mut statement = connection.prepare_cached(&format!(
+                "SELECT a.id, a.display_name, a.original_filename, a.size_bytes, a.locator, a.kind, {columns}, {uploaded_copy}
+                 FROM json_each(?1) ids
+                 JOIN attachments a ON a.id = ids.value"
+            ))?;
+            let mut rows = statement.query([&ids_json])?;
+            while let Some(row) = rows.next()? {
+                let file = attachments::attachment_row(row)?;
+                attachments_map.insert(file.id.clone(), file);
+            }
+        }
+        if attachments_map.is_empty() {
+            return Ok(Self::default());
+        }
+        let mut revisions_map: HashMap<String, Vec<Revision>> =
+            HashMap::with_capacity(attachments_map.len());
+        {
+            let mut statement = connection.prepare_cached(
+                "SELECT r.id, r.payload_id, r.filename, r.size_bytes, r.first_saved_at, r.saved_at,
+                        COALESCE(r.author, CASE WHEN r.id = r.attachment_id THEN
+                            (SELECT actor FROM record_origins WHERE kind = 'attachment' AND record_id = r.attachment_id
+                             ORDER BY created_at LIMIT 1) END),
+                        r.label, r.replaced_at, r.expired_at, r.attachment_id
+                 FROM json_each(?1) ids
+                 JOIN attachment_revisions r ON r.attachment_id = ids.value
+                 ORDER BY r.attachment_id, r.saved_at DESC, r.id DESC",
+            )?;
+            let mut rows = statement.query([&ids_json])?;
+            while let Some(row) = rows.next()? {
+                let attachment_id: String = row.get(10)?;
+                let revision = attachment_revisions::revision_from_row(row)?;
+                revisions_map
+                    .entry(attachment_id)
+                    .or_default()
+                    .push(revision);
+            }
+        }
+        let mut protected_payloads: HashMap<String, HashSet<String>> = HashMap::new();
+        {
+            let sql = concat!(
+                "SELECT m.attachment_id, m.payload_id FROM json_each(?1) ids
+                 JOIN artifact_members m ON m.attachment_id = ids.value
+                 WHERE m.version_id NOT IN (",
+                crate::artifacts::release::released_versions!(),
+                ") UNION ALL
+                 SELECT f.attachment_id, f.payload_id FROM json_each(?1) ids
+                 JOIN artifact_attempt_files f ON f.attachment_id = ids.value"
+            );
+            if let Ok(mut statement) = connection.prepare_cached(sql) {
+                let mut rows = statement.query([&ids_json])?;
+                while let Some(row) = rows.next()? {
+                    protected_payloads
+                        .entry(row.get(0)?)
+                        .or_default()
+                        .insert(row.get(1)?);
+                }
+            }
+        }
+        let mut active_merges = HashMap::new();
+        if include_active_merges {
+            let mut statement = connection.prepare_cached(
+                "SELECT m.source_id, m.previous_revision
+                 FROM json_each(?1) ids
+                 JOIN active_attachment_merges m ON m.source_id = ids.value",
+            )?;
+            let mut rows = statement.query([&ids_json])?;
+            while let Some(row) = rows.next()? {
+                active_merges.insert(row.get(0)?, row.get(1)?);
+            }
+        }
+        Ok(Self {
+            attachments: attachments_map,
+            revisions: revisions_map,
+            protected_payloads,
+            active_merges,
+        })
+    }
+
+    fn history_for(
+        &self,
+        connection: &Connection,
+        file: &crate::Attachment,
+    ) -> Result<Vec<Revision>, Error> {
+        if file.kind != crate::AttachmentKind::LocalSnapshot {
+            return Ok(Vec::new());
+        }
+        let Some(stored) = self.revisions.get(&file.id) else {
+            return attachment_revisions::history(connection, file);
+        };
+        let mut revisions = stored.clone();
+        let pinned = self.protected_payloads.get(&file.id);
+        for revision in &mut revisions {
+            revision.entry.pinned = pinned.is_some_and(|set| set.contains(&revision.payload_id));
+            attachment_revisions::mark_current(revision, file);
+        }
+        revisions.sort_by_key(|revision| !revision.entry.current);
+        Ok(revisions)
+    }
+
+    fn recorded_revision_snapshot(
+        &self,
+        workspace: &Workspace,
+        id: &str,
+        revision_id: &str,
+    ) -> Result<Option<crate::Attachment>, Error> {
+        let Some(file) = self.attachments.get(id) else {
+            return Ok(None);
+        };
+        if file.kind != crate::AttachmentKind::LocalSnapshot {
+            return Err(Error::NotFound(revision_id.to_owned()));
+        }
+        let Some(revisions) = self.revisions.get(id) else {
+            if id == revision_id {
+                return workspace.recorded_revision_snapshot(id, revision_id);
+            }
+            return Err(Error::NotFound(revision_id.to_owned()));
+        };
+        let Some(mut revision) = revisions
+            .iter()
+            .find(|revision| revision.entry.id == revision_id)
+            .cloned()
+        else {
+            return Err(Error::NotFound(revision_id.to_owned()));
+        };
+        revision.entry.pinned = self
+            .protected_payloads
+            .get(id)
+            .is_some_and(|set| set.contains(&revision.payload_id));
+        attachment_revisions::mark_current(&mut revision, file);
+        Ok(revision
+            .available()
+            .then(|| revision.snapshot(file.clone())))
+    }
+}
+
 impl Workspace {
     pub(super) fn upload_attachment_histories(
         &mut self,
         remote: &dyn RemoteStorage,
         folder: &str,
         listed: Option<&str>,
+        known_manifest: Option<&Manifest>,
     ) -> Result<BTreeMap<String, History>, Error> {
-        let mut statement = self.connection.prepare(
+        let mut statement = self.connection.prepare_cached(
             "SELECT DISTINCT a.id FROM attachment_revisions r JOIN attachments a ON a.id = r.attachment_id
              WHERE (r.payload_id != a.id OR r.label IS NOT NULL) AND a.kind = 'local_snapshot'
                AND a.quarantined = 0 AND a.purge_state = 'retained'",
@@ -287,35 +631,78 @@ impl Workspace {
         if ids.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let previous: Manifest =
-            self.shared_file(remote, folder, MANIFEST, listed, &mut |_| false)?;
-        let mut histories = BTreeMap::new();
-        'files: for id in ids {
-            let listed = previous.histories.get(&id);
-            if listed.is_some_and(|history| history.readable().is_none()) {
-                continue;
+        let fetched_manifest;
+        let previous: &Manifest = match known_manifest {
+            Some(manifest) => manifest,
+            None => {
+                fetched_manifest =
+                    self.shared_file(remote, folder, MANIFEST, listed, &mut |_| false)?;
+                &fetched_manifest
             }
+        };
+        let candidate_ids: Vec<String> = ids
+            .into_iter()
+            .filter(|id| {
+                !previous
+                    .histories
+                    .get(id)
+                    .is_some_and(|history| history.readable().is_none())
+            })
+            .collect();
+        if candidate_ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let index = self.read(|workspace| {
+            let id_refs: Vec<&str> = candidate_ids.iter().map(String::as_str).collect();
+            LocalAttachmentIndex::load(&workspace.connection, &id_refs, true)
+        })?;
+        enum PlannedObject {
+            Known(Option<Entry>),
+            Pending,
+        }
+        struct FilePlan {
+            id: String,
+            current: String,
+            revisions: Vec<(Revision, PlannedObject)>,
+        }
+        struct PendingRevisionUpload {
+            file_id: String,
+            file_display_name: String,
+            file_added_at: Option<String>,
+            revision: Revision,
+            snapshot: crate::Attachment,
+        }
+        enum RevisionUploadOutcome {
+            Stored(Entry),
+            Unreadable(Error),
+        }
 
-            let file = self.attachment(&id)?;
-            let mut history = attachment_revisions::history(&self.connection, &file)?;
-            let now = chrono::Utc::now();
+        let mut plans = Vec::with_capacity(candidate_ids.len());
+        let mut pending_uploads = Vec::new();
+        let now = chrono::Utc::now();
+        for id in candidate_ids {
+            let file = match index.attachments.get(&id) {
+                Some(file) => std::borrow::Cow::Borrowed(file),
+                None => std::borrow::Cow::Owned(self.attachment(&id)?),
+            };
+            let mut history = index.history_for(&self.connection, &file)?;
             // Expiry may fall before this file's first sync and before local upkeep.
             for revision in &mut history {
                 attachment_revisions::retention::apply_age_expiry(&mut revision.entry, now);
             }
-            let merged = merge::active(&self.connection, &id)?;
-            let previous_current = merged.as_ref().and_then(|merge| {
-                history.iter().find(|revision| {
-                    revision.entry.id == merge.previous_revision && !revision.expired()
-                })
+            let previous_current = index.active_merges.get(&id).and_then(|previous_revision| {
+                history
+                    .iter()
+                    .find(|revision| &revision.entry.id == previous_revision && !revision.expired())
             });
             let Some(current) =
                 previous_current.or_else(|| history.iter().find(|revision| revision.entry.current))
             else {
                 continue;
             };
-            let mut entries = BTreeMap::new();
-            for revision in &history {
+            let current_id = current.entry.id.clone();
+            let mut planned_revisions = Vec::with_capacity(history.len());
+            for revision in history {
                 let listed_revision = previous
                     .histories
                     .get(&id)
@@ -329,61 +716,140 @@ impl Workspace {
                 };
                 let listed_expired = listed_revision
                     .is_some_and(|stored| stored.revision.entry.expired_at.is_some());
-                let object = match existing {
-                    Some(object) => Some(object.clone()),
+                let planned = match existing {
+                    Some(object) => PlannedObject::Known(Some(object.clone())),
                     None if revision.expired()
                         || (listed_expired && revision.entry.label.is_none()) =>
                     {
-                        None
+                        PlannedObject::Known(None)
                     }
                     None => {
-                        let snapshot = revision.snapshot(file.clone());
-                        let source =
-                            attachments::validate_attachment_bytes(&self.connection, &snapshot)
-                                .and_then(|path| Ok(File::open(path)?))
-                                .and_then(|mut file| {
-                                    let (sha256, size) = digest(&mut file)?;
-                                    Ok((file, sha256, size))
-                                });
-                        let (mut source, sha256, size) = match source {
-                            Ok(source) => source,
+                        let snapshot = revision.snapshot(file.as_ref().clone());
+                        pending_uploads.push(PendingRevisionUpload {
+                            file_id: id.clone(),
+                            file_display_name: file.display_name.clone(),
+                            file_added_at: file.added_at.clone(),
+                            revision: revision.clone(),
+                            snapshot,
+                        });
+                        PlannedObject::Pending
+                    }
+                };
+                planned_revisions.push((revision, planned));
+            }
+            plans.push(FilePlan {
+                id,
+                current: current_id,
+                revisions: planned_revisions,
+            });
+        }
+
+        let mut uploaded_entries: BTreeMap<(String, String), Entry> = BTreeMap::new();
+        let mut unreadable_files: BTreeSet<String> = BTreeSet::new();
+        if !pending_uploads.is_empty() {
+            let root = self.attachment_directory()?;
+            let mut pending = pending_uploads.into_iter();
+            loop {
+                let chunk: Vec<PendingRevisionUpload> = pending
+                    .by_ref()
+                    .take(super::super::engine::transfers::BATCH)
+                    .collect();
+                if chunk.is_empty() {
+                    break;
+                }
+                super::super::engine::transfers::run_batch(
+                    chunk,
+                    |job| {
+                        let mut source = match crate::attachment_previews::open_retained_snapshot_in(
+                            &root,
+                            &job.snapshot,
+                        ) {
+                            Ok((_, file)) => file,
                             Err(error) => {
-                                mark_upload_unreadable(&self.connection, &id)?;
-                                self.report_unavailable_revision(&id, revision, &error)?;
-                                continue 'files;
+                                return Ok(RevisionUploadOutcome::Unreadable(Error::Attachment(
+                                    error.message,
+                                )));
                             }
                         };
-                        let key = RemoteKey::new(RemoteKind::Attachment, &revision.payload_id);
-                        let stored = remote.write(
+                        let key = RemoteKey::new(RemoteKind::Attachment, &job.revision.payload_id);
+                        let mut computed = None;
+                        let stored = match remote.write_with_digest(
                             folder,
                             &key,
-                            &revision.entry.filename,
+                            &job.revision.entry.filename,
                             None,
                             &mut source,
-                        )?;
-                        Some(Entry {
-                            name: file.display_name.clone(),
-                            filename: revision.entry.filename.clone(),
+                            None,
+                            &mut computed,
+                        ) {
+                            Ok(stored) => stored,
+                            Err(RemoteError::Other(msg))
+                                if computed.is_none()
+                                    && msg == "cannot read the content to upload" =>
+                            {
+                                return Ok(RevisionUploadOutcome::Unreadable(
+                                    RemoteError::Other(msg).into(),
+                                ));
+                            }
+                            Err(error) => return Err(error.into()),
+                        };
+                        let (sha256, size) = match computed {
+                            Some(computed) => computed,
+                            None => digest(&mut source)?,
+                        };
+                        Ok(RevisionUploadOutcome::Stored(Entry {
+                            name: job.file_display_name.clone(),
+                            filename: job.revision.entry.filename.clone(),
                             size,
                             sha256,
                             version: stored.version,
-                            added_at: file.added_at.clone(),
+                            added_at: job.file_added_at.clone(),
                             other: BTreeMap::new(),
-                        })
+                        }))
+                    },
+                    |job, outcome| match outcome? {
+                        RevisionUploadOutcome::Stored(entry) => {
+                            uploaded_entries.insert((job.file_id, job.revision.entry.id), entry);
+                            Ok(())
+                        }
+                        RevisionUploadOutcome::Unreadable(error) => {
+                            if unreadable_files.insert(job.file_id.clone()) {
+                                mark_upload_unreadable(&self.connection, &job.file_id)?;
+                                self.report_unavailable_revision(
+                                    &job.file_id,
+                                    &job.revision,
+                                    &error,
+                                )?;
+                            }
+                            Ok(())
+                        }
+                    },
+                )?;
+            }
+        }
+
+        let mut histories = BTreeMap::new();
+        for plan in plans {
+            if unreadable_files.contains(&plan.id) {
+                continue;
+            }
+            let mut entries = BTreeMap::new();
+            for (revision, planned) in plan.revisions {
+                let object = match planned {
+                    PlannedObject::Known(object) => object,
+                    PlannedObject::Pending => {
+                        uploaded_entries.remove(&(plan.id.clone(), revision.entry.id.clone()))
                     }
                 };
                 entries.insert(
                     revision.entry.id.clone(),
-                    StoredRevision {
-                        revision: revision.clone(),
-                        object,
-                    },
+                    StoredRevision { revision, object },
                 );
             }
             histories.insert(
-                id,
+                plan.id,
                 History {
-                    current: current.entry.id.clone(),
+                    current: plan.current,
                     entries,
                 },
             );
@@ -438,29 +904,268 @@ impl Workspace {
         &self,
         remote: &dyn RemoteStorage,
         folder: &str,
+        manifest: &Manifest,
     ) -> Result<(), Error> {
-        let manifest = self.cached_attachment_manifest()?;
+        if manifest.histories.is_empty() {
+            return Ok(());
+        }
+        struct PendingRevisionDownload<'a> {
+            id: &'a str,
+            stored: &'a StoredRevision,
+            object: &'a Entry,
+            snapshot: crate::Attachment,
+        }
+        struct PendingAttachmentGroup<'a> {
+            order: usize,
+            jobs: Vec<PendingRevisionDownload<'a>>,
+        }
+        enum RevisionDownloadOutcome {
+            Skipped,
+            Staged(tempfile::TempDir),
+            Unavailable(Error),
+        }
+        type CompletedGroup<'a> = (
+            usize,
+            Vec<(
+                PendingRevisionDownload<'a>,
+                Result<RevisionDownloadOutcome, Error>,
+            )>,
+        );
+
+        let root = self.attachment_directory()?;
+        let candidate_ids: Vec<&str> = manifest
+            .histories
+            .iter()
+            .filter_map(|(id, listed)| {
+                let history = listed.readable()?;
+                history
+                    .entries
+                    .iter()
+                    .any(|(revision_id, stored)| {
+                        revision_id != &history.current
+                            && stored.revision.entry.expired_at.is_none()
+                    })
+                    .then_some(id.as_str())
+            })
+            .collect();
+        if candidate_ids.is_empty() {
+            return Ok(());
+        }
+        let index = self.read(|workspace| {
+            LocalAttachmentIndex::load(&workspace.connection, &candidate_ids, false)
+        })?;
+        let mut candidates: Vec<(usize, PendingRevisionDownload<'_>)> = Vec::new();
+        let mut group_count = 0usize;
         for (id, listed) in &manifest.histories {
             let Some(history) = listed.readable() else {
                 continue;
             };
+            let group_index = group_count;
+            let mut added = false;
             for (revision_id, stored) in &history.entries {
                 if revision_id == &history.current || stored.revision.entry.expired_at.is_some() {
                     continue;
                 }
-                match self.fetch_historical_payload(remote, folder, id, stored) {
-                    Ok(()) => {}
-                    Err(Error::NotFound(_)) => {}
-                    Err(
-                        error @ (Error::Attachment(_)
-                        | Error::Directory(_)
-                        | Error::Remote(RemoteError::NotFound | RemoteError::Other(_))),
-                    ) => {
+                match self.prepare_historical_payload_metadata(id, stored, &index) {
+                    Ok(Some((snapshot, object))) => {
+                        candidates.push((
+                            group_index,
+                            PendingRevisionDownload {
+                                id,
+                                stored,
+                                object,
+                                snapshot,
+                            },
+                        ));
+                        added = true;
+                    }
+                    Ok(None) | Err(Error::NotFound(_)) => {}
+                    Err(error) if is_unavailable_revision_error(&error) => {
                         self.report_unavailable_revision(id, &stored.revision, &error)?;
                     }
                     Err(error) => return Err(error),
                 }
             }
+            if added {
+                group_count += 1;
+            }
+        }
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let refs: Vec<&crate::Attachment> =
+            candidates.iter().map(|(_, job)| &job.snapshot).collect();
+        let inspected =
+            crate::attachment_previews::inspect_retained_snapshots(&self.connection, &refs, true);
+        let mut groups: Vec<PendingAttachmentGroup<'_>> = Vec::new();
+        let mut current_group_key: Option<usize> = None;
+        for ((group_index, job), outcome) in candidates.into_iter().zip(inspected) {
+            if outcome.is_ok() {
+                continue;
+            }
+            if current_group_key == Some(group_index)
+                && let Some(group) = groups.last_mut()
+            {
+                group.jobs.push(job);
+            } else {
+                let order = groups.len();
+                groups.push(PendingAttachmentGroup {
+                    order,
+                    jobs: vec![job],
+                });
+                current_group_key = Some(group_index);
+            }
+        }
+        if groups.is_empty() {
+            return Ok(());
+        }
+        fs::create_dir_all(&root)?;
+        let mut needs_sync = false;
+        let mut remaining = groups.into_iter();
+        loop {
+            let chunk: Vec<PendingAttachmentGroup<'_>> = remaining
+                .by_ref()
+                .take(super::super::engine::transfers::BATCH)
+                .collect();
+            if chunk.is_empty() {
+                break;
+            }
+            let mut completed_groups: Vec<CompletedGroup<'_>> = Vec::with_capacity(chunk.len());
+            super::super::engine::transfers::run_batch(
+                chunk,
+                |group| {
+                    let mut results = Vec::with_capacity(group.jobs.len());
+                    for (index, job) in group.jobs.iter().enumerate() {
+                        // Re-check local payload validity before subsequent revisions of the same
+                        // attachment so locally installed copies skip redundant remote downloads.
+                        if index > 0
+                            && local_payload_valid(
+                                &root,
+                                job.id,
+                                &job.stored.revision.payload_id,
+                                &job.snapshot.original_filename,
+                                &job.object.sha256,
+                                job.object.size,
+                            )
+                        {
+                            results.push(Ok(RevisionDownloadOutcome::Skipped));
+                            continue;
+                        }
+                        let outcome = match stage_historical_payload(
+                            remote,
+                            folder,
+                            &root,
+                            &job.stored.revision.payload_id,
+                            &job.snapshot.original_filename,
+                            job.object,
+                        ) {
+                            Ok(stage) => Ok(RevisionDownloadOutcome::Staged(stage)),
+                            Err(error) if is_unavailable_revision_error(&error) => {
+                                Ok(RevisionDownloadOutcome::Unavailable(error))
+                            }
+                            Err(error) => Err(error),
+                        };
+                        let stop = outcome.is_err();
+                        results.push(outcome);
+                        if stop {
+                            break;
+                        }
+                    }
+                    Ok(results)
+                },
+                |group, outcomes| {
+                    let results: Vec<_> = group.jobs.into_iter().zip(outcomes?).collect();
+                    completed_groups.push((group.order, results));
+                    Ok(())
+                },
+            )?;
+            completed_groups.sort_by_key(|(order, _)| *order);
+            let mut completed: Vec<(
+                PendingRevisionDownload<'_>,
+                Result<RevisionDownloadOutcome, Error>,
+            )> = completed_groups
+                .into_iter()
+                .flat_map(|(_, results)| results)
+                .collect();
+            let first_fatal_pos = completed
+                .iter()
+                .position(|(_, outcome)| outcome.is_err())
+                .unwrap_or(completed.len());
+            let mut fatal = if first_fatal_pos < completed.len() {
+                completed
+                    .split_off(first_fatal_pos)
+                    .into_iter()
+                    .next()
+                    .and_then(|(_, outcome)| outcome.err())
+            } else {
+                None
+            };
+            let has_staged = completed
+                .iter()
+                .any(|(_, outcome)| matches!(outcome, Ok(RevisionDownloadOutcome::Staged(_))));
+            let mut unavailable = Vec::new();
+            if has_staged {
+                // Nothing below may start upload recovery or take this lock again, and the lock
+                // is never held across the transfers above.
+                let _lock = match attachments::lock_uploads(&root) {
+                    Ok(lock) => lock,
+                    Err(error) => {
+                        if needs_sync {
+                            let _ = attachments::sync_directory(&root);
+                        }
+                        return Err(error);
+                    }
+                };
+                for (job, outcome) in completed {
+                    match outcome {
+                        Ok(RevisionDownloadOutcome::Skipped) | Err(_) => {}
+                        Ok(RevisionDownloadOutcome::Staged(stage)) => {
+                            match self.install_staged_revision(
+                                &root,
+                                job.id,
+                                job.stored,
+                                &job.snapshot,
+                                stage,
+                            ) {
+                                Ok(renamed) => needs_sync |= renamed,
+                                Err(error) if is_unavailable_revision_error(&error) => {
+                                    unavailable.push((job.id, &job.stored.revision, error));
+                                }
+                                Err(error) => {
+                                    fatal = Some(error);
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(RevisionDownloadOutcome::Unavailable(error)) => {
+                            unavailable.push((job.id, &job.stored.revision, error));
+                        }
+                    }
+                }
+            } else {
+                for (job, outcome) in completed {
+                    if let Ok(RevisionDownloadOutcome::Unavailable(error)) = outcome {
+                        unavailable.push((job.id, &job.stored.revision, error));
+                    }
+                }
+            }
+            for (id, revision, error) in unavailable {
+                if let Err(notice_error) = self.report_unavailable_revision(id, revision, &error) {
+                    if needs_sync {
+                        let _ = attachments::sync_directory(&root);
+                    }
+                    return Err(notice_error);
+                }
+            }
+            if let Some(error) = fatal {
+                if needs_sync {
+                    let _ = attachments::sync_directory(&root);
+                }
+                return Err(error);
+            }
+        }
+        if needs_sync {
+            attachments::sync_directory(&root)?;
         }
         Ok(())
     }
@@ -481,13 +1186,39 @@ impl Workspace {
         )
     }
 
-    fn fetch_historical_payload(
+    fn prepare_historical_payload_metadata<'a>(
         &self,
-        remote: &dyn RemoteStorage,
-        folder: &str,
         id: &str,
-        stored: &StoredRevision,
-    ) -> Result<(), Error> {
+        stored: &'a StoredRevision,
+        index: &LocalAttachmentIndex,
+    ) -> Result<Option<(crate::Attachment, &'a Entry)>, Error> {
+        let Some(snapshot) =
+            index.recorded_revision_snapshot(self, id, &stored.revision.entry.id)?
+        else {
+            // Report why there is nothing to fetch: the File is gone, or the revision expired.
+            attachments::read_attachment(&self.connection, id)?;
+            return Err(attachment_revisions::expired_revision());
+        };
+        let object = stored
+            .object
+            .as_ref()
+            .ok_or_else(|| Error::Attachment("This revision's bytes are unavailable.".into()))?;
+        if snapshot.locator != stored.revision.locator(id) {
+            return Err(Error::Attachment(
+                "The file changed while its revision was being fetched.".into(),
+            ));
+        }
+        if snapshot.quarantined || snapshot.purge_state != crate::AttachmentPurgeState::Retained {
+            return Ok(None);
+        }
+        Ok(Some((snapshot, object)))
+    }
+
+    fn prepare_historical_payload<'a>(
+        &self,
+        id: &str,
+        stored: &'a StoredRevision,
+    ) -> Result<Option<(crate::Attachment, &'a Entry)>, Error> {
         let Some(snapshot) = self.recorded_revision_snapshot(id, &stored.revision.entry.id)? else {
             // Report why there is nothing to fetch: the File is gone, or the revision expired.
             attachments::read_attachment(&self.connection, id)?;
@@ -506,40 +1237,30 @@ impl Workspace {
             || snapshot.purge_state != crate::AttachmentPurgeState::Retained
             || attachments::validate_attachment_bytes(&self.connection, &snapshot).is_ok()
         {
-            return Ok(());
+            return Ok(None);
         }
-        let root = self.attachment_directory()?;
-        fs::create_dir_all(&root)?;
-        let stage = tempfile::Builder::new()
-            .prefix(".upload-")
-            .tempdir_in(&root)?;
-        let bytes = stage.path().join("bytes");
-        fs::create_dir(&bytes)?;
-        let staged = bytes.join(&snapshot.original_filename);
-        let key = RemoteKey::new(RemoteKind::Attachment, &stored.revision.payload_id);
-        let mut output = File::create(&staged)?;
-        remote.download(folder, &key, &object.version, &mut output)?;
-        output.sync_all()?;
-        drop(output);
-        if digest(&mut File::open(&staged)?)? != (object.sha256.clone(), object.size) {
-            return Err(Error::Attachment(
-                "The retrieved file revision failed its integrity check.".into(),
-            ));
-        }
-        // Nothing below may start upload recovery or take this lock again, and the lock is
-        // never held across the transfer above.
-        let _lock = attachments::lock_uploads(&root)?;
+        Ok(Some((snapshot, object)))
+    }
+
+    fn install_staged_revision(
+        &self,
+        root: &std::path::Path,
+        id: &str,
+        stored: &StoredRevision,
+        snapshot: &crate::Attachment,
+        stage: tempfile::TempDir,
+    ) -> Result<bool, Error> {
         let latest = match self.recorded_revision_snapshot(id, &stored.revision.entry.id) {
             Ok(Some(latest)) => latest,
             // The File is gone, or the revision expired or is gone, while downloading.
-            Ok(None) | Err(Error::NotFound(_)) => return Ok(()),
+            Ok(None) | Err(Error::NotFound(_)) => return Ok(false),
             Err(error) => return Err(error),
         };
         if latest.locator != snapshot.locator
             || latest.quarantined
             || latest.purge_state != crate::AttachmentPurgeState::Retained
         {
-            return Ok(());
+            return Ok(false);
         }
         if attachments::validate_attachment_bytes(&self.connection, &latest).is_err() {
             let target = root.join(attachment_revisions::payload_directory(
@@ -547,10 +1268,113 @@ impl Workspace {
                 &stored.revision.payload_id,
             ));
             fs::rename(stage.path(), target)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn fetch_historical_payload(
+        &self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        id: &str,
+        stored: &StoredRevision,
+    ) -> Result<(), Error> {
+        let root = self.attachment_directory()?;
+        let Some((snapshot, object)) = self.prepare_historical_payload(id, stored)? else {
+            return Ok(());
+        };
+        fs::create_dir_all(&root)?;
+        let stage = stage_historical_payload(
+            remote,
+            folder,
+            &root,
+            &stored.revision.payload_id,
+            &snapshot.original_filename,
+            object,
+        )?;
+        // Nothing below may start upload recovery or take this lock again, and the lock is
+        // never held across the transfer above.
+        let _lock = attachments::lock_uploads(&root)?;
+        if self.install_staged_revision(&root, id, stored, &snapshot, stage)? {
             attachments::sync_directory(&root)?;
         }
         Ok(())
     }
+}
+
+fn is_unavailable_revision_error(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Attachment(_)
+            | Error::Directory(_)
+            | Error::Remote(RemoteError::NotFound | RemoteError::Other(_))
+    )
+}
+
+fn local_payload_valid(
+    root: &std::path::Path,
+    id: &str,
+    payload_id: &str,
+    original_filename: &str,
+    expected_sha256: &str,
+    expected_size: u64,
+) -> bool {
+    let path = root
+        .join(attachment_revisions::payload_directory(id, payload_id))
+        .join("bytes")
+        .join(original_filename);
+    let Ok(mut file) = File::open(&path) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != expected_size {
+        return false;
+    }
+    use sha2::Digest as _;
+    let mut hasher = sha2::Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        match std::io::Read::read(&mut file, &mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                total += read as u64;
+                hasher.update(&buffer[..read]);
+            }
+            Err(_) => return false,
+        }
+    }
+    total == expected_size && format!("{:x}", hasher.finalize()) == expected_sha256
+}
+
+fn stage_historical_payload(
+    remote: &dyn RemoteStorage,
+    folder: &str,
+    root: &std::path::Path,
+    payload_id: &str,
+    original_filename: &str,
+    object: &Entry,
+) -> Result<tempfile::TempDir, Error> {
+    let stage = tempfile::Builder::new()
+        .prefix(".upload-")
+        .tempdir_in(root)?;
+    let bytes = stage.path().join("bytes");
+    fs::create_dir(&bytes)?;
+    let staged = bytes.join(original_filename);
+    let key = RemoteKey::new(RemoteKind::Attachment, payload_id);
+    let mut output = super::HashingWriter::new(File::create(&staged)?);
+    remote.download(folder, &key, &object.version, &mut output)?;
+    let (file, sha256, received) = output.finish()?;
+    drop(file);
+    if sha256 != object.sha256 || received != object.size {
+        return Err(Error::Attachment(
+            "The retrieved file revision failed its integrity check.".into(),
+        ));
+    }
+    Ok(stage)
 }
 
 #[cfg(test)]

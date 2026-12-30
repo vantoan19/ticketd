@@ -1,0 +1,107 @@
+/* App-specific CommandPalette search, passage, scope, custom action, and failure rules. */
+[data-variant="palette"] .search-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--icon-caution);
+}
+[data-variant="palette"] .search-slow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[data-variant="palette"] .search-slow svg {
+  width: 16px;
+  height: 16px;
+}
+.ui-palette-passage {
+  margin-top: 2px;
+  overflow: hidden;
+  padding-top: 1px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A narrow palette gives the words around a match a second line. */
+@media (max-width: 540px) {
+  .ui-palette-passage {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}
+[data-variant="palette"] [data-slot="command-item"]:has(.ui-palette-passage) {
+  align-items: flex-start;
+}
+[data-variant="palette"]
+  [data-slot="command-item"]:has(.ui-palette-passage)
+  > svg {
+  margin-top: 2px;
+}
+.ui-palette-scope {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--foreground);
+  font-size: var(--text-code);
+  line-height: var(--text-ui-line);
+  white-space: nowrap;
+  gap: 6px;
+}
+.ui-palette-scope [data-slot="reference"] {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+@media (max-width: 600px) {
+  .ui-palette-scope {
+    max-width: 48%;
+    overflow: hidden;
+  }
+}
+.ui-palette-custom {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+.ui-palette-failure {
+  flex: none;
+  padding: 8px 16px;
+}
+@media (max-width: 440px) {
+  .ui-palette-failure,
+  .ui-palette-failure .ui-notice {
+    padding: 4px;
+  }
+  .ui-palette-failure .ui-notice {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .ui-palette-failure .ui-notice-description {
+    flex-basis: 100%;
+    font-size: var(--text-caption);
+    line-height: var(--text-caption-line);
+  }
+}
+@media (max-width: 340px) {
+  .ui-palette-failure + .ui-palette-footer > span:nth-child(3) {
+    display: none;
+  }
+}
+@media (max-height: 360px) {
+  [data-variant="palette"]:has(.ui-palette-failure) [cmdk-group-heading] {
+    position: static;
+  }
+}
