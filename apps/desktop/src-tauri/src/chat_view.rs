@@ -8866,6 +8866,8 @@ mod tests {
             assert_eq!(shown["state"], "pending", "{harness}");
             assert_eq!(shown["title"], "wants to run", "{harness}");
             assert_eq!(shown["subject"], subject, "{harness}");
+            assert_eq!(shown["options"][0]["approval_scope"], "allow_once");
+            assert_eq!(shown["options"][1]["approval_scope"], "deny_once");
             // Its Step waits with it, and is the sub-agent's.
             let step = rows
                 .iter()
