@@ -63,6 +63,7 @@ async fn answer(
     let preparation = tokio::task::spawn_blocking({
         let store = store.clone();
         move || {
+            crate::ensure_bundled_sources_installed();
             let engine = registry.engine()?;
             let mut workspace = store()?;
             let mut start = workspace.prepare_command_publication(

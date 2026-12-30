@@ -772,16 +772,6 @@ async fn refresh_sources(
     let progress = control.as_ref().map(RefreshControl::progress);
     let operation = source_task(webview.state(), move |registry| {
         let engine = registry.engine()?;
-        if retry.unwrap_or(false) {
-            let id = match (&connection, &ticket) {
-                (Some(id), _) => Some(id.clone()),
-                (None, Some(ticket)) => open_workspace()?.ticket_source_connection(ticket)?,
-                (None, None) => None,
-            };
-            if let Some(id) = id {
-                registry.retry(&open_workspace()?, &engine, &id)?;
-            }
-        }
         let engine = if let Some(control) = control {
             engine.with_refresh_control(control)
         } else {

@@ -46,6 +46,7 @@ fn list_plugin_connectors(
     github: State<'_, GithubReadinessChecks>,
     operations: State<'_, plugin_folder_commands::PluginFolderOperations>,
 ) -> Result<Vec<ConnectorDirectoryEntry>, BridgeFailure> {
+    crate::ensure_bundled_sources_installed();
     let (hosted, mut linear_sources) = {
         let workspace = open_workspace()?;
         (

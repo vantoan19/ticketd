@@ -510,6 +510,7 @@ async fn plugin_folder_approve(
     let registry = sources.plugins();
     let write = registry.clone();
     let (previous, approved) = blocking(move || {
+        crate::ensure_bundled_sources_installed();
         let previous = write
             .list()
             .map_err(failure)?
