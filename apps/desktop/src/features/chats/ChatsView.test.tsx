@@ -2205,6 +2205,28 @@ test("an approval with unknown scope keeps every choice in supplied order", asyn
   expect(answer.mock.calls).toEqual([["c1", "req-1", { option_id: "once" }]]);
 });
 
+test("a typed denial between grants keeps approval choices in supplied row order", async () => {
+  const [once, session, deny] = approval.options;
+  await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      { ...approval, options: [once!, deny!, session!] },
+    ]),
+  );
+  const choices = within(
+    screen.getByRole("group", {
+      name: "Codex wants to run npm install @pagerduty/pdjs",
+    }),
+  ).getAllByRole("button");
+  expect(choices).toEqual([
+    button("Allow once"),
+    button("Deny"),
+    button("Allow for this session"),
+  ]);
+  expect(
+    choices.map((choice) => choice.getAttribute("aria-keyshortcuts")),
+  ).toEqual(["1", "2", "3"]);
+});
+
 test("an approval preserves option focus order, numbered shortcuts, and retry", async () => {
   const client = await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
@@ -8844,6 +8866,49 @@ test("keeps Find and linked records keyboard accessible in the compact header", 
       name: /Open the Document Login hardening spec/,
     }),
   ).toBeTruthy();
+});
+
+test("Find matches visible ticket result text instead of the replaced receipt sentence", async () => {
+  await open(
+    one({ id: "ticket-receipt-find", title: "Review the limiter" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:00:30Z"),
+      inTurn({
+        id: "receipt",
+        at,
+        kind: "records",
+        changes: [
+          {
+            kind: "status",
+            reference: "T-QA406",
+            title: "Review the pending limiter",
+            from: "In progress",
+            to: "In review",
+          },
+        ],
+      }),
+    ]),
+  );
+
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const search = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  for (const text of [
+    "T-QA406",
+    "Review the pending limiter",
+    "In progress → In review",
+  ]) {
+    fireEvent.change(search, { target: { value: text } });
+    expect(screen.getByText("1 of 1")).toBeTruthy();
+    expect(
+      conversation().getByText(text).closest("[data-chat-active-match]"),
+    ).toBeTruthy();
+  }
+
+  fireEvent.change(search, { target: { value: "Moved T-QA406 to In review" } });
+  expect(screen.getByText("No matches")).toBeTruthy();
 });
 
 test("finds folded Steps and messages, wraps with Enter and restores focus on Escape", async () => {

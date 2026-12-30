@@ -68,6 +68,7 @@ import {
   recordNamer,
   requestAskerTitle,
   requestTargetKey,
+  separatesGrantChoices,
   shownRequestIndex,
   type RequestSelection,
   requestLabel,
@@ -349,6 +350,7 @@ function Request({
     question ||
     onceChoices.length !== 1 ||
     denyChoices.length > 1 ||
+    (deny && separatesGrantChoices(deny.index, indexedOptions.length)) ||
     indexedOptions.some(
       ({ option }) =>
         !option.approval_scope || option.warning || option.description,

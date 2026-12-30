@@ -14,6 +14,10 @@ import { LONG_LIST } from "@/features/agents/Requests";
 import { SETTLE_MS } from "@/features/agents/use-deliberate-press";
 import type { Agent, AgentHome } from "@/features/agents/client";
 import { ChatClientContext } from "@/features/chats/client";
+import {
+  rememberedPick,
+  rememberPick,
+} from "@/features/chats/harness-selection";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import {
@@ -184,6 +188,33 @@ test("a new Home Chat introduces the Agent, and a starter waits unsent in the bo
   });
   await waitFor(() => expect(box.value).toBe("Find the decision about "));
   expect(client.created).toHaveLength(0);
+});
+
+test("Home uses the remembered harness settings when the Agent has no saved model", async () => {
+  const saved = { model: "sonnet", effort: "high", permission: "acceptEdits" };
+  rememberPick("claude-code", saved);
+  show();
+  await openScout();
+
+  const box = await screen.findByRole("textbox", { name: "Message Scout…" });
+  fireEvent.change(box, { target: { value: "Review the limiter" } });
+  expect(
+    await screen.findByRole("button", { name: /Claude Code, model Sonnet/ }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Permissions: Accept edits" }),
+  ).toBeTruthy();
+  const send = screen.getByRole("button", { name: "Send" });
+  await waitFor(() => expect(send).toHaveProperty("disabled", false));
+  fireEvent.click(send);
+
+  await waitFor(() => expect(client.created).toHaveLength(1));
+  expect(client.created[0]).toMatchObject({
+    ...saved,
+    harness_id: "claude-code",
+    home: { agent_id: scout.id, replaces: null },
+  });
+  expect(rememberedPick("claude-code")).toEqual(saved);
 });
 
 test("the first Home message uses the chosen settings on the Agent's saved harness", async () => {

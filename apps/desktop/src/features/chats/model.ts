@@ -1626,6 +1626,10 @@ export function isDenyOption(
   return option.approval_scope === "deny_once";
 }
 
+export function separatesGrantChoices(index: number, count: number) {
+  return index > 0 && index < count - 1;
+}
+
 /**
  * An approval a few buttons can answer. A question, a ticketd change, a sub-agent's
  * request and choices that carry a note or a warning need the Chat's own view of them.
@@ -1637,6 +1641,10 @@ export function isPlainApproval(request: PendingRequest) {
     !request.owner &&
     request.options.length > 0 &&
     request.options.length <= 3 &&
+    !separatesGrantChoices(
+      request.options.findIndex(isDenyOption),
+      request.options.length,
+    ) &&
     request.options.filter((option) => option.approval_scope === "allow_once")
       .length === 1 &&
     request.options.every(
