@@ -1083,15 +1083,15 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
     let blocking_endpoint = endpoint.clone();
     let blocking_claims = claims.clone();
     tokio::task::spawn_blocking(move || {
-        let quantity = call_endpoint(
+        let oversized_result = call_endpoint(
             &blocking_endpoint,
             blocking_claims.clone(),
             proof,
             oversized,
         );
         assert!(matches!(
-            quantity,
-            Err(ticketd_core::terminal_ipc::TerminalIpcError::Protocol(_))
+            oversized_result,
+            Err(ticketd_core::terminal_ipc::TerminalIpcError::RequestTooLarge)
         ));
         let result = call_endpoint(&blocking_endpoint, blocking_claims, proof, command).unwrap();
         assert_eq!(
