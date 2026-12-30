@@ -978,12 +978,11 @@ async fn start_slot(
     if let Some(running) = &slot.running {
         stop(&running.program).await.map_err(start_error)?;
     }
-    if let Some(running) = slot.running.take() {
-        if !running.crash_recorded
-            && let Some(at) = running.program.0.wire.crashed_at()
-        {
-            slot.record_crash(at);
-        }
+    if let Some(running) = slot.running.take()
+        && !running.crash_recorded
+        && let Some(at) = running.program.0.wire.crashed_at()
+    {
+        slot.record_crash(at);
     }
     if slot.paused {
         return Err(StartError::Crashed);

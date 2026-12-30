@@ -673,7 +673,7 @@ impl CommandPublication {
                         }
 
                         let confirmation =
-                            (result.state == CallState::Made).then(|| match result.link {
+                            (result.state == CallState::Made).then_some(match result.link {
                                 Some(link) => PublicationConfirmation::Known { link },
                                 None => PublicationConfirmation::Withheld,
                             });
