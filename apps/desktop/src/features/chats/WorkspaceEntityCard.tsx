@@ -14,7 +14,11 @@ import {
 } from "@/features/tabs/record-tab-navigation";
 import { useTicket } from "@/features/tickets/open-ticket/use-ticket";
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
-import { linkedReceiptTicket, ticketResultWords } from "./receipt-results";
+import {
+  linkedReceiptTicket,
+  ticketResultMetadata,
+  ticketResultWords,
+} from "./receipt-results";
 import { ChatSearchContext } from "./use-chat-search";
 import "./rich-blocks.css";
 
@@ -208,11 +212,10 @@ export function WorkspaceEntityCard(props: WorkspaceEntityCardProps) {
   const gone =
     props.gone ??
     (linkedTicket && trashed.includes(linkedTicket.id) ? "trashed" : undefined);
-  const title = props.title ?? linkedTicket?.title;
-  const status = props.status ?? linkedTicket?.status;
-  const projectStatus = props.status
-    ? props.projectStatus
-    : linkedTicket?.project_status;
+  const { title, status, projectStatus } = ticketResultMetadata(
+    props,
+    linkedTicket,
+  );
 
   if (hasReads) {
     return (

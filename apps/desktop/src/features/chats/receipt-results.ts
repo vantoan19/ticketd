@@ -67,16 +67,32 @@ export function ticketResultWords({
   };
 }
 
+type LinkedTicket = Extract<LinkedRecord, { kind: "ticket" }>;
+
 /** Resolve the same linked metadata in the visible row and in Find. */
 export function linkedReceiptTicket(
   links: readonly LinkedRecord[],
   reference: string,
 ) {
   return links.find(
-    (item): item is Extract<LinkedRecord, { kind: "ticket" }> =>
+    (item): item is LinkedTicket =>
       item.kind === "ticket" &&
       item.reference.toUpperCase() === reference.toUpperCase(),
   );
+}
+
+/** A Project status belongs to the same source as the ticket status. */
+export function ticketResultMetadata(
+  ticket: Pick<TicketCardEntry, "title" | "status" | "projectStatus">,
+  linked: LinkedTicket | undefined,
+) {
+  return {
+    title: ticket.title ?? linked?.title,
+    status: ticket.status ?? linked?.status,
+    projectStatus: ticket.status
+      ? ticket.projectStatus
+      : linked?.project_status,
+  };
 }
 
 export function documentResultWords(change: DocumentChange["change"]) {
