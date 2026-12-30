@@ -16,7 +16,6 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import { PlanRing } from "@/features/plans/PlanProgress";
 import { PlanRowMenu } from "@/features/plans/PlanRowMenu";
 import { ProjectSidebarMenu } from "@/features/projects/ProjectSidebarMenu";
-import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   Sidebar,
   SidebarHeader,
@@ -380,6 +379,7 @@ export type View =
   | "plans"
   | "archived-plans"
   | "settings"
+  | "today"
   | "inbox"
   | "documents"
   | "artifacts"
@@ -683,6 +683,18 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           <nav aria-label="Workspace views" className="sidebar-nav">
             <SidebarMenu>
               <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={view === "today"}
+                  tooltip="Today"
+                  aria-keyshortcuts={ariaKeyShortcuts("go-today")}
+                  aria-label="Today"
+                  onClick={() => setView("today")}
+                >
+                  <DesktopIcon name="Calendar" />
+                  <span className="sidebar-label">Today</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
                 <SidebarNavMenu
                   label="Inbox"
                   selected={view === "inbox"}
@@ -723,7 +735,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 <SidebarNavMenu
                   label="All tickets"
                   selected={
-                    navigation.kind === "all" &&
+                    navigation.kind !== "trash" &&
                     navigation.project === "all" &&
                     !navigation.plan &&
                     view === "tickets"
@@ -745,7 +757,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 >
                   <SidebarMenuButton
                     isActive={
-                      navigation.kind === "all" &&
+                      navigation.kind !== "trash" &&
                       navigation.project === "all" &&
                       !navigation.plan &&
                       view === "tickets"
@@ -760,30 +772,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     )}
                   </SidebarMenuButton>
                 </SidebarNavMenu>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={navigation.kind === "ready" && view === "tickets"}
-                  tooltip="Ready"
-                  onClick={() => scope("ready")}
-                >
-                  <DesktopIcon name="CirclePlay" />{" "}
-                  <span className="sidebar-label">Ready</span>
-                  {counts && <SidebarCount value={counts.ready} />}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={
-                    navigation.kind === "progress" && view === "tickets"
-                  }
-                  tooltip="In progress"
-                  onClick={() => scope("progress")}
-                >
-                  <StatusIcon status="In progress" decorative />{" "}
-                  <span className="sidebar-label">In progress</span>
-                  {counts && <SidebarCount value={counts.in_progress} />}
-                </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarNavMenu

@@ -1757,7 +1757,7 @@ test("Inbox can send back the original review, cancel without a decision, and re
   await flush();
   const card = within(screen.getByRole("region", { name: "Inbox triage" }));
   const open = () =>
-    fireEvent.click(card.getByRole("button", { name: "Send back" }));
+    fireEvent.click(card.getByRole("button", { name: "Ask for a change" }));
   expect(card.getByText(report.brief.text)).toBeTruthy();
   open();
   const field = card.getByRole("textbox", { name: "What needs to change?" });
@@ -1765,19 +1765,19 @@ test("Inbox can send back the original review, cancel without a decision, and re
   fireEvent.click(card.getByRole("button", { name: "Cancel" }));
   expect(sendBack).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(
-    card.getByRole("button", { name: "Send back" }),
+    card.getByRole("button", { name: "Ask for a change" }),
   );
   open();
   fireEvent.change(
     card.getByRole("textbox", { name: "What needs to change?" }),
     { target: { value: reason } },
   );
-  fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  fireEvent.click(card.getByRole("button", { name: "Ask for a change" }));
   await flush();
   expect(
     card.getByRole("textbox", { name: "What needs to change?" }),
   ).toHaveProperty("value", reason);
-  const failure = screen.getByText(/Couldn't send T-KQ1 back/);
+  const failure = screen.getByText(/Couldn't ask for a change on T-KQ1/);
   fireEvent.click(
     within(failure.closest('[role="alert"]') as HTMLElement).getByRole(
       "button",

@@ -437,6 +437,9 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::ProjectField => RemoteKind::ProjectField,
         SyncKind::RecordOrigin => RemoteKind::RecordOrigin,
         SyncKind::Discussion => RemoteKind::Discussion,
+        SyncKind::TodayTodo => RemoteKind::TodayTodo,
+        SyncKind::TodayTick => RemoteKind::TodayTick,
+        SyncKind::ReviewDecision => RemoteKind::ReviewDecision,
     }
 }
 
@@ -462,6 +465,9 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::ProjectField => RecordKind::ProjectField,
         SyncKind::RecordOrigin => RecordKind::RecordOrigin,
         SyncKind::Discussion => RecordKind::Discussion,
+        SyncKind::TodayTodo => RecordKind::TodayTodo,
+        SyncKind::TodayTick => RecordKind::TodayTick,
+        SyncKind::ReviewDecision => RecordKind::ReviewDecision,
     }
 }
 
@@ -481,6 +487,7 @@ struct Stored {
     version: Option<String>,
     /// The file as last synced: the base of the next merge.
     base: Option<SyncRecord>,
+    status_origin: Option<String>,
     paged_evidence: bool,
     /// The record this device should hold, kept while part of it could not be
     /// applied because a record it names has not arrived.
@@ -526,6 +533,10 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
         file,
         file_created,
         version,
+        status_origin: base
+            .as_deref()
+            .and_then(status_origin_of)
+            .map(str::to_owned),
         paged_evidence: base.as_deref().is_some_and(was_paged),
         named: base.as_deref().is_some_and(was_named),
         base: parse(base),
@@ -543,6 +554,12 @@ fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> 
         })
     };
     let mut base = text(&stored.base)?;
+    if let Some(origin) = stored.status_origin.as_deref()
+        && let Some(text) = base.as_mut()
+        && let Some(first_line) = text.find('\n')
+    {
+        text.insert_str(first_line + 1, &format!("{STATUS_ORIGIN_LINE}{origin}\n"));
+    }
     if stored.paged_evidence
         && let Some(text) = base.as_mut()
     {
@@ -569,6 +586,7 @@ fn store_written(connection: &Connection, upload: DisplacedRecord) -> Result<(),
     let id = file.key.id;
     let mut synced = stored(connection, kind, &id)?;
     synced.base = Some(upload.written);
+    synced.status_origin = upload.written_origin;
     synced.version = Some(file.version);
     synced.file = Some(file.file_id);
     synced.file_created = Some(file.created);
@@ -1651,6 +1669,12 @@ fn merge_records(
     remote: &SyncRecord,
     assume_neutral: bool,
 ) -> Result<(SyncRecord, Vec<Conflict>), Error> {
+    if crate::today::sync::owns(local.kind) {
+        return Ok((
+            crate::today::sync::merge(base, local, remote)?.clone(),
+            Vec::new(),
+        ));
+    }
     let defaults =
         if local.kind == SyncKind::TicketTagAppearance && base.is_none() && assume_neutral {
             // Before the first appearance file, the tag's color is already Neutral.
@@ -2043,6 +2067,10 @@ fn header_comment<'a>(file: &'a str, marker: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
+fn status_origin_of(file: &str) -> Option<&str> {
+    header_comment(file, STATUS_ORIGIN_LINE).filter(|id| is_guid(id))
+}
+
 /// The desktop a file says it was written by.
 fn device_of(file: &str) -> Option<String> {
     header_comment(file, DEVICE_LINE).map(str::to_owned)
@@ -2225,6 +2253,9 @@ impl UploadStage {
             | SyncKind::AgentMemory
             | SyncKind::RecordOrigin
             | SyncKind::Discussion
+            | SyncKind::TodayTodo
+            | SyncKind::TodayTick
+            | SyncKind::ReviewDecision
             | SyncKind::ProjectStatus
             | SyncKind::TicketField
             | SyncKind::TicketFieldOption
@@ -2263,6 +2294,7 @@ enum IncomingRevision<'a> {
     },
     Displaced {
         written: &'a SyncRecord,
+        written_origin: Option<&'a str>,
         written_paged: bool,
     },
 }
@@ -2295,6 +2327,7 @@ struct DisplacedRecord {
     root: Option<String>,
     published: RemoteFile,
     written: SyncRecord,
+    written_origin: Option<String>,
     written_paged: bool,
 }
 
@@ -2501,6 +2534,7 @@ impl Workspace {
             &mut None,
             IncomingRevision::Displaced {
                 written: &record.written,
+                written_origin: record.written_origin.as_deref(),
                 written_paged: record.written_paged,
             },
         )?;
@@ -2833,7 +2867,7 @@ impl Workspace {
         }
         remote.validate_agent_command_policy()?;
         let device = device_of(file);
-        let status_origin = header_comment(file, STATUS_ORIGIN_LINE).filter(|id| is_guid(id));
+        let status_origin = status_origin_of(file);
         self.applying_incoming(device.as_deref(), |workspace| {
             // Whether this desktop has finished a run with this folder. A restore and a
             // disconnect forget that, along with every copy last synced.
@@ -3039,6 +3073,15 @@ impl Workspace {
                 kind == SyncKind::Ticket
                     && merged.fields.get("status") == remote.fields.get("status")
             });
+            // Review or Done can leave and return between syncs. The new origin
+            // is the only evidence when the status reaches the same kind again.
+            if let Some(origin) = accepted_origin
+                && stored.status_origin.as_deref() != Some(origin)
+                && let Some(kind @ ("In review" | "Done")) =
+                    crate::sync_files::text(&merged.fields, "status")
+            {
+                crate::history::observe_synced_status(&workspace.connection, id, kind, origin)?;
+            }
             let missing =
                 workspace.apply_sync_record_with_status_origin(&merged, accepted_origin)?;
             settle_statuses(&workspace.connection, kind, id)?;
@@ -3104,6 +3147,7 @@ impl Workspace {
             }
             let published = match revision {
                 IncomingRevision::Listed { .. } => {
+                    stored.status_origin = status_origin.map(str::to_owned);
                     stored.paged_evidence = was_paged(file);
                     stored.named = named;
                     if let Some(previous_remote) = deferred_assignment_base {
@@ -3114,8 +3158,10 @@ impl Workspace {
                 }
                 IncomingRevision::Displaced {
                     written,
+                    written_origin,
                     written_paged,
                 } => {
+                    stored.status_origin = written_origin.map(str::to_owned);
                     stored.paged_evidence = written_paged;
                     stored.named = false;
                     if let Some(previous_remote) = deferred_assignment_base {
@@ -3739,7 +3785,16 @@ impl Workspace {
             Some(base) => base == &local,
             None => false,
         };
-        if stored.version.is_some() && same_contents && !stored.named {
+        let status_origin = match (kind, local.fields.get("status")) {
+            (SyncKind::Ticket, Some(SyncValue::Text(status))) => {
+                crate::history::current_status_origin(&self.connection, &local.id, status)?
+            }
+            _ => None,
+        };
+        let new_review_origin = crate::sync_files::text(&local.fields, "status")
+            == Some("In review")
+            && status_origin != stored.status_origin;
+        if stored.version.is_some() && same_contents && !stored.named && !new_review_origin {
             withdraw_oversized(&self.connection, kind, &dirty.id)?;
             self.clear_dirty(dirty)?;
             return Ok(PreparedUpload::Skipped);
@@ -3747,12 +3802,6 @@ impl Workspace {
         if ticket_tags::has_ambiguous_choices(&self.connection, &local)? {
             return Ok(PreparedUpload::Skipped);
         }
-        let status_origin = match (kind, local.fields.get("status")) {
-            (SyncKind::Ticket, Some(SyncValue::Text(status))) => {
-                crate::history::current_status_origin(&self.connection, &local.id, status)?
-            }
-            _ => None,
-        };
         let (text, ticket_format) = self.sync_file_text_and_ticket_format(&local)?;
         let text = with_header_comments(&text, device, status_origin.as_deref(), kind);
         let page_evidence_history = if text.len() as u64 > MAX_FILE_BYTES
@@ -3830,6 +3879,7 @@ impl Workspace {
             kind,
             stored,
             local,
+            text,
             ..
         } = *payload;
         match outcome {
@@ -3852,6 +3902,7 @@ impl Workspace {
                     root,
                     published: *file,
                     written: local,
+                    written_origin: status_origin_of(&text).map(str::to_owned),
                     written_paged,
                 };
                 let merged =
@@ -4017,6 +4068,9 @@ impl Workspace {
                     crate::artifacts::grouping::sync::title(&self.connection, id)?
                 }
                 SyncKind::Discussion => "Discussion".into(),
+                SyncKind::TodayTodo => "To-do".into(),
+                SyncKind::TodayTick => "To-do tick".into(),
+                SyncKind::ReviewDecision => "Review decision".into(),
                 SyncKind::ProjectField => self.connection.query_row(
                     "SELECT f.name FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
                       WHERE p.id = ?1",

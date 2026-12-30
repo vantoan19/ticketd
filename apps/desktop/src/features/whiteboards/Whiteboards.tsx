@@ -1232,6 +1232,7 @@ function Page({
                 }
               >
                 <BoardMenuRows
+                  {...(!scratchpad && { todayId: boardId })}
                   onTrash={
                     scratchpad
                       ? undefined

@@ -26,6 +26,7 @@ mod output;
 mod retry;
 mod skills;
 mod source_refresh;
+mod today;
 
 use output::{bare, ok};
 use ticketd_core::source::ExtensionRegistry;
@@ -897,6 +898,8 @@ enum Command {
     /// Read or change Workspace and Project instructions
     #[command(args_conflicts_with_subcommands = true)]
     Instructions(instructions::Arguments),
+    /// Read and change the daily to-do list
+    Today(today::Arguments),
     /// Save, revise, accept and read Artifacts: deliverables made of complete, immutable versions of Files
     Artifact {
         #[command(subcommand)]
@@ -3163,6 +3166,64 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     use clap::{CommandFactory, FromArgMatches};
     let args = Arguments::from_arg_matches(&describe(Arguments::command(), &[]).get_matches())
         .unwrap_or_else(|error| error.exit());
+    let (planning, conversation) = if let Some(chat) = origin.chat_id.as_deref() {
+        let path = match ticketd_core::test_workspace_env() {
+            Some(path) => path,
+            None => ticketd_core::default_workspace_path()?,
+        };
+        if path.try_exists()? && Workspace::is_planning_chat_in_file(&path, chat)? {
+            let workspace = Workspace::open_existing(path)?;
+            let claim =
+                today::planning_claim(&workspace, chat, origin.automation_run_id.as_deref())?;
+            let conversation = claim
+                .as_deref()
+                .map(|id| workspace.active_planning_message(chat, id))
+                .transpose()?
+                .flatten()
+                .is_some();
+            (claim, conversation)
+        } else {
+            (None, false)
+        }
+    } else {
+        (None, false)
+    };
+    if planning.is_none()
+        && origin
+            .automation_run_id
+            .as_deref()
+            .is_some_and(ticketd_core::today::is_planning_claim)
+    {
+        return Err("This planning turn is no longer active.".into());
+    }
+    if planning.is_some() {
+        let allowed = match &args.command {
+            CliCommand::Workspace(Command::Today(args)) => {
+                conversation || args.is_planning_output()
+            }
+            CliCommand::Skills {
+                command: skills::Command::Get { .. } | skills::Command::List,
+            } => conversation,
+            CliCommand::Workspace(Command::Instructions(args)) => {
+                conversation && args.is_read_only()
+            }
+            CliCommand::Workspace(
+                Command::Create { .. }
+                | Command::Change { .. }
+                | Command::List { .. }
+                | Command::Search { .. }
+                | Command::Show { .. },
+            ) => conversation,
+            _ => false,
+        };
+        if !allowed {
+            return Err(if conversation {
+                "That command is unavailable in a planning conversation. Permission decisions belong to the person."
+            } else {
+                "A suggestion turn can only run ticketd today suggest or ticketd today ask."
+            }.into());
+        }
+    }
     let command = match args.command {
         CliCommand::Skills { command } => return skills::run(command, output),
         CliCommand::Chat { command } => return chat_command(output, origin, command),
@@ -3281,8 +3342,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         // Each attempt preserves the original Chat and Automation attribution.
         if let Some(chat) = &origin.chat_id {
             workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
+            if let Some(claim) = &planning {
+                workspace.act_for_planning_turn(chat, claim)?;
+            }
         }
-        if origin.automation_run_id.is_some() {
+        if origin.automation_run_id.is_some() && planning.is_none() {
             workspace.act_for_automation()?;
         }
         Ok(workspace)
@@ -3317,6 +3381,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         return run_source_connection(&mut workspace, &id, operation, output);
     }
     let text = match command {
+        Command::Today(args) => today::run(&mut workspace, args, origin.chat_id.as_deref(), planning.as_deref())?,
         Command::Instructions(args) => instructions::run(&mut workspace, args)?,
         Command::Board { command } => board::run(&mut workspace, command)?,
         Command::Artifact { command } => artifact::run(&mut workspace, command, output)?,
@@ -4089,20 +4154,30 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             plan,
             fields,
         } => {
-            let inferred = if project.is_none() {
-                workspace.resolve_project(&std::env::current_dir()?)?
+            let fields = field_values(fields, Vec::new())?;
+            let ticket = if let Some((chat, claim)) = origin.chat_id.as_deref().zip(planning.as_deref()) {
+                workspace.planning_ticket_write(
+                    chat,
+                    claim,
+                    ticketd_core::today::PlanningTicketWrite::Create {
+                        title,
+                        project_id: project,
+                        plan_id: plan,
+                        fields,
+                    },
+                )?
             } else {
-                None
+                let inferred = if project.is_none() {
+                    workspace.resolve_project(&std::env::current_dir()?)?
+                } else {
+                    None
+                };
+                let project = project
+                    .as_deref()
+                    .or_else(|| inferred.as_ref().map(|project| project.id.as_str()));
+                workspace.create_ticket_with_fields(&title, project, plan.as_deref(), fields)?
             };
-            let project = project
-                .as_deref()
-                .or_else(|| inferred.as_ref().map(|p| p.id.as_str()));
-            serde_json::to_string(&workspace.create_ticket_with_fields(
-                &title,
-                project,
-                plan.as_deref(),
-                field_values(fields, Vec::new())?,
-            )?)?
+            serde_json::to_string(&ticket)?
         }
         Command::Change {
             reference,
@@ -4127,9 +4202,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 Some(path) => Some(read_text_file(&path)?),
                 None => body,
             };
-            serde_json::to_string(&workspace.change_ticket(
-                &reference,
-                TicketPatch {
+            let patch = TicketPatch {
                     title,
                     body,
                     project_status: status,
@@ -4148,8 +4221,17 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     },
                     // The CLI never guards on a base revision: its change always applies.
                     ..TicketPatch::default()
-                },
-            )?)?
+            };
+            let ticket = if let Some((chat, claim)) = origin.chat_id.as_deref().zip(planning.as_deref()) {
+                workspace.planning_ticket_write(
+                    chat,
+                    claim,
+                    ticketd_core::today::PlanningTicketWrite::Change { reference, patch: Box::new(patch) },
+                )?
+            } else {
+                workspace.change_ticket(&reference, patch)?
+            };
+            serde_json::to_string(&ticket)?
         }
         Command::Evidence { command } => match command {
             EvidenceCommand::Add {

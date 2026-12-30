@@ -249,6 +249,7 @@ pub use tag_filters::LibraryTagFilter;
 mod tags;
 mod ticket_documents;
 mod ticket_tag_group_organizing;
+pub mod today;
 pub use ticket_tag_group_organizing::RemovedTicketTagGroup;
 mod scoped_tags;
 pub use scoped_tags::TagCollection;
@@ -286,7 +287,7 @@ mod history;
 mod readiness;
 pub use counts::{SidebarCounts, StatusCounts, TicketPeekCounts};
 mod inbox;
-pub use inbox::{InboxAttention, InboxEntry, ReminderState, ReviewState};
+pub use inbox::{InboxAttention, InboxEntry, ReminderState, ReviewCycle, ReviewState};
 #[cfg(all(feature = "perf-lab", not(debug_assertions), not(ticketd_perf_lab)))]
 compile_error!(
     "the `perf-lab` feature cannot be enabled in a release build without `--cfg ticketd_perf_lab`"
@@ -504,7 +505,7 @@ pub enum Error {
     )]
     InstructionTargetChanged,
     #[error(
-        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence, plans or whiteboards"
+        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence, plans, whiteboards or today"
     )]
     UnknownInstructionTopic(String),
     #[error("unknown instruction mode '{0}'; use append or replace")]
@@ -623,6 +624,10 @@ pub enum Error {
     LegacyEffortWorkspace,
     #[error("request ID was already used for different content: {0}")]
     RequestConflict(String),
+    #[error("Today: {0}")]
+    InvalidToday(String),
+    #[error("the item changed since that action")]
+    TodayUndoChanged,
     #[error("request ID must not be empty")]
     EmptyRequestId,
     #[error("request serialization error: {0}")]

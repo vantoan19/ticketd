@@ -182,10 +182,12 @@ impl From<AutomationRun> for AutomationRunSummary {
     }
 }
 
-/// Whose runs a run list shows.
+/// Which runs a run list shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AutomationRunScope {
     All,
+    /// Queued and running runs, for Working now.
+    Active,
     Automation(String),
     /// The runs that acted on the ticket with this reference.
     Ticket(String),
@@ -246,14 +248,14 @@ pub(crate) fn migrate_attention(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Adds an Attention inbox entry, on its ticket, for each run that needs the person
+/// Adds an Attention inbox entry for each run that needs the person
 /// and has none yet. Called wherever a run ends as Needs attention.
 pub(crate) fn announce(connection: &Connection) -> Result<(), Error> {
     connection.execute(
         &format!(
-            "INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, editing_agent)
-             SELECT ?1, r.ticket_id, 'automation_run', r.id, COALESCE(r.reason, ''), NULLIF(TRIM(json_extract(r.definition, '$.name')), '')
-             FROM automation_runs r WHERE r.{NEEDS_YOU} AND r.ticket_id IS NOT NULL
+            "INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, timestamp, editing_agent)
+             SELECT ?1, r.ticket_id, 'automation_run', r.id, COALESCE(r.reason, ''), COALESCE(r.ended_at, r.created_at), a.name
+             FROM automation_runs r JOIN automations a ON a.id = r.automation_id WHERE r.{NEEDS_YOU}
              AND NOT EXISTS (SELECT 1 FROM inbox_entries i WHERE i.kind = 'automation_run' AND i.from_value = r.id)"
         ),
         [crate::inbox::LOCAL_PERSON],
@@ -463,21 +465,20 @@ fn queue_without_ticket(
 /// How the local time is written where a schedule counts from.
 const LOCAL_TIME: &str = "%Y-%m-%dT%H:%M:%S";
 
-/// Whether any finished Automation run is past retention and due to expire.
+/// Whether an answered or completed Automation run is past retention.
 pub(crate) fn has_expired(connection: &Connection, now: &str) -> Result<bool, Error> {
     Ok(connection.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM automation_runs
-            WHERE status NOT IN ('queued', 'running') AND created_at < ?1
-        )",
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM automation_runs
+              WHERE status NOT IN ('queued', 'running') AND NOT ({NEEDS_YOU}) AND created_at < ?1)"
+        ),
         [crate::events::cutoff(connection, now, RETENTION_DAYS)?],
         |row| row.get(0),
     )?)
 }
 
-/// Removes finished runs created more than 90 days before `now`, with the Chats they
-/// still own. A Chat the person took over is no longer owned and stays.
-/// Deletes finished runs past retention, except runs whose Chats are in `pending_chats`.
+/// Removes finished runs past retention and the Chats they still own. Runs still
+/// needing attention and those with a Chat in `pending_chats` stay.
 pub(crate) fn expire(
     connection: &mut Connection,
     now: &str,
@@ -490,11 +491,13 @@ pub(crate) fn expire(
         "CREATE TEMP TABLE IF NOT EXISTS expired_runs (id TEXT PRIMARY KEY); DELETE FROM expired_runs;",
     )?;
     transaction.execute(
-        "INSERT INTO expired_runs SELECT id FROM automation_runs
-         WHERE status NOT IN ('queued', 'running') AND created_at < ?1
-         AND id NOT IN (SELECT automation_run_id FROM chats
-                        WHERE automation_run_id IS NOT NULL
-                        AND id IN (SELECT value FROM json_each(?2)))",
+        &format!(
+            "INSERT INTO expired_runs SELECT id FROM automation_runs
+             WHERE status NOT IN ('queued', 'running') AND NOT ({NEEDS_YOU}) AND created_at < ?1
+             AND id NOT IN (SELECT automation_run_id FROM chats
+                            WHERE automation_run_id IS NOT NULL
+                            AND id IN (SELECT value FROM json_each(?2)))"
+        ),
         params![cutoff, pending_chats],
     )?;
     crate::chats::delete_where(
@@ -899,8 +902,28 @@ impl Workspace {
     /// Refused while anything in the Automation is unfinished, and while the ticket
     /// has an active run of it.
     pub fn run_automation_again(&mut self, run_id: &str) -> Result<AutomationRun, Error> {
+        self.run_automation_again_checked(run_id, false)
+    }
+
+    /// Retry an unresolved attention row. A run already handled elsewhere
+    /// cannot queue a second attempt through an out-of-date row.
+    pub fn run_automation_again_if_waiting(
+        &mut self,
+        run_id: &str,
+    ) -> Result<AutomationRun, Error> {
+        self.run_automation_again_checked(run_id, true)
+    }
+
+    fn run_automation_again_checked(
+        &mut self,
+        run_id: &str,
+        must_need_you: bool,
+    ) -> Result<AutomationRun, Error> {
         crate::write_scope::run(&self.connection, |transaction| {
             let run = one(transaction, run_id)?;
+            if must_need_you && !run.needs_you {
+                return Err(Error::AutomationRun("the run no longer needs you".into()));
+            }
             if matches!(
                 run.status,
                 AutomationRunStatus::Queued | AutomationRunStatus::Running
@@ -949,6 +972,42 @@ impl Workspace {
             answer(transaction, run_id, DISMISSED)?;
             let run = one(transaction, run_id)?;
             Ok(run)
+        })
+    }
+
+    /// Dismiss or restore one run from the attention list. The previous answer
+    /// must still be the one this action can change.
+    pub fn set_run_attention_dismissed(
+        &mut self,
+        run_id: &str,
+        dismissed: bool,
+    ) -> Result<AutomationRun, Error> {
+        crate::write_scope::run(&self.connection, |transaction| {
+            let run = one(transaction, run_id)?;
+            if run.automation_deleted
+                || if dismissed {
+                    !run.needs_you
+                } else {
+                    run.answer != Some(RunAnswer::Dismissed)
+                }
+            {
+                return Err(Error::AutomationRun("the run's attention changed".into()));
+            }
+            if dismissed {
+                answer(transaction, run_id, DISMISSED)?;
+            } else {
+                let restored = transaction.execute(
+                    "UPDATE automation_runs AS run SET attention_cleared = 0 WHERE id = ?1
+                     AND NOT EXISTS (SELECT 1 FROM automation_runs newer
+                         WHERE newer.automation_id = run.automation_id
+                           AND newer.ticket_id IS run.ticket_id AND newer.rowid > run.rowid)",
+                    [run_id],
+                )?;
+                if restored == 0 {
+                    return Err(Error::AutomationRun("the Automation ran again".into()));
+                }
+            }
+            one(transaction, run_id)
         })
     }
 
@@ -1020,14 +1079,14 @@ impl Workspace {
     }
 
     /// An Automation's runs, newest first.
-    // ponytail: unpaged; the 90-day retention bounds it. Page it when one Automation
+    // ponytail: unpaged. Page it when one Automation
     // makes thousands of runs in that time.
     pub fn automation_runs(&self, automation_id: &str) -> Result<Vec<AutomationRun>, Error> {
         self.read(|_| read(&self.connection, "r.automation_id = ?1", automation_id))
     }
 
     /// The runs of every Automation, newest first.
-    // ponytail: unpaged like the list above; the same retention bounds it.
+    // ponytail: unpaged like the list above.
     pub fn all_automation_runs(&self) -> Result<Vec<AutomationRun>, Error> {
         self.read(|_| {
             // `read` filters on one value; this filter passes every run.
@@ -1045,6 +1104,11 @@ impl Workspace {
     ) -> Result<Vec<AutomationRunSummary>, Error> {
         let (filter, value) = match scope {
             AutomationRunScope::All => ("?1 = ''", ""),
+            // As in running_but_not, select via the partial index before ordering by rowid.
+            AutomationRunScope::Active => (
+                "r.rowid IN (SELECT rowid FROM automation_runs WHERE status IN ('queued', 'running')) AND ?1 = ''",
+                "",
+            ),
             AutomationRunScope::Automation(id) => ("r.automation_id = ?1", id.as_str()),
             AutomationRunScope::Ticket(reference) => (
                 "r.ticket_id = (SELECT id FROM tickets WHERE reference = ?1)",
@@ -1169,13 +1233,19 @@ fn idle_run_checks_do_not_scan_finished_runs() {
         )
         .unwrap();
 
-    // Interrupt a scan of the history, leaving ample room for both idle checks.
+    // Interrupt a scan of the history, leaving ample room for idle checks.
     workspace.connection.progress_handler(1000, Some(|| true));
     assert_eq!(
         workspace.end_running_automation_runs(&[], "gone").unwrap(),
         0
     );
     assert!(workspace.start_automation_runs(1).unwrap().is_empty());
+    assert!(
+        workspace
+            .automation_run_summaries(&AutomationRunScope::Active, u32::MAX, 0)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

@@ -593,6 +593,7 @@ mod tests {
                 branch_point_id: None,
             }),
             seen_through: 0,
+            attention_dismissed_through: 0,
             read_through: None,
             marked_unread: false,
             muted: false,

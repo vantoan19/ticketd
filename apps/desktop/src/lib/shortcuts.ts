@@ -308,6 +308,8 @@ export const SHORTCUTS = [
       ["go-inbox", "I", "Go to Inbox"],
       ["go-all", "A", "Go to All tickets"],
       ["go-ready", "R", "Go to Ready"],
+      ["go-progress", "P", "Go to In progress"],
+      ["go-today", "T", "Go to Today"],
       ["go-chats", "C", "Go to Chats"],
       ["go-documents", "D", "Go to Documents"],
       ["go-whiteboards", "W", "Go to Whiteboards"],
@@ -537,6 +539,7 @@ export const SHORTCUTS = [
       ["ticket-tags", "T", "Edit tags"],
       ["ticket-assign", "A", "Assign an Agent"],
       ["ticket-reminder", "H", "Remind me"],
+      ["ticket-add-today", "D", "Add to Today"],
       ["ticket-follow", "F", "Follow ticket"],
       ["ticket-update", "R", "Write an update"],
     ] as const
@@ -590,8 +593,8 @@ export const SHORTCUTS = [
     id: "ticket-review-send-back-submit",
     keys: [["Mod", "Enter"]],
     scope: "Ticket",
-    label: "Send back with the update",
-    note: "In the Send back field.",
+    label: "Ask for a change with the update",
+    note: "In the Ask for a change field.",
   },
   {
     id: "ticket-edit",

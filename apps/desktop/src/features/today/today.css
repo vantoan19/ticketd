@@ -1,0 +1,128 @@
+.today-list {
+  max-width: 784px;
+}
+
+.today-date {
+  font-size: var(--text-hero);
+  transform: scale(2);
+  transform-origin: left center;
+  margin-inline-end: 1.1em;
+  -webkit-text-fill-color: transparent;
+  -webkit-text-stroke: 0.75px currentColor;
+  letter-spacing: var(--tracking-tight);
+}
+
+.today-date-ink {
+  position: absolute;
+  inset: 0;
+  -webkit-text-fill-color: currentColor;
+}
+
+.today-scroll {
+  scrollbar-width: none;
+  mask-image: linear-gradient(currentColor calc(100% - 28px), transparent);
+  scroll-padding-block-end: 28px;
+}
+
+.today-row-divider {
+  position: relative;
+}
+
+.today-row-divider:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 36px 0;
+  border-block-start: 1px solid var(--group-hairline);
+  pointer-events: none;
+}
+
+.today-row-main {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: center;
+  min-height: 44px;
+}
+
+.today-list .today-inline,
+.today-planning-form .ui-input-inline {
+  box-shadow: none;
+  padding-inline: 0;
+}
+
+.today-row-details {
+  padding-inline-start: 36px;
+}
+
+.today-row-handle {
+  display: none;
+}
+
+@media (width < 40rem) {
+  .today-list header > .today-date {
+    transform: scale(1.8);
+    margin-inline-end: 0.9em;
+  }
+}
+
+@media (min-width: 680px) {
+  .today-task {
+    position: relative;
+  }
+
+  .today-row-handle {
+    display: block;
+    position: absolute;
+    inset-inline-start: -24px;
+    padding: 5px;
+    cursor: grab;
+  }
+
+  .today-disclosure {
+    position: absolute;
+    inset-inline-end: -22px;
+  }
+}
+
+@media (min-width: 680px) and (hover: hover) {
+  .today-task:not(:hover, :focus-within) .today-row-handle,
+  .today-task:not(:hover, :focus-within)
+    .today-disclosure[aria-expanded="false"] {
+    opacity: 0;
+  }
+}
+
+.today-day {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+.today-day > .today-date {
+  align-self: start;
+  margin-inline-end: 0;
+}
+
+.today-day > div:only-child {
+  grid-column: 2;
+}
+
+@media (max-width: 525px) {
+  .today-task ~ .today-row-details {
+    padding-inline-start: 0;
+  }
+
+  .today-day {
+    grid-template-columns: 2.5rem minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
+  .today-day > .today-date {
+    transform: none;
+  }
+}
+
+.today-pictures {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+}

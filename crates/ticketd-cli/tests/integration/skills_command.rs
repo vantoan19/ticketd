@@ -48,7 +48,16 @@ fn bundled_guides_work_without_opening_or_creating_a_workspace() {
     let dir = tempfile::tempdir().unwrap();
     let list = data(dir.path(), &["skills", "list"]);
     assert_eq!(list["version"], env!("CARGO_PKG_VERSION"));
-    assert!(!list["guides"].as_array().unwrap().is_empty());
+    assert!(
+        list["guides"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|guide| guide["name"] == "today")
+    );
+    let today_guide = run(dir.path(), &["skills", "get", "today"]);
+    assert!(today_guide.contains("ticketd instructions today"));
+    assert!(today_guide.contains("ticketd today ready"));
     assert_eq!(
         run(dir.path(), &["skills", "get"]),
         run(dir.path(), &["skills", "get", "core"])

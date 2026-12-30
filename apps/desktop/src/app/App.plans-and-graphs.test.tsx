@@ -2442,7 +2442,9 @@ test.each([null, "codex"])(
     ).toBeTruthy();
     expect(screen.getAllByText(report)).toHaveLength(1);
     expect(
-      screen.queryByRole("button", { name: /^(Move to Done|Send back)$/ }),
+      screen.queryByRole("button", {
+        name: /^(Move to Done|Ask for a change)$/,
+      }),
     ).toBeNull();
   },
 );

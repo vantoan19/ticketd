@@ -256,6 +256,11 @@ export function useTicketWorkspace(
   setCreating: (value: boolean) => void,
   memory?: {
     places: PlaceStore;
+    queueCounts?: {
+      total?: number | undefined;
+      ready: number;
+      in_progress: number;
+    } | null;
     active: boolean;
     /** A ticket opened from a link, a chip or beside its origin: a history step. */
     onOpen?: (reference: string, scopeKey: string) => void;
@@ -1125,7 +1130,7 @@ export function useTicketWorkspace(
     { keepPreviousData: true },
   );
   const showAvailabilityCounts =
-    !trash && scopeKind === "all" && (!scopePlan || planView === "tickets");
+    !trash && (!scopePlan || planView === "tickets");
   const readyCount = useRead(
     statusCountsRead,
     showAvailabilityCounts ? { ...filterArgs, availability: "Ready" } : skip,
@@ -1133,7 +1138,13 @@ export function useTicketWorkspace(
   ).value?.total;
   const blockedCount = useRead(
     statusCountsRead,
-    showAvailabilityCounts ? { ...filterArgs, availability: "Blocked" } : skip,
+    showAvailabilityCounts
+      ? {
+          ...filterArgs,
+          availability: "Blocked",
+          ...(scopeKind === "progress" && { status: null }),
+        }
+      : skip,
     { active },
   ).value?.total;
   const sourceCountsState = useRead(
@@ -1980,6 +1991,7 @@ export function useTicketWorkspace(
     setAvailability,
     readyCount,
     blockedCount,
+    queueCounts: memory?.queueCounts,
     family,
     setFamily,
     trash,

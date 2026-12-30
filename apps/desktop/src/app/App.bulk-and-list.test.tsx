@@ -1164,8 +1164,9 @@ test("totals and group counts describe the whole result, not the loaded page", a
 
 test("empty ticket scopes follow one header rule without redundant captions", async () => {
   await renderBulk({});
-  for (const label of [/^All tickets/, /^Ready/, /^In progress/]) {
-    fireEvent.click(screen.getByRole("button", { name: label }));
+  for (const key of ["a", "r", "p"]) {
+    fireEvent.keyDown(document.body, { key: "g" });
+    fireEvent.keyDown(document.body, { key });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });

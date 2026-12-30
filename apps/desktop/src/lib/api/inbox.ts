@@ -22,6 +22,16 @@ const entrySchema = lazySchema(() =>
     timestamp: z.string(),
     read: z.boolean(),
     deleted: z.boolean().optional(),
+    review_cycle: z
+      .object({
+        id: z.string(),
+        plan_id: z.string().nullable(),
+        plan_name: z.string().nullable(),
+        started_at: z.string().nullable(),
+        deferred_until: z.iso.date().nullable(),
+      })
+      .optional(),
+    run_needs_you: z.boolean().optional(),
     editing_agent: z
       .string()
       .nullish()
@@ -38,7 +48,7 @@ const reviewStateSchema = lazySchema(() =>
     project_status: projectStatusRefSchema.optional(),
     latest_status_change: historyEntrySchema.nullable(),
     status_history_number: z.number().int().positive().optional(),
-    current_review_entry_id: z.number().int().positive().nullish(),
+    current_review_entry_id: z.number().int().nullish(),
     current_review_transition: historyEntrySchema.nullish(),
   }),
 );
@@ -55,6 +65,10 @@ const attentionSchema = lazySchema(() =>
     entries: z.array(entrySchema),
     reviews: z.array(reviewStateSchema),
     reminders: z.array(reminderStateSchema),
+    busy_tickets: z.array(z.string()).optional(),
+    closed_chat_tickets: z.array(z.string()).optional(),
+    closed_today_todos: z.array(z.string()).optional(),
+    open_today_ticket_todos: z.array(z.string()).optional(),
   }),
 );
 
@@ -80,6 +94,13 @@ export const inboxClient = {
       read,
       requestId,
     });
+  },
+  async dismissReviews(
+    ids: string[],
+    dismissed: boolean,
+    requestId = crypto.randomUUID(),
+  ) {
+    await invoke("set_reviews_dismissed", { ids, dismissed, requestId });
   },
   async reminder(reference: string) {
     return z

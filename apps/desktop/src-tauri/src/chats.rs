@@ -43,6 +43,10 @@ use crate::folder_probe;
 mod advice;
 pub(crate) use advice::tend_advice;
 mod participation;
+mod planning;
+mod today;
+pub(crate) use planning::{PlanningMessage, PlanningPlace, PlanningView, tend_planning};
+pub(crate) use today::{TodayGiveInput, TodayGiven, TodayStartStatus};
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
 pub use participation::{
@@ -418,6 +422,7 @@ pub struct PartAnswer {
 pub enum UncertainDecision {
     Resend,
     Discard,
+    UndoDiscard,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -542,8 +547,10 @@ pub struct Overview {
     pub needs_you: usize,
     /// Chats with an unseen outcome that does not wait for the person.
     pub unread: usize,
-    /// Waiting Chats that are not muted: the app-icon count.
+    /// Inbox attention excluding muted Chats: the app-icon count.
     pub app_icon: usize,
+    #[serde(skip)]
+    pub(crate) tray_attention: Option<usize>,
     /// Chats running without waiting on the person: no Chat is in both counts.
     pub working: usize,
 }
@@ -1084,6 +1091,17 @@ fn folder_users(workspace: &Workspace) -> Result<Vec<Chat>, ticketd_core::Error>
     Ok(chats)
 }
 
+fn visible_today_chat(
+    chat: &Chat,
+    starts: &HashMap<String, (String, bool)>,
+    live: &HashMap<String, ChatLive>,
+) -> bool {
+    starts.get(&chat.id).is_none_or(|(_, spoke)| *spoke)
+        || live
+            .get(&chat.id)
+            .is_some_and(|state| state.activity == Activity::WaitingForYou)
+}
+
 fn first_line_if_cut(
     workspace: &Workspace,
     chat: &Chat,
@@ -1550,6 +1568,7 @@ pub struct Chats {
     restore_state: Mutex<RestoreState>,
     /// Starts on tickets go one at a time, so that two clicks make one Chat.
     ticket_starts: tokio::sync::Mutex<()>,
+    planning_starts: tokio::sync::Mutex<()>,
     /// A restore waits here for in-flight New Chat, worktree, and sub-agent link writes.
     worktree_creations: tokio::sync::RwLock<()>,
     restore_owner: tokio::sync::Mutex<()>,
@@ -1644,6 +1663,7 @@ impl Chats {
             restore_state: Mutex::default(),
             worktree_creations: tokio::sync::RwLock::new(()),
             ticket_starts: tokio::sync::Mutex::new(()),
+            planning_starts: tokio::sync::Mutex::new(()),
             restore_owner: tokio::sync::Mutex::new(()),
             host: Mutex::new(None),
             checked: Mutex::new(HashMap::new()),
@@ -2175,6 +2195,38 @@ impl Chats {
         Ok(())
     }
 
+    pub async fn dismiss_turn_attention(
+        self: &Arc<Self>,
+        chat_id: &str,
+        turn_id: String,
+    ) -> Outcome<()> {
+        self.change_turn_attention(chat_id, turn_id, None).await
+    }
+
+    pub async fn change_turn_attention(
+        self: &Arc<Self>,
+        chat_id: &str,
+        turn_id: String,
+        undo: Option<bool>,
+    ) -> Outcome<()> {
+        let (host, ()) = self
+            .save_workspace_change(chat_id, move |_, workspace, id| {
+                match undo {
+                    Some(undo) => {
+                        workspace.set_chat_turn_attention_dismissed(id, &turn_id, !undo)?
+                    }
+                    None => workspace.dismiss_chat_turn_attention(id, &turn_id)?,
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
+    pub async fn continue_interrupted(&self, chat_id: &str, turn_id: &str) -> Outcome<()> {
+        Ok(self.host()?.continue_interrupted(chat_id, turn_id).await?)
+    }
+
     /// Mark as unread: the last turn reads as unseen until the Chat is next opened.
     pub async fn mark_unread(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
         let (host, _) = self
@@ -2228,11 +2280,15 @@ impl Chats {
 
     fn summaries(&self, filter: ChatListFilter) -> Outcome<Vec<Summary>> {
         let workspace = self.workspace()?;
-        let chats = workspace.list_chats(filter)?;
+        let mut chats = workspace.list_chats(filter)?;
         if chats.is_empty() {
             return Ok(Vec::new());
         }
         let live = self.live_states();
+        if filter != ChatListFilter::Trashed {
+            let starts = workspace.today_chat_rows()?;
+            chats.retain(|chat| visible_today_chat(chat, &starts, &live));
+        }
         let projects = workspace.list_projects()?;
         self.summaries_for(&workspace, &chats, &projects, &live)
     }
@@ -2251,9 +2307,13 @@ impl Chats {
         // workspace holds enough Chats for the list to feel slow.
         let mut summaries = Vec::with_capacity(chats.len());
         let tickets = workspace.chat_list_tickets(chats)?;
+        let today = workspace.today_chat_rows()?;
         for (chat, tickets) in chats.iter().zip(tickets) {
             let live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
-            summaries.push(self.summary(workspace, chat, projects, &live, Some(tickets))?);
+            let mut summary = self.summary(workspace, chat, projects, &live, Some(tickets))?;
+            summary.today_todo_id = today.get(&chat.id).map(|(row, _)| row.clone());
+            today::hide_unavailable_today_answer(workspace, &mut summary)?;
+            summaries.push(summary);
         }
         Ok(summaries)
     }
@@ -2342,6 +2402,10 @@ impl Chats {
             )?,
         );
         summary.tracked_main_turn = tracked_main_turn;
+        summary.planning = workspace.is_today_planning_chat(&chat.id)?;
+        if summary.first_ticket.is_some() {
+            summary.started_agent_name = workspace.started_chat_agent_name(&chat.id)?;
+        }
         let live_requests: Vec<_> = live
             .interactions
             .iter()
@@ -2375,12 +2439,13 @@ impl Chats {
             changed.into_iter().map(|(chat_id, _)| chat_id).collect()
         };
         let users = folder_users(&workspace)?;
+        let today = workspace.today_chat_rows()?;
         let trashed = workspace.list_chats(ChatListFilter::Trashed)?;
         let mut kept = HashMap::new();
         let mut row = |chat: &Chat| -> Outcome<Summary> {
             let live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
             let checked = self.checked(&chat.id);
-            let summary = match built.rows.remove(&chat.id) {
+            let mut summary = match built.rows.remove(&chat.id) {
                 Some(mut row)
                     if !changed.contains(&chat.id)
                         && row.live == live
@@ -2393,6 +2458,7 @@ impl Chats {
                 }
                 _ => self.summary(&workspace, chat, &projects, &live, None)?,
             };
+            summary.today_todo_id = today.get(&chat.id).map(|(row, _)| row.clone());
             kept.insert(
                 chat.id.clone(),
                 BuiltRow {
@@ -2403,7 +2469,11 @@ impl Chats {
             );
             Ok(summary)
         };
-        let rows = users.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
+        let rows = users
+            .iter()
+            .filter(|chat| visible_today_chat(chat, &today, &live))
+            .map(&mut row)
+            .collect::<Outcome<Vec<_>>>()?;
         let trashed = trashed.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
         *built = BuiltRows {
             workspace: generation,
@@ -2411,7 +2481,13 @@ impl Chats {
             projects,
             rows: kept,
         };
-        Ok((overview_of(&rows), rows, trashed))
+        drop(built);
+        Ok((inbox_overview(&workspace, &rows)?, rows, trashed))
+    }
+
+    pub(crate) fn inbox_overview(&self, rows: &[Summary]) -> Outcome<Overview> {
+        let workspace = self.workspace()?;
+        inbox_overview(&workspace, rows)
     }
 
     /// The agents at work on one ticket (the ticket's label), in the order it reads them.
@@ -2444,7 +2520,9 @@ impl Chats {
         read: impl FnOnce(&mut ticket_agents::Reader<'_>) -> Outcome<T>,
     ) -> Outcome<T> {
         let live = self.live_states();
-        let chats = folder_users(workspace)?;
+        let today = workspace.today_chat_rows()?;
+        let mut chats = folder_users(workspace)?;
+        chats.retain(|chat| visible_today_chat(chat, &today, &live));
         let projects = workspace.list_projects()?;
         let summarize =
             |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &projects, live, None);
@@ -2457,26 +2535,27 @@ impl Chats {
     pub fn list_attention(&self) -> Outcome<AttentionChats> {
         self.host()?;
         let workspace = self.workspace()?;
+        let live = self.live_states();
+        let today = workspace.today_chat_rows()?;
         let mut chats = workspace.list_chats(ChatListFilter::Active)?;
+        chats.retain(|chat| visible_today_chat(chat, &today, &live));
         let active_count = chats.len();
-        chats.extend(workspace.list_chats(ChatListFilter::Archived)?);
+        chats.extend(
+            workspace
+                .list_chats(ChatListFilter::Archived)?
+                .into_iter()
+                .filter(|chat| visible_today_chat(chat, &today, &live)),
+        );
         if chats.is_empty() {
             return Ok(AttentionChats {
                 active: Vec::new(),
                 archived: Vec::new(),
             });
         }
-        let live = self.live_states();
         let projects = workspace.list_projects()?;
         let mut active = self.summaries_for(&workspace, &chats, &projects, &live)?;
         let archived = active.split_off(active_count);
-        // An archived Chat that asks the person something shows in Active until answered.
-        active.extend(
-            archived
-                .iter()
-                .filter(|row| matches!(row.status.rank, Rank::Approval | Rank::Question))
-                .cloned(),
-        );
+
         Ok(AttentionChats { active, archived })
     }
 
@@ -2651,7 +2730,7 @@ impl Chats {
     /// Creates a Chat and sends its first message. Repeating `command_id` finds the Chat
     /// and the message an earlier try saved instead of making them again.
     pub async fn create(self: &Arc<Self>, input: NewChatInput) -> Outcome<Created> {
-        self.create_following(input, None).await
+        self.create_following(input, None, None).await
     }
 
     /// [`Chats::create`] for a Chat that may continue another with an Agent.
@@ -2659,6 +2738,7 @@ impl Chats {
         self: &Arc<Self>,
         input: NewChatInput,
         follows: Option<participation::Follows>,
+        today: Option<today::TodayDispatch>,
     ) -> Outcome<Created> {
         let generation = lock(&self.restore_state).generation;
         let host = self.host()?;
@@ -2967,13 +3047,30 @@ impl Chats {
                 workspace.prepare_chat_input(&first, &chat.id, None, &home.excluded)?;
             }
         }
-        let on_ticket = matches!(follows, Some(participation::Follows::Ticket { .. }));
+        let ticket_start = match &follows {
+            Some(participation::Follows::Ticket {
+                ticket_id,
+                agent_id,
+                expected_status,
+            }) => Some((ticket_id.clone(), agent_id.clone(), *expected_status)),
+            _ => None,
+        };
         if !input.notes.is_empty() {
             self.workspace()?
                 .prepare_chat_input_notes(&first, &chat.id, &input.notes)?;
         }
         if let Some(board) = &input.board {
             self.workspace()?.set_chat_board(&chat.id, board)?;
+        }
+        if let Some(today) = &today {
+            let mut workspace = self.workspace()?;
+            workspace.bind_today_chat_start(today.input.request_id, &chat.id)?;
+            today.check(&workspace, &chat.id)?;
+            if follows.is_none()
+                && let Some(agent) = today.input.agent_id()
+            {
+                workspace.prepare_chat_input(&first, &chat.id, Some(agent), &[])?;
+            }
         }
         match follows {
             Some(participation::Follows::Chat {
@@ -2986,6 +3083,7 @@ impl Chats {
             Some(participation::Follows::Ticket {
                 ticket_id,
                 agent_id,
+                ..
             }) => self
                 .workspace()?
                 .begin_ticket_start(&first, &chat.id, &ticket_id, &agent_id)?,
@@ -3015,7 +3113,7 @@ impl Chats {
                     failed(format!("The agent couldn’t start. {error}"))
                         .with_worktree(id, &chat.execution_folder)
                 })?;
-        } else if on_ticket {
+        } else if ticket_start.is_some() || today.is_some() {
             // A start says why the Agent couldn't start, so its app opens first.
             host.prepare_first_send(&chat.id, picks)
                 .await
@@ -3025,15 +3123,35 @@ impl Chats {
                 .await
                 .map_err(ChatFailure::from)?;
         }
-        let sent = host
-            .send_with_attachments(
-                &chat.id,
-                Some(&first),
-                &message,
-                SendMode::Auto,
-                attachments,
-            )
-            .await;
+        self.check_new_chat_generation(generation)?;
+        let admission = match (today, ticket_start) {
+            (Some(today), _) => Some(today.admission(chat.id.clone())),
+            (_, Some((ticket, agent, expected_status))) => {
+                Some(participation::ticket_start_admission(
+                    ticket,
+                    agent,
+                    chat.id.clone(),
+                    expected_status,
+                ))
+            }
+            _ => None,
+        };
+        let sent = match admission {
+            Some(check) => {
+                host.send_start(&chat.id, &first, &message, attachments, check)
+                    .await
+            }
+            None => {
+                host.send_with_attachments(
+                    &chat.id,
+                    Some(&first),
+                    &message,
+                    SendMode::Auto,
+                    attachments,
+                )
+                .await
+            }
+        };
         if let Some(id) = worktree_id {
             sent.map_err(|error| {
                 ChatFailure::from(error).with_worktree(id, &chat.execution_folder)
@@ -3059,6 +3177,9 @@ impl Chats {
         let (source, target, worktree_id, all_attachments, new_chat, picks) = {
             let workspace = self.workspace()?;
             let source = workspace.chat(&input.source_chat_id)?;
+            if workspace.is_today_planning_chat(&source.id)? {
+                return Err(failed("A planning Chat stays with its day and helper."));
+            }
             let targets = workspace.chat_branch_targets(&source.id)?;
             let target = targets
                 .get(&input.message_id)
@@ -4129,6 +4250,71 @@ impl Chats {
         Ok(())
     }
 
+    /// Send a fresh copy of the failed turn's input using the original attachment bytes.
+    pub async fn retry_message(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+        message_id: &str,
+        attachment_ids: &[String],
+    ) -> Outcome<()> {
+        let host = self.host()?;
+        let (text, attachments) = {
+            let workspace = self.workspace()?;
+            let chat = workspace.chat(chat_id)?;
+            if chat.archived
+                || chat.trashed
+                || workspace
+                    .chat_latest_turn(chat_id)?
+                    .is_none_or(|turn| turn.id != turn_id || turn.state != ChatTurnState::Failed)
+            {
+                return Err(stale(
+                    "The Chat moved on. Open the Chat to see its latest turn.",
+                ));
+            }
+            let Some(ChatItem::Message(message)) =
+                workspace.chat_history_item(chat_id, message_id)?
+            else {
+                return Err(stale(
+                    "Open the Chat to find the message you want to send again.",
+                ));
+            };
+            if message.role != ChatRole::User || message.owner != ChatOwner::Main || message.queued
+            {
+                return Err(stale(
+                    "Open the Chat to find the message you want to send again.",
+                ));
+            }
+            let unavailable = || {
+                ChatFailure {
+                code: "gone",
+                message: "An original attachment is unavailable. Open Chat and attach the file before sending again.".into(),
+                prepared_worktree: None,
+            }
+            };
+            if message
+                .attachments
+                .iter()
+                .map(|file| &file.id)
+                .ne(attachment_ids.iter())
+            {
+                return Err(unavailable());
+            }
+            let attachments = attachment_ids
+                .iter()
+                .map(|id| {
+                    workspace
+                        .chat_attachment_content(chat_id, id)
+                        .map_err(|_| unavailable())
+                })
+                .collect::<Outcome<Vec<_>>>()?;
+            (message.text, attachments)
+        };
+        host.send_linking(chat_id, &text, SendMode::Auto, attachments, Vec::new())
+            .await?;
+        Ok(())
+    }
+
     fn decode_message_attachments(
         text: &str,
         files: Vec<AttachmentInput>,
@@ -4371,6 +4557,11 @@ impl Chats {
             .map(|host| host.live())
             .unwrap_or_default();
         let projects = workspace.list_projects()?;
+        let today = workspace.today_chat_rows()?;
+        let relevant_chats: Vec<_> = relevant_chats
+            .into_iter()
+            .filter(|chat| visible_today_chat(chat, &today, &live_map))
+            .collect();
         let summaries = self.summaries_for(&workspace, &relevant_chats, &projects, &live_map)?;
         let by_id: HashMap<String, Summary> = summaries
             .iter()
@@ -4700,6 +4891,10 @@ impl Chats {
         let discard = matches!(decision, UncertainDecision::Discard);
         let (host, ()) = self
             .save_workspace_change(chat_id, move |_, workspace, chat_id| {
+                if decision == UncertainDecision::UndoDiscard {
+                    workspace.undo_discard_uncertain_chat_submission(chat_id, &id)?;
+                    return Ok(());
+                }
                 if !matches!(
                     workspace.chat_history_item(chat_id, &id)?,
                     Some(ChatItem::Message(message)) if message.awaits_decision()
@@ -4714,7 +4909,9 @@ impl Chats {
             })
             .await?;
         match decision {
-            UncertainDecision::Discard => Ok(host.notify_changed(chat_id).await?),
+            UncertainDecision::Discard | UncertainDecision::UndoDiscard => {
+                Ok(host.notify_changed(chat_id).await?)
+            }
             // A new submission of this message alone; the rest of the queue waits.
             UncertainDecision::Resend => Ok(host.resend(chat_id, message_id).await?),
         }
@@ -5500,10 +5697,21 @@ fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
     Err(gone())
 }
 
-/// The counts the sidebar and the app icon show, from the rows outside the trash.
+fn inbox_overview(workspace: &Workspace, rows: &[Summary]) -> Outcome<Overview> {
+    let mut overview = overview_of(rows);
+    let (tray, icon) = today::inbox_badges(workspace, rows)?;
+    overview.tray_attention = Some(tray);
+    overview.app_icon = icon;
+    Ok(overview)
+}
+
+/// Chat overview counts before projecting the Inbox and system badge.
 pub fn overview_of(rows: &[Summary]) -> Overview {
     let mut overview = Overview::default();
     for row in rows {
+        if row.planning && row.status.rank != Rank::Approval {
+            continue;
+        }
         let needs_you = row.status.rank.needs_you();
         overview.needs_you += usize::from(needs_you);
         overview.app_icon += usize::from(needs_you && !row.muted);
@@ -5553,7 +5761,15 @@ pub fn quit_action(stopping: Stopping, confirmed: bool) -> QuitAction {
 /// The tray icon's tooltip while the window is hidden. A Chat that needs the person
 /// (an approval or question, a failure, uncertain delivery) is named before work.
 pub fn tray_tooltip(overview: &Overview) -> String {
-    match (overview.needs_you, overview.working) {
+    match overview.tray_attention {
+        Some(1) => return "ticketd: 1 item needs you".to_owned(),
+        Some(count) if count > 1 => return format!("ticketd: {count} items need you"),
+        _ => {}
+    }
+    match (
+        overview.tray_attention.unwrap_or(overview.needs_you),
+        overview.working,
+    ) {
         (0, 0) => "ticketd is running in the background".to_owned(),
         (0, _) => "ticketd: Chats are still working".to_owned(),
         (1, _) => "ticketd: 1 Chat needs you".to_owned(),

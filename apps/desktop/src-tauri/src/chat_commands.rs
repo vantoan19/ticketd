@@ -250,6 +250,8 @@ pub fn watch_overview(app: &AppHandle) {
         let mut labels = LabelWatch::new(None);
         let mut sub_agent_links = SubAgentLinkWatch::new(None);
         let mut notifier = Notifier::default();
+        let mut native_overview = None;
+        let mut next_attention_read = Instant::now() + Duration::from_secs(60);
         let mut project_retry = chats
             .refresh_projects()
             .err()
@@ -258,10 +260,10 @@ pub fn watch_overview(app: &AppHandle) {
         let current = read_labels(&chats);
         let current_sub_links = chats.sub_agent_link_digest().ok();
         let sent = if let Ok((overview, rows, trashed)) = chats.overview_digest() {
+            chats.settle_today_delegations(&rows, &trashed);
             notify(&app, &chats, &mut notifier, &rows);
             shown = Some((rows, trashed));
-            set_badge(&app, overview.app_icon);
-            tray::update_chat_overview(&app, &overview);
+            publish_native_attention(&app, &mut native_overview, &overview);
             Some(emit_overview(&app, overview, current.as_ref()))
         } else {
             None
@@ -291,6 +293,16 @@ pub fn watch_overview(app: &AppHandle) {
                 () = sleep_until(label_retry) => true,
                 () = sleep_until(sub_link_retry) => true,
                 () = sleep_until(quiet) => false,
+                () = sleep_until(Some(next_attention_read)) => {
+                    // Only time-based badge eligibility can change without a write.
+                    next_attention_read = Instant::now() + Duration::from_secs(60);
+                    if let Some((rows, _)) = &shown
+                        && let Ok(overview) = chats.inbox_overview(rows)
+                    {
+                        publish_native_attention(&app, &mut native_overview, &overview);
+                    }
+                    continue;
+                }
             };
             let projects_changed = refresh_projects
                 && match chats.refresh_projects() {
@@ -304,6 +316,11 @@ pub fn watch_overview(app: &AppHandle) {
                     }
                 };
             if refresh_projects && !projects_changed {
+                if let Some((rows, _)) = &shown
+                    && let Ok(overview) = chats.inbox_overview(rows)
+                {
+                    publish_native_attention(&app, &mut native_overview, &overview);
+                }
                 // A credited write on a ticket can bring an agent onto its label with no
                 // Chat record changing, and a sub-agent link change can happen without
                 // changing parent Chat summaries.
@@ -349,6 +366,7 @@ pub fn watch_overview(app: &AppHandle) {
                     .then(|| Instant::now() + OVERVIEW_INTERVAL);
                 continue;
             };
+            chats.settle_today_delegations(&rows, &trashed);
             notify(&app, &chats, &mut notifier, &rows);
             let current = read_labels(&chats);
             let current_sub_links = chats.sub_agent_link_digest().ok();
@@ -357,10 +375,9 @@ pub fn watch_overview(app: &AppHandle) {
             // Lists are fetched again on this event, so it fires only when a row or the
             // counts would read differently; a text checkpoint alone changes neither.
             let mut sent = None;
+            publish_native_attention(&app, &mut native_overview, &overview);
             if shown.as_ref() != Some(&digest) || announced {
                 shown = Some(digest);
-                tray::update_chat_overview(&app, &overview);
-                set_badge(&app, overview.app_icon);
                 sent = Some(emit_overview(&app, overview, current.as_ref()));
             }
             labels.after_overview(current, sent);
@@ -387,6 +404,19 @@ pub struct ChatOverview<T> {
     #[serde(flatten)]
     counts: Overview,
     ticket_agents: Option<T>,
+}
+
+fn publish_native_attention(app: &AppHandle, previous: &mut Option<Overview>, overview: &Overview) {
+    if previous.as_ref().is_some_and(|saved| {
+        saved.app_icon == overview.app_icon
+            && saved.tray_attention == overview.tray_attention
+            && saved.working == overview.working
+    }) {
+        return;
+    }
+    tray::update_chat_overview(app, overview);
+    set_badge(app, overview.app_icon);
+    *previous = Some(overview.clone());
 }
 
 fn emit_overview(app: &AppHandle, counts: Overview, ticket_agents: Option<&LabelDigest>) -> bool {
@@ -574,6 +604,33 @@ pub fn chat_set_notify(bridge: State<'_, ChatBridge>, enabled: bool) {
 #[tauri::command]
 pub async fn chat_mark_read(bridge: State<'_, ChatBridge>, chat_id: String) -> Outcome<()> {
     bridge.chats.mark_read(&chat_id).await
+}
+
+#[tauri::command]
+pub async fn chat_dismiss_turn_attention(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    turn_id: String,
+    undo: Option<bool>,
+) -> Outcome<()> {
+    match undo {
+        Some(undo) => {
+            bridge
+                .chats
+                .change_turn_attention(&chat_id, turn_id, Some(undo))
+                .await
+        }
+        None => bridge.chats.dismiss_turn_attention(&chat_id, turn_id).await,
+    }
+}
+
+#[tauri::command]
+pub async fn chat_continue_interrupted(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    turn_id: String,
+) -> Outcome<()> {
+    bridge.chats.continue_interrupted(&chat_id, &turn_id).await
 }
 
 /// The person read the transcript through `item_id`; the New marker goes after it.
@@ -839,6 +896,20 @@ pub async fn chat_send(
             &excluded.unwrap_or_default(),
             &notes.unwrap_or_default(),
         )
+        .await
+}
+
+#[tauri::command]
+pub async fn chat_retry_message(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    turn_id: String,
+    message_id: String,
+    attachment_ids: Vec<String>,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .retry_message(&chat_id, &turn_id, &message_id, &attachment_ids)
         .await
 }
 
@@ -1421,7 +1492,9 @@ fn page_close_keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -
 fn chat_close_action(bridge: &ChatBridge) -> CloseAction {
     close_action(
         bridge.chats.stopping(),
-        bridge.chats.automations_on() || bridge.chats.continues_scheduled(),
+        bridge.chats.automations_on()
+            || bridge.chats.continues_scheduled()
+            || bridge.chats.weekday_planning_enabled(),
     )
 }
 
@@ -1829,6 +1902,8 @@ command_family![
     chat_overview: blocking,
     chat_set_notify,
     chat_mark_read,
+    chat_dismiss_turn_attention,
+    chat_continue_interrupted,
     chat_read_through: blocking,
     chat_folder_project: blocking,
     chat_worktree_branch_choices: blocking,
@@ -1853,6 +1928,7 @@ command_family![
     chat_earlier,
     chat_close,
     chat_send,
+    chat_retry_message,
     chat_capture_attachment: blocking,
     chat_export_attachment: blocking,
     chat_attachment_preview: blocking,

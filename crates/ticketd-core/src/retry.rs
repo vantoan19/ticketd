@@ -70,6 +70,28 @@ enum WritePreparation {
 
 write_requests! {
     workspace;
+    Today {
+        action: crate::today::TodayAction,
+    } => WriteResult::Today(workspace.apply_today(action)?),
+    [RequiresId]
+    TodayChangeReminder {
+        change: crate::today::TodayReminderChange,
+        action: Option<crate::today::TodayAction>,
+    } => WriteResult::TodayReminder(workspace.change_today_reminder(change, action)?),
+    [RequiresId]
+    TodayAddMany {
+        targets: Vec<crate::today::TodayTarget>,
+        day: Option<crate::today::TodayBucket>,
+    } => WriteResult::TodayBatch(workspace.add_today_many(targets, day)?),
+    [RequiresId]
+    TodayConvert {
+        row: String,
+        ticket: String,
+    } => WriteResult::TodayBatch(workspace.convert_today(&row, &ticket)?),
+    [RequiresId]
+    TodayUndoMany {
+        request_id: String,
+    } => WriteResult::TodayBatch(workspace.undo_today_many(&request_id)?),
     RemoveRemoteAttachment {
         id: String,
     } => {
@@ -553,7 +575,7 @@ write_requests! {
         reference: String,
         due_at: Option<String>,
     } => {
-        workspace.set_reminder(&reference, due_at.as_deref())?;
+        workspace.set_desktop_reminder(&reference, due_at.as_deref(), chrono::Local)?;
         WriteResult::Reminder(workspace.reminder(&reference)?)
     },
     SetFollowing {
@@ -569,6 +591,13 @@ write_requests! {
     } => {
         workspace.set_inbox_read(&ids, read)?;
         WriteResult::InboxRead(read)
+    },
+    SetReviewsDismissed {
+        ids: Vec<String>,
+        dismissed: bool,
+    } => {
+        workspace.set_reviews_dismissed(&ids, dismissed)?;
+        WriteResult::InboxRead(dismissed)
     },
     CreateTicket {
         title: String,
@@ -922,6 +951,9 @@ write_requests! {
 // Results are owned at the public boundary; boxing tickets would complicate every caller.
 #[allow(clippy::large_enum_variant)]
 pub enum WriteResult {
+    Today(crate::today::TodayChange),
+    TodayReminder(Option<crate::today::TodayChange>),
+    TodayBatch(Vec<crate::today::TodayChange>),
     RemoteAttachmentRemoved(crate::RemoteAttachmentRemoval),
     Attachment(crate::Attachment),
     Document(Document),
@@ -1134,6 +1166,13 @@ impl Workspace {
                 )
                 .map(WriteResult::Attachment);
         }
+        let generated;
+        let request_id = if request_id.is_none() && matches!(request, WriteRequest::Today { .. }) {
+            generated = uuid::Uuid::new_v4().to_string();
+            Some(generated.as_str())
+        } else {
+            request_id
+        };
         self.recover_uploads()?;
         // File coordination must precede BEGIN; nested workflows reuse this scope.
         let _file_moves = if request.preparation() == WritePreparation::AttachmentFileLock {
@@ -1143,6 +1182,7 @@ impl Workspace {
         };
         let canonical = serde_json::to_string(&request)?;
         self.in_immediate_write(|workspace| {
+            workspace.check_planning_write(&request)?;
             if let Some(id) = request_id
                 && let Some(result) =
                     write_scope::replay_outcome(&workspace.connection, id, &canonical)?
@@ -1170,6 +1210,12 @@ impl Workspace {
             let outcome = workspace.execute_write(request)?;
             if let Some(id) = request_id {
                 write_scope::save_outcome(&workspace.connection, id, &canonical, &outcome)?;
+                if let WriteResult::Today(ref change) = outcome
+                    && (change.previous_todo.as_ref() != Some(&change.todo)
+                        || change.previous_tick != change.tick)
+                {
+                    workspace.remember_today_write(id)?;
+                }
             }
             Ok(outcome)
         })

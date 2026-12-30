@@ -145,6 +145,27 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
         fixture
             .execute_batch(
                 "DROP TABLE workspace_migrations;
+                 DROP VIEW synced_review_decisions;
+                 DROP TABLE today_planning_actions;
+                 DROP TABLE today_planning_messages;
+                 DROP TABLE today_chat_suggestions;
+                 DROP TABLE today_suggestions;
+                 DROP TABLE today_planning_turns;
+                 DROP TABLE today_planning_chats;
+                 DROP TABLE today_planning_settings;
+                 DROP TABLE today_write_turns;
+                 DROP TABLE today_chat_starts;
+                 DROP TABLE today_reminder_order;
+                 DROP TABLE today_ticks;
+                 DROP TABLE today_todos;
+                 DROP TABLE today_clock;
+                 ALTER TABLE record_origins DROP COLUMN today_day;
+                 DROP INDEX inbox_current_review_history;
+                 DROP TABLE inbox_review_resumptions;
+                 DROP TABLE inbox_review_reads;
+                 DROP TABLE inbox_review_decisions;
+                 DROP TABLE inbox_review_settings;
+                 ALTER TABLE chats DROP COLUMN attention_dismissed_through;
                  DROP TABLE note_links;
                  DROP TABLE note_chat_origins;
                  DROP TABLE note_tags;

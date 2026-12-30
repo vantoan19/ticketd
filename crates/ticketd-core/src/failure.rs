@@ -140,6 +140,8 @@ impl Error {
             Self::EmptyActivityBrief => "empty_activity_brief",
             Self::EmptyPlanName => "empty_plan_name",
             Self::EmptyProject => "empty_project",
+            Self::InvalidToday(_) => "invalid_today",
+            Self::TodayUndoChanged => "today_undo_changed",
             Self::EmptyRequestId => "empty_request_id",
             Self::EmptyTag => "empty_tag",
             Self::EmptyTitle => "empty_title",
@@ -355,6 +357,7 @@ impl Error {
             | Self::NotesNotOnOneBoard
             | Self::InstructionTargetChanged
             | Self::TopicInstructionsAlreadyExist { .. }
+            | Self::TodayUndoChanged
             | Self::RequestConflict(_)
             | Self::ConnectSourceChanged
             | Self::ProjectAlreadyHasRemote(_)
@@ -457,6 +460,7 @@ impl Error {
             | Self::TicketTagNameTaken(_)
             | Self::InvalidTicketTagMoveChoices
             | Self::InvalidTicketTagMove
+            | Self::InvalidToday(_)
             | Self::EmptyRequestId
             | Self::Trashed(_)
             | Self::DocumentTrashed(_)

@@ -320,12 +320,14 @@ export function TicketDecisionCard({
   );
   if (resultShown && decision) {
     panel = (
-      <DecisionPanel state={decision.kind === "done" ? "Done" : "Sent back"}>
+      <DecisionPanel
+        state={decision.kind === "done" ? "Done" : "Change requested"}
+      >
         <div className="ticket-decision-sheet">
           <p className="ticket-decision-title">
             {decision.kind === "done"
               ? "Done · just now · by you"
-              : "Sent back"}
+              : "Change requested"}
           </p>
           {decision.kind === "sent back" && (
             <>
@@ -461,7 +463,7 @@ export function TicketDecisionCard({
                     )}
                   >
                     <DesktopIcon name="Undo2" size={14} />
-                    Send back
+                    Ask for a change
                     <ButtonKeyHint>
                       {shortcutLabel("ticket-review-send-back")}
                     </ButtonKeyHint>

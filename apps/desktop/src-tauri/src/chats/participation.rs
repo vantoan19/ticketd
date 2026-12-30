@@ -92,6 +92,7 @@ pub(super) enum Follows {
     Ticket {
         ticket_id: String,
         agent_id: String,
+        expected_status: Option<ticketd_core::Status>,
     },
 }
 
@@ -102,6 +103,26 @@ pub(super) enum Follows {
 pub struct StartTicketInput {
     pub reference: String,
     pub agent_id: String,
+}
+
+pub(super) fn ticket_start_admission(
+    ticket: String,
+    agent: String,
+    chat: String,
+    expected_status: Option<ticketd_core::Status>,
+) -> ticketd_chat_host::StartAdmission {
+    Box::new(move |workspace| {
+        let started = workspace.chat(&chat)?;
+        if started.archived
+            || started.trashed
+            || workspace.agent(&agent)?.runs_with.harness.as_str() != started.harness
+        {
+            return Err(ticketd_core::Error::InvalidToday(
+                "The ticket start is no longer available.".into(),
+            ));
+        }
+        workspace.check_ticket_start(&ticket, Some(&chat), None, Some(&agent), expected_status)
+    })
 }
 
 /// The record a new discussion is on.
@@ -156,7 +177,7 @@ impl Chats {
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
-        self.create_following(new, Some(follows)).await
+        self.create_following(new, Some(follows), None).await
     }
 
     /// Starts an Agent on a ticket, in a Chat of its own with the ticket linked. One
@@ -171,6 +192,13 @@ impl Chats {
             let ticket = workspace.show_ticket(&input.reference)?;
             if ticket.trashed {
                 return Err(failed(format!("{} is in Trash", ticket.reference)));
+            }
+            if ticket
+                .prerequisites
+                .iter()
+                .any(|item| !item.trashed && item.unresolved)
+            {
+                return Err(failed("The ticket has open blockers."));
             }
             let agent = workspace.agent(&input.agent_id)?;
             let harness = agent.runs_with.harness.as_str().to_owned();
@@ -209,6 +237,7 @@ impl Chats {
             let follows = Follows::Ticket {
                 ticket_id: ticket.id,
                 agent_id: agent.id,
+                expected_status: Some(ticket.status),
             };
             Ok((new, follows, last))
         })
@@ -222,14 +251,36 @@ impl Chats {
                 });
             }
             if last.first_message != FirstMessage::Sent {
-                self.finish_start(&host, &last, new).await?;
+                if let Follows::Ticket {
+                    ticket_id,
+                    agent_id,
+                    expected_status,
+                } = &follows
+                {
+                    self.finish_start(&host, &last, new, ticket_id, agent_id, *expected_status)
+                        .await?;
+                }
                 return Ok(Created {
                     chat_id: last.chat_id,
                     send_error: None,
                 });
             }
         }
-        self.create_following(new, Some(follows)).await
+        if let Follows::Ticket {
+            ticket_id,
+            agent_id,
+            expected_status,
+        } = &follows
+        {
+            self.workspace()?.check_ticket_start(
+                ticket_id,
+                None,
+                None,
+                Some(agent_id),
+                *expected_status,
+            )?;
+        }
+        self.create_following(new, Some(follows), None).await
     }
 
     /// Sends what an earlier start of this Chat could not, with the Agent's model and
@@ -239,6 +290,9 @@ impl Chats {
         host: &ChatHost,
         last: &TicketStart,
         now: NewChatInput,
+        ticket: &str,
+        agent: &str,
+        expected_status: Option<ticketd_core::Status>,
     ) -> Outcome<()> {
         let chat = self.workspace()?.chat(&last.chat_id)?;
         if chat.folder_managed {
@@ -252,19 +306,26 @@ impl Chats {
         host.prepare_first_send(&chat.id, settings)
             .await
             .map_err(ChatFailure::from)?;
+        let admission = ticket_start_admission(
+            ticket.to_owned(),
+            agent.to_owned(),
+            chat.id.clone(),
+            expected_status,
+        );
         if last.first_message == FirstMessage::Queued {
-            match host.resume_queue(&chat.id).await {
+            match host.resume_start_queue(&chat.id, admission).await {
                 // A Chat that is working takes its queue itself: a second click got here
                 // while the first one's message was being handed over.
                 Ok(()) | Err(HostError::Working) => {}
                 Err(error) => return Err(error.into()),
             }
         } else {
-            host.send(
+            host.send_start(
                 &chat.id,
-                Some(&last.request_id),
+                &last.request_id,
                 &now.message,
-                SendMode::Auto,
+                Vec::new(),
+                admission,
             )
             .await
             .map_err(ChatFailure::from)?;

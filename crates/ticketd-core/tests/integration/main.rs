@@ -157,6 +157,7 @@ mod ticket_tag_groups;
 mod ticket_tag_moves;
 mod ticket_tag_sync;
 mod ticket_updates;
+mod today;
 mod upgrade_progress;
 mod upgrade_timing_logs;
 mod versions;

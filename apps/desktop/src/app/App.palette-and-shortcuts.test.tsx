@@ -138,7 +138,9 @@ test("the command palette finds Files by name and by its former name", async () 
 test.each([
   ["i", "Inbox"],
   ["a", "All tickets"],
-  ["r", "Ready"],
+  ["r", "All tickets"],
+  ["p", "All tickets"],
+  ["t", "Today"],
   ["d", "Documents"],
 ])("G then %s navigates to %s", async (key, label) => {
   bridge.invoke.mockImplementation(bridgeDefault);
@@ -405,7 +407,7 @@ test("command palette finds a linked sub-agent entry when filtering by 'sub-agen
 });
 
 test.each(["Inbox", "Documents", "Plans", "Settings", "Files"])(
-  "palette opens over %s and Enter goes to Ready",
+  "palette opens over %s and Enter opens All tickets with Ready selected",
   async (view) => {
     bridge.invoke.mockImplementation((command: string) =>
       command === "find_tickets" ? [bulkTicket(1)] : bridgeDefault(command),
@@ -435,10 +437,15 @@ test.each(["Inbox", "Documents", "Plans", "Settings", "Files"])(
     await vi.waitFor(() =>
       expect(
         screen
-          .getByRole("button", { name: /^Ready/ })
-          .getAttribute("aria-current"),
-      ).toBe("page"),
+          .getByRole("button", { name: /^Filter by Ready/ })
+          .getAttribute("aria-pressed"),
+      ).toBe("true"),
     );
+    expect(
+      within(screen.getByRole("navigation", { name: "Workspace views" }))
+        .getByRole("button", { name: /^All tickets/ })
+        .getAttribute("aria-current"),
+    ).toBe("page");
     await vi.waitFor(() =>
       expect(document.activeElement?.id).toBe("main-content"),
     );
@@ -1511,9 +1518,8 @@ test("first-run sidebar omits zero counts and empty scope groups", async () => {
   render(<App />);
   const all = await screen.findByRole("button", { name: "All tickets" });
   expect(all.textContent?.trim()).toBe("All tickets");
-  expect(
-    screen.getByRole("button", { name: "Ready" }).textContent?.trim(),
-  ).toBe("Ready");
+  expect(screen.queryByRole("button", { name: /^Ready/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^In progress/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Projects" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Plans" })).toBeNull();
   expect(screen.queryByText("Archived Plans")).toBeNull();

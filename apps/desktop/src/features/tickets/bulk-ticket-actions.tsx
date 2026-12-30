@@ -1,3 +1,4 @@
+import { TodayMenuItem } from "@/features/today/TodayMenuItem";
 import { Fragment, useEffect, useState } from "react";
 import {
   Circle,
@@ -468,6 +469,7 @@ export function BulkActions({
         </SubContent>
       </Sub>
       <Separator />
+      <TodayMenuItem kind="ticket" references={selection} />
       <Item
         onSelect={() =>
           void copyFromMenu(`${count} references`, selection.join(", "))

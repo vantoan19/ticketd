@@ -13,7 +13,7 @@ use std::time::Duration;
 use ticketd_core::{
     ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatLink, ChatMessage,
     ChatMessageNote, ChatQueueEdit, ChatSnapshot, Error, FailureKind, ManagedWorktreeUse,
-    WorkspaceGuard,
+    Workspace, WorkspaceGuard,
 };
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -139,6 +139,7 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
     matches!(
         error,
         Error::Chat(_)
+            | Error::InvalidToday(_)
             | Error::ChatNotFound(_)
             | Error::ChatTrashed(_)
             | Error::ChatSubmissionUnresolved(_)
@@ -689,6 +690,9 @@ pub struct BranchSessionRequest {
     pub recorded_settings: Option<String>,
 }
 
+/// Workspace state that must still hold when a ticket start reaches the input queue.
+pub type StartAdmission = Box<dyn FnOnce(&Workspace) -> Result<(), Error> + Send + Sync>;
+
 struct SendWithChange<'a> {
     chat_id: &'a str,
     command_id: Option<&'a str>,
@@ -697,6 +701,7 @@ struct SendWithChange<'a> {
     attachments: Vec<ChatAttachmentContent>,
     change: Option<ChatInputChange>,
     note: Option<ChatMessageNote>,
+    admission: Option<StartAdmission>,
 }
 
 impl ChatHost {
@@ -1029,6 +1034,7 @@ impl ChatHost {
             attachments,
             change: edit.map(ChatInputChange::Edit),
             note: None,
+            admission: None,
         })
         .await
     }
@@ -1052,6 +1058,7 @@ impl ChatHost {
             attachments,
             change: (!links.is_empty()).then_some(ChatInputChange::Link(links)),
             note: None,
+            admission: None,
         })
         .await?
         .into_message()
@@ -1075,6 +1082,7 @@ impl ChatHost {
             attachments,
             change: Some(ChatInputChange::Link(links)),
             note: None,
+            admission: None,
         })
         .await?
         .into_message()
@@ -1100,6 +1108,31 @@ impl ChatHost {
             attachments,
             change,
             note,
+            admission: None,
+        })
+        .await?
+        .into_message()
+        .map_err(HostError::from)
+    }
+
+    /// Sends a first input if its ticket or Today start still holds at admission.
+    pub async fn send_start(
+        &self,
+        chat_id: &str,
+        command_id: &str,
+        text: &str,
+        attachments: Vec<ChatAttachmentContent>,
+        admission: StartAdmission,
+    ) -> Result<ChatMessage, HostError> {
+        self.send_with_change(SendWithChange {
+            chat_id,
+            command_id: Some(command_id),
+            text,
+            mode: SendMode::Auto,
+            attachments,
+            change: None,
+            note: None,
+            admission: Some(admission),
         })
         .await?
         .into_message()
@@ -1212,6 +1245,7 @@ impl ChatHost {
             attachments,
             change,
             note,
+            admission,
         } = send;
         self.serving()?;
         // Warm routes preserve mailbox and takeover admission order.
@@ -1277,6 +1311,7 @@ impl ChatHost {
             attachments,
             change,
             note,
+            admission,
             reply,
         })
         .await
@@ -1371,13 +1406,39 @@ impl ChatHost {
 
     /// Lets queued input dispatch again after Stop or a problem.
     pub async fn resume_queue(&self, chat_id: &str) -> Result<(), HostError> {
-        self.ask(chat_id, Command::ResumeQueue).await
+        self.ask(chat_id, |reply| Command::ResumeQueue(None, reply))
+            .await
+    }
+
+    pub async fn resume_start_queue(
+        &self,
+        chat_id: &str,
+        admission: StartAdmission,
+    ) -> Result<(), HostError> {
+        self.ask(chat_id, |reply| {
+            Command::ResumeQueue(Some(admission), reply)
+        })
+        .await
     }
 
     /// Continues a Chat after a claimed usage-limit reset: dispatches queued messages if
     /// any wait, or sends one short continuation prompt without saving a user message.
     pub async fn continue_after_limit(&self, chat_id: &str) -> Result<(), HostError> {
         self.ask(chat_id, Command::ContinueAfterLimit).await
+    }
+
+    /// Continue an interrupted turn once, if it is still the Chat's current work.
+    pub async fn continue_interrupted(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+    ) -> Result<(), HostError> {
+        let turn_id = turn_id.to_owned();
+        self.ask(chat_id, |reply| Command::ContinueInterrupted {
+            turn_id,
+            reply,
+        })
+        .await
     }
 
     /// Sends one queued input now, alone: it steers the turn in progress or starts one,
@@ -1473,6 +1534,20 @@ impl ChatHost {
                     "An Automation is running this Chat. Reply or stop it to take it over first."
                         .to_owned(),
             }));
+        }
+        if setting == SettingKey::Permission {
+            let id = chat_id.to_owned();
+            let generation = self.workspace_generation();
+            let open = self.inner.persistence.workspace_opener(generation);
+            let planning = tokio::task::spawn_blocking(move || open()?.is_today_planning_chat(&id))
+                .await
+                .map_err(|_| HostError::Quitting)??;
+            self.check_route_workspace(generation)?;
+            if planning {
+                return Ok(SettingChangeState::Done(SettingOutcome::Refused {
+                    reason: "Planning Chats use fixed permissions.".to_owned(),
+                }));
+            }
         }
         let value = value.to_owned();
         self.ask(chat_id, |reply| Command::ChangeSetting {
@@ -1948,7 +2023,7 @@ impl ChatHost {
         let opened = self.inner.persistence.workspace_opener(generation)();
         self.check_route_workspace(generation)?;
         let workspace = opened?;
-        if !workspace.automation_chat_owned_by_run(chat_id, &unattended.settings.run_id)? {
+        if !workspace.unattended_chat_owned_by_run(chat_id, &unattended.settings.run_id)? {
             return Ok(None);
         }
         let chat = workspace.chat(chat_id)?;
@@ -2035,7 +2110,7 @@ impl ChatHost {
         if self.workspace_generation() != generation {
             return Err(HostError::Restoring);
         }
-        if !opened?.automation_chat_owned_by_run(chat_id, &unattended.settings.run_id)? {
+        if !opened?.unattended_chat_owned_by_run(chat_id, &unattended.settings.run_id)? {
             return Ok(false);
         }
         let mut registered = self.unattended();

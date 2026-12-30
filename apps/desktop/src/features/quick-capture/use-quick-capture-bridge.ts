@@ -8,6 +8,7 @@ const OpenDestinationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("document"), id: z.string() }),
   z.object({ kind: z.literal("note"), id: z.string() }),
   z.object({ kind: z.literal("chats") }),
+  z.object({ kind: z.literal("inbox") }),
   z.object({ kind: z.literal("settings"), section: z.string() }),
 ]);
 
@@ -22,6 +23,7 @@ export function useQuickCaptureBridge({
   onOpenDocument,
   onOpenNote,
   onOpenChats,
+  onOpenInbox,
   onOpenSettings,
 }: {
   activeProjectId: string | null;
@@ -29,6 +31,7 @@ export function useQuickCaptureBridge({
   onOpenDocument: (id: string) => void;
   onOpenNote: (id: string) => void;
   onOpenChats: () => void;
+  onOpenInbox: () => void;
   onOpenSettings: (section: string) => void;
 }) {
   const handlersRef = useRef({
@@ -36,6 +39,7 @@ export function useQuickCaptureBridge({
     onOpenDocument,
     onOpenNote,
     onOpenChats,
+    onOpenInbox,
     onOpenSettings,
   });
   useEffect(() => {
@@ -44,6 +48,7 @@ export function useQuickCaptureBridge({
       onOpenDocument,
       onOpenNote,
       onOpenChats,
+      onOpenInbox,
       onOpenSettings,
     };
   });
@@ -96,6 +101,8 @@ export function useQuickCaptureBridge({
             handlersRef.current.onOpenNote(target.id);
           } else if (target.kind === "chats") {
             handlersRef.current.onOpenChats();
+          } else if (target.kind === "inbox") {
+            handlersRef.current.onOpenInbox();
           } else if (target.kind === "settings") {
             handlersRef.current.onOpenSettings(target.section);
           }

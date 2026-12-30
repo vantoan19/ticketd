@@ -11,7 +11,7 @@ needs_you: number,
  */
 unread: number,
 /**
- * Waiting Chats that are not muted: the app-icon count.
+ * Inbox attention excluding muted Chats: the app-icon count.
  */
 app_icon: number,
 /**

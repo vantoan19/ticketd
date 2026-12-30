@@ -85,10 +85,10 @@ fn ends_as(state: AutomationRunStatus, cause: Cause) -> Option<Seen> {
         })
     };
     match (cause, state) {
-        (Cause::Stop, Queued) => needs_attention(STOPPED, true, false),
-        (Cause::Stop, Running) => needs_attention(STOPPED, true, true),
-        (Cause::TurnOff, Queued) => needs_attention(TURNED_OFF, true, false),
-        (Cause::TurnOff, Running) => needs_attention(TURNED_OFF, true, true),
+        (Cause::Stop, Queued) => needs_attention(STOPPED, false, false),
+        (Cause::Stop, Running) => needs_attention(STOPPED, false, true),
+        (Cause::TurnOff, Queued) => needs_attention(TURNED_OFF, false, false),
+        (Cause::TurnOff, Running) => needs_attention(TURNED_OFF, false, true),
         // They asked for it: nothing is left for them to do.
         (Cause::Delete, Queued) => needs_attention(DELETED, false, false),
         (Cause::Delete, Running) => needs_attention(DELETED, false, true),
@@ -312,8 +312,8 @@ fn only_a_finished_owned_chat_without_agent_work_disables_the_composer() {
 #[test]
 fn a_run_that_needs_the_person_is_counted_and_one_that_was_answered_is_not() {
     for (cause, counted) in [
-        (Cause::Stop, 1),
-        (Cause::TurnOff, 1),
+        (Cause::Stop, 0),
+        (Cause::TurnOff, 0),
         (Cause::Abandon, 1),
         (Cause::StepFails, 1),
         (Cause::Delete, 0),

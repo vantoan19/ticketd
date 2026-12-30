@@ -6,7 +6,7 @@ import { progressBrief } from "./progress-brief";
 export type { Entry } from "@/lib/api/inbox";
 import type { Entry } from "@/lib/api/inbox";
 import type { Ticket } from "@/lib/api/client";
-import type { ChatStatus } from "@/features/chats/client";
+import type { ChatStatus, ChatSummary } from "@/features/chats/client";
 import { needsYou as chatNeedsYou } from "@/features/chats/model";
 
 /**
@@ -26,6 +26,37 @@ export function ticketUnavailable(
     : null;
 }
 
+/** A recognized closure is recorded by the owning source. */
+export function reviewClosingSource(ticket: Ticket | null | undefined) {
+  const source = ticket?.source;
+  return source?.ownership === "external" && !source.closure_unrecognized
+    ? source
+    : null;
+}
+
+export function reviewCompletionReason(
+  ticket: Ticket | null | undefined,
+  reviewNumber: number | undefined,
+): string | null {
+  const unavailable = ticketUnavailable(ticket);
+  if (unavailable) return unavailable;
+  if (ticket?.status !== "In review") return "This review is already resolved.";
+  if (
+    reviewNumber === undefined ||
+    ticket.status_history_number !== reviewNumber
+  )
+    return "This Inbox entry is for an earlier review.";
+  const source = reviewClosingSource(ticket);
+  if (source) return `Open on ${source.provider_name} to close this Ticket.`;
+  if (
+    ticket.source?.ownership === "external" &&
+    (ticket.source.status_locked ||
+      !ticket.source.status_choices.includes("Done"))
+  )
+    return "The source does not allow moving this Ticket to Done.";
+  return null;
+}
+
 export type DayGroup = "Today" | "Yesterday" | "Earlier";
 
 /** What kind of thing happened, in words suitable for an accessible name. */
@@ -42,6 +73,8 @@ export function summarize(
   sources: readonly SourceEntry[] = [],
 ): string {
   // A run that needs attention: its Automation, then why.
+  if (entry.kind === "automation_run" && entry.run_needs_you)
+    return `This run didn’t finish.${entry.to_value ? ` ${entry.to_value}` : ""}`;
   if (entry.kind === "automation_run")
     return `${entry.editing_agent ?? "An Automation"} needs attention${
       entry.to_value && `: ${entry.to_value}`
@@ -125,6 +158,10 @@ export function snoozeInstant(choice: SnoozeChoice, now: Date): string {
 }
 
 export type AttentionContext = {
+  busyTickets?: ReadonlySet<string>;
+  closedChatTickets?: ReadonlySet<string>;
+  closedTodayTodos?: ReadonlySet<string>;
+  openTodayTicketTodos?: ReadonlySet<string>;
   statuses: ReadonlyMap<string, string>;
   /** The Project status each reviewed ticket shows now. */
   projectStatuses?: ReadonlyMap<
@@ -137,6 +174,212 @@ export type AttentionContext = {
   latestStatusChanges: ReadonlyMap<string, HistoryEntry>;
   reviewEntryIds?: ReadonlyMap<string, number | null>;
 };
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function olderReview(entry: Entry, now: Date) {
+  return (
+    !!entry.review_cycle &&
+    now.getTime() - Date.parse(entry.timestamp) > WEEK_MS
+  );
+}
+
+export const askingChat = (chat: ChatSummary) =>
+  chat.status.rank === "approval" ||
+  (chat.status.rank === "question" && chat.problem !== "uncertain_delivery");
+
+export function chatTicketReferences(chat: ChatSummary) {
+  return new Set([
+    ...chat.tickets.map(({ reference }) => reference),
+    ...(chat.first_ticket ? [chat.first_ticket] : []),
+  ]);
+}
+
+export function delegatedAnswer(
+  chat: ChatSummary,
+  now: number,
+  {
+    closedChatTickets,
+    closedTodayTodos,
+  }: Pick<AttentionContext, "closedChatTickets" | "closedTodayTodos">,
+) {
+  if (
+    chat.retention !== "active" ||
+    chat.planning ||
+    chat.sub_agent ||
+    !chat.today_answer ||
+    !(chat.today_todo_id || chat.tracked_main_turn) ||
+    (chat.today_todo_id && closedTodayTodos?.has(chat.today_todo_id)) ||
+    !(now - Date.parse(chat.today_answer.ended_at) < WEEK_MS)
+  )
+    return undefined;
+  // Ticket changes can reach the Inbox before the Chat summary refreshes.
+  const closed = closedChatTickets
+    ? [...chatTicketReferences(chat)].some((ref) => closedChatTickets.has(ref))
+    : chat.tickets.some(({ status }) =>
+        ["Done", "Canceled", "Duplicate", "In review"].includes(status),
+      );
+  return closed ? undefined : chat.today_answer;
+}
+
+type InboxProjection = AttentionContext & {
+  entries: Entry[];
+  waitingChats: ChatSummary[];
+  chats: ChatSummary[];
+};
+
+function busyInboxTickets(
+  chats: readonly ChatSummary[],
+  references: ReadonlySet<string> | undefined,
+  now: number,
+) {
+  const busy = new Set(
+    chats
+      .filter(
+        (chat) =>
+          chat.retention === "active" &&
+          !chat.planning &&
+          !chat.sub_agent &&
+          !askingChat(chat) &&
+          (chat.status.rank === "working" ||
+            chat.status.rank === "monitoring" ||
+            (chat.problem === "usage_limit" &&
+              (chat.continue_at || (chat.limit_resets_at ?? 0) * 1000 > now))),
+      )
+      .flatMap((chat) => [...chatTicketReferences(chat)]),
+  );
+  for (const reference of references ?? []) busy.add(reference);
+  return busy;
+}
+
+export function projectInboxAttention(attention: InboxProjection, now: number) {
+  const waiting = attention.waitingChats.filter(
+    (chat) =>
+      chat.retention !== "trashed" &&
+      (!chat.planning || chat.status.rank === "approval") &&
+      !["probe_failed", "not_subscription", "sign_in_unknown"].includes(
+        chat.problem ?? "",
+      ) &&
+      !(
+        chat.problem === "usage_limit" &&
+        (chat.continue_at || (chat.limit_resets_at ?? 0) * 1000 > now)
+      ),
+  );
+  const questions = new Set(
+    waiting
+      .filter(askingChat)
+      .flatMap((chat) => [...chatTicketReferences(chat)]),
+  );
+  const busy = busyInboxTickets(attention.chats, attention.busyTickets, now);
+  const instant = new Date(now);
+  const reviews = new Map(
+    attention.entries.flatMap((entry) => {
+      const cycle = entry.review_cycle;
+      return cycle &&
+        !questions.has(entry.reference) &&
+        !busy.has(entry.reference) &&
+        !olderReview(entry, instant)
+        ? [
+            [
+              entry.reference,
+              cycle.plan_id ? `plan:${cycle.plan_id}` : `review:${cycle.id}`,
+            ] as const,
+          ]
+        : [];
+    }),
+  );
+  const entries = attention.entries.filter((entry) => {
+    if (
+      (!entry.review_cycle || olderReview(entry, new Date(now))) &&
+      !entry.run_needs_you
+    )
+      return true;
+    return (
+      !questions.has(entry.reference) &&
+      !busy.has(entry.reference) &&
+      (!entry.run_needs_you || !reviews.has(entry.reference))
+    );
+  });
+  const mergedProblems = new Set<string>();
+  const waitingChats = waiting.filter((chat) => {
+    if (askingChat(chat)) return true;
+    const tickets = [...chatTicketReferences(chat)];
+    if (tickets.some((reference) => busy.has(reference))) return false;
+    const review = tickets
+      .map((reference) => reviews.get(reference))
+      .find((group) => group && !mergedProblems.has(group));
+    if (!review) return true;
+    mergedProblems.add(review);
+    return false;
+  });
+  const occupied = new Set([...questions, ...busy, ...reviews.keys()]);
+  const waitingIds = new Set(waitingChats.map(({ id }) => id));
+  for (const chat of attention.chats) {
+    if (
+      !delegatedAnswer(chat, now, attention) ||
+      waitingIds.has(chat.id) ||
+      [...chatTicketReferences(chat)].some((reference) =>
+        occupied.has(reference),
+      )
+    )
+      continue;
+    waitingChats.push(chat);
+    waitingIds.add(chat.id);
+  }
+  return {
+    entries,
+    waitingChats,
+    needsCount: countInboxNeeds(
+      entries,
+      waitingChats,
+      attention,
+      instant,
+      busy,
+    ),
+  };
+}
+
+export function countInboxNeeds(
+  entries: readonly Entry[],
+  chats: readonly ChatSummary[],
+  context: AttentionContext & { chats?: readonly ChatSummary[] },
+  now: Date,
+  busy = busyInboxTickets(
+    context.chats ?? [],
+    context.busyTickets,
+    now.getTime(),
+  ),
+) {
+  const occupied = new Set(busy);
+  for (const chat of chats) {
+    for (const reference of chatTicketReferences(chat)) occupied.add(reference);
+  }
+  for (const entry of entries) {
+    if (entry.kind !== "reminder" && needsYou(entry, context, now))
+      occupied.add(entry.reference);
+  }
+  return chats.length + countAttentionEntries(entries, context, now, occupied);
+}
+
+function countAttentionEntries(
+  entries: readonly Entry[],
+  context: AttentionContext,
+  now: Date,
+  occupied: ReadonlySet<string>,
+) {
+  const keys = new Set<string>();
+  for (const entry of entries) {
+    if (!needsYou(entry, context, now)) continue;
+    if (entry.kind === "reminder") {
+      if (!occupied.has(entry.reference))
+        keys.add(`reminder:${entry.reference}`);
+      continue;
+    }
+    const plan = entry.review_cycle?.plan_id;
+    keys.add(plan ? `plan:${plan}` : `entry:${entry.id}`);
+  }
+  return keys.size;
+}
+
 export type AttentionGroup = "Needs you" | "Updates" | "Earlier";
 
 /** Attribution names an agent only when supplied; absence never establishes a human. */
@@ -145,6 +388,8 @@ export function needsYou(
   context: AttentionContext,
   now: Date,
 ): boolean {
+  if (entry.kind === "automation_run") return entry.run_needs_you === true;
+  if (entry.review_cycle) return !olderReview(entry, now);
   if (entry.kind === "status") {
     // Local changes stay in history even when they do not notify the Inbox.
     // An old review must not become urgent again in a later review cycle.

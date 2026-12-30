@@ -59,7 +59,7 @@ On macOS/Linux, omit the `.exe` suffix.
 | A letter shows while an agent works (95 of 100)    | 50 ms                  | `typing`      |
 | Coming back to a page                              | 150 ms                 | `interact`    |
 | Opening a page, ticket or Chat for the first time  | 400 ms                 | `interact`    |
-| Start to first tickets                             | 2,000 ms               | `launch`      |
+| Start to first usable Today control or ticket row  | 2,000 ms               | `launch`      |
 | A command answers (95 of 100)                      | 100 ms                 | `cli`         |
 | One agent works, its Chat is open                  | 1.0 core, 20 MB/s disk | `openchat`    |
 | One agent works, another page is open              | 0.5 core               | `working`     |

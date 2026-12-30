@@ -72,6 +72,23 @@ const CHATS_WITH_BRANCH_TABLE: Table = Table::exported_with_omissions(
 )
 .legacy_export_order(54);
 
+const CHATS_WITH_ATTENTION_TABLE: Table = Table::exported_with_omissions(
+    "chats",
+    CHATS_WITH_BRANCH_EXPORTED_COLUMNS,
+    chats_omissions!(
+        (
+            "continue_at",
+            "this device's scheduled continuation after a usage limit reset"
+        ),
+        (
+            "attention_dismissed_through",
+            "which turn this device's person has acted on"
+        ),
+    ),
+    Unchanged,
+)
+.legacy_export_order(54);
+
 const CHAT_TURNS_WITH_BRANCH_TABLE: Table = Table::exported(
     "chat_turns",
     CHAT_TURNS_WITH_BRANCH_EXPORTED_COLUMNS,
@@ -178,6 +195,14 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[CHATS_WITH_BRANCH_TABLE, CHAT_TURNS_WITH_BRANCH_TABLE],
         },
+        Migration {
+            id: "chats.dismiss-turn-attention",
+            requires: &["chats.branch-from-earlier-message"],
+            apply: |transaction| {
+                add_column_if_missing(transaction, "chats", "attention_dismissed_through", "INTEGER NOT NULL DEFAULT 0")
+            },
+            tables: &[CHATS_WITH_ATTENTION_TABLE],
+        },
     ],
 };
 
@@ -211,7 +236,7 @@ pub use files::{
     ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
     ChatPatch,
 };
-pub(crate) use receipt::{record_note_write, register_receipt_timestamp};
+pub(crate) use receipt::{record_note_write, register_receipt_timestamp, writer};
 
 /// The harness and actual folder of the Chat writing through this connection.
 /// The Chat this connection writes for, when the CLI prepared one.
@@ -709,6 +734,10 @@ pub enum ChatCreationReplay {
     Legacy(Chat),
 }
 
+fn no_dismissed_turn(position: &i64) -> bool {
+    *position == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chat {
     pub id: String,
@@ -736,6 +765,9 @@ pub struct Chat {
     /// The position of the last ended turn the person has seen: a turn that ended at a
     /// later position is unseen.
     pub seen_through: i64,
+    /// The latest turn whose attention the person explicitly dismissed.
+    #[serde(default, skip_serializing_if = "no_dismissed_turn")]
+    pub attention_dismissed_through: i64,
     /// The last record of the transcript that was in view in a focused window: the
     /// New marker goes after it. `None` until the person has read any.
     pub read_through: Option<String>,
@@ -1837,7 +1869,7 @@ const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed
           AND p.participant IS (SELECT participant FROM chat_participants WHERE chat_id = chats.id)
         ORDER BY s.position DESC LIMIT 1),
     seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned, codex_account, continue_at,
-    continued_from_chat_id, continued_from_message_id";
+    continued_from_chat_id, continued_from_message_id, attention_dismissed_through";
 
 /// A Chat from [`CHAT_COLUMNS`], without its links and active turn.
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
@@ -1878,6 +1910,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
         continue_at: row.get(19)?,
         continued_from_chat_id: row.get(20)?,
         continued_from_message_id: row.get(21)?,
+        attention_dismissed_through: row.get(22)?,
         links: Vec::new(),
         active_turn: None,
     })
@@ -2677,7 +2710,7 @@ fn read_input_receipt(
             crate::automation_runs::chat_owner(connection, chat_id)?.is_none()
         }
         // A historical receipt can recover ordinary input but cannot authorize a Prompt.
-        (None, InputSource::AutomationPrompt(_)) => false,
+        (None, InputSource::AutomationPrompt(_) | InputSource::PlanningPrompt(_)) => false,
         (None, InputSource::Person) => true,
         // A lost takeover reply can be retried through the now ordinary Chat.
         (Some(saved), InputSource::Person) if saved == "automation_reply" => {
@@ -2706,6 +2739,7 @@ enum InputSource<'a> {
     Person,
     AutomationReply,
     AutomationPrompt(&'a str),
+    PlanningPrompt(&'a str),
 }
 
 impl InputSource<'_> {
@@ -2714,6 +2748,7 @@ impl InputSource<'_> {
             Self::Person => "person",
             Self::AutomationReply => "automation_reply",
             Self::AutomationPrompt(_) => "automation_prompt",
+            Self::PlanningPrompt(_) => "planning_prompt",
         }
     }
 }
@@ -3960,7 +3995,11 @@ impl Workspace {
         &mut self,
         write: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        write_scope::run_chat(&self.connection, true, self.chat_write_budget, write)
+        if self.connection.is_autocommit() {
+            write_scope::run_chat(&self.connection, true, self.chat_write_budget, write)
+        } else {
+            write_scope::run_savepoint(&self.connection, || write(&self.connection))
+        }
     }
 
     fn update_chat(
@@ -4949,6 +4988,53 @@ impl Workspace {
         )
     }
 
+    /// Acknowledge one ending. A stale row cannot dismiss a newer turn.
+    pub fn dismiss_chat_turn_attention(&mut self, id: &str, turn_id: &str) -> Result<(), Error> {
+        self.change_chat_turn_attention(id, turn_id, true, false)
+    }
+
+    /// Change one ending's attention while that exact ending is still current.
+    pub fn set_chat_turn_attention_dismissed(
+        &mut self,
+        id: &str,
+        turn_id: &str,
+        dismissed: bool,
+    ) -> Result<(), Error> {
+        self.change_chat_turn_attention(id, turn_id, dismissed, true)
+    }
+
+    fn change_chat_turn_attention(
+        &mut self,
+        id: &str,
+        turn_id: &str,
+        dismissed: bool,
+        must_match: bool,
+    ) -> Result<(), Error> {
+        self.chat_write(|connection| {
+            let changed = connection.execute(
+                "UPDATE chats SET attention_dismissed_through = (
+                    SELECT CASE WHEN ?3 THEN position ELSE position - 1 END
+                    FROM chat_turns WHERE id = ?2 AND chat_id = ?1
+                 )
+                 WHERE id = ?1 AND trashed = 0 AND EXISTS (
+                     SELECT 1 FROM chat_turns turn WHERE turn.id = ?2 AND turn.chat_id = ?1
+                       AND turn.state <> 'active'
+                       AND CASE WHEN ?3 THEN turn.position > attention_dismissed_through
+                           ELSE turn.position = attention_dismissed_through AND archived = 0 END
+                       AND NOT EXISTS (SELECT 1 FROM chat_turns newer WHERE newer.chat_id = ?1 AND newer.position > turn.position)
+                 )",
+                params![id, turn_id, dismissed],
+            )?;
+            if changed == 0 && must_match {
+                return Err(invalid("the Chat's attention changed"));
+            } else if changed != 0 {
+                log(connection, id, "chat", id)?;
+                trim(connection, id)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Mark as unread: the Chat reads as unread until it is next seen. Its last outcome
     /// is not made unseen, so nothing is announced again. A Chat with no ended turn
     /// has nothing to mark.
@@ -5063,6 +5149,21 @@ impl Workspace {
         .map(|_| ())
     }
 
+    /// Revalidates a queued start before releasing its queue.
+    pub fn resume_chat_queue_checked(
+        &mut self,
+        id: &str,
+        still_current: impl Fn() -> bool,
+        check: impl FnOnce(&Workspace) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.in_immediate_write(|workspace| {
+            if still_current() {
+                check(workspace)?;
+            }
+            workspace.resume_chat_queue_if(id, still_current)
+        })
+    }
+
     /// Record the harness-session identity now in use. A new identity is appended to the
     /// Chat's history; reporting the current one again changes nothing.
     pub fn record_chat_session(
@@ -5164,6 +5265,22 @@ impl Workspace {
         Ok((receipt, links_changed))
     }
 
+    /// Applies a guarded start at the same admission boundary as ordinary Chat input.
+    pub fn save_chat_input_checked(
+        &mut self,
+        command_id: Option<&str>,
+        chat_id: &str,
+        text: &str,
+        files: &[ChatAttachmentContent],
+        change: Option<&ChatInputChange>,
+        check: impl FnOnce(&Workspace) -> Result<(), Error>,
+    ) -> Result<(ChatInputReceipt, bool), Error> {
+        self.in_immediate_write(|workspace| {
+            check(workspace)?;
+            workspace.save_chat_input_with_change(command_id, chat_id, text, files, change)
+        })
+    }
+
     /// Saves a person's reply with the takeover of the run that owns the Chat.
     /// Both writes succeed together. Replaying an existing save leaves ownership alone.
     pub fn save_automation_chat_reply(
@@ -5240,6 +5357,34 @@ impl Workspace {
         )?
         .0
         .into_message()
+    }
+
+    /// Save the prompt under its own trusted planning claim.
+    pub fn save_planning_prompt(
+        &mut self,
+        chat_id: &str,
+        claim: &str,
+        text: &str,
+    ) -> Result<ChatMessage, Error> {
+        self.save_input(
+            Some(claim),
+            chat_id,
+            text,
+            &[],
+            InputReplacement::default(),
+            InputSource::PlanningPrompt(claim),
+        )?
+        .0
+        .into_message()
+    }
+
+    /// Whether the unattended Prompt can still dispatch under this claim.
+    pub fn unattended_chat_owned_by_run(&self, chat_id: &str, run_id: &str) -> Result<bool, Error> {
+        if crate::today::is_planning_claim(run_id) {
+            self.planning_has_claim(chat_id, run_id)
+        } else {
+            self.automation_chat_owned_by_run(chat_id, run_id)
+        }
     }
 
     /// Whether the Prompt can still be dispatched for this running owner.
@@ -5326,6 +5471,22 @@ impl Workspace {
                 && !owns_running_chat(connection, chat_id, run_id)?
             {
                 return Err(invalid("the run no longer owns this Chat"));
+            }
+            if matches!(source, InputSource::PlanningPrompt(_))
+                || crate::today::planning_chat(connection, chat_id)?
+            {
+                let claim = match source {
+                    InputSource::PlanningPrompt(claim) => Some(claim),
+                    InputSource::Person if read_chat(connection, chat_id)?.harness == "antigravity" => command_id,
+                    _ => None,
+                };
+                if !claim
+                    .map(|claim| crate::today::planning_owns(connection, chat_id, claim))
+                    .transpose()?
+                    .unwrap_or(false)
+                {
+                    return Err(invalid("send planning messages from Today"));
+                }
             }
             if let Some((command_id, request)) = &request
                 && let Some(receipt) = read_input_receipt(connection, command_id, request, chat_id, source)?
@@ -5986,6 +6147,41 @@ impl Workspace {
             )?;
             trim(connection, chat_id)?;
             read_message(connection, message_id)?.ok_or_else(|| invalid("saved input is missing"))
+        })
+    }
+
+    /// Restore the decision prompt while the discarded attempt is still the
+    /// latest input. Restoring the prompt never submits the message.
+    pub fn undo_discard_uncertain_chat_submission(
+        &mut self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<(), Error> {
+        self.chat_write(|connection| {
+            let chat = read_chat(connection, chat_id)?;
+            if chat.archived || chat.trashed {
+                return Err(invalid("the Chat no longer needs an answer"));
+            }
+            let message = require_input(connection, chat_id, message_id)?;
+            let attempt = message
+                .open_question()
+                .filter(|attempt| attempt.decision == Some(ChatDeliveryDecision::Discarded))
+                .ok_or_else(|| Error::ChatSubmissionUnresolved(message_id.to_owned()))?;
+            let has_newer_input: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE chat_id = ?1
+                    AND position > ?2 AND role = 'user')",
+                params![chat_id, message.position],
+                |row| row.get(0),
+            )?;
+            if has_newer_input {
+                return Err(invalid("the Chat has newer input"));
+            }
+            connection.execute(
+                "UPDATE chat_submission_attempts SET decision = NULL WHERE id = ?1",
+                [&attempt.id],
+            )?;
+            log(connection, chat_id, "message", message_id)?;
+            Ok(())
         })
     }
 

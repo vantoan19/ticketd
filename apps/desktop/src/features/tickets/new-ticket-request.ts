@@ -14,6 +14,8 @@ export type NewTicketSeed = {
   /** The source ticket, to find its project when `project` is not given. */
   reference?: string | null;
   title?: string;
+  /** The Today to-do this ticket takes the place of after creation. */
+  todayRow?: string;
   tags?: string[];
   /** The note the ticket is made from: it is linked once the ticket exists. */
   note?: string;

@@ -4,6 +4,7 @@ import {
   BookOpenText,
   Bot,
   CircleDot,
+  Calendar,
   Contrast,
   GitBranch,
   Globe,
@@ -50,6 +51,13 @@ export const SETTINGS_SECTIONS = [
     group: "Preferences",
     icon: Contrast,
     job: "Choose a theme and how tickets open on this computer.",
+  },
+  {
+    id: "today",
+    label: "Today",
+    group: "Preferences",
+    icon: Calendar,
+    job: "What ticketd opens on, and who helps you plan your day.",
   },
   {
     id: "attention",
