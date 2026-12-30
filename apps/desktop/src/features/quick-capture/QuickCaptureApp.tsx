@@ -20,7 +20,7 @@ import { DraftPropertyPicker } from "@/features/tickets/DraftPropertyPicker";
 import { useTextareaHash } from "@/features/whiteboards/use-hash-tags";
 import type { NoteTagChoice } from "@/features/whiteboards/note-tags";
 import type { Project } from "@/lib/api/client";
-import { failureText } from "@/lib/api/describe-failure";
+import { describeFailure, failureText } from "@/lib/api/describe-failure";
 import type { Plan } from "@/lib/api/plans";
 import { loadPreferences } from "@/lib/preferences";
 import {
@@ -71,6 +71,14 @@ function mediaType(file: File): string | null {
 function countWords(files: StagedImage[]): string {
   const noun = files.some(isVideo) ? "file" : "image";
   return `${files.length} ${noun}${files.length === 1 ? "" : "s"}`;
+}
+
+/** The page's own capture says in plain words what stopped it. */
+function captureFailure(reason: unknown, action: string): string {
+  const { title, sentence } = describeFailure(reason, action, {
+    readable: true,
+  });
+  return `${title}. ${sentence}`;
 }
 
 function syncDocumentTheme() {
@@ -404,7 +412,8 @@ export function QuickCaptureApp({
       }
     } catch (reason) {
       if (draftGenerationRef.current === generation) {
-        setError(failureText(reason, "capture screenshot"));
+        const say = displayCapture ? captureFailure : failureText;
+        setError(say(reason, "capture screenshot"));
       }
     } finally {
       setCapturing(false);
@@ -429,7 +438,7 @@ export function QuickCaptureApp({
       await stageFiles([file]);
       if (reachedLimit) setCaptureNotice("recording-limit");
     } catch (reason) {
-      setError(failureText(reason, "record the screen"));
+      setError(captureFailure(reason, "record the screen"));
     } finally {
       setRecording(null);
       setCapturing(false);

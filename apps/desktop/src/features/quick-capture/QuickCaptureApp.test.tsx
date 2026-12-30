@@ -221,6 +221,23 @@ describe("QuickCaptureApp", () => {
     },
   );
 
+  it.each(["Screenshot", "Record"])("says why %s failed", async (action) => {
+    const user = userEvent.setup();
+    const fails = vi.fn(async () => {
+      throw new Error("The screen gave no picture.");
+    });
+    const client = makeClient({
+      ...onWindows,
+      captureDisplay: fails,
+      recordDisplay: fails,
+    });
+    render(<QuickCaptureApp client={client} />);
+    await user.click(await screen.findByRole("button", { name: action }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The screen gave no picture.",
+    );
+  });
+
   it("attaches only videos ticketd can play", async () => {
     vi.stubGlobal(
       "URL",
