@@ -929,9 +929,9 @@ test("Find in Chat reaches ReceiptRow and sub_agents_stopped marker anchors", as
   const searchInput = await screen.findByRole("searchbox", {
     name: "Find in Chat",
   });
-  fireEvent.change(searchInput, { target: { value: "Created Reset guide" } });
+  fireEvent.change(searchInput, { target: { value: "Reset guide Created" } });
   expect(
-    document.querySelector('[data-chat-search^="receipt-change:"]'),
+    screen.getByText("Reset guide").closest("[data-chat-active-match]"),
   ).not.toBeNull();
   expect(screen.getByText("1 of 1")).toBeTruthy();
 
