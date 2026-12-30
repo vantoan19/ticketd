@@ -195,7 +195,7 @@ impl Keys {
         values: BTreeMap<String, Key>,
         on_error: impl Fn(&str, KeychainError) -> Error,
         also: impl FnOnce(&Connection) -> Result<(), Error>,
-    ) -> Result<File, Error> {
+    ) -> Result<KeyLock, Error> {
         self.save_with(db, values, on_error, |tx, staged| {
             let old = rows::source_references(tx, id)?;
             also(tx)?;
@@ -213,7 +213,7 @@ impl Keys {
         values: BTreeMap<String, Key>,
         on_error: impl Fn(&str, KeychainError) -> Error,
         switch: impl FnOnce(&Connection, &References) -> Result<Vec<Uuid>, Error>,
-    ) -> Result<File, Error> {
+    ) -> Result<KeyLock, Error> {
         // The caller holds this guard through its post-commit read.
         let writer = lock_writer(db)?;
         if values.is_empty() {
@@ -400,7 +400,7 @@ pub(crate) fn lock_entry(
     workspace: &Path,
     reference: Uuid,
     timeout: Duration,
-) -> Result<File, Error> {
+) -> Result<KeyLock, Error> {
     let mut name = workspace.as_os_str().to_os_string();
     name.push(".key-locks");
     let root = std::path::PathBuf::from(name);
@@ -416,13 +416,24 @@ fn workspace_path(db: &Connection) -> Result<std::path::PathBuf, Error> {
     crate::workspace_lock::resolve(Path::new(path))
 }
 
-pub(crate) fn lock_writer(db: &Connection) -> Result<File, Error> {
+pub(crate) fn lock_writer(db: &Connection) -> Result<KeyLock, Error> {
     let mut path = workspace_path(db)?.into_os_string();
     path.push(".key-writer.lock");
     lock(Path::new(&path), Duration::from_secs(2))
 }
 
-fn lock(path: &Path, timeout: Duration) -> Result<File, Error> {
+#[derive(Debug)]
+pub(crate) struct KeyLock(File);
+
+impl Drop for KeyLock {
+    fn drop(&mut self) {
+        // Another thread can fork while this lock is held. Closing our copy
+        // alone leaves the lock held until the child reaches exec.
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
+fn lock(path: &Path, timeout: Duration) -> Result<KeyLock, Error> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -432,7 +443,7 @@ fn lock(path: &Path, timeout: Duration) -> Result<File, Error> {
     let start = Instant::now();
     loop {
         match fs2::FileExt::try_lock_exclusive(&file) {
-            Ok(()) => return Ok(file),
+            Ok(()) => return Ok(KeyLock(file)),
             Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
                 if start.elapsed() >= timeout {
                     return Err(crate::source::SourceError::Unavailable(
@@ -445,4 +456,22 @@ fn lock(path: &Path, timeout: Duration) -> Result<File, Error> {
             Err(error) => return Err(error.into()),
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_key_lock_ends_with_its_owner_even_while_a_child_holds_the_file() -> Result<(), Error> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("writer.lock");
+    let writer = lock(&path, Duration::ZERO)?;
+    let inherited = writer.0.try_clone()?;
+    let contender = OpenOptions::new().read(true).write(true).open(&path)?;
+    assert!(matches!(
+        fs2::FileExt::try_lock_exclusive(&contender),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
+    drop(writer);
+    fs2::FileExt::try_lock_exclusive(&contender)?;
+    drop(inherited);
+    Ok(())
 }
