@@ -1030,40 +1030,57 @@ async fn flush_coalesced_tools_loop(
 ) {
     let generation = rpc.generation();
     loop {
-        let (flushed, next_due) = {
+        let mut channel_full = false;
+        let next_due = {
             let mut state = rpc.state();
             if state.is_closed() {
                 break;
             }
-            let flushed = state.peer.session.flush_coalesced_tools(false);
-            let next_due = state.peer.session.next_coalesced_flush();
-            (flushed, next_due)
-        };
-        for kind in flushed {
-            let event = RuntimeEvent { generation, kind };
-            match events.try_send(event) {
-                Ok(()) => {}
-                Err(mpsc::error::TrySendError::Closed(_)) => return,
-                Err(mpsc::error::TrySendError::Full(event)) => {
-                    let permit = tokio::select! {
-                        biased;
-                        _ = wake.notified() => {
-                            if rpc.state().is_closed() {
-                                return;
-                            }
-                            match events.reserve().await {
-                                Ok(permit) => permit,
-                                Err(_) => return,
-                            }
+            // Reserve permits and enqueue while holding `rpc.state()` so
+            // `ToolUpdated { Running }` can never overtake a subsequent
+            // `item/completed`, `turn/completed`, or disconnect emitted under
+            // the same lock.
+            while state.peer.session.has_due_coalesced_tool(false) {
+                match events.try_reserve() {
+                    Ok(permit) => {
+                        if let Some(kind) = state.peer.session.take_next_due_coalesced_tool(false) {
+                            permit.send(RuntimeEvent { generation, kind });
                         }
-                        result = events.reserve() => match result {
-                            Ok(permit) => permit,
-                            Err(_) => return,
-                        },
-                    };
-                    permit.send(event);
+                    }
+                    Err(mpsc::error::TrySendError::Closed(())) => return,
+                    Err(mpsc::error::TrySendError::Full(())) => {
+                        channel_full = true;
+                        break;
+                    }
                 }
             }
+            state.peer.session.next_coalesced_flush()
+        };
+        if channel_full {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = wake.notified() => {
+                        if rpc.state().is_closed() {
+                            return;
+                        }
+                    }
+                    result = events.reserve() => {
+                        let Ok(permit) = result else {
+                            return;
+                        };
+                        let mut state = rpc.state();
+                        if state.is_closed() {
+                            return;
+                        }
+                        if let Some(kind) = state.peer.session.take_next_due_coalesced_tool(false) {
+                            permit.send(RuntimeEvent { generation, kind });
+                        }
+                        break;
+                    }
+                }
+            }
+            continue;
         }
         match next_due {
             Some(due) => {

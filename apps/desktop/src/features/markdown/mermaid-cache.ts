@@ -5,7 +5,7 @@ export type InFlightDiagram = {
   actives: Set<() => boolean>;
 };
 
-export const diagramSvgCache = new Map<string, string>();
+const diagramSvgCache = new Map<string, string>();
 export const diagramInFlight = new Map<string, InFlightDiagram>();
 
 let lastInitializedDark: boolean | null = null;

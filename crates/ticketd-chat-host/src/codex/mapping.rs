@@ -241,6 +241,43 @@ impl Session {
             .min()
     }
 
+    /// Whether at least one live tool currently has a coalesced snapshot ready to emit.
+    pub fn has_due_coalesced_tool(&self, force: bool) -> bool {
+        let now = Instant::now();
+        self.tools.values().any(|progress| {
+            progress.dirty && (force || progress.flush_due(now).is_some_and(|due| due <= now))
+        }) || self
+            .children
+            .iter()
+            .any(|child| child.has_due_coalesced_tool(now, force))
+    }
+
+    /// Pops and clears one due coalesced live tool snapshot so callers can reserve
+    /// channel capacity and enqueue it without dropping the session lock.
+    pub fn take_next_due_coalesced_tool(&mut self, force: bool) -> Option<EventKind> {
+        let now = Instant::now();
+        for (item_id, progress) in &mut self.tools {
+            if let Some((turn, title, output, detail)) =
+                progress.take_coalesced_snapshot(now, force)
+            {
+                return Some(EventKind::ToolUpdated {
+                    turn,
+                    item: NativeItemId::new(item_id),
+                    title,
+                    status: ToolStatus::Running,
+                    output: Some(output),
+                    detail,
+                });
+            }
+        }
+        for child in &mut self.children {
+            if let Some(event) = child.take_next_due_coalesced_tool(now, force) {
+                return Some(event);
+            }
+        }
+        None
+    }
+
     /// Emits `ToolUpdated` / `SubAgentToolUpdated` snapshots for any live tool with
     /// coalesced output whose throttle interval has elapsed (or all dirty tools when
     /// `force` is true, such as on disconnect).

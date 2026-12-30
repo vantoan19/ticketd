@@ -94,6 +94,32 @@ impl Child {
             .min()
     }
 
+    pub(super) fn has_due_coalesced_tool(&self, now: Instant, force: bool) -> bool {
+        self.tools.values().any(|progress| {
+            progress.dirty && (force || progress.flush_due(now).is_some_and(|due| due <= now))
+        })
+    }
+
+    pub(super) fn take_next_due_coalesced_tool(
+        &mut self,
+        now: Instant,
+        force: bool,
+    ) -> Option<EventKind> {
+        for (item_id, progress) in &mut self.tools {
+            if let Some((_, title, output, detail)) = progress.take_coalesced_snapshot(now, force) {
+                return Some(EventKind::SubAgentToolUpdated {
+                    sub_agent: NativeSubAgentId::new(&self.thread),
+                    item: NativeItemId::new(item_id),
+                    title,
+                    status: ToolStatus::Running,
+                    output: Some(output),
+                    detail,
+                });
+            }
+        }
+        None
+    }
+
     pub(super) fn flush_coalesced_tools(
         &mut self,
         now: Instant,
