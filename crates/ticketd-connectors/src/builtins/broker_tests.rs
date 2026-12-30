@@ -1918,6 +1918,9 @@ impl RemoteConnector for PageFixture {
     fn supports(&self, tool: &str, schema: &Value) -> bool {
         self.adapter.supports(tool, schema)
     }
+    fn no_public_tools_message(&self) -> Option<&'static str> {
+        self.adapter.no_public_tools_message()
+    }
     fn session_probe(&self) -> Option<&'static str> {
         self.adapter.session_probe()
     }
