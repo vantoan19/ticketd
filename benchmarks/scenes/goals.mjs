@@ -99,6 +99,22 @@ export const SPEC_GOALS = [
 
 export const EXTRA_DIAGNOSTIC_ROWS = [
   {
+    id: "launch_cold_ms",
+    scene: "launch",
+    label: "First usable control on a fresh WebView profile",
+    target: 2000,
+    unit: "ms",
+    decimals: 0,
+  },
+  {
+    id: "launch_choice_ms",
+    scene: "launch",
+    label: "First available ticket on Today when the chooser opens",
+    target: null,
+    unit: "ms",
+    decimals: 0,
+  },
+  {
     id: "openchat_read_mbs",
     scene: "openchat",
     label: "One agent works, its Chat open (disk read)",

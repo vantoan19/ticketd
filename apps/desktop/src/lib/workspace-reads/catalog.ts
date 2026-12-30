@@ -49,7 +49,7 @@ export type ReadSpec<A, V> = {
   readonly call: (args: A) => Promise<V>;
   readonly failure: string | ((args: A) => string);
   /** Recheck this visible value on a poll even when the Workspace token is stable. */
-  readonly pollWhile?: (value: V | undefined) => boolean;
+  readonly pollWhile?: (value: V | undefined, updatedAt: number) => boolean;
 };
 
 /** A read in pages: "Show more" reads one more, a change re-reads all loaded ones. */
@@ -71,7 +71,7 @@ export function read<A, V>(spec: {
   key: string;
   call: (args: A) => Promise<V>;
   failure: string | ((args: A) => string);
-  pollWhile?: (value: V | undefined) => boolean;
+  pollWhile?: (value: V | undefined, updatedAt: number) => boolean;
   seededBy?: Seeding<A, V>;
 }): ReadSpec<A, V> {
   const declared: ReadSpec<A, V> = {

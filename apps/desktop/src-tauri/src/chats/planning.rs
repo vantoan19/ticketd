@@ -22,6 +22,7 @@ pub(crate) struct PlanningView {
     settings: PlanningSettings,
     turn: Option<PlanningTurn>,
     suggestions: Vec<DaySuggestion>,
+    has_pending_suggestions: bool,
     step: Option<String>,
     resets_at: Option<i64>,
     conversation: PlanningConversation,
@@ -63,6 +64,8 @@ impl Chats {
             .and_then(|turn| turn.detail.clone());
         let resets_at = latest.and_then(|turn| turn.problem_resets_at);
         let suggestions = workspace.day_suggestions(day)?;
+        let has_pending_suggestions =
+            !suggestions.is_empty() || workspace.has_pending_day_suggestions(day)?;
         let conversation = turn
             .as_ref()
             .filter(|turn| turn.state != "dismissed")
@@ -73,6 +76,7 @@ impl Chats {
             settings,
             turn,
             suggestions,
+            has_pending_suggestions,
             step,
             resets_at,
             conversation,

@@ -2609,6 +2609,7 @@ test("Open Chat on a Today planning reply opens the planning transcript", async 
           message: "Help me plan for the fair",
         },
         suggestions: [],
+        has_pending_suggestions: false,
         step: null,
         resets_at: null,
         conversation: {

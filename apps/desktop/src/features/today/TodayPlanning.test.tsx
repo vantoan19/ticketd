@@ -56,6 +56,7 @@ test("shows the reason and helper, then skips a suggestion without adding it", a
         helper_name: "Codex",
       },
     ],
+    has_pending_suggestions: true,
     step: null,
     resets_at: null,
   };
@@ -79,7 +80,7 @@ test("shows the reason and helper, then skips a suggestion without adding it", a
   const decide = vi
     .spyOn(planningClient, "decide")
     .mockImplementation(async () => {
-      plan = { ...plan, suggestions: [] };
+      plan = { ...plan, suggestions: [], has_pending_suggestions: false };
     });
   render(
     <ChatClientContext.Provider value={unavailableChatClient}>
@@ -173,6 +174,7 @@ test("refreshes idle planning only on a workspace change and follows progress wh
     settings: { ...settings, hidden: false },
     turn: null,
     suggestions: [],
+    has_pending_suggestions: false,
     step: null,
     resets_at: null,
   });
@@ -201,6 +203,7 @@ test("refreshes idle planning only on a workspace change and follows progress wh
       started_at: Math.floor(Date.now() / 1000),
     },
     suggestions: [],
+    has_pending_suggestions: false,
     step: "Reading your list",
     resets_at: null,
   };
@@ -251,6 +254,73 @@ function ConversationHarness({
   );
 }
 
+test("rechecks hidden and visible proposals until the last decision", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(changesClient, "token").mockResolvedValue(1);
+  const unresolved = {
+    settings: { ...settings, hidden: false },
+    turn: null,
+    suggestions: [],
+    has_pending_suggestions: true,
+    step: null,
+    resets_at: null,
+  };
+  const visible = {
+    ...unresolved,
+    suggestions: [
+      {
+        id: "suggestion",
+        chat_id: "chat",
+        target: { type: "text", words: "Call the printer" } as const,
+        title: "Call the printer",
+        reason: "Check the delivery date",
+        recipient: null,
+        helper_name: "Codex",
+      },
+    ],
+  };
+  const view = vi.spyOn(planningClient, "view").mockResolvedValue(unresolved);
+  const decide = vi
+    .spyOn(planningClient, "decide")
+    .mockImplementation(async () => {
+      view.mockResolvedValue({ ...unresolved, has_pending_suggestions: false });
+    });
+  render(
+    <WorkspaceReads>
+      <ChatClientContext.Provider value={unavailableChatClient}>
+        <StatusLineRegion>
+          <TodayPlanning day="2026-12-29" recipients={[helper]} />
+        </StatusLineRegion>
+      </ChatClientContext.Provider>
+    </WorkspaceReads>,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  view.mockResolvedValue(visible);
+  await act(() => vi.advanceTimersByTimeAsync(8_000));
+  expect(view).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(4_000));
+  expect(screen.getByText("Call the printer")).toBeTruthy();
+
+  view.mockResolvedValue(unresolved);
+  await act(() => vi.advanceTimersByTimeAsync(12_000));
+  expect(screen.queryByText("Call the printer")).toBeNull();
+  view.mockResolvedValue(visible);
+  await act(() => vi.advanceTimersByTimeAsync(12_000));
+  expect(screen.getByText("Call the printer")).toBeTruthy();
+
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Skip Call the printer" }),
+    );
+  });
+  expect(decide).toHaveBeenCalledWith("suggestion", false);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(screen.queryByText("Call the printer")).toBeNull();
+  const reads = view.mock.calls.length;
+  await act(() => vi.advanceTimersByTimeAsync(12_000));
+  expect(view).toHaveBeenCalledTimes(reads);
+});
+
 test("shows saved edits with one guarded Undo and opens the full Chat", async () => {
   const open = vi.fn();
   const undo = vi
@@ -260,6 +330,7 @@ test("shows saved edits with one guarded Undo and opens the full Chat", async ()
     settings,
     turn: reply,
     suggestions: [],
+    has_pending_suggestions: false,
     step: null,
     resets_at: null,
     conversation: {
@@ -297,6 +368,7 @@ test("keeps the composer when the offer is hidden and sends a chosen answer as t
     settings,
     turn: { ...reply, question: "How much time?\nHalf a day" },
     suggestions: [],
+    has_pending_suggestions: false,
     step: null,
     resets_at: null,
     conversation: { ...noChanges, options: ["Half a day"] },
@@ -347,6 +419,7 @@ test("preserves queued messages in order and restores a failed draft for another
     settings,
     turn: { ...reply, state: "working" },
     suggestions: [],
+    has_pending_suggestions: false,
     step: null,
     resets_at: null,
   };

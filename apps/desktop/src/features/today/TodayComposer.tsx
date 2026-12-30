@@ -1,4 +1,4 @@
-import { useRef, useState, type Ref } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { Button } from "@/components/ui/button";
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
@@ -26,9 +26,24 @@ const choiceRead = pagedRead({
   call: (
     { query, ticketsOnly }: { query: string | null; ticketsOnly: boolean },
     offset,
-  ) => todayClient.choices(query, ticketsOnly, offset, offset === 0 ? 5 : 10),
+  ) =>
+    offset === 0
+      ? todayClient.choices(query, ticketsOnly, 0, 5)
+      : todayClient.choices(query, ticketsOnly, offset - 1, 11),
   next: (page, pages) => (page.has_more ? 5 + (pages.length - 1) * 10 : null),
-  join: (pages) => pages.flatMap(({ items }) => items),
+  join: (pages) => {
+    // Eligibility can change with time, even without a Workspace write. Overlap
+    // by one row to detect when the next page no longer follows the previous one.
+    const items: TodayChoice[] = [];
+    for (const page of pages) {
+      const last = items.at(-1)?.target;
+      const first = page.items[0]?.target;
+      if (last && (first?.id !== last.id || first.kind !== last.kind))
+        return { items, shifted: true };
+      items.push(...(last ? page.items.slice(1) : page.items));
+    }
+    return { items, shifted: false };
+  },
   failure: "find records for Today",
   more: "find more records for Today",
 });
@@ -82,6 +97,11 @@ export function TodayComposer({
       active: !disabled && (searchable || choosing),
     },
   );
+  const shifted = results.value?.shifted;
+  const refresh = results.refresh;
+  useEffect(() => {
+    if (shifted) refresh();
+  }, [refresh, shifted]);
   const container = useRef<HTMLDivElement>(null);
 
   function changeDraft(value: string) {
@@ -275,7 +295,7 @@ export function TodayComposer({
                   searchable ? "Matching records" : "Available tickets"
                 }
               >
-                {results.value.map((choice) => {
+                {results.value.items.map((choice) => {
                   const reference =
                     choosing && !searchable ? choice.reference : null;
                   return (
@@ -396,7 +416,7 @@ export function TodayComposer({
                   );
                 })}
               </ul>
-              {results.value.length === 0 && (
+              {results.value.items.length === 0 && (
                 <p className="py-3 text-sm text-muted-foreground">
                   {searchable
                     ? "No matching records. Press Enter to add your words."

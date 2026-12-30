@@ -774,19 +774,24 @@ impl Workspace {
                 review_states(connection, &entries)?
             };
             review_cycles::overlay(connection, &mut entries, &mut reviews)?;
-            let mut statement = connection.prepare_cached(
-                "SELECT t.reference, r.due_at FROM ticket_reminders r JOIN tickets t ON t.id = r.ticket_id
-                  WHERE r.person = ?1 AND r.ticket_id IN (SELECT ticket_id FROM inbox_entries WHERE person = ?1 AND kind = 'reminder')
-                  ORDER BY t.number DESC",
-            )?;
-            let reminders = statement
-                .query_map([LOCAL_PERSON], |row| {
-                    Ok(ReminderState {
-                        reference: row.get(0)?,
-                        due_at: row.get(1)?,
-                    })
-                })?
-                .collect::<Result<_, _>>()?;
+            // The badge query has already matched delivered entries to their active due time.
+            let reminders = if badges_only {
+                Vec::new()
+            } else {
+                let mut statement = connection.prepare_cached(
+                    "SELECT t.reference, r.due_at FROM ticket_reminders r JOIN tickets t ON t.id = r.ticket_id
+                      WHERE r.person = ?1 AND r.ticket_id IN (SELECT ticket_id FROM inbox_entries WHERE person = ?1 AND kind = 'reminder')
+                      ORDER BY t.number DESC",
+                )?;
+                statement
+                    .query_map([LOCAL_PERSON], |row| {
+                        Ok(ReminderState {
+                            reference: row.get(0)?,
+                            due_at: row.get(1)?,
+                        })
+                    })?
+                    .collect::<Result<_, _>>()?
+            };
             let busy_tickets = self.today_non_chat_work()?;
             let mut statement = connection.prepare_cached(
                 "SELECT DISTINCT t.reference FROM chat_links l JOIN tickets t ON t.id = l.target_id

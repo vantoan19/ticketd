@@ -369,7 +369,7 @@ export function createReads(
             return (
               query.state.fetchStatus === "idle" &&
               typeof pollWhile === "function" &&
-              pollWhile(query.state.data)
+              pollWhile(query.state.data, query.state.dataUpdatedAt)
             );
           },
         },

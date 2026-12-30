@@ -544,50 +544,54 @@ impl Workspace {
         }))
     }
 
-    fn pending_today_delegation_bucket(
+    fn pending_today_delegation(
         &self,
         row: &str,
         chat_id: &str,
-    ) -> Result<Option<String>, Error> {
-        Ok(self
+    ) -> Result<Option<(String, TodayTodo)>, Error> {
+        let Some(pending) = self
             .connection
             .prepare_cached(
                 "SELECT pending_bucket FROM today_chat_starts
                  WHERE todo_id = ?1 AND chat_id = ?2 AND pending_bucket IS NOT NULL",
             )?
             .query_row(params![row, chat_id], |stored| stored.get(0))
-            .optional()?)
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let latest = self.latest_today_chat_start(row)?;
+        if latest.and_then(|launch| launch.chat_id).as_deref() != Some(chat_id) {
+            return Ok(None);
+        }
+        let Some(todo) =
+            super::load_todo(&self.connection, row)?.filter(|todo| todo.deleted_at.is_none())
+        else {
+            return Ok(None);
+        };
+        let device = workspace_generation(&self.connection)?;
+        if todo
+            .delegation
+            .as_ref()
+            .is_none_or(|owner| owner.device_id != device)
+        {
+            return Ok(None);
+        }
+        Ok(Some((pending, todo)))
     }
 
     /// A future to-do moves only after its current local Chat starts responding.
     pub fn confirm_today_delegation(&mut self, row: &str, chat_id: &str) -> Result<bool, Error> {
         if self
-            .pending_today_delegation_bucket(row, chat_id)?
+            .read(|workspace| workspace.pending_today_delegation(row, chat_id))?
             .is_none()
         {
             return Ok(false);
         }
         self.in_immediate_write(|workspace| {
-            let Some(pending) = workspace.pending_today_delegation_bucket(row, chat_id)? else {
+            let Some((pending, todo)) = workspace.pending_today_delegation(row, chat_id)? else {
                 return Ok(false);
             };
-            let latest = workspace.latest_today_chat_start(row)?;
-            if latest.and_then(|launch| launch.chat_id).as_deref() != Some(chat_id) {
-                return Ok(false);
-            }
-            let Some(todo) = super::load_todo(&workspace.connection, row)?
-                .filter(|todo| todo.deleted_at.is_none())
-            else {
-                return Ok(false);
-            };
-            let device = workspace_generation(&workspace.connection)?;
-            if todo
-                .delegation
-                .as_ref()
-                .is_none_or(|owner| owner.device_id != device)
-            {
-                return Ok(false);
-            }
             workspace.connection.execute(
                 "UPDATE today_chat_starts SET pending_bucket = NULL WHERE chat_id = ?1",
                 [chat_id],

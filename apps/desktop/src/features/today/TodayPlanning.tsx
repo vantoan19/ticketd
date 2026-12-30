@@ -44,7 +44,11 @@ const planningRead = read({
   key: "today-planning",
   call: (day: string) => planningClient.view(day),
   failure: "read planning suggestions",
-  pollWhile: (view) => view?.turn?.state === "working",
+  // Chat activity and expired work can change eligibility with a stable token.
+  pollWhile: (view, updatedAt) =>
+    view?.turn?.state === "working" ||
+    (view?.has_pending_suggestions === true &&
+      Date.now() - updatedAt >= 10_000),
 });
 
 const suggestionTicketsRead = read({

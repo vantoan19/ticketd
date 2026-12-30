@@ -982,21 +982,45 @@ export async function runLaunchScene({
             .catch(() => null);
           if (!ready) await sleep(10);
         }
-        const settleUntil = Date.now() + 2500;
-        let choiceAt = null;
-        while (ready?.today && !choiceAt && Date.now() < settleUntil) {
-          choiceAt = await page.evaluate(() =>
-            document
-              .querySelector(
-                '[aria-label="Available tickets"] [data-today-choice]',
-              )
-              ?.getBoundingClientRect().height
-              ? performance.timeOrigin + performance.now()
-              : null,
-          );
-          if (!choiceAt) await sleep(50);
-        }
-        await sleep(Math.max(0, settleUntil - Date.now()));
+        // The ticket list can briefly appear before the saved landing preference
+        // resolves. Observe the final destination during the usual settling time.
+        const { todayAt, choiceAt } = await page.evaluate(
+          () =>
+            new Promise((resolve) => {
+              let todayAt = null;
+              let choiceAt = null;
+              const observe = () => {
+                if (
+                  !document
+                    .querySelector('.today-list [aria-label="Add a to-do"]')
+                    ?.getBoundingClientRect().height
+                )
+                  return;
+                todayAt ??= performance.timeOrigin + performance.now();
+                if (
+                  document
+                    .querySelector(
+                      '[aria-label="Available tickets"] [data-today-choice]',
+                    )
+                    ?.getBoundingClientRect().height
+                ) {
+                  choiceAt = performance.timeOrigin + performance.now();
+                  observer.disconnect();
+                }
+              };
+              const observer = new MutationObserver(observe);
+              observer.observe(document.body, {
+                childList: true,
+                subtree: true,
+              });
+              observe();
+              setTimeout(() => {
+                observer.disconnect();
+                resolve({ todayAt, choiceAt });
+              }, 2500);
+            }),
+        );
+        if (todayAt && !ready?.today) ready = { today: true, at: todayAt };
         const usage = sampleProcessUsage(app);
         const cpuSeconds = usage.processes.reduce((sum, p) => sum + p.cpu, 0);
         runs.push({
@@ -1012,6 +1036,11 @@ export async function runLaunchScene({
     const warm = runs.length > 1 ? runs.slice(1) : runs;
     return {
       metrics: {
+        launch_cold_ms: runs[0]?.rowsMs ?? NaN,
+        launch_choice_ms: +quantile(
+          warm.map((r) => r.choiceMs).filter(Number.isFinite),
+          0.5,
+        ).toFixed(0),
         launch_rows_ms: +quantile(
           warm.map((r) => r.rowsMs),
           0.5,

@@ -54,6 +54,7 @@ export function bridgeDefault(
         settings: bridgeDefault("today_planning_settings"),
         turn: null,
         suggestions: [],
+        has_pending_suggestions: false,
         step: null,
         resets_at: null,
       };

@@ -254,6 +254,7 @@ const planningViewSchema = lazySchema(() =>
         row: z.string().nullable().optional(),
       }),
     ),
+    has_pending_suggestions: z.boolean(),
     step: z.string().nullable(),
     resets_at: z.number().nullable(),
     conversation: z

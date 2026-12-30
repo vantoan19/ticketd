@@ -592,6 +592,22 @@ impl Workspace {
         Ok(suggestions)
     }
 
+    /// Whether the day's suggestions still await a decision, including temporarily ineligible ones.
+    pub fn has_pending_day_suggestions(&self, day: NaiveDate) -> Result<bool, Error> {
+        Ok(self.connection.prepare_cached(
+            "SELECT EXISTS (
+                SELECT 1 FROM today_suggestions s
+                JOIN today_planning_turns t ON t.id = s.turn_id
+                JOIN today_planning_chats c ON c.chat_id = t.chat_id
+                WHERE c.day = ?1 AND s.state = 'visible'
+                UNION ALL
+                SELECT 1 FROM today_chat_suggestions s
+                LEFT JOIN today_planning_turns t ON t.id = s.turn_id
+                WHERE s.day = ?1 AND s.state = 'visible' AND (s.turn_id IS NULL OR t.state = 'finished')
+             )",
+        )?.query_row([day.to_string()], |row| row.get(0))?)
+    }
+
     fn is_current_chat_suggestion(
         &self,
         row: &str,

@@ -223,6 +223,69 @@ fn refreshing_an_unchanged_today_delegation_does_not_require_the_writer() {
 }
 
 #[test]
+fn confirming_a_removed_today_delegation_does_not_require_the_writer() {
+    use ticketd_core::{
+        WriteRequest, WriteResult,
+        today::{TodayAction, TodayBucket, TodayTarget},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let tomorrow = workspace
+        .today_day(chrono::Local::now())
+        .unwrap()
+        .succ_opt()
+        .unwrap();
+    let bucket = TodayBucket::Date(tomorrow);
+    let WriteResult::Today(added) = workspace
+        .write(
+            None,
+            WriteRequest::Today {
+                action: TodayAction::Add {
+                    target: TodayTarget::Text {
+                        words: "Check the receipts".into(),
+                    },
+                    note: None,
+                    day: Some(bucket),
+                    tomorrow: false,
+                },
+            },
+        )
+        .unwrap()
+    else {
+        unreachable!();
+    };
+    let row = added.todo.id;
+    let request = uuid::Uuid::new_v4();
+    workspace
+        .save_today_chat_start(request, &row, "{}", &added.todo.revision)
+        .unwrap();
+    workspace.bind_today_chat_start(request, &chat.id).unwrap();
+    workspace
+        .record_today_delegation(request, &row, None, "Claude Code")
+        .unwrap();
+    assert!(
+        workspace
+            .pending_today_chat_rows()
+            .unwrap()
+            .contains_key(&chat.id)
+    );
+    workspace
+        .write(
+            None,
+            WriteRequest::Today {
+                action: TodayAction::Remove { row: row.clone() },
+            },
+        )
+        .unwrap();
+
+    let holder = rusqlite::Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(!workspace.confirm_today_delegation(&row, &chat.id).unwrap());
+    assert!(workspace.today_list(bucket).unwrap().is_empty());
+}
+
+#[test]
 fn list_rows_keep_the_last_result_after_work_starts() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);

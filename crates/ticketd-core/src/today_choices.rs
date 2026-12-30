@@ -35,41 +35,48 @@ impl Workspace {
                       MAX({UNANSWERED_DELEGATION}) AS is_delegated
                FROM today_todos WHERE {LIVE_TICKET_TODO}
                GROUP BY ticket_id
+             ), eligible AS MATERIALIZED (
+               SELECT t.id, t.title, t.reference, t.status, t.number, t.plan_id, todo.is_later
+               FROM tickets t
+               LEFT JOIN ticket_todos todo ON todo.ticket_id = t.id
+               WHERE t.trashed = 0 AND t.status IN ('Todo', 'In progress')
+                   AND todo.is_dated IS NOT 1 AND todo.is_delegated IS NOT 1
+                   {}
+                   AND t.id NOT IN (SELECT ticket_id FROM ticket_reminders
+                                    WHERE julianday(due_at) > julianday('now'))
              ), created_events AS (
                SELECT ticket_id, MIN(at) AS created
-               FROM workspace_events WHERE type = 'ticket.created'
+               FROM workspace_events WHERE type = 'ticket.created' AND ticket_id IN (SELECT id FROM eligible)
                GROUP BY ticket_id
              ), history_dates AS (
                SELECT ticket_id, MIN(timestamp) AS created,
                       MAX(CASE WHEN kind = 'status' AND to_value = 'Done' THEN timestamp END) AS done
                FROM visible_ticket_history
+               WHERE ticket_id IN (
+                   SELECT id FROM eligible EXCEPT SELECT ticket_id FROM created_events
+                   UNION SELECT blocker_id FROM dependencies WHERE dependent_id IN (SELECT id FROM eligible)
+               )
                GROUP BY ticket_id
              ), unblock_dates AS (
                SELECT d.dependent_id, MAX(h.done) AS unblocked
                FROM dependencies d JOIN history_dates h ON h.ticket_id = d.blocker_id
-               WHERE h.done IS NOT NULL
+               WHERE h.done IS NOT NULL AND d.dependent_id IN (SELECT id FROM eligible)
                GROUP BY d.dependent_id
              ), candidates AS (
                SELECT t.id, t.title, t.reference, t.status, t.number, p.name AS plan,
                    COALESCE(e.created, h.created) AS created,
-                   u.unblocked, todo.is_later,
+                   u.unblocked, t.is_later,
                    ROW_NUMBER() OVER (PARTITION BY p.id ORDER BY
                        (SELECT COUNT(*) FROM dependencies d JOIN tickets dependent ON dependent.id = d.dependent_id
                         WHERE d.blocker_id = t.id AND dependent.plan_id = p.id AND dependent.trashed = 0
                           AND dependent.status <> 'Done') DESC, t.number) AS plan_order
-               FROM tickets t
-               LEFT JOIN ticket_todos todo ON todo.ticket_id = t.id
+               FROM eligible t
                LEFT JOIN created_events e ON e.ticket_id = t.id
                LEFT JOIN history_dates h ON h.ticket_id = t.id
                LEFT JOIN unblock_dates u ON u.dependent_id = t.id
                LEFT JOIN plans p ON p.id = t.plan_id AND p.archived = 0
                    AND EXISTS(SELECT 1 FROM tickets member WHERE member.plan_id = p.id AND member.trashed = 0
                               AND julianday(member.updated_at) >= julianday('now', '-7 days'))
-               WHERE t.trashed = 0 AND t.status IN ('Todo', 'In progress')
-                   AND todo.is_dated IS NOT 1 AND todo.is_delegated IS NOT 1
-                   {}
-                   AND t.id NOT IN (SELECT ticket_id FROM ticket_reminders
-                                    WHERE julianday(due_at) > julianday('now'))
              ), reasons AS (
                SELECT *, COALESCE(unblocked, created) AS ready_since,
                       CASE WHEN is_later THEN 4
