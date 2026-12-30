@@ -96,3 +96,18 @@ export const FileActions: Story = {
   ],
 };
 export const WithCaptions: Story = { args: { caption: true } };
+
+export const DisabledWithTooltip: Story = {
+  tags: ["canonical", "manifest", "intent-disabled-icon-button"],
+  render: () => (
+    <IconButton
+      label="Send"
+      shortcut="Enter"
+      size="icon-compact"
+      tooltipWhenDisabled
+      disabled
+    >
+      <DesktopIcon name="ArrowUp" />
+    </IconButton>
+  ),
+};

@@ -260,7 +260,7 @@ export const diffstat = (added: number, removed: number) =>
 
 export type StepWords = {
   /**
-   * The row's words in order; `code` ones are targets, shown in mono. A `path` is a
+   * The row's words in order; `code` ones are targets. A `path` is a
    * file or folder (its folder muted, its name in ink); the `command` of a command
    * with no description is one muted line.
    */
@@ -340,6 +340,7 @@ export function commandLine(command: string): string {
 export function stepWords(
   step: ViewStep,
   name: RecordName = () => undefined,
+  chatFolder?: string,
 ): StepWords {
   const state = step.state ?? "done";
   const targets = step.targets ?? [];
@@ -394,7 +395,13 @@ export function stepWords(
     // The harness's own account of the command; opened, the row shows what ran.
     parts = [{ text: step.description }];
   } else if (step.kind === "other" && targets.length === 0) {
-    parts = [{ text: step.target }];
+    parts = [
+      {
+        text: /^[\w.:-]+$/.test(step.target)
+          ? `${verb} ${step.target}`
+          : step.target,
+      },
+    ];
   } else if (step.kind === "run" && step.variant === "script") {
     parts = [
       { text: `${verb} a` },
@@ -473,7 +480,7 @@ export function stepWords(
         ? `Exit ${step.exit_code}`
         : "",
     step.timed_out ? "" : took,
-    step.folder ? `in ${step.folder}` : "",
+    step.folder && step.folder !== chatFolder ? `in ${step.folder}` : "",
     single ? targetLines(single) : "",
   ]
     .filter(Boolean)
@@ -1613,19 +1620,44 @@ export function composerControls(
 /** A request item whose `state` is `pending`: it waits in the activity dock. */
 export type PendingRequest = Extract<TranscriptItem, { kind: "request" }>;
 
-/**
- * Harnesses do not emit a semantic kind enum on request options (and providers
- * like Antigravity use opaque IDs such as `provider-option-9` for "Deny always").
- * Classify destructive/deny options by ID or label so they stay isolated on the
- * bottom-left edge while original 1–9 keyboard indices stay untouched.
- */
-export function isDenyOption(
-  option: PendingRequest["options"][number],
-): boolean {
+export type IndexedOption = {
+  option: PendingRequest["options"][number];
+  index: number;
+};
+
+export function isDenyOption(option: IndexedOption["option"]): boolean {
   return (
-    option.id === "deny" ||
-    /^(deny|reject|decline|cancel)\b/i.test(option.label.trim())
+    option.approval_scope === "deny_once" ||
+    option.approval_scope === "deny_always"
   );
+}
+
+/** An unambiguous one-time action and any additional grants, keeping provider shortcuts. */
+export function splitApprovalOptions(options: IndexedOption[]) {
+  const onceChoices = options.filter(
+    ({ option }) => option.approval_scope === "allow_once",
+  );
+  const denyChoices = options.filter(({ option }) => isDenyOption(option));
+  const [once] = onceChoices;
+  const [deny] = denyChoices;
+  if (
+    !once ||
+    onceChoices.length > 1 ||
+    denyChoices.length > 1 ||
+    deny?.option.approval_scope === "deny_always" ||
+    (deny && deny.index > 0 && deny.index < options.length - 1) ||
+    options.some(
+      ({ option }) =>
+        !option.approval_scope || option.warning || option.description,
+    )
+  ) {
+    return null;
+  }
+  return {
+    once,
+    deny,
+    more: options.filter((item) => item !== once && item !== deny),
+  };
 }
 
 /**
@@ -1637,9 +1669,10 @@ export function isPlainApproval(request: PendingRequest) {
     request.request === "approval" &&
     !request.ticketd?.length &&
     !request.owner &&
-    request.options.length > 0 &&
     request.options.length <= 3 &&
-    !request.options.some((option) => option.warning || option.description)
+    splitApprovalOptions(
+      request.options.map((option, index) => ({ option, index })),
+    ) !== null
   );
 }
 

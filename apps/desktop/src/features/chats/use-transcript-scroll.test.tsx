@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import {
   anchorGroup,
   useTranscriptScroll,
@@ -46,12 +47,21 @@ function Reading({
   columnKey?: string;
 }) {
   const [id] = useState(() => chatId ?? `c${++chatCount}`);
-  const { root, content, following, onScroll, reading } =
+  const { root, content, following, onScroll, reading, follow } =
     useTranscriptScroll(id);
   return (
     <>
       <div ref={root} data-testid="box" onScroll={onScroll}>
-        <div key={columnKey} ref={content} />
+        <div key={columnKey} ref={content}>
+          <button
+            data-anchor="step"
+            type="button"
+            onClick={(event) => reading.keep(event.currentTarget, "step-body")}
+          >
+            Expand Step
+          </button>
+          <div id="step-body" />
+        </div>
       </div>
       <button
         type="button"
@@ -63,6 +73,11 @@ function Reading({
         Jump to match
       </button>
       <p data-testid="state">{following ? "following" : "stopped"}</p>
+      <div className="chat-jump">
+        <button type="button" onClick={follow}>
+          Jump to latest
+        </button>
+      </div>
     </>
   );
 }
@@ -101,6 +116,279 @@ function wheelUp(box: HTMLElement, to: number) {
   box.scrollTop = to;
   fireEvent.scroll(box);
 }
+
+test.each([60, 270])(
+  "opening with %ipx available pauses following and reveals only what is needed",
+  (room) => {
+    const { box, column, state, view } = setup();
+    size(box, 400, 1000);
+    resized(column);
+    const trigger = view.getByRole("button", { name: "Expand Step" });
+    const detail = document.getElementById("step-body")!;
+    const rect = (top: number, height: number) =>
+      ({ top, height, bottom: top + height }) as DOMRect;
+    trigger.getBoundingClientRect = () => rect(980 - room - box.scrollTop, 20);
+    detail.getBoundingClientRect = () => rect(1000 - room - box.scrollTop, 500);
+
+    fireEvent.click(trigger);
+    expect(state()).toBe("stopped");
+    size(box, 400, 1500);
+    resized(column);
+    const readingOffset = room === 60 ? 780 : 600;
+    expect(box.scrollTop).toBe(readingOffset);
+
+    // Jump to latest can reduce the viewport in a separate browser layout.
+    size(box, 360, 1500);
+    resized(box);
+    const afterJumpStrip = readingOffset + (room === 60 ? 40 : 10);
+    expect(box.scrollTop).toBe(afterJumpStrip);
+
+    size(box, 460, 1750);
+    resized(box);
+    expect(box.scrollTop).toBe(afterJumpStrip);
+    expect(state()).toBe("stopped");
+    fireEvent.click(view.getByRole("button", { name: "Jump to latest" }));
+    expect(box.scrollTop).toBe(1290);
+    expect(state()).toBe("following");
+  },
+);
+
+test("keeps an opened Step at its reading position when earlier work settles", () => {
+  const { box, column, view } = setup();
+  size(box, 400, 1000);
+  resized(column);
+  let addedAbove = 0;
+  const rect = (top: number, height: number) =>
+    ({ top, height, bottom: top + height }) as DOMRect;
+  const earlier = document.createElement("div");
+  earlier.dataset.anchor = "earlier";
+  earlier.getBoundingClientRect = () => rect(625 - box.scrollTop, 20);
+  column.prepend(earlier);
+  const trigger = view.getByRole("button", { name: "Expand Step" });
+  trigger.getBoundingClientRect = () =>
+    rect(700 + addedAbove - box.scrollTop, 20);
+  const detail = document.getElementById("step-body")!;
+  detail.getBoundingClientRect = () =>
+    rect(720 + addedAbove - box.scrollTop, 260);
+
+  fireEvent.click(trigger);
+  size(box, 400, 1180);
+  resized(column);
+  const readingPosition = detail.getBoundingClientRect().top;
+  expect(readingPosition).toBe(120);
+
+  addedAbove = 36;
+  size(box, 400, 1280);
+  resized(column);
+  expect(detail.getBoundingClientRect().top).toBe(readingPosition);
+
+  // An intentional transcript scroll picks a new position.
+  wheelUp(box, 570);
+  addedAbove += 36;
+  size(box, 400, 1320);
+  resized(column);
+  expect(box.scrollTop).toBe(570);
+});
+
+test("keeps the focused output anchored as its Step changes above it", async () => {
+  const { box, column, view } = setup();
+  size(box, 400, 1000);
+  resized(column);
+  let triggerTop = 700;
+  let outputTop = 760;
+  const rect = (top: number, height: number) =>
+    ({ top, height, bottom: top + height }) as DOMRect;
+  const trigger = view.getByRole("button", { name: "Expand Step" });
+  trigger.getBoundingClientRect = () => rect(triggerTop - box.scrollTop, 20);
+  const body = document.getElementById("step-body")!;
+  body.getBoundingClientRect = () => rect(outputTop - box.scrollTop, 260);
+  const output = document.createElement("div");
+  output.tabIndex = 0;
+  output.getBoundingClientRect = body.getBoundingClientRect;
+  body.append(output);
+
+  fireEvent.click(trigger);
+  size(box, 400, 1180);
+  resized(column);
+  fireEvent.keyDown(trigger, { key: "Tab" });
+  act(() => output.focus());
+  // The browser scrolls after dispatching focusin and before the next frame.
+  box.scrollTop += 40;
+  fireEvent.scroll(box);
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
+  });
+  const readingPosition = output.getBoundingClientRect().top;
+  expect(readingPosition).toBe(120);
+
+  // The finished Step can have a shorter header than the running Step.
+  outputTop -= 1;
+  size(box, 400, 1200);
+  resized(column);
+  expect(output.getBoundingClientRect().top).toBe(readingPosition);
+  expect(document.activeElement).toBe(output);
+
+  // Both a finished Turn line and another Step can arrive above the output.
+  triggerTop += 36;
+  outputTop += 36;
+  size(box, 400, 1300);
+  resized(column);
+  expect(output.getBoundingClientRect().top).toBe(readingPosition);
+  outputTop += 28;
+  size(box, 400, 1400);
+  resized(column);
+  expect(output.getBoundingClientRect().top).toBe(readingPosition);
+
+  wheelUp(box, 580);
+  outputTop += 36;
+  size(box, 400, 1500);
+  resized(column);
+  expect(box.scrollTop).toBe(580);
+});
+
+test("keeps a focused result in view when the window shrinks", async () => {
+  vi.stubGlobal("innerHeight", 800);
+  const frame = () =>
+    act(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
+  try {
+    const user = userEvent.setup();
+    const { box, column, view } = setup();
+    size(box, 600, 1000);
+    resized(column);
+    const rect = (top: number, height: number) =>
+      ({ top, height, bottom: top + height }) as DOMRect;
+    let earlier = 0;
+    const trigger = view.getByRole("button", { name: "Expand Step" });
+    trigger.getBoundingClientRect = () =>
+      rect(920 + earlier - box.scrollTop, 20);
+    const body = document.getElementById("step-body")!;
+    body.getBoundingClientRect = () => rect(940 + earlier - box.scrollTop, 100);
+    const action = document.createElement("button");
+    action.type = "button";
+    action.textContent = "Copy SHA";
+    action.getBoundingClientRect = () =>
+      rect(1000 + earlier - box.scrollTop, 28);
+    body.append(action);
+
+    await user.tab();
+    expect(document.activeElement).toBe(trigger);
+    // A browser adjustment can occur before Enter, with its scroll event
+    // delivered after the disclosure has opened.
+    box.scrollTop = 360;
+    await user.keyboard("{Enter}");
+    fireEvent.scroll(box);
+    size(box, 580, 1150);
+    resized(box);
+    await frame();
+    await user.tab();
+    await frame();
+    expect(document.activeElement).toBe(action);
+    expect(body.getBoundingClientRect().bottom).toBe(580);
+    const beforeResize = box.scrollTop;
+
+    vi.stubGlobal("innerHeight", 795);
+    size(box, 575, 1150);
+    fireEvent.resize(window);
+    resized(box);
+    expect(box.scrollTop).toBe(beforeResize);
+
+    // A dock change by itself keeps the reading offset.
+    size(box, 500, 1150);
+    resized(box);
+    expect(box.scrollTop).toBe(beforeResize);
+    size(box, 575, 1150);
+    resized(box);
+
+    vi.stubGlobal("innerHeight", 600);
+    size(box, 410, 1300);
+    fireEvent.resize(window);
+    resized(box);
+    await frame();
+    expect(document.activeElement).toBe(action);
+    expect(action.getBoundingClientRect().bottom).toBeLessThanOrEqual(410);
+    expect(body.getBoundingClientRect().bottom).toBe(410);
+
+    // Subsequent Steps preserve the corrected reading offset.
+    earlier = 36;
+    size(box, 410, 1336);
+    resized(column);
+    expect(body.getBoundingClientRect().bottom).toBe(410);
+
+    // An explicit wheel scroll releases the disclosure, even with focus held.
+    wheelUp(box, 430);
+    vi.stubGlobal("innerHeight", 580);
+    size(box, 390, 1336);
+    fireEvent.resize(window);
+    resized(box);
+    expect(document.activeElement).toBe(action);
+    expect(box.scrollTop).toBe(430);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("opening a short result reveals its body through every frame of the Jump strip", () => {
+  const { box, column, view } = setup();
+  size(box, 400, 1000);
+  resized(column);
+  const trigger = view.getByRole("button", { name: "Expand Step" });
+  const detail = document.getElementById("step-body")!;
+  const rect = (top: number, height: number) =>
+    ({ top, height, bottom: top + height }) as DOMRect;
+  trigger.getBoundingClientRect = () => rect(960 - box.scrollTop, 20);
+  detail.getBoundingClientRect = () => rect(980 - box.scrollTop, 74);
+  const strip = view.getByRole("button", {
+    name: "Jump to latest",
+  }).parentElement!;
+  let moving = true;
+  strip.getAnimations = () =>
+    moving ? [{ playState: "running" } as Animation] : [];
+
+  fireEvent.click(trigger);
+  for (const height of [400, 379, 368, 360]) {
+    moving = height !== 360;
+    size(box, height, 1130);
+    resized(box);
+    expect(detail.getBoundingClientRect().bottom).toBe(height);
+  }
+});
+
+test("a short disclosure remains fully visible after its layout settles", () => {
+  vi.useFakeTimers();
+  try {
+    const { box, column, view } = setup();
+    size(box, 400, 1000);
+    resized(column);
+    const trigger = view.getByRole("button", { name: "Expand Step" });
+    const detail = document.getElementById("step-body")!;
+    let shifted = 0;
+    const rect = (top: number, height: number) =>
+      ({ top, height, bottom: top + height }) as DOMRect;
+    trigger.getBoundingClientRect = () =>
+      rect(960 + shifted - box.scrollTop, 20);
+    detail.getBoundingClientRect = () =>
+      rect(980 + shifted - box.scrollTop, 74);
+
+    fireEvent.click(trigger);
+    size(box, 360, 1130);
+    resized(box);
+    expect(detail.getBoundingClientRect().bottom).toBe(360);
+
+    // Responsive layout can move the detail after the first resize without
+    // changing the scroller or column size a second time.
+    shifted = 19;
+    act(() => vi.advanceTimersToNextFrame());
+    expect(detail.getBoundingClientRect().bottom).toBe(360);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test.each([
   { height: 200, content: 100, expected: "following" },
@@ -165,6 +453,7 @@ test("scrolling up still stops following, and the bottom resumes it", () => {
   size(box, 200, 1400);
   resized(column);
   expect(box.scrollTop).toBe(500);
+  fireEvent.wheel(box, { deltaY: 700 });
   box.scrollTop = 1200;
   fireEvent.scroll(box);
   expect(state()).toBe("following");
@@ -282,6 +571,47 @@ test("reopening a Chat restores where the reader left it", () => {
     if (own) Object.defineProperty(Element.prototype, "scrollTop", own);
   }
   expect(given[0]).toBe(400);
+});
+
+test("reopening after a layout change keeps the same Step in view", () => {
+  let rowTop = 520;
+  const rect = (top: number, height: number) =>
+    ({ top, bottom: top + height, height }) as DOMRect;
+  const layout = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === "box") return rect(0, 200);
+      if (this.dataset.anchor === "step") {
+        const scroll = this.closest<HTMLElement>('[data-testid="box"]')!;
+        return rect(rowTop - scroll.scrollTop, 20);
+      }
+      return rect(0, 0);
+    });
+  try {
+    const before = setup("reopened-step");
+    size(before.box, 200, 1200);
+    resized(before.column);
+    wheelUp(before.box, 500);
+    expect(
+      before.view
+        .getByRole("button", { name: "Expand Step" })
+        .getBoundingClientRect().top,
+    ).toBe(20);
+    before.view.unmount();
+
+    rowTop = 680;
+    const after = setup("reopened-step");
+    size(after.box, 200, 1350);
+    resized(after.column);
+    expect(
+      after.view
+        .getByRole("button", { name: "Expand Step" })
+        .getBoundingClientRect().top,
+    ).toBe(20);
+    expect(after.state()).toBe("stopped");
+  } finally {
+    layout.mockRestore();
+  }
 });
 
 function Folding({ folded }: { folded: boolean }) {

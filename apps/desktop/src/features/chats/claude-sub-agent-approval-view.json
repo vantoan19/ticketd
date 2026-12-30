@@ -381,11 +381,13 @@
       "options": [
         {
           "id": "allow",
-          "label": "Allow once"
+          "label": "Allow once",
+          "approval_scope": "allow_once"
         },
         {
           "id": "deny",
-          "label": "Deny"
+          "label": "Deny",
+          "approval_scope": "deny_once"
         }
       ],
       "free_text": false,

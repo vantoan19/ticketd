@@ -220,6 +220,247 @@ test("extractTurnGitCommits ignores failed commits, dry-runs, and unrelated git 
   expect(extractTurnGitCommits(turn)).toEqual([]);
 });
 
+test("a later benchmark or unrelated command cannot overwrite the reported failed check", () => {
+  const turn = baseTurn({
+    rows: [
+      {
+        kind: "step",
+        key: "commit",
+        step: {
+          kind: "run",
+          target: 'git commit -m "Finish migration"',
+          output: "[main 012abcd] Finish migration",
+          state: "done",
+        },
+      },
+      {
+        kind: "step",
+        key: "check",
+        step: {
+          kind: "run",
+          target: "npm run test:all",
+          state: "failed",
+          exit_code: 1,
+        },
+      },
+      {
+        kind: "step",
+        key: "bench",
+        step: {
+          kind: "run",
+          target: "npm run benchmark",
+          state: "done",
+          exit_code: 0,
+        },
+      },
+    ],
+  });
+
+  expect(extractTurnGitCommits(turn)[0]?.check).toEqual({
+    status: "failed",
+    label: "npm run test:all · failed",
+  });
+});
+
+test.each([
+  ["another Step working folder", "npm test", "/work/unrelated"],
+  [
+    "an explicit directory change",
+    "cd /work/unrelated && npm test",
+    "/work/chat",
+  ],
+  [
+    "a package-manager directory override",
+    "npm test --prefix /work/unrelated",
+    "/work/chat",
+  ],
+  ["the CI job planner", "./scripts/check plan HEAD", "/work/chat"],
+  ["a TypeScript config query", "tsc --showConfig", "/work/chat"],
+  ["TypeScript setup", "tsc --init", "/work/chat"],
+  ["TypeScript build cleanup", "tsc -b --clean", "/work/chat"],
+  ["TypeScript compiler dry-run", "tsc -b -d --dry", "/work/chat"],
+  ["TypeScript version", "tsc --version", "/work/chat"],
+  ["a Cargo test compile without running", "cargo test --no-run", "/work/chat"],
+  ["a Nextest test listing", "cargo nextest list", "/work/chat"],
+  ["an ESLint environment query", "eslint --env-info", "/work/chat"],
+  ["a pytest fixture listing", "pytest --fixtures", "/work/chat"],
+  ["test discovery", "vitest list", "/work/chat"],
+])(
+  "a success from %s leaves the commit without a reported check",
+  (_context, command, folder) => {
+    const turn = baseTurn({
+      rows: [
+        {
+          kind: "step",
+          key: "commit",
+          step: {
+            kind: "run",
+            target: 'git commit -m "Finish migration"',
+            output: "[main 012abcd] Finish migration",
+            folder: "/work/chat",
+            state: "done",
+          },
+        },
+        {
+          kind: "step",
+          key: "later",
+          step: {
+            kind: "run",
+            target: command,
+            folder,
+            state: "done",
+            exit_code: 0,
+          },
+        },
+      ],
+    });
+
+    expect(extractTurnGitCommits(turn)[0]?.check).toBeNull();
+  },
+);
+
+test.each([
+  ["git switch unrelated", "/work/chat", null],
+  ["git checkout --detach 89abcde", "/work/chat", null],
+  ["git -C /work/chat reset --hard HEAD~1", "/work/unrelated", null],
+  ["echo switching && git switch unrelated", "/work/chat", null],
+  ["git pull --ff-only", "/work/chat", null],
+  ["git rebase main", "/work/chat", null],
+  ["git cherry-pick 89abcde", "/work/chat", null],
+  ["git switch unrelated", "/work/unrelated", null],
+  ["git status", "/work/unrelated", "npm test · passed"],
+  ["git status", "/work/chat", "npm test · passed"],
+  ["git status --short", "/work/chat", "npm test · passed"],
+  ["git diff --stat", "/work/chat", "npm test · passed"],
+  ["git bisect start HEAD HEAD~5", "/work/chat", null],
+  ["git checkout alternate -- .", "/work/chat", null],
+  ["git checkout -- fixture.txt", "/work/chat", null],
+  ["git restore --source alternate -- .", "/work/chat", null],
+  ["git stash pop", "/work/chat", null],
+  ["git apply patch.diff", "/work/chat", null],
+  ["git custom-alias", "/work/chat", null],
+  ["cp alternate.ts src/limiter.ts", "/work/chat", null],
+  ["git status > src/limiter.ts", "/work/chat", null],
+  ["git status && git apply patch.diff", "/work/chat", null],
+  ["eslint --fix src", "/work/chat", null],
+])(
+  "attributes later checks only while their checkout is known (%s in %s)",
+  (command, folder, expected) => {
+    const turn = baseTurn({
+      rows: [
+        {
+          kind: "step",
+          key: "commit",
+          step: {
+            kind: "run",
+            target: 'git commit -m "Finish migration"',
+            output: "[main 012abcd] Finish migration",
+            folder: "/work/chat",
+            state: "done",
+          },
+        },
+        {
+          kind: "step",
+          key: "git-command",
+          step: { kind: "run", target: command, folder, state: "done" },
+        },
+        {
+          kind: "step",
+          key: "check",
+          step: {
+            kind: "run",
+            target: "npm test",
+            folder: "/work/chat",
+            state: "done",
+            exit_code: 0,
+          },
+        },
+      ],
+    });
+
+    expect(extractTurnGitCommits(turn)[0]?.check?.label ?? null).toBe(expected);
+  },
+);
+
+test.each(["edit", "create", "delete"] as const)(
+  "a later test cannot credit an earlier commit after a %s Step",
+  (kind) => {
+    const turn = baseTurn({
+      rows: [
+        {
+          kind: "step",
+          key: "commit",
+          step: {
+            kind: "run",
+            target: 'git commit -m "Finish migration"',
+            output: "[main 012abcd] Finish migration",
+            state: "done",
+          },
+        },
+        {
+          kind: "step",
+          key: "mutation",
+          step: { kind, target: "src/limiter.ts", state: "done" },
+        },
+        {
+          kind: "step",
+          key: "check",
+          step: {
+            kind: "run",
+            target: "npm test",
+            state: "done",
+            exit_code: 0,
+          },
+        },
+      ],
+    });
+
+    expect(extractTurnGitCommits(turn)[0]?.check).toBeNull();
+  },
+);
+
+test("a passing lint check cannot clear a failed test for the same commit", () => {
+  const turn = baseTurn({
+    rows: [
+      {
+        kind: "step",
+        key: "commit",
+        step: {
+          kind: "run",
+          target: 'git commit -m "Finish migration"',
+          output: "[main 012abcd] Finish migration",
+          state: "done",
+        },
+      },
+      {
+        kind: "step",
+        key: "test",
+        step: {
+          kind: "run",
+          target: "npm test",
+          state: "failed",
+          exit_code: 1,
+        },
+      },
+      {
+        kind: "step",
+        key: "lint",
+        step: {
+          kind: "run",
+          target: "npm run lint",
+          state: "done",
+          exit_code: 0,
+        },
+      },
+    ],
+  });
+
+  expect(extractTurnGitCommits(turn)[0]?.check).toEqual({
+    status: "failed",
+    label: "npm test · failed",
+  });
+});
+
 test("formatDiffStat uses typographic minus U+2212 and formatGitInspectMeta formats telemetry cleanly", () => {
   expect(formatDiffStat(84, 19)).toBe("+84 \u221219");
   expect(formatDiffStat(84, 19)).not.toContain("-");

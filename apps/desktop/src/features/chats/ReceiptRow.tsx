@@ -6,54 +6,12 @@ import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import type { RecordChange } from "@/features/chats/client";
 import { goneWords } from "@/features/chats/model";
+import { Tooltip } from "@/components/ui/tooltip";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { NoteSentence, RestoreNotes } from "./note-receipt";
-import {
-  WorkspaceEntityCard,
-  type WorkspaceEntityCardProps,
-} from "./WorkspaceEntityCard";
+import { WorkspaceEntityCard } from "./WorkspaceEntityCard";
+import { documentResultWords, receiptLayout } from "./receipt-results";
 import "./rich-blocks.css";
-
-type TicketCardEntry = {
-  reference: string;
-  title?: string | undefined;
-  status?: string | undefined;
-  projectStatus?: WorkspaceEntityCardProps["projectStatus"];
-  summary?: string | undefined;
-};
-
-function ticketCardsFromChanges(changes: RecordChange[]): TicketCardEntry[] {
-  const byRef = new Map<string, TicketCardEntry>();
-  for (const change of changes) {
-    if (change.kind !== "status" && change.kind !== "update") continue;
-    if (change.gone) continue;
-    const existing = byRef.get(change.reference);
-    if (change.kind === "status") {
-      const to = change.to_project_status?.name ?? change.to;
-      const from = change.from_project_status?.name ?? change.from;
-      const transition = from ? `${from} \u2192 ${to}` : to;
-      byRef.set(change.reference, {
-        reference: change.reference,
-        title: change.title,
-        status: change.to,
-        projectStatus: change.to_project_status,
-        summary: existing?.summary ?? transition,
-      });
-    } else {
-      byRef.set(change.reference, {
-        reference: change.reference,
-        ...(existing?.title !== undefined && { title: existing.title }),
-        ...(existing?.status !== undefined && { status: existing.status }),
-        projectStatus: existing?.projectStatus,
-        summary: change.excerpt,
-      });
-    }
-  }
-  return [...byRef.values()];
-}
-
-/** Whole sentences shown on the row before the rest folds under `N more`. */
-const SHOWN = 2;
 
 /** A status change shows its new status's icon, as ticket history does. */
 function ChangeIcon({ change }: { change: RecordChange }) {
@@ -116,6 +74,34 @@ function Sentence({ change }: { change: RecordChange }) {
   );
 }
 
+function DocumentRow({
+  change,
+  search,
+}: {
+  change: Extract<RecordChange, { kind: "document" }>;
+  search: string | undefined;
+}) {
+  const open = useContext(DocumentNavigation);
+  const words = documentResultWords(change);
+  const title = <span className="chat-result-title">{words.title}</span>;
+  return (
+    <div className="chat-result-document" data-chat-search={search}>
+      <RecordLink
+        variant="result"
+        gone={Boolean(change.gone) || !open}
+        aria-label={`Open ${words.title}`}
+        onClick={() => open?.(change.document_id)}
+      >
+        <FileText size={16} aria-hidden />
+        <Tooltip content={words.title} overflowOnly>
+          {title}
+        </Tooltip>{" "}
+        <span className="chat-result-meta">{words.detail}</span>
+      </RecordLink>
+    </div>
+  );
+}
+
 /**
  * What the agent changed in ticketd during a turn, as one 28px row under the
  * response (after the files row): the first sentence's icon, then verb-first
@@ -137,65 +123,73 @@ export function ReceiptRow({
   /** Opens the turn's fold. */
   onMore: () => void;
 }) {
-  const first = changes[0];
-  if (!first) return null;
-  const rest = changes.length - SHOWN;
-  const rewrites = changes.filter((c) => c.kind === "notes_rewritten");
+  if (changes.length === 0) return null;
+  const { documents, shown, rest, ticketCards, ticketRowsReplaceReceipt } =
+    receiptLayout(changes, turnKey);
+  const first = shown[0]?.change;
+  const rewrites = changes.filter(
+    (change) => change.kind === "notes_rewritten",
+  );
   const boards = new Set(rewrites.map((change) => change.board_id)).size;
-  const ticketCards = ticketCardsFromChanges(changes);
   return (
     <div className="chat-records-group">
-      <div className="chat-records">
-        <ChangeIcon change={first} />
-        <span className="chat-records-items">
-          {changes.slice(0, SHOWN).map((change, index) => (
-            <Fragment key={index}>
-              {index > 0 && " · "}
-              <span
-                data-chat-search={
-                  turnKey !== undefined
-                    ? `receipt-change:${turnKey}:${index}`
-                    : undefined
-                }
-              >
-                <Sentence change={change} />
-              </span>
-            </Fragment>
-          ))}
-        </span>
-        {/* Every rewrite, those under "N more" too. A button that the row does
+      {!ticketRowsReplaceReceipt && (first || rest > 0) && (
+        <div className="chat-records">
+          {first && <ChangeIcon change={first} />}
+          <span className="chat-records-items">
+            {shown.map(({ change, search }, index) => (
+              <Fragment key={index}>
+                {index > 0 && " · "}
+                <span data-chat-search={search}>
+                  <Sentence change={change} />
+                </span>
+              </Fragment>
+            ))}
+          </span>
+          {/* Every rewrite, those under "N more" too. A button that the row does
             not explain says what it puts back. */}
-        {rewrites.map((change, index) => (
-          <RestoreNotes
-            key={index}
-            change={change}
-            named={rewrites.length > 1 || change !== first}
-            onBoard={boards > 1}
-          />
-        ))}
-        {rest > 0 && (
-          // Inline text, not a Button: it reads as a link inside the sentence.
-          <button
-            type="button"
-            className="chat-records-ref chat-records-more"
-            onClick={onMore}
-          >
-            {rest} more
-            <ChevronRight size={14} aria-hidden />
-          </button>
-        )}
-      </div>
+          {rewrites.map((change, index) => (
+            <RestoreNotes
+              key={index}
+              change={change}
+              named={rewrites.length > 1 || change !== first}
+              onBoard={boards > 1}
+            />
+          ))}
+          {rest > 0 && (
+            // Inline text, not a Button: it reads as a link inside the sentence.
+            <button
+              type="button"
+              className="chat-records-ref chat-records-more"
+              onClick={onMore}
+            >
+              {rest} more
+              <ChevronRight size={14} aria-hidden />
+            </button>
+          )}
+        </div>
+      )}
+      {documents.map(({ change, search }) => (
+        <DocumentRow key={change.document_id} change={change} search={search} />
+      ))}
       {ticketCards.length > 0 && (
         <div className="rich-entity-list">
           {ticketCards.map((card) => (
-            <WorkspaceEntityCard
+            <div
+              className="chat-result-ticket"
               key={card.reference}
-              reference={card.reference}
-              {...(card.title !== undefined && { title: card.title })}
-              {...(card.status !== undefined && { status: card.status })}
-              projectStatus={card.projectStatus}
-              {...(card.summary !== undefined && { summary: card.summary })}
-            />
+              data-chat-search={card.search}
+            >
+              <WorkspaceEntityCard
+                row
+                searchAnchor={card.search}
+                reference={card.reference}
+                title={card.title}
+                status={card.status}
+                projectStatus={card.projectStatus}
+                summary={card.summary}
+              />
+            </div>
           ))}
         </div>
       )}

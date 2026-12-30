@@ -540,6 +540,15 @@ const requestOptionSchema = z.object({
   label: z.string(),
   description: z.string().nullish(),
   warning: z.string().nullish(),
+  approval_scope: z
+    .enum([
+      "allow_once",
+      "allow_for_session",
+      "allow_always",
+      "deny_once",
+      "deny_always",
+    ])
+    .optional(),
 });
 
 /** One part of a question that has several, or that allows several answers. */

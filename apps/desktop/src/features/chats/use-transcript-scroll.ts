@@ -12,9 +12,16 @@ import { useSteady } from "@/lib/steady";
 
 /** Within this many pixels of the end counts as being at the bottom. */
 const BOTTOM = 8;
+const DISCLOSURE_PREVIEW = 240;
 
-/** Where a Chat was left this session: following, or at a scroll offset. */
-const positions = new Map<string, number | "end">();
+type SavedAnchor = { offset: number; key: string };
+type Anchor = (SavedAnchor & { element?: Element }) | null;
+
+/** A row survives layout changes across reopen. An offset covers unkeyed rows. */
+const positions = new Map<
+  string,
+  { top: number; anchor?: SavedAnchor } | "end"
+>();
 
 /**
  * What rows ask of the reading position: whether the reader follows the end, and
@@ -22,7 +29,7 @@ const positions = new Map<string, number | "end">();
  */
 export type Reading = {
   follows: () => boolean;
-  keep: (element: Element) => void;
+  keep: (element: Element, openedId?: string) => void;
   jump?: (element: HTMLElement, rect?: DOMRect) => void;
 };
 export const ReadingContext = createContext<Reading>({
@@ -30,8 +37,6 @@ export const ReadingContext = createContext<Reading>({
   keep: () => {},
 });
 export const useReading = () => useContext(ReadingContext);
-
-type Anchor = { element: Element; offset: number; key: string } | null;
 
 /** A grouped row can gain earlier members when the history window expands. */
 export function anchorGroup(kind: string, ids: readonly string[]) {
@@ -45,26 +50,39 @@ export function anchorGroup(kind: string, ids: readonly string[]) {
 const atBottom = (box: HTMLElement) =>
   box.scrollHeight - box.scrollTop - box.clientHeight <= BOTTOM;
 
+const readingAnchor = (box: HTMLElement, element: Element) => ({
+  element,
+  offset: element.getBoundingClientRect().top - box.getBoundingClientRect().top,
+  key: element.getAttribute("data-anchor") ?? "",
+});
+
 /**
  * Notes the innermost first visible `[data-anchor]`, and returns the last
  * `[data-seen]` item in view when the window has focus. An anchor with a value
  * is found again if its row is remounted. A grouped row can also match one
  * of its previous members if the grouping changed.
  */
-function note(box: HTMLElement, anchor: { current: Anchor }) {
+function note(
+  box: HTMLElement,
+  anchor: { current: Anchor },
+  keepAnchor: boolean,
+) {
   const top = box.getBoundingClientRect().top;
   const bottom = top + box.clientHeight;
-  anchor.current = null;
-  for (const element of box.querySelectorAll<HTMLElement>("[data-anchor]")) {
-    // Anchors come in document order: past the chosen one's subtree, stop.
-    if (anchor.current && !anchor.current.element.contains(element)) break;
-    const rect = element.getBoundingClientRect();
-    if (rect.bottom > top)
-      anchor.current = {
-        element,
-        offset: rect.top - top,
-        key: element.dataset.anchor ?? "",
-      };
+  if (!keepAnchor) {
+    anchor.current = null;
+    for (const element of box.querySelectorAll<HTMLElement>("[data-anchor]")) {
+      // Anchors come in document order: past the chosen one's subtree, stop.
+      if (anchor.current?.element && !anchor.current.element.contains(element))
+        break;
+      const rect = element.getBoundingClientRect();
+      if (rect.bottom > top)
+        anchor.current = {
+          element,
+          offset: rect.top - top,
+          key: element.dataset.anchor ?? "",
+        };
+    }
   }
   if (!document.hasFocus()) return undefined;
   let last: string | undefined;
@@ -76,7 +94,7 @@ function note(box: HTMLElement, anchor: { current: Anchor }) {
 
 /** The anchor's element, or the row that replaced it under the same key. */
 function anchored(box: HTMLElement, anchor: NonNullable<Anchor>) {
-  if (anchor.element.isConnected) return anchor.element;
+  if (anchor.element?.isConnected) return anchor.element;
   if (!anchor.key) return null;
   for (const element of box.querySelectorAll<HTMLElement>("[data-anchor]"))
     if (
@@ -101,9 +119,74 @@ function restoreAnchor(box: HTMLElement, anchor: NonNullable<Anchor>) {
   return true;
 }
 
+function jumpStripInMotion(box: HTMLElement) {
+  return box.parentElement
+    ?.querySelector(".chat-jump")
+    ?.getAnimations?.()
+    .some((animation) => animation.playState === "running");
+}
+
+function revealDisclosure(
+  box: HTMLElement,
+  trigger: Element,
+  detail: HTMLElement,
+) {
+  const rect = detail.getBoundingClientRect();
+  const bottom = box.getBoundingClientRect().top + box.clientHeight;
+  const triggerTop = trigger.getBoundingClientRect().top;
+  const room = box.clientHeight - Math.max(0, rect.top - triggerTop);
+  const reveal = Math.min(rect.height, DISCLOSURE_PREVIEW, Math.max(0, room));
+  const needed = Math.max(0, rect.top + reveal - bottom);
+  if (needed) box.scrollTop += needed;
+  return needed > 0;
+}
+
+function revealFocusedDisclosure(
+  box: HTMLElement,
+  focused: Element,
+  trigger: Element,
+  detail: HTMLElement,
+) {
+  const top = box.getBoundingClientRect().top + box.clientTop;
+  const height = box.clientHeight;
+  const bottom = top + height;
+  const focus = focused.getBoundingClientRect();
+  if (focus.top >= top && focus.bottom <= bottom) return false;
+  if (focus.height > height && focus.top < bottom && focus.bottom > top)
+    return false;
+
+  const body = detail.getBoundingClientRect();
+  const cardTop = Math.min(
+    trigger.getBoundingClientRect().top,
+    body.top,
+    focus.top,
+  );
+  const cardBottom = Math.max(body.bottom, focus.bottom);
+  const cardFits = cardBottom - cardTop <= height;
+  const targetTop = cardFits ? cardTop : focus.top;
+  const targetBottom = cardFits
+    ? cardBottom
+    : Math.min(focus.bottom, focus.top + height);
+  const offset = box.scrollTop;
+  box.scrollTop += targetTop < top ? targetTop - top : targetBottom - bottom;
+  return box.scrollTop !== offset;
+}
+
 /** Keeps where the Chat is now, for when it reopens this session. */
-const remember = (chatId: string, following: boolean, box: HTMLElement) =>
-  positions.set(chatId, following ? "end" : box.scrollTop);
+function remember(
+  chatId: string,
+  following: boolean,
+  box: HTMLElement,
+  anchor?: Anchor,
+) {
+  const saved = anchor?.key
+    ? { key: anchor.key, offset: anchor.offset }
+    : undefined;
+  positions.set(
+    chatId,
+    following ? "end" : { top: box.scrollTop, ...(saved && { anchor: saved }) },
+  );
+}
 
 /** How long after the reader's wheel, touch or key a scroll counts as theirs. */
 const INPUT_MS = 500;
@@ -111,8 +194,8 @@ const INPUT_MS = 500;
 /**
  * Holds the reading position of the transcript: `root` goes on the scrolling
  * element, `content` on the column inside it, `marker` on the New marker.
- * Following is an intent: it stops only when the reader scrolls up (wheel, touch,
- * keys or the scrollbar) and resumes at the bottom, from `follow()` (Jump to
+ * Following is an intent: opening a disclosure or scrolling up pauses it. It
+ * resumes when the reader scrolls back to the bottom or from `follow()` (Jump to
  * latest, sending, answering), or with End. A smaller offset alone is not the
  * reader: content that shrinks (a dock card leaving, a turn folding) clamps the
  * offset, and its scroll event lands a frame later, often after more content
@@ -144,6 +227,17 @@ export function useTranscriptScroll(
   const [following, setFollowing] = useState(true);
   const follows = useRef(true);
   const anchor = useRef<Anchor>(null);
+  const heldDisclosure = useRef<{
+    trigger: Element;
+    bodyId: string;
+    focusing: boolean;
+  } | null>(null);
+  const disclosure = useRef<{
+    id: string;
+    trigger: Element;
+    height: number;
+    heightBeforeJumpStrip: number | undefined;
+  } | null>(null);
   const awaitingHistoryLayout = useRef(false);
   // The offset after the last scroll, ours or the reader's.
   const lastTop = useRef(0);
@@ -168,8 +262,15 @@ export function useTranscriptScroll(
   useLayoutEffect(() => {
     onReadRef.current = onRead;
   });
-  const read = (box: HTMLElement) => {
-    const last = note(box, anchor);
+  const read = (box: HTMLElement, revealed = false) => {
+    const element = heldDisclosure.current
+      ? anchor.current?.element
+      : undefined;
+    if (!element?.isConnected) heldDisclosure.current = null;
+    if (revealed && element?.isConnected) {
+      anchor.current = readingAnchor(box, element);
+    }
+    const last = note(box, anchor, heldDisclosure.current !== null);
     if (last && last !== told.current) {
       told.current = last;
       onReadRef.current(last);
@@ -183,8 +284,11 @@ export function useTranscriptScroll(
     if (!box || opened.current === chatId) return;
     opened.current = chatId;
     awaitingHistoryLayout.current = false;
+    disclosure.current = null;
     const saved = positions.get(chatId);
     const line = marker.current;
+    anchor.current = null;
+    heldDisclosure.current = null;
     if (line) {
       const lineTop =
         line.getBoundingClientRect().top -
@@ -193,13 +297,21 @@ export function useTranscriptScroll(
       if (box.scrollHeight - lineTop > box.clientHeight)
         box.scrollTop = lineTop - box.clientHeight / 4;
       else box.scrollTop = box.scrollHeight;
-    } else if (typeof saved === "number") box.scrollTop = saved;
-    else box.scrollTop = box.scrollHeight;
-    follows.current = atBottom(box);
+    } else if (saved && saved !== "end") {
+      box.scrollTop = saved.top;
+      if (saved.anchor) {
+        anchor.current = saved.anchor;
+        awaitingHistoryLayout.current = !restoreAnchor(box, saved.anchor);
+      }
+    } else box.scrollTop = box.scrollHeight;
+    follows.current =
+      (line !== null || !saved || saved === "end") && atBottom(box);
     lastTop.current = box.scrollTop;
     lastHeight.current = box.clientHeight;
-    remember(chatId, follows.current, box);
-    read(box);
+    if (!awaitingHistoryLayout.current) {
+      read(box);
+      remember(chatId, follows.current, box, anchor.current);
+    }
     // The opening position decides whether the control shows from the first paint.
     setFollowing(follows.current);
   }, [chatId]);
@@ -212,7 +324,8 @@ export function useTranscriptScroll(
       return;
     awaitingHistoryLayout.current = !restoreAnchor(box, anchor.current);
     lastTop.current = box.scrollTop;
-    if (!awaitingHistoryLayout.current) remember(chatId, follows.current, box);
+    if (!awaitingHistoryLayout.current)
+      remember(chatId, follows.current, box, anchor.current);
   }, [chatId, historyStart]);
 
   // The reader's own scrolling: the wheel up leaves at once, even inside the
@@ -224,24 +337,49 @@ export function useTranscriptScroll(
     const mark = () => {
       input.current = performance.now();
       awaitingHistoryLayout.current = false;
+      disclosure.current = null;
     };
     const wheel = (event: WheelEvent) => {
       mark();
       if (event.deltaY < 0 && box.scrollTop > 0 && follows.current) {
         follows.current = false;
         setFollowing(false);
-        positions.set(chatId, box.scrollTop);
+        remember(chatId, false, box, anchor.current);
       }
     };
     const press = () => {
       pressed.current = true;
       awaitingHistoryLayout.current = false;
+      disclosure.current = null;
     };
     const release = () => {
       if (!pressed.current) return;
       pressed.current = false;
       mark();
     };
+    let focusFrame: number | undefined;
+    const focusInspected = ({ target }: FocusEvent) => {
+      const held = heldDisclosure.current;
+      if (!held || !(target instanceof Element)) return;
+      const body = document.getElementById(held.bodyId);
+      if (target !== held.trigger && !body?.contains(target)) return;
+      const capture = () => {
+        anchor.current = readingAnchor(box, target);
+        lastTop.current = box.scrollTop;
+        remember(chatId, false, box, anchor.current);
+      };
+      // Native focus can scroll the body into view after focusin has fired.
+      capture();
+      held.focusing = true;
+      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+      focusFrame = requestAnimationFrame(() => {
+        focusFrame = undefined;
+        if (heldDisclosure.current !== held) return;
+        held.focusing = false;
+        if (document.activeElement === target) capture();
+      });
+    };
+    box.addEventListener("focusin", focusInspected);
     box.addEventListener("wheel", wheel, { passive: true });
     box.addEventListener("touchmove", mark, { passive: true });
     box.addEventListener("keydown", mark);
@@ -250,6 +388,8 @@ export function useTranscriptScroll(
     window.addEventListener("pointercancel", release);
     return () => {
       detachQuietScroll();
+      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+      box.removeEventListener("focusin", focusInspected);
       box.removeEventListener("wheel", wheel);
       box.removeEventListener("touchmove", mark);
       box.removeEventListener("keydown", mark);
@@ -264,13 +404,74 @@ export function useTranscriptScroll(
   useEffect(() => {
     const box = root.current;
     if (!box || !column || typeof ResizeObserver === "undefined") return;
+    let windowWidth = window.innerWidth;
+    let windowHeight = window.innerHeight;
+    let revealFrame: number | undefined;
+    const cancelRevealFrame = () => {
+      if (revealFrame !== undefined) cancelAnimationFrame(revealFrame);
+      revealFrame = undefined;
+    };
     const observer = new ResizeObserver(() => {
+      // Keep the reading offset for dock and content changes. A smaller
+      // window can otherwise leave the held keyboard focus outside the pane.
+      const windowShrank =
+        window.innerWidth < windowWidth || window.innerHeight < windowHeight;
+      windowWidth = window.innerWidth;
+      windowHeight = window.innerHeight;
+      let revealed = false;
       if (follows.current) {
         box.scrollTop = box.scrollHeight;
         lastTop.current = box.scrollTop;
       } else if (anchor.current) {
         const restored = restoreAnchor(box, anchor.current);
         if (restored) awaitingHistoryLayout.current = false;
+        const opened = disclosure.current;
+        const detail = opened && document.getElementById(opened.id);
+        if (opened && detail && box.contains(detail)) {
+          const rect = detail.getBoundingClientRect();
+          // Loading a diff can append content after the first disclosure resize.
+          // Jump to latest takes space throughout its height transition. Later
+          // dock changes should preserve the offset without revealing again.
+          const jumpStripAppeared =
+            opened.heightBeforeJumpStrip !== undefined &&
+            box.clientHeight < opened.heightBeforeJumpStrip;
+          if (rect.height > opened.height || jumpStripAppeared) {
+            revealed = revealDisclosure(box, opened.trigger, detail);
+            opened.height = rect.height;
+            // A new layout can move the body again before the next paint,
+            // even when the scroller and the column keep the same size.
+            cancelRevealFrame();
+            revealFrame = requestAnimationFrame(() => {
+              revealFrame = undefined;
+              if (disclosure.current !== opened || !box.contains(detail))
+                return;
+              if (revealDisclosure(box, opened.trigger, detail)) {
+                lastTop.current = box.scrollTop;
+                read(box, true);
+                remember(chatId, false, box, anchor.current);
+              }
+              if (jumpStripAppeared && !jumpStripInMotion(box)) {
+                opened.heightBeforeJumpStrip = undefined;
+              }
+              if (
+                opened.height >= DISCLOSURE_PREVIEW &&
+                opened.heightBeforeJumpStrip === undefined
+              ) {
+                disclosure.current = null;
+              }
+            });
+          }
+        }
+        const held = heldDisclosure.current;
+        const focused = anchor.current.element;
+        if (windowShrank && held && focused === document.activeElement) {
+          const body = document.getElementById(held.bodyId);
+          if (body && box.contains(body)) {
+            revealed =
+              revealFocusedDisclosure(box, focused, held.trigger, body) ||
+              revealed;
+          }
+        }
         lastTop.current = box.scrollTop;
       }
       // The scroller's new height is seen here, whether or not a scroll event
@@ -281,13 +482,16 @@ export function useTranscriptScroll(
         lastTop.current = box.scrollTop;
       }
       if (!awaitingHistoryLayout.current) {
-        remember(chatId, follows.current, box);
-        read(box);
+        read(box, revealed);
+        remember(chatId, follows.current, box, anchor.current);
       }
     });
     observer.observe(column);
     observer.observe(box);
-    return () => observer.disconnect();
+    return () => {
+      cancelRevealFrame();
+      observer.disconnect();
+    };
   }, [chatId, column]);
 
   const onScroll = () => {
@@ -297,22 +501,27 @@ export function useTranscriptScroll(
     const grew = box.clientHeight > lastHeight.current;
     lastHeight.current = box.clientHeight;
     const up = top < lastTop.current - 1 && !grew;
+    const down = top > lastTop.current + 1;
     lastTop.current = top;
+    const deliberate = !heldDisclosure.current?.focusing && theirs();
+    if ((up || down) && deliberate) heldDisclosure.current = null;
     // Following stops only when the reader moves up; it resumes at the bottom.
     if (follows.current) {
-      if (up && theirs()) setFollows(false);
-    } else if (!up && atBottom(box)) setFollows(true);
+      if (up && deliberate) setFollows(false);
+    } else if (down && deliberate && atBottom(box)) setFollows(true);
     if (follows.current && !atBottom(box)) {
       box.scrollTop = box.scrollHeight;
       lastTop.current = box.scrollTop;
     }
-    remember(chatId, follows.current, box);
     read(box);
+    remember(chatId, follows.current, box, anchor.current);
   };
 
   const follow = () => {
     const box = root.current;
+    heldDisclosure.current = null;
     awaitingHistoryLayout.current = false;
+    disclosure.current = null;
     setFollows(true);
     if (box) {
       box.scrollTop = box.scrollHeight;
@@ -325,32 +534,49 @@ export function useTranscriptScroll(
   const jump = useSteady((element: HTMLElement, rect?: DOMRect) => {
     const box = root.current;
     if (!box?.contains(element)) return;
+    heldDisclosure.current = null;
     awaitingHistoryLayout.current = false;
+    disclosure.current = null;
     const target = rect?.height ? rect : element.getBoundingClientRect();
     box.scrollTop +=
       target.top - box.getBoundingClientRect().top - box.clientHeight / 4;
     lastTop.current = box.scrollTop;
     const atLiveEdge = atBottom(box);
     setFollows(atLiveEdge);
-    remember(chatId, atLiveEdge, box);
     read(box);
+    remember(chatId, atLiveEdge, box, anchor.current);
   });
 
   /**
-   * The reader opened or closed `element`: while they read further up it stays
-   * where it is, so what they clicked does not move away from them. At the
-   * bottom the transcript keeps following; only scrolling up stops that.
+   * Keep the trigger in place while reading. When it opens, stop following and
+   * make enough of its body visible to begin reading without losing the trigger.
    */
-  const keep = useSteady((element: Element) => {
+  const keep = useSteady((element: Element, openedId?: string) => {
     const box = root.current;
-    if (!box || follows.current) return;
-    const offset =
-      element.getBoundingClientRect().top - box.getBoundingClientRect().top;
-    anchor.current = {
-      element,
-      offset,
-      key: element.getAttribute("data-anchor") ?? "",
-    };
+    if (!box?.contains(element)) return;
+    disclosure.current = openedId
+      ? {
+          id: openedId,
+          trigger: element,
+          height: 0,
+          heightBeforeJumpStrip: follows.current ? box.clientHeight : undefined,
+        }
+      : null;
+    if (openedId) {
+      // Focus or a closing Jump strip may have already moved the transcript.
+      // Its queued scroll event belongs to the position before this inspection.
+      lastTop.current = box.scrollTop;
+      input.current = -Infinity;
+      setFollows(false);
+    }
+    if (follows.current) return;
+    // A settled summary can enter above the disclosure without moving the first visible row.
+    // Keep the inspected row until the reader moves the transcript or jumps to another place.
+    heldDisclosure.current = openedId
+      ? { trigger: element, bodyId: openedId, focusing: false }
+      : null;
+    anchor.current = readingAnchor(box, element);
+    remember(chatId, false, box, anchor.current);
   });
   // Every row reads this: one value for good, so a change to the Chat redraws only its own rows.
   const reading = useMemo<Reading>(

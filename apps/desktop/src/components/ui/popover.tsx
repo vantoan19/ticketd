@@ -50,6 +50,7 @@ function PopoverTrigger({
  * wide as the trigger and 280px. `variant="bar"` holds a row of icon buttons
  * floating over content (the editor's selection bubble): 4px padding, as wide
  * as its buttons. `compact-list` uses 260px for caret block choices.
+ * `compact-activity` is the scrollable surface for grouped work rows.
  * `compact-form` uses an 8px inset and lets its content own scrolling.
  * `form-footer` leaves the padding to PopoverBody so footer rows reach the edges.
  */
@@ -72,6 +73,7 @@ function PopoverContent({
     | "workspace"
     | "list"
     | "compact-list"
+    | "compact-activity"
     | "constrained-list"
     | "status"
     | "bar"
@@ -93,6 +95,7 @@ function PopoverContent({
         className={cn(
           "ui-popover z-50 origin-(--radix-popover-content-transform-origin) outline-hidden",
           variant === "form" && "w-72 p-4",
+          variant === "compact-activity" && "q-scroll",
           (variant === "form-footer" || variant === "workspace") && "w-72",
           className,
         )}

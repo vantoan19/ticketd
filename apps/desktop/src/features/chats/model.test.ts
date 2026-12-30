@@ -311,6 +311,7 @@ test.each<[Step, string, string]>([
     "Used `mcp__linear__get_issue`",
     "",
   ],
+  [step({ kind: "other", target: "TaskOutput" }), "Used TaskOutput", ""],
   [
     step({ kind: "other", target: "ticketd gave Codex this Chat's context" }),
     "ticketd gave Codex this Chat's context",
@@ -324,6 +325,19 @@ test.each<[Step, string, string]>([
 ])("a step reads as one line: %#", (s, row, detail) => {
   expect(line(s)).toBe(row);
   expect(stepWords(s).detail).toBe(detail);
+});
+
+test("a command shows its exit and elapsed time but only names a different folder", () => {
+  const command = step({
+    kind: "run",
+    folder: "/code/web",
+    exit_code: 1,
+    duration_ms: 4000,
+  });
+  expect(stepWords(command, undefined, "/code/web").detail).toBe("Exit 1 · 4s");
+  expect(stepWords(command, undefined, "/code").detail).toBe(
+    "Exit 1 · 4s · in /code/web",
+  );
 });
 
 test("a command shows its first line, and its name says its outcome", () => {

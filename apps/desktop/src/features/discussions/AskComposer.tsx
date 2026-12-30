@@ -719,12 +719,26 @@ export function ContextList({
         </PopoverAnchor>
       ) : (
         <PopoverTrigger asChild>
-          <Button type="button" variant="ghost" size="control">
-            <DesktopIcon name="Paperclip" size="inherit" />
-            {excluded.length
-              ? `Context · ${excluded.length} skipped`
-              : "Context"}
-          </Button>
+          {excluded.length ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="control"
+              aria-label={`Context · ${excluded.length} skipped`}
+            >
+              <DesktopIcon name="BookOpenText" />
+              {excluded.length} skipped
+            </Button>
+          ) : (
+            <IconButton
+              type="button"
+              label="Context"
+              size="icon-compact"
+              tooltipSide="top"
+            >
+              <DesktopIcon name="BookOpenText" />
+            </IconButton>
+          )}
         </PopoverTrigger>
       )}
       <PopoverContent align="end">

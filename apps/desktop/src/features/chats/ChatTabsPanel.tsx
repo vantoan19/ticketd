@@ -484,6 +484,7 @@ export function ChatTabsPanel({
   return (
     <TooltipLayer container={expanded ? panelEl : null}>
       <TabsPanel
+        presentation="chat"
         panelRef={setPanelEl}
         onKeyDown={handlePanelKeyDown}
         open={open}

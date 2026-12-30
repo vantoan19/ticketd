@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  fireEvent,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
@@ -41,6 +47,33 @@ afterEach(() => {
 });
 
 describe("ChatGitCommitCard", () => {
+  test("shows a failed check and commit size before opening the commit with the keyboard", async () => {
+    const user = userEvent.setup();
+    render(
+      <ChatClientContext.Provider value={createMockChatClient()}>
+        <ChatGitCommitCard
+          chatId="c-git"
+          commit={{
+            ...sampleCommit,
+            check: { status: "failed", label: "npm test · 2 failed" },
+          }}
+        />
+      </ChatClientContext.Provider>,
+    );
+
+    const row = screen.getByRole("button", {
+      name: /Add WAL startup performance guard.*a4f2c91.*3 files.*Failed/,
+      expanded: false,
+    });
+    expect(screen.queryByRole("button", { name: "Copy SHA" })).toBeNull();
+    await user.tab();
+    expect(document.activeElement).toBe(row);
+    await user.keyboard("{Enter}");
+    expect(screen.getByText("npm test · 2 failed")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy SHA" })).toBeTruthy();
+    expect(document.activeElement).toBe(row);
+  });
+
   test("distinguishes the commit branch, current checkout and unreported checks", () => {
     render(
       <ChatClientContext.Provider value={createMockChatClient()}>
@@ -63,6 +96,9 @@ describe("ChatGitCommitCard", () => {
       </ChatClientContext.Provider>,
     );
 
+    fireEvent.click(
+      screen.getByRole("button", { name: /Add WAL startup performance guard/ }),
+    );
     expect(screen.getByText("chat-7277")).toBeTruthy();
     expect(screen.queryByText("Checkout")).toBeNull();
     expect(screen.getByText("No checks reported")).toBeTruthy();
@@ -100,7 +136,10 @@ describe("ChatGitCommitCard", () => {
       </ChatClientContext.Provider>,
     );
 
-    expect(screen.getByText("a4f2c91").className).toContain("git-sha-pill");
+    await user.click(
+      screen.getByRole("button", { name: /Add WAL startup performance guard/ }),
+    );
+    expect(screen.getByText("a4f2c91")).toBeTruthy();
     expect(screen.getByText("chat-7277")).toBeTruthy();
     expect(screen.getByText("↑2")).toBeTruthy();
     expect(screen.getByText("Add WAL startup performance guard")).toBeTruthy();
@@ -108,9 +147,7 @@ describe("ChatGitCommitCard", () => {
       screen.getByText("Sets busy_timeout and verifies startup path."),
     ).toBeTruthy();
 
-    const meta = document.querySelector(".git-commit-meta");
-    expect(meta?.textContent).toBe("3 files +84 \u221219");
-    expect(document.querySelector('[data-slot="status-dot"]')).toBeTruthy();
+    expect(screen.getByText("+84 \u221219")).toBeTruthy();
     expect(screen.getByText("Checks passed")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "View diff" }));
@@ -162,6 +199,9 @@ describe("ChatGitCommitCard", () => {
       </ChatClientContext.Provider>,
     );
 
+    await user.click(
+      screen.getByRole("button", { name: /Add WAL startup performance guard/ }),
+    );
     await user.click(screen.getByRole("button", { name: "Open PR ↗" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Couldn't open the pull request");
@@ -207,7 +247,7 @@ describe("ChatGitCommitCard", () => {
       blocks: [],
       changes: [],
     };
-    const { container, rerender } = render(
+    const { rerender } = render(
       <ChatClientContext.Provider value={client}>
         <ChatGitCommitCards
           chat={chat}
@@ -216,7 +256,7 @@ describe("ChatGitCommitCard", () => {
         />
       </ChatClientContext.Provider>,
     );
-    expect(container.querySelector(".git-commit-card")).toBeNull();
+    expect(screen.queryByRole("article")).toBeNull();
 
     const commitTurn: Turn = {
       key: "turn-commit",
@@ -272,7 +312,7 @@ describe("ChatGitCommitCard", () => {
     );
 
     await screen.findByText("b12c34d");
-    expect(screen.getByText("chore: snapshot")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /chore: snapshot/ }));
     await user.click(screen.getByRole("button", { name: "View diff" }));
     expect(openDiff).toHaveBeenCalledWith({
       path: "/repo/ticketd/src/main.rs",
