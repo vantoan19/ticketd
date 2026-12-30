@@ -365,22 +365,15 @@ impl Workspace {
                             references,
                         )?;
                         let previous = current.into_verified();
-                        if previous.is_none() {
-                            crate::connector_calls::policy::require_account_review(
-                                tx,
-                                pending.id.as_str(),
-                            )?;
-                        }
-                        let previous = previous.unwrap_or_default();
                         super::folder::review_folder_permissions(
                             tx,
                             &pending.plugin,
                             &pending.server,
                             &pending.id,
-                            &previous,
+                            previous.as_ref(),
                             &reviewed,
                         )?;
-                        Ok(previous.into_references())
+                        Ok(previous.unwrap_or_default().into_references())
                     },
                 )
             })

@@ -401,6 +401,35 @@ fn a_damaged_plugin_sign_in_keeps_its_neighbor_available_and_can_be_recovered() 
                 &json!({"input": read.shape.input, "output": read.shape.output}),
             )
         });
+        // A successful empty inventory leaves no policy rows. Damage to the
+        // binding must not make the replacement's first read trusted.
+        let begin = |workspace: &Workspace| {
+            workspace
+                .begin_program_connector_sign_in(plugin.clone(), entry("program"), BTreeMap::new())
+                .unwrap()
+        };
+        workspace
+            .complete_program_connector_sign_in(begin(&workspace), &registry, vec![], None)
+            .unwrap();
+        workspace.connection.execute(
+            "UPDATE connector_sign_ins SET plain = 'broken-json' WHERE connector = ?1 AND field = 'binding'",
+            [id("program").as_str()],
+        ).unwrap();
+        workspace
+            .complete_program_connector_sign_in(
+                begin(&workspace),
+                &registry,
+                vec![read.clone()],
+                None,
+            )
+            .unwrap();
+        let added = workspace
+            .connector_tool_setting(&reviews[1])
+            .unwrap()
+            .unwrap();
+        assert_eq!(added.choice, ToolChoice::Block);
+        assert_eq!(added.review.as_deref(), Some("new"));
+
         for (name, review) in ["broken", "program"].into_iter().zip(&reviews) {
             let tools = workspace
                 .review_connector_tools(id(name).as_str(), std::slice::from_ref(review))

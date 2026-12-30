@@ -73,6 +73,7 @@ impl ProgramDescriptor {
                 for arg in &self.args {
                     match arg.as_str() {
                         "exec" | "dlx" => return true,
+                        "x" if command == "npm" => return true,
                         "--" => possible_value = false,
                         option if option.starts_with('-') => {
                             possible_value = !option.contains('=');

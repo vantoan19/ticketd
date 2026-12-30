@@ -521,21 +521,21 @@ impl Workspace {
                             reference,
                         )?;
                         let previous = current.into_verified();
-                        if previous.is_none() {
-                            policy::require_account_review(tx, pending.id.as_str())?;
-                        } else if browser || previous.as_ref().is_some_and(|saved| saved.browser) {
+                        if previous
+                            .as_ref()
+                            .is_some_and(|saved| browser || saved.browser)
+                        {
                             policy::forget_account_grants(tx, pending.id.as_str())?;
                         }
-                        let previous = previous.unwrap_or_default();
                         review_folder_permissions(
                             tx,
                             &pending.plugin,
                             &pending.server,
                             &pending.id,
-                            &previous,
+                            previous.as_ref(),
                             &reviewed,
                         )?;
-                        Ok(previous.into_references())
+                        Ok(previous.unwrap_or_default().into_references())
                     },
                 )
             })
@@ -757,7 +757,7 @@ impl Workspace {
                 }
                 let reviewed = reviewed_folder_tools(&id, &tools);
                 let reference = saved.credential_reference();
-                review_folder_permissions(&tx, plugin, server, &id, &saved, &reviewed)?;
+                review_folder_permissions(&tx, plugin, server, &id, Some(&saved), &reviewed)?;
                 let mut binding = saved.binding.ok_or(ConnectorFailure::Damaged)?;
                 binding.revision = Uuid::new_v4();
                 binding.folder = Some(tools);
@@ -895,12 +895,14 @@ pub(super) fn review_folder_permissions(
     plugin: &ApprovedPlugin,
     server: &str,
     id: &ConnectorId,
-    saved: &Snapshot,
+    saved: Option<&Snapshot>,
     reviewed: &[ReviewedConnectorTool],
 ) -> Result<(), Error> {
+    if saved.is_none() {
+        policy::require_account_review(db, id.as_str())?;
+    }
     let previous = saved
-        .binding
-        .as_ref()
+        .and_then(|snapshot| snapshot.binding.as_ref())
         .and_then(|binding| binding.folder_state.as_ref())
         .map_or(0, |state| state.permissions);
     let (connection, mut tools) = plugin.permission_changes_since(server, previous);
@@ -908,10 +910,14 @@ pub(super) fn review_folder_permissions(
     tools.extend_from_slice(plugin.added_tools(server));
     // A prior successful sign-in may have listed zero tools. Its binding
     // survives a pending refresh even when there are no policy rows.
-    let connected = saved
-        .binding
-        .as_ref()
-        .is_some_and(|binding| binding.folder.is_some());
+    // None denotes a damaged snapshot. A fresh connection has a verified
+    // empty snapshot. Only the latter can receive first-use defaults.
+    let connected = saved.is_none_or(|snapshot| {
+        snapshot
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.folder.is_some())
+    });
     policy::review_plugin(db, id.as_str(), reviewed, true, |name| {
         connected || tools.iter().any(|added| added == name)
     })?;

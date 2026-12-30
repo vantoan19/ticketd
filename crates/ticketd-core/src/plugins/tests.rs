@@ -923,6 +923,8 @@ fn a_program_preview_recognizes_launcher_options_before_the_subcommand() {
     let plugins = ExtensionRegistry::new(storage.path().join("extensions")).plugins();
     for (command, args, expected) in [
         ("npm", vec!["--yes", "exec", "server"], true),
+        ("npm", vec!["x", "--yes", "--", "server"], true),
+        ("npm", vec!["run", "x"], false),
         ("pnpm", vec!["--silent", "dlx", "server"], true),
         (
             "npm",
