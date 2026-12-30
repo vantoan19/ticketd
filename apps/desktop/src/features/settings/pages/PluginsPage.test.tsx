@@ -431,6 +431,148 @@ test("browser sign-in discloses the discovered host, can open again, and ends in
   ).toBeTruthy();
 });
 
+test.each(["succeeds", "fails"])(
+  "opening Notion while the Linear dialog closes starts a new sign-in when Linear %s",
+  async (outcome) => {
+    const connected = { ...linear, status: "connected", uses_browser: true };
+    const result = deferred<typeof connected>();
+    let current = linear;
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "list_plugin_connectors") return [current, notion];
+      if (command === "prepare_plugin_connector_browser") return browserAttempt;
+      if (command === "finish_plugin_connector_browser") return result.promise;
+      return undefined;
+    });
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+    const connectNotion = await screen.findByRole("button", {
+      name: "Connect Notion",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Connect Linear" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Continue in browser" }),
+    );
+
+    let closeLinear: HTMLElement;
+    if (outcome === "succeeds") {
+      current = connected;
+      result.resolve(connected);
+      const success = await screen.findByRole("dialog", {
+        name: "Connected to Linear",
+      });
+      closeLinear = within(success).getByRole("button", { name: "Close" });
+    } else {
+      result.reject({
+        code: "browser_sign_in_denied",
+        message: "Sign-in denied in the browser.",
+      });
+      await screen.findByText(
+        "You or your organization declined this sign-in. Nothing was saved.",
+      );
+      const failure = screen.getByRole("dialog", { name: "Connect Linear" });
+      closeLinear = within(failure).getByRole("button", { name: "Cancel" });
+    }
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // Radix defers close autofocus even when there is no exit animation.
+      fireEvent.click(closeLinear);
+      fireEvent.click(connectNotion);
+      expect(
+        screen.queryByRole("dialog", { name: "Connect Notion" }),
+      ).toBeNull();
+      await act(async () => {
+        await vi.runOnlyPendingTimersAsync();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Connect Notion" }),
+    );
+    expect(document.activeElement).toBe(
+      dialog.getByRole("button", { name: "Use your browser" }),
+    );
+    expect(dialog.queryByRole("alert")).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "prepare_plugin_connector_browser",
+      {
+        connectorId: "notion",
+      },
+    );
+
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(
+      await screen.findByRole("button", { name: "Connect Notion" }),
+    ).toBeTruthy();
+    if (outcome === "succeeds") {
+      expect(
+        await screen.findByRole("button", { name: "More for Linear" }),
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole("button", { name: "Connect Linear" }),
+      ).toBeNull();
+    } else {
+      expect(
+        screen.getByRole("button", { name: "Connect Linear" }),
+      ).toBeTruthy();
+    }
+  },
+);
+
+test("opening connected Notion during Linear's exit keeps Notion details selected", async () => {
+  const connectedNotion = {
+    ...notion,
+    status: "connected",
+    uses_browser: true,
+  };
+  const connectedLinear = {
+    ...linear,
+    status: "connected",
+    uses_browser: true,
+  };
+  let current = linear;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors") return [current, connectedNotion];
+    if (command === "prepare_plugin_connector_browser") return browserAttempt;
+    if (command === "finish_plugin_connector_browser") {
+      current = connectedLinear;
+      return current;
+    }
+    return undefined;
+  });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const openNotion = await screen.findByRole("button", { name: "Notion" });
+  fireEvent.click(screen.getByRole("button", { name: "Connect Linear" }));
+  fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Continue in browser" }),
+  );
+  const success = await screen.findByRole("dialog", {
+    name: "Connected to Linear",
+  });
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.click(within(success).getByRole("button", { name: "Close" }));
+    fireEvent.click(openNotion);
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  const heading = screen.getByRole("heading", { name: "Notion" });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Plugins" }));
+  expect(
+    await screen.findByRole("button", { name: "More for Linear" }),
+  ).toBeTruthy();
+});
+
 test("Notion shows browser consent and the verified workspace without offering an API key", async () => {
   const connected = {
     ...notion,
@@ -492,7 +634,7 @@ test("Jira and Confluence use one site-scoped sign-in and explain organization d
   };
   vi.mocked(invoke)
     .mockResolvedValueOnce([atlassian])
-    .mockResolvedValueOnce({ ...browserAttempt, host: "mcp.atlassian.com" })
+    .mockResolvedValueOnce({ ...browserAttempt, host: "auth.atlassian.com" })
     .mockResolvedValueOnce(undefined)
     .mockRejectedValueOnce({
       code: "atlassian_admin_approval",
@@ -505,7 +647,7 @@ test("Jira and Confluence use one site-scoped sign-in and explain organization d
   );
   expect(screen.getByText(/sites you select at Atlassian/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
-  expect(await screen.findByText("mcp.atlassian.com")).toBeTruthy();
+  expect(await screen.findByText("auth.atlassian.com")).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("prepare_plugin_connector_browser", {
     connectorId: "atlassian",
   });

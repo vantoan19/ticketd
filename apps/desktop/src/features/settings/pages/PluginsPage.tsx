@@ -80,9 +80,12 @@ type FolderRequest = React.ComponentProps<typeof PluginFolderDialog>["request"];
 type Filter = "all" | "connectors" | "plugins";
 type RowAction = RefObject<HTMLButtonElement | null>;
 type Dialog = {
+  id: number;
   connector: PluginConnector;
   action: "connect" | "disconnect" | "share";
+  opener: RowAction;
   open: boolean;
+  updated?: PluginConnector;
 };
 
 export function PluginsPage({
@@ -141,10 +144,12 @@ export function PluginsPage({
     return () => onFolderReviewChange?.(false);
   }, [reviewingFolder, onFolderReviewChange]);
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const dialogOpener = useRef<HTMLButtonElement>(null);
+  const dialogVersion = useRef(0);
+  const afterDialogExit = useRef<((updated?: PluginConnector) => void) | null>(
+    null,
+  );
   const directoryOpener = useRef<RowAction | null>(null);
   const componentOpener = useRef<HTMLButtonElement | null>(null);
-  const savedAfterDialog = useRef<PluginConnector | null>(null);
   const lastFolderRevision = useRef(folderRevision);
   useEffect(() => {
     if (lastFolderRevision.current === folderRevision) return;
@@ -262,17 +267,78 @@ export function PluginsPage({
     }
   }
 
+  function runConnectorAction(
+    connector: PluginConnector,
+    run: (current: PluginConnector) => void,
+  ) {
+    if (!dialog) {
+      run(connector);
+    } else if (!dialog.open) {
+      afterDialogExit.current = (updated) =>
+        run(updated?.id === connector.id ? updated : connector);
+    }
+  }
+
+  function startDialog(
+    connector: PluginConnector,
+    action: Dialog["action"],
+    button: HTMLButtonElement | null,
+  ) {
+    dialogVersion.current += 1;
+    setDialog({
+      id: dialogVersion.current,
+      connector,
+      action,
+      opener: { current: button },
+      open: true,
+    });
+  }
+
   function openDialog(
     connector: PluginConnector,
     action: Dialog["action"],
     button: HTMLButtonElement | null,
   ) {
-    dialogOpener.current = button;
-    setDialog({ connector, action, open: true });
+    runConnectorAction(connector, (current) => {
+      if (
+        action === "connect" &&
+        current !== connector &&
+        hasSavedSignIn(current)
+      ) {
+        setDetailId(current.id);
+      } else {
+        startDialog(current, action, button);
+      }
+    });
   }
 
-  function closeDialog() {
-    setDialog((current) => current && { ...current, open: false });
+  function openConnector(connector: PluginConnector, button: RowAction) {
+    runConnectorAction(connector, (current) => {
+      if (current.plugin_changes_pending && current.plugin_name) {
+        folderOpener.current = button.current;
+        setFolderDetail(current.plugin_name);
+      } else if (current.sign_in === "github_cli") {
+        onOpenSourceControl();
+      } else {
+        directoryOpener.current = button;
+        if (
+          hasSavedSignIn(current) ||
+          (current.id === "linear" && linearSources.length > 0)
+        ) {
+          setDetailId(current.id);
+        } else {
+          startDialog(current, "connect", button.current);
+        }
+      }
+    });
+  }
+
+  function closeDialog(id: number, updated?: PluginConnector) {
+    setDialog((current) =>
+      current?.id === id && current.open
+        ? { ...current, open: false, ...(updated && { updated }) }
+        : current,
+    );
   }
 
   function closeConnectorDetail() {
@@ -347,22 +413,47 @@ export function PluginsPage({
     };
   }
 
-  function saveConnector(updated: PluginConnector) {
-    savedAfterDialog.current = updated;
-    closeDialog();
+  function finishDialog(closing: Dialog) {
+    if (closing.id !== dialogVersion.current) return;
+    dialogVersion.current += 1;
+    setDialog(null);
+    const nextAction = afterDialogExit.current;
+    afterDialogExit.current = null;
+    const { updated } = closing;
+    if (updated) {
+      void wrote({ fills: [updateConnectorDirectory(updated)] });
+      if (updated.status === "disconnected") {
+        if (nextAction) {
+          componentOpener.current = null;
+          setDetailId(null);
+        } else {
+          closeConnectorDetail();
+        }
+      } else if (!nextAction) {
+        setDetailId(updated.id);
+      }
+    }
+    nextAction?.(updated);
   }
 
-  function finishDialog() {
-    setDialog(null);
-    const updated = savedAfterDialog.current;
-    savedAfterDialog.current = null;
-    if (!updated) return;
-    void wrote({ fills: [updateConnectorDirectory(updated)] });
-    if (updated.status === "disconnected") {
-      closeConnectorDetail();
-    } else {
-      setDetailId(updated.id);
-    }
+  function renderConnectorDialog(current: Dialog) {
+    const props = {
+      connector: current.connector,
+      open: current.open,
+      returnFocus: current.opener,
+      onClose: () => closeDialog(current.id),
+      onExitComplete: () => finishDialog(current),
+      onSaved: (updated: PluginConnector) => closeDialog(current.id, updated),
+    };
+    return current.action === "share" ? (
+      <ShareLinearSignInDialog
+        key={current.id}
+        sources={linearSources}
+        {...props}
+      />
+    ) : (
+      <ConnectorDialog key={current.id} action={current.action} {...props} />
+    );
   }
 
   return (
@@ -442,26 +533,7 @@ export function PluginsPage({
                   <ConnectorRow
                     key={connector.id}
                     connector={connector}
-                    onOpen={(button) => {
-                      if (
-                        connector.plugin_changes_pending &&
-                        connector.plugin_name
-                      ) {
-                        folderOpener.current = button.current;
-                        setFolderDetail(connector.plugin_name);
-                      } else if (connector.sign_in === "github_cli") {
-                        onOpenSourceControl();
-                      } else {
-                        directoryOpener.current = button;
-                        if (
-                          hasSavedSignIn(connector) ||
-                          (connector.id === "linear" &&
-                            linearSources.length > 0)
-                        )
-                          setDetailId(connector.id);
-                        else openDialog(connector, "connect", button.current);
-                      }
-                    }}
+                    onOpen={(button) => openConnector(connector, button)}
                     onReconnect={(button, opener) => {
                       directoryOpener.current = button;
                       openDialog(connector, "connect", opener);
@@ -623,28 +695,7 @@ export function PluginsPage({
           })}
         />
       )}
-      {dialog?.action === "share" && (
-        <ShareLinearSignInDialog
-          connector={dialog.connector}
-          sources={linearSources}
-          open={dialog.open}
-          returnFocus={dialogOpener}
-          onClose={closeDialog}
-          onExitComplete={finishDialog}
-          onSaved={saveConnector}
-        />
-      )}
-      {dialog && dialog.action !== "share" && (
-        <ConnectorDialog
-          action={dialog.action}
-          connector={dialog.connector}
-          open={dialog.open}
-          returnFocus={dialogOpener}
-          onClose={closeDialog}
-          onExitComplete={finishDialog}
-          onSaved={saveConnector}
-        />
-      )}
+      {dialog && renderConnectorDialog(dialog)}
     </>
   );
 }
