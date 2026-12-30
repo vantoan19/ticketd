@@ -79,7 +79,11 @@
   border-end-end-radius: 0;
 }
 
-.installed-plugin-row > .ui-button {
+.installed-plugin-actions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   grid-column: -2;
   grid-row: 1;
 }

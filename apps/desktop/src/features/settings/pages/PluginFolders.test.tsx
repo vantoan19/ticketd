@@ -1217,53 +1217,67 @@ test("a saved hosted connector can retry an incomplete refresh after relaunch", 
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("a paused program labels its own connector and the installed plugin", async () => {
-  const tool = {
-    command: "node",
-    args: ["server.js"],
-    cwd: origin,
-    downloads_code: false,
-  };
+const program = {
+  command: "node",
+  args: ["server.js"],
+  cwd: origin,
+  downloads_code: false,
+};
+
+const pausedConnector = {
+  ...connector,
+  name: "Paused program",
+  program,
+  status: "connected",
+  program_stopped: true,
+};
+
+const healthyConnector = {
+  ...pausedConnector,
+  id: "plugin:harbor:healthy",
+  name: "Healthy program",
+  server_name: "healthy",
+  program_stopped: false,
+};
+
+const programPackage = {
+  ...directory,
+  folder: {
+    ...directory.folder,
+    servers: [
+      { ...directory.folder.servers[0], program, type: "stdio" },
+      {
+        ...directory.folder.servers[0],
+        name: "healthy",
+        program,
+        type: "stdio",
+      },
+    ],
+  },
+};
+
+test("a package can retry only its paused program and recovers focus after success", async () => {
+  let paused = true;
+  let attempts = 0;
+  let refuseRetry: (reason: unknown) => void = () => {};
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
       case "list_plugin_connectors":
         return [
-          {
-            ...connector,
-            name: "Paused program",
-            program: tool,
-            status: "connected",
-            program_stopped: true,
-          },
-          {
-            ...connector,
-            id: "plugin:harbor:healthy",
-            name: "Healthy program",
-            server_name: "healthy",
-            program: tool,
-            status: "connected",
-            program_stopped: false,
-          },
+          { ...pausedConnector, program_stopped: paused },
+          healthyConnector,
         ];
       case "list_plugin_folders":
-        return [
-          {
-            ...directory,
-            folder: {
-              ...directory.folder,
-              servers: [
-                { ...directory.folder.servers[0], program: tool },
-                {
-                  ...directory.folder.servers[0],
-                  name: "healthy",
-                  program: tool,
-                },
-              ],
-            },
-          },
-        ];
+        return [programPackage];
       case "list_recent_connector_calls":
         return [];
+      case "retry_program_connector":
+        if (++attempts === 1)
+          return new Promise((_, reject) => {
+            refuseRetry = reject;
+          });
+        paused = false;
+        return;
       default:
         throw new Error(command);
     }
@@ -1271,12 +1285,108 @@ test("a paused program labels its own connector and the installed plugin", async
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
   expect(await screen.findByText("Paused · From Harbor")).toBeTruthy();
   expect(screen.getByText("Look up customers · From Harbor")).toBeTruthy();
+  const packageRow = within(screen.getByRole("list", { name: "Your plugins" }));
+  const openPackage = packageRow.getByRole("button", { name: "Open Harbor" });
+  expect(within(openPackage).getByText(/program keeps crashing/)).toBeTruthy();
+  expect(attempts).toBe(0);
   expect(
-    within(screen.getByRole("button", { name: "Open Harbor" })).getByText(
-      "Paused",
-    ),
+    packageRow.getByRole("button", { name: "More for Harbor" }),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Paused program" }));
+
+  const openConnector = screen.getByRole("button", { name: "Paused program" });
+  fireEvent.click(openConnector);
   expect(screen.getByText(/program stopped repeatedly/)).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to Plugins" }));
+  await waitFor(() => expect(document.activeElement).toBe(openConnector));
+
+  const retry = packageRow.getByRole("button", {
+    name: "Try again for Paused program",
+  });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(retry.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(retry);
+  expect(attempts).toBe(1);
+  await act(async () =>
+    refuseRetry({
+      code: "program_unavailable",
+      message: "Synthetic startup failure",
+    }),
+  );
+  expect(await packageRow.findByRole("alert")).toBeTruthy();
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(
+      packageRow.queryByRole("button", {
+        name: "Try again for Paused program",
+      }),
+    ).toBeNull(),
+  );
+  expect(screen.queryByText("Paused · From Harbor")).toBeNull();
+  expect(packageRow.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(openPackage);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "retry_program_connector"),
+  ).toEqual([
+    ["retry_program_connector", { connectorId }],
+    ["retry_program_connector", { connectorId }],
+  ]);
 });
+
+test.each([
+  [
+    "two paused programs",
+    [pausedConnector, { ...healthyConnector, program_stopped: true }],
+    programPackage,
+    /programs keep crashing/,
+  ],
+  [
+    "a changed package",
+    [pausedConnector],
+    { ...programPackage, changes_pending: true },
+    /Review changes/,
+  ],
+  [
+    "a pending removal",
+    [pausedConnector],
+    { ...programPackage, removal_pending: true },
+    /Removal pending/,
+  ],
+  [
+    "an initial startup failure",
+    [
+      {
+        ...pausedConnector,
+        program_stopped: false,
+        refresh_failure: {
+          code: "program_unavailable",
+          message: "Synthetic startup failure",
+        },
+      },
+    ],
+    programPackage,
+    /Needs a check/,
+  ],
+])(
+  "the directory leaves recovery in details for %s",
+  async (_, connectors, plugin, status) => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "list_plugin_connectors") return connectors;
+      if (command === "list_plugin_folders") return [plugin];
+      throw new Error(command);
+    });
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+    const packageRow = within(
+      await screen.findByRole("list", { name: "Your plugins" }),
+    );
+    expect(await packageRow.findByText(status)).toBeTruthy();
+    expect(packageRow.queryByRole("button", { name: /^Try again/ })).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "retry_program_connector",
+      expect.anything(),
+    );
+  },
+);

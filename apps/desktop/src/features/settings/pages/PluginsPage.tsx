@@ -62,7 +62,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { relativeDateTime } from "@/lib/format";
-import type { PluginConnector } from "@/lib/api/plugins";
+import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
 import type { SourceEntry } from "@/lib/api/sources";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 import {
@@ -873,9 +873,39 @@ function InstalledPluginRow({
   onOpen: (button: HTMLButtonElement | null) => void;
   onShowFolder: () => void;
 }) {
+  const wrote = useWrote();
+  const [retrying, setRetrying] = useState(false);
+  const [retryFailure, setRetryFailure] = useState<FailureDescription | null>(
+    null,
+  );
   const button = useRef<HTMLButtonElement>(null);
   const actionButton = useRef<HTMLButtonElement>(null);
   const { folder } = plugin;
+  const stopped = plugin.changes_pending || plugin.removal_pending;
+  const paused = stopped
+    ? []
+    : (connectors?.filter(
+        (connector) => connector.program && connector.program_stopped,
+      ) ?? []);
+  const pausedConnector = paused.length === 1 ? paused[0] : undefined;
+  const canRetry =
+    pausedConnector?.status === "connected" ||
+    pausedConnector?.status === "session_only";
+
+  async function retry(opener: HTMLButtonElement) {
+    if (!canRetry || retrying) return;
+    setRetrying(true);
+    setRetryFailure(null);
+    try {
+      await pluginsClient.retryFolderConnector(pausedConnector.id);
+      if (document.activeElement === opener) button.current?.focus();
+      await wrote();
+    } catch (reason) {
+      setRetryFailure(describeFailure(reason, "start the plugin program"));
+    } finally {
+      setRetrying(false);
+    }
+  }
   const menuLabel = `More for ${folder.display_name}`;
   const menu = () => (
     <InstalledPluginActions
@@ -897,10 +927,14 @@ function InstalledPluginRow({
             ? "Removal pending"
             : plugin.changes_pending
               ? "Stopped · Review changes"
-              : (connectors?.map(folderConnectorRecovery).find(Boolean)
-                  ?.status ??
-                folder.publisher ??
-                "Publisher not listed")}
+              : paused.length
+                ? paused.length === 1
+                  ? "Paused · Its program keeps crashing"
+                  : "Paused · Its programs keep crashing"
+                : (connectors?.map(folderConnectorRecovery).find(Boolean)
+                    ?.status ??
+                  folder.publisher ??
+                  "Publisher not listed")}
         </DirectoryOpen>
         {folder.servers.length > 0 && (
           <span
@@ -926,7 +960,32 @@ function InstalledPluginRow({
             })}
           </span>
         )}
-        <DirectoryMenu label={menuLabel} buttonRef={actionButton} menu={menu} />
+        <div className="installed-plugin-actions">
+          {canRetry && (
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              aria-label={`Try again for ${pausedConnector.name}`}
+              busy={retrying}
+              onClick={(event) => void retry(event.currentTarget)}
+            >
+              Try again
+            </Button>
+          )}
+          <DirectoryMenu
+            label={menuLabel}
+            buttonRef={actionButton}
+            menu={menu}
+          />
+        </div>
+        {!stopped && retryFailure && (
+          <FailureAlert
+            size="compact"
+            className="relative col-span-full"
+            failure={retryFailure}
+          />
+        )}
       </li>
     </ContextMenuTarget>
   );
