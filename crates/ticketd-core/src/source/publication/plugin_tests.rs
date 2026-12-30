@@ -923,7 +923,7 @@ fn disconnect_between_preflight_and_dispatch_prevents_a_new_program_start() {
 }
 
 #[test]
-fn a_full_question_queue_records_why_publication_was_not_sent() {
+fn approval_admission_failures_record_why_publication_was_not_sent() {
     use crate::connector_calls::{ChangeOwner, ConnectorOutcome};
 
     let tracker = Tracker::new();
@@ -931,82 +931,94 @@ fn a_full_question_queue_records_why_publication_was_not_sent() {
     let (mut workspace, registry) = open(tracker.root.path());
     let engine = registry.engine().unwrap();
     connect(&mut workspace, &registry, &tracker.connection);
-    let caller = chat_caller(&mut workspace, &tracker);
-    let owner = ChangeOwner {
-        chat_id: caller.chat_id.clone(),
-        run_id: None,
-        generation: workspace.chat_change_cursor().unwrap().0,
-    };
-    let turn = workspace
-        .chat(&owner.chat_id)
-        .unwrap()
-        .active_turn
-        .unwrap()
-        .id;
-    let start = workspace
-        .prepare_command_publication(
-            &engine,
-            &registry,
-            command(&tracker, &tracker.reference),
-            caller,
-        )
-        .unwrap();
-    let id = start.approval.unwrap().call_id;
-    let joined = workspace
-        .prepare_command_publication(
-            &engine,
-            &registry,
-            command(&tracker, &tracker.reference),
-            super::PublicationCaller {
-                chat_id: owner.chat_id.clone(),
-                participant_id: None,
-                advice_lead_chat_id: None,
-                run_id: None,
-                agent_id: None,
-            },
-        )
-        .unwrap();
-    assert!(joined.approval.is_none());
-    let failure = super::PublicationApprovalFailure::QuestionQueueFull;
-    assert_eq!(failure.code(), "question_queue_full");
-    start
-        .publication
-        .finish_without_approval(store, || false, failure)
-        .unwrap();
-
-    let reason = "This Chat already has eight open questions.";
-    assert!(matches!(
-        joined.publication.publish(store, &engine, || false, admit_write),
-        Err(crate::Error::Source(crate::source::SourceError::NotSent(message))) if message == reason
-    ));
-
-    let workspace = store().unwrap();
-    let receipt = workspace
-        .connector_change_receipt(&owner.chat_id, &turn, id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(receipt.summary.outcome, ConnectorOutcome::NotMade);
-    assert_eq!(receipt.summary.why.as_deref(), Some(reason));
-    let record = workspace
-        .connector_change_result(&owner, id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        record.next.as_deref(),
-        Some("Wait for an open question to be answered before asking again."),
-    );
-    let notes = workspace
-        .pending_connector_change_notes(&owner.chat_id)
-        .unwrap();
-    assert_eq!(notes.len(), 1);
-    assert!(notes[0].1.ends_with(reason));
-    assert!(
-        workspace
-            .publication_attempts(&tracker.reference)
+    for (failure, reason, next) in [
+        (
+            super::PublicationApprovalFailure::QuestionQueueFull,
+            "This Chat already has eight open questions.",
+            "Wait for an open question to be answered before asking again.",
+        ),
+        (
+            super::PublicationApprovalFailure::PromptNotSaved,
+            "Could not save the approval prompt in the Workspace.",
+            "Check the Workspace before asking again.",
+        ),
+        (
+            super::PublicationApprovalFailure::HostUnavailable,
+            "The Chat could not request publication approval.",
+            "Resume the Chat in ticketd before asking again.",
+        ),
+    ] {
+        let caller = chat_caller(&mut workspace, &tracker);
+        let owner = ChangeOwner {
+            chat_id: caller.chat_id.clone(),
+            run_id: None,
+            generation: workspace.chat_change_cursor().unwrap().0,
+        };
+        let turn = workspace
+            .chat(&owner.chat_id)
             .unwrap()
-            .is_empty()
-    );
-    assert!(tracker.requests().is_empty());
+            .active_turn
+            .unwrap()
+            .id;
+        let start = workspace
+            .prepare_command_publication(
+                &engine,
+                &registry,
+                command(&tracker, &tracker.reference),
+                caller,
+            )
+            .unwrap();
+        let id = start.approval.unwrap().call_id;
+        let joined = workspace
+            .prepare_command_publication(
+                &engine,
+                &registry,
+                command(&tracker, &tracker.reference),
+                super::PublicationCaller {
+                    chat_id: owner.chat_id.clone(),
+                    participant_id: None,
+                    advice_lead_chat_id: None,
+                    run_id: None,
+                    agent_id: None,
+                },
+            )
+            .unwrap();
+        assert!(joined.approval.is_none());
+        start
+            .publication
+            .finish_without_approval(store, || false, failure)
+            .unwrap();
+
+        assert!(matches!(
+            joined.publication.publish(store, &engine, || false, admit_write),
+            Err(crate::Error::Source(crate::source::SourceError::NotSent(message))) if message == reason
+        ));
+
+        let workspace = store().unwrap();
+        let receipt = workspace
+            .connector_change_receipt(&owner.chat_id, &turn, id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.summary.outcome, ConnectorOutcome::NotMade);
+        assert_eq!(receipt.summary.why.as_deref(), Some(reason));
+        let record = workspace
+            .connector_change_result(&owner, id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.next.as_deref(), Some(next),);
+        let notes = workspace
+            .pending_connector_change_notes(&owner.chat_id)
+            .unwrap();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].1.ends_with(reason));
+        assert!(
+            workspace
+                .publication_attempts(&tracker.reference)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(tracker.requests().is_empty());
+    }
     registry.shutdown();
 }
 

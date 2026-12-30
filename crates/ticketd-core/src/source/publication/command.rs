@@ -86,6 +86,8 @@ pub struct PublicationStart {
 pub enum PublicationApprovalFailure {
     DeclinedOrExpired,
     QuestionQueueFull,
+    PromptNotSaved,
+    HostUnavailable,
     Closing,
 }
 
@@ -94,6 +96,8 @@ impl PublicationApprovalFailure {
         match self {
             Self::DeclinedOrExpired => "publication_declined",
             Self::QuestionQueueFull => "question_queue_full",
+            Self::PromptNotSaved => "publication_approval_not_saved",
+            Self::HostUnavailable => "publication_approval_unavailable",
             Self::Closing => "publication_interrupted",
         }
     }
@@ -102,6 +106,8 @@ impl PublicationApprovalFailure {
         match self {
             Self::DeclinedOrExpired => "Publication was declined or its approval expired.",
             Self::QuestionQueueFull => "This Chat already has eight open questions.",
+            Self::PromptNotSaved => "Could not save the approval prompt in the Workspace.",
+            Self::HostUnavailable => "The Chat could not request publication approval.",
             Self::Closing => "ticketd is closing.",
         }
     }
@@ -111,6 +117,8 @@ impl PublicationApprovalFailure {
             Self::QuestionQueueFull => {
                 "Wait for an open question to be answered before asking again."
             }
+            Self::PromptNotSaved => "Check the Workspace before asking again.",
+            Self::HostUnavailable => "Resume the Chat in ticketd before asking again.",
             Self::DeclinedOrExpired | Self::Closing => "Review the ticket before publishing again.",
         }
     }

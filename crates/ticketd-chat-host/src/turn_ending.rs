@@ -60,6 +60,7 @@ impl StopReason {
             | HostError::StorageFailed(_)
             | HostError::InteractionExpired
             | HostError::QuestionQueueFull
+            | HostError::ApprovalPromptNotSaved(_)
             | HostError::SubAgentGone
             | HostError::SubAgentNotStopped(_)
             | HostError::BackgroundTaskGone

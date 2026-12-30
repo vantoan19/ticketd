@@ -87,14 +87,7 @@ async fn answer(
             ),
             None => None,
         };
-        let failure = match answer {
-            Some(Ok(ApprovalDecision::Allow)) => None,
-            Some(Err(HostError::QuestionQueueFull)) => {
-                Some(PublicationApprovalFailure::QuestionQueueFull)
-            }
-            _ => Some(PublicationApprovalFailure::DeclinedOrExpired),
-        };
-        if let Some(failure) = failure {
+        if let Some(failure) = approval_failure(answer) {
             if !matches!(
                 tokio::task::spawn_blocking(move || {
                     broker.finish_publication_without_approval(start.publication, failure)
@@ -143,6 +136,25 @@ async fn answer(
     }
 }
 
+fn approval_failure(
+    answer: Option<Result<ApprovalDecision, HostError>>,
+) -> Option<PublicationApprovalFailure> {
+    use PublicationApprovalFailure::{
+        Closing, DeclinedOrExpired, HostUnavailable, PromptNotSaved, QuestionQueueFull,
+    };
+
+    Some(match answer {
+        Some(Ok(ApprovalDecision::Allow)) => return None,
+        Some(Ok(ApprovalDecision::Deny) | Err(HostError::InteractionExpired)) => DeclinedOrExpired,
+        Some(Err(HostError::QuestionQueueFull)) => QuestionQueueFull,
+        Some(Err(HostError::ApprovalPromptNotSaved(_) | HostError::StorageFailed(_))) => {
+            PromptNotSaved
+        }
+        Some(Err(HostError::Quitting)) => Closing,
+        Some(Ok(ApprovalDecision::AllowForSession) | Err(_)) | None => HostUnavailable,
+    })
+}
+
 fn refuse_automation(chats: &Chats, admission: &CallerAdmission, error: &Error) {
     if admission.identity().run_id.is_some()
         && matches!(
@@ -174,4 +186,42 @@ fn failed(reference: &str, error: Error) -> AppReply {
         error.to_string()
     };
     AppReply::error(error.diagnostic_name(), message)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)] // Assertions fail the test when the result is missing.
+    use super::*;
+
+    #[test]
+    fn unavailable_approvals_keep_their_reason_without_exposing_storage_details() {
+        for (answer, expected_code, expected_message) in [
+            (
+                Some(Err(HostError::ApprovalPromptNotSaved(Box::new(
+                    HostError::StorageFailed("private fixture detail".into()),
+                )))),
+                "publication_approval_not_saved",
+                "Could not save the approval prompt in the Workspace.",
+            ),
+            (
+                None,
+                "publication_approval_unavailable",
+                "The Chat could not request publication approval.",
+            ),
+            (
+                Some(Err(HostError::QuestionQueueFull)),
+                "question_queue_full",
+                "This Chat already has eight open questions.",
+            ),
+            (
+                Some(Ok(ApprovalDecision::Deny)),
+                "publication_declined",
+                "Publication was declined or its approval expired.",
+            ),
+        ] {
+            let failure = approval_failure(answer).unwrap();
+            assert_eq!(failure.code(), expected_code);
+            assert_eq!(failure.message(), expected_message);
+        }
+    }
 }

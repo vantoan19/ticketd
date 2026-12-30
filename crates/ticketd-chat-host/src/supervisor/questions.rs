@@ -101,7 +101,7 @@ impl Supervisor {
             })
             .await;
         if let Err(error) = written {
-            let _ = reply.send(Err(error));
+            let _ = reply.send(Err(HostError::ApprovalPromptNotSaved(Box::new(error))));
             return;
         }
         self.interactions.insert(
@@ -722,6 +722,79 @@ mod shared_limit_tests {
             },
             detail: None,
         })
+    }
+
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)] // Fixture setup and assertions.
+    async fn a_failed_approval_prompt_save_never_displays_the_question() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: folder.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        drop(workspace);
+        let fake = FakeAdapter::codex();
+        let host = crate::ChatHost::new(
+            crate::test_hooks::warm_opener(&path),
+            vec![Arc::new(fake.clone())],
+        )
+        .unwrap();
+        host.continue_after_limit(&chat.id).await.unwrap();
+        timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
+            .await
+            .unwrap();
+        let admission = host
+            .admit_caller(
+                fake.opens()[0].secret,
+                &ticketd_core::app_channel::CallerClaims::default(),
+            )
+            .unwrap();
+
+        let fault = rusqlite::Connection::open(&path).unwrap();
+        fault
+            .execute_batch(
+                "CREATE TRIGGER fail_approval_save BEFORE INSERT ON chat_interactions
+                 BEGIN SELECT RAISE(ABORT, 'fixture approval write failure'); END;",
+            )
+            .unwrap();
+        let approval = approval();
+        let id = approval.interaction_id();
+        let failure = timeout(
+            Duration::from_secs(5),
+            host.ask_connector_approval(admission, approval),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert!(matches!(failure, HostError::ApprovalPromptNotSaved(_)));
+        assert_eq!(
+            failure.to_string(),
+            "Could not save the approval prompt in the Workspace."
+        );
+        assert!(
+            host.live()
+                .get(&chat.id)
+                .is_none_or(|live| live.interactions.is_empty())
+        );
+        let persisted: bool = fault
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM chat_interactions WHERE id = ?1)",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!persisted);
+        let _ = host.quit().await;
     }
 
     #[tokio::test]

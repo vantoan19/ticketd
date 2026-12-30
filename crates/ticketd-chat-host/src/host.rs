@@ -86,6 +86,8 @@ pub enum HostError {
     InteractionExpired,
     #[error("This Chat already has eight open questions.")]
     QuestionQueueFull,
+    #[error("Could not save the approval prompt in the Workspace.")]
+    ApprovalPromptNotSaved(#[source] Box<HostError>),
     #[error("contact with the harness was lost; whether the answer arrived is unknown")]
     ContactLost,
     #[error(
