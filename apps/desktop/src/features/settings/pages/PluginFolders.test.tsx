@@ -91,7 +91,7 @@ test("the narrow plugin navigation label can shorten without losing its full nam
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: `Open ${name}` }));
 
-  expect(screen.getByRole("heading", { name, exact: true })).toBeTruthy();
+  expect(screen.getByRole("heading", { name })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Back to Plugins" })).toBeTruthy();
   const navigation = screen.getByRole("button", {
     name: `${name}, Settings sections`,
