@@ -1188,6 +1188,28 @@ async fn a_replaced_sign_in_keeps_choices_and_fences_stale_reviews() {
     assert!(reconnected.review.is_none());
 }
 
+#[test]
+fn a_fresh_device_has_no_linear_source_sign_ins_to_offer() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = open(&root.path().join("workspace.db"), &Arc::default());
+    let folder = root.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+
+    assert!(
+        workspace
+            .linear_source_sign_in_choices(&registry)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !folder.exists(),
+        "listing connectors should leave a fresh device untouched"
+    );
+
+    std::fs::write(&folder, "not a directory").unwrap();
+    assert!(workspace.linear_source_sign_in_choices(&registry).is_err());
+}
+
 fn bundled_linear(root: &Path) -> crate::source::ExtensionRegistry {
     let registry = crate::source::ExtensionRegistry::new(root.join("extensions"));
     let program = root.join(format!("linear-fixture{}", std::env::consts::EXE_SUFFIX));

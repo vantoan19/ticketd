@@ -1133,6 +1133,15 @@ impl ExtensionRegistry {
         &self,
         provider: &str,
     ) -> Result<Option<(File, String)>, SourceError> {
+        // A fresh device has no registry directory for an approval lock yet.
+        // Only absence can be decided here. Read and verify any registration under the lock.
+        if !self
+            .store
+            .registration_exists(provider)
+            .map_err(storage_error)?
+        {
+            return Ok(None);
+        }
         let guard = approval_lock(&self.store, false)?;
         let record = match self.read_record(provider) {
             Ok(record) => record,
