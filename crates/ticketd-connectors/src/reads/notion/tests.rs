@@ -274,7 +274,7 @@ fn an_async_update_exposes_only_a_status_request_and_projects_the_final_result()
         json!({"object":"async_task","id":"task_123","status":"queued","poll_after_seconds":4,
         "status_url":"https://another-service.example/task_123"}),
     );
-    let poll = connector.poll_change(&queued).unwrap();
+    let poll = connector.poll_change(&change, &queued).unwrap();
     assert_eq!(poll.tool, "notion-get-async-task");
     assert_eq!(poll.input, args(json!({"task_id":"task_123"})));
     assert_eq!(poll.delay, Duration::from_secs(4));
@@ -285,14 +285,19 @@ fn an_async_update_exposes_only_a_status_request_and_projects_the_final_result()
             "object":"async_task","id":"task_123","status":"succeeded","result":result
         }))
     };
-    assert!(connector.change_status_matches(&poll.input, &succeeded(json!({"page_id":BRIEF}))));
+    assert!(connector.change_status_matches(
+        &change,
+        &poll.input,
+        &succeeded(json!({"page_id":BRIEF}))
+    ));
     assert!(!connector.change_status_matches(
+        &change,
         &poll.input,
         &mcp(json!({
             "object":"async_task","id":"task_other","status":"succeeded","result":{"page_id":BRIEF}
         })),
     ));
-    assert!(!connector.change_status_matches(&poll.input, &mcp(json!({"page_id":BRIEF}))));
+    assert!(!connector.change_status_matches(&change, &poll.input, &mcp(json!({"page_id":BRIEF}))));
     let answer = connector
         .project_change(&change, &[], succeeded(json!({"page_id":BRIEF})))
         .unwrap();
@@ -311,11 +316,64 @@ fn an_async_update_exposes_only_a_status_request_and_projects_the_final_result()
     );
     assert!(
         connector
-            .poll_change(&mcp(
+            .poll_change(&change, &mcp(
                 json!({"object":"async_task","id":"https://elsewhere.invalid","status":"queued"})
             ))
             .is_none()
     );
+}
+
+#[test]
+fn notion_update_requires_consistent_page_ids_in_all_reply_parts() {
+    let connector = Notion;
+    let change = connector
+        .prepare_change(
+            UPDATE,
+            args(json!({
+                "page_id":BRIEF, "passages":[{"old":"Current passage.","new":"Revised passage."}]
+            })),
+        )
+        .unwrap();
+    let matching = json!({"page_id":BRIEF});
+    let matching_task = json!({
+        "async_task":{"id":"task_123","status":"succeeded","result":matching}
+    });
+    let different_task = json!({
+        "async_task":{"id":"task_123","status":"succeeded","result":{"page_id":CHILD}}
+    });
+    for (structured, text) in [
+        (matching.clone(), json!({"page_id":CHILD})),
+        (matching_task.clone(), different_task),
+        (matching_task.clone(), json!({"page_id":CHILD})),
+        (
+            matching.clone(),
+            json!({"url":page_link(Uuid::parse_str(CHILD).unwrap())}),
+        ),
+    ] {
+        let result = json!({"structuredContent":structured, "content":[
+            {"type":"text","text":"Update finished"},
+            {"type":"text","text":text.to_string()}
+        ]});
+        assert!(connector.project_change(&change, &[], result).is_err());
+    }
+    let queued = json!({"object":"async_task","id":"task_123","status":"queued"});
+    let poll = connector
+        .poll_change(&change, &mcp(queued.clone()))
+        .unwrap();
+    let wrong_running_page = json!({"structuredContent":queued,"content":[
+        {"type":"text","text":json!({"page_id":CHILD}).to_string()}
+    ]});
+    assert!(
+        connector
+            .poll_change(&change, &wrong_running_page)
+            .is_none()
+    );
+    assert!(!connector.change_status_matches(&change, &poll.input, &wrong_running_page));
+
+    let result = json!({"structuredContent":matching_task,"content":[
+        {"type":"text","text":matching.to_string()}
+    ]});
+    assert!(connector.project_change(&change, &[], result).is_ok());
 }
 
 #[test]

@@ -362,9 +362,19 @@ impl FolderRemote {
                 "These inputs do not give the comparison tool the values it needs to read the item.",
             ));
         }
+        let snapshot_fields = if self.kind(name) == ToolKind::Change {
+            input
+                .keys()
+                .filter(|field| !args.contains_key(*field))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
         Ok(Some(ComparisonSource {
             tool: source.clone().into(),
             input: args,
+            snapshot_fields,
         }))
     }
 }
@@ -533,6 +543,35 @@ impl RemoteConnector for FolderRemote {
         change: &PreparedChange,
         current: ReadAnswer,
     ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
+        let source = change
+            .comparison
+            .as_ref()
+            .ok_or_else(comparison_unavailable)?;
+        if !source.snapshot_fields.is_empty() {
+            let snapshot: Value =
+                serde_json::from_str(&current.text).map_err(|_| comparison_unavailable())?;
+            let complete = |item: &Value| {
+                source
+                    .snapshot_fields
+                    .iter()
+                    .all(|field| item.get(field).is_some())
+            };
+            let structured = &snapshot["structuredContent"];
+            let has_fields = if structured.is_object() {
+                complete(structured)
+            } else {
+                snapshot["text"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter_map(|part| serde_json::from_str::<Value>(part).ok())
+                    .any(|item| complete(&item))
+            };
+            if !has_fields {
+                return Err(comparison_unavailable());
+            }
+        }
         Ok(vec![ConnectorChangePassage {
             before: current.text,
             after: Value::Object(change.input.clone()).to_string(),
@@ -560,10 +599,10 @@ impl RemoteConnector for FolderRemote {
             .collect::<Option<Vec<_>>>()
             .ok_or_else(comparison_unavailable)?;
         let structured = result.get("structuredContent");
-        if structured.is_some_and(|item| !item.is_object()) {
-            return Err(comparison_unavailable());
-        }
-        if contradictory_result(&result)
+        // The MCP envelope signals read failures. Item fields such as
+        // status describe the current value, including failed or canceled.
+        if result.get("isError").and_then(Value::as_bool) == Some(true)
+            || structured.is_some_and(|item| item.as_object().is_none_or(Input::is_empty))
             || (structured.is_none() && !text.iter().any(|part| !part.trim().is_empty()))
         {
             return Err(comparison_unavailable());

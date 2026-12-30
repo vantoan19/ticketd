@@ -31,6 +31,8 @@ pub struct PreparedChange {
 pub struct ComparisonSource {
     pub tool: Cow<'static, str>,
     pub input: Input,
+    /// Plugin change inputs whose existing values must appear in the helper reply.
+    pub snapshot_fields: Vec<String>,
 }
 
 /// Only the explicitly registered development Connector can use this approval.

@@ -1126,11 +1126,16 @@ impl RemoteConnector for RemoteFixture {
         })
     }
 
-    fn change_status_matches(&self, original: &Input, response: &Value) -> bool {
+    fn change_status_matches(
+        &self,
+        _: &PreparedChange,
+        original: &Input,
+        response: &Value,
+    ) -> bool {
         original.get("task_id") == response.pointer("/structuredContent/task_id")
     }
 
-    fn poll_change(&self, result: &Value) -> Option<ChangePoll> {
+    fn poll_change(&self, _: &PreparedChange, result: &Value) -> Option<ChangePoll> {
         let body = result.get("structuredContent")?;
         if body.get("state").is_some() {
             return None;
@@ -1605,6 +1610,50 @@ fn linear_confirmation_rejects_the_wrong_team_and_conflicting_issue_ids() {
             .is_ok()
     );
     assert!(linear.project_change(&create, &[], created(other)).is_err());
+    let create_by_alias = linear
+        .prepare_change(
+            LINEAR_CREATE_ISSUE,
+            Input::from_iter([
+                ("team".into(), json!("Engineering")),
+                ("title".into(), json!("New issue")),
+            ]),
+        )
+        .unwrap();
+    let created_by_alias = |team| {
+        result(json!({
+            "id":other,"identifier":"APP-22","teamId":expected,
+            "team":{"id":team,"name":"Engineering","key":"APP"},
+        }))
+    };
+    assert!(
+        linear
+            .project_change(&create_by_alias, &[], created_by_alias(other))
+            .is_err()
+    );
+    assert!(
+        linear
+            .project_change(&create_by_alias, &[], created_by_alias(expected))
+            .is_ok()
+    );
+
+    let update = linear
+        .prepare_change(
+            UPDATE,
+            Input::from_iter([("id".into(), json!(other)), ("state".into(), json!("Done"))]),
+        )
+        .unwrap();
+    let updated = |state| {
+        result(json!({
+            "id":other,"identifier":"APP-22","status":"Done","state":{"name":state},
+        }))
+    };
+    assert!(
+        linear
+            .project_change(&update, &[], updated("Open"))
+            .is_err()
+    );
+    assert!(linear.project_change(&update, &[], updated("Done")).is_ok());
+
     let commented = |issue| {
         result(json!({
             "id":other,"issueId":expected,"issue":{"id":issue,"identifier":"APP-21"},

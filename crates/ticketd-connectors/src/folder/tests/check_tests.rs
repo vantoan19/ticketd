@@ -25,6 +25,7 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
             "tickets":{"place":"Project"},
             "tools":{
                 "write_change":{"kind":"change","now":"read_now"},
+                "write_add":{"kind":"send","now":"read_now"},
                 "write_other":{"kind":"change","now":"read_check"},
                 "read_check":{"kind":"read"}
             }
@@ -43,7 +44,12 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
         (
             "write_change",
             false,
-            json!({"type":"object","properties":{"id":{"type":"string"}}}),
+            json!({"type":"object","properties":{"id":{"type":"string"},"status":{"type":"string"}}}),
+        ),
+        (
+            "write_add",
+            false,
+            json!({"type":"object","properties":{"id":{"type":"string"},"message":{"type":"string"}}}),
         ),
         ("read_now", true, required("id")),
         ("write_other", false, empty.clone()),
@@ -178,20 +184,20 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
             .any(|tool| tool["tool"] == "read_now" || tool["tool"] == "tickets_me")
     );
 
-    let change = broker
-        .tool_settings(id.as_str())
-        .unwrap()
-        .into_iter()
-        .find(|setting| setting.key.tool == "write_change")
-        .unwrap();
-    broker
-        .choose_tools(
-            id.as_str(),
-            ToolKind::Change,
-            Some(change.key),
-            ToolChoice::Allow,
-        )
-        .unwrap();
+    for (name, kind) in [
+        ("write_change", ToolKind::Change),
+        ("write_add", ToolKind::Send),
+    ] {
+        let setting = broker
+            .tool_settings(id.as_str())
+            .unwrap()
+            .into_iter()
+            .find(|setting| setting.key.tool == name)
+            .unwrap();
+        broker
+            .choose_tools(id.as_str(), kind, Some(setting.key), ToolChoice::Allow)
+            .unwrap();
+    }
 
     let chat = session
         .write(|workspace| {
@@ -374,6 +380,65 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
         "read_now\nread_now\nread_now\n",
         "the comparison was read again and no change was sent",
     );
+    for (mode, tool, input, expected, calls_after) in [
+        (
+            "empty",
+            "write_change",
+            json!({"id":"empty","status":"Open"}),
+            CallState::NotMade,
+            "read_now\n",
+        ),
+        (
+            "title-only",
+            "write_change",
+            json!({"id":"title-only","status":"Open"}),
+            CallState::NotMade,
+            "read_now\n",
+        ),
+        (
+            "failed",
+            "write_change",
+            json!({"id":"failed","status":"Open"}),
+            CallState::Made,
+            "read_now\nread_now\nwrite_change\n",
+        ),
+        (
+            "canceled",
+            "write_change",
+            json!({"id":"canceled","status":"Open"}),
+            CallState::Made,
+            "read_now\nread_now\nwrite_change\n",
+        ),
+        (
+            "title-only",
+            "write_add",
+            json!({"id":"parent","message":"New comment"}),
+            CallState::Made,
+            "read_now\nread_now\nwrite_add\n",
+        ),
+    ] {
+        fs::write(calls.with_file_name("comparison-mode"), mode).unwrap();
+        let previous_calls = fs::read_to_string(&calls).unwrap().len();
+        let command = ConnectorAction::Call {
+            connector: id.as_str().into(),
+            tool: tool.into(),
+            input: input.as_object().unwrap().clone(),
+            set: Vec::new(),
+            again: false,
+        }
+        .command()
+        .unwrap();
+        let reply = broker.clone().answers(admission.clone(), command).await;
+        let AppReply::Success { output } = reply else {
+            panic!("expected change receipt: {reply:?}");
+        };
+        let page: CallPage = serde_json::from_value(output).unwrap();
+        assert_eq!(page.state, expected, "{mode}: {:?}", page.why);
+        assert_eq!(
+            &fs::read_to_string(&calls).unwrap()[previous_calls..],
+            calls_after
+        );
+    }
 }
 
 const PROGRAM: &str = r#"
@@ -405,10 +470,16 @@ while IFS= read -r request; do
                     if [ "$mode" = "binary" ]; then
                         content="$content,"'{"type":"image","data":"AA==","mimeType":"image/png"}'
                     fi
-                    result="{\"content\":[$content],\"structuredContent\":{\"status\":\"$status\"}}"
+                    case "$mode" in
+                        empty) item='{}';;
+                        title-only) item='{"title":"DOC-7"}';;
+                        failed|canceled) item="{\"title\":\"DOC-7\",\"status\":\"$mode\"}";;
+                        *) item="{\"status\":\"$status\"}";;
+                    esac
+                    result="{\"content\":[$content],\"structuredContent\":$item}"
                     printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
                     continue;;
-                write_change) reply='{"id":"DOC-7"}';;
+                write_change|write_add) reply='{"id":"DOC-7"}';;
                 tickets_me) reply='{"id":"fixture","name":"Fixture"}';;
                 tickets_places) reply='{"items":[{"id":"place-1","name":"Fixture Project"}]}';;
                 tickets_list) reply="{\"items\":[$ISSUE]}";;

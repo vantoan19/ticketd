@@ -102,12 +102,17 @@ pub trait RemoteConnector: Send + Sync {
     }
 
     /// Describe a hidden, read-only status check for an admitted change.
-    fn poll_change(&self, _result: &Value) -> Option<ChangePoll> {
+    fn poll_change(&self, _change: &PreparedChange, _result: &Value) -> Option<ChangePoll> {
         None
     }
 
     /// Verify that a status reply still describes the originally admitted task.
-    fn change_status_matches(&self, _original: &Input, _response: &Value) -> bool {
+    fn change_status_matches(
+        &self,
+        _change: &PreparedChange,
+        _original: &Input,
+        _response: &Value,
+    ) -> bool {
         false
     }
 
@@ -665,7 +670,7 @@ impl RemoteRead {
         let mut remaining_polls = 20;
         let mut original_status_input = None;
         while safe_value(&value, &pin.secret, Some(&previous))
-            && let Some(poll) = self.adapter.poll_change(&value)
+            && let Some(poll) = self.adapter.poll_change(&call, &value)
         {
             let original: &Input = original_status_input.get_or_insert_with(|| poll.input.clone());
             if remaining_polls == 0
@@ -701,7 +706,10 @@ impl RemoteRead {
                 }
                 Err(_) => return Delivery::Unconfirmed,
             };
-            if !self.adapter.change_status_matches(original, &response) {
+            if !self
+                .adapter
+                .change_status_matches(&call, original, &response)
+            {
                 return Delivery::Unconfirmed;
             }
             value = response;

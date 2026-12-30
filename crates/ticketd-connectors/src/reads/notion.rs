@@ -229,8 +229,8 @@ impl RemoteConnector for Notion {
         Ok(passages)
     }
 
-    fn poll_change(&self, result: &Value) -> Option<ChangePoll> {
-        if reports_change_failure(result) {
+    fn poll_change(&self, call: &PreparedChange, result: &Value) -> Option<ChangePoll> {
+        if reports_change_failure(result) || wrong_update_page(call, result) {
             return None;
         }
         let body = payload(result)?;
@@ -257,11 +257,17 @@ impl RemoteConnector for Notion {
         })
     }
 
-    fn change_status_matches(&self, original: &Input, response: &Value) -> bool {
+    fn change_status_matches(
+        &self,
+        call: &PreparedChange,
+        original: &Input,
+        response: &Value,
+    ) -> bool {
         let Some(expected) = original.get("task_id").and_then(Value::as_str) else {
             return false;
         };
         !reports_change_failure(response)
+            && !wrong_update_page(call, response)
             && payload(response)
                 .as_ref()
                 .and_then(async_task)
@@ -289,7 +295,7 @@ impl RemoteConnector for Notion {
         _: &[ConnectorChangePassage],
         result: Value,
     ) -> Result<ReadAnswer, ReadError> {
-        if reports_change_failure(&result) {
+        if reports_change_failure(&result) || wrong_update_page(call, &result) {
             return Err(uncertain());
         }
         if call.action == COMMENT_ACTION {
@@ -633,6 +639,7 @@ fn update(input: Input) -> Result<PreparedChange, ReadError> {
     Ok(PreparedChange {
         action: UPDATE_ACTION.into(),
         comparison: Some(ComparisonSource {
+            snapshot_fields: Vec::new(),
             tool: comparison_tool(UPDATE)
                 .ok_or_else(comparison_missing)?
                 .into(),
@@ -713,6 +720,42 @@ fn reports_change_failure(result: &Value) -> bool {
                     contradictory_change(task) || task.get("result").is_some_and(failed)
                 })
         })
+}
+
+fn wrong_update_page(call: &PreparedChange, result: &Value) -> bool {
+    if call.action != UPDATE_ACTION {
+        return false;
+    }
+    let Some(expected) = call
+        .input
+        .get("page_id")
+        .and_then(Value::as_str)
+        .and_then(parse_id)
+    else {
+        return true;
+    };
+    let mismatched_id = |body: &Value| {
+        body.get("page_id")
+            .is_some_and(|id| id.as_str().and_then(parse_id) != Some(expected))
+    };
+    let wrong_page = |body: &Value| {
+        mismatched_id(body)
+            || (body.get("object").and_then(Value::as_str) == Some("page")
+                && body.get("id").is_some()
+                && returned_id(body, "id") != Some(expected))
+            || body
+                .get("url")
+                .is_some_and(|_| returned_page(body, "url") != Some(expected))
+    };
+    super::remote::mcp::result_payloads(result).any(|body| {
+        if let Some(task) = async_task(&body) {
+            mismatched_id(&body)
+                || mismatched_id(task)
+                || task.get("result").is_some_and(wrong_page)
+        } else {
+            wrong_page(&body)
+        }
+    })
 }
 
 fn wrong_comment_page(body: &Value, expected: Uuid) -> bool {

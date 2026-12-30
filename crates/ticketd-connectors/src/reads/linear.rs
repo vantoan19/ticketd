@@ -247,6 +247,7 @@ impl RemoteConnector for LinearTools {
                     id.into(),
                     id.into(),
                     Some(ComparisonSource {
+                        snapshot_fields: Vec::new(),
                         tool: ISSUE.into(),
                         input: Input::from_iter([("id".into(), Value::String(id.into()))]),
                     }),
@@ -368,42 +369,18 @@ impl RemoteConnector for LinearTools {
             return Err(unexpected());
         }
         if let Some(team) = call.input.get("team").and_then(Value::as_str)
-            && let Ok(expected) = Uuid::parse_str(team)
-            && [body.get("teamId"), body.pointer("/team/id")]
-                .into_iter()
-                .flatten()
-                .any(|value| {
-                    value.as_str().and_then(|id| Uuid::parse_str(id).ok()) != Some(expected)
-                })
+            && !matches_returned_ids(team, [body.get("teamId"), body.pointer("/team/id")])
         {
             return Err(unexpected());
         }
-        if let Some(issue) = call.input.get("issueId").and_then(Value::as_str) {
-            let expected_id = Uuid::parse_str(issue).ok();
-            let mut seen_id = expected_id;
-            for returned in [body.get("issueId"), body.pointer("/issue/id")]
-                .into_iter()
-                .flatten()
-            {
-                let actual = returned.as_str().ok_or_else(unexpected)?;
-                if let Ok(actual_id) = Uuid::parse_str(actual) {
-                    // An alias can coexist with a UUID, but the explicit
-                    // UUIDs in one reply must identify the same issue.
-                    if seen_id.is_some_and(|id| id != actual_id) {
-                        return Err(unexpected());
-                    }
-                    seen_id = Some(actual_id);
-                } else if expected_id.is_some() || actual != issue {
-                    return Err(unexpected());
-                }
-            }
-            if expected_id.is_none()
-                && body
-                    .pointer("/issue/identifier")
-                    .is_some_and(|value| value.as_str() != Some(issue))
-            {
-                return Err(unexpected());
-            }
+        if let Some(issue) = call.input.get("issueId").and_then(Value::as_str)
+            && (!matches_returned_ids(issue, [body.get("issueId"), body.pointer("/issue/id")])
+                || (Uuid::parse_str(issue).is_err()
+                    && body
+                        .pointer("/issue/identifier")
+                        .is_some_and(|value| value.as_str() != Some(issue))))
+        {
+            return Err(unexpected());
         }
         for field in ["title", "description", "body"] {
             if let (Some(expected), Some(actual)) = (call.input.get(field), body.get(field))
@@ -412,15 +389,15 @@ impl RemoteConnector for LinearTools {
                 return Err(unexpected());
             }
         }
-        if let Some(expected) = call.input.get("state").and_then(Value::as_str) {
-            let actual = if Uuid::parse_str(expected).is_ok() {
-                body.get("stateId").or_else(|| body.pointer("/state/id"))
-            } else {
-                body.get("status").or_else(|| body.pointer("/state/name"))
-            };
-            if actual.is_some_and(|value| value.as_str() != Some(expected)) {
-                return Err(unexpected());
-            }
+        if let Some(state) = call.input.get("state").and_then(Value::as_str)
+            && (!matches_returned_ids(state, [body.get("stateId"), body.pointer("/state/id")])
+                || (Uuid::parse_str(state).is_err()
+                    && [body.get("status"), body.pointer("/state/name")]
+                        .into_iter()
+                        .flatten()
+                        .any(|value| value.as_str() != Some(state))))
+        {
+            return Err(unexpected());
         }
         let identifier = body
             .get("identifier")
@@ -481,6 +458,27 @@ fn issue_id<'a>(input: &'a Input, field: &str) -> Result<&'a str, ReadError> {
         ));
     }
     Ok(id)
+}
+
+fn matches_returned_ids(target: &str, returned: [Option<&Value>; 2]) -> bool {
+    let expected_id = Uuid::parse_str(target).ok();
+    let mut seen_id = expected_id;
+    returned.into_iter().flatten().all(|value| {
+        let Some(actual) = value.as_str() else {
+            return false;
+        };
+        if let Ok(actual_id) = Uuid::parse_str(actual) {
+            // An alias can coexist with a UUID, but explicit UUIDs in the
+            // same reply must identify the same item.
+            if seen_id.is_some_and(|id| id != actual_id) {
+                return false;
+            }
+            seen_id = Some(actual_id);
+            true
+        } else {
+            expected_id.is_none() && actual == target
+        }
+    })
 }
 
 fn matches_issue(body: &Value, target: &str) -> bool {

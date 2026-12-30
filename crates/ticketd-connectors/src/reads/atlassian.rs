@@ -154,6 +154,7 @@ impl RemoteConnector for Atlassian {
             .map(|(tool, key)| {
                 let target = input.get(key).cloned().ok_or_else(invalid)?;
                 Ok::<_, ReadError>(ComparisonSource {
+                    snapshot_fields: Vec::new(),
                     tool: tool.into(),
                     input: Input::from_iter([
                         ("cloudId".into(), Value::String(site.clone())),
