@@ -116,6 +116,128 @@ async fn binding_checks_yield_to_a_workspace_release_request() {
 }
 
 #[tokio::test]
+async fn change_dispatch_distinguishes_unavailable_binding_from_revoked_tool_choice() {
+    use crate::{
+        ChatObservation, NewChat,
+        connector_calls::{ChangeOwner, ChangeStart, NewChange, ReviewedConnectorTool, ToolChoice},
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&path, &keychain);
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Synthetic").await)
+        .unwrap();
+    let binding = workspace.linear_credentials(ADDRESS).unwrap();
+    let setting = workspace
+        .review_connector_tools(
+            "linear",
+            &[ReviewedConnectorTool::new(
+                "linear",
+                "save_issue",
+                "Save an issue",
+                ToolKind::Change,
+                &serde_json::json!({"type": "object"}),
+            )],
+        )
+        .unwrap()
+        .remove(0);
+    let keys = std::slice::from_ref(&setting.key);
+    workspace
+        .choose_connector_tools(keys, true, ToolChoice::Allow)
+        .unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: root.path().display().to_string(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let turn_id = Uuid::new_v4().to_string();
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::TurnStarted {
+                turn_id: turn_id.clone(),
+                native_turn_id: None,
+                origin: None,
+            }],
+        )
+        .unwrap();
+    let call = NewChange {
+        id: Uuid::new_v4(),
+        owner: ChangeOwner {
+            chat_id: chat.id,
+            run_id: None,
+            generation: workspace.chat_change_cursor().unwrap().0,
+        },
+        turn_id,
+        participant_id: None,
+        agent_id: None,
+        advice_lead_chat_id: None,
+        connector: "linear".into(),
+        tool: setting.key.tool.clone(),
+        review: setting.key.clone(),
+        fingerprint: [0; 32],
+        place: "Fixture project".into(),
+        target: "Fixture issue".into(),
+        again: false,
+    };
+    assert!(matches!(
+        workspace
+            .open_connector_change(&call, false, || true)
+            .unwrap(),
+        ChangeStart::Opened { .. }
+    ));
+    // Exercise the dispatch fence after a durable claim without a provider.
+    workspace
+        .connection
+        .execute(
+            "UPDATE connector_calls SET state = 'sending' WHERE id = ?1",
+            [call.id.to_string()],
+        )
+        .unwrap();
+    assert_eq!(
+        workspace.dispatch_connected_change(&call, None, None, &binding, || "sent"),
+        Ok(Some("sent"))
+    );
+
+    workspace
+        .connection
+        .execute_batch("ALTER TABLE connector_sign_ins RENAME TO sign_ins_unavailable")
+        .unwrap();
+    let unsent = || panic!("a denied change reached transport");
+    assert_eq!(
+        workspace.dispatch_connected_change(&call, None, None, &binding, unsent),
+        Err::<Option<()>, _>(credentials::BINDING_UNAVAILABLE)
+    );
+    workspace
+        .connection
+        .execute_batch("ALTER TABLE sign_ins_unavailable RENAME TO connector_sign_ins")
+        .unwrap();
+    workspace
+        .choose_connector_tools(keys, true, ToolChoice::Block)
+        .unwrap();
+    assert_eq!(
+        workspace.dispatch_connected_change(&call, None, None, &binding, unsent),
+        Ok(None)
+    );
+    workspace
+        .disconnect_plugin_connector(PluginConnectorId::Linear)
+        .unwrap();
+    assert_eq!(
+        workspace.dispatch_connected_change(&call, None, None, &binding, unsent),
+        Err(ConnectorCredentialError::SignInAgain)
+    );
+}
+
+#[tokio::test]
 async fn binding_checks_refuse_a_newer_workspace() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("workspace.sqlite3");

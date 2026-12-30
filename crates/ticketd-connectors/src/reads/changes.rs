@@ -738,13 +738,16 @@ impl ReadBroker {
                             let comparison = comparison_key.as_ref();
                             let effect = || first_permit.while_current(effect);
                             let sent = match &binding {
-                                Some(binding) => workspace.dispatch_connected_change(
-                                    &call, approval, comparison, binding, effect,
-                                ),
+                                Some(binding) => workspace
+                                    .dispatch_connected_change(
+                                        &call, approval, comparison, binding, effect,
+                                    )
+                                    .map_err(remote::mcp::credential_error)?,
                                 None => workspace
-                                    .dispatch_connector_change(&call, approval, comparison, effect),
+                                    .dispatch_connector_change(&call, approval, comparison, effect)
+                                    .map_err(|_| claim_error())?,
                             };
-                            sent.map_err(|_| claim_error())?.ok_or_else(|| ReadError {
+                            sent.ok_or_else(|| ReadError {
                                 code: "dispatch_access_revoked",
                                 ..if call.owner.run_id.is_some() {
                                     automation_blocked()

@@ -12,7 +12,7 @@ use super::{
 use crate::{
     ChatObservation, ChatOwner, ChatToolState, Error, Workspace,
     chats::journal::workspace_generation,
-    connector_setup::ConnectorCredentials,
+    connector_setup::{BINDING_UNAVAILABLE, ConnectorCredentialError, ConnectorCredentials},
     format::{ChangeToken::Unchanged, Table, named::Migration},
 };
 
@@ -472,7 +472,11 @@ impl Workspace {
         comparison: Option<&ConnectorToolKey>,
         effect: impl FnOnce() -> T,
     ) -> Result<Option<T>, Error> {
-        self.dispatch_change_with_binding(call, approval, comparison, None, effect)
+        crate::dispatch::with_current(
+            &self.connection,
+            |db| change_dispatch_allowed(db, call, approval, comparison),
+            effect,
+        )
     }
 
     /// Keep the tested connection current through the first synchronous HTTP effect.
@@ -483,35 +487,23 @@ impl Workspace {
         comparison: Option<&ConnectorToolKey>,
         binding: &ConnectorCredentials,
         effect: impl FnOnce() -> T,
-    ) -> Result<Option<T>, Error> {
-        self.dispatch_change_with_binding(call, approval, comparison, Some(binding), effect)
-    }
-
-    fn dispatch_change_with_binding<T>(
-        &mut self,
-        call: &NewChange,
-        approval: Option<&ConnectorApproval>,
-        comparison: Option<&ConnectorToolKey>,
-        binding: Option<&ConnectorCredentials>,
-        effect: impl FnOnce() -> T,
-    ) -> Result<Option<T>, Error> {
-        crate::dispatch::with_current(
+    ) -> Result<Option<T>, ConnectorCredentialError> {
+        let mut bound = Ok(());
+        let dispatched = crate::dispatch::with_current(
             &self.connection,
             |db| {
-                let allowed = dispatch_allowed(db, call, approval)?;
-                let automation = call.owner.run_id.is_some();
-                let comparison_allowed = match comparison {
-                    Some(key) if automation => automation_allowed(db, call, key)?,
-                    Some(key) => policy::current_choice(db, key)? == ToolChoice::Allow,
-                    None => true,
+                let allowed = change_dispatch_allowed(db, call, approval, comparison)?;
+                bound = if binding.connector().as_str() == call.connector {
+                    binding.check_on(db)
+                } else {
+                    Err(ConnectorCredentialError::SignInAgain)
                 };
-                let bound = binding.is_none_or(|binding| {
-                    binding.connector().as_str() == call.connector && binding.check_on(db).is_ok()
-                });
-                Ok(allowed && comparison_allowed && bound)
+                Ok(allowed && bound.is_ok())
             },
             effect,
-        )
+        );
+        bound?;
+        dispatched.map_err(|_| BINDING_UNAVAILABLE)
     }
 
     pub fn finish_connector_change(
@@ -785,6 +777,21 @@ pub fn save_change_outcome<W: std::borrow::BorrowMut<Workspace>>(
     }
 }
 
+fn change_dispatch_allowed(
+    db: &Connection,
+    call: &NewChange,
+    approval: Option<&ConnectorApproval>,
+    comparison: Option<&ConnectorToolKey>,
+) -> Result<bool, Error> {
+    let allowed = dispatch_allowed(db, call, approval)?;
+    let comparison_allowed = match comparison {
+        Some(key) if call.owner.run_id.is_some() => automation_allowed(db, call, key)?,
+        Some(key) => policy::current_choice(db, key)? == ToolChoice::Allow,
+        None => true,
+    };
+    Ok(allowed && comparison_allowed)
+}
+
 /// The final check is shared with publication. Recheck the exact earlier
 /// outcome that the person saw, under the lock held through the first write.
 pub(crate) fn dispatch_allowed(
@@ -843,9 +850,7 @@ impl Workspace {
         authority: &super::ConnectorReadAuthority<'_>,
         binding: &ConnectorCredentials,
         effect: impl FnOnce() -> T,
-    ) -> Result<Option<T>, crate::connector_setup::ConnectorCredentialError> {
-        use crate::connector_setup::BINDING_UNAVAILABLE;
-
+    ) -> Result<Option<T>, ConnectorCredentialError> {
         let mut bound = Ok(());
         let dispatched = crate::dispatch::with_current(
             &self.connection,
@@ -862,7 +867,7 @@ impl Workspace {
                 bound = if binding.connector().as_str() == authority.key.connector {
                     binding.check_on(db)
                 } else {
-                    Err(crate::connector_setup::ConnectorCredentialError::SignInAgain)
+                    Err(ConnectorCredentialError::SignInAgain)
                 };
                 Ok(allowed && bound.is_ok())
             },
