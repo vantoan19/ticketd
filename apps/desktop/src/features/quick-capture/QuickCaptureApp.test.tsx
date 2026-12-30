@@ -177,10 +177,7 @@ describe("QuickCaptureApp", () => {
     );
   });
 
-  it.each([
-    ["attaches a recording that stopped at the limit", 100, "status"],
-    ["refuses a recording that passed the limit", 2, "alert"],
-  ])("%s and says one thing about it", async (_, uploadLimit, role) => {
+  it("attaches a recording that stopped at the limit and says so", async () => {
     vi.stubGlobal(
       "URL",
       Object.assign(URL, {
@@ -190,13 +187,7 @@ describe("QuickCaptureApp", () => {
     );
     const user = userEvent.setup();
     const client = makeClient({
-      context: vi.fn(async () => ({
-        activeProjectId: null,
-        uploadLimit,
-        interactiveCaptureSupported: false,
-        displayCaptureSupported: true,
-        platform: "windows",
-      })),
+      ...onWindows,
       recordDisplay: vi.fn(async () => ({
         stop: vi.fn(),
         finished: Promise.resolve({
@@ -207,13 +198,8 @@ describe("QuickCaptureApp", () => {
     });
     render(<QuickCaptureApp client={client} />);
     await user.click(await screen.findByRole("button", { name: "Record" }));
-    expect((await screen.findByRole(role)).textContent).toContain("limit");
-    expect(
-      screen.queryByRole(role === "status" ? "alert" : "status"),
-    ).toBeNull();
-    expect(screen.queryAllByText("recording-1.mp4")).toHaveLength(
-      role === "status" ? 1 : 0,
-    );
+    expect((await screen.findByRole("status")).textContent).toContain("limit");
+    screen.getByText("recording-1.mp4");
   });
 
   it.each(["Screenshot", "Record"])(

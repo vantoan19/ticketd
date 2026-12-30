@@ -427,9 +427,7 @@ export function QuickCaptureApp({
       const { file, reachedLimit } = await started.finished;
       setRecording(null);
       await stageFiles([file]);
-      // Over the limit after all, it was refused, and the error says so.
-      if (reachedLimit && file.size <= uploadLimit)
-        setCaptureNotice("recording-limit");
+      if (reachedLimit) setCaptureNotice("recording-limit");
     } catch (reason) {
       setError(failureText(reason, "record the screen"));
     } finally {

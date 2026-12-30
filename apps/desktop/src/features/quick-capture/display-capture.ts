@@ -22,11 +22,9 @@ const MAX_RECORDING_BYTES = 100 * 1024 * 1024;
 const BITS_PER_SECOND = 2_500_000;
 /**
  * WebView2 hands over MP4 data only at a key frame, by default up to ten seconds
- * and several megabytes apart, which is too late to stop at a limit.
+ * and several megabytes apart, which would lose that much at a limit.
  */
 const KEY_FRAME_MS = 1000;
-/** Room for what a busy screen writes between two key frames. */
-const HEADROOM_BYTES = 4 * 1024 * 1024;
 /**
  * MP4 plays everywhere ticketd runs; WebM is what older engines can write. avc3
  * keeps the frame size beside the frames, so a window resized while it is
@@ -108,7 +106,6 @@ export async function startDisplayRecording(
       videoKeyFrameIntervalDuration: KEY_FRAME_MS,
     });
     const limit = Math.min(uploadLimit, MAX_RECORDING_BYTES);
-    const most = Math.max(limit - HEADROOM_BYTES, limit / 2);
     const parts: Blob[] = [];
     let size = 0;
     let reachedLimit = false;
@@ -118,16 +115,19 @@ export async function startDisplayRecording(
     const finished = new Promise<{ file: File; reachedLimit: boolean }>(
       (done, fail) => {
         recorder.ondataavailable = ({ data }) => {
+          // A recording plays up to its last whole piece, so one that does not
+          // fit ends it, and what fitted is kept.
+          reachedLimit ||= size + data.size > limit;
+          if (reachedLimit) return stop();
           parts.push(data);
           size += data.size;
-          if (size >= most && recorder.state !== "inactive") {
-            reachedLimit = true;
-            stop();
-          }
         };
         // An error stops the recorder too, after it hands over what it has.
         recorder.onstop = () => {
           release(stream);
+          // The first piece may hold no pictures yet.
+          if (reachedLimit && parts.length < 2)
+            return fail(new Error("The upload limit is too small to record."));
           if (!size) return fail(new Error("Nothing was recorded."));
           const type = recorder.mimeType.split(";")[0] || "video/webm";
           const extension = type === "video/mp4" ? "mp4" : "webm";

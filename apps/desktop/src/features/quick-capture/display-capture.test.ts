@@ -98,16 +98,26 @@ test.each([
   expect(track.stop).toHaveBeenCalled();
 });
 
-test("a recording stops by itself while it still fits the upload limit", async () => {
-  const recording = await startDisplayRecording(20 * MB);
+test("a recording ends with the last piece that fits the upload limit", async () => {
+  const recording = await startDisplayRecording(5 * MB);
   // Pieces of MP4 come only as often as key frames do.
   expect(FakeRecorder.last.options.videoKeyFrameIntervalDuration).toBe(1000);
-  FakeRecorder.last.write(15.9 * MB);
+  FakeRecorder.last.write(2 * MB);
+  FakeRecorder.last.write(2 * MB);
   expect(FakeRecorder.last.state).toBe("recording");
-  FakeRecorder.last.write(0.3 * MB);
+  FakeRecorder.last.write(2 * MB);
   const { file, reachedLimit } = await recording!.finished;
   expect(reachedLimit).toBe(true);
-  expect(file.size).toBeLessThanOrEqual(20 * MB);
+  // The tail written on stopping would leave a gap before it.
+  expect(file.size).toBe(4 * MB);
+});
+
+test("a limit too small for any picture is reported", async () => {
+  const recording = await startDisplayRecording(MB);
+  const refused = expect(recording!.finished).rejects.toThrow("too small");
+  FakeRecorder.last.write(100);
+  FakeRecorder.last.write(2 * MB);
+  await refused;
 });
 
 test("a window that closes before it is drawn does not leave Screenshot waiting", async () => {
