@@ -159,10 +159,9 @@ fn merge_key(merge: &merge::Merge) -> String {
     format!("{}:{}", merge.target_id, merge.revision_id)
 }
 
-fn readable_merge(manifest: &Manifest, value: &serde_json::Value) -> Option<merge::Merge> {
-    let merge: merge::Merge = serde_json::from_value(value.clone()).ok()?;
+fn merge_is_readable(manifest: &Manifest, merge: &merge::Merge) -> bool {
     if !merge.valid() {
-        return None;
+        return false;
     }
     let has_kept = |file: &str, version: &str| {
         manifest
@@ -171,9 +170,13 @@ fn readable_merge(manifest: &Manifest, value: &serde_json::Value) -> Option<merg
             .and_then(revisions::ManifestHistory::readable)
             .is_some_and(|history| history.has_kept_payload(version))
     };
-    (has_kept(&merge.source.id, &merge.frozen_revision)
-        && has_kept(&merge.target_id, &merge.revision_id))
-    .then_some(merge)
+    has_kept(&merge.source.id, &merge.frozen_revision)
+        && has_kept(&merge.target_id, &merge.revision_id)
+}
+
+fn readable_merge(manifest: &Manifest, value: &serde_json::Value) -> Option<merge::Merge> {
+    let merge: merge::Merge = serde_json::from_value(value.clone()).ok()?;
+    merge_is_readable(manifest, &merge).then_some(merge)
 }
 
 fn attachment_exists(connection: &Connection, id: &str) -> Result<bool, Error> {
@@ -641,14 +644,18 @@ impl Workspace {
             .collect::<Result<_, _>>()?;
         let changed: BTreeSet<&str> = marks.iter().map(|dirty| dirty.id.as_str()).collect();
 
-        let initial_manifest: Manifest =
-            self.shared_file(remote, folder, MANIFEST, manifest, &mut |_| false)?;
-        let histories =
-            self.upload_attachment_histories(remote, folder, manifest, Some(&initial_manifest))?;
-        let local_merges = merge::all(&self.connection)?
+        let loaded_manifest: super::setup::LoadedShared<Manifest> =
+            self.load_shared_file(remote, folder, MANIFEST, manifest)?;
+        let histories = self.upload_attachment_histories(
+            remote,
+            folder,
+            manifest,
+            Some(&loaded_manifest.value),
+        )?;
+        let local_merges: Vec<(String, merge::Merge)> = merge::all(&self.connection)?
             .into_iter()
-            .map(|merge| Ok((merge_key(&merge), serde_json::to_value(&merge)?)))
-            .collect::<Result<Vec<_>, Error>>()?;
+            .map(|merge| (merge_key(&merge), merge))
+            .collect();
         let LocalAttachmentScan {
             rows: mut local_rows,
             renamed,
@@ -669,34 +676,47 @@ impl Workspace {
                     batch_items,
                     |attachment| {
                         // Keep the selected original locator even if Replace moves the current row.
-                        let readable = crate::attachment_previews::open_retained_snapshot_in(
+                        let mut file = match crate::attachment_previews::open_retained_snapshot_in(
                             &root, attachment,
-                        )
-                        .map_err(|error| Error::Attachment(error.message))
-                        .and_then(|(_, mut file)| {
-                            let (sha256, _) = digest(&mut file)?;
-                            Ok((file, sha256))
-                        });
-                        let (mut file, sha256) = match readable {
-                            Ok(readable) => readable,
+                        ) {
+                            Ok((_, file)) => file,
                             // Bytes that are missing or damaged here cannot be offered to
                             // other devices. Report once without blocking the batch.
-                            Err(error) => return Ok(UploadOutcome::Unreadable(error.to_string())),
+                            Err(error) => {
+                                return Ok(UploadOutcome::Unreadable(
+                                    Error::Attachment(error.message).to_string(),
+                                ));
+                            }
                         };
                         let key = RemoteKey::new(RemoteKind::Attachment, attachment.id.clone());
-                        let stored = match remote.write(
+                        let mut computed = None;
+                        let stored = match remote.write_with_digest(
                             folder,
                             &key,
                             &attachment.original_filename,
                             None,
                             &mut file,
+                            None,
+                            &mut computed,
                         ) {
                             Ok(stored) => stored,
                             // Already there, from an interrupted run or another device.
                             Err(RemoteError::PreconditionFailed {
                                 current: Some(stored),
                             }) => *stored,
+                            Err(RemoteError::Other(msg))
+                                if computed.is_none()
+                                    && msg == "cannot read the content to upload" =>
+                            {
+                                return Ok(UploadOutcome::Unreadable(
+                                    Error::Remote(RemoteError::Other(msg)).to_string(),
+                                ));
+                            }
                             Err(error) => return Err(error.into()),
+                        };
+                        let (sha256, _) = match computed {
+                            Some(computed) => computed,
+                            None => digest(&mut file)?,
                         };
                         Ok(UploadOutcome::Stored {
                             sha256,
@@ -760,6 +780,7 @@ impl Workspace {
             }
         }
 
+        let initial_manifest = &loaded_manifest.value;
         let mut held: Vec<(String, Entry)> = Vec::new();
         for (id, local) in &local_rows {
             if local.state.as_deref() != Some("downloaded") || !local.is_original_locator {
@@ -787,21 +808,21 @@ impl Workspace {
         }
         let needs_manifest_write = histories.iter().any(|(id, history)| {
             (history.index_entry(id).is_some() && !initial_manifest.attachments.contains_key(id))
-                || !history.matches_manifest(id, &initial_manifest)
+                || !history.matches_manifest(id, initial_manifest)
         }) || held.iter().any(|(id, entry)| {
             match initial_manifest.attachments.get(id) {
                 None => true,
                 Some(listed) => uploaded.contains(id) && listed.version != entry.version,
             }
-        }) || local_merges.iter().any(|(key, value)| {
-            let Some(merge) = readable_merge(&initial_manifest, value) else {
+        }) || local_merges.iter().any(|(key, merge)| {
+            if !merge_is_readable(initial_manifest, merge) {
                 return false;
-            };
+            }
             let existing = initial_manifest.merges.get(key);
             existing.is_none()
                 || (merge.undone_at.is_some()
                     && existing
-                        .and_then(|value| readable_merge(&initial_manifest, value))
+                        .and_then(|value| readable_merge(initial_manifest, value))
                         .is_some_and(|earlier| earlier.undone_at.is_none()))
         }) || renamed.iter().any(|(id, name)| {
             initial_manifest
@@ -810,11 +831,12 @@ impl Workspace {
                 .is_some_and(|listed| listed.name != *name)
         });
         let manifest: Manifest = if needs_manifest_write {
-            self.shared_file(
+            let mut serialize_error: Option<Error> = None;
+            let committed = self.commit_shared_file(
                 remote,
                 folder,
                 MANIFEST,
-                manifest,
+                loaded_manifest,
                 &mut |manifest: &mut Manifest| {
                     let mut written = false;
                     for (id, history) in &histories {
@@ -843,10 +865,10 @@ impl Workspace {
                             }
                         }
                     }
-                    for (key, value) in &local_merges {
-                        let Some(merge) = readable_merge(manifest, value) else {
+                    for (key, merge) in &local_merges {
+                        if !merge_is_readable(manifest, merge) {
                             continue;
-                        };
+                        }
                         let existing = manifest.merges.get(key);
                         if existing.is_none()
                             || (merge.undone_at.is_some()
@@ -854,8 +876,16 @@ impl Workspace {
                                     .and_then(|value| readable_merge(manifest, value))
                                     .is_some_and(|earlier| earlier.undone_at.is_none()))
                         {
-                            manifest.merges.insert(key.clone(), value.clone());
-                            written = true;
+                            match serde_json::to_value(merge) {
+                                Ok(value) => {
+                                    manifest.merges.insert(key.clone(), value);
+                                    written = true;
+                                }
+                                Err(error) => {
+                                    serialize_error = Some(error.into());
+                                    return false;
+                                }
+                            }
                         }
                     }
                     // A rename is published whether or not the bytes are here.
@@ -869,9 +899,15 @@ impl Workspace {
                     }
                     written
                 },
-            )?
+            )?;
+            if let Some(error) = serialize_error {
+                return Err(error);
+            }
+            committed
+        } else if !loaded_manifest.kept {
+            self.commit_shared_file(remote, folder, MANIFEST, loaded_manifest, &mut |_| false)?
         } else {
-            initial_manifest
+            loaded_manifest.value
         };
 
         // Read-only diff against pre-indexed local rows so idle sync runs never acquire a SQLite write lock.

@@ -1070,11 +1070,29 @@ impl Connector for GithubConnector {
         );
         let comments_url = format!("{base}/comments?per_page=100");
         let events_url = format!("{base}/events?per_page=100");
+        let (comments_items, events_items) = if self.api.is_some() {
+            let (comments_result, events_result) = std::thread::scope(|scope| {
+                let events = scope.spawn(|| self.all_pages(&events_url, &subject));
+                let comments = self.all_pages(&comments_url, &subject);
+                let events = events.join().unwrap_or_else(|_| {
+                    Err(SourceError::Unavailable(
+                        "GitHub events request panicked".into(),
+                    ))
+                });
+                (comments, events)
+            });
+            (comments_result?, events_result?)
+        } else {
+            (
+                self.all_pages(&comments_url, &subject)?,
+                self.all_pages(&events_url, &subject)?,
+            )
+        };
         let mut conversation = Conversation::default();
-        for item in self.all_pages(&comments_url, &subject)? {
+        for item in comments_items {
             conversation.comments.push(translate_comment(&item)?);
         }
-        for item in self.all_pages(&events_url, &subject)? {
+        for item in events_items {
             if let Some(event) = translate_event(&item)? {
                 conversation.events.push(event);
             }

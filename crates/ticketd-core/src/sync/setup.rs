@@ -2007,10 +2007,18 @@ impl Workspace {
             Err(Error::Remote(RemoteError::RateLimited { retry_after })) => *retry_after,
             _ => None,
         };
+        let watermark_before = if outcome.is_ok() {
+            super::engine::matching_clean_upload_watermark(&self.connection)
+        } else {
+            None
+        };
         let (recovery, message) = match outcome {
             Ok(()) => (None, None),
             // Nothing ran, so there is nothing to recover from.
-            Err(error) if before.folder.is_none() => return Err(error),
+            Err(error) if before.folder.is_none() => {
+                super::engine::advance_clean_upload_watermark(&self.connection, None);
+                return Err(error);
+            }
             Err(error) => match &error {
                 // Its sentence is the whole message, and is kept to be shown.
                 Error::Remote(RemoteError::ServiceChanged(said)) => {
@@ -2041,6 +2049,7 @@ impl Workspace {
         if shown {
             touch(&self.connection)?;
         }
+        super::engine::advance_clean_upload_watermark(&self.connection, watermark_before);
         Ok(SyncStatus {
             retry_after,
             ..self.sync_status()?
@@ -2333,41 +2342,21 @@ impl Workspace {
             .flatten())
     }
 
-    /// Read a small JSON file that every device of the folder writes, apply
-    /// `change` to it, and write it back if `change` says it changed anything.
-    ///
-    /// `current` is the file's version in the storage as far as the caller
-    /// knows, `None` when it is not there. When another device wrote first, the
-    /// change is applied again to what that device wrote, so two devices
-    /// writing at once both end up in the file. Where the storage cannot refuse
-    /// a late write (Drive), an entry can still be replaced: `change` is run on
-    /// every sync run, which puts a missing entry back.
-    pub(super) fn shared_file<T: Serialize + DeserializeOwned + Default + SharedFormat>(
-        &mut self,
+    /// Load a shared JSON file from local cache or remote storage without
+    /// persisting or writing it back yet, so callers can inspect and optionally
+    /// mutate it in a single parse via [`Workspace::commit_shared_file`].
+    pub(super) fn load_shared_file<T: DeserializeOwned + Default + SharedFormat>(
+        &self,
         remote: &dyn RemoteStorage,
         folder: &str,
         id: &str,
         current: Option<&str>,
-        change: &mut dyn FnMut(&mut T) -> bool,
-    ) -> Result<T, Error> {
+    ) -> Result<LoadedShared<T>, Error> {
         let key = RemoteKey::new(RemoteKind::Devices, id);
         let format = if id == MANIFEST {
             manifest_pages::FORMAT
         } else {
             SHARED_FORMAT
-        };
-        let fetch = |version: &str| -> Result<Option<T>, Error> {
-            let mut bytes = Vec::new();
-            match remote.download(folder, &key, version, &mut bytes) {
-                Ok(()) => {
-                    if id == MANIFEST {
-                        bytes = manifest_pages::read_root(remote, folder, bytes)?;
-                    }
-                    Ok(Some(read_shared(&bytes, format)?))
-                }
-                Err(RemoteError::NotFound) => Ok(None),
-                Err(error) => Err(error.into()),
-            }
         };
         let cached: Option<(Option<String>, Option<String>)> = self
             .connection
@@ -2380,20 +2369,50 @@ impl Workspace {
         let mut version = current.map(str::to_owned);
         // Whether `sync_files` already keeps `value` as this version of the file.
         let mut kept = false;
-        let mut value: T = match (&version, cached) {
+        let value: T = match (&version, cached) {
             (Some(current), Some((Some(seen), Some(content)))) if *current == seen => {
                 kept = true;
                 read_shared(content.as_bytes(), format)?
             }
-            (Some(current), _) => match fetch(current)? {
-                Some(value) => value,
-                None => {
-                    version = None;
-                    T::default()
+            (Some(current), _) => {
+                match fetch_shared_file(remote, folder, id, &key, format, current)? {
+                    Some(value) => value,
+                    None => {
+                        version = None;
+                        T::default()
+                    }
                 }
-            },
+            }
             (None, _) => T::default(),
         };
+        Ok(LoadedShared {
+            value,
+            version,
+            kept,
+        })
+    }
+
+    /// Apply `change` to an already-loaded shared JSON file, writing it back to
+    /// remote storage and `sync_files` when needed (retrying on concurrent writes).
+    pub(super) fn commit_shared_file<T: Serialize + DeserializeOwned + Default + SharedFormat>(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        id: &str,
+        loaded: LoadedShared<T>,
+        change: &mut dyn FnMut(&mut T) -> bool,
+    ) -> Result<T, Error> {
+        let key = RemoteKey::new(RemoteKind::Devices, id);
+        let supported_format = if id == MANIFEST {
+            manifest_pages::FORMAT
+        } else {
+            SHARED_FORMAT
+        };
+        let LoadedShared {
+            mut value,
+            mut version,
+            mut kept,
+        } = loaded;
         // Each failed attempt means another device got its write in, so a few
         // attempts are plenty for a handful of desktops.
         for _ in 0..5 {
@@ -2422,7 +2441,14 @@ impl Workspace {
                     Ok(file) => version = Some(file.version),
                     Err(RemoteError::PreconditionFailed { current }) => {
                         let read = match &current {
-                            Some(file) => fetch(&fits(id, file)?)?,
+                            Some(file) => fetch_shared_file(
+                                remote,
+                                folder,
+                                id,
+                                &key,
+                                supported_format,
+                                &fits(id, file)?,
+                            )?,
                             None => None,
                         };
                         version = current.map(|file| file.version).filter(|_| read.is_some());
@@ -2450,6 +2476,54 @@ impl Workspace {
             "{id}.json kept changing in the storage; sync will try again"
         ))
         .into())
+    }
+
+    /// Read a small JSON file that every device of the folder writes, apply
+    /// `change` to it, and write it back if `change` says it changed anything.
+    ///
+    /// `current` is the file's version in the storage as far as the caller
+    /// knows, `None` when it is not there. When another device wrote first, the
+    /// change is applied again to what that device wrote, so two devices
+    /// writing at once both end up in the file. Where the storage cannot refuse
+    /// a late write (Drive), an entry can still be replaced: `change` is run on
+    /// every sync run, which puts a missing entry back.
+    pub(super) fn shared_file<T: Serialize + DeserializeOwned + Default + SharedFormat>(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        id: &str,
+        current: Option<&str>,
+        change: &mut dyn FnMut(&mut T) -> bool,
+    ) -> Result<T, Error> {
+        let loaded = self.load_shared_file(remote, folder, id, current)?;
+        self.commit_shared_file(remote, folder, id, loaded, change)
+    }
+}
+
+pub(super) struct LoadedShared<T> {
+    pub(super) value: T,
+    pub(super) version: Option<String>,
+    pub(super) kept: bool,
+}
+
+fn fetch_shared_file<T: DeserializeOwned + Default + SharedFormat>(
+    remote: &dyn RemoteStorage,
+    folder: &str,
+    id: &str,
+    key: &RemoteKey,
+    format: u64,
+    version: &str,
+) -> Result<Option<T>, Error> {
+    let mut bytes = Vec::new();
+    match remote.download(folder, key, version, &mut bytes) {
+        Ok(()) => {
+            if id == MANIFEST {
+                bytes = manifest_pages::read_root(remote, folder, bytes)?;
+            }
+            Ok(Some(read_shared(&bytes, format)?))
+        }
+        Err(RemoteError::NotFound) => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 

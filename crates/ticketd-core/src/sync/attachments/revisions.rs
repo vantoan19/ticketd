@@ -760,27 +760,43 @@ impl Workspace {
                 super::super::engine::transfers::run_batch(
                     chunk,
                     |job| {
-                        let source = crate::attachment_previews::open_retained_snapshot_in(
+                        let mut source = match crate::attachment_previews::open_retained_snapshot_in(
                             &root,
                             &job.snapshot,
-                        )
-                        .map_err(|error| Error::Attachment(error.message))
-                        .and_then(|(_, mut file)| {
-                            let (sha256, size) = digest(&mut file)?;
-                            Ok((file, sha256, size))
-                        });
-                        let (mut source, sha256, size) = match source {
-                            Ok(source) => source,
-                            Err(error) => return Ok(RevisionUploadOutcome::Unreadable(error)),
+                        ) {
+                            Ok((_, file)) => file,
+                            Err(error) => {
+                                return Ok(RevisionUploadOutcome::Unreadable(Error::Attachment(
+                                    error.message,
+                                )));
+                            }
                         };
                         let key = RemoteKey::new(RemoteKind::Attachment, &job.revision.payload_id);
-                        let stored = remote.write(
+                        let mut computed = None;
+                        let stored = match remote.write_with_digest(
                             folder,
                             &key,
                             &job.revision.entry.filename,
                             None,
                             &mut source,
-                        )?;
+                            None,
+                            &mut computed,
+                        ) {
+                            Ok(stored) => stored,
+                            Err(RemoteError::Other(msg))
+                                if computed.is_none()
+                                    && msg == "cannot read the content to upload" =>
+                            {
+                                return Ok(RevisionUploadOutcome::Unreadable(
+                                    RemoteError::Other(msg).into(),
+                                ));
+                            }
+                            Err(error) => return Err(error.into()),
+                        };
+                        let (sha256, size) = match computed {
+                            Some(computed) => computed,
+                            None => digest(&mut source)?,
+                        };
                         Ok(RevisionUploadOutcome::Stored(Entry {
                             name: job.file_display_name.clone(),
                             filename: job.revision.entry.filename.clone(),
@@ -938,24 +954,30 @@ impl Workspace {
         let index = self.read(|workspace| {
             LocalAttachmentIndex::load(&workspace.connection, &candidate_ids, false)
         })?;
-        let mut groups: Vec<PendingAttachmentGroup<'_>> = Vec::new();
+        let mut candidates: Vec<(usize, PendingRevisionDownload<'_>)> = Vec::new();
+        let mut group_count = 0usize;
         for (id, listed) in &manifest.histories {
             let Some(history) = listed.readable() else {
                 continue;
             };
-            let mut jobs = Vec::new();
+            let group_index = group_count;
+            let mut added = false;
             for (revision_id, stored) in &history.entries {
                 if revision_id == &history.current || stored.revision.entry.expired_at.is_some() {
                     continue;
                 }
-                match self.prepare_historical_payload_indexed(id, stored, &index) {
+                match self.prepare_historical_payload_metadata(id, stored, &index) {
                     Ok(Some((snapshot, object))) => {
-                        jobs.push(PendingRevisionDownload {
-                            id,
-                            stored,
-                            object,
-                            snapshot,
-                        });
+                        candidates.push((
+                            group_index,
+                            PendingRevisionDownload {
+                                id,
+                                stored,
+                                object,
+                                snapshot,
+                            },
+                        ));
+                        added = true;
                     }
                     Ok(None) | Err(Error::NotFound(_)) => {}
                     Err(error) if is_unavailable_revision_error(&error) => {
@@ -964,9 +986,34 @@ impl Workspace {
                     Err(error) => return Err(error),
                 }
             }
-            if !jobs.is_empty() {
+            if added {
+                group_count += 1;
+            }
+        }
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let refs: Vec<&crate::Attachment> =
+            candidates.iter().map(|(_, job)| &job.snapshot).collect();
+        let inspected =
+            crate::attachment_previews::inspect_retained_snapshots(&self.connection, &refs, true);
+        let mut groups: Vec<PendingAttachmentGroup<'_>> = Vec::new();
+        let mut current_group_key: Option<usize> = None;
+        for ((group_index, job), outcome) in candidates.into_iter().zip(inspected) {
+            if outcome.is_ok() {
+                continue;
+            }
+            if current_group_key == Some(group_index)
+                && let Some(group) = groups.last_mut()
+            {
+                group.jobs.push(job);
+            } else {
                 let order = groups.len();
-                groups.push(PendingAttachmentGroup { order, jobs });
+                groups.push(PendingAttachmentGroup {
+                    order,
+                    jobs: vec![job],
+                });
+                current_group_key = Some(group_index);
             }
         }
         if groups.is_empty() {
@@ -1139,7 +1186,7 @@ impl Workspace {
         )
     }
 
-    fn prepare_historical_payload_indexed<'a>(
+    fn prepare_historical_payload_metadata<'a>(
         &self,
         id: &str,
         stored: &'a StoredRevision,
@@ -1161,10 +1208,7 @@ impl Workspace {
                 "The file changed while its revision was being fetched.".into(),
             ));
         }
-        if snapshot.quarantined
-            || snapshot.purge_state != crate::AttachmentPurgeState::Retained
-            || attachments::validate_attachment_bytes(&self.connection, &snapshot).is_ok()
-        {
+        if snapshot.quarantined || snapshot.purge_state != crate::AttachmentPurgeState::Retained {
             return Ok(None);
         }
         Ok(Some((snapshot, object)))

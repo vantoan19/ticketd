@@ -1249,6 +1249,50 @@ fn window_skip(before: u8, bytes: &[u8]) -> usize {
     from
 }
 
+/// Counts line breaks (`\n`, `\r\n`, or lone `\r`) across `bytes` using the exact
+/// identity `count('\n') + count('\r') - count("\r\n") - (after_cr && bytes[0] == '\n')`
+/// over fixed 64-byte blocks so LLVM auto-vectorizes the scan with byte accumulators.
+fn count_line_breaks(bytes: &[u8], after_cr: &mut bool) -> u64 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    let mut total = 0u64;
+    let mut prev_cr = *after_cr;
+    let (blocks, remainder) = bytes.as_chunks::<64>();
+    for block in blocks {
+        let mut lf = 0u8;
+        let mut cr = 0u8;
+        for &byte in block {
+            lf += u8::from(byte == b'\n');
+            cr += u8::from(byte == b'\r');
+        }
+        let mut crlf = 0u8;
+        for (&left, &right) in block[..63].iter().zip(&block[1..]) {
+            crlf += u8::from(left == b'\r' && right == b'\n');
+        }
+        let boundary = u8::from(prev_cr && block[0] == b'\n');
+        total += u64::from(lf) + u64::from(cr) - u64::from(crlf) - u64::from(boundary);
+        prev_cr = block[63] == b'\r';
+    }
+    if !remainder.is_empty() {
+        let mut lf = 0u64;
+        let mut cr = 0u64;
+        for &byte in remainder {
+            lf += u64::from(byte == b'\n');
+            cr += u64::from(byte == b'\r');
+        }
+        let mut crlf = 0u64;
+        for (&left, &right) in remainder.iter().zip(&remainder[1..]) {
+            crlf += u64::from(left == b'\r' && right == b'\n');
+        }
+        let boundary = u64::from(prev_cr && remainder[0] == b'\n');
+        total += lf + cr - crlf - boundary;
+        prev_cr = remainder[remainder.len() - 1] == b'\r';
+    }
+    *after_cr = prev_cr;
+    total
+}
+
 /// The number of the first line `read_text_window` shows: 1 for a whole file, otherwise the
 /// lines before the tail plus one, so a log's end keeps the file's own line numbers.
 fn text_window_first_line(mut file: File, whole: u64, tail: u64) -> Result<u64, Error> {
@@ -1278,14 +1322,7 @@ fn text_window_first_line(mut file: File, whole: u64, tail: u64) -> Result<u64, 
             break;
         }
         // A line ends at \n, \r\n or a lone \r, as the viewer splits it.
-        for byte in &buffer[..read] {
-            breaks += match byte {
-                b'\n' => u64::from(!after_cr),
-                b'\r' => 1,
-                _ => 0,
-            };
-            after_cr = *byte == b'\r';
-        }
+        breaks += count_line_breaks(&buffer[..read], &mut after_cr);
         remaining -= read as u64;
     }
     Ok(breaks + 1)
@@ -1716,6 +1753,10 @@ pub(crate) fn inspect_retained_snapshots(
 ) -> Vec<Result<RetainedLocation, SnapshotFailure>> {
     if attachments.is_empty() {
         return Vec::new();
+    }
+    #[cfg(test)]
+    if open {
+        OPENED.with(|opened| opened.set(opened.get() + attachments.len()));
     }
     let canonical_root = match canonical_attachment_root(connection) {
         Ok(root) => root,

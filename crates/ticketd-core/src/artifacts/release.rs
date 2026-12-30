@@ -518,13 +518,7 @@ fn survey(connection: &Connection, artifact_id: &str) -> Result<ArtifactCleanup,
         )?
         .query_map([artifact_id], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
-    let pinned_versions: HashSet<String> = connection
-        .prepare_cached(
-            "SELECT DISTINCT version_id FROM artifact_references
-             WHERE artifact_id = ?1 AND version_id <> ''",
-        )?
-        .query_map([artifact_id], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
+    let pinned_by = artifact_links::pinned_by_artifact(connection, artifact_id)?;
     let mut discussed_versions = HashSet::<String>::new();
     {
         let mut stmt = connection.prepare_cached(
@@ -575,14 +569,13 @@ fn survey(connection: &Connection, artifact_id: &str) -> Result<ArtifactCleanup,
             if accepted_versions.contains(id) {
                 reasons.push(reason(Code::Accepted, "was accepted"));
             }
-            if pinned_versions.contains(id) {
-                let owners = artifact_links::pinned_by(connection, artifact_id, id)?;
-                if !owners.is_empty() {
-                    reasons.push(reason(
-                        Code::Pinned,
-                        format!("is pinned by {}", owners.join(", ")),
-                    ));
-                }
+            if let Some(owners) = pinned_by.get(id)
+                && !owners.is_empty()
+            {
+                reasons.push(reason(
+                    Code::Pinned,
+                    format!("is pinned by {}", owners.join(", ")),
+                ));
             }
             if discussed_versions.contains(id) {
                 reasons.push(reason(Code::Discussed, "has a discussion"));

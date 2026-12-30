@@ -7,10 +7,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{self, File},
+    io::{Cursor, Read},
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{
     SyncNoticeKind,
@@ -954,20 +956,68 @@ pub(crate) fn upload_payloads(
         Uploaded,
         MissingLocal,
     }
+    const IN_MEMORY_UPLOAD_LIMIT: u64 = 16 * 1024 * 1024;
     let upload_one = |member: &ArtifactMember| -> Result<UploadOutcome, Error> {
         let path = root.join(artifacts::locator(
             &member.file_id,
             &member.payload_id,
             &member.filename,
         ));
-        let source = File::open(&path).ok().and_then(|mut file| {
-            (digest(&mut file).ok()? == (member.sha256.clone(), member.size_bytes)).then_some(file)
-        });
-        let Some(mut source) = source else {
+        let Ok(mut file) = File::open(&path) else {
             return Ok(UploadOutcome::MissingLocal);
         };
+        let Ok(metadata) = file.metadata() else {
+            return Ok(UploadOutcome::MissingLocal);
+        };
+        if metadata.len() != member.size_bytes {
+            return Ok(UploadOutcome::MissingLocal);
+        }
         let key = RemoteKey::new(RemoteKind::Attachment, &member.payload_id);
-        match remote.write(folder, &key, &member.filename, None, &mut source) {
+        let precomputed = Some((member.sha256.as_str(), member.size_bytes));
+        let mut computed = None;
+        let result = if member.size_bytes <= IN_MEMORY_UPLOAD_LIMIT {
+            let mut body = Vec::with_capacity(member.size_bytes as usize);
+            if (&mut file)
+                .take(IN_MEMORY_UPLOAD_LIMIT + 1)
+                .read_to_end(&mut body)
+                .is_err()
+                || body.len() as u64 != member.size_bytes
+            {
+                return Ok(UploadOutcome::MissingLocal);
+            }
+            let hash: String = Sha256::digest(&body)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            if hash != member.sha256 {
+                return Ok(UploadOutcome::MissingLocal);
+            }
+            let mut cursor = Cursor::new(body);
+            remote.write_with_digest(
+                folder,
+                &key,
+                &member.filename,
+                None,
+                &mut cursor,
+                precomputed,
+                &mut computed,
+            )
+        } else {
+            if digest(&mut file).ok().as_ref() != Some(&(member.sha256.clone(), member.size_bytes))
+            {
+                return Ok(UploadOutcome::MissingLocal);
+            }
+            remote.write_with_digest(
+                folder,
+                &key,
+                &member.filename,
+                None,
+                &mut file,
+                precomputed,
+                &mut computed,
+            )
+        };
+        match result {
             // Already there, from an interrupted run or another desktop.
             Ok(_) | Err(RemoteError::PreconditionFailed { current: Some(_) }) => {
                 Ok(UploadOutcome::Uploaded)

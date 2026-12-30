@@ -644,15 +644,14 @@ pub(crate) fn index_urls(
     Ok(())
 }
 
-/// Who pins exactly this version. A record that is gone still counts: its pin may
-/// have arrived from sync before the record did.
-pub(crate) fn pinned_by(
+/// Who pins each pinned version of `artifact_id`. A record that is gone still counts:
+/// its pin may have arrived from sync before the record did.
+pub(crate) fn pinned_by_artifact(
     tx: &Connection,
     artifact_id: &str,
-    version_id: &str,
-) -> Result<Vec<String>, Error> {
+) -> Result<HashMap<String, Vec<String>>, Error> {
     let mut statement = tx.prepare_cached(
-        "SELECT r.owner_kind, r.owner_id,
+        "SELECT r.version_id, r.owner_kind, r.owner_id,
                 CASE r.owner_kind
                     WHEN 'ticket' THEN t.reference
                     WHEN 'plan' THEN p.id
@@ -663,9 +662,9 @@ pub(crate) fn pinned_by(
                     ELSE pe.plan_id
                 END AS owner_record
          FROM (
-             SELECT DISTINCT owner_kind, owner_id
+             SELECT DISTINCT version_id, owner_kind, owner_id
              FROM artifact_references
-             WHERE artifact_id = ?1 AND version_id = ?2
+             WHERE artifact_id = ?1 AND version_id <> ''
          ) r
          LEFT JOIN tickets t ON r.owner_kind = 'ticket' AND t.id = r.owner_id
          LEFT JOIN plans p ON r.owner_kind = 'plan' AND p.id = r.owner_id
@@ -676,22 +675,24 @@ pub(crate) fn pinned_by(
          LEFT JOIN evidence ev ON r.owner_kind = 'evidence' AND ev.id = r.owner_id
          LEFT JOIN tickets et ON et.id = ev.ticket_id
          LEFT JOIN plan_evidence pe ON r.owner_kind = 'plan_evidence' AND pe.id = r.owner_id
-         ORDER BY r.owner_kind, r.owner_id",
+         ORDER BY r.version_id, r.owner_kind, r.owner_id",
     )?;
-    let rows = statement
-        .query_map([artifact_id, version_id], |row| {
-            let kind: String = row.get(0)?;
-            let id: String = row.get(1)?;
-            let record: Option<String> = row.get(2)?;
-            let name = kind.replace('_', " ");
-            Ok(match record {
-                Some(record) if record == id => format!("{name} {id}"),
-                Some(record) => format!("{name} {id} ({record})"),
-                None => format!("{name} {id}, which is not here"),
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+    let mut by_version: HashMap<String, Vec<String>> = HashMap::new();
+    let mut rows = statement.query([artifact_id])?;
+    while let Some(row) = rows.next()? {
+        let version_id: String = row.get(0)?;
+        let kind: String = row.get(1)?;
+        let id: String = row.get(2)?;
+        let record: Option<String> = row.get(3)?;
+        let name = kind.replace('_', " ");
+        let label = match record {
+            Some(record) if record == id => format!("{name} {id}"),
+            Some(record) => format!("{name} {id} ({record})"),
+            None => format!("{name} {id}, which is not here"),
+        };
+        by_version.entry(version_id).or_default().push(label);
+    }
+    Ok(by_version)
 }
 
 /// The versions that recoverable drafts on this computer link, as (Artifact, version).

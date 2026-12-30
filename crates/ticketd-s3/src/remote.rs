@@ -167,6 +167,24 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn decode_sha256_hex(hex_str: &str) -> Option<[u8; 32]> {
+    let bytes = hex_str.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (slot, pair) in out.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        let nibble = |b: u8| match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        };
+        *slot = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+    }
+    Some(out)
+}
+
 /// A VersionId is opaque to ticketd: AWS documents ids with `+` and other characters a URL
 /// must encode, and the client encodes it as a query value. Only an empty or oversized id, or
 /// one with a control character, names no version.
@@ -1006,6 +1024,293 @@ impl<'a> S3Remote<'a> {
         }
         Ok(())
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_inner(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+        name: &str,
+        expected: Option<&str>,
+        content: &mut dyn RemoteContent,
+        precomputed: Option<(&str, u64)>,
+        computed: Option<&mut Option<(String, u64)>>,
+    ) -> Result<RemoteFile, RemoteError> {
+        check(folder, Some(key))?;
+        let unreadable = |_| RemoteError::Other("cannot read the content to upload".into());
+        let size = content.seek(SeekFrom::End(0)).map_err(unreadable)?;
+        content.seek(SeekFrom::Start(0)).map_err(unreadable)?;
+        if size > SINGLE_PART_LIMIT {
+            if let Some(slot) = computed {
+                if let Some((pre_hash, pre_size)) = precomputed
+                    && pre_size == size
+                    && decode_sha256_hex(pre_hash).is_some()
+                {
+                    *slot = Some((pre_hash.to_ascii_lowercase(), size));
+                } else {
+                    *slot = Some(ticketd_remote_storage::digest(content)?);
+                }
+            }
+            self.evict_cached_meta(folder, key);
+            return self.write_in_parts(folder, key, name, expected, content, size);
+        }
+        let body = read_all(content)?;
+        if body.len() as u64 > SINGLE_PART_LIMIT {
+            return Err(RemoteError::Other(
+                "the file changed while it was being read".into(),
+            ));
+        }
+        let size = body.len() as u64;
+        let (hash, checksum_b64) = match precomputed {
+            Some((pre_hash, pre_size)) if pre_size == size => match decode_sha256_hex(pre_hash) {
+                Some(raw) => (pre_hash.to_ascii_lowercase(), STANDARD.encode(raw)),
+                None => {
+                    let digest = Sha256::digest(&body);
+                    (hex(&digest), STANDARD.encode(digest))
+                }
+            },
+            _ => {
+                let digest = Sha256::digest(&body);
+                (hex(&digest), STANDARD.encode(digest))
+            }
+        };
+        if let Some(slot) = computed {
+            *slot = Some((hash.clone(), size));
+        }
+        self.require_folder(folder)?;
+        let object = self.object_key(folder, key);
+
+        if let Some(expected_ver) = expected {
+            let cached = {
+                let cache = lock(&self.cached_meta);
+                cache
+                    .entries
+                    .get(&(folder.to_owned(), key.clone()))
+                    .filter(|meta| {
+                        meta.version == expected_ver
+                            && !meta.etag.is_empty()
+                            && (meta.size != size
+                                || meta.sha256.as_deref().is_some_and(|h| h != hash))
+                    })
+                    .cloned()
+            };
+            if let Some(cached) = cached {
+                let headers = [
+                    ("content-type", content_type(key.kind).to_owned()),
+                    (
+                        "content-disposition",
+                        format!("attachment; filename*=UTF-8''{}", encode(name)),
+                    ),
+                    (HASH_METADATA, hash.clone()),
+                    ("x-amz-checksum-sha256", checksum_b64.clone()),
+                    ("if-match", cached.etag),
+                ];
+                let response = self.client.send_with_sha256(
+                    &S3Call {
+                        method: "PUT",
+                        key: &object,
+                        query: &[],
+                        headers: &headers,
+                        body: &body,
+                    },
+                    Some(&hash),
+                )?;
+                match response.status {
+                    200 => {
+                        let version = match self.committed_version(&response) {
+                            Ok(version) => version,
+                            Err(error) => {
+                                self.evict_cached_meta(folder, key);
+                                return Err(error);
+                            }
+                        };
+                        let file = RemoteFile {
+                            key: key.clone(),
+                            name: file_name(key),
+                            version,
+                            size,
+                            file_id: cached.file_id,
+                            created: cached.created,
+                        };
+                        self.update_cached_meta(folder, key, &file, response.header("etag"), hash);
+                        return Ok(file);
+                    }
+                    412 | 404 => {
+                        self.evict_cached_meta(folder, key);
+                        if response.status == 404
+                            && super::client::error_of(&response)
+                                .is_some_and(|error| error.code == "NoSuchBucket")
+                        {
+                            return Err(self.forget(folder));
+                        }
+                    }
+                    409 => {
+                        self.evict_cached_meta(folder, key);
+                        self.client.wait(Duration::from_millis(100));
+                    }
+                    _ => {
+                        self.evict_cached_meta(folder, key);
+                        let error = refusal(&response);
+                        return Err(if error == RemoteError::FolderMissing {
+                            self.forget(folder)
+                        } else {
+                            error
+                        });
+                    }
+                }
+            }
+        } else {
+            let known_absent = {
+                let cache = lock(&self.cached_meta);
+                let cache_key = (folder.to_owned(), key.clone());
+                cache.is_subfolder_known(folder, key.kind)
+                    && !cache.entries.contains_key(&cache_key)
+                    && !cache.uncertain.contains(&cache_key)
+            };
+            if known_absent {
+                let headers = [
+                    ("content-type", content_type(key.kind).to_owned()),
+                    (
+                        "content-disposition",
+                        format!("attachment; filename*=UTF-8''{}", encode(name)),
+                    ),
+                    (HASH_METADATA, hash.clone()),
+                    ("x-amz-checksum-sha256", checksum_b64.clone()),
+                    ("if-none-match", "*".to_owned()),
+                ];
+                let response = self.client.send_with_sha256(
+                    &S3Call {
+                        method: "PUT",
+                        key: &object,
+                        query: &[],
+                        headers: &headers,
+                        body: &body,
+                    },
+                    Some(&hash),
+                )?;
+                match response.status {
+                    200 => {
+                        let version = match self.committed_version(&response) {
+                            Ok(version) => version,
+                            Err(error) => {
+                                self.evict_cached_meta(folder, key);
+                                return Err(error);
+                            }
+                        };
+                        let (file_id, created) = lock(&self.cached_meta)
+                            .deleted_identities
+                            .remove(&(folder.to_owned(), key.clone()))
+                            .unwrap_or_else(|| (FIRST_FILE.to_owned(), FIRST_FILE_TIME.to_owned()));
+                        let file = RemoteFile {
+                            key: key.clone(),
+                            name: file_name(key),
+                            version,
+                            size,
+                            file_id,
+                            created,
+                        };
+                        self.update_cached_meta(folder, key, &file, response.header("etag"), hash);
+                        return Ok(file);
+                    }
+                    412 => {
+                        self.evict_cached_meta(folder, key);
+                    }
+                    409 => {
+                        self.evict_cached_meta(folder, key);
+                        self.client.wait(Duration::from_millis(100));
+                    }
+                    _ => {
+                        self.evict_cached_meta(folder, key);
+                        let error = refusal(&response);
+                        return Err(if error == RemoteError::FolderMissing {
+                            self.forget(folder)
+                        } else {
+                            error
+                        });
+                    }
+                }
+            }
+        }
+
+        for attempt in 0..WRITE_ATTEMPTS {
+            let lookup = self.lookup(folder, key)?;
+            let stored = lookup.stored();
+            if let Some(stored) = &stored
+                && self.holds(&object, stored, size, &hash)?
+            {
+                // The bytes are already there, such as from a write whose answer was lost.
+                self.update_cached_meta(folder, key, &stored.file, Some(&stored.etag), hash);
+                return Ok(stored.file.clone());
+            }
+            let condition = condition_for(&stored, expected)?;
+            let headers = [
+                ("content-type", content_type(key.kind).to_owned()),
+                (
+                    "content-disposition",
+                    format!("attachment; filename*=UTF-8''{}", encode(name)),
+                ),
+                (HASH_METADATA, hash.clone()),
+                ("x-amz-checksum-sha256", checksum_b64.clone()),
+                condition,
+            ];
+            let response = self.client.send_with_sha256(
+                &S3Call {
+                    method: "PUT",
+                    key: &object,
+                    query: &[],
+                    headers: &headers,
+                    body: &body,
+                },
+                Some(&hash),
+            )?;
+            match response.status {
+                200 => {
+                    let version = match self.committed_version(&response) {
+                        Ok(version) => version,
+                        Err(error) => {
+                            self.evict_cached_meta(folder, key);
+                            return Err(error);
+                        }
+                    };
+                    let (file_id, created) = lookup.identity();
+                    let file = RemoteFile {
+                        key: key.clone(),
+                        name: file_name(key),
+                        version,
+                        size,
+                        file_id,
+                        created,
+                    };
+                    self.update_cached_meta(folder, key, &file, response.header("etag"), hash);
+                    return Ok(file);
+                }
+                // Another device wrote since the lookup; read what is stored now.
+                412 => self.evict_cached_meta(folder, key),
+                // The file went away since the lookup.
+                404 if stored.is_some() && condition_is_if_match(&headers) => {
+                    self.evict_cached_meta(folder, key);
+                    return Err(RemoteError::PreconditionFailed { current: None });
+                }
+                // Another conditional write to the key is still in progress.
+                409 => {
+                    self.evict_cached_meta(folder, key);
+                    self.client.wait(Duration::from_millis(100 << attempt));
+                }
+                _ => {
+                    self.evict_cached_meta(folder, key);
+                    let error = refusal(&response);
+                    return Err(if error == RemoteError::FolderMissing {
+                        self.forget(folder)
+                    } else {
+                        error
+                    });
+                }
+            }
+        }
+        Err(RemoteError::Other(
+            "S3 kept refusing the write because the file kept changing; it will be retried".into(),
+        ))
+    }
 }
 
 struct Seen {
@@ -1303,256 +1608,29 @@ impl RemoteStorage for S3Remote<'_> {
         expected: Option<&str>,
         content: &mut dyn RemoteContent,
     ) -> Result<RemoteFile, RemoteError> {
-        check(folder, Some(key))?;
-        let unreadable = |_| RemoteError::Other("cannot read the content to upload".into());
-        let size = content.seek(SeekFrom::End(0)).map_err(unreadable)?;
-        content.seek(SeekFrom::Start(0)).map_err(unreadable)?;
-        if size > SINGLE_PART_LIMIT {
-            self.evict_cached_meta(folder, key);
-            return self.write_in_parts(folder, key, name, expected, content, size);
-        }
-        let body = read_all(content)?;
-        if body.len() as u64 > SINGLE_PART_LIMIT {
-            return Err(RemoteError::Other(
-                "the file changed while it was being read".into(),
-            ));
-        }
-        let digest = Sha256::digest(&body);
-        let hash = hex(&digest);
-        let size = body.len() as u64;
-        self.require_folder(folder)?;
-        let object = self.object_key(folder, key);
+        self.write_inner(folder, key, name, expected, content, None, None)
+    }
 
-        if let Some(expected_ver) = expected {
-            let cached = {
-                let cache = lock(&self.cached_meta);
-                cache
-                    .entries
-                    .get(&(folder.to_owned(), key.clone()))
-                    .filter(|meta| {
-                        meta.version == expected_ver
-                            && !meta.etag.is_empty()
-                            && (meta.size != size
-                                || meta.sha256.as_deref().is_some_and(|h| h != hash))
-                    })
-                    .cloned()
-            };
-            if let Some(cached) = cached {
-                let headers = [
-                    ("content-type", content_type(key.kind).to_owned()),
-                    (
-                        "content-disposition",
-                        format!("attachment; filename*=UTF-8''{}", encode(name)),
-                    ),
-                    (HASH_METADATA, hash.clone()),
-                    ("x-amz-checksum-sha256", STANDARD.encode(digest)),
-                    ("if-match", cached.etag),
-                ];
-                let response = self.client.send_with_sha256(
-                    &S3Call {
-                        method: "PUT",
-                        key: &object,
-                        query: &[],
-                        headers: &headers,
-                        body: &body,
-                    },
-                    Some(&hash),
-                )?;
-                match response.status {
-                    200 => {
-                        let version = match self.committed_version(&response) {
-                            Ok(version) => version,
-                            Err(error) => {
-                                self.evict_cached_meta(folder, key);
-                                return Err(error);
-                            }
-                        };
-                        let file = RemoteFile {
-                            key: key.clone(),
-                            name: file_name(key),
-                            version,
-                            size,
-                            file_id: cached.file_id,
-                            created: cached.created,
-                        };
-                        self.update_cached_meta(folder, key, &file, response.header("etag"), hash);
-                        return Ok(file);
-                    }
-                    412 | 404 => {
-                        self.evict_cached_meta(folder, key);
-                        if response.status == 404
-                            && super::client::error_of(&response)
-                                .is_some_and(|error| error.code == "NoSuchBucket")
-                        {
-                            return Err(self.forget(folder));
-                        }
-                    }
-                    409 => {
-                        self.evict_cached_meta(folder, key);
-                        self.client.wait(Duration::from_millis(100));
-                    }
-                    _ => {
-                        self.evict_cached_meta(folder, key);
-                        let error = refusal(&response);
-                        return Err(if error == RemoteError::FolderMissing {
-                            self.forget(folder)
-                        } else {
-                            error
-                        });
-                    }
-                }
-            }
-        } else {
-            let known_absent = {
-                let cache = lock(&self.cached_meta);
-                let cache_key = (folder.to_owned(), key.clone());
-                cache.is_subfolder_known(folder, key.kind)
-                    && !cache.entries.contains_key(&cache_key)
-                    && !cache.uncertain.contains(&cache_key)
-            };
-            if known_absent {
-                let headers = [
-                    ("content-type", content_type(key.kind).to_owned()),
-                    (
-                        "content-disposition",
-                        format!("attachment; filename*=UTF-8''{}", encode(name)),
-                    ),
-                    (HASH_METADATA, hash.clone()),
-                    ("x-amz-checksum-sha256", STANDARD.encode(digest)),
-                    ("if-none-match", "*".to_owned()),
-                ];
-                let response = self.client.send_with_sha256(
-                    &S3Call {
-                        method: "PUT",
-                        key: &object,
-                        query: &[],
-                        headers: &headers,
-                        body: &body,
-                    },
-                    Some(&hash),
-                )?;
-                match response.status {
-                    200 => {
-                        let version = match self.committed_version(&response) {
-                            Ok(version) => version,
-                            Err(error) => {
-                                self.evict_cached_meta(folder, key);
-                                return Err(error);
-                            }
-                        };
-                        let (file_id, created) = lock(&self.cached_meta)
-                            .deleted_identities
-                            .remove(&(folder.to_owned(), key.clone()))
-                            .unwrap_or_else(|| (FIRST_FILE.to_owned(), FIRST_FILE_TIME.to_owned()));
-                        let file = RemoteFile {
-                            key: key.clone(),
-                            name: file_name(key),
-                            version,
-                            size,
-                            file_id,
-                            created,
-                        };
-                        self.update_cached_meta(folder, key, &file, response.header("etag"), hash);
-                        return Ok(file);
-                    }
-                    412 => {
-                        self.evict_cached_meta(folder, key);
-                    }
-                    409 => {
-                        self.evict_cached_meta(folder, key);
-                        self.client.wait(Duration::from_millis(100));
-                    }
-                    _ => {
-                        self.evict_cached_meta(folder, key);
-                        let error = refusal(&response);
-                        return Err(if error == RemoteError::FolderMissing {
-                            self.forget(folder)
-                        } else {
-                            error
-                        });
-                    }
-                }
-            }
-        }
-
-        for attempt in 0..WRITE_ATTEMPTS {
-            let lookup = self.lookup(folder, key)?;
-            let stored = lookup.stored();
-            if let Some(stored) = &stored
-                && self.holds(&object, stored, size, &hash)?
-            {
-                // The bytes are already there, such as from a write whose answer was lost.
-                self.update_cached_meta(folder, key, &stored.file, Some(&stored.etag), hash);
-                return Ok(stored.file.clone());
-            }
-            let condition = condition_for(&stored, expected)?;
-            let headers = [
-                ("content-type", content_type(key.kind).to_owned()),
-                (
-                    "content-disposition",
-                    format!("attachment; filename*=UTF-8''{}", encode(name)),
-                ),
-                (HASH_METADATA, hash.clone()),
-                ("x-amz-checksum-sha256", STANDARD.encode(digest)),
-                condition,
-            ];
-            let response = self.client.send_with_sha256(
-                &S3Call {
-                    method: "PUT",
-                    key: &object,
-                    query: &[],
-                    headers: &headers,
-                    body: &body,
-                },
-                Some(&hash),
-            )?;
-            match response.status {
-                200 => {
-                    let version = match self.committed_version(&response) {
-                        Ok(version) => version,
-                        Err(error) => {
-                            self.evict_cached_meta(folder, key);
-                            return Err(error);
-                        }
-                    };
-                    let (file_id, created) = lookup.identity();
-                    let file = RemoteFile {
-                        key: key.clone(),
-                        name: file_name(key),
-                        version,
-                        size,
-                        file_id,
-                        created,
-                    };
-                    self.update_cached_meta(folder, key, &file, response.header("etag"), hash);
-                    return Ok(file);
-                }
-                // Another device wrote since the lookup; read what is stored now.
-                412 => self.evict_cached_meta(folder, key),
-                // The file went away since the lookup.
-                404 if stored.is_some() && condition_is_if_match(&headers) => {
-                    self.evict_cached_meta(folder, key);
-                    return Err(RemoteError::PreconditionFailed { current: None });
-                }
-                // Another conditional write to the key is still in progress.
-                409 => {
-                    self.evict_cached_meta(folder, key);
-                    self.client.wait(Duration::from_millis(100 << attempt));
-                }
-                _ => {
-                    self.evict_cached_meta(folder, key);
-                    let error = refusal(&response);
-                    return Err(if error == RemoteError::FolderMissing {
-                        self.forget(folder)
-                    } else {
-                        error
-                    });
-                }
-            }
-        }
-        Err(RemoteError::Other(
-            "S3 kept refusing the write because the file kept changing; it will be retried".into(),
-        ))
+    #[allow(clippy::too_many_arguments)]
+    fn write_with_digest(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+        name: &str,
+        expected: Option<&str>,
+        content: &mut dyn RemoteContent,
+        precomputed: Option<(&str, u64)>,
+        computed: &mut Option<(String, u64)>,
+    ) -> Result<RemoteFile, RemoteError> {
+        self.write_inner(
+            folder,
+            key,
+            name,
+            expected,
+            content,
+            precomputed,
+            Some(computed),
+        )
     }
 
     fn revisions(&self, folder: &str, key: &RemoteKey) -> Result<Vec<RemoteRevision>, RemoteError> {
