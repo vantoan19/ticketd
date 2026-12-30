@@ -207,13 +207,20 @@ async fn dropping_the_wait_releases_its_callback_address_without_an_exchange() {
     callback(&redirect, "state=unrelated").await;
     wait.abort();
     assert!(matches!(wait.await, Err(error) if error.is_cancelled()));
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while TcpStream::connect(redirect.authority()).await.is_ok() {
+    // Windows may spend more than two seconds retrying even a refused
+    // connection. Require an actual refusal, not just a probe timeout.
+    let refused = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match TcpStream::connect(redirect.authority()).await {
+                Ok(socket) => drop(socket),
+                Err(error) => break error,
+            }
             tokio::time::sleep(Duration::from_millis(30)).await;
         }
     })
     .await
     .unwrap();
+    assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
     assert_eq!(exchanges.load(Ordering::SeqCst), 0);
     service.abort();
 }

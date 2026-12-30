@@ -57,7 +57,14 @@ impl Store {
     pub(crate) fn registration_exists(&self, id: &str) -> io::Result<bool> {
         match self.record_path(id).symlink_metadata() {
             Ok(_) => Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            // Windows also reports NotFound for a child of a regular file.
+            // An unusable registry must not look like a fresh installation.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => match self.folder.metadata() {
+                Ok(folder) if !folder.is_dir() => Err(io::ErrorKind::NotADirectory.into()),
+                Ok(_) => Ok(false),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(error),
+            },
             Err(error) => Err(error),
         }
     }

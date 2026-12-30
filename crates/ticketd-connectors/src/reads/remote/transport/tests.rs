@@ -236,12 +236,14 @@ async fn read_post(socket: &mut (impl tokio::io::AsyncRead + Unpin)) -> Vec<u8> 
         match socket.read(&mut chunk).await {
             Ok(0) => return wire,
             Ok(count) => wire.extend_from_slice(&chunk[..count]),
-            // Dropping the stopped client can reset the loopback socket on macOS.
+            // A stopped client can reset the socket or abort it on Windows.
             // Preserve even a partial POST for the caller's zero-byte assertion.
             Err(error)
                 if matches!(
                     error.kind(),
-                    io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+                    io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::ConnectionAborted
                 ) =>
             {
                 return wire;
