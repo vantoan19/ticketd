@@ -1,6 +1,7 @@
 @import "../../../components/ui/surface-roles/settings-plugins.css";
 
-.plugin-directory-filter {
+.plugin-directory-filter,
+.settings-page-header + .plugin-detail-failure {
   margin-block-start: var(--set-top);
 }
 

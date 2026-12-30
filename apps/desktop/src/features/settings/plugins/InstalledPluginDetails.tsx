@@ -254,7 +254,9 @@ export function InstalledPluginDetails({
       }
     >
       {!reviewOpen && shownFailure && (
-        <FailureAlert size="compact" failure={shownFailure} />
+        <div className="plugin-detail-failure">
+          <FailureAlert size="compact" failure={shownFailure} />
+        </div>
       )}
       {checkMessage && (
         <p role="status" className="text-sm text-muted-foreground">
