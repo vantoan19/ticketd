@@ -86,6 +86,7 @@ const STATEFUL_OPEN_PAUSED: usize = 26;
 const STATEFUL_READ_PAUSED: usize = 27;
 const LINEAR_CONFLICTING_REREAD: usize = 28;
 const PAGE_CHANGES: usize = 29;
+const LINEAR_LISTS: usize = 30;
 const PAGE_ID: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
 const SITE: &str = "https://mori.atlassian.net";
 
@@ -254,6 +255,10 @@ impl Fixture {
     }
 
     fn connect_browser(&self) {
+        self.connect_browser_with_tools(vec![shape()]);
+    }
+
+    fn connect_browser_with_tools(&self, tools: Vec<ToolShape>) {
         let pending = self
             .session
             .read(|workspace| {
@@ -274,7 +279,7 @@ impl Fixture {
                     refresh_token: Some(REFRESH.into()),
                     expires_at: None,
                 },
-                vec![shape()],
+                tools,
             )
             .unwrap();
         self.session
@@ -348,6 +353,107 @@ fn shape() -> ToolShape {
         input: json!({"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": false}),
         output: None,
     }
+}
+
+fn linear_list_shapes() -> Vec<ToolShape> {
+    let view = json!({
+        "type": "object",
+        "properties": {"view": {"oneOf": [{
+            "type": "object",
+            "properties": {"type": {"type": "string", "const": "All"}},
+            "required": ["type"]
+        }]}},
+        "required": ["view"]
+    });
+    [
+        ("ListIssues", view.clone()),
+        ("ListProjects", view),
+        (
+            "ListTeams",
+            json!({"type": "object", "properties": {
+                "query": {"type": "string"}, "limit": {"type": "integer"}
+            }}),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, input)| ToolShape {
+        name: name.into(),
+        kind: ToolKind::Read,
+        input,
+        output: None,
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn renamed_linear_lists_require_separate_reviews_and_use_provider_arguments() {
+    let fixture = Fixture::new().await;
+    let shapes = linear_list_shapes();
+    fixture.connect_browser_with_tools(vec![ToolShape {
+        name: "list_issues".into(),
+        ..shapes[0].clone()
+    }]);
+    let previous = fixture.broker.tool_settings(CONNECTOR).unwrap().remove(0);
+    assert_eq!(previous.choice, ToolChoice::Allow);
+
+    fixture.connect_browser_with_tools(shapes.clone());
+    fixture.service.mode.store(LINEAR_LISTS, Ordering::SeqCst);
+    let listing = fixture.tools().await;
+    let listing = listing.as_array().unwrap();
+    assert_eq!(listing.len(), 3);
+    let settings = fixture.broker.tool_settings(CONNECTOR).unwrap();
+    assert_eq!(settings.len(), 3);
+    let call = |tool: &str, input: Input| {
+        ConnectorAction::Call {
+            connector: CONNECTOR.into(),
+            tool: tool.into(),
+            input,
+            set: Vec::new(),
+            again: true,
+        }
+        .command()
+        .unwrap()
+    };
+    for shape in shapes {
+        let name = &shape.name;
+        let discovered = listing.iter().find(|tool| tool["tool"] == *name).unwrap();
+        assert_eq!(discovered["input"], shape.input);
+        let setting = settings
+            .iter()
+            .find(|setting| setting.key.tool == *name)
+            .unwrap();
+        assert_eq!(setting.choice, ToolChoice::Block);
+        assert_eq!(setting.review.as_deref(), Some("new"));
+        let arguments = if name == "ListTeams" {
+            json!({"query": "Engineering", "limit": 1})
+        } else {
+            json!({"view": {"type": "All"}})
+        };
+        let arguments = arguments.as_object().unwrap().clone();
+        let blocked = fixture.answer(call(name, arguments.clone())).await;
+        assert_eq!(blocked["state"], "blocked");
+        fixture
+            .broker
+            .choose_tools(
+                CONNECTOR,
+                ToolKind::Read,
+                Some(setting.key.clone()),
+                ToolChoice::Allow,
+            )
+            .unwrap();
+        if name != "ListTeams" {
+            let missing_view = fixture.answer(call(name, Input::new())).await;
+            assert_eq!(missing_view["state"], "not_made");
+            assert_eq!(
+                missing_view["why"],
+                "The input does not match the reviewed tool schema."
+            );
+        }
+        let result = fixture.answer(call(name, arguments)).await;
+        assert_eq!(result["state"], "made");
+        assert_eq!(result["answer"], format!("Synthetic result for {name}"));
+    }
+    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 3);
 }
 
 fn call() -> AppCommand {
@@ -834,6 +940,30 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                 json!({"tools": [{"name": "get_issue", "inputSchema": shape().input}]})
             };
             ("200 OK", "", rpc(result))
+        }
+        "tools/list" if mode == LINEAR_LISTS => {
+            let tools: Vec<_> = linear_list_shapes()
+                .into_iter()
+                .map(|shape| json!({"name": shape.name, "inputSchema": shape.input}))
+                .collect();
+            ("200 OK", "", rpc(json!({"tools": tools})))
+        }
+        "tools/call" if mode == LINEAR_LISTS => {
+            let name = request["params"]["name"].as_str().unwrap();
+            let expected = match name {
+                "ListIssues" | "ListProjects" => json!({"view": {"type": "All"}}),
+                "ListTeams" => json!({"query": "Engineering", "limit": 1}),
+                _ => panic!("unreviewed Linear list: {name}"),
+            };
+            assert_eq!(request["params"]["arguments"], expected);
+            service.called.fetch_add(1, Ordering::SeqCst);
+            (
+                "200 OK",
+                "",
+                rpc(json!({
+                    "content": [{"type": "text", "text": format!("Synthetic result for {name}")}]
+                })),
+            )
         }
         "tools/list" if mode == PAGE_CHANGES => {
             let tools: Vec<_> = [PluginConnectorId::Notion, PluginConnectorId::Atlassian]

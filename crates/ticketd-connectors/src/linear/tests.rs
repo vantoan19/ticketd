@@ -35,6 +35,59 @@ async fn checks_the_mcp_tool_inventory_and_projects_the_linear_account() {
 }
 
 #[tokio::test]
+async fn recognizes_only_the_reviewed_linear_list_names() {
+    let view_schema = json!({
+        "type": "object",
+        "properties": {"view": {"oneOf": [{
+            "type": "object",
+            "properties": {"type": {"type": "string", "const": "All"}},
+            "required": ["type"]
+        }]}},
+        "required": ["view"]
+    });
+    let (result, _) = fixture(&[
+        Response::Initialize,
+        Response::Initialized,
+        Response::LinearLists(json!([
+            {"name": "ListIssues", "inputSchema": view_schema},
+            {"name": "ListProjects", "inputSchema": view_schema},
+            {"name": "ListTeams", "inputSchema": {"type": "object"}},
+            {"name": "list_teams", "inputSchema": {"type": "object"}},
+            {"name": "ListUsers", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}},
+            {"name": "CreateIssue", "inputSchema": {"type": "object"}}
+        ])),
+        Response::Viewer,
+    ])
+    .await;
+    let tools = result.unwrap().tools;
+    let reviewed: Vec<_> = tools
+        .iter()
+        .filter(|tool| tool.kind == ToolKind::Read)
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert_eq!(
+        reviewed,
+        ["ListIssues", "ListProjects", "ListTeams", "list_teams"]
+    );
+    assert_eq!(
+        tools
+            .iter()
+            .find(|tool| tool.name == "ListIssues")
+            .unwrap()
+            .input,
+        view_schema
+    );
+    assert_eq!(
+        tools
+            .iter()
+            .find(|tool| tool.name == "ListProjects")
+            .unwrap()
+            .input,
+        view_schema
+    );
+}
+
+#[tokio::test]
 async fn a_refused_key_is_not_replayed_and_the_refusal_omits_the_echoed_key() {
     let (result, requests) = fixture(&[Response::Status("401 Unauthorized", KEY)]).await;
     assert_eq!(requests, [INITIALIZE]);
@@ -286,6 +339,7 @@ enum Response {
     Initialize,
     Initialized,
     Tools,
+    LinearLists(Value),
     ToolPage {
         first: usize,
         count: usize,
@@ -441,6 +495,12 @@ async fn fixture_with(
                             {"name": "list_issues", "inputSchema": {"type": "object"}}
                         ]
                     })),
+                ),
+                Response::LinearLists(tools) => (
+                    "200 OK",
+                    "application/json",
+                    String::new(),
+                    rpc(json!({"tools": tools})),
                 ),
                 Response::ToolPage { first, count, has_more } => {
                     if first == 0 {

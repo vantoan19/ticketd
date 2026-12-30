@@ -23,6 +23,9 @@ pub const CONNECTOR: &str = "linear";
 const UPDATE: &str = "update_issue";
 const COMMENT: &str = "create_comment";
 const ISSUE: &str = "get_issue";
+const LIST_ISSUES: &str = "ListIssues";
+const LIST_PROJECTS: &str = "ListProjects";
+const LIST_TEAMS: &str = "ListTeams";
 
 struct KnownRead {
     name: &'static str,
@@ -71,6 +74,21 @@ const READS: &[KnownRead] = &[
         description: "Read a Linear team",
         target: "a team",
     },
+    KnownRead {
+        name: LIST_ISSUES,
+        description: "List Linear issues",
+        target: "issues",
+    },
+    KnownRead {
+        name: LIST_PROJECTS,
+        description: "Find Linear projects",
+        target: "projects",
+    },
+    KnownRead {
+        name: LIST_TEAMS,
+        description: "Find Linear teams",
+        target: "teams",
+    },
 ];
 
 pub(crate) fn is_reviewed_tool(name: &str) -> bool {
@@ -78,7 +96,32 @@ pub(crate) fn is_reviewed_tool(name: &str) -> bool {
 }
 
 impl KnownRead {
-    fn offered(&self, input: Value) -> ReadTool {
+    fn offered(&self) -> ReadTool {
+        let input = match self.name {
+            LIST_ISSUES | LIST_PROJECTS => json!({
+                "type": "object",
+                "properties": {"view": {
+                    "type": "object",
+                    "properties": {"type": {"type": "string"}},
+                    "required": ["type"]
+                }},
+                "required": ["view"]
+            }),
+            LIST_TEAMS => json!({
+                "type": "object",
+                "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}
+            }),
+            _ => json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"}, "issueId": {"type": "string"},
+                    "query": {"type": "string"}, "team": {"type": "string"},
+                    "project": {"type": "string"}, "state": {"type": "string"},
+                    "assignee": {"type": "string"}, "label": {"type": "string"},
+                    "cursor": {"type": "string"}
+                }
+            }),
+        };
         ReadTool {
             connector: CONNECTOR.into(),
             tool: self.name.into(),
@@ -114,21 +157,7 @@ impl RemoteConnector for LinearTools {
     }
 
     fn read_tools(&self) -> Vec<ReadTool> {
-        READS
-            .iter()
-            .map(|tool| {
-                tool.offered(json!({
-                    "type": "object",
-                    "properties": {
-                        "id": {"type": "string"}, "issueId": {"type": "string"},
-                        "query": {"type": "string"}, "team": {"type": "string"},
-                        "project": {"type": "string"}, "state": {"type": "string"},
-                        "assignee": {"type": "string"}, "label": {"type": "string"},
-                        "cursor": {"type": "string"}
-                    }
-                }))
-            })
-            .collect()
+        READS.iter().map(KnownRead::offered).collect()
     }
 
     fn change_tools(&self) -> Vec<ReadTool> {
