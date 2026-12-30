@@ -51,7 +51,7 @@ import {
   bulkTicket,
   counted,
   dialogAnimationSignals,
-  graphAvailability,
+  setupWorkspaceGraph,
   openMenu,
   openNewTicket,
   paletteTickets,
@@ -1853,7 +1853,7 @@ test("Plans initial read stays unknown, retries its own failure and recovers its
 });
 
 test("Workspace graph filters count matching records while retaining structural Plan membership", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const user = userEvent.setup();
   const plan = {
     id: "filter-island",
@@ -1961,9 +1961,7 @@ test("Workspace graph filters count matching records while retaining structural 
     },
   );
   render(<App />);
-  await user.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   const graph = screen.getByRole("region", { name: "Workspace graph" });
   await within(graph).findByText("2 tickets, 1 Document");
   await user.click(within(graph).getByRole("button", { name: "Filter" }));

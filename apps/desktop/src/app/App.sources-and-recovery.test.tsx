@@ -47,6 +47,7 @@ import {
   bulkTicket,
   counted,
   graphAvailability,
+  setupWorkspaceGraph,
   openMenu,
   projectForRemote,
   setupAppTestLifecycle,
@@ -795,7 +796,7 @@ test("a small Plan reaches a matching member after 250 workspace matches without
 test.each(["Plan", "Workspace"])(
   "%s graph refresh retains its later window, filter, selection and next continuation",
   async (scope) => {
-    graphAvailability.workspaceGraphEnabled = true;
+    const openWorkspaceGraph = setupWorkspaceGraph();
     const plan = {
       id: "revision-window",
       name: "Revision window",
@@ -884,10 +885,7 @@ test.each(["Plan", "Workspace"])(
           }),
           { key: "G", shiftKey: true },
         );
-      } else
-        fireEvent.click(
-          await screen.findByRole("button", { name: "Workspace graph" }),
-        );
+      } else await openWorkspaceGraph();
       const graph = await screen.findByRole("region", {
         name: "Workspace graph",
       });
@@ -1198,7 +1196,7 @@ test("many Plan filter windows retain bounded reads, full counts and identical G
   onTestFinished(() => {
     bridge.token.next = previousToken;
   });
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const plans = Array.from({ length: 12 }, (_, index) => ({
     id: `late-plan-${index}`,
     name: `Late Plan ${index}`,
@@ -1286,9 +1284,7 @@ test("many Plan filter windows retain bounded reads, full counts and identical G
     },
   );
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   const graph = await screen.findByRole("region", { name: "Workspace graph" });
   await within(graph).findByText("Late Plan 7");
   planReads = 0;
@@ -1334,7 +1330,7 @@ test("many Plan filter windows retain bounded reads, full counts and identical G
 test.each([false, true])(
   "a saturated Workspace island keeps every candidate reachable with an opaque next page (%s)",
   async (hasNextPage) => {
-    graphAvailability.workspaceGraphEnabled = true;
+    const openWorkspaceGraph = setupWorkspaceGraph();
     const plan = {
       id: "saturated-plan",
       name: "Saturated island",
@@ -1443,9 +1439,7 @@ test.each([false, true])(
     );
     try {
       render(<App />);
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Workspace graph" }),
-      );
+      await openWorkspaceGraph();
       const graph = await screen.findByRole("region", {
         name: "Workspace graph",
       });

@@ -399,7 +399,6 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
                 onOpenPalette={onOpenPalette}
                 createDisabledReason={null}
                 counts={null}
-                hasTickets
                 setView={vi.fn() as never}
                 projects={projects}
                 plans={plans}

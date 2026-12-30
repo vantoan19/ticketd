@@ -90,7 +90,7 @@ import {
   bulkTicket,
   counted,
   findChatContextTrigger,
-  graphAvailability,
+  setupWorkspaceGraph,
   openChatContext,
   openLinkedTicketFromHeader,
   projectForRemote,
@@ -743,7 +743,7 @@ test("Alt+Left and Alt+Right retrace sidebar moves, and the mouse buttons do the
 });
 
 test("Back onto a step with the Workspace graph open shows the graph and keeps Forward", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   bridge.invoke.mockImplementation((command: string, args?: object) => {
     if (command === "workspace_graph")
       return {
@@ -758,9 +758,7 @@ test("Back onto a step with the Workspace graph open shows the graph and keeps F
     return bridgeDefault(command, args);
   });
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   expect(
     await screen.findByRole("region", { name: "Workspace graph" }),
   ).toBeTruthy();
@@ -1519,7 +1517,7 @@ test("a link to a ticket that no longer exists shows its error with the way back
 });
 
 test("a Chat notification closes an open graph to show the Chat, and Back returns to the graph", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   await import("@/features/chats/ChatsView");
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
@@ -1552,9 +1550,7 @@ test("a Chat notification closes an open graph to show the Chat, and Back return
       <App />
     </ChatClientContext>,
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   expect(
     await screen.findByRole("region", { name: "Workspace graph" }),
   ).toBeTruthy();
