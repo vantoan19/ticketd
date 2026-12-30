@@ -75,7 +75,7 @@ export function useRead<A, V>(
       subscribed: visible || discardWhenUnused,
       placeholderData,
       ...(discardWhenUnused && { gcTime: 0 }),
-      meta: { visible: enabled, defer },
+      meta: { visible: enabled, defer, pollWhile: spec.pollWhile },
     },
     reads.client,
   );

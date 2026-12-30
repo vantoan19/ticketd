@@ -309,7 +309,11 @@ function Branch({
           ) : agent.status === "failed" ||
             agent.status === "stopped" ||
             agent.status === "lost" ? (
-            <span className="rail-row-meta" data-outcome="">
+            <span
+              className="rail-row-meta"
+              data-outcome=""
+              data-tone={agent.status === "failed" ? "error" : undefined}
+            >
               {outcome[agent.status]}
             </span>
           ) : clock ? (

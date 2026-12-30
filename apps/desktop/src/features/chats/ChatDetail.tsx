@@ -1,3 +1,11 @@
+import { AgentFace } from "@/features/agents/AgentFace";
+import { AgentSourceComments } from "@/features/chats/AgentSourceQuote";
+import {
+  useAgentRecords,
+  useAskedPlace,
+} from "@/features/chats/use-agent-records";
+import type { AgentWork } from "@/lib/api/agent-work";
+import "./chat-navigation.css";
 import type { ArtifactTabRequest } from "@/features/artifacts/chat/artifact-open";
 import "@/features/chats/chats.css";
 import { ArtifactTabLinks } from "@/features/artifacts/chat/ArtifactTabLinks";
@@ -41,6 +49,7 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
@@ -192,10 +201,12 @@ import {
   type ComposerContext,
 } from "@/features/chats/recipient";
 import { useChatAgents } from "@/features/chats/use-chat-agents";
-import { AgentChatContext } from "@/features/chats/agent-chat-context";
+import {
+  AgentChatContext,
+  type HomeAgent,
+} from "@/features/chats/agent-chat-context";
 import { agentIssue, type AgentIssue } from "@/features/chats/agent-issue";
 import { AgentSettingsMenu } from "@/features/chats/AgentSettingsMenu";
-import { AgentWorking } from "@/features/chats/AgentWorking";
 import { ContinuedLink } from "@/features/chats/ContinuedLink";
 import { useAgentChatParts } from "@/features/chats/agent-chat-parts";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
@@ -280,7 +291,8 @@ import { useChat, useChatRequests } from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
 import { WaitingCard, WaitingCardHead } from "@/features/chats/WaitingCard";
-import { SubAgentStrip, type StripFocus } from "@/features/chats/SubAgentStrip";
+import { SubAgentStrip } from "@/features/chats/SubAgentStrip";
+import type { CompactPopoverFocus } from "@/components/ui/use-compact-popover-focus";
 import { BackgroundTaskPill } from "@/features/chats/BackgroundTaskPill";
 import {
   detailsSignal,
@@ -587,9 +599,11 @@ export function ProblemNotice({
                     <Button
                       key={action}
                       variant={
-                        trailingActions.includes("continue")
+                        trailingActions.length > 0
                           ? "ghost"
-                          : "outline"
+                          : inPicker
+                            ? "outline"
+                            : "default"
                       }
                       size={actionSize}
                       onClick={() => onAction(action)}
@@ -938,15 +952,15 @@ function Conversation({
   onBranched,
   visible,
   chatAgents,
-  homeAgentId,
+  homeAgent,
   quote,
   onDiscussion,
   discussionId,
   openResultTicket,
 }: {
   chatAgents: ChatAgents | undefined;
-  homeAgentId: string | undefined;
-  quote: ReactNode;
+  homeAgent: HomeAgent | undefined;
+  quote: ((place: AgentWork) => ReactNode) | undefined;
   onDiscussion: (() => void) | undefined;
   discussionId: string | undefined;
   openResultTicket: (reference: string) => void;
@@ -1213,12 +1227,19 @@ function Conversation({
   useEffect(() => {
     if (document.activeElement === document.body) messageBox.current?.focus();
   }, []);
-  // Focus was in the strip when its last part left: the message box takes it.
-  const stripFocus = useRef<StripFocus>(null);
+  const stripFocus = useRef<CompactPopoverFocus>(null);
+  const taskFocus = useRef<CompactPopoverFocus>(null);
+  // The composer takes focus when the last live item and its pill disappear.
   useLayoutEffect(() => {
-    if (stripFocus.current === null || runningAgents(chat) > 0) return;
-    stripFocus.current = null;
-    if (!document.activeElement || document.activeElement === document.body)
+    const leftStrip = stripFocus.current !== null && runningAgents(chat) === 0;
+    const leftTasks =
+      taskFocus.current !== null && liveTasks(chat).length === 0;
+    if (leftStrip) stripFocus.current = null;
+    if (leftTasks) taskFocus.current = null;
+    if (
+      (leftStrip || leftTasks) &&
+      (!document.activeElement || document.activeElement === document.body)
+    )
       messageBox.current?.focus();
   });
   const [freshStarts, setFreshStarts] = useState(0);
@@ -1272,7 +1293,7 @@ function Conversation({
     [modelOpener, permissionOpener],
   );
   const { links, commands: reportedCommands } = chat;
-  const agentParts = useAgentChatParts(chat, all, chatAgents, homeAgentId);
+  const agentParts = useAgentChatParts(chat, all, chatAgents, homeAgent);
   const allRoot = textDeltaRoot(all);
   const rawAddressed = useMemo(() => {
     const next = addressedItems(allRoot, recipientsByMessage(chatAgents));
@@ -1350,6 +1371,7 @@ function Conversation({
     [pendingRequests, requestTargetId],
   );
   const discussion = Boolean(quote);
+  const sourcePlace = useAskedPlace(discussionId);
   const [contextSlot, setContextSlot] = useState<HTMLElement | null>(null);
   const issue: AgentIssue = discussion
     ? agentIssue({
@@ -2341,7 +2363,7 @@ function Conversation({
   const folderPicker = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm">
+        <Button size="sm">
           Choose a folder… <ChevronDown aria-hidden />
         </Button>
       </DropdownMenuTrigger>
@@ -2368,9 +2390,9 @@ function Conversation({
   );
   const transcriptLead = useMemo(
     () =>
-      quote || historyControl || continued ? (
+      sourcePlace || historyControl || continued ? (
         <>
-          {quote}
+          {sourcePlace && <AgentSourceComments place={sourcePlace} />}
           {historyControl}
           {continued &&
             (continued.available ? (
@@ -2394,7 +2416,7 @@ function Conversation({
             ))}
         </>
       ) : undefined,
-    [quote, historyControl, continued, steadyOpenContinued],
+    [sourcePlace, historyControl, continued, steadyOpenContinued],
   );
   const followedBy = chatAgents?.followed_by;
   const agentTrail = agentParts.trail;
@@ -2485,7 +2507,7 @@ function Conversation({
         words === `Message ${name}` || words === `Queue for ${name}`;
       if (!plain) return words;
       // An Agent's Home is one running Chat, not replies.
-      if (homeAgentId) return `Message ${name}…`;
+      if (homeAgent) return `Message ${name}…`;
       if (discussion && chat.activity === "failed") return `Write to ${name}…`;
       return hasLastInput ? `Reply to ${name}…` : `Message ${name}…`;
     },
@@ -2494,7 +2516,7 @@ function Conversation({
       answeringForComposer,
       deniedWithoutPending,
       hasImages,
-      homeAgentId,
+      homeAgent,
       discussion,
       hasLastInput,
     ],
@@ -2753,7 +2775,6 @@ function Conversation({
   const composerLeading = useMemo(
     () => (
       <MemoComposerControls
-        hideModel={discussion}
         agentName={composerAgentName}
         chat={composerLeadingChat}
         inputRef={messageBox}
@@ -2763,7 +2784,6 @@ function Conversation({
       />
     ),
     [
-      discussion,
       composerAgentName,
       composerLeadingChat,
       openers,
@@ -2792,7 +2812,7 @@ function Conversation({
             <div
               ref={setBody}
               className="chat-body"
-              data-home={showComposer && homeAgentId ? "" : undefined}
+              data-home={showComposer && homeAgent ? "" : undefined}
               data-discussion={showComposer && discussion ? "" : undefined}
               onKeyDown={onPaneKey}
             >
@@ -2803,6 +2823,9 @@ function Conversation({
                   scrolled={scrolled}
                   onFailure={setFailure}
                 />
+              )}
+              {quote && sourcePlace && (
+                <div className="chat-pinned-quote">{quote(sourcePlace)}</div>
               )}
               <div className="chat-reading" ref={readingPane}>
                 <ReadingContext value={reading}>
@@ -2828,6 +2851,10 @@ function Conversation({
                       contentRef={content}
                       lead={transcriptLead}
                       workingName={agentParts.running}
+                      requestVisible={
+                        issue.handles === "approval" ||
+                        (showComposer && Boolean(shown))
+                      }
                       trail={transcriptTrail}
                       picked={picked ?? undefined}
                       pickDisabled={submittingPick}
@@ -2947,7 +2974,7 @@ function Conversation({
                     />
                   )
                 ) : paused ? (
-                  <div className="agent-paused">
+                  <Card variant="composer" data-agent-paused="">
                     <span>{paused}</span>
                     {onDiscussion && (
                       <Button
@@ -2960,7 +2987,7 @@ function Conversation({
                         Comment only
                       </Button>
                     )}
-                  </div>
+                  </Card>
                 ) : (
                   // One composed tray (CH-22): the problem notice, the request, the
                   // plan pill and the queue sit inside the composer's one ring, as
@@ -2971,10 +2998,9 @@ function Conversation({
                       chatAgents?.answering &&
                       turnRuns(chat) &&
                       pending.length === 0 && (
-                        <AgentWorking
-                          agent={chatAgents.answering}
-                          onStop={canStopFromComposer ? stop : undefined}
-                        />
+                        <span role="status" className="sr-only">
+                          {chatAgents.answering.name} is working
+                        </span>
                       )}
                     {(() => {
                       // T-UB837 (variant B): what still runs floats as one pill per
@@ -3004,6 +3030,7 @@ function Conversation({
                           <BackgroundTaskPill
                             key="tasks"
                             chat={chat}
+                            heldRef={taskFocus}
                             onOpen={(task, opener) =>
                               openPreview(
                                 {
@@ -3233,7 +3260,7 @@ function Conversation({
                         chat.harness.id === "codex" &&
                         chat.codex_account?.name &&
                         !discussion &&
-                        !homeAgentId
+                        !homeAgent
                       ) {
                         whisper.push(
                           <span
@@ -3386,7 +3413,7 @@ export const ChatDetail = memo(function ChatDetail({
   visible = true,
   heading,
   headerActions,
-  homeAgentId,
+  homeAgent,
   quote,
   onDiscussion,
   discussionId,
@@ -3423,7 +3450,6 @@ export const ChatDetail = memo(function ChatDetail({
   visible?: boolean;
   /** Ticket opened from this Chat to render in the right Artifact Inspector. */
   besideTicket?: BesideTicketProps | undefined;
-  onToggleTicket?: (reference: string) => void;
   onInspectingChange?: ((inspecting: boolean) => void) | undefined;
   onNewChat?: () => void;
   /** Shows the Chat an edited message started; Chats opens it otherwise. */
@@ -3432,9 +3458,9 @@ export const ChatDetail = memo(function ChatDetail({
   heading?: ReactNode;
   headerActions?: ReactNode;
   /** The Agent whose Home Chat this is. */
-  homeAgentId?: string | undefined;
-  /** What the Chat was asked about, over its first message. */
-  quote?: ReactNode;
+  homeAgent?: HomeAgent | undefined;
+  /** Draws the quoted source above the scrolling transcript. */
+  quote?: (place: AgentWork) => ReactNode;
   /** Back to the discussion this Chat answers. */
   onDiscussion?: (() => void) | undefined;
   /** The discussion this Chat answers. */
@@ -3541,7 +3567,10 @@ export const ChatDetail = memo(function ChatDetail({
   const chatAgents = useChatAgents(client, id, chatAgentsKey);
   // Who the header names: the Agent words with no recipient go to, which is who
   // the composer shows until the person picks another.
-  const headerHandle = chatAgents?.answering?.handle;
+  const answering = chatAgents?.answering;
+  const headerAgents = useAgentRecords(Boolean(answering && !heading));
+  const headerAgent = answering && headerAgents?.get(answering.id);
+  const headerHandle = answering?.handle;
   const backgroundTasks = chat?.background_tasks;
   const harnessName = chat?.harness.name ?? "";
   const taskContext = useMemo<BackgroundTasks>(
@@ -3933,7 +3962,15 @@ export const ChatDetail = memo(function ChatDetail({
 
   const compactLinks = useNarrowPane(layout, 561);
   const narrowLinksViewport = useNarrowLinksViewport();
-  const showLinkedStrip = compactLinks || narrowLinksViewport;
+  const linkedTickets = chat?.links.filter((link) => link.kind === "ticket");
+  const headerTicket =
+    !tabBar &&
+    !beside &&
+    chat?.retention !== "trashed" &&
+    (chatRecordTabsEnabled || outerOpenTicket) &&
+    linkedTickets?.[0];
+  const showLinkedStrip =
+    !headerTicket && (compactLinks || narrowLinksViewport);
   const compact = detailsDocked;
   const [prevDetailsDocked, setPrevDetailsDocked] = useState(detailsDocked);
   const [prevTabsPanelOpen, setPrevTabsPanelOpen] = useState(tabsPanelOpen);
@@ -4450,6 +4487,7 @@ export const ChatDetail = memo(function ChatDetail({
       <div
         className={barShown ? "hidden" : "detail-header"}
         data-chat-header=""
+        data-chat-navigation={!heading && !view ? "" : undefined}
         data-chat-compact={compactHeader ? "" : undefined}
       >
         <div className="detail-title-group">
@@ -4475,16 +4513,26 @@ export const ChatDetail = memo(function ChatDetail({
                 />
               )}
               {heading}
-              {!heading && chat && (
-                <HarnessMark
-                  harness={chat.harness.id}
-                  {...(chat.harness.mark_id && {
-                    markId: chat.harness.mark_id,
-                  })}
-                  name={chat.harness.name}
-                  className="chat-head-mark"
-                />
-              )}
+              {!heading &&
+                chat &&
+                (headerAgent ? (
+                  <span
+                    className="chat-head-mark"
+                    role="img"
+                    aria-label={headerAgent.name}
+                  >
+                    <AgentFace agent={headerAgent} size={18} />
+                  </span>
+                ) : (
+                  <HarnessMark
+                    harness={chat.harness.id}
+                    {...(chat.harness.mark_id && {
+                      markId: chat.harness.mark_id,
+                    })}
+                    name={chat.harness.name}
+                    className="chat-head-mark"
+                  />
+                ))}
               {/* The full title, only while the header cuts it. */}
               {!heading && (
                 <Tooltip
@@ -4501,7 +4549,9 @@ export const ChatDetail = memo(function ChatDetail({
                 </Tooltip>
               )}
               {!heading && headerHandle && (
-                <span className="chat-recipient">@{headerHandle}</span>
+                <span className={headerAgent ? "sr-only" : "chat-recipient"}>
+                  @{headerHandle}
+                </span>
               )}
               {headerStatus && !onDiscussion && (
                 <span
@@ -4534,15 +4584,13 @@ export const ChatDetail = memo(function ChatDetail({
           )}
         </div>
         <div className="detail-actions">
-          {!view && headerActions}
-          {retentionActions}
           {!view && chat ? (
             <>
               <ChatActionsMenu
                 chat={chat}
                 label="Chat actions"
                 onResult={setFailure}
-                {...((onDiscussion || homeAgentId) && {
+                {...((onDiscussion || homeAgent) && {
                   extra: (
                     <AgentSettingsMenu
                       chat={chat}
@@ -4590,6 +4638,22 @@ export const ChatDetail = memo(function ChatDetail({
                 onReturn,
                 onClose,
               })}
+            />
+          )}
+          {!view && headerActions}
+          {retentionActions}
+          {!view && headerTicket && (
+            <RecordChip
+              record={headerTicket}
+              headerTicket={{
+                extra: (linkedTickets?.length ?? 1) - 1,
+                active:
+                  besideTicket?.reference === headerTicket.reference ||
+                  (activeTab?.kind === "record" &&
+                    activeTab.recordKind === "ticket" &&
+                    activeTab.reference === headerTicket.reference),
+                onDismiss: returnFromTabs,
+              }}
             />
           )}
           {!beside && snapshot && (
@@ -4785,10 +4849,13 @@ export const ChatDetail = memo(function ChatDetail({
               showSubAgent={showSubAgent}
               openPreview={openPreview}
               searchClosedAt={searchClosedAt}
-              showLinkedStrip={showLinkedStrip}
+              showLinkedStrip={
+                showLinkedStrip ||
+                Boolean(view && (compactLinks || narrowLinksViewport))
+              }
               inspectorMaximized={maximized}
               chatAgents={chatAgents}
-              homeAgentId={homeAgentId}
+              homeAgent={homeAgent}
               quote={quote}
               onDiscussion={onDiscussion}
               discussionId={discussionId}

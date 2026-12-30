@@ -772,6 +772,13 @@ fn edit_returning_id(
             patch.editing_agent.as_deref(),
             status_ids,
         )?;
+        if patch.editing_agent.is_none()
+            && let Some(number) = patch.expected_status_history_number
+            && patch.expected_status == Some(ticket.status)
+            && inbox::is_acting_local_person(scope)?
+        {
+            inbox::resume_review(scope, &ticket.id, number)?;
+        }
     } else if moved {
         history::record_status_at(
             scope,
@@ -782,6 +789,10 @@ fn edit_returning_id(
             None,
             status_ids,
         )?;
+    }
+    if moved {
+        let local_person = patch.editing_agent.is_none() && inbox::is_acting_local_person(scope)?;
+        crate::today::record_ticket_status(scope, &ticket.id, ticket.status, status, local_person)?;
     }
     Ok((ticket.id, delta))
 }

@@ -334,14 +334,16 @@ test("the Chat header toggle opens one embedded Ticket and preserves the compose
   expect(composer).toHaveProperty("value", "Keep this draft");
 
   resizeWorkspace(480);
-  const chatBody = document.querySelector<HTMLElement>(".chat-body")!;
-  const linkedRecords = await within(chatBody).findByRole("group", {
-    name: "Linked records",
-  });
-  const compactTicket = within(linkedRecords).getByRole("button", {
+  const compactTicket = await screen.findByRole("button", {
     name: "Open T-14 Guard lease",
   });
-  expect(compactTicket).toBeTruthy();
+  expect(compactTicket.dataset.chatTicketToggle).toBe("T-14");
+  act(() => compactTicket.focus());
+  fireEvent.click(compactTicket);
+  await screen.findByRole("heading", { name: "T-14" });
+  fireEvent.click(screen.getByRole("button", { name: "Close T-14" }));
+  await waitFor(() => expect(document.activeElement).toBe(compactTicket));
+  expect(composer).toHaveProperty("value", "Keep this draft");
 
   resizeWorkspace(1320);
   await act(() => client.removeLink("c-1", { kind: "ticket", id: "t14" }));

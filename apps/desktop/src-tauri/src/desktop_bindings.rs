@@ -103,6 +103,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::LatestUpdate,
         core::AgentUpdate,
         core::InboxEntry,
+        core::ReviewCycle,
         core::InboxAttention,
     );
 

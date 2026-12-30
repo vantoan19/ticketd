@@ -288,10 +288,14 @@ const steps = (
   { id: "s1", at, kind: "steps", steps: list, turn_id: "t1" },
 ];
 
-test("each step kind has its own icon; a running step shows the spinner instead", async () => {
+test("the running Step keeps its spinner below earlier grouped Steps", async () => {
   await show([
     {
-      chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
+      chat: chatState({
+        id: "live-step-icons",
+        title: "Limiter",
+        activity: "working",
+      }),
       items: steps(
         { kind: "read", target: "a.ts", targets: [{ text: "a.ts" }] },
         {
@@ -309,12 +313,28 @@ test("each step kind has its own icon; a running step shows the spinner instead"
       ),
     },
   ]);
-  const rows = [...document.querySelectorAll(".chat-steps")];
+  const earlier = screen.getByRole("button", {
+    name: "Explored 1 file · 1 search",
+  });
+  expect(earlier.getAttribute("aria-expanded")).toBe("false");
+  const running = screen.getByRole("button", {
+    name: "Running npm test",
+  });
   const icon = (row: Element | undefined) =>
     row?.querySelector(".chat-row-icon svg")?.getAttribute("class");
+  expect(icon(running)).toContain("lucide-loader-circle");
+
+  fireEvent.click(earlier);
+  const group = screen.getByRole("group", {
+    name: "Explored 1 file · 1 search",
+  });
+  const rows = [...group.querySelectorAll(".chat-steps")];
   expect(icon(rows[0])).toContain("lucide-eye");
   expect(icon(rows[1])).toContain("lucide-search");
-  expect(icon(rows[2])).toContain("lucide-loader-circle");
+  expect(group.contains(running)).toBe(false);
+  expect(
+    group.compareDocumentPosition(running) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 const roles = readFileSync(
@@ -368,7 +388,7 @@ test("the working line's spinner is in the step rows' icon box", async () => {
   );
 });
 
-test("a turn with a work line gives back the 4px inside its 28px row", async () => {
+test("a turn with a work line preserves its reading-column alignment", async () => {
   await show([
     {
       chat: chatState({ id: "c1", title: "Limiter" }),
@@ -397,9 +417,16 @@ test("a turn with a work line gives back the 4px inside its 28px row", async () 
   expect(
     document.querySelector(".chat-turnpart")?.hasAttribute("data-fold"),
   ).toBe(true);
-  expect(css).toMatch(
-    /\.chat-turnpart \{[^}]*contain-intrinsic-block-size: auto 28px[^}]*margin: -4px -12px;\s*padding: 4px 12px/,
+  const partStyle = css.match(/\.chat-turnpart \{([^}]+)\}/)?.[1];
+  expect(partStyle).toContain(
+    "contain-intrinsic-block-size: auto var(--text-conversation-line)",
   );
+  expect(partStyle).toContain("margin: -4px -12px;");
+  expect(partStyle).toContain("padding: 4px 12px;");
+  expect(partStyle).toContain(
+    "margin-inline-end: calc(-1 * var(--chat-overhang));",
+  );
+  expect(partStyle).toContain("padding-inline-end: var(--chat-overhang);");
   expect(css).toMatch(/\.chat-turnpart\[data-fold\] \{\s*margin-block: -8px/);
 });
 
@@ -568,7 +595,11 @@ test("a file in a step row shows its file name only while a folder keeps its pat
 test("reads and searches in a row are one 'Explored' row that opens to what they named", async () => {
   await show([
     {
-      chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
+      chat: chatState({
+        id: "explored-files",
+        title: "Limiter",
+        activity: "working",
+      }),
       items: steps(
         { kind: "read", target: "a.ts", targets: [{ text: "src/a.ts" }] },
         {
@@ -599,7 +630,11 @@ test("a Read step file opens externally; one that is gone becomes plain text and
   const client = await show(
     [
       {
-        chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
+        chat: chatState({
+          id: "explored-gone-file",
+          title: "Limiter",
+          activity: "working",
+        }),
         items: steps(
           {
             kind: "read",
@@ -713,27 +748,33 @@ test("an opened bounded patch shows its full failure output with the named paths
   expect(button("Open src/b.ts")).toBeTruthy();
 });
 
-test("a command's detail strips terminal colour and says its exit and folder", async () => {
-  await show([
-    {
-      chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
-      items: steps({
-        kind: "run",
-        target: "npm test",
-        command: "npm test",
-        state: "failed",
-        exit_code: 1,
-        output: "\u001b[31mFAIL\u001b[0m limiter",
-      }),
-    },
-  ]);
-  fireEvent.click(button("Run npm test, Failed"));
-  expect(
-    screen.getByRole("region", { name: "Output of npm test" }).textContent,
-  ).toBe("$ npm test\n\nFAIL limiter");
-  // The Chat's own folder, when the command did not name another.
-  expect(screen.getByText("Exit 1 · in web-app")).toBeTruthy();
-});
+test.each([
+  { folder: "~/code/web-app", detail: "Exit 1" },
+  { folder: "/work/docs", detail: "Exit 1 · in /work/docs" },
+])(
+  "a command's detail strips terminal colour and reports $detail",
+  async ({ folder, detail }) => {
+    await show([
+      {
+        chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
+        items: steps({
+          kind: "run",
+          target: "npm test",
+          command: "npm test",
+          state: "failed",
+          exit_code: 1,
+          folder,
+          output: "\u001b[31mFAIL\u001b[0m limiter",
+        }),
+      },
+    ]);
+    fireEvent.click(button("Run npm test, Failed"));
+    expect(
+      screen.getByRole("region", { name: "Output of npm test" }).textContent,
+    ).toBe("$ npm test\n\nFAIL limiter");
+    expect(screen.getByText(detail)).toBeTruthy();
+  },
+);
 
 test("an opened command shows its whole output; until then the view has only its end", async () => {
   await show(

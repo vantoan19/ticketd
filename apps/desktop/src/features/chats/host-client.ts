@@ -128,6 +128,19 @@ const bootChatSummarySchema = g.object({
   model: g.string().nullish(),
   turn_running: g.boolean().optional(),
   tracked_main_turn: g.boolean().optional(),
+  today_todo_id: g.string().optional(),
+  today_answer: g
+    .object({
+      turn: g.string(),
+      ended_at: g.string(),
+      background_failed: g.boolean(),
+    })
+    .optional(),
+  planning: g.boolean().optional(),
+  started_agent_name: g.string().nullish(),
+  first_ticket_title: g.string().nullish(),
+  turn_started_at: g.string().nullish(),
+  continue_at: g.string().nullish(),
   legacy_ticket_request: g.enum(["approval", "question"]).nullish(),
   first_ticket: g.string().nullish(),
   project: g.object({ id: g.string(), title: g.string() }).nullish(),
@@ -177,6 +190,8 @@ const bootChatSummarySchema = g.object({
     word: g.string(),
     label: g.string().nullish(),
     detail: g.string().nullish(),
+    attention_turn: g.string().optional(),
+    can_continue: g.boolean().optional(),
   }),
   quiet_tasks: g.number().int().nonnegative().optional(),
   current_step: g.string().optional(),
@@ -509,6 +524,13 @@ export function createHostChatClient(
       bootAttentionChatsSchema.parse(await call("chat_list_attention")),
     harnessCatalog: async (): Promise<HarnessInfo[]> =>
       g.array(bootHarnessInfoSchema).parse(await call("chat_harness_catalog")),
+    retryMessage: (id, turnId, messageId, attachmentIds) =>
+      run("chat_retry_message", {
+        chatId: id,
+        turnId,
+        messageId,
+        attachmentIds,
+      }),
     linkedTo: async (link) =>
       g
         .array(bootChatSummarySchema)
@@ -516,6 +538,14 @@ export function createHostChatClient(
     ticketAgents: async (ticketId) =>
       ticketAgentsSchema.parse(await call("chat_ticket_agents", { ticketId })),
     dismissTicketWork: (id) => run("chat_dismiss_ticket_work", { id }),
+    dismissTurnAttention: (id, turnId, undo) =>
+      run("chat_dismiss_turn_attention", {
+        chatId: id,
+        turnId,
+        ...(undo !== undefined && { undo }),
+      }),
+    continueInterrupted: (id, turnId) =>
+      run("chat_continue_interrupted", { chatId: id, turnId }),
     onOpenRequested: (listener) =>
       subscribeTo("chat-open-requested", openRequestSchema, listener),
     onQuitRequested: (listener) =>

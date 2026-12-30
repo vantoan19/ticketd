@@ -766,7 +766,7 @@ test("a stale next review refreshes the board queue and offers a newly eligible 
   ).toBeTruthy();
 });
 
-test("Send back from the board peek posts the reason and keeps the decision in view", async () => {
+test("Ask for a change from the board peek posts the reason and keeps the decision in view", async () => {
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
   const review = ticket(2, "In review");
   saved = [review];
@@ -788,7 +788,7 @@ test("Send back from the board peek posts the reason and keeps the decision in v
   await settle();
 
   const card = within(screen.getByRole("region", { name: "Ready for review" }));
-  fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  fireEvent.click(card.getByRole("button", { name: "Ask for a change" }));
   const reason = "Please verify the shared shortcut.";
   fireEvent.change(
     card.getByRole("textbox", { name: "What needs to change?" }),
@@ -796,7 +796,7 @@ test("Send back from the board peek posts the reason and keeps the decision in v
       target: { value: reason },
     },
   );
-  fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  fireEvent.click(card.getByRole("button", { name: "Ask for a change" }));
   await settle();
 
   expect(bridge.invoke).toHaveBeenCalledWith("send_back", {
@@ -805,7 +805,9 @@ test("Send back from the board peek posts the reason and keeps the decision in v
     expectedStatusHistoryNumber: 0,
     requestId: expect.any(String),
   });
-  const decision = within(screen.getByRole("region", { name: "Sent back" }));
+  const decision = within(
+    screen.getByRole("region", { name: "Change requested" }),
+  );
   expect(decision.getByText(reason)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Open ticket" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
@@ -813,11 +815,14 @@ test("Send back from the board peek posts the reason and keeps the decision in v
 
 test("saved-status feedback is the pane's status line, can be dismissed and does not return", async () => {
   saved = [ticket(1), ticket(3)];
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
   render(<App />);
   await settle();
-  fireEvent.click(screen.getByRole("button", { name: /^Ready/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Filter by Ready/ }));
   await settle();
-  await showBoard();
   const board = screen.getByRole("region", { name: "Ticket status board" });
   const top = board.getBoundingClientRect().top;
   await chooseStatus("T-KQ1", "In progress");
@@ -834,7 +839,7 @@ test("saved-status feedback is the pane's status line, can be dismissed and does
   fireEvent.click(screen.getByRole("button", { name: "All tickets" }));
   await settle();
   expect(screen.queryByText(message)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /^Ready/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Filter by Ready/ }));
   await settle();
   expect(screen.queryByText(message)).toBeNull();
   await chooseStatus("T-KQ3", "In review");
@@ -1235,11 +1240,14 @@ test("dropping in Duplicate opens the shared review without moving until confirm
 });
 
 test("a column empty because of Ready filtering accepts a drag and explains the saved disappearance", async () => {
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
   render(<App />);
   await settle();
-  fireEvent.click(screen.getByRole("button", { name: /^Ready/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Filter by Ready/ }));
   await settle();
-  await showBoard();
   boardGeometry();
   startDrag();
   movePointer(400);
@@ -1578,7 +1586,7 @@ test("a refused move followed by an external change keeps In review everywhere a
   await expectEverywhere("In review");
 });
 
-test("a successful status save refreshes sidebar counts immediately", async () => {
+test("a successful status save refreshes queue filter counts immediately", async () => {
   const fallback = bridge.invoke.getMockImplementation()!;
   bridge.invoke.mockImplementation(async (command, args) =>
     command === "sidebar_counts"
@@ -1593,9 +1601,13 @@ test("a successful status save refreshes sidebar counts immediately", async () =
   render(<App />);
   await settle();
   await showBoard();
-  expect(screen.getByRole("button", { name: "In progress" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Filter by In progress, 0 tickets" }),
+  ).toBeTruthy();
   await chooseStatus("T-KQ1", "In progress");
-  expect(screen.getByRole("button", { name: "In progress 1" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Filter by In progress, 1 ticket" }),
+  ).toBeTruthy();
 });
 
 test("card menus honor core status choices, source closure exceptions and retained local provenance", async () => {
@@ -1902,7 +1914,9 @@ test("a membership response for an old scope cannot announce the wrong filtered 
   await showBoard();
   await chooseStatus("T-KQ1", "Done");
   expect(held.length).toBeGreaterThan(0);
-  fireEvent.click(screen.getByRole("button", { name: /^In progress/ }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Filter by In progress/ }),
+  );
   await settle();
   release = true;
   await act(async () => {
@@ -1916,11 +1930,14 @@ test("a membership response for an old scope cannot announce the wrong filtered 
 });
 
 test("a move out of Ready keeps its filters, announces departure and focuses the board", async () => {
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
   render(<App />);
   await settle();
-  fireEvent.click(screen.getByRole("button", { name: /^Ready/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Filter by Ready/ }));
   await settle();
-  await showBoard();
   await chooseStatus("T-KQ1", "In progress");
   expect(screen.queryByRole("button", { name: /T-KQ1.*Ticket 1/ })).toBeNull();
   expect(
@@ -1928,17 +1945,27 @@ test("a move out of Ready keeps its filters, announces departure and focuses the
       "Moved T-KQ1 to In progress. It no longer matches the filters",
     ),
   ).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Ready", level: 1 })).toBeTruthy();
+  expect(
+    screen.getByRole("heading", { name: "All tickets", level: 1 }),
+  ).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: /^Filter by Ready/ })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
   await settle(20);
   expect(document.activeElement?.closest(".ticket-list")).toBeTruthy();
 });
 
 test("a move out of Ready stays out if the destination refresh fails", async () => {
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
   render(<App />);
   await settle();
-  fireEvent.click(screen.getByRole("button", { name: /^Ready/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Filter by Ready/ }));
   await settle();
-  await showBoard();
   let reads = 0;
   readOverride = (filter) =>
     filter.status === "Done" && reads++ === 0
@@ -2320,7 +2347,9 @@ test("an obsolete Load more response cannot put tickets back into a different sc
   fireEvent.click(screen.getByRole("button", { name: /^Show \d+ more Todo$/ }));
   await settle();
   expect(finish).toBeTypeOf("function");
-  fireEvent.click(screen.getByRole("button", { name: /^In progress/ }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Filter by In progress/ }),
+  );
   await settle();
   await act(async () => {
     finish?.(
@@ -2458,7 +2487,7 @@ test("layout preference survives navigation and restart while status filters rem
   expect(
     within(screen.getByRole("region", { name: "Todo column" })).queryByRole(
       "button",
-      { name: /^T-KQd+/ },
+      { name: /T-KQ1.*Ticket 1/ },
     ),
   ).toBeNull();
   expect(
@@ -2467,13 +2496,30 @@ test("layout preference survives navigation and restart while status filters rem
       { name: /T-KQ2.*Ticket 2/ },
     ),
   ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /^Ready/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Filter by Ready/ }));
   await settle();
   expect(layoutRadio("Board").getAttribute("aria-checked")).toBe("true");
+  const appliedStatus = screen.getByRole("button", {
+    name: "Remove Status filter",
+  });
+  expect(appliedStatus).toBeTruthy();
+  fireEvent.click(appliedStatus);
+  await settle();
+  expect(
+    screen
+      .getByRole("button", { name: /^Filter by Ready/ })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(
+    within(screen.getByRole("region", { name: "Todo column" })).getByRole(
+      "button",
+      { name: /T-KQ1.*Ticket 1/ },
+    ),
+  ).toBeTruthy();
   expect(
     within(screen.getByRole("region", { name: "Done column" })).queryByRole(
       "button",
-      { name: /^T-KQd+/ },
+      { name: /T-KQ2.*Ticket 2/ },
     ),
   ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Inbox" }));

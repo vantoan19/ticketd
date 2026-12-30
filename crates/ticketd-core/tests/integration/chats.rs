@@ -91,6 +91,201 @@ fn message(workspace: &Workspace, chat: &Chat, id: &str) -> ChatMessage {
 }
 
 #[test]
+fn guarded_chat_input_and_queue_cannot_write_after_the_lock_deadline() {
+    use std::time::{Duration, Instant};
+
+    for resume in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut workspace, chat) = workspace_with_chat(&dir);
+        if resume {
+            workspace.save_chat_input(None, &chat.id, "Queued").unwrap();
+            workspace.set_chat_queue_paused(&chat.id, true).unwrap();
+        }
+        let id = chat.id;
+        let holder = rusqlite::Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        let (ready, entered) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_millis(100);
+            workspace.try_chat_write_before(Duration::from_secs(2), deadline, |workspace| {
+                ready.send(deadline).unwrap();
+                let check = |_: &Workspace| Ok(());
+                if resume {
+                    workspace.resume_chat_queue_checked(&id, || true, check)
+                } else {
+                    workspace
+                        .save_chat_input_checked(None, &id, "Too late", &[], None, check)
+                        .map(|_| ())
+                }
+            })
+        });
+        let deadline = entered.recv().unwrap();
+        std::thread::sleep(
+            deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(50),
+        );
+        holder.execute_batch("ROLLBACK").unwrap();
+
+        let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let id = workspace
+            .list_chats(ChatListFilter::Active)
+            .unwrap()
+            .remove(0)
+            .id;
+        let result = writer.join().unwrap();
+        if resume {
+            assert!(workspace.chat(&id).unwrap().queue_paused);
+        } else {
+            assert!(workspace.chat_queue(&id).unwrap().is_empty());
+        }
+        assert_eq!(
+            result.unwrap_err().kind(),
+            ticketd_core::FailureKind::WorkspaceLocked
+        );
+    }
+}
+
+#[test]
+fn refreshing_an_unchanged_today_delegation_does_not_require_the_writer() {
+    use ticketd_core::{
+        WriteRequest, WriteResult,
+        today::{TodayAction, TodayBucket, TodayTarget},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let WriteResult::Today(added) = workspace
+        .write(
+            None,
+            WriteRequest::Today {
+                action: TodayAction::Add {
+                    target: TodayTarget::Text {
+                        words: "Check the receipts".into(),
+                    },
+                    note: None,
+                    day: Some(TodayBucket::Later),
+                    tomorrow: false,
+                },
+            },
+        )
+        .unwrap()
+    else {
+        unreachable!();
+    };
+    let row = added.todo.id;
+    let request = uuid::Uuid::new_v4();
+    workspace
+        .save_today_chat_start(request, &row, "{}", &added.todo.revision)
+        .unwrap();
+    workspace.bind_today_chat_start(request, &chat.id).unwrap();
+    workspace
+        .record_today_delegation(request, &row, None, "Claude Code")
+        .unwrap();
+    start_turn(&mut workspace, &chat, "Check the receipts", "answer");
+    assert!(
+        workspace
+            .pending_today_chat_rows()
+            .unwrap()
+            .contains_key(&chat.id)
+    );
+    assert!(workspace.confirm_today_delegation(&row, &chat.id).unwrap());
+    assert!(workspace.pending_today_chat_rows().unwrap().is_empty());
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::TurnEnded {
+                turn_id: "answer".into(),
+                state: ChatTurnState::Completed,
+                detail: None,
+                problem: None,
+                problem_resets_at: None,
+                ending: None,
+            }],
+        )
+        .unwrap();
+    assert!(
+        workspace
+            .settle_today_delegation(&row, &chat.id, Some("answer"), false)
+            .unwrap()
+    );
+    let before = workspace.today_todo_for_start(&row).unwrap();
+    assert!(before.delegation.as_ref().unwrap().answered);
+
+    let holder = rusqlite::Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(!workspace.confirm_today_delegation(&row, &chat.id).unwrap());
+    assert!(
+        !workspace
+            .settle_today_delegation(&row, &chat.id, Some("answer"), false)
+            .unwrap()
+    );
+    assert_eq!(workspace.today_todo_for_start(&row).unwrap(), before);
+}
+
+#[test]
+fn confirming_a_removed_today_delegation_does_not_require_the_writer() {
+    use ticketd_core::{
+        WriteRequest, WriteResult,
+        today::{TodayAction, TodayBucket, TodayTarget},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let tomorrow = workspace
+        .today_day(chrono::Local::now())
+        .unwrap()
+        .succ_opt()
+        .unwrap();
+    let bucket = TodayBucket::Date(tomorrow);
+    let WriteResult::Today(added) = workspace
+        .write(
+            None,
+            WriteRequest::Today {
+                action: TodayAction::Add {
+                    target: TodayTarget::Text {
+                        words: "Check the receipts".into(),
+                    },
+                    note: None,
+                    day: Some(bucket),
+                    tomorrow: false,
+                },
+            },
+        )
+        .unwrap()
+    else {
+        unreachable!();
+    };
+    let row = added.todo.id;
+    let request = uuid::Uuid::new_v4();
+    workspace
+        .save_today_chat_start(request, &row, "{}", &added.todo.revision)
+        .unwrap();
+    workspace.bind_today_chat_start(request, &chat.id).unwrap();
+    workspace
+        .record_today_delegation(request, &row, None, "Claude Code")
+        .unwrap();
+    assert!(
+        workspace
+            .pending_today_chat_rows()
+            .unwrap()
+            .contains_key(&chat.id)
+    );
+    workspace
+        .write(
+            None,
+            WriteRequest::Today {
+                action: TodayAction::Remove { row: row.clone() },
+            },
+        )
+        .unwrap();
+
+    let holder = rusqlite::Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(!workspace.confirm_today_delegation(&row, &chat.id).unwrap());
+    assert!(workspace.today_list(bucket).unwrap().is_empty());
+}
+
+#[test]
 fn list_rows_keep_the_last_result_after_work_starts() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);
@@ -2506,6 +2701,13 @@ fn a_person_closes_uncertain_delivery_without_rewriting_what_was_observed() {
         input
     };
     let discarded = uncertain(&mut workspace, "first", "a1");
+    workspace
+        .discard_uncertain_chat_submission(&chat.id, &discarded.id)
+        .unwrap();
+    workspace
+        .undo_discard_uncertain_chat_submission(&chat.id, &discarded.id)
+        .unwrap();
+    assert!(message(&workspace, &chat, &discarded.id).awaits_decision());
     let resent = uncertain(&mut workspace, "second", "a2");
     assert!(message(&workspace, &chat, &resent.id).awaits_decision());
 
@@ -2519,6 +2721,11 @@ fn a_person_closes_uncertain_delivery_without_rewriting_what_was_observed() {
         Some(ChatDeliveryDecision::Discarded)
     );
     assert!(!after.awaits_decision() && !after.queued);
+    assert!(
+        workspace
+            .undo_discard_uncertain_chat_submission(&chat.id, &discarded.id)
+            .is_err()
+    );
     // Decided once: it can be neither decided again nor submitted as if it were queued.
     assert!(
         workspace

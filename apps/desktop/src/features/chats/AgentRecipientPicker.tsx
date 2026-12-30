@@ -1,4 +1,6 @@
 /** Who the next message is for, in the composer of a Chat that has an Agent. */
+import { useState, useRef } from "react";
+import { composerMenuOffset } from "@/features/chats/composer-overlays";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -10,6 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Tooltip } from "@/components/ui/tooltip";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { useAgentProfile } from "@/features/chats/agent-chat-context";
 import type { AgentChoice } from "@/features/chats/recipient";
@@ -55,26 +58,42 @@ export function AgentRecipientPicker({
   onAttach?: () => void;
 }) {
   const profile = useAgentProfile(recipient);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [gap, setGap] = useState(6);
   const handle = profile.handle ?? recipient.handle;
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost-foreground"
-          size="control"
-          className="max-w-2/5 min-w-0 shrink-0"
-          disabled={disabled}
-          aria-label={`Sending to ${profile.name}. Choose an Agent`}
-        >
-          <AgentFace agent={profile} size={20} />
-          <span className="truncate">
-            {handle ? `@${handle}` : profile.name}
-          </span>
-          <DesktopIcon name="ChevronDown" size={14} data-icon="inline-end" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-89">
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open) setGap(composerMenuOffset(trigger.current, "top"));
+      }}
+    >
+      <Tooltip content={`Sending to ${profile.name}`}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            ref={trigger}
+            type="button"
+            data-recipient=""
+            variant="ghost-foreground"
+            size="control"
+            className="max-w-2/5 min-w-0 shrink-0"
+            disabled={disabled}
+            aria-label={`Sending to ${profile.name}. Choose an Agent`}
+          >
+            <AgentFace agent={profile} size={20} />
+            <span className="truncate">
+              {handle ? `@${handle}` : profile.name}
+            </span>
+            <DesktopIcon name="ChevronDown" size={14} data-icon="inline-end" />
+          </Button>
+        </DropdownMenuTrigger>
+      </Tooltip>
+      <DropdownMenuContent
+        align="start"
+        side="top"
+        sideOffset={gap}
+        collisionPadding={8}
+        className="w-89 min-w-0 max-w-(--radix-dropdown-menu-content-available-width)"
+      >
         <DropdownMenuRadioGroup value={recipient.id}>
           {choices?.map((agent) => (
             <DropdownMenuRadioItem

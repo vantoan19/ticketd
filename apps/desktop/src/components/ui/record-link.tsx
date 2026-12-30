@@ -22,8 +22,8 @@ function RecordLink({
 }: React.ComponentProps<"button"> & {
   reference?: string;
   gone?: boolean;
-  /** Row for structured records, context for a compact breadcrumb. */
-  variant?: "prose" | "row" | "context";
+  /** Structured row, result with its own icon and metadata, or compact breadcrumb. */
+  variant?: "prose" | "row" | "result" | "context";
 }) {
   const content = (
     <>

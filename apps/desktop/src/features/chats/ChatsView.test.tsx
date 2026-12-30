@@ -35,6 +35,7 @@ import { setPreference } from "@/lib/preferences";
 import { addQuote, clearQuotes, quoteDraft } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
 import * as transcript from "@/features/chats/Transcript";
+import { setTranscriptDetail } from "@/features/chats/transcript-detail";
 import { rememberHarness } from "@/features/chats/harness-selection";
 import {
   createHostChatClient,
@@ -96,9 +97,13 @@ const approval: TranscriptItem = {
   title: "Codex wants to run",
   subject: "npm install @pagerduty/pdjs",
   options: [
-    { id: "once", label: "Allow once" },
-    { id: "session", label: "Allow for this session" },
-    { id: "deny", label: "Deny" },
+    { id: "once", label: "Allow once", approval_scope: "allow_once" },
+    {
+      id: "session",
+      label: "Allow for this session",
+      approval_scope: "allow_for_session",
+    },
+    { id: "deny", label: "Deny", approval_scope: "deny_once" },
   ],
   free_text: false,
   state: "pending",
@@ -2042,6 +2047,7 @@ test("an approval names an unsaved sub-agent without linking to its missing view
   const request = await screen.findByRole("group", {
     name: /Sub-agent wants to run/,
   });
+  expect(screen.queryByText("Waiting for you")).toBeNull();
   expect(
     within(request).queryByRole("button", { name: "Sub-agent" }),
   ).toBeNull();
@@ -2053,12 +2059,19 @@ test("an approval names an unsaved sub-agent without linking to its missing view
   );
 });
 
+test("a waiting Chat without a visible request shows its transcript status", async () => {
+  await open(one({ id: "c1", title: "Limiter", activity: "waiting" }));
+  expect(
+    within(screen.getByLabelText("Conversation")).getByText("Waiting for you"),
+  ).toBeTruthy();
+});
+
 test("Antigravity approval warnings stay with their choices when an answer needs retry", async () => {
   const reason = "Review the command before approving.";
   const allowWarning = "Adds a rule to always allow this command.";
   const denyWarning = "Adds a rule to always deny this command.";
-  const options = [
-    { id: "once", label: "Allow once" },
+  const options: typeof approval.options = [
+    { id: "once", label: "Allow once", approval_scope: "allow_once" },
     { id: "provider-option-7", label: "Allow always", warning: allowWarning },
     { id: "provider-option-9", label: "Deny always", warning: denyWarning },
   ];
@@ -2126,6 +2139,199 @@ test("Antigravity approval warnings stay with their choices when an answer needs
   ]);
 });
 
+test("the approval split uses supplied scope even when a wider grant is first", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        ...approval,
+        options: [
+          {
+            id: "allow_for_session",
+            label: "Allow for this session",
+            approval_scope: "allow_for_session",
+          },
+          {
+            id: "allow",
+            label: "Allow once",
+            approval_scope: "allow_once",
+          },
+          { id: "deny", label: "Deny", approval_scope: "deny_once" },
+        ],
+      },
+    ]),
+  );
+  const answer = vi.spyOn(client, "answer");
+  const user = userEvent.setup();
+  const deny = button("Deny");
+  const allowOnce = button("Allow once");
+  const more = button("More ways to allow");
+
+  noButton("Allow for this session");
+  expect(deny.getAttribute("aria-keyshortcuts")).toBe("3");
+  expect(allowOnce.getAttribute("aria-keyshortcuts")).toBe("2");
+  deny.focus();
+  await user.tab();
+  expect(document.activeElement).toBe(allowOnce);
+  await user.tab();
+  expect(document.activeElement).toBe(more);
+  await user.keyboard("2");
+  expect(answer.mock.calls).toEqual([["c1", "req-1", { option_id: "allow" }]]);
+});
+
+test("native approval choices split by kind and send the opaque denial ID", async () => {
+  const client = await open(
+    one(
+      {
+        id: "c1",
+        title: "Fixture Chat",
+        activity: "waiting",
+        harness: { id: "antigravity", name: "Antigravity" },
+      },
+      [
+        {
+          ...approval,
+          title: "Antigravity wants to run",
+          options: [
+            {
+              id: "option-31",
+              label: "Always permit",
+              approval_scope: "allow_always",
+            },
+            {
+              id: "option-46",
+              label: "Run this time",
+              approval_scope: "allow_once",
+            },
+            {
+              id: "option-11",
+              label: "Skip execution",
+              approval_scope: "deny_once",
+            },
+          ],
+        },
+      ],
+    ),
+  );
+  const answer = vi.spyOn(client, "answer");
+  noButton("Always permit");
+  const decline = button("Skip execution");
+  expect(decline.getAttribute("aria-keyshortcuts")).toBe("3");
+  expect(button("Run this time").getAttribute("aria-keyshortcuts")).toBe("2");
+  expect(button("More ways to allow")).toBeTruthy();
+  decline.focus();
+  fireEvent.keyDown(decline, { key: "3" });
+  expect(answer.mock.calls).toEqual([
+    ["c1", "req-1", { option_id: "option-11" }],
+  ]);
+  expect(
+    await screen.findByLabelText("Tell Antigravity what to do instead"),
+  ).toBeTruthy();
+});
+
+test("a persistent native denial stays in the provider's ordered choice list", async () => {
+  const client = await open(
+    one(
+      {
+        id: "c1",
+        title: "Fixture Chat",
+        activity: "waiting",
+        harness: { id: "antigravity", name: "Antigravity" },
+      },
+      [
+        {
+          ...approval,
+          title: "Antigravity wants to run",
+          options: [
+            {
+              id: "option-14",
+              label: "Never run",
+              approval_scope: "deny_always",
+            },
+            {
+              id: "option-65",
+              label: "Run this time",
+              approval_scope: "allow_once",
+            },
+          ],
+        },
+      ],
+    ),
+  );
+  const answer = vi.spyOn(client, "answer");
+  const request = within(
+    screen.getByRole("group", { name: /^Antigravity wants to run/ }),
+  );
+  expect(request.getAllByRole("button")).toEqual([
+    button("Never run"),
+    button("Run this time"),
+  ]);
+  noButton("More ways to allow");
+  const decline = button("Never run");
+  decline.focus();
+  fireEvent.keyDown(decline, { key: "1" });
+  expect(answer.mock.calls).toEqual([
+    ["c1", "req-1", { option_id: "option-14" }],
+  ]);
+  expect(
+    await screen.findByLabelText("Tell Antigravity what to do instead"),
+  ).toBeTruthy();
+});
+
+test("an approval with unknown scope keeps every choice in supplied order", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        ...approval,
+        options: [
+          { id: "allow", label: "Allow always" },
+          { id: "once", label: "Allow once" },
+          { id: "deny", label: "Deny" },
+        ],
+      },
+    ]),
+  );
+  const answer = vi.spyOn(client, "answer");
+  const user = userEvent.setup();
+  const choices = within(
+    screen.getByRole("group", {
+      name: "Codex wants to run npm install @pagerduty/pdjs",
+    }),
+  ).getAllByRole("button");
+  expect(choices).toEqual([
+    button("Allow always"),
+    button("Allow once"),
+    button("Deny"),
+  ]);
+  expect(
+    choices.map((choice) => choice.getAttribute("aria-keyshortcuts")),
+  ).toEqual(["1", "2", "3"]);
+  button("Allow always").focus();
+  await user.keyboard("2");
+  expect(answer.mock.calls).toEqual([["c1", "req-1", { option_id: "once" }]]);
+});
+
+test("a typed denial between grants keeps approval choices in supplied row order", async () => {
+  const [once, session, deny] = approval.options;
+  await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      { ...approval, options: [once!, deny!, session!] },
+    ]),
+  );
+  const choices = within(
+    screen.getByRole("group", {
+      name: "Codex wants to run npm install @pagerduty/pdjs",
+    }),
+  ).getAllByRole("button");
+  expect(choices).toEqual([
+    button("Allow once"),
+    button("Deny"),
+    button("Allow for this session"),
+  ]);
+  expect(
+    choices.map((choice) => choice.getAttribute("aria-keyshortcuts")),
+  ).toEqual(["1", "2", "3"]);
+});
+
 test("an approval preserves option focus order, numbered shortcuts, and retry", async () => {
   const client = await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
@@ -2140,41 +2346,33 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
   );
   expect(footer).not.toBeNull();
   const deny = within(footer!).getByRole("button", { name: "Deny" });
-  const session = within(footer!).getByRole("button", {
-    name: "Allow for this session",
+  const more = within(footer!).getByRole("button", {
+    name: "More ways to allow",
   });
   const once = within(footer!).getByRole("button", { name: "Allow once" });
 
-  expect(deny.getAttribute("data-variant")).toBe("ghost-destructive");
-  expect(session.getAttribute("data-variant")).toBe("outline");
-  expect(once.getAttribute("data-variant")).toBe("default");
-
+  expect(
+    screen.queryByRole("menuitem", { name: "Allow for this session" }),
+  ).toBeNull();
   expect(once.getAttribute("aria-keyshortcuts")).toBe("1");
-  expect(session.getAttribute("aria-keyshortcuts")).toBe("2");
   expect(deny.getAttribute("aria-keyshortcuts")).toBe("3");
 
   const user = userEvent.setup();
-  once.focus();
-  for (const choice of [session, deny]) {
+  deny.focus();
+  for (const choice of [once, more]) {
     await user.tab();
     expect(document.activeElement).toBe(choice);
   }
 
-  // ArrowUp from an empty composer lands on the safe default (Allow once), never Deny,
-  // and ArrowDown steps through 1 -> 2 -> 3 -> composer.
+  // ArrowUp from an empty composer still lands on the first Allow choice.
   const box = composer("Queue for Codex");
   box.focus();
   fireEvent.keyDown(box, { key: "ArrowUp" });
   expect(document.activeElement).toBe(once);
   fireEvent.keyDown(once, { key: "ArrowDown" });
-  expect(document.activeElement).toBe(session);
-  fireEvent.keyDown(session, { key: "ArrowDown" });
   expect(document.activeElement).toBe(deny);
   fireEvent.keyDown(deny, { key: "ArrowDown" });
   expect(document.activeElement).toBe(box);
-
-  // Pressing "2" sends Allow for this session, swaps the key slot to a spinner while pending,
-  // and keeps choices retryable on failure.
   let rejectAnswer!: (error: Error) => void;
   const answer = vi.spyOn(client, "answer").mockImplementationOnce(
     () =>
@@ -2182,12 +2380,25 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
         rejectAnswer = reject;
       }),
   );
+  box.focus();
+  await user.keyboard("2");
+  expect(answer).not.toHaveBeenCalled();
+  more.focus();
+  await user.keyboard("{ArrowDown}");
+  const session = await screen.findByRole("menuitem", {
+    name: "Allow for this session",
+  });
+  expect(session.getAttribute("aria-keyshortcuts")).toBe("2");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(more));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(answer).not.toHaveBeenCalled();
+
+  // Pressing "2" submits the supplied wider grant with its menu closed.
   once.focus();
   fireEvent.keyDown(once, { key: "2" });
   expect(answer).toHaveBeenCalledWith("c1", "req-1", { option_id: "session" });
-  const hint = session.querySelector('[data-slot="button-key-hint"]');
-  expect(hint).not.toBeNull();
-  expect(hint?.querySelector("svg")).not.toBeNull();
+  expect(more.getAttribute("aria-busy")).toBe("true");
   expect(once.getAttribute("aria-disabled")).toBe("true");
   expect(document.activeElement).toBe(once);
   fireEvent.keyDown(once, { key: "1" });
@@ -2205,6 +2416,89 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
   );
   await waitFor(() => expect(document.activeElement).toBe(guidance));
 });
+
+test("arrow keys visit both visible approval choices when Deny is supplied first", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        ...approval,
+        options: [
+          { id: "deny", label: "Deny", approval_scope: "deny_once" },
+          { id: "once", label: "Allow once", approval_scope: "allow_once" },
+          {
+            id: "session",
+            label: "Allow for this session",
+            approval_scope: "allow_for_session",
+          },
+        ],
+      },
+    ]),
+  );
+  const answer = vi.spyOn(client, "answer");
+  const user = userEvent.setup();
+  const box = composer("Queue for Codex");
+  const once = button("Allow once");
+  const deny = button("Deny");
+
+  box.focus();
+  await user.keyboard("{ArrowUp}");
+  expect(document.activeElement).toBe(once);
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(deny);
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(box);
+  await user.keyboard("{ArrowUp}{ArrowDown}{ArrowUp}");
+  expect(document.activeElement).toBe(once);
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(once.getAttribute("aria-keyshortcuts")).toBe("2");
+  expect(deny.getAttribute("aria-keyshortcuts")).toBe("1");
+  expect(answer).not.toHaveBeenCalled();
+
+  await user.keyboard("3");
+  expect(answer.mock.calls).toEqual([
+    ["c1", "req-1", { option_id: "session" }],
+  ]);
+  await waitFor(() => expect(document.activeElement).toBe(box));
+});
+
+test.each(["once", "session", "deny"] as const)(
+  "an approval submitted by pointer returns the supplied %s option and restores focus",
+  async (choice) => {
+    const onlyOnce = choice === "once";
+    const client = await open(
+      one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+        {
+          ...approval,
+          options: onlyOnce
+            ? approval.options.filter((option) => option.id !== "session")
+            : approval.options,
+        },
+      ]),
+    );
+    const box = composer("Queue for Codex");
+    const user = userEvent.setup();
+    const answer = vi.spyOn(client, "answer");
+    if (choice === "session") {
+      openMenu("More ways to allow");
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Allow for this session" }),
+      );
+    } else {
+      if (onlyOnce) {
+        expect(
+          screen.queryByRole("button", { name: "More ways to allow" }),
+        ).toBeNull();
+      }
+      await user.click(button(onlyOnce ? "Allow once" : "Deny"));
+    }
+    await waitFor(() =>
+      expect(answer.mock.calls).toEqual([
+        ["c1", "req-1", { option_id: choice }],
+      ]),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(box));
+  },
+);
 
 test.each(["answered", "expired"] as const)(
   "a Deny reply waits for the host to mark the request %s before returning focus",
@@ -2345,7 +2639,9 @@ test("the message box leaves a question alone while another card shows", async (
         kind: "request",
         request: "approval",
         title: "Codex wants to run a command",
-        options: [{ id: "allow", label: "Allow once" }],
+        options: [
+          { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+        ],
         free_text: false,
         state: "pending",
       },
@@ -3510,36 +3806,32 @@ const demoTicket = {
   status: "In progress",
 };
 
-test("a linked ticket whose title is the Chat's title shows its reference alone", async () => {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === "(max-width: 560px)",
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  }));
+test("the Chat header keeps the linked ticket reference compact and exposes its Project status", async () => {
   await open(
     one({
       id: "c1",
-      title: "Design the attachment review",
-      links: [demoTicket],
+      title: "Limiter",
+      links: [
+        {
+          ...demoTicket,
+          project_status: {
+            id: "status",
+            name: "Ready to verify",
+            color: "purple",
+          },
+        },
+        { ...demoTicket, id: "t15", reference: "T-15" },
+      ],
     }),
   );
-  const chip = within(
-    screen.getByRole("group", { name: "Linked records" }),
-  ).getByRole("button", { name: /^Open T-12/ });
-  expect(chip.textContent).toBe("T-12");
-});
-
-test("a linked ticket with another title keeps its title on the chip", async () => {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === "(max-width: 560px)",
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  }));
-  await open(one({ id: "c1", title: "Limiter", links: [demoTicket] }));
-  const chip = within(
-    screen.getByRole("group", { name: "Linked records" }),
-  ).getByRole("button", { name: /^Open T-12/ });
-  expect(chip.textContent).toBe("T-12Design the attachment review");
+  const chip = button("Open T-12 Design the attachment review");
+  expect(chip.textContent).toBe("T-12+1");
+  const user = userEvent.setup();
+  await user.hover(chip);
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
+    "Design the attachment review · Ready to verify · 1 more in Details",
+  );
+  expect(screen.queryByRole("group", { name: "Linked records" })).toBeNull();
 });
 
 test("the header says the full title in a tooltip only while the title is cut", async () => {
@@ -4261,7 +4553,7 @@ test("a turn whose only work started background tasks keeps its work line, with 
       inTurn(reply("r1", "Started.")),
     ]),
   );
-  const summary = button("Codex · Worked for 2m 13s · 1 step");
+  const summary = button("Ran 1 command");
   expect(summary.getAttribute("aria-expanded")).toBe("false");
   // Finished background tasks fold inside the turn summary line (T-UB956).
   expect(
@@ -4270,10 +4562,13 @@ test("a turn whose only work started background tasks keeps its work line, with 
   // Opened, the Step still shows as itself, not behind a "Ran 1 command" row.
   fireEvent.click(summary);
   expect(button(/^Background task, completed/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^Ran 1 command/ })).toBeNull();
+  const work = screen.getByRole("group", { name: "Ran 1 command" });
+  expect(
+    within(work).queryByRole("button", { name: /^Ran 1 command/ }),
+  ).toBeNull();
 });
 
-test("a finished turn with only an answer still shows its time, on a quiet line where a work line would be", async () => {
+test("a finished turn with only an answer reads straight through to the reply actions and time", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 10, 20, 12));
   await open(
@@ -4283,15 +4578,13 @@ test("a finished turn with only an answer still shows its time, on a quiet line 
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  // No work line, so no fold button; the time stands on its own line.
+  // An answer without Steps reads directly after the message.
   noButton(/Worked/);
   const time = document.querySelector<HTMLElement>(".chat-turn-time")!;
   expect(time.textContent).toMatch(/^Nov\s+10$/);
-  expect(time.closest(".chat-foldline")?.querySelector("button")).toBeNull();
-  // The line comes before the answer, as a work line does.
-  const answer = document.querySelector('[data-anchor="r1"]')!;
+  const answer = conversation().getByText("The limiter is in.");
   expect(
-    time.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING,
+    answer.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   fireEvent.pointerMove(time);
   expect((await screen.findByRole("tooltip")).textContent).toMatch(
@@ -4314,9 +4607,7 @@ test("a finished turn shows its start once, on the work line, with the exact tim
   const time = document.querySelector<HTMLElement>(".chat-turn-time")!;
   expect(time.textContent).toMatch(/^Nov\s+10$/);
   // The time is not part of the fold button's name: that stays the work line's words.
-  expect(button("Codex · Worked for 2m 13s · 1 step").textContent).not.toMatch(
-    /Nov/,
-  );
+  expect(button("Read 1 file").textContent).not.toMatch(/Nov/);
   fireEvent.pointerMove(time);
   expect((await screen.findByRole("tooltip")).textContent).toMatch(
     /^Started Nov 10(, 2026)?, .+ · Ended .+$/,
@@ -4345,18 +4636,16 @@ test("Copy and Save as Document belong to a turn's final response, not its progr
   const count = () =>
     names.map((name) => screen.queryAllByRole("button", { name }).length);
   expect(count()).toEqual([1, 1]);
-  // The harness name shows once on the summary line, not duplicated above the answer.
-  expect(
-    conversation().getByText("Codex", { selector: ".chat-turn-author" }),
-  ).toBeTruthy();
+  expect(button("Read 1 file").getAttribute("aria-description")).toContain(
+    "Codex · Worked for 2m 13s · 1 step",
+  );
   expect(document.querySelector(".chat-reply-author")).toBeNull();
   // Opening the work shows the progress note, and it still has no actions.
-  fireEvent.click(button("Codex · Worked for 2m 13s · 1 step"));
+  fireEvent.click(button("Read 1 file"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(count()).toEqual([1, 1]);
   // The actions sit at the end of the turn, below everything it shows.
   const copy = button("Copy response");
-  expect(copy.textContent?.trim()).toBe("Copy");
   const unit = copy.closest(".chat-turn-unit")!;
   expect(unit.lastElementChild?.contains(copy)).toBe(true);
 });
@@ -4471,7 +4760,7 @@ test("a finished turn folds under one row, its final response outside, and opens
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  const row = button("Codex · Worked for 2m 13s · 2 steps");
+  const row = button("Edited 1 file and ran 1 command · 1 failed");
   expect(row.getAttribute("aria-expanded")).toBe("false");
   // Result first: the answer is outside the fold, the work inside it.
   expect(conversation().getByText("The limiter is in.")).toBeTruthy();
@@ -4479,7 +4768,7 @@ test("a finished turn folds under one row, its final response outside, and opens
   fireEvent.click(row);
   expect(row.getAttribute("aria-expanded")).toBe("true");
   const body = screen.getByRole("group", {
-    name: "Codex · Worked for 2m 13s · 2 steps",
+    name: "Edited 1 file and ran 1 command · 1 failed",
   });
   expect(row.getAttribute("aria-controls")).toBe(body.id);
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
@@ -4505,7 +4794,9 @@ test("a finished turn folds under one row, its final response outside, and opens
   ).toBeTruthy();
   // Your toggle wins: closing hides the work again.
   fireEvent.click(row);
-  expect(screen.queryByRole("group", { name: /Worked for/ })).toBeNull();
+  expect(
+    screen.queryByRole("group", { name: /Edited 1 file and ran 1 command/ }),
+  ).toBeNull();
 });
 
 test("a stopped turn folds too, with its stop marker below the response", async () => {
@@ -4646,6 +4937,221 @@ test("while a turn runs its steps show as they start, and the working line only 
   ).toMatch(/^Working for \d/);
 });
 
+test("shows interim commits and a folded stretch before the current Step", async () => {
+  const client = await open(
+    one({ id: "live-commit", title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem(
+        "internal-context",
+        { kind: "other", target: "Workspace context injection" },
+        "running",
+      ),
+      inTurn(reply("progress", "The limiter is in. Checking the boundary.")),
+      readFile("read"),
+      inTurn({
+        id: "commit",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: 'git commit -m "Add limiter"',
+            command: 'git commit -m "Add limiter"',
+            output: "[fix/limiter b12c34d] Add limiter",
+            state: "done",
+            exit_code: 0,
+          },
+        ],
+      }),
+      inTurn({
+        id: "test",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: "npm test",
+            command: "npm test",
+            state: "running",
+          },
+        ],
+      }),
+    ]),
+  );
+  const log = conversation();
+  const folded = await log.findByRole("button", {
+    name: "Read 1 file and ran 1 command",
+  });
+  const commit = log.getByRole("article", { name: "Commit b12c34d" });
+  const current = log.getByRole("button", { name: "Running npm test" });
+  expect(folded.getAttribute("aria-expanded")).toBe("false");
+  expect(
+    commit.compareDocumentPosition(folded) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    folded.compareDocumentPosition(current) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    log.getByText("The limiter is in. Checking the boundary."),
+  ).toBeTruthy();
+  fireEvent.click(folded);
+  expect(folded.getAttribute("aria-expanded")).toBe("true");
+  expect(
+    log.getByRole("button", { name: "Open src/auth/limiter.ts" }),
+  ).toBeTruthy();
+  expect(log.getByRole("button", { name: "Running npm test" })).toBe(current);
+  act(() =>
+    client.push(
+      "live-commit",
+      inTurn(reply("later-progress", "The tests are still running.")),
+    ),
+  );
+  expect(log.getByText("The tests are still running.")).toBeTruthy();
+  expect(log.getByRole("button", { name: "Running npm test" })).toBe(current);
+  expect(
+    log
+      .getByRole("article", { name: "Commit b12c34d" })
+      .compareDocumentPosition(current) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test.each(["standard", "summary"] as const)(
+  "an open live commit keeps focus and joins related results after settlement in %s",
+  async (density) => {
+    setTranscriptDetail(density);
+    const chatId = `inspected-commit-${density}`;
+    try {
+      const client = await open(
+        one({ id: chatId, title: "Limiter", activity: "working" }, [
+          youSaid,
+          turnTiming("active"),
+          stepItem("build", { kind: "run", target: "npm run build" }),
+          stepItem("commit", {
+            kind: "run",
+            target:
+              'git commit -m "Add limiter" -m "Keep calls within the quota."',
+            output: "[fix/limiter b12c34d] Add limiter",
+          }),
+          stepItem("test", npmTest, "running"),
+        ]),
+      );
+      const log = conversation();
+      const card = log.getByRole("article", { name: "Commit b12c34d" });
+      fireEvent.click(
+        within(card).getByRole("button", { name: /^Add limiter/ }),
+      );
+      const copy = within(card).getByRole("button", { name: "Copy SHA" });
+      copy.focus();
+      const detailsStay = () => {
+        expect(log.getByRole("article", { name: "Commit b12c34d" })).toBe(card);
+        expect(
+          within(card).getByText("Keep calls within the quota."),
+        ).toBeTruthy();
+        expect(document.activeElement).toBe(copy);
+      };
+
+      act(() =>
+        client.push(
+          chatId,
+          inTurn(reply("progress", "Reviewing the test results.")),
+        ),
+      );
+      act(() => client.push(chatId, stepItem("test", npmTest)));
+      detailsStay();
+
+      const lint: Step = {
+        kind: "run",
+        target: "npm run lint",
+        output: "Checking project files",
+      };
+      act(() => client.push(chatId, stepItem("lint", lint, "running")));
+      expect(button("Running npm run lint")).toBeTruthy();
+      detailsStay();
+
+      act(() => {
+        client.push(chatId, stepItem("lint", lint));
+        client.push(chatId, {
+          id: "files",
+          at,
+          kind: "files",
+          turn_id: "t1",
+          state: "ended",
+          files: [
+            {
+              path: "src/auth/limiter.ts",
+              open_path: "/work/src/auth/limiter.ts",
+              kind: "modified",
+              confirmed: true,
+            },
+          ],
+        });
+        client.push(
+          chatId,
+          inTurn({
+            id: "records",
+            at,
+            kind: "records",
+            changes: [
+              {
+                kind: "status",
+                reference: "T-12",
+                title: "Rate-limit failed login attempts",
+                from: "In progress",
+                to: "In review",
+              },
+            ],
+          }),
+        );
+        client.push(chatId, inTurn(reply("final", "The limiter is ready.")));
+        client.push(chatId, turnTiming("completed", "2026-11-10T10:00:30Z"));
+      });
+      expect(await screen.findByText("The limiter is ready.")).toBeTruthy();
+      detailsStay();
+      const results = log.getByRole("group", { name: "Turn results" });
+      expect(results.contains(card)).toBe(true);
+      expect(
+        within(results).getByText("Rate-limit failed login attempts"),
+      ).toBeTruthy();
+      expect(
+        within(results).getByRole("button", {
+          name: "Open src/auth/limiter.ts diff",
+        }),
+      ).toBeTruthy();
+      if (density === "summary") {
+        expect(log.queryByRole("button", { name: "Ran npm test" })).toBeNull();
+        expect(log.queryByRole("button", { name: /changed t-12/i })).toBeNull();
+      }
+
+      const disclosure = within(card).getByRole("button", {
+        name: /^Add limiter/,
+      });
+      disclosure.focus();
+      fireEvent.click(disclosure);
+      expect(document.activeElement).toBe(disclosure);
+      expect(log.getByRole("group", { name: "Turn results" })).toBe(results);
+      const copyReply = log.getByRole("button", { name: "Copy response" });
+      act(() => copyReply.focus());
+      expect(document.activeElement).toBe(copyReply);
+      const settledResults = log.getByRole("group", { name: "Turn results" });
+      expect(
+        log
+          .getByText("The limiter is ready.")
+          .compareDocumentPosition(settledResults) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        within(settledResults).getByRole("article", { name: "Commit b12c34d" }),
+      ).toBeTruthy();
+      expect(
+        within(settledResults).getByRole("button", { name: "Open T-12" }),
+      ).toBeTruthy();
+    } finally {
+      setTranscriptDetail("standard");
+    }
+  },
+);
+
 test("an answered approval folds into its step row, which says the decision", async () => {
   await open(
     one({ id: "c1", title: "Limiter", activity: "working" }, [
@@ -4703,9 +5209,9 @@ test("what the agent changed in ticketd is a step row, verb first", async () => 
       }),
     ]),
   );
-  fireEvent.click(button("Codex · Worked for 30s"));
+  fireEvent.click(await screen.findByRole("button", { name: "Changed T-12" }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
-  const body = screen.getByRole("group", { name: "Codex · Worked for 30s" });
+  const body = screen.getByRole("group", { name: "Changed T-12" });
   expect(body.textContent).toContain("Moved T-12 to In review");
   expect(body.textContent).toContain("Posted an update on T-12");
   expect(within(body).getAllByText("T-12")[0]?.dataset.slot).toBe("reference");
@@ -4809,14 +5315,13 @@ test("a finished turn's record changes are one receipt row under it, whose more 
           },
           { kind: "update", reference: "T-12", excerpt: "Limiter is in" },
           { kind: "document", document_id: "d9", title: "Reset email copy" },
+          { kind: "update", reference: "T-14", excerpt: "Rollout ready" },
         ],
       }),
     ]),
   );
   // Outside the folded turn: two sentences whose references open, then 1 more.
-  expect(
-    screen.queryByRole("group", { name: "Codex · Worked for 30s" }),
-  ).toBeNull();
+  expect(screen.queryByRole("group", { name: "Changed 3 records" })).toBeNull();
   expect(screen.getAllByRole("button", { name: "T-12" })).toHaveLength(2);
   expect(document.querySelector(".chat-records-items")?.textContent).toBe(
     "Moved T-12 to In review · Posted an update on T-12",
@@ -4825,7 +5330,7 @@ test("a finished turn's record changes are one receipt row under it, whose more 
   // The turn's fold opens directly at one level: no nested stretch row.
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    screen.getByRole("group", { name: "Codex · Worked for 30s" }).textContent,
+    screen.getByRole("group", { name: "Changed 3 records" }).textContent,
   ).toContain("Created the Document Reset email copy");
 });
 
@@ -4842,18 +5347,19 @@ test("more keeps the turn's fold open with all record changes revealed when alre
           { kind: "update", reference: "T-12", excerpt: "Limiter is in" },
           { kind: "update", reference: "T-13", excerpt: "Tests pass" },
           { kind: "document", document_id: "d9", title: "Reset email copy" },
+          { kind: "update", reference: "T-14", excerpt: "Rollout ready" },
         ],
       }),
     ]),
   );
-  fireEvent.click(button("Codex · Worked for 30s"));
+  fireEvent.click(button("Changed 4 records"));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(
-    screen.getByRole("group", { name: "Codex · Worked for 30s" }).textContent,
+    screen.getByRole("group", { name: "Changed 4 records" }).textContent,
   ).toContain("Created the Document Reset email copy");
   fireEvent.click(button("1 more"));
   expect(
-    screen.getByRole("group", { name: "Codex · Worked for 30s" }).textContent,
+    screen.getByRole("group", { name: "Changed 4 records" }).textContent,
   ).toContain("Created the Document Reset email copy");
 });
 
@@ -4897,9 +5403,9 @@ test("a ticket moved twice in a turn reads as the host's net move in the receipt
   // Two sentences: nothing more to open.
   expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
   // The fold still lists each change as its own step row.
-  fireEvent.click(button(/Worked for 30s/));
+  fireEvent.click(button("Changed T-12"));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
-  const fold = screen.getByRole("group", { name: "Codex · Worked for 30s" });
+  const fold = screen.getByRole("group", { name: "Changed T-12" });
   expect(fold.textContent).toContain("Moved T-12 to In progress");
   expect(fold.textContent).toContain("Moved T-12 to In review");
 });
@@ -4952,7 +5458,9 @@ function sized(scroller: HTMLElement, height: number, content: number) {
 }
 
 test("scrolling up stops following; Jump to latest resumes it", async () => {
-  await open(one({ id: "c1", title: "Limiter" }, [reply("r1", "Hello")]));
+  await open(
+    one({ id: "scroll-follow", title: "Limiter" }, [reply("r1", "Hello")]),
+  );
   const scroller = document.querySelector<HTMLElement>(".chat-scroll")!;
   const jump = document.querySelector<HTMLElement>(".chat-jump")!;
   // Following: the control is hidden and out of reach.
@@ -4969,16 +5477,19 @@ test("scrolling up stops following; Jump to latest resumes it", async () => {
   expect(scroller.scrollTop).toBe(1000);
   expect(jump.hasAttribute("inert")).toBe(true);
   // At the bottom again, scrolling there also resumes it.
+  fireEvent.wheel(scroller, { deltaY: -500 });
   scroller.scrollTop = 300;
   fireEvent.scroll(scroller);
+  expect(jump.hasAttribute("inert")).toBe(false);
+  fireEvent.wheel(scroller, { deltaY: 495 });
   scroller.scrollTop = 795;
   fireEvent.scroll(scroller);
   expect(jump.hasAttribute("inert")).toBe(true);
 });
 
-test("opening a row at the bottom keeps following; only scrolling up stops it", async () => {
+test("opening Steps at the bottom pauses following until Jump to latest", async () => {
   await open(
-    one({ id: "c1", title: "Limiter" }, [
+    one({ id: "scroll-inspect", title: "Limiter" }, [
       youSaid,
       turnTiming("completed", "2026-11-10T10:02:13Z"),
       inTurn({ id: "s1", at, kind: "steps", steps: [failedRun] }),
@@ -4986,8 +5497,14 @@ test("opening a row at the bottom keeps following; only scrolling up stops it", 
     ]),
   );
   const jump = document.querySelector<HTMLElement>(".chat-jump")!;
-  fireEvent.click(button("Codex · Worked for 2m 13s · 1 step"));
+  const work = button("Ran 1 command · 1 failed");
   expect(jump.hasAttribute("inert")).toBe(true);
+  fireEvent.click(work);
+  expect(work.getAttribute("aria-expanded")).toBe("true");
+  expect(jump.hasAttribute("inert")).toBe(false);
+  fireEvent.click(within(jump).getByRole("button", { name: "Jump to latest" }));
+  expect(jump.hasAttribute("inert")).toBe(true);
+  expect(work.getAttribute("aria-expanded")).toBe("true");
 });
 
 test("what arrived while the Chat was not open is marked New, never your own message", async () => {
@@ -7978,6 +8495,126 @@ test("a working Chat opens with its done stretches folded and the one in progres
   noButton(/Worked/);
 });
 
+test("new running work keeps the earlier Step output open and focused", async () => {
+  const chatId = "stretch-inspected";
+  const client = await open(
+    one({ id: chatId, title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem("read", readLimiter),
+      stepItem("failed", failedRun, "failed"),
+    ]),
+  );
+  fireEvent.click(button("Run npm run test:all, Failed"));
+  const output = () =>
+    screen.getByRole("region", { name: "Output of npm run test:all" });
+  output().focus();
+
+  act(() => client.push(chatId, stepItem("next", npmTest, "running")));
+
+  expect(button("Running npm test")).toBeTruthy();
+  expect(output().textContent).toContain("FAIL limiter.test.ts");
+  expect(document.activeElement).toBe(output());
+});
+
+test("the inspected running Step keeps its output mounted when it finishes and the successor starts", async () => {
+  const chatId = "active-inspection";
+  const running: Step = {
+    kind: "run",
+    target: "npm run check:review",
+    command: "npm run check:review",
+    output: "Review output the person is reading",
+  };
+  const client = await open(
+    one({ id: chatId, title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem("commit", {
+        kind: "run",
+        target: 'git commit -m "Add limiter"',
+        output: "[fix/limiter b12c34d] Add limiter",
+      }),
+      stepItem("build", {
+        ...npmTest,
+        target: "npm run build",
+        command: "npm run build",
+      }),
+      stepItem("lint", {
+        ...npmTest,
+        target: "npm run lint",
+        command: "npm run lint",
+      }),
+      stepItem("review", running, "running"),
+    ]),
+  );
+  const row = button("Running npm run check:review");
+  row.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  const output = screen.getByRole("region", {
+    name: "Output of npm run check:review",
+  });
+  output.scrollTop = 150;
+  output.focus();
+  const resultsStayAbove = () => {
+    const commit = conversation().getByRole("article", {
+      name: "Commit b12c34d",
+    });
+    expect(
+      commit.compareDocumentPosition(output) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  };
+  resultsStayAbove();
+
+  act(() => client.push(chatId, stepItem("review", running)));
+  resultsStayAbove();
+  expect(button("Ran npm run check:review")).toBe(row);
+  expect(document.activeElement).toBe(output);
+
+  act(() => client.push(chatId, stepItem("next", npmTest, "running")));
+  expect(button("Running npm test")).toBeTruthy();
+  expect(
+    screen.getByRole("region", { name: "Output of npm run check:review" }),
+  ).toBe(output);
+  expect(document.activeElement).toBe(output);
+  expect(output.scrollTop).toBe(150);
+});
+
+test("a settled Turn keeps the inspected Step and its scrolled output focused", async () => {
+  const chatId = "settled-inspection";
+  const client = await open(
+    one({ id: chatId, title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem("build", { kind: "run", target: "npm run build" }),
+      stepItem("lint", { kind: "run", target: "npm run lint" }),
+      stepItem("test", { ...npmTest, output: "The test passed" }, "running"),
+    ]),
+  );
+  const step = button("Running npm test");
+  step.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  const output = screen.getByRole("region", { name: "Output of npm test" });
+  output.scrollTop = 150;
+  output.focus();
+
+  act(() => {
+    client.push(
+      chatId,
+      stepItem("test", { ...npmTest, output: "The test passed" }),
+    );
+    client.push(chatId, inTurn(reply("final", "The limiter is ready.")));
+    client.push(chatId, turnTiming("completed", "2026-11-10T10:00:30Z"));
+  });
+
+  expect(await screen.findByText("The limiter is ready.")).toBeTruthy();
+  expect(button("Ran npm test")).toBe(step);
+  expect(screen.getByRole("region", { name: "Output of npm test" })).toBe(
+    output,
+  );
+  expect(document.activeElement).toBe(output);
+  expect(output.scrollTop).toBe(150);
+});
+
 /** What the transcript's reader sees: the scroller is 600px tall, `place` is where a stretch sits. */
 function watching() {
   const place = { top: 100, bottom: 200 };
@@ -8160,13 +8797,13 @@ test("a finished turn opens directly to its notes and steps at one level", async
     ]),
   );
   expect(screen.queryByText("Reading the limiter first.")).toBeNull();
-  fireEvent.click(button("Codex · Worked for 2m 13s · 3 steps"));
+  fireEvent.click(button("Read 1 file and ran 2 commands · 1 failed"));
   expect(conversation().getByText("Reading the limiter first.")).toBeTruthy();
   expect(conversation().getByText("Checking the tests.")).toBeTruthy();
   // Flat 1-level disclosure: no nested stretch rows inside Worked for ...
   expect(stretchRows()).toEqual([]);
   const body = screen.getByRole("group", {
-    name: "Codex · Worked for 2m 13s · 3 steps",
+    name: "Read 1 file and ran 2 commands · 1 failed",
   });
   expect(button("Ran npm test")).toBeTruthy();
   expect(button("Run npm run lint, Failed")).toBeTruthy();
@@ -8185,7 +8822,7 @@ test("a finished turn with no progress notes opens directly to its steps on one 
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  fireEvent.click(button("Codex · Worked for 30s · 2 steps"));
+  fireEvent.click(button("Read 1 file and ran 1 command"));
   expect(stretchRows()).toEqual([]);
   expect(button("Ran npm test")).toBeTruthy();
   expect(
@@ -8216,9 +8853,14 @@ test("a finished turn with an Explored row reveals it on one click and expands i
       inTurn(reply("r1", "The limiter is in.")),
     ]),
   );
-  fireEvent.click(button("Codex · Worked for 30s · 1 step"));
-  expect(stretchRows()).toEqual([]);
   fireEvent.click(button("Explored 1 file · 1 search"));
+  expect(stretchRows()).toEqual([]);
+  const work = screen.getByRole("group", {
+    name: "Explored 1 file · 1 search",
+  });
+  fireEvent.click(
+    within(work).getByRole("button", { name: "Explored 1 file · 1 search" }),
+  );
   // The files are right there; the same words are not said a second time.
   expect(button("Open src/auth/limiter.ts")).toBeTruthy();
   expect(screen.getAllByText("Explored 1 file · 1 search")).toHaveLength(1);
@@ -8362,6 +9004,13 @@ test("searches linked ticket references and projects and filters visible Chats",
     { chat: chatState({ id: "third", title: "Storefront backlog" }) },
   ]);
   const list = within(screen.getByRole("list", { name: "Chats" }));
+  const filter = button("Filter Chats");
+  expect(filter.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("radiogroup", { name: "Filter Chats" })).toBeNull();
+  const user = userEvent.setup();
+  filter.focus();
+  await user.keyboard("{Enter}");
+  expect(filter.getAttribute("aria-expanded")).toBe("true");
   fireEvent.click(button("Search Chats"));
   const search = screen.getByRole("searchbox", { name: "Search Chats" });
   fireEvent.change(search, { target: { value: " t-83 " } });
@@ -8386,6 +9035,13 @@ test("searches linked ticket references and projects and filters visible Chats",
   expect(screen.queryByRole("searchbox", { name: "Search Chats" })).toBeNull();
   expect(document.activeElement).toBe(button("Search Chats"));
   expect(list.getByRole("button", { name: /^Verify checkout/ })).toBeTruthy();
+  expect(list.queryByRole("button", { name: /^Release notes/ })).toBeNull();
+  const clear = button("Filter Chats");
+  clear.focus();
+  await user.keyboard("{Enter}");
+  expect(clear.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(clear);
+  expect(list.getByRole("button", { name: /^Release notes/ })).toBeTruthy();
 });
 
 test("pins a Chat above working Chats and removes the pin from its row menu", async () => {
@@ -8493,22 +9149,162 @@ test("keeps Find and linked records keyboard accessible in the compact header", 
   await user.keyboard("{Escape}");
   expect(document.activeElement).toBe(actions);
 
-  const strip = screen.getByRole("group", { name: "Linked records" });
-  expect(within(strip).getByRole("button", { name: /Open T-14/ })).toBeTruthy();
-  const more = within(strip).getByRole("button", {
-    name: "1 more linked record",
-  });
-  more.focus();
+  expect(button("Open T-14 Show the remaining wait time")).toBeTruthy();
+  expect(button("Tabs")).toBeTruthy();
+  const details = button(/^Details/);
+  details.focus();
   await user.keyboard("{Enter}");
-  const records = await screen.findByRole("dialog", { name: "Chat context" });
-  expect(within(records).getByRole("region", { name: "Folder" })).toBeTruthy();
+  const context = await screen.findByRole("button", { name: "Context" });
+  if (context.getAttribute("aria-expanded") !== "true") {
+    await user.click(context);
+  }
   expect(
-    within(records).getByRole("button", {
+    await screen.findByRole("button", {
       name: /Open the Document Login hardening spec/,
     }),
   ).toBeTruthy();
-  await user.keyboard("{Escape}");
-  expect(document.activeElement).toBe(more);
+});
+
+test("Find matches visible ticket result text and the distinct folded history sentence", async () => {
+  await open(
+    one({ id: "ticket-receipt-find", title: "Review the limiter" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:00:30Z"),
+      inTurn({
+        id: "receipt",
+        at,
+        kind: "records",
+        changes: [
+          {
+            kind: "status",
+            reference: "T-QA406",
+            title: "Review the pending limiter",
+            from: "In progress",
+            to: "In review",
+          },
+        ],
+      }),
+    ]),
+  );
+
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const search = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  for (const text of [
+    "T-QA406",
+    "Review the pending limiter",
+    "In progress → In review",
+  ]) {
+    fireEvent.change(search, { target: { value: text } });
+    expect(screen.getByText("1 of 1")).toBeTruthy();
+    expect(
+      conversation().getByText(text).closest("[data-chat-active-match]"),
+    ).toBeTruthy();
+  }
+
+  const sentence = "Moved T-QA406 to In review";
+  fireEvent.change(search, { target: { value: sentence } });
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  expect(
+    conversation()
+      .getByRole("group", { name: "Changed T-QA406" })
+      .querySelector("[data-chat-active-match]")?.textContent,
+  ).toContain(sentence);
+});
+
+test("Find opens and marks the actual ticket title and update excerpt in mixed results", async () => {
+  await open(
+    one({ id: "mixed-result-find", title: "Review the queue" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:00:30Z"),
+      inTurn({
+        id: "mixed-receipt",
+        at,
+        kind: "records",
+        changes: [
+          {
+            kind: "status",
+            reference: "T-QA407",
+            title: "Inspect the full backlog",
+            from: "In progress",
+            to: "In review",
+          },
+          {
+            kind: "update",
+            reference: "T-QA407",
+            excerpt: "Queue settings verified",
+          },
+        ],
+      }),
+    ]),
+  );
+
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const search = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  for (const text of ["Inspect the full backlog", "Queue settings verified"]) {
+    fireEvent.change(search, { target: { value: text } });
+    expect(screen.getByText("1 of 1")).toBeTruthy();
+    expect(
+      conversation().getByText(text).closest("[data-chat-active-match]"),
+    ).toBeTruthy();
+  }
+});
+
+test("Find includes a ticket result title as soon as its Workspace read appears", async () => {
+  const ticket = deferred<unknown>();
+  vi.mocked(invoke).mockImplementation((command) =>
+    command === "show_ticket" ? ticket.promise : Promise.resolve(null),
+  );
+  await open(
+    one({ id: "enriched-receipt-find", title: "Review the queue" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:00:30Z"),
+      inTurn({
+        id: "update-receipt",
+        at,
+        kind: "records",
+        changes: [
+          {
+            kind: "update",
+            reference: "T-QA409",
+            excerpt: "Queue settings verified",
+          },
+        ],
+      }),
+    ]),
+  );
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const search = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  const title = "Review the actual backlog";
+  fireEvent.change(search, { target: { value: title } });
+  expect(screen.getByText("No matches")).toBeTruthy();
+
+  ticket.resolve({
+    id: "ticket-409",
+    reference: "T-QA409",
+    title,
+    status: "Todo",
+    trashed: false,
+    body: "",
+    tags: [],
+    project_id: null,
+    plan_id: null,
+    availability: null,
+    parent: null,
+    children: [],
+    prerequisites: [],
+  });
+  const result = await conversation().findByText(title);
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  expect(result.closest("[data-chat-active-match]")).toBeTruthy();
 });
 
 test("finds folded Steps and messages, wraps with Enter and restores focus on Escape", async () => {
@@ -8854,6 +9650,7 @@ test("filters Chats by All, Needs you, Active, and Unread via segmented control"
       </ChatClientContext>
     </TestReads>,
   );
+  fireEvent.click(button("Filter Chats"));
   const filters = within(
     screen.getByRole("radiogroup", { name: "Filter Chats" }),
   );
@@ -8897,7 +9694,7 @@ test("filters Chats by All, Needs you, Active, and Unread via segmented control"
   expect(visibleTitles()).toHaveLength(7);
 });
 
-test("T-UB709: groups Pinned, Needs you & Active (including Monitoring), and Settled while excluding child sub-agents", async () => {
+test("groups Pinned, Needs you, Working (including Monitoring), and Settled while excluding child sub-agents", async () => {
   const baseClient = createMockChatClient({
     chats: [
       {
@@ -9018,9 +9815,10 @@ test("T-UB709: groups Pinned, Needs you & Active (including Monitoring), and Set
   expect(entries()).toEqual([
     "Pinned (1)",
     "Pinned Chat",
-    "Needs you & Active (4)",
+    "Needs you (2)",
     "Approval Chat",
     "Failed Chat",
+    "Working (2)",
     "Working Chat",
     "Monitoring Chat",
     "Settled (1)",
@@ -9030,26 +9828,24 @@ test("T-UB709: groups Pinned, Needs you & Active (including Monitoring), and Set
   expect(list.queryByText("Not working")).toBeNull();
   expect(list.queryByText("Pinned Chats")).toBeNull();
 
-  // T-UB709: Active filter keeps Monitoring under "Needs you & Active", never "Not working" or "Settled".
+  // Active includes Monitoring in Working, together with live Chats.
+  fireEvent.click(button("Filter Chats"));
   fireEvent.click(screen.getByRole("radio", { name: "Active" }));
   expect(entries()).toEqual([
     "Pinned (1)",
     "Pinned Chat",
-    "Needs you & Active (3)",
+    "Needs you (1)",
     "Approval Chat",
+    "Working (2)",
     "Working Chat",
     "Monitoring Chat",
   ]);
   expect(list.queryByText("Not working")).toBeNull();
   expect(list.queryByText("Settled")).toBeNull();
 
-  // Needs you filter shows only attention-needed rows (approval/question/failed) under Needs you & Active.
+  // Needs you includes Chats with pending requests or unseen failures.
   fireEvent.click(screen.getByRole("radio", { name: "Needs you" }));
-  expect(entries()).toEqual([
-    "Needs you & Active (2)",
-    "Approval Chat",
-    "Failed Chat",
-  ]);
+  expect(entries()).toEqual(["Needs you (2)", "Approval Chat", "Failed Chat"]);
 });
 
 test("row titles keep one weight; only rows that need the reader are marked for attention", async () => {
@@ -9332,6 +10128,7 @@ test("filters requests to one Agent, together with the status filters, from the 
   await open(requestChats());
   const user = userEvent.setup();
 
+  await user.click(button("Filter Chats"));
   const picker = await screen.findByRole("button", { name: "Agent: All" });
   picker.focus();
   await user.keyboard("{Enter}");
@@ -9370,6 +10167,7 @@ test("says when the chosen Agent's Chat app cannot run on this computer", async 
   });
   const user = userEvent.setup();
 
+  await user.click(button("Filter Chats"));
   (await screen.findByRole("button", { name: "Agent: All" })).focus();
   await user.keyboard("{Enter}");
   await user.click(
@@ -9387,6 +10185,7 @@ test("the Chat you answered keeps its row under Needs you until another is opene
   await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [question]),
   );
+  fireEvent.click(button("Filter Chats"));
   fireEvent.click(screen.getByRole("radio", { name: "Needs you" }));
 
   fireEvent.click(await screen.findByRole("button", { name: /^Fail open/ }));
@@ -9404,28 +10203,30 @@ test.each([
     activity: "failed" as const,
     filter: null,
     expectedWhileOpen: [
-      "Needs you & Active",
+      "Needs you",
       "First failed",
       "Second failed",
+      "Working",
       "Working Chat",
       "Settled",
       "Settled Chat",
     ],
     expectedAfterFilterSwitch: {
       filter: "Needs you",
-      rows: ["Needs you & Active", "Second failed"],
+      rows: ["Needs you", "Second failed"],
     },
   },
   {
     name: "a failed Chat under Needs you",
     activity: "failed" as const,
     filter: "Needs you",
-    expectedWhileOpen: ["Needs you & Active", "First failed", "Second failed"],
+    expectedWhileOpen: ["Needs you", "First failed", "Second failed"],
     expectedAfterFilterSwitch: {
       filter: "All",
       rows: [
-        "Needs you & Active",
+        "Needs you",
         "Second failed",
+        "Working",
         "Working Chat",
         "Settled",
         "First failed",
@@ -9437,12 +10238,13 @@ test.each([
     name: "a failed Chat under Unread",
     activity: "failed" as const,
     filter: "Unread",
-    expectedWhileOpen: ["Needs you & Active", "First failed", "Second failed"],
+    expectedWhileOpen: ["Needs you", "First failed", "Second failed"],
     expectedAfterFilterSwitch: {
       filter: "All",
       rows: [
-        "Needs you & Active",
+        "Needs you",
         "Second failed",
+        "Working",
         "Working Chat",
         "Settled",
         "First failed",
@@ -9455,16 +10257,17 @@ test.each([
     activity: "interrupted" as const,
     filter: null,
     expectedWhileOpen: [
-      "Needs you & Active",
+      "Needs you",
       "First failed",
       "Second failed",
+      "Working",
       "Working Chat",
       "Settled",
       "Settled Chat",
     ],
     expectedAfterFilterSwitch: {
       filter: "Needs you",
-      rows: ["Needs you & Active", "Second failed"],
+      rows: ["Needs you", "Second failed"],
     },
   },
 ])(
@@ -9539,6 +10342,7 @@ test.each([
           item.textContent,
       );
     const openAndWaitSeen = async (client: ChatClient) => {
+      fireEvent.click(button("Filter Chats"));
       if (filter) fireEvent.click(screen.getByRole("radio", { name: filter }));
       const firstFailed = await screen.findByRole("button", {
         name: /^First failed/,
@@ -9573,10 +10377,11 @@ test.each([
     await waitFor(() =>
       expect(placement()).toEqual(
         filter
-          ? ["Needs you & Active", "Second failed"]
+          ? ["Needs you", "Second failed"]
           : [
-              "Needs you & Active",
+              "Needs you",
               "Second failed",
+              "Working",
               "Working Chat",
               "Settled",
               "First failed",
@@ -9651,7 +10456,7 @@ test("T-UB952: opening another Chat releases the held failed Chat into Settled",
     expect(row?.status.rank).toBe("idle");
   });
   expect(placement()).toEqual([
-    "Needs you & Active",
+    "Needs you",
     "First failed",
     "Second failed",
     "Settled",
@@ -9662,7 +10467,7 @@ test("T-UB952: opening another Chat releases the held failed Chat into Settled",
   await screen.findByRole("heading", { name: "Settled Chat" });
   await waitFor(() =>
     expect(placement()).toEqual([
-      "Needs you & Active",
+      "Needs you",
       "Second failed",
       "Settled",
       "First failed",

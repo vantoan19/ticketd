@@ -12,7 +12,7 @@ use crate::Error;
 use crate::automation_run_machine::RunEnd;
 use crate::automation_runs::{AutomationRunStatus, DISMISSED, NOW, announce_runs, named};
 
-/// Why a run the person stopped needs attention, and why its step did not finish.
+/// Why a run the person stopped did not finish.
 const STOPPED: &str = "You stopped this run.";
 /// Why the step a run was on did not finish when the person took its Chat over.
 const TAKEN_OVER: &str = "You took this run over.";
@@ -89,9 +89,9 @@ fn decide(status: AutomationRunStatus, cause: Cause) -> Option<Ending> {
             step: StepFate::Recorded,
             ..needs_attention(reason, Reaction::Announce)
         }),
-        (Cause::Stopped, Queued | Running) => Some(needs_attention(STOPPED, Reaction::Announce)),
+        (Cause::Stopped, Queued | Running) => Some(needs_attention(STOPPED, Reaction::Answered)),
         (Cause::TurnedOff, Queued | Running) => {
-            Some(needs_attention(TURNED_OFF, Reaction::Announce))
+            Some(needs_attention(TURNED_OFF, Reaction::Answered))
         }
         (Cause::Deleted, Queued | Running) => Some(needs_attention(DELETED, Reaction::Answered)),
         (Cause::Abandoned(reason), Running) => Some(needs_attention(reason, Reaction::Announce)),
@@ -162,6 +162,22 @@ impl Reactions {
         }
         Ok(())
     }
+}
+
+/// Stop and Turn off used to ask for attention. Keep the run and its history.
+pub(crate) fn clear_deliberate_stops(connection: &Connection) -> Result<(), Error> {
+    let mut statement = connection.prepare(
+        "SELECT id FROM automation_runs WHERE status = 'needs_attention'
+         AND attention_cleared = 0 AND reason IN (?1, ?2, ?3)",
+    )?;
+    let answered = statement
+        .query_map(params![STOPPED, TURNED_OFF, DELETED], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    Reactions {
+        announce: Vec::new(),
+        answered,
+    }
+    .apply(connection)
 }
 
 /// Ends the run `run_id` for `cause`, or returns `None` and changes nothing when the

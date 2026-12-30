@@ -1,6 +1,6 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, Project status, ticket field, field option, Project field, board, note, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, Project status, ticket field, field option, Project field, board, note, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. Today to-dos, ticks, and decisions about review cycles each have separate files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 
@@ -26,6 +26,9 @@ Workspace sync writes every ticket, Document, Plan, project, Project status, tic
 | Note                    | `notes/`                  | The first line, or `Untitled.md`                      |
 | Artifact                | `artifacts/`              | The title                                             |
 | Discussion              | `discussions/`            | `Discussion` and its GUID                             |
+| To-do                   | `today_todos/`            | `To-do` and its GUID                                  |
+| Tick                    | `today_ticks/`            | `To-do tick` and its GUID                             |
+| Review decision         | `inbox_review_decisions/` | `Review decision` and the GUID of the status change   |
 
 The file name is a readable label. Characters a file system or a Drive listing would not show as typed (`/ \ : * ? " < > |` and control characters) are dropped, each run of them and of spaces becomes one space, and a name longer than 80 characters is cut at a word and ends with `…`. It changes when the title does, may repeat, and is never used to find a record. A record's identity is its GUID, which never changes: it is the `id` field of the header, and ticketd also sets it as a property on the Drive file, which is how a file is found. A file that has no such property, such as one created by hand in the folder, is not a record.
 
@@ -67,14 +70,24 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. An otherwise unconfigured Project uses format 4. An explicit Project status source uses format 21. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. A Document with the `whiteboards` instructions role uses format 19, so an earlier ticketd leaves it alone instead of replacing it for a role it does not know. An Agent memory file uses format 14. A Discussion file uses format 16, or 18 when it is on an Artifact or has an Artifact as an outcome. An Artifact file uses format 17. A Ticket with `project_status`, `duplicate_restore_project_status`, `assigned_agent` or `fields` uses format 20, except that references to Workspace statuses use format 21. The same protection applies while a referenced definition is missing and to tickets in Projects with an explicit Workspace or built-in choice. Workspace status definitions and Workspace field placements also use format 21. A Ticket returns to its earlier format once none of these conditions apply. An Automation that names a Project status or reacts to an assigned Agent uses format 20. Other records use their earlier encoding or format 1.
+- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. An otherwise unconfigured Project uses format 4. An explicit Project status source uses format 21. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. A Document with the `whiteboards` instructions role uses format 19, and a Document with the `today` instructions role uses format 22, so an earlier ticketd leaves it alone instead of replacing it for a role it does not know. An Agent memory file uses format 14. A Discussion file uses format 16, or 18 when it is on an Artifact or has an Artifact as an outcome. An Artifact file uses format 17. A Ticket with `project_status`, `duplicate_restore_project_status`, `assigned_agent` or `fields` uses format 20, except that references to Workspace statuses use format 21. The same protection applies while a referenced definition is missing and to tickets in Projects with an explicit Workspace or built-in choice. Workspace status definitions and Workspace field placements also use format 21. A Ticket returns to its earlier format once none of these conditions apply. An Automation that names a Project status or reacts to an assigned Agent uses format 20. A status origin carrying `today_day` uses format 23. Other records use their earlier encoding or format 1.
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a file that carries grouped tags writes `group_values: []` when none are assigned.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
-- A file written to storage also carries `# synced from:` with the writing desktop's name and Ticket references beside ticket GUIDs. A ticket can carry a `# status origin:` comment with the GUID of the recorded transition that set its current status. The ordinary header fields and file identity are independent of these comments.
+- A file written to storage also carries `# synced from:` with the writing desktop's name and Ticket references beside ticket GUIDs. A ticket can carry a `# status origin:` comment with the GUID of the recorded transition that set its current status. The comment also lets a desktop spot a new review cycle when a ticket leaves and returns to review between syncs. The ordinary header fields and file identity are independent of these comments.
 - The text after the header is the record's Markdown followed by one line break.
 - A text line that starts with `<!-- ticketd:` is written with a leading backslash, and one leading backslash is removed when reading, so text can never be mistaken for a section marker.
 - Lines end with a line feed. Line breaks inside the Markdown text are kept as they are.
+
+## Today
+
+These files use format 1. Earlier clients skip these folders and keep the files in storage.
+
+- A to-do's JSON body contains its identity, target, last-known title of a linked record, note, date or Later, rank, origin, any delegation, and its update time and revision. It also carries the deletion time when removed. A linked record supplies a deterministic to-do GUID.
+- A tick's JSON body contains the to-do GUID, day, whether it is checked, update time, revision, and a snapshot of the to-do. Its file GUID comes from the to-do GUID and day. The snapshot keeps daily history readable after a to-do is moved.
+- A review decision records `dismissed`, `changed_at`, and an optional `deferred_until` date. The decision applies to one review cycle, identified by the status change's recorded origin. Older cycles that have only a local history number stay on that computer.
+
+Concurrent edits to the same record take the later update as a unit. An edit survives a concurrent deletion. Ticks merge separately so moving a to-do on one computer and ticking it on another keeps both changes. A linked Chat contributes its last-known title to the to-do. The Chat itself, its questions, Today suggestions and helper settings stay local.
 
 ## What ticketd accepts
 
@@ -335,30 +348,38 @@ Applying a file records no event of its own, and a Plan's updates, evidence, eve
 
 ### Record origin
 
-Format 1 `record_origin` files share the creation facts of Activities, status changes,
+Record-origin files share the creation facts of Activities, status changes,
 Implementation evidence, Documents, managed Attachments, and explicit ticket links to
 Documents or managed Attachments. Each fact has its own stable `id`. A second attach
 action for the same ticket and item has another ID. Repeated delivery keeps the same fact.
 The item and the fact can arrive in either order.
 
-| Field            | Meaning                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------------- |
-| `record_kind`    | `activity`, `status`, `evidence`, `attachment`, `attachment_link`, `document`, or `document_link` |
-| `record_id`      | The item GUID. For `status`, this is the same as the origin GUID.                                 |
-| `ticket_id`      | The ticket GUID for a status, Activity, evidence, or explicit ticket link                         |
-| `created_at`     | The time the item or link was recorded                                                            |
-| `actor`          | Short author or agent label when known                                                            |
-| `device_label`   | Short name of the originating desktop when known                                                  |
-| `checkout_label` | Short checkout or worktree folder label when known                                                |
-| `channel`        | `command_line`, `desktop`, or `automation` when known                                             |
-| `source_label`   | Short item source label when known                                                                |
-| `from_status`    | Previous status, required for a status origin                                                     |
-| `to_status`      | New status, required for a status origin                                                          |
-| `work_action`    | `start`, `progress`, or `finish` for an Activity recorded by a work command                       |
-| `from_status_id` | Format 20. GUID of the Project status the ticket left                                             |
-| `to_status_id`   | Format 20. GUID of the Project status it moved to                                                 |
+| Field               | Meaning                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------- |
+| `record_kind`       | `activity`, `status`, `evidence`, `attachment`, `attachment_link`, `document`, or `document_link` |
+| `record_id`         | The item GUID. For `status`, this is the same as the origin GUID.                                 |
+| `ticket_id`         | The ticket GUID for a status, Activity, evidence, or explicit ticket link                         |
+| `created_at`        | The time the item or link was recorded                                                            |
+| `actor`             | Short author or agent label when known                                                            |
+| `device_label`      | Short name of the originating desktop when known                                                  |
+| `checkout_label`    | Short checkout or worktree folder label when known                                                |
+| `channel`           | `command_line`, `desktop`, or `automation` when known                                             |
+| `source_label`      | Short item source label when known                                                                |
+| `from_status`       | Previous status, required for a status origin                                                     |
+| `to_status`         | New status, required for a status origin                                                          |
+| `work_action`       | `start`, `progress`, or `finish` for an Activity recorded by a work command                       |
+| `from_status_id`    | GUID of the Project status the ticket left                                                        |
+| `to_status_id`      | GUID of the Project status it moved to                                                            |
+| `today_day`         | Effective Today calendar date on the originating device for a transition into or out of Done      |
+| `today_order`       | Optional order within the ticket's effective Today day                                            |
+| `today_wall_day`    | The originating device's wall-clock Today date, present only when it is earlier than `today_day`  |
+| `today_predecessor` | Optional GUID of the previous observed transition into or out of Done for this ticket             |
 
-A status origin with a Project status uses format 20, so an older ticketd leaves it alone. A move between two statuses of one kind has equal `from_status` and `to_status`. An origin without the two IDs stays format 1.
+A status origin uses format 23 when it carries `today_day`, including when it also names Project statuses. Without `today_day`, a status origin uses format 20 if either Project status ID is present and format 1 otherwise. Older readers leave an origin alone if they do not support its format. A move between two statuses of one kind has equal `from_status` and `to_status`.
+
+Past reads a ticket's numbered transitions in their recorded order on each effective day, even when the clock moved back and the intermediate ticket states never synced. An origin can supersede its predecessor for the same effective day even if the predecessor's file arrives later or has no order. A later local observation can supersede a snapshot with no origin on the same day. Independent transitions with the same number use the origin GUID to settle ties. An unnumbered transition with no known successor is compared by its wall-clock time.
+
+A completion recorded after the clock moved back across the Today boundary can tick a to-do even if the to-do's wall time looks newer. The to-do can carry its effective `added_day` and the `seen_completion` origin of a Done status already visible when it was added. An addition on a later effective day or after seeing that completion stays open. On the same effective day, an addition made independently of the rolled-back completion can be ticked when the two sync. Personal ticks and unticks still take precedence.
 
 These files have no body. Labels have at most 80 characters, with no path separators or
 control characters. Older versions skip the separate record kind and ignore the status

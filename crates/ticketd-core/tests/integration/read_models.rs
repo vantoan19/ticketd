@@ -88,6 +88,10 @@ fn attention_the_old_way(workspace: &Workspace) -> InboxAttention {
         entries,
         reviews,
         reminders,
+        busy_tickets: Vec::new(),
+        closed_chat_tickets: Vec::new(),
+        closed_today_todos: Vec::new(),
+        open_today_ticket_todos: Vec::new(),
     }
 }
 
@@ -126,6 +130,9 @@ fn urgent_entries<'a>(attention: &'a InboxAttention, now: &str) -> Vec<&'a Inbox
 }
 
 fn sorted_attention(mut attention: InboxAttention) -> InboxAttention {
+    for entry in &mut attention.entries {
+        entry.review_cycle = None;
+    }
     // The former reads could not bind the visible transition to its write guard.
     for review in &mut attention.reviews {
         review.status_history_number = None;
@@ -251,7 +258,16 @@ fn assert_inbox_attention_parity(
     let attention = workspace.inbox_attention().unwrap();
     let baseline = attention_the_old_way(workspace);
     assert_eq!(attention.entries.len(), expected_entries);
-    assert_eq!(attention.entries, baseline.entries);
+    let entries_without_cycles: Vec<_> = attention
+        .entries
+        .clone()
+        .into_iter()
+        .map(|mut entry| {
+            entry.review_cycle = None;
+            entry
+        })
+        .collect();
+    assert_eq!(entries_without_cycles, baseline.entries);
     assert_eq!(
         sorted_attention(attention.clone()),
         sorted_attention(baseline.clone())
@@ -347,6 +363,22 @@ fn inbox_attention_decides_what_needs_the_person_as_the_inbox_did() {
         .unwrap();
 
     let attention = workspace.inbox_attention().unwrap();
+    let badges = workspace.inbox_badge_attention().unwrap();
+    let mut badge_entries: Vec<_> = badges
+        .entries
+        .iter()
+        .map(|entry| (entry.reference.clone(), entry.kind.as_str()))
+        .collect();
+    badge_entries.sort();
+    assert_eq!(
+        badge_entries,
+        [
+            (reference(1), "status"),
+            (reference(5), "status"),
+            (reference(6), "reminder"),
+        ],
+        "only current review cycles and the still-active delivered reminder belong in badges"
+    );
     let second_review = attention
         .reviews
         .iter()
@@ -451,7 +483,10 @@ fn inbox_attention_binds_only_a_proven_current_review_in_history_number_order() 
         [],
     )
     .unwrap();
-    assert!(current_review(&workspace)["current_review_entry_id"].is_null());
+    assert_ne!(
+        current_review(&workspace)["current_review_entry_id"],
+        serde_json::json!(initial_id)
+    );
 }
 
 #[test]
@@ -515,7 +550,17 @@ fn inbox_attention_can_prove_a_current_review_after_following_resumes() {
     );
     db.execute("DELETE FROM workspace_events", []).unwrap();
     let attention = workspace.inbox_attention().unwrap();
-    assert_eq!(attention.reviews[0].current_review_entry_id, None);
+    let active = attention.reviews[0].current_review_entry_id.unwrap();
+    assert_ne!(
+        active, entry,
+        "the current status origin is no longer bound to a followed notification"
+    );
+    assert!(
+        attention
+            .entries
+            .iter()
+            .any(|entry| entry.id == active && entry.review_cycle.is_some())
+    );
 }
 
 #[test]
@@ -568,6 +613,17 @@ fn assert_inbox_attention_report_survives_undo(send_back: bool) {
         .unwrap();
     agent_status(&mut workspace, &reference, Status::InReview, Some("agent"));
     let original = review_number(&workspace);
+    let cycle_id = |workspace: &Workspace| {
+        workspace
+            .inbox_attention()
+            .unwrap()
+            .entries
+            .into_iter()
+            .find_map(|entry| entry.review_cycle)
+            .unwrap()
+            .id
+    };
+    let original_cycle = cycle_id(&workspace);
     workspace.act_as_local_person().unwrap();
     let decision = if send_back {
         WriteRequest::SendBack {
@@ -601,6 +657,7 @@ fn assert_inbox_attention_report_survives_undo(send_back: bool) {
     workspace.write(Some("undo"), undo).unwrap();
     let restored = review_number(&workspace);
     assert_ne!(restored, original);
+    assert_eq!(cycle_id(&workspace), original_cycle);
     assert!(
         workspace
             .inbox_review_report(&reference, original)
@@ -1282,4 +1339,49 @@ fn a_listed_ticket_is_the_ticket_shown_on_its_own() {
     for ticket in page {
         assert_eq!(ticket, workspace.show_ticket(&ticket.reference).unwrap());
     }
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn an_unfollowed_command_line_review_reaches_the_inbox_and_dismissal_is_per_cycle() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("reviews.sqlite3")).unwrap();
+    let ticket = workspace
+        .create_ticket("Review an unfollowed ticket")
+        .unwrap();
+    workspace.act_from_command_line().unwrap();
+    agent_status(&mut workspace, &ticket.reference, Status::InReview, None);
+    let inbox = workspace.inbox_attention().unwrap();
+    let entry = inbox
+        .entries
+        .iter()
+        .find(|entry| entry.reference == ticket.reference)
+        .unwrap();
+    assert_eq!(entry.editing_agent.as_deref(), Some("Command line"));
+    assert!(!entry.read);
+    let first = entry.review_cycle.as_ref().unwrap().id.clone();
+    workspace
+        .set_reviews_dismissed(std::slice::from_ref(&first), true)
+        .unwrap();
+    assert!(
+        !workspace
+            .inbox_attention()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| entry.reference == ticket.reference && entry.review_cycle.is_some())
+    );
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().status,
+        Status::InReview
+    );
+    agent_status(&mut workspace, &ticket.reference, Status::InProgress, None);
+    agent_status(&mut workspace, &ticket.reference, Status::InReview, None);
+    let inbox = workspace.inbox_attention().unwrap();
+    let next = inbox
+        .entries
+        .iter()
+        .find_map(|entry| entry.review_cycle.as_ref())
+        .unwrap();
+    assert_ne!(next.id, first);
 }

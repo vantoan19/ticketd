@@ -193,7 +193,13 @@ test("puts a mid-Chat request before a review and opens the chosen sub-agent que
               kind: "request",
               request: "approval",
               title: approval.summary,
-              options: [{ id: "once", label: "Allow once" }],
+              options: [
+                {
+                  id: "once",
+                  label: "Allow once",
+                  approval_scope: "allow_once",
+                },
+              ],
               free_text: false,
               state: "pending",
             },

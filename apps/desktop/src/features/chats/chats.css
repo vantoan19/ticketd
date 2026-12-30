@@ -28,9 +28,9 @@
 .chat-pane {
   /* The transcript, linked records and composer share one reading measure. */
   --chat-column: 736px;
-  --chat-gutter: 24px;
-  /* Leave room for the transcript scrollbar in the Find and jump strips. */
-  --chat-track: 10px;
+  --chat-prose: 684px;
+  --chat-scroll-track: 0px;
+  --chat-gutter: 32px;
   /* Measured by lib/width-queries (data-width), not a query container: WebKit
      restyles a container's whole subtree each time it resizes. */
   contain: inline-size layout style;
@@ -518,6 +518,14 @@
   animation: chat-history-reveal var(--dur-2) var(--ease-out)
     var(--dur-loading-delay) both;
 }
+.chat-pinned-quote {
+  flex: none;
+  padding-inline: var(--chat-gutter);
+}
+.chat-pinned-quote > * {
+  max-width: var(--chat-column);
+  margin-inline: auto;
+}
 /* The reading position is held in code (useTranscriptScroll): WebKit has no
    CSS scroll anchoring. The spacer seats a short transcript at the bottom. */
 .chat-reading {
@@ -548,19 +556,11 @@
   flex-direction: column;
   min-height: 0;
   padding: var(--chat-top-padding) var(--chat-gutter) 12px;
+  padding-inline-end: max(0px, var(--chat-gutter) - var(--chat-scroll-track));
   scroll-padding-block: 16px;
-  overflow-y: auto;
+  overflow-y: scroll;
+  overflow-x: hidden;
   overflow-anchor: none;
-}
-/* Reserve the outline's hit area. */
-.chat-reading:has(.chat-outline-rail) .chat-scroll {
-  padding-inline-end: max(var(--chat-gutter), 32px);
-}
-
-@media (pointer: coarse) {
-  .chat-reading:has(.chat-outline-rail) .chat-scroll {
-    padding-inline-end: 48px;
-  }
 }
 /* Reserve the loading space as long as earlier history can be read. */
 .chat-scroll:has([data-chat-history-edge]) {
@@ -598,7 +598,6 @@
   align-items: center;
   justify-content: center;
   height: 40px;
-  padding-right: var(--chat-track);
   overflow: hidden;
 }
 .chat-jump:not([data-shown]) {
@@ -645,7 +644,7 @@
   margin-top: 16px;
 }
 .chat-turn-unit + :is(.chat-part, .chat-turn-unit) {
-  margin-top: 40px;
+  margin-top: 44px;
 }
 .chat-turn-unit + :is(.chat-working, .chat-working-slot) {
   margin-top: 12px;
@@ -682,10 +681,6 @@
 
   .chat-dock .chat-approval-content {
     max-height: 30vh;
-  }
-
-  .chat-dock .chat-tray .chat-composer textarea {
-    min-height: 44px;
   }
 }
 @media (max-width: 280px) and (max-height: 400px) and (pointer: coarse) {
@@ -741,7 +736,7 @@
 .chat-dock-slot-content {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 /* Your message: right-aligned on a recessed fill. Copy shows
    beside it on hover or focus. */
@@ -759,10 +754,10 @@
 }
 .chat-you-box {
   position: relative;
-  max-width: 78%;
+  max-width: min(82%, 620px);
 }
 .chat-you {
-  padding: 12px 16px;
+  padding: 11px 16px;
   overflow-wrap: anywhere;
 }
 /* Three lines, then Show more. */
@@ -899,7 +894,18 @@
   display: none;
 }
 .chat-ai .markdown-document > * + * {
-  margin-top: 16px;
+  margin-top: 12px;
+}
+.chat-ai
+  .markdown-document
+  > :is(p, ul, ol, h1, h2, h3, h4, h5, h6, blockquote) {
+  max-width: var(--chat-prose);
+}
+.chat-ai .markdown-document p {
+  text-wrap: pretty;
+}
+.chat-ai .markdown-document :is(ul, ol) {
+  padding-inline-start: 24px;
 }
 .chat-reply-author {
   display: block;
@@ -972,9 +978,18 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
   padding-top: 32px;
+}
+.chat-turn-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.chat-turn-end > .chat-turn-time {
+  margin-inline-start: auto;
 }
 .chat-turn-unit > * {
   min-width: 0;
@@ -983,18 +998,20 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  margin-block-start: -4px;
-  margin-inline-start: -8px;
+  gap: 2px;
+  margin-block-start: -6px;
+  margin-inline-start: -6px;
+}
+/* A one-line action bar for an older answer can use the turn break. If
+   zoom or a narrow pane wraps the controls, its extra lines still take space. */
+@media (pointer: fine) {
+  .chat-turn-unit:has(+ :is(.chat-part, .chat-turn-unit))
+    > .turn-actions-bar[data-quiet] {
+    margin-block-end: -30px;
+  }
 }
 .turn-actions-bar > .ui-button.ui-button-compact-caption {
   padding-inline: 8px;
-}
-.chat-turn-save-compact,
-:where(.chat-pane[data-width~="max-400"]) .chat-turn-save-label {
-  display: none;
-}
-:where(.chat-pane[data-width~="max-400"]) .chat-turn-save-compact {
-  display: inline;
 }
 @media (pointer: coarse) {
   .turn-actions-bar > [data-slot="button"],
@@ -1004,12 +1021,12 @@
   }
 }
 @media (pointer: fine) {
-  .turn-actions-bar > [data-slot="button"] {
+  .turn-actions-bar > [data-slot="button"]:not([data-icon-action]) {
     height: 24px;
     gap: 8px;
     padding-inline: 8px;
   }
-  .turn-actions-bar > [data-slot="button"] > svg {
+  .turn-actions-bar > [data-slot="button"]:not([data-icon-action]) > svg {
     width: 12px;
     height: 12px;
   }
@@ -1146,19 +1163,18 @@
    the time on the label's baseline. */
 .chat-foldline {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 28px;
+  min-height: var(--text-conversation-line);
 }
 .chat-fold {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  max-width: calc(100% + 16px);
-  min-height: 28px;
-  margin-left: -8px;
+  max-width: calc(100% + 8px);
+  margin: -4px 0 -4px -8px;
   padding: 4px 8px;
 }
 .chat-fold-summary {
@@ -1166,6 +1182,11 @@
 }
 .chat-turn-steps {
   white-space: nowrap;
+}
+@media (hover: hover) {
+  .chat-turn-unit:not(:hover, :focus-within) .chat-turn-time {
+    opacity: 0;
+  }
 }
 .chat-turn-time {
   flex: none;
@@ -1182,7 +1203,8 @@
   position: relative;
   top: 1px;
 }
-.chat-fold > svg {
+.chat-fold > svg,
+.chat-fold > .chat-turn-failed {
   flex: none;
 }
 /* A long label stays on one line and gives way with an ellipsis; the chevron
@@ -1211,12 +1233,21 @@
    text. */
 .chat-turnpart {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 28px;
+  --chat-overhang: min(
+    12px,
+    max(0px, var(--chat-gutter) - var(--chat-scroll-track))
+  );
+  contain-intrinsic-block-size: auto var(--text-conversation-line);
   margin: -4px -12px;
+  margin-inline-end: calc(-1 * var(--chat-overhang));
   padding: 4px 12px;
+  padding-inline-end: var(--chat-overhang);
 }
 .chat-turnpart[data-fold] {
   margin-block: -8px;
+}
+.chat-turnpart:focus-within {
+  content-visibility: visible;
 }
 /* A turn that holds sub-agent rows is always laid out. Back focuses the row that
    opened a view; WebKit keeps the turn skipped once that focus leaves, so its
@@ -1226,10 +1257,10 @@
   content-visibility: visible;
 }
 .chat-foldline + .chat-turn-rows {
-  margin-top: 8px;
+  margin-top: 12px;
 }
-.chat-turn-rows[data-folded] {
-  padding-left: 16px;
+.chat-turn-rows > .git-commit-cards {
+  margin-block: 12px;
 }
 /* A progress note: 8px above, like the work around it. */
 .chat-turn-response {
@@ -1246,6 +1277,46 @@
 }
 .chat-stretch-row {
   align-self: flex-start;
+}
+/* Keep the live work line on the same rhythm as a finished work summary. */
+.chat-turnpart:not([data-fold]) > .chat-turn-rows > .chat-stretch:first-child {
+  margin-block-start: -4px;
+}
+@media (pointer: fine) {
+  /* Give back the work line's focus overhang above its first Steps card. */
+  .chat-turn-rows[data-folded]
+    > .chat-stretch:first-child:has(> [data-step-group]) {
+    margin-block-start: -4px;
+  }
+  .chat-stretch
+    > .chat-turn-rows:not([data-step-group])
+    > [data-step-row]:not([aria-expanded="true"]) {
+    align-items: center;
+    min-height: var(--text-conversation-line);
+    padding-block: 0;
+  }
+  .chat-stretch
+    > .chat-turn-rows:not([data-step-group], .chat-current-steps):has(
+      [data-step-row]:not([data-running])
+    )
+    > [data-step-row][data-running] {
+    margin-block-start: 10px;
+  }
+  [data-step-account][aria-expanded="false"] .chat-step-words {
+    display: flex;
+    white-space: nowrap;
+  }
+  [data-step-account][aria-expanded="false"] .chat-step-verb {
+    min-width: 0;
+  }
+  [data-step-account][aria-expanded="false"] .ui-shimmer {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+.chat-current-steps {
+  margin-block-start: 10px;
 }
 .chat-stretch-steps {
   padding-left: 16px;
@@ -1279,7 +1350,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 12px;
+  padding: 6px 4px 6px 12px;
 }
 .step-detail-path {
   min-width: 0;
@@ -1287,9 +1358,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.step-detail-path:focus-visible {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .step-inline-diff {
+  display: flex;
   max-height: 220px;
-  overflow: auto;
+}
+.step-inline-diff .diff-review-body-wrap {
+  padding-block-end: 10px;
 }
 .web-sources-strip {
   display: flex;
@@ -1340,48 +1418,85 @@ button.web-source-pill {
   .chat-turn-rows[data-folded] {
   padding-left: 12px;
 }
-/* A command's detail: `$ command`, output and Copy, at most 12 lines. */
+/* The copy action stays on the block while its command or output scrolls. */
 .chat-output {
+  min-width: 0;
+}
+.chat-output-block {
   position: relative;
-  overflow: hidden;
+  min-height: 0;
 }
 .chat-output-view {
+  min-height: 36px;
   max-height: 264px;
-  margin-right: 32px;
+  margin-inline-end: 36px;
   overflow: auto;
 }
 .chat-output pre {
+  position: relative;
   margin: 0;
-  padding: 12px 0 12px 12px;
+  padding-inline-start: 28px;
+}
+.chat-output pre:first-child {
+  padding-block-start: 10px;
+}
+.chat-output pre:last-child {
+  padding-block-end: 10px;
+}
+.chat-output-command + .chat-output-text {
+  margin-block-start: var(--text-code-line);
 }
 .chat-output-prompt {
+  position: absolute;
+  inset-inline-start: 12px;
   user-select: none;
 }
-.chat-output-view[data-wrap] pre {
+.chat-output .chat-output-command,
+.chat-output-view[data-wrap] .chat-output-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.chat-output-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
+.chat-output-copy {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
 }
-.chat-output[data-controls] > .chat-output-view {
-  margin-right: 0;
-  margin-top: 36px;
+.chat-output-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-block-start: 6px;
+}
+.chat-output-details {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .chat-output[data-expanded] {
   display: flex;
-  flex: 1;
+  flex-direction: column;
   min-height: 0;
 }
-.chat-output[data-expanded] > .chat-output-view {
-  flex: 1;
-  max-height: none;
+.chat-output[data-expanded] .chat-output-view {
+  min-height: min(36px, 100%);
+  max-height: 100%;
+}
+.chat-output[data-expanded] .chat-output-block {
+  display: flex;
+  flex-direction: column;
+}
+.chat-output-footer > button {
+  flex: none;
+}
+.chat-output-caret {
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  vertical-align: -2px;
+}
+.chat-output-stage {
+  padding: 12px 16px 16px;
 }
 .chat-line .chat-spacer {
   flex: 1;
@@ -1471,9 +1586,23 @@ button.web-source-pill {
   gap: 0;
   padding: 0;
 }
+.chat-composer:has(> .chat-composer-row) {
+  container: message-composer / inline-size;
+}
 /* The mirror places record link underlines at the textarea's text positions. */
 .chat-composer :is(textarea, .chat-composer-mirror) {
   padding: 12px 16px 4px;
+}
+.chat-composer > .chat-composer-field :is(textarea, .chat-composer-mirror) {
+  min-height: 40px;
+  padding-block-end: 6px;
+}
+.floating-composer-pill
+  .chat-composer
+  > .chat-composer-field
+  :is(textarea, .chat-composer-mirror) {
+  min-height: 38px;
+  padding-block-end: 4px;
 }
 /* The mirror never stands taller than the box it mirrors. */
 .chat-composer .chat-composer-mirror {
@@ -1498,7 +1627,7 @@ button.web-source-pill {
   gap: 8px;
   max-height: 128px;
   margin: 0;
-  padding: 12px 12px 4px;
+  padding: 12px 16px 0;
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -1571,8 +1700,7 @@ button.web-source-pill {
   white-space: nowrap;
 }
 .chat-composer-row {
-  min-height: 44px;
-  padding: 8px;
+  padding: 4px 8px 10px;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -1583,8 +1711,8 @@ button.web-source-pill {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
-  margin-left: auto;
+  gap: 2px;
+  margin-inline-start: auto;
 }
 /* The model and permission triggers (#368): "✳ Medium ⌄" and "⊘ Full access ⌄",
    the model named only when the harness reports which one runs. */
@@ -1594,6 +1722,28 @@ button.web-source-pill {
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+.chat-composer-row > .chat-controls {
+  gap: 0;
+}
+.chat-composer-row > [data-recipient] {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.chat-composer-row > [data-recipient] > svg:last-child,
+.chat-composer-row .chat-controls > [data-control] > .lucide-chevron-down {
+  display: none;
+}
+.chat-composer-row .chat-controls > [data-control] {
+  height: 28px;
+}
+.chat-composer-row .chat-controls .harness-mark {
+  width: 16px;
+  height: 16px;
+}
+.chat-composer-row .chat-controls [data-permission-mark] {
+  width: 16px;
+  height: 16px;
 }
 .chat-controls > [data-control="model"] {
   flex: 0 1 auto;
@@ -1621,20 +1771,19 @@ button.web-source-pill {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@container (max-width: 280px) {
-  .chat-tray .chat-composer-row {
+@container message-composer (max-width: 320px) {
+  .chat-composer-row {
     flex-wrap: wrap;
-    padding: 8px 4px;
   }
 
-  .chat-tray .chat-composer-end {
+  .chat-composer-end {
     flex: 0 1 auto;
     flex-wrap: wrap;
     min-width: 0;
     justify-content: flex-end;
   }
 
-  .chat-tray .chat-controls > [data-control="model"] {
+  .chat-composer-row .chat-controls > [data-control="model"] {
     min-width: 28px;
   }
 }
@@ -1665,15 +1814,11 @@ button.web-source-pill {
   fill-opacity: 1;
 }
 .chat-composer-end .chat-stop-mark.chat-stop-mark {
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
 }
-/* As the composer narrows the controls give way in order: first, at 719px
-   (1280px laptop width with the sidebar and Chat list open), the effort's word
-   gives way to its bars ("✳ ▂▄▆ ⌄") so the model name stays readable; then,
-   at 510px, Permissions drops its label and keeps its shield, so one row holds
-   picker, Permissions, Stop and Queue/Send. The composer is measured by the
-   Chat tray (a query container) or, outside one, by its pane (data-width). */
+/* The effort's word yields first. Permissions and the recipient have their
+   own composer-width rules, since the other actions determine what fits. */
 [data-control] .effort-glyph {
   display: block;
   flex: none;
@@ -1721,7 +1866,8 @@ button.web-source-pill {
   height: 16px;
 }
 .chat-pick-note {
-  padding: 6px 8px;
+  padding: 4px 8px;
+  text-wrap: pretty;
 }
 /* The question before Full access: the 48px head and 16px body of a drawn picker. */
 .ui-popover[data-slot="popover-content"]:has(> .chat-full-access) {
@@ -1824,6 +1970,14 @@ button.web-source-pill {
 }
 .chat-picker-split:not(:has(> .chat-picker-body > [data-slot="alert"])) {
   height: 216px;
+}
+[data-agent-picker] {
+  width: 380px;
+}
+[data-agent-picker]
+  .chat-picker-split:not(:has(> .chat-picker-body > [data-slot="alert"])) {
+  height: auto;
+  max-height: 216px;
 }
 .chat-picker-rail {
   display: flex;
@@ -2127,51 +2281,59 @@ button.web-source-pill {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 2px;
 }
-.chat-send-tip {
-  display: inline-flex;
+/* The pointer path to alternate sending stays beside Queue. */
+.chat-send:has(> [aria-haspopup="menu"]) [data-send-mode] {
+  width: 25px;
+  padding-inline-start: 6px;
+  justify-content: flex-start;
 }
-.chat-send-tip [data-send-mode] {
-  gap: 8px;
-  padding-inline: 12px;
+.chat-send > [aria-haspopup="menu"] {
+  width: 22px;
 }
-.chat-send-tip [data-send-mode] > svg {
-  order: 1;
+.chat-send > [aria-haspopup="menu"] > svg {
+  width: 12px;
+  height: 12px;
 }
-/* Send and its caret are one split control. */
-.chat-send:has([aria-label="More ways to send"]) [type="submit"] {
-  border-start-end-radius: 0;
-  border-end-end-radius: 0;
+.chat-composer-row {
+  --permission-label-display: block;
+  --permission-mark-display: none;
 }
-.chat-send > [aria-label="More ways to send"] {
-  width: 28px;
-  margin-inline-start: -1px;
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
+.chat-composer-row .chat-permission-label {
+  display: var(--permission-label-display);
 }
-/* A narrowing composer folds its words before its controls. */
-@container (max-width: 510px) {
-  .chat-composer .chat-permission-label {
+.chat-composer-row .chat-controls [data-permission-mark] {
+  display: var(--permission-mark-display);
+}
+@container message-composer (max-width: 510px) {
+  .chat-composer-row:has(> [data-recipient]) {
+    --permission-label-display: none;
+    --permission-mark-display: block;
+  }
+}
+@container message-composer (max-width: 450px) {
+  .chat-composer-row:has(.chat-send) > [data-recipient] > .truncate {
     display: none;
   }
 }
-@container (max-width: 380px) {
-  .chat-composer .chat-composer-row,
-  .chat-composer :is(.chat-controls, .chat-composer-end) {
-    gap: 2px;
-  }
-  .chat-composer .chat-composer-row {
-    padding-inline: 6px;
-  }
-  .chat-composer .chat-controls > [data-control] {
-    gap: 4px;
-    padding-inline: 5px;
+@container message-composer (max-width: 420px) {
+  .chat-composer-row[data-queue] {
+    --permission-label-display: none;
+    --permission-mark-display: block;
   }
 }
-@container (max-width: 328px) {
-  .chat-composer .chat-controls > [data-control="model"] .chat-control-label {
+@container message-composer (max-width: 400px) {
+  .chat-composer-row:has(> [data-recipient]):has(.chat-send)
+    .chat-controls
+    > [data-control="model"]
+    > .effort-glyph {
     display: none;
+  }
+}
+@container message-composer (max-width: 370px) {
+  .chat-composer-row {
+    --permission-label-display: none;
+    --permission-mark-display: block;
   }
 }
 .chat-send-item {
@@ -2179,10 +2341,7 @@ button.web-source-pill {
   flex-direction: column;
 }
 
-/* The composed tray (CH-22): the problem notice, the activity dock (request,
-   plan pill, queue) and the message box inside one ring and one radius.
-   Sections are split by group hairlines and share one 16px inner edge; none
-   has a ring, fill or radius of its own. */
+/* Request, plan, queue and composer surfaces in the same column. */
 .chat-tray {
   position: relative;
   z-index: 1;
@@ -2213,8 +2372,8 @@ button.web-source-pill {
 .chat-wait-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px 16px;
+  gap: 2px;
+  padding: 14px 16px 16px;
 }
 .chat-wait-card-body {
   max-width: 64ch;
@@ -2222,19 +2381,9 @@ button.web-source-pill {
 .chat-wait-card-body p {
   margin: 0;
 }
-.chat-wait-card:has(> .chat-request-footer) {
-  padding-bottom: 0;
-}
 .chat-wait-card > .chat-request-footer {
-  margin-top: 8px;
-  margin-inline: -16px;
-  padding: 10px 16px;
-}
-.chat-wait-card > .chat-request-footer > :first-child {
-  margin-inline-start: -6px;
-}
-.chat-wait-card > .chat-request-footer > .ui-button-ghost:last-child {
-  margin-inline-end: -10px;
+  margin: 0;
+  padding: 12px 0 0;
 }
 .chat-continue-line {
   display: flex;
@@ -2243,45 +2392,24 @@ button.web-source-pill {
   min-height: 44px;
   padding: 8px 8px 8px 16px;
 }
-.chat-tray-top .chat-dock-slot-content > [data-slot="alert"],
-.floating-composer-pill > [data-slot="alert"] {
-  gap: 4px;
-  padding: 12px 16px;
-}
-.chat-tray-top
-  .chat-dock-slot-content
-  > [data-slot="alert"]:has(
-    > [data-slot="alert-actions"][data-layout="footer"]
-  ),
-.floating-composer-pill
-  > [data-slot="alert"]:has(
+/* Docked notices keep the card inset even with the flat alert's footer. */
+[data-wait-card].ui-notice,
+[data-wait-card].ui-notice-flat:has(
     > [data-slot="alert-actions"][data-layout="footer"]
   ) {
-  padding-bottom: 0;
+  display: block;
+  padding: 14px 16px 16px;
 }
-.chat-tray-top
-  .chat-dock-slot-content
-  > [data-slot="alert"]
-  > [data-slot="alert-actions"][data-layout="footer"],
-.floating-composer-pill
-  > [data-slot="alert"]
-  > [data-slot="alert-actions"][data-layout="footer"] {
-  margin-top: 8px;
-  margin-inline: -16px;
-  padding: 10px 16px;
+[data-wait-card].ui-notice > .ui-notice-description {
+  margin-top: 2px;
 }
-.chat-tray-top
-  .chat-dock-slot-content
-  > [data-slot="alert"]
-  > [data-slot="alert-actions"][data-layout="footer"]
-  > .ui-footer-leading
-  > .ui-button-ghost:first-child,
-.floating-composer-pill
-  > [data-slot="alert"]
-  > [data-slot="alert-actions"][data-layout="footer"]
-  > .ui-footer-leading
-  > .ui-button-ghost:first-child {
-  margin-inline-start: -10px;
+[data-wait-card].ui-notice > [data-slot="alert-actions"][data-layout="footer"] {
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+}
+[data-wait-card].ui-notice [data-slot="alert-actions"] .ui-button {
+  margin-inline: 0;
 }
 .chat-tray-whisper {
   display: flex;
@@ -2321,16 +2449,25 @@ button.web-source-pill {
 /* One pill per kind above the bottom-anchored composer. Reserve room for
    wrapped pills so they do not cover the conversation. */
 .chat-tray-whisper.chat-running {
-  margin: 0 0 8px;
+  gap: 0;
+  margin: 0 0 6px 8px;
   padding: 0;
 }
 .chat-tray-whisper.chat-running .chat-plan-pill {
   flex: none;
   max-width: 100%;
-  height: 28px;
+  height: 24px;
   margin: 0;
   padding: 0 8px;
   gap: 8px;
+}
+.chat-tray-whisper.chat-running .chat-plan-pill-icon {
+  margin-inline: 1px;
+}
+.chat-tray-whisper.chat-running:has(.chat-plan-pill ~ .chat-plan-pill)
+  .chat-plan-pill:not(.chat-subagent-pill)
+  :is(.chat-plan-pill-separator, .chat-plan-pill-now) {
+  display: none;
 }
 /* The Plan pill gives way first: its step is cut before the pills break. */
 .chat-tray-whisper.chat-running .chat-plan-pill:not(.chat-subagent-pill) {
@@ -2392,11 +2529,17 @@ button.web-source-pill {
 .chat-dock .chat-activity:has(> [data-request]) {
   max-height: min(62vh, 640px);
 }
+.chat-activity:has(> [data-request="approval"]) {
+  overflow: visible;
+}
 .chat-activity > :is(section, [data-request]) {
   padding: 12px 16px;
 }
 .chat-activity > .chat-activity-slot {
   padding: 8px 12px;
+}
+.chat-activity > [data-request="question"] {
+  padding: 0;
 }
 .chat-activity > [data-request="approval"] {
   display: flex;
@@ -2406,61 +2549,50 @@ button.web-source-pill {
 }
 .chat-approval-content {
   min-height: 0;
-  padding: 12px 16px;
+  padding: 14px 16px 8px;
   overflow-y: auto;
 }
-[data-request="approval"] .chat-request-body {
-  padding-left: 0;
+.chat-approval-content:has(+ .chat-request-footer) {
+  padding-bottom: 12px;
+  scroll-padding-block: 14px;
 }
 .chat-approval-command {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
   min-width: 0;
-  margin: 8px 0 0;
-  padding: 6px 6px 6px 12px;
+  margin-top: 10px;
 }
 .chat-approval-command > .chat-out {
   flex: 1;
   min-width: 0;
   margin: 0;
-  padding: 2px 0;
+  padding: 9px 12px;
   max-height: clamp(84px, min(22vh, 32cqw), 210px);
-  overflow: auto;
-  white-space: pre-wrap;
+  overflow: hidden;
   overflow-wrap: anywhere;
-  scrollbar-width: thin;
 }
-/* With rows of choices the command gives way first, so Decline stays in view. */
+/* With rows of choices the command gives way first, so the choices stay in view. */
 [data-request]:has(.chat-option)
   .chat-approval-command:not([data-open])
   > .chat-out {
   max-height: clamp(84px, min(62vh - 400px, 32cqw), 210px);
 }
+.chat-approval-command[data-cut]:not([data-open]) > .chat-out {
+  -webkit-mask-image: linear-gradient(
+    currentColor calc(100% - 10px),
+    transparent
+  );
+  mask-image: linear-gradient(currentColor calc(100% - 10px), transparent);
+}
 .chat-approval-command[data-open] > .chat-out {
   max-height: none;
 }
-.chat-command-more {
-  min-height: 28px;
-  margin: 4px 0 0 4px;
-  padding: 0 8px;
-  border-radius: var(--radius);
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.chat-command-more:hover {
-  background: var(--recessed);
-  color: var(--foreground);
-}
 .chat-approval-copy {
-  position: static;
   flex: none;
+  padding: 5px 5px 5px 0;
 }
 [data-request="approval"] .chat-request-reason {
   max-width: 64ch;
-  margin-top: 8px;
 }
 .chat-approval-feedback {
   margin-top: 8px;
@@ -2468,44 +2600,50 @@ button.web-source-pill {
 .chat-request-head {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
 }
 .chat-request-head > svg {
   flex: none;
   margin-top: 2px;
 }
-.chat-request-head > .chat-request-age {
-  margin-top: 1px;
-}
 .chat-request-head > [data-slot="status-dot"] {
-  --status-dot-size: 8px;
-  margin-top: 6px;
+  --status-dot-size: 6px;
+  order: 1;
+  margin: 8px -4px 0 auto;
+}
+.chat-request-head:not(:has(> .chat-request-age)) > [data-slot="status-dot"] {
+  display: none;
+}
+.chat-request-head > .chat-request-age {
+  order: 2;
+  margin-top: 2px;
 }
 .chat-request-title {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-@media (max-width: 360px) {
+@container (max-width: 340px) {
   .chat-request-head {
     flex-wrap: wrap;
     row-gap: 4px;
   }
 
   .chat-request-head .chat-request-title {
-    flex-basis: calc(100% - 24px);
+    flex-basis: 100%;
   }
 
-  .chat-request-age {
-    margin-inline-start: 14px;
+  .chat-request-head > [data-slot="status-dot"] {
+    margin-inline-start: 0;
   }
 }
 .chat-request-pager {
   display: inline-flex;
   align-items: center;
   flex: none;
-  height: 20px;
-  margin-inline: 4px -4px;
+  order: 3;
+  height: 24px;
+  margin: -1px -5px 0 4px;
 }
 @media (pointer: coarse) {
   .chat-request-pager [data-slot="button"] {
@@ -2515,119 +2653,115 @@ button.web-source-pill {
 }
 .chat-request-count {
   flex: none;
-  margin-inline-end: 4px;
-  padding-inline-start: 12px;
-}
-.chat-request-body {
-  padding-left: 0;
+  margin-inline-end: 2px;
 }
 .chat-request-reason {
-  margin-top: 4px;
+  margin-top: 2px;
 }
-/* Put Deny left and the primary Allow right while the DOM keeps shortcut order. */
 .chat-request-footer {
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 16px;
+  padding: 2px 16px 16px;
 }
-@media (max-width: 400px) {
-  .chat-request-footer {
-    gap: 4px;
-    padding: 8px 12px;
+.chat-approval-deny {
+  max-width: 100%;
+}
+.chat-approval-grants {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  align-items: stretch;
+  margin-inline-start: auto;
+}
+.chat-approval-grants[data-split] > [data-approval-primary] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.chat-approval-grants[data-split] > [data-approval-menu-trigger] {
+  position: relative;
+  width: 26px;
+  height: auto;
+  min-height: 28px;
+}
+@media (pointer: coarse) {
+  .chat-approval-grants[data-split] > [data-approval-primary] {
+    min-width: var(--target-coarse);
   }
-
-  .chat-request-footer > .ui-footer-trailing {
-    max-width: 100%;
-    min-width: 0;
-  }
-
-  .chat-request-footer [data-choice] {
-    max-width: 100%;
-    min-height: 28px;
-    height: auto;
-    padding-block: 4px;
-    white-space: normal;
+  .chat-approval-grants[data-split] > [data-approval-menu-trigger] {
+    min-height: var(--target-coarse);
   }
 }
-.chat-request-footer {
-  align-items: center;
-}
-.chat-request-footer [data-choice] {
-  gap: 8px;
-}
-.chat-request-footer [data-choice]:not([data-approval-primary]) {
-  padding-inline: 8px;
-}
-.chat-request-footer > .ui-footer-leading {
-  order: -1;
-}
-.chat-request-footer
-  > .ui-footer-leading
-  > [data-choice]:first-child:not([data-approval-primary]) {
-  margin-inline-start: -8px;
-}
-.chat-request-footer .ui-footer-trailing > [data-approval-primary] {
-  order: 1;
-}
-.chat-option-deny {
-  flex: none;
-  width: 14px;
-  height: 14px;
+.chat-approval-grants > [data-slot="button"]:focus-visible {
+  position: relative;
+  z-index: 1;
 }
 .chat-request-options {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin: 8px -8px 0;
+  margin: 6px -8px 0;
+  padding-bottom: 8px;
 }
 .chat-option {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 8px;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 10px;
   width: 100%;
-  min-height: 40px;
-  row-gap: 2px;
   padding: 8px;
   overflow-wrap: anywhere;
 }
-.chat-option > span:first-of-type {
-  flex: 1;
-  min-width: 0;
+.chat-option > span:first-child:not(.ui-spin, .chat-option-marker) {
+  grid-area: 1 / 2;
 }
-.chat-option > [data-slot="button-key-hint"] {
-  flex: none;
-  margin-inline-start: auto;
+.chat-option
+  > :is(
+    [data-slot="button-key-hint"],
+    [data-slot="spinner"],
+    .chat-option-marker
+  ) {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  min-height: 20px;
+  margin: 0;
+}
+.chat-option > .ui-input {
+  grid-area: 1 / 2;
+  min-height: 0;
+  padding: 0;
+  resize: none;
+}
+@media (pointer: coarse) {
+  .chat-option,
+  .chat-option > .ui-input {
+    min-height: var(--target-coarse);
+  }
+
+  .chat-option[data-answer-field] > .chat-option-marker {
+    align-self: center;
+  }
 }
 .chat-option small {
-  flex-basis: 100%;
+  grid-column: 2;
   white-space: pre-wrap;
 }
 .chat-option-warning {
   display: flex;
-  gap: 8px;
-  color: var(--foreground);
+  gap: 6px;
 }
 .chat-option-warning > svg {
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   margin-top: 2px;
 }
-[data-request="approval"] .chat-request-options {
-  margin-block-start: 4px;
-}
-[data-request="approval"] .chat-request-options .chat-option {
-  align-items: center;
-  min-height: 32px;
-  padding: 6px 8px;
-}
 .chat-request-command {
-  margin-top: 8px;
+  margin-top: 6px;
 }
 .chat-request-command .ui-disclosure-body {
   padding-inline-start: 0;
@@ -2664,9 +2798,9 @@ button.web-source-pill {
 .chat-queue[data-single] {
   flex-direction: row;
   align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 4px 12px 4px 16px;
+  gap: 10px;
+  min-height: 40px;
+  padding: 5px 8px 5px 16px;
 }
 .chat-queue[data-single] .chat-queue-head {
   flex: none;
@@ -2780,7 +2914,8 @@ button.web-source-pill {
   flex-direction: column;
   min-height: 0;
   padding: clamp(64px, 16vh, 160px) var(--chat-gutter) 32px;
-  overflow-y: auto;
+  padding-inline-end: max(0px, var(--chat-gutter) - var(--chat-scroll-track));
+  overflow-y: scroll;
 }
 .chat-new > div {
   display: flex;
@@ -2793,7 +2928,7 @@ button.web-source-pill {
   margin: 0 auto;
 }
 .chat-new h2 {
-  margin-bottom: 8px;
+  margin: 0;
   text-wrap: balance;
 }
 /* Worktree adds a third trailing control. Give the harness its own line if
@@ -2810,8 +2945,8 @@ button.web-source-pill {
     flex-basis: 100%;
   }
 }
-.chat-new .chat-composer textarea {
-  min-height: 76px;
+.chat-new .chat-composer-field :is(textarea, .chat-composer-mirror) {
+  min-height: 74px;
 }
 .chat-new-usage-row
   > [data-slot="button"][data-size="icon-compact"]:first-child {
@@ -2819,26 +2954,12 @@ button.web-source-pill {
 }
 @media (max-width: 640px) {
   .chat-new {
-    padding: clamp(32px, 10vh, 88px) 16px 24px;
+    padding-block: clamp(32px, 10vh, 88px) 24px;
   }
 }
 @media (max-height: 620px) {
   .chat-new {
     padding-top: 36px;
-  }
-}
-@media (max-width: 400px) {
-  .chat-new .chat-composer-row,
-  .chat-new .chat-composer-end {
-    flex-wrap: wrap;
-  }
-  .chat-new .chat-composer-row {
-    padding-block: 8px;
-  }
-  .chat-new .chat-composer-end {
-    flex: 0 1 auto;
-    min-width: 0;
-    justify-content: flex-end;
   }
 }
 /* Folder choices show the name, its path and a check on the current choice. */
@@ -3295,12 +3416,12 @@ button.web-source-pill {
 .chat-skel-short {
   width: 56%;
 }
-.chat-pane[data-expanded] .chat-you-box {
-  max-width: min(82%, 560px);
-}
 /* Keep the compact reading gutter when the pane itself is narrow. */
-.chat-pane[data-width~="max-640"] {
+.chat-pane[data-width~="max-580"] {
   --chat-gutter: 16px;
+}
+:where(.chat-pane[data-width~="max-580"]) .chat-dock {
+  padding-bottom: 12px;
 }
 /* New Chat's suggestions: up to three 36px rows under "Suggested". */
 .chat-suggestions {
@@ -3384,6 +3505,7 @@ button.web-source-pill {
    linked tickets after model) and duration, state, and › on the right. */
 .chat-subagent-group {
   display: flex;
+  container: sub-agent-card / inline-size;
   flex-direction: column;
   overflow: hidden;
   min-width: 0;
@@ -3393,9 +3515,10 @@ button.web-source-pill {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
-  padding: 10px 12px;
+  min-height: 40px;
+  padding: 8px 14px;
   border-left: none;
 }
 .chat-subagent-row > .chat-subagent {
@@ -3417,8 +3540,8 @@ button.web-source-pill {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 16px;
+  height: 16px;
 }
 .chat-subagent-refs {
   position: relative;
@@ -3443,18 +3566,6 @@ button.web-source-pill {
 .chat-subagent-state-icon {
   flex: none;
 }
-:where(:is(.ticket-detail, .chat-pane)[data-width~="max-480"])
-  .chat-subagent-row:has(> .chat-subagent-refs) {
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-:where(:is(.ticket-detail, .chat-pane)[data-width~="max-480"])
-  .chat-subagent-row:has(> .chat-subagent-refs)
-  > .chat-subagent-refs {
-  order: 2;
-  flex-basis: 100%;
-  margin-left: 33px;
-}
 .chat-quiet-ref {
   display: inline-flex;
   flex: none;
@@ -3463,6 +3574,11 @@ button.web-source-pill {
   height: 22px;
   padding: 0 5px;
   white-space: nowrap;
+}
+@container sub-agent-card (width > 600px) {
+  .chat-subagent-refs > .chat-quiet-ref {
+    min-block-size: 24px;
+  }
 }
 .chat-subagent-overflow {
   display: flex;
@@ -3492,10 +3608,11 @@ button.web-source-pill {
   white-space: nowrap;
 }
 .chat-subagent-lines {
-  min-width: 0;
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  flex: 1 1 0;
+  gap: 8px;
+  min-width: 0;
+  align-items: baseline;
   text-align: start;
 }
 .chat-subagent .chat-step-words[data-line] {
@@ -3505,18 +3622,11 @@ button.web-source-pill {
   min-width: 0;
   overflow: hidden;
 }
-.chat-subagent-model,
 .chat-subagent-detail {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-/* At 480px the model drops first while duration, state and › stay. */
-:where(.chat-pane[data-width~="max-480"])
-  .chat-subagent-row
-  .chat-subagent-model {
-  display: none;
 }
 .chat-subagent-nested {
   flex: none;
@@ -3530,6 +3640,62 @@ button.web-source-pill {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.chat-subagent-lines > .chat-subagent-detail {
+  flex: 1 1 0;
+}
+@container sub-agent-card (max-width: 600px) {
+  .chat-subagent-row:has(.chat-subagent-detail, .chat-subagent-refs) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(50%);
+    grid-template-rows: var(--text-row-line) minmax(22px, auto);
+    align-items: start;
+    row-gap: 0;
+    padding-block: 10px 9px;
+  }
+
+  .chat-subagent-row > .chat-subagent {
+    grid-area: 1 / 1 / 3 / 2;
+    align-items: flex-start;
+    width: auto;
+    max-width: 100%;
+    margin-inline-start: 0;
+  }
+
+  .chat-subagent-badge {
+    margin-top: 2px;
+  }
+
+  .chat-subagent-lines {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .chat-subagent-lines > .chat-subagent-detail {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+
+  .chat-subagent-right {
+    grid-area: 1 / 2;
+    align-self: center;
+  }
+
+  .chat-subagent-refs {
+    grid-area: 2 / 2;
+    justify-content: flex-end;
+    margin-inline-end: -6px;
+  }
+}
+
+/* When the detail and ticket controls cannot share a line, let the controls
+   take the full row below the detail so each link stays visible. */
+@container sub-agent-card (max-width: 340px) {
+  .chat-subagent-refs {
+    grid-area: 3 / 1 / 4 / 3;
+    justify-content: flex-start;
+    margin-inline: 26px 0;
+  }
 }
 .chat-subagent .chat-step-suffix {
   flex: none;
@@ -3553,8 +3719,11 @@ button.web-source-pill {
   gap: 4px;
 }
 .chat-subagent-brief {
-  padding: 12px 16px;
-  gap: 8px;
+  width: fit-content;
+  max-width: min(82%, 620px);
+  margin-inline-start: auto;
+  padding: 11px 16px;
+  gap: 2px;
 }
 .chat-subagent-brief .chat-brief-source {
   display: flex;
@@ -3721,74 +3890,11 @@ button.web-source-pill {
   gap: 8px;
 }
 
-/* The strip's list: 32px rows, nested ones 16px in; Stop shows on hover or focus. */
-.chat-subagent-list {
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.chat-subagent-list li {
-  --strip-indent: 8px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 30px;
-  padding: 0 4px;
-  padding-inline-start: var(--strip-indent);
-}
-.chat-subagent-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 0;
-  min-width: 0;
-  height: 30px;
-}
-.chat-subagent-item:has(.chat-subagent-item-lines) {
-  height: auto;
-  min-height: 36px;
-  padding-block: 4px;
-}
-.chat-subagent-item-lines {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-.chat-subagent-item .chat-subagent-title {
-  flex: 0 1 auto;
-}
-.chat-subagent-item .chat-subagent-time {
-  flex: none;
-  margin-left: auto;
-  padding-left: 12px;
-}
-/* A background task's time reads as words, not as code. */
-.chat-subagent-item.chat-task-item .chat-subagent-time {
-  font-family: Geist, sans-serif;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.chat-subagent-list li:has(> .chat-subagent-refs) {
-  flex-wrap: wrap;
-  row-gap: 0;
-  padding-bottom: 4px;
-}
-.chat-subagent-list .chat-subagent-refs {
-  order: 2;
-  flex-basis: 100%;
-  margin-left: 19px;
-}
-.chat-subagent-pill-ref {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-}
-:where(.chat-pane[data-width~="max-460"]) .chat-subagent-pill-ref {
-  display: none;
+[data-slot="compact-popover-row"]
+  [data-size="icon-row-action"]
+  .chat-stop-mark {
+  width: 10px;
+  height: 10px;
 }
 
 /* "Started by ticketd: sub-agent finished · Title": where the person's message would be,
@@ -4227,14 +4333,12 @@ button.web-source-pill {
 .floating-composer-pill {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   width: 100%;
   max-width: 520px;
 }
 
 /* Floating, the pill carries the one edge and shadow; the composer inside is bare. */
 .inspect-floating-dock .floating-composer-pill {
-  padding-bottom: 8px;
   box-shadow: var(--shadow-menu);
 }
 .inspect-floating-dock .floating-composer-pill .chat-composer {
@@ -4301,6 +4405,45 @@ button.web-source-pill {
   display: block;
   height: 1px;
   margin: 0 16px 12px;
+}
+
+.chat-details-popover [data-chat-rail] > .rail-section:first-child {
+  padding-block-start: 8px;
+}
+
+@media (max-height: 520px), (pointer: coarse) {
+  .chat-details-popover [data-chat-rail].rail-scroll,
+  .chat-details-popover [data-chat-rail] > .rail-section {
+    padding-block-end: 8px;
+  }
+
+  .chat-details-popover
+    [data-chat-rail]
+    > .rail-section
+    + .rail-section::before {
+    margin-block-end: 4px;
+  }
+}
+
+@media (height > 520px) and (pointer: fine) {
+  .chat-details-popover [data-chat-rail] > .rail-section + .rail-section {
+    position: relative;
+  }
+
+  .chat-details-popover
+    [data-chat-rail]
+    > .rail-section
+    + .rail-section::before {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 16px;
+    margin: 0;
+  }
+
+  .chat-details-popover [data-chat-rail] .rail-plan-bar {
+    height: 3px;
+    margin-block-start: 6px;
+  }
 }
 
 [data-chat-rail] .rail-section-head {
@@ -4732,69 +4875,18 @@ button.web-source-pill {
   }
 }
 
-/* Background tasks (T-UB609): the tray pill's list, grouped by owner, in the
-   sub-agent list's 32px rows. */
-/* The design's popover: 4px inset and the menu shadow, rows 352px wide. */
-.ui-popover[data-variant]:has(> .chat-task-head) {
-  padding: 4px;
-  box-shadow: var(--shadow-menu);
-}
-.chat-task-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 28px;
-  margin: 0;
-  padding: 0 8px;
-}
-.chat-task-total {
-  margin-left: auto;
-}
-.chat-task-groups {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.chat-task-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  margin: 4px 0 0;
-  padding: 0 8px;
-}
-.chat-task-owner {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chat-task-mark {
-  flex: none;
-  width: 12px;
-  height: 12px;
-}
-.chat-task-depth {
-  flex: none;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: var(--radius-segment);
-}
 .chat-task-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-subagent-item .chat-task-name {
-  flex: 1 1 auto;
-}
 .chat-task-note {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin: 4px -4px -4px;
-  padding: 10px 12px;
+  margin: 0;
+  padding: 8px;
 }
 .chat-task-note > svg {
   flex: none;
@@ -4997,6 +5089,13 @@ button.web-source-pill {
   color: var(--icon-foreground);
 }
 
+.chat-stretch + .chat-turn-response {
+  margin-block-start: 12px;
+}
+.chat-turn-response + .chat-subagent-group,
+.chat-subagent-group + .chat-stretch {
+  margin-block-start: 16px;
+}
 .chat-turn-response + :is(.chat-subagent-row, .chat-subagent-crowd) {
   margin-top: 8px;
 }
@@ -5005,7 +5104,7 @@ button.web-source-pill {
 }
 
 .chat-turn-response + .chat-stretch {
-  margin-top: 8px;
+  margin-top: 16px;
 }
 @media (max-width: 640px) {
   .chat-col {
@@ -5331,6 +5430,11 @@ button.web-source-pill {
   .chats-workspace .chat-pane .chat-new {
     padding-top: 36px;
   }
+  .chats-workspace .chat-pane:not([data-width~="max-580"]) .chat-dock {
+    padding-block: 6px 10px;
+  }
+}
+@media (max-height: 520px) {
   .chats-workspace .chat-pane .chat-dock {
     padding-block: 6px 10px;
   }
@@ -5360,4 +5464,58 @@ button.web-source-pill {
   .ui-popover-footer
   .ui-button-primary {
   padding-inline: 12px;
+}
+
+/* A disclosed stretch keeps its Steps and their details on one surface. */
+.chat-pane .chat-turn-rows[data-step-group] {
+  padding: 0;
+}
+.chat-pane
+  [data-step-group]
+  > :is([data-step-row], .chat-report-row, .chat-record-step) {
+  align-items: center;
+  width: 100%;
+  min-height: 38px;
+  margin: 0;
+  padding: 7px 16px;
+  gap: 6px;
+}
+.chat-pane
+  [data-step-group]
+  > :is([data-step-row], .chat-report-row)
+  > .chat-row-icon {
+  display: none;
+}
+.chat-pane
+  [data-step-group]
+  > :is([data-step-row], .chat-report-row)
+  .chat-chevron {
+  margin-block-start: 0;
+}
+.chat-pane [data-step-group] > :is([data-step-detail], .chat-reasoning) {
+  gap: 8px;
+  margin: 0;
+  padding: 0 16px 14px;
+}
+.chat-pane [data-step-group] > [data-step-detail]:has(> .chat-output) {
+  gap: 6px;
+}
+.chat-pane [data-step-group] .chat-output-details:not(:empty) {
+  padding-block: 2px;
+}
+.chat-pane [data-step-group] > [data-step-detail] ul {
+  gap: 4px;
+}
+.chat-pane [data-step-group] > [data-step-detail] .step-detail-box {
+  margin: 0;
+}
+.chat-pane [data-step-group] .chat-reasoning {
+  max-width: calc(var(--chat-prose) + 32px);
+}
+.chat-pane [data-step-group] .chat-step-words[data-line] {
+  column-gap: 4px;
+}
+.chat-pane [data-step-group] .chat-step-words[data-line] .chat-file-name {
+  flex-basis: auto;
+  min-width: 0;
 }

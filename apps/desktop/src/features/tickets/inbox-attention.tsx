@@ -38,12 +38,16 @@ import {
 } from "@/lib/api/describe-failure";
 import {
   waitingChats,
-  needsYou,
+  projectInboxAttention,
   sameTransition,
-} from "./inbox-attention-model";
+} from "./inboxModel";
 
 type TicketRead = {
   entries: Entry[];
+  busyTickets?: ReadonlySet<string>;
+  closedChatTickets?: ReadonlySet<string>;
+  closedTodayTodos?: ReadonlySet<string>;
+  openTodayTicketTodos?: ReadonlySet<string>;
   restoredReviews?: ReadonlyMap<number, HistoryEntry>;
   statuses: ReadonlyMap<string, string>;
   /** The Project status each reviewed ticket shows now. */
@@ -102,6 +106,16 @@ const emptyChatRead: ChatRead = {
 function combineInboxRead(ticket: TicketRead, chat: ChatRead): InboxRead {
   return {
     entries: ticket.entries,
+    ...(ticket.busyTickets && { busyTickets: ticket.busyTickets }),
+    ...(ticket.closedChatTickets && {
+      closedChatTickets: ticket.closedChatTickets,
+    }),
+    ...(ticket.closedTodayTodos && {
+      closedTodayTodos: ticket.closedTodayTodos,
+    }),
+    ...(ticket.openTodayTicketTodos && {
+      openTodayTicketTodos: ticket.openTodayTicketTodos,
+    }),
     ...(ticket.restoredReviews && { restoredReviews: ticket.restoredReviews }),
     statuses: ticket.statuses,
     ...(ticket.projectStatuses && {
@@ -167,6 +181,14 @@ async function readTicket(
     writeReviewRestorations(workspaceId, current);
   return {
     entries: attention.entries,
+    busyTickets: new Set(attention.busy_tickets),
+    closedChatTickets: new Set(attention.closed_chat_tickets),
+    ...(attention.closed_today_todos && {
+      closedTodayTodos: new Set(attention.closed_today_todos),
+    }),
+    ...(attention.open_today_ticket_todos && {
+      openTodayTicketTodos: new Set(attention.open_today_ticket_todos),
+    }),
     restoredReviews: new Map(
       current.map((restored) => [restored.id, restored.transition]),
     ),
@@ -247,11 +269,17 @@ function mapsEqual(
 
 /**
  * What reads the same keeps its object, so nothing that shows it is drawn again.
- * `keepUnchanged` takes every Map for a new one, so a Map is compared by its entries.
+ * Compare Maps and Sets by contents before sharing the rest of the snapshot.
  */
 function keepRead<TRead extends object>(last: TRead, next: TRead): TRead {
   const parts = Object.entries(next).map(([name, value]) => {
     const before = last[name as keyof TRead];
+    if (before instanceof Set && value instanceof Set) {
+      const unchanged =
+        before.size === value.size &&
+        [...value].every((item) => before.has(item));
+      return [name, unchanged ? before : value];
+    }
     if (!(before instanceof Map) || !(value instanceof Map))
       return [name, value];
     return [name, mapsEqual(before, value) ? before : value];
@@ -394,6 +422,33 @@ export function InboxAttentionProvider({
   );
   const { summaries, listError } = chatRead.state;
   const retryChat = useSteady(() => setChatAttempt((value) => value + 1));
+  const hasTimeSensitiveAttention =
+    state.reminders.size > 0 ||
+    state.entries.some((entry) => Boolean(entry.review_cycle)) ||
+    state.waitingChats.some(
+      (chat) =>
+        chat.problem === "usage_limit" && chat.limit_resets_at !== undefined,
+    ) ||
+    state.chats.some(
+      (chat) =>
+        (chat.problem === "usage_limit" &&
+          chat.limit_resets_at !== undefined) ||
+        Boolean(chat.today_answer),
+    );
+  const now = useNowSelector((tick) => (hasTimeSensitiveAttention ? tick : 0));
+  const reachedQuota = (summaries?.active ?? [])
+    .filter(
+      (chat) =>
+        chat.problem === "usage_limit" &&
+        chat.status.rank === "idle" &&
+        chat.limit_resets_at !== undefined &&
+        chat.limit_resets_at * 1_000 <= now,
+    )
+    .map(({ id, limit_resets_at }) => `${id}:${limit_resets_at}`)
+    .join(",");
+  useEffect(() => {
+    if (reachedQuota) retryChat();
+  }, [reachedQuota, retryChat]);
   const chatList = useMemo(
     () => ({
       summaries,
@@ -403,15 +458,11 @@ export function InboxAttentionProvider({
     [summaries, listError, retryChat],
   );
 
-  const hasReminders = state.reminders.size > 0;
-  const now = useNowSelector((tick) => (hasReminders ? tick : 0));
-  const needsCount = useMemo(() => {
-    const at = new Date(now);
-    return (
-      state.waitingChats.length +
-      state.entries.filter((entry) => needsYou(entry, state, at)).length
-    );
-  }, [state, now]);
+  const projection = useMemo(
+    () => projectInboxAttention(state, now),
+    [state, now],
+  );
+  const { needsCount } = projection;
   const reload = useSteady(() => setAttempt((value) => value + 1));
   const readLatest = useSteady(async (isCurrentVisit: () => boolean) => {
     const [ticket, chat] = await Promise.all([
@@ -421,10 +472,7 @@ export function InboxAttentionProvider({
     const fresh = combineInboxRead(ticket, chat);
     return {
       ...fresh,
-      needsCount:
-        fresh.waitingChats.length +
-        fresh.entries.filter((entry) => needsYou(entry, fresh, new Date()))
-          .length,
+      ...projectInboxAttention(fresh, Date.now()),
       reload,
     };
   });
@@ -433,6 +481,10 @@ export function InboxAttentionProvider({
       // A review without an agent never needed you ("absence never
       // establishes a human", see `needsYou`), so there is nothing to
       // bring back and its Undo has nothing left to record.
+      if (entry.review_cycle) {
+        setAttempt((value) => value + 1);
+        return;
+      }
       if (entry.editing_agent === null) return;
       const review = (await inboxClient.attention()).reviews.find(
         ({ reference }) => reference === entry.reference,
@@ -458,8 +510,8 @@ export function InboxAttentionProvider({
     },
   );
   const badge = useMemo(
-    () => ({ entries: state.entries, needsCount, reload }),
-    [state.entries, needsCount, reload],
+    () => ({ entries: projection.entries, needsCount, reload }),
+    [projection.entries, needsCount, reload],
   );
   const attention = useMemo(
     () => ({ ...state, needsCount, reload, readLatest, restoreReview }),

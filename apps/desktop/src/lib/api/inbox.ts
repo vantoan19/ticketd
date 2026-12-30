@@ -8,6 +8,26 @@ import type { InboxAttention as WireInboxAttention } from "./bindings/InboxAtten
 import type { InboxEntry as WireInboxEntry } from "./bindings/InboxEntry";
 import type { ValidatedWire } from "./validated-wire";
 
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isIsoDate(value: string): boolean {
+  const match = ISO_DATE_RE.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1) return false;
+  const maxDay =
+    month === 2
+      ? (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+        ? 29
+        : 28
+      : month === 4 || month === 6 || month === 9 || month === 11
+        ? 30
+        : 31;
+  return day <= maxDay;
+}
+
 const entrySchema = g.object({
   id: g.number(),
   reference: g.string(),
@@ -20,6 +40,19 @@ const entrySchema = g.object({
   timestamp: g.string(),
   read: g.boolean(),
   deleted: g.boolean().optional(),
+  review_cycle: g
+    .object({
+      id: g.string(),
+      plan_id: g.string().nullable(),
+      plan_name: g.string().nullable(),
+      started_at: g.string().nullable(),
+      deferred_until: g
+        .string()
+        .refine(isIsoDate, "Invalid ISO date")
+        .nullable(),
+    })
+    .optional(),
+  run_needs_you: g.boolean().optional(),
   editing_agent: g
     .string()
     .nullish()
@@ -34,7 +67,7 @@ const reviewStateSchema = g.object({
   project_status: projectStatusRefSchema.optional(),
   latest_status_change: historyEntrySchema.nullable(),
   status_history_number: g.number().int().positive().optional(),
-  current_review_entry_id: g.number().int().positive().nullish(),
+  current_review_entry_id: g.number().int().nullish(),
   current_review_transition: historyEntrySchema.nullish(),
 });
 
@@ -47,6 +80,10 @@ const attentionSchema = g.object({
   entries: g.array(entrySchema),
   reviews: g.array(reviewStateSchema),
   reminders: g.array(reminderStateSchema),
+  busy_tickets: g.array(g.string()).optional(),
+  closed_chat_tickets: g.array(g.string()).optional(),
+  closed_today_todos: g.array(g.string()).optional(),
+  open_today_ticket_todos: g.array(g.string()).optional(),
 });
 
 export type InboxAttention = ValidatedWire<
@@ -71,6 +108,13 @@ export const inboxClient = {
       read,
       requestId,
     });
+  },
+  async dismissReviews(
+    ids: string[],
+    dismissed: boolean,
+    requestId = crypto.randomUUID(),
+  ) {
+    await invoke("set_reviews_dismissed", { ids, dismissed, requestId });
   },
   async reminder(reference: string) {
     return g

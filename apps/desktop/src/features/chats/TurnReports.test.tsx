@@ -127,8 +127,8 @@ test("reasoning reads how long it took and opens its text; one without text leav
       reply,
     ],
   });
-  // Reasoning folds with the turn's steps at one level under Worked.
-  fireEvent.click(screen.getByRole("button", { name: /Worked/ }));
+  // Reasoning folds with the turn's steps at one level.
+  fireEvent.click(screen.getByRole("button", { name: "Thought" }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   const row = screen.getByRole("button", {
     name: "Show reasoning, thought for 12 seconds",
@@ -206,7 +206,7 @@ test("a finished plan is one row in its turn", async () => {
       reply,
     ],
   });
-  fireEvent.click(screen.getByRole("button", { name: /Worked/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Planned" }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
   expect(screen.getByText("Plan · 2 of 2 done")).toBeTruthy();
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
@@ -259,8 +259,13 @@ test("changed files below the response open their report's diff and can open ext
     baseline_missing: true,
     hunks: [],
   });
-  const row = screen.getByRole("button", { name: /3 files changed/ });
-  expect(row.textContent).toBe("3 files changed · +53 −7 · 1 not confirmed");
+  const results = within(screen.getByRole("group", { name: "Turn results" }));
+  const row = results.getByRole("button", {
+    name: "3 files changed · 1 not confirmed +53 −7",
+    expanded: false,
+  });
+  expect(row.textContent).toBe("3 files changed · 1 not confirmed +53 −7");
+  expect(results.queryByRole("list", { name: "Changed files" })).toBeNull();
   // Below the response.
   const response = within(screen.getByLabelText("Conversation")).getByText(
     "Added the limiter.",
@@ -270,13 +275,34 @@ test("changed files below the response open their report's diff and can open ext
   ).toBeTruthy();
 
   fireEvent.click(row);
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: "Open src/limiter.ts diff, new file, 48 lines added",
-    }),
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  const changed = within(results.getByRole("list", { name: "Changed files" }));
+  expect(changed.getAllByRole("listitem")).toHaveLength(3);
+  const limiter = changed.getByRole("button", {
+    name: "Open src/limiter.ts diff, new file, 48 lines added",
+  });
+  const handler = changed.getByRole("button", {
+    name: "Open src/handler.ts diff, 5 lines added, 7 lines removed",
+  });
+  const readme = changed.getByRole("button", {
+    name: "Open README.md diff, not confirmed",
+  });
+  expect(within(limiter).getByText("+48")).toBeTruthy();
+  expect(within(handler).getByText("+5 −7")).toBeTruthy();
+  expect(within(readme).getByText("—")).toBeTruthy();
+  expect(within(readme).getByText("Not confirmed")).toBeTruthy();
+  const folder = within(limiter).getByText("src/");
+  expect(folder.parentElement?.textContent).toBe("src/limiter.ts");
+
+  fireEvent.click(limiter);
+  const tabs = within(
+    await screen.findByRole("complementary", { name: "Tabs" }),
   );
   expect(
-    await screen.findByText("No previous version is available for this diff."),
+    tabs.getByRole("tab", { name: "limiter.ts", selected: true }),
+  ).toBeTruthy();
+  expect(
+    await tabs.findByText("No previous version is available for this diff."),
   ).toBeTruthy();
   expect(readDiff).toHaveBeenCalledExactlyOnceWith(
     "c1",
@@ -284,18 +310,10 @@ test("changed files below the response open their report's diff and can open ext
     "files-1",
   );
   expect(client.openedFiles).toEqual([]);
-  fireEvent.click(screen.getByRole("button", { name: "Open externally" }));
+  fireEvent.click(tabs.getByRole("button", { name: "Open externally" }));
   await waitFor(() =>
     expect(client.openedFiles).toEqual(["/work/src/limiter.ts"]),
   );
-  expect(screen.getByText("—")).toBeTruthy();
-  expect(screen.getByText("Not confirmed")).toBeTruthy();
-  // A file with nothing removed says "+48" alone; its folder is muted before its name.
-  expect(screen.getByText("+48")).toBeTruthy();
-  expect(screen.getByText("+5 −7")).toBeTruthy();
-  const path = row.parentElement?.querySelector(".chat-file-path");
-  expect(path?.textContent).toBe("src/limiter.ts");
-  expect(path?.querySelector(".chat-path-dir")?.textContent).toBe("src/");
 });
 
 test("during a live turn, the changed files row waits until the turn ends", async () => {
@@ -338,7 +356,7 @@ test("during a live turn, the changed files row waits until the turn ends", asyn
   expect(screen.queryByRole("button", { name: /1 file changed/ })).toBeNull();
 });
 
-test("the context count stays hidden in the composer below 80%, stays visible in Details, and shows from 80% with an amber dot", async () => {
+test("context stays visible in Details and gains a composer ring at 80%", async () => {
   const context = (used: number) => ({
     used,
     window: 200_000,
@@ -351,7 +369,7 @@ test("the context count stays hidden in the composer below 80%, stays visible in
       id: "c1",
       title: "Limiter",
       activity: "working",
-      context: context(124_000),
+      context: context(158_000),
     }),
     items: [you],
   });
@@ -367,17 +385,14 @@ test("the context count stays hidden in the composer below 80%, stays visible in
   const rail = await screen.findByRole("complementary", {
     name: "Chat details",
   });
-  expect(within(rail).getByText("124k / 200k")).toBeTruthy();
+  expect(within(rail).getByText("158k / 200k")).toBeTruthy();
 
-  // At 80%, appears before Stop with the amber/orange attention StatusDot.
+  // The ring first appears at 80%, before Stop.
   act(() => client.patch("c1", { context: context(160_000) }));
   const atEighty = await screen.findByRole("button", {
     name: "Context window: 80% used, 160k of 200k tokens",
   });
-  expect(atEighty.textContent).toBe("80% context");
-  expect(
-    atEighty.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
-  ).not.toBeNull();
+  expect(atEighty.textContent).toBe("");
   const stop = screen.getByRole("button", { name: "Stop" });
   expect(
     atEighty.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -388,10 +403,6 @@ test("the context count stays hidden in the composer below 80%, stays visible in
   const count = await screen.findByRole("button", {
     name: "Context window: 82% used, 164k of 200k tokens",
   });
-  expect(count.textContent).toBe("82% context");
-  expect(
-    count.querySelector('[data-slot="status-dot"][data-tone="attention"]'),
-  ).not.toBeNull();
   fireEvent.click(count);
   const popover = await screen.findByRole("dialog", { name: "Chat context" });
   const group = within(popover).getByRole("group", { name: "Context" });
@@ -747,7 +758,7 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   fireEvent.click(await screen.findByRole("button", { name: /^SubCards/ }));
   await screen.findByRole("heading", { name: "SubCards" });
 
-  fireEvent.click(screen.getByRole("button", { name: /Worked/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Edited/ }));
   expect(document.querySelector(".chat-stretch-row")).toBeNull();
 
   const previewEditStep = screen.getByRole("button", {
@@ -758,11 +769,11 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   expect(editStepRow.textContent).not.toContain("+56 -13");
 
   fireEvent.click(previewEditStep);
-  expect(
-    await screen.findByRole("region", {
-      name: "Unified diff for src/storage.rs",
-    }),
-  ).toBeTruthy();
+  const inlineDiff = await screen.findByRole("region", {
+    name: "Unified diff for src/storage.rs",
+  });
+  expect(within(inlineDiff).getAllByText("40")).toHaveLength(2);
+  expect(within(inlineDiff).getByText("41")).toBeTruthy();
   const detailRegion =
     document.querySelector(".step-detail-box")!.parentElement!;
   expect(
@@ -791,7 +802,7 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   ).toBeTruthy();
 });
 
-test("turn actions bar offers Copy, Save as Document, and Quote alongside flat ReceiptRow", async () => {
+test("turn actions bar offers Copy, Save as Document, and Quote alongside the ticket result", async () => {
   clearQuoteDrafts();
   try {
     await open({
@@ -821,8 +832,7 @@ test("turn actions bar offers Copy, Save as Document, and Quote alongside flat R
       ],
     });
 
-    const receiptRow = document.querySelector(".chat-records");
-    expect(receiptRow?.textContent).toContain("Moved T-UB717 to Done");
+    expect(screen.getByText("In progress → Done")).toBeTruthy();
 
     const bar = document.querySelector(".turn-actions-bar");
     expect(bar).not.toBeNull();
@@ -919,9 +929,9 @@ test("Find in Chat reaches ReceiptRow and sub_agents_stopped marker anchors", as
   const searchInput = await screen.findByRole("searchbox", {
     name: "Find in Chat",
   });
-  fireEvent.change(searchInput, { target: { value: "Created Reset guide" } });
+  fireEvent.change(searchInput, { target: { value: "Reset guide Created" } });
   expect(
-    document.querySelector('[data-chat-search^="receipt-change:"]'),
+    screen.getByText("Reset guide").closest("[data-chat-active-match]"),
   ).not.toBeNull();
   expect(screen.getByText("1 of 1")).toBeTruthy();
 
@@ -1053,7 +1063,7 @@ test("StepDetail reports fileDiff rejections, notes baseline_missing and binary 
   ).toHaveLength(2);
 });
 
-test("renders compact WorkspaceEntityCard alongside ReceiptRow and opens ChatTicketPane in inspector", async () => {
+test("opens the exact ticket from the compact result row in the Chat inspector", async () => {
   const client = createMockChatClient({
     chats: [
       {
@@ -1110,16 +1120,10 @@ test("renders compact WorkspaceEntityCard alongside ReceiptRow and opens ChatTic
   fireEvent.click(await screen.findByRole("button", { name: /^Receipt Card/ }));
   await screen.findByRole("heading", { name: "Receipt Card" });
 
-  const recordsRow = document.querySelector(".chat-records");
-  expect(recordsRow?.textContent).toContain("Moved T-UB692 to In review");
-
-  const card = document.querySelector(".chat-records-group .rich-entity-card");
-  expect(card).not.toBeNull();
-  expect(
-    within(card as HTMLElement).getByText("Guard dev workspace DB"),
-  ).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("button", { name: "Open T-UB692" }));
+  const card = screen.getByRole("button", { name: "Open T-UB692" });
+  expect(within(card).getByText("Guard dev workspace DB")).toBeTruthy();
+  expect(within(card).getByText("Todo → In review")).toBeTruthy();
+  fireEvent.click(card);
   const panel = await screen.findByRole("complementary", {
     name: "Tabs",
   });
@@ -1354,13 +1358,12 @@ test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, 
   await screen.findByRole("heading", { name: "Git Commit Card Chat" });
 
   const card = await screen.findByRole("article", { name: "Commit a4f2c91" });
-  expect(within(card).getByText("a4f2c91").className).toContain("git-sha-pill");
-  expect(within(card).getByText("perf: enable WAL checkpoint")).toBeTruthy();
+  const commit = within(card).getByRole("button", {
+    name: /perf: enable WAL checkpoint.*a4f2c91.*\+42.*−8/,
+    expanded: false,
+  });
+  fireEvent.click(commit);
   expect(within(card).getByText("↑1")).toBeTruthy();
-  expect(card.querySelector(".git-commit-meta")?.textContent).toBe(
-    "1 file +42 \u22128",
-  );
-  expect(card.querySelector('[data-slot="status-dot"]')).toBeTruthy();
   expect(within(card).getByText(/passed/)).toBeTruthy();
 
   fireEvent.click(within(card).getByRole("button", { name: "Open PR ↗" }));
@@ -1707,19 +1710,21 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     });
 
     const foldBtn = screen.getByRole("button", {
-      name: "Antigravity · Worked for 4m 12s · 4 steps · 4 sub-agents · 1 failed",
+      name: "Read 1 file, ran 2 commands and changed T-UB956 · 2 failed",
     });
     expect(foldBtn.getAttribute("aria-expanded")).toBe("false");
-    expect(foldBtn.textContent).not.toContain("Claude Code");
-    expect(foldBtn.querySelector(".chat-turn-failed")?.textContent).toBe(
-      "1 failed",
+    expect(foldBtn.getAttribute("aria-description")).toBe(
+      "Antigravity · Worked for 4m 12s · 4 steps · 4 sub-agents",
     );
+    expect(
+      foldBtn.querySelector(".chat-turn-failed")?.textContent?.trim(),
+    ).toBe("· 2 failed");
     expect(chatsRoles).toMatch(
       /\.chat-turn-failed\s*\{[^}]*color:\s*var\(--error-foreground\)/,
     );
-    const timeEl = foldBtn.parentElement?.querySelector(".chat-turn-time");
-    expect(timeEl).not.toBeNull();
-    expect(foldBtn.contains(timeEl!)).toBe(false);
+    const timeEl = foldBtn.parentElement?.querySelector("time");
+    expect(timeEl?.dateTime).toBe(at);
+    expect(foldBtn.querySelector("time")).toBeNull();
     // No duplicate harness name above the final answer.
     expect(document.querySelector(".chat-reply-author")).toBeNull();
 
@@ -1746,9 +1751,15 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     ).toBeTruthy();
 
     // Exact turn order: summary line -> answer -> changed files -> record changes -> actions.
-    const filesEl = screen.getByRole("button", { name: /1 file changed/ });
-    const recordsEl = document.querySelector(".chat-records")!;
-    const actionsEl = document.querySelector(".turn-actions-bar")!;
+    const results = within(screen.getByRole("group", { name: "Turn results" }));
+    const filesEl = results.getByRole("button", {
+      name: "Open src/retry.ts diff, 7 lines added, 2 lines removed",
+    });
+    expect(within(filesEl).getByText("retry.ts")).toBeTruthy();
+    expect(within(filesEl).getByText("+7 −2")).toBeTruthy();
+    const recordsEl = results.getByRole("button", { name: "Open T-UB956" });
+    expect(within(recordsEl).getByText("In progress → In review")).toBeTruthy();
+    const actionsEl = screen.getByRole("button", { name: "Copy response" });
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(follows(foldBtn, answerEl)).toBe(true);
@@ -1759,6 +1770,9 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     // Clicking unfolds everything in place (both runs of the resumed sub-agent show inside the fold).
     fireEvent.click(foldBtn);
     expect(foldBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(foldBtn.textContent).toBe(
+      "Antigravity · Worked for 4m 12s · 4 steps · 4 sub-agents · 1 failed",
+    );
     expect(screen.getByText("Reading retry handler.")).toBeTruthy();
     expect(
       screen.getAllByRole("button", { name: /^Sub-agent Check retry key/ }),
@@ -1779,7 +1793,9 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     // while keeping the answer, receipt, note, and still-running work visible.
     act(() => setTranscriptDetail("summary"));
     expect(
-      screen.queryByRole("button", { name: /Worked for 4m 12s/ }),
+      screen.queryByRole("button", {
+        name: /Worked for 4m 12s|Read 1 file, ran 2 commands and changed T-UB956/,
+      }),
     ).toBeNull();
     const summaryEl = document.querySelector<HTMLElement>(".chat-fold-summary");
     expect(summaryEl?.textContent).toBe(

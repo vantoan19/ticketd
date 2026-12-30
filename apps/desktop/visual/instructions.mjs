@@ -274,7 +274,7 @@ async function instructionsLayout(page) {
     "Guide row height",
   );
   const topicRows = topics.locator(".settings-list-row");
-  assert.equal(await topicRows.count(), 7);
+  assert.equal(await topicRows.count(), 8);
   for (const row of await topicRows.all()) {
     pixels((await box(row)).height, 56, "Topic row height");
   }
@@ -790,6 +790,7 @@ async function assertProjectTopics(scope, preview, modeButton, editButton) {
       "Evidence",
       "Plans",
       "Whiteboards",
+      "Today",
     ],
     "Project topics keep their order",
   );
@@ -1044,7 +1045,7 @@ async function projectInstructions(page, capture) {
   await text(projectTopics, "Replaces Workspace").waitFor();
   await text(
     projectTopics,
-    "6 other topics have no Project instructions.",
+    "7 other topics have no Project instructions.",
   ).scrollIntoViewIfNeeded();
   const openArchivedTopic = button(
     projectTopics,
@@ -1333,11 +1334,21 @@ async function chatWithTicket(page, capture) {
   await page.getByText("Chats", { exact: true }).click();
   if (narrow) await button(page, "New Chat").waitFor();
   await page.getByRole("button", { name: /^Discuss the first ticket/ }).click();
+  const chatRegion = named(page, "region", "Discuss the first ticket");
+  const draft = chatRegion.getByRole("textbox", { name: /^Message / });
+  await draft.fill("Keep this draft");
+  const detailsToggle = chatRegion.getByRole("button", { name: /^Details/ });
+  const headerTicket = chatRegion.getByRole("button", {
+    name: "Open T-HL1 First",
+    exact: true,
+    pressed: false,
+  });
   if (narrow) {
-    const links = named(page, "group", "Linked records");
-    await button(links, "Open T-HL1 First").click();
+    await detailsToggle.focus();
+    await page.keyboard.press("Shift+Tab");
+    await headerTicket.and(page.locator(":focus-visible")).waitFor();
+    await page.keyboard.press("Enter");
   } else {
-    const detailsToggle = page.getByRole("button", { name: /^Details/ });
     if (
       (await detailsToggle.getAttribute("aria-pressed")) !== "true" &&
       (await detailsToggle.getAttribute("aria-expanded")) !== "true"
@@ -1378,8 +1389,11 @@ async function chatWithTicket(page, capture) {
     state: "hidden",
   });
   await tabsPanel.waitFor({ state: "hidden" });
-  if (!narrow) {
-    await heading(page, "Discuss the first ticket").waitFor();
+  await heading(chatRegion, "Discuss the first ticket").waitFor();
+  assert.equal(await draft.inputValue(), "Keep this draft");
+  if (narrow) {
+    await headerTicket.and(page.locator(":focus")).waitFor();
+    await capture("H-Chat-return");
   }
 }
 

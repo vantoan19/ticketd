@@ -40,6 +40,7 @@ import {
   WhiteboardNavigation,
 } from "@/features/documents/navigation";
 import { documents } from "@/features/documents/api";
+import { lookupDocumentTrashed } from "./trashed-document-cache";
 import {
   isHttpWebUrl,
   useWebLinkNavigation,
@@ -681,48 +682,11 @@ const TicketNavigation = createContext<{
   revision: number | undefined;
 }>({ select: undefined, revision: undefined });
 
-let trashedCacheRevision: number | undefined;
-const trashedCache = new Map<string, Promise<boolean>>();
-const trashedInFlight = new Map<string, Promise<boolean>>();
-
-// eslint-disable-next-line react-refresh/only-export-components
-export function clearTrashedDocumentCache() {
-  trashedCacheRevision = undefined;
-  trashedCache.clear();
-  trashedInFlight.clear();
-}
-
 function documentTrashed(
   id: string,
   revision: number | undefined,
 ): Promise<boolean> {
-  if (revision !== undefined) {
-    if (trashedCacheRevision !== revision) {
-      trashedCacheRevision = revision;
-      trashedCache.clear();
-    }
-    const cached = trashedCache.get(id);
-    if (cached) return cached;
-    if (trashedCache.size >= 256) trashedCache.clear();
-    const request = Promise.resolve(documents.show(id))
-      .then((document) => document?.trashed === true)
-      .catch(() => {
-        if (trashedCache.get(id) === request) trashedCache.delete(id);
-        return false;
-      });
-    trashedCache.set(id, request);
-    return request;
-  }
-  const pending = trashedInFlight.get(id);
-  if (pending) return pending;
-  const request = Promise.resolve(documents.show(id))
-    .then((document) => document?.trashed === true)
-    .catch(() => false)
-    .finally(() => {
-      if (trashedInFlight.get(id) === request) trashedInFlight.delete(id);
-    });
-  trashedInFlight.set(id, request);
-  return request;
+  return lookupDocumentTrashed(id, revision, (docId) => documents.show(docId));
 }
 
 /** Says so when a linked Document is in the Trash, as a linked ticket does. */

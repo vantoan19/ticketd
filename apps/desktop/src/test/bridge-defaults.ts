@@ -40,6 +40,28 @@ export function bridgeDefault(
   },
 ): unknown {
   switch (command) {
+    case "today_planning_settings":
+      return {
+        helper: null,
+        fallback_app: null,
+        weekday: false,
+        weekday_minute: 480,
+        hidden: false,
+        start_on_today: false,
+      };
+    case "today_planning":
+      return {
+        settings: bridgeDefault("today_planning_settings"),
+        turn: null,
+        suggestions: [],
+        has_pending_suggestions: false,
+        step: null,
+        resets_at: null,
+      };
+    case "today_choices":
+      return { items: [], has_more: false };
+    case "today_list":
+      return { day: "2026-12-29", next_read_ms: 60_000, rows: [] };
     case "plugin:webview|set_webview_zoom":
     case "set_active_project_context":
       return null;

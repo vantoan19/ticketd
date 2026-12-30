@@ -16,6 +16,7 @@ import { InlineDiffView } from "@/features/chats/InlineDiffView";
 import { OutputBox } from "@/features/chats/OutputBox";
 import { PlanSteps } from "@/features/chats/TurnReports";
 import { SendButton } from "@/features/chats/SendButton";
+import { installWidthQueries } from "@/lib/width-queries";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 import "@/features/chats/chats.css";
 
@@ -53,7 +54,7 @@ function ToolResult({ evidence = false }: { evidence?: boolean }) {
           output={
             evidence
               ? "Title ✓\nDates ✓\nSummary ✓\n3 passed, 0 failed"
-              : "# Weekly review\n2 of 3 checks passed."
+              : "# Weekly review\n2 of 3 checks passed.\n\nPending review: compare the completion dates with the entries under planning/weekly/reports/operations/2026/november/final/weekly-status.md."
           }
         />
       )}
@@ -108,6 +109,8 @@ function ReviewDialog({
       <div className="grid min-w-0 gap-4">
         <InlineDiffView
           canReview={false}
+          showFileHeaders={false}
+          variant="chat"
           diff={{
             path: "report.md",
             binary: false,
@@ -191,7 +194,7 @@ function SampleTurn({ start }: { start: Start }) {
     <>
       <div className="chat-reading">
         <div
-          className="chat-scroll"
+          className="chat-scroll q-scroll"
           role="region"
           aria-label="Conversation"
           tabIndex={0}
@@ -254,10 +257,14 @@ function SampleTurn({ start }: { start: Start }) {
                   )}
                   {checked && (
                     <>
-                      <p>
-                        All three checks passed. I updated the summary in
-                        report.md.
-                      </p>
+                      <div className="chat-ai">
+                        <div className="markdown-document">
+                          <p>
+                            All three checks passed. I updated the summary in
+                            report.md.
+                          </p>
+                        </div>
+                      </div>
                       <ToolResult evidence />
                     </>
                   )}
@@ -274,7 +281,7 @@ function SampleTurn({ start }: { start: Start }) {
           </div>
         </div>
       </div>
-      <div className="mx-auto grid w-full max-w-160 gap-3 px-4 pb-4 text-sm">
+      <div className="chat-dock text-sm">
         <div
           role="status"
           tabIndex={-1}
@@ -418,6 +425,10 @@ export function AgentWork({
   const detail = useRef<HTMLElement>(null);
   const listOnly = single && showList;
   useLayoutEffect(() => {
+    const workspace = root.current;
+    if (workspace) return installWidthQueries(workspace);
+  }, []);
+  useLayoutEffect(() => {
     if (listOnly) selected.current?.focus();
   }, [listOnly]);
   function openChat() {
@@ -434,7 +445,7 @@ export function AgentWork({
               ? "w-full"
               : rail
                 ? "w-12 shrink-0 border-r"
-                : "w-62 shrink-0 border-r"
+                : "w-68 shrink-0 border-r"
           }
         >
           {rail ? (

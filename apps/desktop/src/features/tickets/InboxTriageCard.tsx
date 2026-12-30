@@ -46,13 +46,14 @@ import {
 import { reviewCheckSummary } from "./acceptance-section";
 import { BlockerList } from "./BlockerList";
 import { Snooze } from "./Snooze";
-import { useInboxTriage } from "./inbox-triage-context";
-import { useInboxAttention, type Attention } from "./use-inbox-attention";
+import { selectedReviewNumber, useInboxTriage } from "./inbox-triage-context";
+import { useInboxAttention } from "./use-inbox-attention";
 import { TicketNavigation } from "./navigation";
 import { progressBrief } from "./progress-brief";
 import { requestTicketUpdate } from "./activity-composer-request";
 import { RailRow } from "./RailSection";
 import { StatusIcon } from "./StatusIcon";
+import { SourceLink } from "./SourceLink";
 import { statusWord } from "@/lib/statuses";
 import {
   completeTicketReview,
@@ -65,6 +66,8 @@ import {
 } from "./use-ticket-review-decision";
 import { TicketSendBackForm } from "./TicketSendBackForm";
 import {
+  reviewClosingSource,
+  reviewCompletionReason,
   summarize,
   snoozeInstant,
   ticketUnavailable,
@@ -105,15 +108,6 @@ export function InboxTriageCard() {
   );
 }
 
-function selectedReviewNumber(entry: Entry, attention: Attention | null) {
-  if (
-    attention?.statuses.get(entry.reference) === "In review" &&
-    (attention.reviewEntryIds?.get(entry.reference) === entry.id ||
-      attention.restoredReviews?.has(entry.id))
-  )
-    return attention.reviewHistoryNumbers?.get(entry.reference);
-}
-
 function InboxReviewTriage({ entry }: { entry: Entry }) {
   const attention = useInboxAttention();
   const triage = useInboxTriage();
@@ -129,6 +123,19 @@ function InboxReviewTriage({ entry }: { entry: Entry }) {
       return attention?.restoreReview?.(entry, restored.status_history_number);
     },
   });
+  const selection = triage?.selection;
+  const handledAsk = useRef<typeof selection>(null);
+  useLayoutEffect(() => {
+    if (
+      selection?.kind !== "entry" ||
+      !selection.askForChange ||
+      selection === handledAsk.current ||
+      !reviewDecision.canSend
+    )
+      return;
+    handledAsk.current = selection;
+    if (!reviewDecision.draft) reviewDecision.openSendBack();
+  }, [reviewDecision, selection]);
   return (
     <InboxTriage
       reviewDecision={reviewDecision}
@@ -385,6 +392,16 @@ function InboxTriage({
           );
           completionNumber = updated.status_history_number ?? 0;
           setCompleted(completionNumber);
+          const plan = entry.review_cycle?.plan_id;
+          if (
+            plan &&
+            attention?.entries.some(
+              (candidate) =>
+                candidate.id !== entry.id &&
+                candidate.review_cycle?.plan_id === plan,
+            )
+          )
+            triage?.nextPlanReview?.(entry);
           return updated;
         },
         // The Ticket the Undo wrote is reported at once; the Inbox's own record
@@ -490,17 +507,9 @@ function InboxTriage({
   });
   // A Chat entry opens its Chat beside the list, with no triage card.
   if (selection?.kind !== "entry") return null;
+  const reviewSource = activeReview ? reviewClosingSource(ticket) : null;
   const primaryReason = isReview
-    ? (ticketReason ??
-      (ticket?.status !== "In review"
-        ? "This review is already resolved."
-        : !activeReview
-          ? "This Inbox entry is for an earlier review."
-          : ticket.source?.ownership === "external" &&
-              (ticket.source.status_locked ||
-                !ticket.source.status_choices.includes("Done"))
-            ? "The source does not allow moving this Ticket to Done."
-            : null))
+    ? (blocked ?? reviewCompletionReason(record, reviewNumber))
     : isReminder
       ? reminderReason
       : blocked;
@@ -735,7 +744,7 @@ function InboxTriage({
               >
                 <p className="font-medium">
                   {sentBack
-                    ? `Sent back to ${ticket?.status === "In progress" ? statusWord(ticket) : "In progress"}`
+                    ? `Asked for a change · ${ticket?.status === "In progress" ? statusWord(ticket) : "In progress"}`
                     : `Moved to ${ticket ? statusWord(ticket) : "Done"}`}
                 </p>
                 {sentBack && (
@@ -816,35 +825,46 @@ function InboxTriage({
                       )}
                       onClick={reviewDecision.openSendBack}
                     >
-                      Send back
+                      Ask for a change
                     </Button>
                   )}
-                  {!showResult && (isReview || isReminder || !read) && (
-                    <Tooltip
-                      content={
-                        primaryReason ??
-                        (activeReview && openBlockerCount > 0
-                          ? `${primaryLabel} (${openBlockersLabel(openBlockerCount)})`
-                          : primaryLabel)
-                      }
-                      shortcut={shortcutLabel(primaryShortcut)}
-                    >
-                      <span>
-                        <Button
-                          size="compact"
-                          aria-keyshortcuts={ariaKeyShortcuts(primaryShortcut)}
-                          disabled={pending || !!primaryReason}
-                          onClick={primary}
-                        >
-                          <DesktopIcon name="Check" size={14} />
-                          {pending ? "Saving…" : primaryLabel}
-                          <ButtonKeyHint>
-                            {shortcutLabel(primaryShortcut)}
-                          </ButtonKeyHint>
-                        </Button>
-                      </span>
-                    </Tooltip>
+                  {!showResult && reviewSource && (
+                    <Button asChild variant="ghost" size="compact-wrap">
+                      <SourceLink url={reviewSource.url}>
+                        Open on {reviewSource.provider_name}
+                      </SourceLink>
+                    </Button>
                   )}
+                  {!showResult &&
+                    !reviewSource &&
+                    (isReview || isReminder || !read) && (
+                      <Tooltip
+                        content={
+                          primaryReason ??
+                          (activeReview && openBlockerCount > 0
+                            ? `${primaryLabel} (${openBlockersLabel(openBlockerCount)})`
+                            : primaryLabel)
+                        }
+                        shortcut={shortcutLabel(primaryShortcut)}
+                      >
+                        <span>
+                          <Button
+                            size="compact"
+                            aria-keyshortcuts={ariaKeyShortcuts(
+                              primaryShortcut,
+                            )}
+                            disabled={pending || !!primaryReason}
+                            onClick={primary}
+                          >
+                            <DesktopIcon name="Check" size={14} />
+                            {pending ? "Saving…" : primaryLabel}
+                            <ButtonKeyHint>
+                              {shortcutLabel(primaryShortcut)}
+                            </ButtonKeyHint>
+                          </Button>
+                        </span>
+                      </Tooltip>
+                    )}
                 </>
               }
             />

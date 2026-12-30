@@ -2,6 +2,7 @@
 export const SETTINGS_SECTION_IDS = [
   "setup",
   "appearance",
+  "today",
   "attention",
   "terminal",
   "browser",

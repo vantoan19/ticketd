@@ -197,6 +197,7 @@ async fn input_buffered_before_a_background_only_stop_waits_for_explicit_resume(
             attachments: Vec::new(),
             change: None,
             note: None,
+            admission: None,
             reply,
         })
         .await
@@ -245,7 +246,10 @@ async fn input_buffered_before_a_background_only_stop_waits_for_explicit_resume(
     );
 
     let (reply, resumed) = oneshot::channel();
-    commands.send(Command::ResumeQueue(reply)).await.unwrap();
+    commands
+        .send(Command::ResumeQueue(None, reply))
+        .await
+        .unwrap();
     timeout(Duration::from_secs(5), resumed)
         .await
         .unwrap()

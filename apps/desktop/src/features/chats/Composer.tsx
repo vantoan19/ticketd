@@ -14,17 +14,16 @@ import {
   TriangleAlert,
   File,
   Paperclip,
-  Plus,
   RotateCcw,
   Square,
   X,
 } from "@/lib/icons";
 import { formatSize } from "@/features/attachments/format-size";
-import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { Tooltip } from "@/components/ui/tooltip";
+import { AgentFace } from "@/features/agents/AgentFace";
 import { HomeSourceMenu } from "@/features/chats/HomeSourceMenu";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip } from "@/components/ui/tooltip";
 import type { LinkRef } from "@/features/chats/client";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import {
@@ -95,7 +94,7 @@ function fileFacts({ name, dataUrl }: ChatAttachmentInput, size?: number) {
  * says (Queue while a turn runs), Shift+Enter adds a line, and Cmd/Ctrl+Enter
  * steers the running turn where the harness can: the draft, or with an empty
  * box the top queued message (`onSteerHead`).
- * Stop shows whenever `onStop` is given, with its visible label. While a turn
+ * Stop shows whenever `onStop` is given, with an accessible name. While a turn
  * runs and the box is empty, Stop takes Queue's place; typing or attaching a
  * file brings Queue back beside Stop.
  */
@@ -188,7 +187,7 @@ export function Composer({
   inputRef?: Ref<HTMLTextAreaElement>;
   autoFocus?: boolean;
 }) {
-  const { homeAgentId, homeMenu, discussion, contextSlot } = useAgentChat();
+  const { homeAgent, homeMenu, discussion, contextSlot } = useAgentChat();
   const [contextOpen, setContextOpen] = useState(false);
   const [localDraft] = useState(
     () =>
@@ -234,9 +233,9 @@ export function Composer({
   const answeredBy = answeringQuestion
     ? null
     : (recipient ?? context?.answering ?? null);
-  // A Home Chat's own Agent needs no naming.
+  // The fixed Home identity stands in for the picker when it owns the draft.
   const shownRecipient =
-    answeredBy && answeredBy.id !== homeAgentId ? answeredBy : null;
+    answeredBy && answeredBy.id !== homeAgent?.id ? answeredBy : null;
   const load = context?.load;
   const loadContext = useCallback(
     async () =>
@@ -381,7 +380,7 @@ export function Composer({
         className="chat-composer"
         data-bare={framed ? undefined : ""}
         data-discussion={discussion ? "" : undefined}
-        data-home={homeAgentId ? "" : undefined}
+        data-home={homeAgent ? "" : undefined}
         onSubmit={(event) => {
           event.preventDefault();
           if (state.enabled) submit(primary);
@@ -569,7 +568,12 @@ export function Composer({
         {/* The harness's own controls lead and give up width first; the row
           never wraps, so the composer keeps one height as a turn starts and
           ends (STATIC-6). */}
-        <div className="chat-composer-row">
+        <div
+          className="chat-composer-row"
+          data-queue={
+            state.send === "queue" && !replaceQueueWithStop ? "" : undefined
+          }
+        >
           {shownRecipient && (
             <AgentRecipientPicker
               recipient={shownRecipient}
@@ -585,35 +589,17 @@ export function Composer({
                 })}
             />
           )}
-          {homeAgentId && (homeMenu || (answeredBy && !unavailable)) ? (
-            <HomeSourceMenu
-              disabled={busy}
-              onAttach={
-                attachments === NO_ATTACHMENTS
-                  ? undefined
-                  : () => filePicker.current?.click()
-              }
-              onContext={
-                answeredBy && !unavailable
-                  ? () => setContextOpen(true)
-                  : undefined
-              }
-              items={homeMenu}
-            />
-          ) : (
-            homeAgentId &&
-            attachments !== NO_ATTACHMENTS && (
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="icon-compact"
-                label="Attach a source"
-                disabled={busy}
-                onClick={() => filePicker.current?.click()}
+          {homeAgent && !shownRecipient && (
+            <Tooltip content={`Sending to ${homeAgent.name}`}>
+              <span
+                data-recipient=""
+                className="chat-home-recipient"
+                role="img"
+                aria-label={`Sending to ${homeAgent.name}`}
               >
-                <Plus aria-hidden />
-              </IconButton>
-            )
+                <AgentFace agent={homeAgent} size={20} />
+              </span>
+            </Tooltip>
           )}
           {leading}
           <div className="chat-composer-end">
@@ -635,7 +621,7 @@ export function Composer({
                   fixedInstructions
                   excluded={skipped}
                   onExclude={(ids) => draft.setSkipped(ids)}
-                  {...(homeAgentId && {
+                  {...(homeAgent && {
                     open: contextOpen,
                     onOpenChange: setContextOpen,
                   })}
@@ -673,8 +659,8 @@ export function Composer({
                   </>
                 )}
                 {/* A discussion's box attaches from its Agent menu, and an
-                  Agent's Home from the plus that leads the row. */}
-                {!homeAgentId && !(discussion && shownRecipient) && (
+                  Agent's Home from the plus beside Send. */}
+                {!homeAgent && !(discussion && shownRecipient) && (
                   <IconButton
                     type="button"
                     variant="ghost"
@@ -688,36 +674,63 @@ export function Composer({
                 )}
               </>
             )}
-            {onStop && (
-              <Tooltip
-                content={stopLabel}
-                fallbackSide="bottom"
-                {...(stopKey && { shortcut: "Esc" })}
-              >
-                <Button
+            {homeAgent && (homeMenu || (answeredBy && !unavailable)) ? (
+              <HomeSourceMenu
+                disabled={busy}
+                onAttach={
+                  attachments === NO_ATTACHMENTS
+                    ? undefined
+                    : () => filePicker.current?.click()
+                }
+                onContext={
+                  answeredBy && !unavailable
+                    ? () => setContextOpen(true)
+                    : undefined
+                }
+                items={homeMenu}
+              />
+            ) : (
+              homeAgent &&
+              attachments !== NO_ATTACHMENTS && (
+                <IconButton
                   type="button"
-                  variant={replaceQueueWithStop ? "secondary" : "ghost"}
-                  size="compact"
-                  aria-label={stopLabel}
-                  {...(stopKey && { "aria-keyshortcuts": "Escape" })}
-                  disabled={stopping}
-                  onClick={onStop}
+                  variant="ghost"
+                  size="icon-compact"
+                  label="Attach a source"
+                  disabled={busy}
+                  onClick={() => filePicker.current?.click()}
                 >
-                  {/* Filled and small, the stop sign does not read as a checkbox. */}
-                  <Square
-                    className="chat-stop-mark"
-                    fill="currentColor"
-                    aria-hidden
-                  />
-                  Stop
-                </Button>
-              </Tooltip>
+                  <Paperclip aria-hidden />
+                </IconButton>
+              )
+            )}
+            {onStop && (
+              <IconButton
+                type="button"
+                variant="ghost-foreground"
+                size="icon-compact"
+                label={stopLabel}
+                {...(stopKey && {
+                  shortcut: "Esc",
+                  "aria-keyshortcuts": "Escape",
+                })}
+                disabled={stopping}
+                onClick={onStop}
+                tooltipSide="top"
+                tooltipWhenDisabled
+              >
+                {/* Filled and small, the stop sign does not read as a checkbox. */}
+                <Square
+                  className="chat-stop-mark"
+                  fill="currentColor"
+                  aria-hidden
+                />
+              </IconButton>
             )}
             {!replaceQueueWithStop && (
               <SendButton
                 controls={state}
                 busy={busy}
-                iconOnly={Boolean(homeAgentId)}
                 onSteer={() => submit(onSend)}
                 onQueue={submitQueue}
               />

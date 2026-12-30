@@ -19,6 +19,7 @@ import { chooseFilter } from "@/test/filters";
 import { openMenu, openNewTicket } from "@/app/app-test-harness";
 import { ReceiptRow } from "@/features/chats/ReceiptRow";
 import { changeLine } from "@/features/chats/model";
+import { TicketNavigation } from "@/features/tickets/navigation";
 import { summarize } from "./inboxModel";
 
 // Named statuses outside their Board.
@@ -777,11 +778,17 @@ test("a Chat's list of changes says the Project's words", () => {
     to_project_status: { id: "scheduled", name: "Scheduled", color: "teal" },
   };
   expect(changeLine(change)).toBe("Moved T-KQ1 to Scheduled");
-  render(<ReceiptRow changes={[change]} onMore={() => {}} />);
-  expect(document.querySelector(".chat-records")!.textContent).toBe(
-    "Moved T-KQ1 to Scheduled",
+  const openTicket = vi.fn();
+  render(
+    <TicketNavigation value={openTicket}>
+      <ReceiptRow changes={[change]} onMore={() => {}} />
+    </TicketNavigation>,
   );
-  expect(screen.getByText("Drafting → Scheduled")).toBeTruthy();
+  const result = screen.getByRole("button", { name: "Open T-KQ1" });
+  expect(result.getAttribute("aria-description")).toBe("Ticket 1, Scheduled");
+  expect(within(result).getByText("Drafting → Scheduled")).toBeTruthy();
+  fireEvent.click(result);
+  expect(openTicket).toHaveBeenCalledExactlyOnceWith("T-KQ1", undefined);
 });
 
 test("an Inbox update says the Project's words", () => {

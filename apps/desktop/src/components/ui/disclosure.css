@@ -136,3 +136,52 @@
 .ui-disclosure-body > :nth-child(n + 8) {
   --dur-row: calc(var(--stagger) * 7);
 }
+
+[data-slot="disclosure"][data-variant="compact-list"] > .ui-disclosure-trigger {
+  min-height: 30px;
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+
+@media (pointer: coarse) {
+  [data-slot="disclosure"][data-variant="compact-list"]
+    > .ui-disclosure-trigger {
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
+  }
+}
+
+[data-slot="disclosure"][data-variant="compact-list"]
+  > .ui-disclosure-trigger:hover {
+  background: var(--hover);
+}
+
+[data-slot="disclosure"][data-variant="compact-list"]
+  > .ui-disclosure-trigger
+  > svg {
+  order: 1;
+  width: 12px;
+  height: 12px;
+}
+
+[data-slot="disclosure"][data-variant="compact-list"]
+  > .ui-disclosure-trigger:focus-visible {
+  outline-offset: var(--focus-outline-inset);
+}
+
+[data-slot="disclosure"][data-variant="compact-list"]
+  > .ui-disclosure-trigger
+  + .ui-expand
+  .ui-disclosure-body {
+  padding: 0;
+}
+
+[data-slot="disclosure"][data-variant="compact-list"]
+  > .ui-disclosure-trigger
+  [data-slot="count"] {
+  font: inherit;
+}

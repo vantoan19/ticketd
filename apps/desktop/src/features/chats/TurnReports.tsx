@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Circle,
   CircleCheck,
   Copy,
@@ -22,10 +23,12 @@ import { IconButton } from "@/components/ui/icon-button";
 import { ChangedFileRows } from "./chat-menus";
 import { useChatMenuActions } from "./chat-menu-actions";
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+  CompactPopover,
+  CompactPopoverContent,
+  CompactPopoverGroup,
+  CompactPopoverRow,
+  CompactPopoverTrigger,
+} from "@/components/ui/compact-popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
 import { TranscriptMarkdown } from "./ChatMarkdown";
@@ -33,6 +36,7 @@ import { fileTabTitle, type OpenChatFile } from "./chat-file-tabs";
 import type { ChangedFile, PlanStep, ItemOf } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
 import { useTranscriptDetail } from "@/features/chats/transcript-detail";
+import { useReading } from "@/features/chats/use-transcript-scroll";
 import { PathText } from "@/features/chats/FileName";
 import {
   currentStep,
@@ -73,6 +77,7 @@ function useNow(running: boolean) {
 
 export function ReasoningRow({ item }: { item: ItemOf<"reasoning"> }) {
   const detail = useTranscriptDetail();
+  const reading = useReading();
   const [toggled, setToggled] = useState<boolean>();
   const open = toggled ?? detail === "verbose";
   const id = useId();
@@ -112,7 +117,10 @@ export function ReasoningRow({ item }: { item: ItemOf<"reasoning"> }) {
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         aria-label={words.label}
-        onClick={() => setToggled(!open)}
+        onClick={(event) => {
+          reading.keep(event.currentTarget, open ? undefined : id);
+          setToggled(!open);
+        }}
       >
         {line}
         <Chevron open={open} />
@@ -258,8 +266,8 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
   const count = planCount(item.steps);
   const now = currentStep(item.steps);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+    <CompactPopover open={open} onOpenChange={setOpen}>
+      <CompactPopoverTrigger asChild>
         {/* An intrinsic-width summary in the dock (DESIGN: plan pill). */}
         <button
           type="button"
@@ -269,7 +277,7 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
         >
           <span className="chat-plan-pill-icon" aria-hidden="true">
             <ListTodo className="chat-plan-pill-mark" />
-            <Chevron open={open} />
+            <ChevronUp size={14} aria-hidden className="chat-chevron" />
           </span>
           <span className="chat-plan-pill-count" aria-live="polite">
             Plan {count.text}
@@ -283,20 +291,38 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
             </>
           )}
         </button>
-      </PopoverTrigger>
-      <PopoverContent
-        side="top"
-        sideOffset={8}
-        align="start"
+      </CompactPopoverTrigger>
+      <CompactPopoverContent
         aria-label={`Plan, ${count.text}`}
-        onOpenAutoFocus={(event) => event.preventDefault()}
+        onOpenAutoFocus={(event) => {
+          // Pointer toggles leave a composer draft's focus alone.
+          if (document.activeElement?.matches("textarea"))
+            event.preventDefault();
+        }}
       >
         {item.explanation && (
           <p className="chat-plan-note">{item.explanation}</p>
         )}
-        <PlanSteps steps={item.steps} />
-      </PopoverContent>
-    </Popover>
+        <CompactPopoverGroup>
+          {item.steps.map((step, index) => (
+            <CompactPopoverRow
+              key={index}
+              icon={
+                <StepGlyph
+                  step={step}
+                  open={
+                    step.status === "in_progress"
+                      ? "In progress"
+                      : "Not finished"
+                  }
+                />
+              }
+              title={step.text}
+            />
+          ))}
+        </CompactPopoverGroup>
+      </CompactPopoverContent>
+    </CompactPopover>
   );
 }
 
@@ -305,11 +331,13 @@ export function FileRow({
   reportId,
   onOpen,
   onPreview,
+  summary = false,
 }: {
   file: ChangedFile;
   reportId: string;
   onOpen: (path: string) => Promise<void>;
   onPreview?: OpenChatFile | undefined;
+  summary?: boolean;
 }) {
   const [failure, setFailure] = useState("");
   const { copied, copy } = useCopy();
@@ -317,11 +345,15 @@ export function FileRow({
   const kind = file.confirmed ? fileKind(file) : null;
   const words = (
     <>
-      <File size={16} aria-hidden />
+      {summary ? (
+        <FileDiff size={16} aria-hidden />
+      ) : (
+        <File size={16} aria-hidden />
+      )}
       <span className="chat-file-path">
-        <PathText path={file.path} />
+        {summary ? fileTabTitle(file.path) : <PathText path={file.path} />}
       </span>
-      {kind && (
+      {kind && !summary && (
         <span
           className="chat-file-kind"
           {...(file.from && { title: `Renamed from ${file.from}` })}
@@ -429,7 +461,24 @@ export function FilesSummary({
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
   const id = useId();
+  const reading = useReading();
   if (item.state === "running" || item.files.length === 0) return null;
+  const [onlyFile] = item.files;
+  if (item.files.length === 1 && onlyFile && onPreview && !commandEdits) {
+    return (
+      <div className="chat-files" data-single="">
+        <ul className="chat-file-list" aria-label="Changed files">
+          <FileRow
+            file={onlyFile}
+            summary
+            reportId={item.id}
+            onOpen={onOpen}
+            onPreview={onPreview}
+          />
+        </ul>
+      </div>
+    );
+  }
   const summary = filesSummary(item.files);
   const shown = all ? item.files : item.files.slice(0, FIRST_FILES);
   const more = item.files.length - shown.length;
@@ -440,22 +489,25 @@ export function FilesSummary({
         className="chat-steps chat-report-row chat-files-summary"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
+        onClick={(event) => {
+          reading.keep(event.currentTarget, open ? undefined : id);
+          setOpen(!open);
+        }}
       >
         <span className="chat-row-icon" aria-hidden="true">
           <FileDiff size={14} />
         </span>
         <span className="chat-step-words">
           <span className="chat-files-summary-label">{summary.text}</span>
-          {summary.counts && (
-            <>
-              <span aria-hidden> · </span>
-              <span className="chat-file-counts">{summary.counts}</span>
-            </>
-          )}
           {summary.unconfirmed && <> · {summary.unconfirmed}</>}
         </span>
         <Chevron open={open} />
+        {summary.counts && (
+          <>
+            {" "}
+            <span className="chat-file-counts">{summary.counts}</span>
+          </>
+        )}
       </button>
       {open && (
         <div id={id}>

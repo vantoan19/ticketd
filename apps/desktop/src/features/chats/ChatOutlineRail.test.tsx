@@ -43,7 +43,7 @@ test("offers turn and delegation jumps when at least two turns fit", async () =>
   expect(onAgent).toHaveBeenCalledWith(agent);
 });
 
-test("uses soft DESIGN.md §8 resting tick tokens and keeps gutter clear of stream content", () => {
+test("uses soft DESIGN.md §8 resting tick tokens", () => {
   render(
     <ChatOutlineRail
       turns={turns}
@@ -89,9 +89,4 @@ test("uses soft DESIGN.md §8 resting tick tokens and keeps gutter clear of stre
   expect(toolsRoleCss).toContain("background: var(--track)");
   expect(toolsRoleCss).toContain("background: var(--control-boundary)");
   expect(toolsRoleCss).toContain("background: var(--foreground)");
-
-  const chatsCss = readFileSync(join(__dirname, "chats.css"), "utf8");
-  expect(chatsCss).toMatch(
-    /\.chat-reading:has\(\.chat-outline-rail\)\s*\.chat-scroll\s*\{[^}]*padding-inline-end:\s*max\(var\(--chat-gutter\),\s*32px\)/,
-  );
 });

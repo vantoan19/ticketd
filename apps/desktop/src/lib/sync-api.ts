@@ -33,6 +33,9 @@ const SYNC_RECORD_KINDS = [
   "artifact",
   "record_origin",
   "discussion",
+  "today_todo",
+  "today_tick",
+  "review_decision",
 ] as const;
 
 /** One record or file that has not reached Drive yet. */

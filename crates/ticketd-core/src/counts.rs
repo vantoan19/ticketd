@@ -27,7 +27,15 @@ fn sidebar_counts_sql(has_ext: bool, has_deps: bool) -> &'static str {
         let needs_you = crate::automation_runs::NEEDS_YOU;
         format!(
             "SELECT \
-           (SELECT COUNT(*) FROM inbox_entries WHERE person = ?1 AND read = 0), \
+           (SELECT COUNT(*) FROM inbox_entries i WHERE i.person = ?1 AND i.read = 0
+             AND NOT (i.kind = 'status' AND i.to_value = 'In review' AND (
+               julianday(i.timestamp) < julianday('now', '-7 days')
+               OR EXISTS (SELECT 1 FROM workspace_events e
+                 JOIN ticket_history h ON h.number = json_extract(e.current, '$._inbox_review[0]')
+                 JOIN inbox_review_decisions d ON d.id = COALESCE(h.origin_id, i.ticket_id || ':' || h.number)
+                 WHERE e.ticket_id = i.ticket_id AND e.type = 'ticket.status_changed'
+                   AND json_extract(e.current, '$._inbox_review[1]') = i.id AND d.dismissed = 1)
+             ))), \
            (SELECT COUNT(*) FROM tickets t WHERE {ready}), \
            (SELECT COUNT(*) FROM tickets WHERE trashed = 0 AND status = 'In progress'), (SELECT COUNT(*) FROM tickets WHERE trashed = 0), \
            (SELECT COUNT(*) FROM automation_runs WHERE {needs_you})"

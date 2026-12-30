@@ -1,4 +1,5 @@
-import { useContext, useState } from "react";
+import { Tooltip } from "@/components/ui/tooltip";
+import { memo, useContext, useId, useState } from "react";
 import { FileText, Layers, Plus, X } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -39,14 +40,17 @@ import { RecordPicker, type PickRecord } from "@/features/tickets/RecordPicker";
 /**
  * The icon, reference and title of a linked record. A
  * ticket whose title is the Chat's own shows its reference alone: the header
- * already says the title.
+ * already says the title. Chat snapshots retain unchanged linked records, so
+ * a Step update can redraw the header without redrawing this label and icon.
  */
-export function RecordLabel({
+const RecordLabel = memo(function RecordLabel({
   record,
   chatTitle,
+  ticketExtra,
 }: {
   record: LinkedRecord;
   chatTitle?: string | undefined;
+  ticketExtra?: number | undefined;
 }) {
   if (record.kind === "project")
     return (
@@ -71,9 +75,10 @@ export function RecordLabel({
         decorative
       />
       <Reference>{record.reference}</Reference>
-      {record.title !== chatTitle && (
+      {ticketExtra === undefined && record.title !== chatTitle && (
         <span className="chat-chip-title">{record.title}</span>
       )}
+      {Boolean(ticketExtra) && <span aria-hidden="true">+{ticketExtra}</span>}
     </>
   ) : (
     <>
@@ -81,7 +86,7 @@ export function RecordLabel({
       <span className="chat-chip-title">{record.title}</span>
     </>
   );
-}
+});
 
 /** A linked record: opens it, with a small button to remove the link. */
 export function RecordChip({
@@ -91,6 +96,7 @@ export function RecordChip({
   onRemove,
   beforeOpenTicket,
   onNavigate,
+  headerTicket,
 }: {
   record: LinkedRecord;
   /** Names where a Document reader returns to. */
@@ -101,6 +107,12 @@ export function RecordChip({
   beforeOpenTicket?: (reference: string) => void;
   /** Called right before navigating away from a popover/chip so the opener can close cleanly. */
   onNavigate?: (() => void) | undefined;
+  /** The first ticket in a Chat header. Additional links remain in Details. */
+  headerTicket?: {
+    extra: number;
+    active: boolean;
+    onDismiss: () => void;
+  };
 }) {
   const openTicket = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
@@ -144,6 +156,18 @@ export function RecordChip({
         : record.kind === "plan"
           ? `the Plan ${record.title}`
           : `the Document ${record.title}`;
+  const headerDescriptionId = useId();
+  const headerDescription =
+    headerTicket && record.kind === "ticket"
+      ? [
+          record.project_status?.name ?? record.status,
+          headerTicket.extra > 0
+            ? `${headerTicket.extra} more in Details`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined;
   return (
     <ContextMenuTarget
       label={`${record.kind === "ticket" ? record.reference : record.title} actions`}
@@ -166,34 +190,60 @@ export function RecordChip({
         />
       )}
     >
-      <span className="chat-chip">
+      <span
+        className="chat-chip"
+        data-header-ticket={headerTicket ? "" : undefined}
+      >
         {record.kind === "project" && !openProject ? (
           <span className="chat-chip-label">
             <RecordLabel record={record} />
           </span>
         ) : (
           // The chip's own label, not a Button: the chip is the control's frame.
-          <button
-            type="button"
-            aria-label={`Open ${name}`}
-            data-chat-ticket-link={
-              record.kind === "ticket" ? record.reference : undefined
-            }
-            aria-current={
-              record.kind === "ticket" && record.reference === beside
-                ? "true"
-                : undefined
-            }
-            onKeyDown={(event) => {
-              if (event.key === "Delete" && onRemove) {
-                event.preventDefault();
-                onRemove();
-              }
-            }}
-            onClick={open}
+          <Tooltip
+            content={headerDescription && `${name} · ${headerDescription}`}
+            side="bottom"
           >
-            <RecordLabel record={record} chatTitle={chatTitle} />
-          </button>
+            <button
+              type="button"
+              aria-label={`Open ${name}`}
+              aria-describedby={
+                headerDescription ? headerDescriptionId : undefined
+              }
+              aria-pressed={headerTicket?.active}
+              data-chat-ticket-toggle={
+                headerTicket && record.kind === "ticket"
+                  ? record.reference
+                  : undefined
+              }
+              data-chat-ticket-link={
+                record.kind === "ticket" ? record.reference : undefined
+              }
+              aria-current={
+                record.kind === "ticket" && record.reference === beside
+                  ? "true"
+                  : undefined
+              }
+              onKeyDown={(event) => {
+                if (event.key === "Delete" && onRemove) {
+                  event.preventDefault();
+                  onRemove();
+                }
+              }}
+              onClick={headerTicket?.active ? headerTicket.onDismiss : open}
+            >
+              <RecordLabel
+                record={record}
+                chatTitle={chatTitle}
+                ticketExtra={headerTicket?.extra}
+              />
+            </button>
+          </Tooltip>
+        )}
+        {headerDescription && (
+          <span id={headerDescriptionId} className="sr-only">
+            {headerDescription}
+          </span>
         )}
         {/* The chip's 14px remove mark; an IconButton (32px) does not fit inside it. */}
         {onRemove && (

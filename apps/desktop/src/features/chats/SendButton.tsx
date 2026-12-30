@@ -1,6 +1,5 @@
 import { ArrowUp, ChevronDown, CornerUpRight, ListPlus } from "@/lib/icons";
 import { useRef } from "react";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,7 +8,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
-import { Tooltip } from "@/components/ui/tooltip";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import type { ComposerControls } from "@/features/chats/model";
 
@@ -35,10 +33,7 @@ export function SendButton({
   busy,
   onSteer,
   onQueue,
-  iconOnly = false,
 }: {
-  /** An Agent's Home draws the arrow alone. */
-  iconOnly?: boolean;
   controls: ComposerControls;
   busy: boolean;
   onSteer: () => void;
@@ -52,37 +47,33 @@ export function SendButton({
   const description = [steers && `${chord} steers it instead.`, effect]
     .filter(Boolean)
     .join(" ");
-  const button = (
-    <Button
-      type="submit"
-      data-send-mode={send}
-      size={iconOnly ? "icon-control" : "compact"}
-      // Queue stays lighter while a turn runs (LIVE-15).
-      variant={send === "queue" ? "secondary" : "default"}
-      disabled={busy || !enabled}
-      aria-keyshortcuts="Enter"
-      {...(description && { "aria-description": description })}
-    >
-      <Icon aria-hidden />{" "}
-      {iconOnly ? <span className="sr-only">{word}</span> : word}
-    </Button>
-  );
   return (
     <div className="chat-send">
-      <Tooltip
-        content={(!steers && effect) || word}
+      <IconButton
+        type="submit"
+        data-send-mode={send}
+        size="icon-compact"
+        variant="ghost-foreground"
+        disabled={busy || !enabled}
+        label={word}
+        tooltipLabel={(!steers && effect) || word}
         shortcut={shortcutLabel("chat-send")}
+        aria-keyshortcuts="Enter"
+        {...(description && { "aria-description": description })}
+        tooltipSide="top"
+        tooltipWhenDisabled
       >
-        <span className="chat-send-tip">{button}</span>
-      </Tooltip>
+        <Icon aria-hidden />
+      </IconButton>
       {steers && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton
               type="button"
               label="More ways to send"
+              tooltipSide="top"
               size="icon-compact"
-              variant="secondary"
+              variant="ghost"
               disabled={busy || (!enabled && !queues)}
             >
               <ChevronDown aria-hidden />

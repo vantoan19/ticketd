@@ -270,6 +270,11 @@ export function useTicketWorkspace(
   setCreating: (value: boolean) => void,
   memory?: {
     places: PlaceStore;
+    queueCounts?: {
+      total?: number | undefined;
+      ready: number;
+      in_progress: number;
+    } | null;
     active: boolean;
     /** A ticket opened from a link, a chip or beside its origin: a history step. */
     onOpen?: (reference: string, scopeKey: string) => void;
@@ -1138,25 +1143,37 @@ export function useTicketWorkspace(
     trash || !listActive ? skip : filterArgs,
     { keepPreviousData: true },
   );
-  const showAvailabilityCounts = !trash && scopeKind === "all" && !scopePlan;
+  const showAvailabilityCounts =
+    !trash && (!scopePlan || planView === "tickets");
   const statusKind = filterArgs.project_statuses?.[0]
     ? columnById(columnSource, filterArgs.project_statuses[0]).kind
     : filterArgs.status;
-  const todoAvailabilityPossible =
+  const readyAvailabilityPossible =
     showAvailabilityCounts && (statusKind === null || statusKind === "Todo");
+  const blockedStatusKind =
+    scopeKind === "progress" && !filterArgs.project_statuses?.[0]
+      ? null
+      : statusKind;
+  const blockedAvailabilityPossible =
+    showAvailabilityCounts &&
+    (blockedStatusKind === null || blockedStatusKind === "Todo");
   const readyFilterArgs = useMemo(
     () =>
-      todoAvailabilityPossible
+      readyAvailabilityPossible
         ? { ...filterArgs, availability: "Ready" }
         : skip,
-    [todoAvailabilityPossible, filterArgs],
+    [readyAvailabilityPossible, filterArgs],
   );
   const blockedFilterArgs = useMemo(
     () =>
-      todoAvailabilityPossible
-        ? { ...filterArgs, availability: "Blocked" }
+      blockedAvailabilityPossible
+        ? {
+            ...filterArgs,
+            availability: "Blocked",
+            ...(scopeKind === "progress" && { status: null }),
+          }
         : skip,
-    [todoAvailabilityPossible, filterArgs],
+    [blockedAvailabilityPossible, filterArgs, scopeKind],
   );
   const readyCountRead = useRead(statusCountsRead, readyFilterArgs, { active })
     .value?.total;
@@ -1164,12 +1181,12 @@ export function useTicketWorkspace(
     active,
   }).value?.total;
   const readyCount = showAvailabilityCounts
-    ? todoAvailabilityPossible
+    ? readyAvailabilityPossible
       ? readyCountRead
       : 0
     : undefined;
   const blockedCount = showAvailabilityCounts
-    ? todoAvailabilityPossible
+    ? blockedAvailabilityPossible
       ? blockedCountRead
       : 0
     : undefined;
@@ -2022,6 +2039,7 @@ export function useTicketWorkspace(
     setAvailability,
     readyCount,
     blockedCount,
+    queueCounts: memory?.queueCounts,
     family,
     setFamily,
     trash,

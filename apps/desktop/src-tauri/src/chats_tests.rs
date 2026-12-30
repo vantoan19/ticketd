@@ -909,6 +909,25 @@ async fn a_chat_with_only_a_background_task_running_counts_for_close_and_quit() 
     );
 }
 
+fn triage_on_tag(core: &mut ticketd_core::Workspace) -> ticketd_core::Automation {
+    core.create_automation(ticketd_core::AutomationDefinition {
+        name: "Triage".into(),
+        trigger: Some(ticketd_core::Trigger::TagAdded {
+            tag: "triage".into(),
+        }),
+        conditions: Vec::new(),
+        steps: vec![ticketd_core::Step {
+            id: "notify".into(),
+            action: ticketd_core::StepAction::Notify {
+                text: "Tagged".into(),
+                opens: ticketd_core::NotifyTarget::Ticket,
+                on_failure: None,
+            },
+        }],
+    })
+    .unwrap()
+}
+
 #[tokio::test(start_paused = true)]
 async fn closing_keeps_ticketd_in_the_tray_while_an_automation_is_on() {
     let f = Fixture::new().await;
@@ -917,28 +936,40 @@ async fn closing_keeps_ticketd_in_the_tray_while_an_automation_is_on() {
 
     // No Chat is working: the Automation alone keeps ticketd running.
     let mut core = f.core();
-    let automation = core
-        .create_automation(ticketd_core::AutomationDefinition {
-            name: "Triage".into(),
-            trigger: Some(ticketd_core::Trigger::TagAdded {
-                tag: "triage".into(),
-            }),
-            conditions: Vec::new(),
-            steps: vec![ticketd_core::Step {
-                id: "notify".into(),
-                action: ticketd_core::StepAction::Notify {
-                    text: "Tagged".into(),
-                    opens: ticketd_core::NotifyTarget::Ticket,
-                    on_failure: None,
-                },
-            }],
-        })
-        .unwrap();
+    let automation = triage_on_tag(&mut core);
     core.set_automation_enabled(&automation.id, true).unwrap();
     assert_eq!(closing(), CloseAction::KeepRunning);
 
     core.set_automation_enabled(&automation.id, false).unwrap();
     assert_eq!(closing(), CloseAction::Exit);
+}
+
+#[tokio::test(start_paused = true)]
+async fn inbox_badges_wait_for_the_automation_to_finish_before_counting_its_review() {
+    let f = Fixture::new().await;
+    let mut core = f.core();
+    let automation = triage_on_tag(&mut core);
+    core.set_automation_enabled(&automation.id, true).unwrap();
+    core.act_from_command_line().unwrap();
+    let ticket = core.create_ticket("Check the draft").unwrap();
+    core.add_tag(&ticket.reference, "triage").unwrap();
+    core.queue_automation_runs().unwrap();
+    let run = core.start_automation_runs(1).unwrap().remove(0);
+    core.advance_automation_run(&run.id, None).unwrap();
+    assert_eq!(today::inbox_badges(&core, &[]).unwrap(), (0, 0));
+    core.change_ticket(
+        &ticket.reference,
+        ticketd_core::TicketPatch {
+            status: Some(ticketd_core::Status::InReview),
+            editing_agent: Some("Proofreader".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(today::inbox_badges(&core, &[]).unwrap(), (0, 0));
+    core.advance_automation_run(&run.id, Some(ticketd_core::StepOutcome::Completed))
+        .unwrap();
+    assert_eq!(today::inbox_badges(&core, &[]).unwrap(), (1, 1));
 }
 
 #[test]
@@ -1119,7 +1150,10 @@ async fn a_view_follows_numbered_changes_in_ticketd_terms_and_answers_only_live_
     assert_eq!(request["subject"], "Run cargo test");
     assert_eq!(
         request["options"],
-        json!([{ "id": "allow", "label": "Allow once" }, { "id": "deny", "label": "Deny" }])
+        json!([
+            { "id": "allow", "label": "Allow once", "approval_scope": "allow_once" },
+            { "id": "deny", "label": "Deny", "approval_scope": "deny_once" }
+        ])
     );
     let waiting = changes.iter().rev().find(|c| c["kind"] == "chat").unwrap();
     assert_eq!(waiting["chat"]["activity"], "waiting");
@@ -3879,8 +3913,8 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
         submissions: Vec::new(),
     })
     .await;
-    // A usage limit ends by itself, so it waits for nobody.
-    assert_eq!(f.chats.overview().unwrap().needs_you, 0);
+    // With no reset time, the Chat needs a decision in the Inbox and on Today.
+    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
 
     let (opened, _) = f.open(&id).await;
     let shown = opened.snapshot.chat.problem.unwrap();
@@ -3894,14 +3928,15 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
     assert!(permissions.contains("model m-1") && permissions.contains("permission mode default"));
     assert_eq!(
         f.chats.overview().unwrap().needs_you,
-        0,
-        "nor does opening it"
+        1,
+        "opening the Chat keeps its unresolved quota row"
     );
     f.chats.close(opened.subscription);
 
-    // A sign-in failure that stopped a turn counts too, until seen.
+    // A sign-in failure that stopped a turn keeps asking after it is seen.
     f.chats.send(&id, "again", SendMode::Auto).await.unwrap();
     settle().await;
+    assert_eq!(f.chats.overview().unwrap().needs_you, 0);
     f.emit(EventKind::TurnEnded {
         turn: NativeTurnId::new("turn-2"),
         outcome: TurnOutcome::Failed(problem(ProblemKind::LoginRequired)),
@@ -3913,7 +3948,23 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
     let shown = opened.snapshot.chat.problem.unwrap();
     assert_eq!(shown.kind, ChatProblemKind::NotSignedIn);
     assert_eq!(shown.command.as_deref(), Some("codex login"));
+    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
+    assert_eq!(f.chats.overview().unwrap().app_icon, 1);
+    f.chats.set_muted(&id, true).await.unwrap();
+    assert_eq!(f.chats.overview().unwrap().app_icon, 0);
+    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
+    let latest = f.core().chat_latest_turn(&id).unwrap().unwrap();
+    f.chats
+        .dismiss_turn_attention(&id, latest.id.clone())
+        .await
+        .unwrap();
     assert_eq!(f.chats.overview().unwrap().needs_you, 0);
+    f.chats
+        .change_turn_attention(&id, latest.id, Some(true))
+        .await
+        .unwrap();
+    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
+    assert_eq!(f.chats.overview().unwrap().app_icon, 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -5314,7 +5365,7 @@ async fn checking_again_after_a_past_sign_in_failure_reports_what_the_probe_find
         row(&f).problem_past,
         "the row says it as the last turn's too"
     );
-    assert!(!row(&f).needs_you, "a sign-in step is shown, not counted");
+    assert!(row(&f).needs_you, "the failed turn still needs action");
 
     // Still signed out: the check says so and the notice stays.
     let installed = |login| Inspection::Installed {
@@ -5339,8 +5390,7 @@ async fn checking_again_after_a_past_sign_in_failure_reports_what_the_probe_find
         Some(ChatProblemKind::NotSignedIn)
     );
 
-    // Signed in now: the notice about the past turn is cleared, and what is left is
-    // a Chat whose last turn Failed, already seen, so it no longer counts.
+    // Signing in fixes the condition. The failed turn still needs a decision.
     f.fake.set_inspection(installed(LoginState::SignedIn));
     f.chats.check_again(&id).await.unwrap();
     settle().await;
@@ -5349,7 +5399,10 @@ async fn checking_again_after_a_past_sign_in_failure_reports_what_the_probe_find
     assert_eq!(opened.snapshot.chat.problem, None);
     assert_eq!(opened.snapshot.chat.activity, "failed");
     assert_eq!(row(&f).problem, None);
-    assert!(!row(&f).needs_you, "a seen failure is Idle");
+    assert!(
+        row(&f).needs_you,
+        "looking at the failed turn leaves it waiting"
+    );
     assert_eq!(row(&f).status.word, "Failed");
     assert_eq!(f.submitted(), ["first"], "checking sent nothing");
 
@@ -5554,7 +5607,7 @@ async fn an_unavailable_capability_is_a_notice_line_and_never_hides_why_a_turn_s
     );
     assert_eq!(shown.resets_at, Some(1_730_948_100));
 
-    // So is a sign-in failure, with its guidance, and it is shown, not counted.
+    // Reading a sign-in failure leaves it in Needs you until the person acts.
     f.chats.send(&id, "again", SendMode::Auto).await.unwrap();
     settle().await;
     f.emit(failed_turn("turn-2", failure(ProblemKind::LoginRequired)))
@@ -5569,9 +5622,9 @@ async fn an_unavailable_capability_is_a_notice_line_and_never_hides_why_a_turn_s
     let row = f.chats.list(ChatListFilter::Active).unwrap().remove(0);
     assert_eq!(
         (row.problem, row.needs_you),
-        (Some(ChatProblemKind::NotSignedIn), false)
+        (Some(ChatProblemKind::NotSignedIn), true)
     );
-    assert_eq!(f.chats.overview().unwrap().needs_you, 0);
+    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -10132,38 +10185,25 @@ async fn list_attention_builds_one_row_per_chat_across_mixed_active_and_archived
     let mixed = f.chats.list_attention().unwrap();
     let built_mixed = f.chats.rows_built.load(Ordering::SeqCst) - before_mixed;
     assert_eq!(built_mixed, 100);
-    assert_eq!(mixed.active.len(), 12);
+    assert_eq!(mixed.active.len(), 10);
     assert_eq!(mixed.archived.len(), 90);
     assert_eq!(mixed.active, f.chats.list(ChatListFilter::Active).unwrap());
     assert_eq!(
         mixed.archived,
         f.chats.list(ChatListFilter::Archived).unwrap()
     );
-    assert!(
-        mixed.active[10..]
-            .iter()
-            .map(|row| (&row.id, row.status.rank))
-            .collect::<Vec<_>>()
-            .contains(&(&arch_approval, Rank::Approval))
-    );
-    assert!(
-        mixed.active[10..]
-            .iter()
-            .map(|row| (&row.id, row.status.rank))
-            .collect::<Vec<_>>()
-            .contains(&(&arch_question, Rank::Question))
-    );
-    assert!(!mixed.active.iter().any(|row| row.id == arch_failed));
-    assert!(
-        mixed
-            .archived
-            .iter()
-            .any(|row| row.id == arch_failed && row.status.rank == Rank::Failed)
-    );
+    for id in [arch_approval, arch_question, arch_failed] {
+        assert!(
+            mixed
+                .archived
+                .iter()
+                .any(|row| row.id == id && !row.needs_you)
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]
-async fn list_attention_keeps_archived_approval_in_both_lists_without_double_building() {
+async fn list_attention_does_not_count_an_archived_approval_or_build_it_twice() {
     // 0 active, 30 archived including 1 archived Approval.
     let many = Fixture::new().await;
     let many_folder = many.dir.path().to_string_lossy().into_owned();
@@ -10171,7 +10211,7 @@ async fn list_attention_keeps_archived_approval_in_both_lists_without_double_bui
         let mut many_ws = many.core();
         seed_archived_idle_chats(&mut many_ws, &many_folder, "Many archived", 29);
     }
-    let many_approval = seed_archived_approval(&many, "many-approval-req", "Deploy").await;
+    let _many_approval = seed_archived_approval(&many, "many-approval-req", "Deploy").await;
 
     let before_many = many.chats.rows_built.load(Ordering::SeqCst);
     let many_attention = many.chats.list_attention().unwrap();
@@ -10179,8 +10219,7 @@ async fn list_attention_keeps_archived_approval_in_both_lists_without_double_bui
         many.chats.rows_built.load(Ordering::SeqCst) - before_many,
         30
     );
-    assert_eq!(many_attention.active.len(), 1);
-    assert_eq!(many_attention.active[0].id, many_approval);
+    assert!(many_attention.active.is_empty());
     assert_eq!(many_attention.archived.len(), 30);
     assert_eq!(
         many_attention.active,
@@ -10331,17 +10370,17 @@ async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and
         ]
     );
 
-    let arch_in_active = before
-        .active
+    let archived_row = before
+        .archived
         .iter()
         .find(|row| row.id == archived_chat)
         .unwrap();
     assert_eq!(
-        arch_in_active.project.as_ref().map(|p| p.title.as_str()),
+        archived_row.project.as_ref().map(|p| p.title.as_str()),
         Some("Web App")
     );
     assert_eq!(
-        arch_in_active
+        archived_row
             .tickets
             .iter()
             .map(|t| (t.reference.as_str(), t.status.as_str()))
@@ -10390,16 +10429,6 @@ async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and
     );
     assert_eq!(
         after
-            .active
-            .iter()
-            .find(|row| row.id == archived_chat)
-            .unwrap()
-            .tickets[0]
-            .status,
-        "In review"
-    );
-    assert_eq!(
-        after
             .archived
             .iter()
             .find(|row| row.id == archived_chat)
@@ -10435,14 +10464,13 @@ async fn list_attention_preserves_missing_folder_note_folder_and_sub_agent_detai
     f.core().set_chat_archived(&chat_id, true).unwrap();
 
     let initial = f.chats.list_attention().unwrap();
-    assert_eq!(initial.active.len(), 1);
+    assert!(initial.active.is_empty());
     assert_eq!(initial.archived.len(), 1);
-    for row in [&initial.active[0], &initial.archived[0]] {
-        assert_eq!(row.folder_name.as_deref(), Some("work"));
-        assert_eq!(row.problem, None);
-        assert_eq!(row.status.rank, Rank::Approval);
-        assert_eq!(row.status.detail.as_deref(), Some("Verify rate limiter"));
-    }
+    let row = &initial.archived[0];
+    assert_eq!(row.folder_name.as_deref(), Some("work"));
+    assert_eq!(row.problem, None);
+    assert_eq!(row.status.rank, Rank::Idle);
+    assert_eq!(row.status.detail.as_deref(), Some("Verify rate limiter"));
 
     let linked = f
         .chats
@@ -10467,20 +10495,19 @@ async fn list_attention_preserves_missing_folder_note_folder_and_sub_agent_detai
     std::fs::rename(&folder, &moved).unwrap();
     let digest_before = f.chats.digest();
     let missing = f.chats.list_attention().unwrap();
-    for row in [&missing.active[0], &missing.archived[0]] {
-        assert_eq!(row.folder_name, None);
-        assert_eq!(row.problem, Some(ChatProblemKind::FolderMissing));
-    }
+    assert_eq!(missing.archived[0].folder_name, None);
+    assert_eq!(
+        missing.archived[0].problem,
+        Some(ChatProblemKind::FolderMissing)
+    );
     f.chats.recheck_folders().await.unwrap();
     assert_eq!(f.chats.digest(), digest_before);
 
     // Restoring the folder clears FolderMissing in list_attention and note_folder clears missing_folders.
     std::fs::rename(&moved, &folder).unwrap();
     let restored = f.chats.list_attention().unwrap();
-    for row in [&restored.active[0], &restored.archived[0]] {
-        assert_eq!(row.folder_name.as_deref(), Some("work"));
-        assert_eq!(row.problem, None);
-    }
+    assert_eq!(restored.archived[0].folder_name.as_deref(), Some("work"));
+    assert_eq!(restored.archived[0].problem, None);
     f.chats.recheck_folders().await.unwrap();
     assert_eq!(f.chats.digest(), digest_before);
 }
@@ -11324,6 +11351,23 @@ fn start_input(ticket: &ticketd_core::Ticket, agent_id: &str) -> StartTicketInpu
 async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
     let f = Fixture::new().await;
     let (ticket, agent) = assigned_ticket(&f);
+    let mut workspace = f.core();
+    let blocker = workspace.create_ticket("Previous draft").unwrap();
+    workspace
+        .add_dependency(&blocker.reference, &ticket.reference, None)
+        .unwrap();
+    workspace
+        .set_trashed(&blocker.reference, true, None)
+        .unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::InReview),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let input = start_input(&ticket, &agent);
 
     // A double click, then another start while it works.
@@ -11331,10 +11375,15 @@ async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
         f.chats.start_on_ticket(input.clone()),
         f.chats.start_on_ticket(input.clone())
     );
-    settle().await;
+    wait_until(
+        "the explicit review starts despite the trashed prerequisite",
+        || !f.submitted().is_empty(),
+    )
+    .await;
     let first = first.unwrap();
     assert_eq!(first.send_error, None);
     assert_eq!(again.unwrap().chat_id, first.chat_id);
+    f.wait_for_turn(&first.chat_id, ChatTurnState::Active).await;
     let later = f
         .chats
         .start_on_ticket(start_input(&ticket, &agent))
@@ -11355,6 +11404,10 @@ async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
         )),
         "{sent:?}"
     );
+    wait_until("the first Turn appears on the ticket", || {
+        !f.chats.ticket_agents(&ticket.id).unwrap().is_empty()
+    })
+    .await;
     let working = f.chats.ticket_agents(&ticket.id).unwrap();
     assert_eq!(working[0].started_agent_id.as_deref(), Some(agent.as_str()));
 
@@ -11364,7 +11417,11 @@ async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
         .send(&first.chat_id, "Shorter", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    wait_until("the follow-up reaches the agent", || {
+        f.submitted().len() >= 2
+    })
+    .await;
+    assert_eq!(f.submitted().len(), 2);
     assert_eq!(
         f.core()
             .chat_agents(&first.chat_id)
@@ -11471,4 +11528,922 @@ async fn an_agent_that_cannot_run_is_not_started() {
             .unwrap()
             .is_empty()
     );
+}
+
+fn today_start(
+    f: &Fixture,
+    target: ticketd_core::today::TodayTarget,
+    note: Option<&str>,
+    to: today::Recipient,
+) -> TodayGiveInput {
+    use ticketd_core::today::TodayAction;
+    let ticketd_core::WriteResult::Today(added) = f
+        .core()
+        .write(
+            None,
+            ticketd_core::WriteRequest::Today {
+                action: TodayAction::Add {
+                    target,
+                    note: note.map(str::to_owned),
+                    day: None,
+                    tomorrow: false,
+                },
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected a to-do")
+    };
+    TodayGiveInput {
+        request_id: uuid::Uuid::new_v4(),
+        row: Some(added.todo.id),
+        earlier_chat: None,
+        to,
+        model: None,
+        effort: None,
+        permission: None,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_releases_a_delegation_stopped_before_the_agent_speaks() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let (_, agent) = assigned_ticket(&f);
+    let input = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Check the receipts".into(),
+        },
+        None,
+        today::Recipient::Agent { id: agent },
+    );
+    let started = f.chats.give_today(input).await.unwrap();
+    settle().await;
+    f.chats.stop(&started.chat_id).await.unwrap();
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Interrupted,
+        submissions: Vec::new(),
+    })
+    .await;
+    settle().await;
+    let (overview, rows, trashed) = f.chats.overview_digest().unwrap();
+    assert!(!rows.iter().any(|row| row.id == started.chat_id));
+    assert_eq!(overview.needs_you, 0);
+    f.chats.settle_today_delegations(&rows, &trashed);
+    assert!(
+        f.core()
+            .today_todo_for_start(&started.row)
+            .unwrap()
+            .delegation
+            .is_none()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_settles_a_delegated_answer_and_releases_it_when_the_chat_goes_to_trash() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let (_, agent) = assigned_ticket(&f);
+    let input = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Check the receipts".into(),
+        },
+        None,
+        today::Recipient::Agent { id: agent },
+    );
+    let started = f.chats.give_today(input).await.unwrap();
+    settle().await;
+    f.end_turn().await;
+    let (overview, rows, trashed) = f.chats.overview_digest().unwrap();
+    assert!(
+        rows.iter()
+            .any(|chat| chat.id == started.chat_id && chat.today_answer.is_some())
+    );
+    assert_eq!(overview.tray_attention, Some(1));
+    assert_eq!(overview.app_icon, 1);
+    f.chats.settle_today_delegations(&rows, &trashed);
+    f.chats.set_muted(&started.chat_id, true).await.unwrap();
+    let overview = f.chats.overview().unwrap();
+    assert_eq!(overview.tray_attention, Some(1));
+    assert_eq!(overview.app_icon, 0);
+    let row = f.core().today_todo_for_start(&started.row).unwrap();
+    assert!(row.delegation.unwrap().answered);
+    f.chats.settle_today_delegations(&rows, &trashed);
+    assert_eq!(
+        f.core()
+            .today_todo_for_start(&started.row)
+            .unwrap()
+            .revision,
+        row.revision
+    );
+    f.core().set_chat_trashed(&started.chat_id, true).unwrap();
+    let (_, rows, trashed) = f.chats.overview_digest().unwrap();
+    f.chats.settle_today_delegations(&rows, &trashed);
+    assert!(
+        f.core()
+            .today_todo_for_start(&started.row)
+            .unwrap()
+            .delegation
+            .is_none()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_preserves_the_reply_in_a_stale_closed_ticket_summary() {
+    use ticketd_core::{
+        Status, TicketPatch, WriteRequest,
+        today::{TodayAction, TodayBucket, TodayTarget},
+    };
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let input = today_start(
+        &f,
+        TodayTarget::ticket(&ticket.reference),
+        None,
+        today::Recipient::Agent { id: agent },
+    );
+    let started = f.chats.give_today(input).await.unwrap();
+    settle().await;
+    f.end_turn().await;
+    let (overview, rows, trashed) = f.chats.overview_digest().unwrap();
+    assert_eq!(overview.tray_attention, Some(1));
+    f.chats.settle_today_delegations(&rows, &trashed);
+    let change_status = |status| {
+        f.core()
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    status: Some(status),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    let answer = |rows: &[Summary]| {
+        rows.iter()
+            .find(|chat| chat.id == started.chat_id)
+            .unwrap()
+            .today_answer
+            .as_ref()
+            .map(|answer| answer.turn.clone())
+    };
+
+    change_status(Status::Done);
+    let closed = f.chats.overview().unwrap();
+    let stale = f.chats.list_attention().unwrap().active;
+    assert_eq!(closed.tray_attention, Some(0));
+    let stale_answer = answer(&stale);
+    assert!(stale_answer.is_some());
+    change_status(Status::Todo);
+    let reopened = f.chats.overview().unwrap();
+    let current = f.chats.list_attention().unwrap().active;
+    assert_eq!(reopened.tray_attention, Some(1));
+    assert_eq!(answer(&current), stale_answer);
+    let today = f.core().today_day(chrono::Local::now()).unwrap();
+    let set_tick = |day, undo| {
+        f.core()
+            .write(
+                None,
+                WriteRequest::Today {
+                    action: TodayAction::Done {
+                        row: started.row.clone(),
+                        day: Some(TodayBucket::Date(day)),
+                        undo,
+                    },
+                },
+            )
+            .unwrap();
+    };
+
+    change_status(Status::Done);
+    let tomorrow = f
+        .core()
+        .today_day(chrono::Local::now() + chrono::TimeDelta::days(1))
+        .unwrap();
+    change_status(Status::Todo);
+    let past = f.chats.overview().unwrap();
+    let summaries = f.chats.list_attention().unwrap().active;
+    assert_eq!(past.tray_attention, Some(0));
+    assert!(answer(&summaries).is_none());
+
+    set_tick(today, true);
+    set_tick(tomorrow, false);
+    change_status(Status::Done);
+    let personally_ticked = f.chats.list_attention().unwrap().active;
+    assert!(answer(&personally_ticked).is_none());
+    change_status(Status::Todo);
+    let personally_ticked = f.chats.list_attention().unwrap().active;
+    assert!(answer(&personally_ticked).is_none());
+    set_tick(tomorrow, true);
+    let unticked = f.chats.list_attention().unwrap().active;
+    assert_eq!(answer(&unticked), stale_answer);
+    f.core()
+        .write(
+            None,
+            WriteRequest::Today {
+                action: TodayAction::Remove {
+                    row: started.row.clone(),
+                },
+            },
+        )
+        .unwrap();
+    let removed = f.chats.overview().unwrap();
+    let summaries = f.chats.list_attention().unwrap().active;
+    assert_eq!(removed.tray_attention, Some(0));
+    assert!(answer(&summaries).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_hides_a_detached_answer_while_its_todo_ticket_is_closed() {
+    use ticketd_core::{ChatLink, ChatLinkKind, Status, TicketPatch, today::TodayTarget};
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let input = today_start(
+        &f,
+        TodayTarget::ticket(&ticket.reference),
+        None,
+        today::Recipient::Agent { id: agent },
+    );
+    let started = f.chats.give_today(input).await.unwrap();
+    settle().await;
+    f.end_turn().await;
+    let status = |status| {
+        f.core()
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    status: Some(status),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    status(Status::Done);
+    f.core()
+        .set_chat_link(
+            &started.chat_id,
+            ChatLink {
+                kind: ChatLinkKind::Ticket,
+                id: ticket.id.clone(),
+            },
+            false,
+        )
+        .unwrap();
+    let stale = f.chats.list_attention().unwrap().active.remove(0);
+    assert!(stale.tickets.is_empty() && stale.first_ticket.is_none());
+    assert_eq!(stale.today_todo_id.as_deref(), Some(started.row.as_str()));
+    assert!(stale.today_answer.is_some());
+    assert_eq!(
+        f.chats
+            .inbox_overview(std::slice::from_ref(&stale))
+            .unwrap()
+            .tray_attention,
+        Some(0),
+    );
+    status(Status::Todo);
+    assert_eq!(
+        f.chats.inbox_overview(&[stale]).unwrap().tray_attention,
+        Some(1),
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn inbox_badges_replace_an_overlapping_review_with_each_waiting_agent() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let mut workspace = f.core();
+    workspace.act_from_command_line().unwrap();
+    let ticket = workspace.create_ticket("Review the proof").unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::InReview),
+                editing_agent: Some("Proofreader".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .set_reminder(&ticket.reference, Some("2020-01-01T00:00:00Z"))
+        .unwrap();
+    workspace.deliver_due_reminders().unwrap();
+    assert_eq!(today::inbox_badges(&workspace, &[]).unwrap(), (1, 1));
+
+    let (_, rows, _) = f.chats.overview_digest().unwrap();
+    let mut question = rows.into_iter().find(|row| row.id == id).unwrap();
+    question.status.rank = Rank::Question;
+    question.first_ticket = Some(ticket.reference);
+    question.muted = true;
+    let mut approval = question.clone();
+    approval.id = "other-agent".into();
+    approval.status.rank = Rank::Approval;
+    approval.muted = false;
+    assert_eq!(
+        today::inbox_badges(&workspace, &[question, approval]).unwrap(),
+        (2, 1)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_refuses_to_send_when_a_ticket_gets_blocked_while_the_app_opens() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let input = today_start(
+        &f,
+        TodayTarget::ticket(&ticket.reference),
+        None,
+        today::Recipient::Agent { id: agent },
+    );
+    let opening = f.fake.hold_next_open();
+    let chats = Arc::clone(&f.chats);
+    let started = tokio::spawn(async move { chats.give_today(input).await });
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_open_attempts(1))
+        .await
+        .expect("the app is opening");
+    let blocker = f.core().create_ticket("Approve release").unwrap();
+    f.core()
+        .add_dependency(&blocker.reference, &ticket.reference, None)
+        .unwrap();
+    opening.send(()).unwrap();
+    assert!(
+        started
+            .await
+            .unwrap()
+            .unwrap_err()
+            .message
+            .contains("blocker")
+    );
+    assert!(f.submitted().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn upcoming_delegation_moves_only_after_a_chat_reply() {
+    use ticketd_core::today::{TodayAction, TodayBucket, TodayTarget};
+    let f = Fixture::new().await;
+    let input = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Prepare the gallery".into(),
+        },
+        None,
+        today::Recipient::App { id: "codex".into() },
+    );
+    let row = input.row.clone().unwrap();
+    let day = f.core().today_day(chrono::Local::now()).unwrap();
+    let tomorrow = TodayBucket::Date(day.succ_opt().unwrap());
+    f.core()
+        .write(
+            None,
+            ticketd_core::WriteRequest::Today {
+                action: TodayAction::Change {
+                    row: row.clone(),
+                    words: None,
+                    note: None,
+                    day: Some(tomorrow),
+                    tomorrow: false,
+                    before: None,
+                    after: None,
+                },
+            },
+        )
+        .unwrap();
+    let started = f.chats.give_today(input).await.unwrap();
+    settle().await;
+    assert_eq!(
+        f.core().today_todo_for_start(&row).unwrap().bucket,
+        tomorrow
+    );
+    f.end_turn().await;
+    assert!(matches!(
+        f.chats.today_start_status(&started.chat_id).unwrap(),
+        today::TodayStartStatus::Started
+    ));
+    assert_eq!(
+        f.core().today_todo_for_start(&row).unwrap().bucket,
+        TodayBucket::Date(day)
+    );
+    let rescheduled = TodayBucket::Date(day.succ_opt().unwrap().succ_opt().unwrap());
+    f.core()
+        .write(
+            None,
+            ticketd_core::WriteRequest::Today {
+                action: TodayAction::Change {
+                    row: row.clone(),
+                    words: None,
+                    note: None,
+                    day: Some(rescheduled),
+                    tomorrow: false,
+                    before: None,
+                    after: None,
+                },
+            },
+        )
+        .unwrap();
+    f.core()
+        .today_day(
+            day.succ_opt()
+                .unwrap()
+                .and_hms_opt(8, 0, 0)
+                .unwrap()
+                .and_local_timezone(chrono::Local)
+                .single()
+                .unwrap(),
+        )
+        .unwrap();
+    assert!(matches!(
+        f.chats.today_start_status(&started.chat_id).unwrap(),
+        today::TodayStartStatus::Started
+    ));
+    assert_eq!(
+        f.core().today_todo_for_start(&row).unwrap().bucket,
+        rescheduled
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_does_not_retry_a_saved_start_with_an_outdated_note() {
+    use ticketd_core::today::{TodayAction, TodayTarget};
+    let f = Fixture::new().await;
+    let input = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Check the receipts".into(),
+        },
+        Some("Old details"),
+        today::Recipient::App { id: "codex".into() },
+    );
+    f.fake.fail_next_open(failure(ProblemKind::QuotaExhausted));
+    assert!(f.chats.give_today(input.clone()).await.is_err());
+    f.core()
+        .write(
+            None,
+            ticketd_core::WriteRequest::Today {
+                action: TodayAction::Change {
+                    row: input.row.clone().unwrap(),
+                    words: None,
+                    note: Some("New details".into()),
+                    day: None,
+                    tomorrow: false,
+                    before: None,
+                    after: None,
+                },
+            },
+        )
+        .unwrap();
+    let refused = f.chats.give_today(input).await.unwrap_err();
+    assert!(refused.message.contains("changed"), "{refused:?}");
+    assert!(f.submitted().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_pending_suggestion_cannot_be_replayed_after_skip() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let source = f.chat().await;
+    let before = f.submitted().len();
+    let input = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Check the stock".into(),
+        },
+        None,
+        today::Recipient::App { id: "codex".into() },
+    );
+    f.core()
+        .request_planning_give(
+            &source,
+            None,
+            input.request_id,
+            input.row.as_deref().unwrap(),
+            "codex",
+        )
+        .unwrap();
+    f.fake.fail_next_open(failure(ProblemKind::QuotaExhausted));
+    assert!(f.chats.give_today(input.clone()).await.is_err());
+    assert!(
+        f.core()
+            .today_chat_start(input.request_id)
+            .unwrap()
+            .is_some()
+    );
+    f.core()
+        .decide_day_suggestion(&input.request_id.to_string(), false)
+        .unwrap();
+    let refused = f.chats.give_today(input).await.unwrap_err();
+    assert!(refused.message.contains("suggestion"));
+    assert_eq!(f.submitted().len(), before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_suggestion_retry_cannot_send_after_its_source_is_deleted() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let source_chat = || {
+        f.core()
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    harness: "codex".into(),
+                    execution_folder: f.dir.path().to_string_lossy().into_owned(),
+                    title: None,
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap()
+            .id
+    };
+    let source = source_chat();
+    let input = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Check the receipts".into(),
+        },
+        None,
+        today::Recipient::App { id: "codex".into() },
+    );
+    f.fake.fail_next_open(failure(ProblemKind::QuotaExhausted));
+    assert!(f.chats.give_today(input.clone()).await.is_err());
+
+    let approval = TodayGiveInput {
+        request_id: uuid::Uuid::new_v4(),
+        ..input.clone()
+    };
+    f.core()
+        .request_planning_give(
+            &source,
+            None,
+            approval.request_id,
+            approval.row.as_deref().unwrap(),
+            "codex",
+        )
+        .unwrap();
+    let opening = f.fake.hold_next_open();
+    let chats = Arc::clone(&f.chats);
+    let request = approval.clone();
+    let started = tokio::spawn(async move { chats.give_today(request).await });
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_open_attempts(2))
+        .await
+        .expect("the retry reopens the app");
+    let saved = f
+        .core()
+        .today_chat_start(approval.request_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.reuses_request, Some(input.request_id.to_string()));
+
+    let connection = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    connection
+        .execute_batch("PRAGMA foreign_keys = ON")
+        .unwrap();
+    // As in retention, remove Chat change entries before deleting the source.
+    connection
+        .execute("DELETE FROM chat_changes WHERE chat_id = ?1", [&source])
+        .unwrap();
+    connection
+        .execute("DELETE FROM chats WHERE id = ?1", [&source])
+        .unwrap();
+    assert!(
+        !f.core()
+            .today_start_needs_approval(approval.request_id)
+            .unwrap()
+    );
+    opening.send(()).unwrap();
+
+    let refused = started.await.unwrap().unwrap_err();
+    assert!(
+        refused.message.contains("no longer authorized"),
+        "{refused:?}"
+    );
+    assert!(f.submitted().is_empty());
+    let retry_chat = f
+        .core()
+        .today_chat_start(input.request_id)
+        .unwrap()
+        .unwrap()
+        .chat_id
+        .unwrap();
+    assert!(f.core().chat_queue(&retry_chat).unwrap().is_empty());
+
+    let valid = TodayGiveInput {
+        request_id: uuid::Uuid::new_v4(),
+        ..approval
+    };
+    f.core()
+        .request_planning_give(
+            &source_chat(),
+            None,
+            valid.request_id,
+            valid.row.as_deref().unwrap(),
+            "codex",
+        )
+        .unwrap();
+    let retried = f.chats.give_today(valid.clone()).await.unwrap();
+    assert_eq!(retried.chat_id, retry_chat);
+    f.wait_for_turn(&retry_chat, ChatTurnState::Active).await;
+    let replayed = f.chats.give_today(valid).await.unwrap();
+    assert_eq!(replayed.chat_id, retry_chat);
+    assert_eq!(f.submitted().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_hands_off_after_a_reply_followed_by_failure_or_usage_limit() {
+    use ticketd_core::today::TodayTarget;
+
+    for ticket_backed in [false, true] {
+        for problem in [ProblemKind::Other, ProblemKind::QuotaExhausted] {
+            let f = Fixture::new().await;
+            let (ticket, agent) = assigned_ticket(&f);
+            let target = if ticket_backed {
+                TodayTarget::ticket(&ticket.reference)
+            } else {
+                TodayTarget::Text {
+                    words: "Check the receipts".into(),
+                }
+            };
+            let started = f
+                .chats
+                .give_today(today_start(
+                    &f,
+                    target,
+                    None,
+                    today::Recipient::Agent { id: agent.clone() },
+                ))
+                .await
+                .unwrap();
+            f.wait_for_turn(&started.chat_id, ChatTurnState::Active)
+                .await;
+            f.emit(EventKind::TextDelta {
+                turn: turn(),
+                item: NativeItemId::new("first-words"),
+                text: "I have the receipts.".into(),
+            })
+            .await;
+            f.emit(failed_turn("turn-1", failure(problem))).await;
+            f.wait_for_turn(&started.chat_id, ChatTurnState::Failed)
+                .await;
+            assert!(f.core().today_chat_rows().unwrap()[&started.chat_id].1);
+
+            let next = TodayGiveInput {
+                request_id: uuid::Uuid::new_v4(),
+                row: None,
+                earlier_chat: Some(started.chat_id.clone()),
+                to: today::Recipient::App { id: "codex".into() },
+                model: None,
+                effort: None,
+                permission: None,
+            };
+            let replacement = f.chats.give_today(next.clone()).await.unwrap();
+            assert_eq!(replacement.row, started.row);
+            assert_ne!(replacement.chat_id, started.chat_id);
+            f.wait_for_turn(&replacement.chat_id, ChatTurnState::Active)
+                .await;
+
+            let conflict = TodayGiveInput {
+                request_id: uuid::Uuid::new_v4(),
+                to: today::Recipient::Agent { id: agent },
+                ..next
+            };
+            assert!(f.chats.give_today(conflict).await.is_err());
+            assert_eq!(f.submitted().len(), 2);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_saved_agent_assignment_and_retry_start_exactly_one_chat() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let input = today_start(
+        &f,
+        TodayTarget::ticket(&ticket.reference),
+        None,
+        today::Recipient::Agent { id: agent.clone() },
+    );
+    let before = f.core().workspace_event_head().unwrap();
+    f.fake.fail_next_open(failure(ProblemKind::QuotaExhausted));
+    let refused = f.chats.give_today(input.clone()).await.unwrap_err();
+    assert!(
+        refused.message.contains("said by the harness"),
+        "{refused:?}"
+    );
+    assert!(f.chats.list(ChatListFilter::Active).unwrap().is_empty());
+    assert!(f.submitted().is_empty());
+    let hidden = f
+        .core()
+        .list_chats(ChatListFilter::Active)
+        .unwrap()
+        .pop()
+        .unwrap();
+
+    let retry = today::TodayGiveInput {
+        request_id: uuid::Uuid::new_v4(),
+        ..input.clone()
+    };
+    let started = f.chats.give_today(retry.clone()).await.unwrap();
+    wait_until("the reused Chat submits its first message", || {
+        !f.submitted().is_empty()
+    })
+    .await;
+    let again = f.chats.give_today(input).await.unwrap();
+    assert_eq!(hidden.id, started.chat_id);
+    assert_eq!(again.chat_id, started.chat_id);
+    assert_eq!(
+        f.core().list_chats(ChatListFilter::Active).unwrap().len(),
+        1
+    );
+    let sent = f.submitted();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains(&format!(
+        "Work on {}: Interview the artist",
+        ticket.reference
+    )));
+    assert_eq!(
+        f.core()
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .assigned_agent
+            .unwrap()
+            .id,
+        agent
+    );
+    assert!(
+        f.core()
+            .workspace_events_after(before, 10)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(f.chats.list(ChatListFilter::Active).unwrap().is_empty());
+    f.emit(EventKind::TextDelta {
+        turn: turn(),
+        item: NativeItemId::new("first-words"),
+        text: "I have the interview notes.".into(),
+    })
+    .await;
+    // Streamed text reaches list summaries when the host checkpoints it.
+    wait_until("the first words make the Today Chat visible", || {
+        f.chats
+            .list(ChatListFilter::Active)
+            .unwrap()
+            .iter()
+            .any(|chat| chat.id == started.chat_id)
+    })
+    .await;
+    let visible = f.chats.list(ChatListFilter::Active).unwrap();
+    let [chat] = visible.as_slice() else {
+        panic!("expected only the retried Chat, got {visible:?}");
+    };
+    assert_eq!(chat.id, started.chat_id);
+    assert_eq!(chat.today_todo_id.as_deref(), Some(started.row.as_str()));
+    let replayed = f.chats.give_today(retry).await.unwrap();
+    assert_eq!(replayed.chat_id, started.chat_id);
+    assert_eq!(f.submitted().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_bare_app_preserves_assignment_and_sends_text_without_making_a_ticket() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    f.core()
+        .assign_agent_to_start(&ticket.reference, &agent, None)
+        .unwrap();
+    let codex = today::Recipient::App { id: "codex".into() };
+    let linked = today_start(
+        &f,
+        TodayTarget::ticket(&ticket.reference),
+        None,
+        codex.clone(),
+    );
+    f.chats.give_today(linked).await.unwrap();
+    settle().await;
+    f.end_turn().await;
+    let text = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Call the printer".into(),
+        },
+        Some("Ask for Ava"),
+        codex,
+    );
+    let before_text = f.core().workspace_event_head().unwrap();
+    let personal = f.chats.give_today(text).await.unwrap();
+    settle().await;
+    assert!(f.core().chat(&personal.chat_id).unwrap().links.is_empty());
+    assert!(
+        f.submitted()
+            .last()
+            .unwrap()
+            .contains("Call the printer\n\nAsk for Ava")
+    );
+    assert_eq!(
+        f.core()
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .assigned_agent
+            .unwrap()
+            .id,
+        agent
+    );
+    assert!(
+        f.core()
+            .workspace_events_after(before_text, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_chat_uses_a_scratch_folder_when_the_project_folder_is_missing() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let folder = f.dir.path().join("missing");
+    std::fs::create_dir(&folder).unwrap();
+    let project = f
+        .core()
+        .create_project("Paper", &folder.to_string_lossy())
+        .unwrap();
+    f.core()
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                project_id: Some(Some(project.id)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    std::fs::remove_dir(folder).unwrap();
+    let input = today_start(
+        &f,
+        TodayTarget::ticket(&ticket.reference),
+        None,
+        today::Recipient::Agent { id: agent },
+    );
+    let started = f.chats.give_today(input).await.unwrap();
+    assert!(started.notice.unwrap().contains("scratch folder"));
+    assert!(f.core().chat(&started.chat_id).unwrap().folder_managed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_second_agent_gets_its_own_git_worktree_or_a_warning_in_a_shared_folder() {
+    use ticketd_core::today::TodayTarget;
+    for git in [true, false] {
+        let f = Fixture::new().await;
+        let folder = f.dir.path().join("paper");
+        if git {
+            init_worktree_project(&folder);
+        } else {
+            std::fs::create_dir(&folder).unwrap();
+        }
+        let project = f
+            .core()
+            .create_project("Paper", &folder.to_string_lossy())
+            .unwrap();
+        let codex = today::Recipient::App { id: "codex".into() };
+        let input = |title| {
+            let ticket = f.core().create_ticket(title).unwrap();
+            f.core()
+                .change_ticket(
+                    &ticket.reference,
+                    ticketd_core::TicketPatch {
+                        project_id: Some(Some(project.id.clone())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            today_start(
+                &f,
+                TodayTarget::ticket(ticket.reference),
+                None,
+                codex.clone(),
+            )
+        };
+        let first = f.chats.give_today(input("First ticket")).await.unwrap();
+        settle().await;
+        assert_eq!(f.chats.live(&first.chat_id).activity, Activity::Working);
+        let second = f.chats.give_today(input("Second ticket")).await.unwrap();
+        settle().await;
+        let original = f.core().chat(&first.chat_id).unwrap();
+        let later = f.core().chat(&second.chat_id).unwrap();
+        if git {
+            assert_ne!(original.execution_folder, later.execution_folder);
+            assert!(
+                f.core()
+                    .chat_worktree_id(&second.chat_id)
+                    .unwrap()
+                    .is_some()
+            );
+            assert_eq!(second.notice, Some("Starting in its own worktree"));
+        } else {
+            assert_eq!(original.execution_folder, later.execution_folder);
+            assert!(second.notice.unwrap().contains("sharing this folder"));
+        }
+    }
 }

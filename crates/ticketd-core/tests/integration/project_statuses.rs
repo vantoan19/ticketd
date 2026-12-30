@@ -100,6 +100,45 @@ fn default() -> ProjectStatusEdit {
 }
 
 #[test]
+fn grouped_review_undo_restores_the_status_the_ticket_actually_left() {
+    let mut world = world();
+    world.add("Proof review", Status::InReview);
+    world.add("Legal review", Status::InReview);
+    world.add("Published", Status::Done);
+    world.edit("Published", default()).unwrap();
+    let reference = world.create("Release the press kit");
+    world.to(&reference, "Proof review");
+    let review = world.to(&reference, "Legal review");
+    world.workspace.act_as_local_person().unwrap();
+    let completed = world
+        .workspace
+        .change_ticket(
+            &reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                expected_status: Some(Status::InReview),
+                expected_status_history_number: review.status_history_number,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(shown(&completed), is(Status::Done, "Published"));
+    let restored = world
+        .workspace
+        .change_ticket(
+            &reference,
+            TicketPatch {
+                status: Some(Status::InReview),
+                expected_status: Some(Status::Done),
+                expected_status_history_number: completed.status_history_number,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(shown(&restored), is(Status::InReview, "Legal review"));
+}
+
+#[test]
 fn a_project_adds_orders_renames_and_colors_statuses_and_keeps_todo_and_done() {
     let mut world = world();
     let names = |world: &World| {

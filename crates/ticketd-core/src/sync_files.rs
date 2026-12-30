@@ -63,11 +63,14 @@ pub enum SyncKind {
     Automation,
     AgentMemory,
     RecordOrigin,
+    TodayTodo,
+    TodayTick,
+    ReviewDecision,
     Discussion,
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 23] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
@@ -87,6 +90,9 @@ impl SyncKind {
         Self::Automation,
         Self::AgentMemory,
         Self::RecordOrigin,
+        Self::TodayTodo,
+        Self::TodayTick,
+        Self::ReviewDecision,
         Self::Discussion,
     ];
 
@@ -113,6 +119,9 @@ impl SyncKind {
             Self::AgentMemory => "agent_memory",
             Self::RecordOrigin => "record_origin",
             Self::Discussion => "discussion",
+            Self::TodayTodo => "today_todo",
+            Self::TodayTick => "today_tick",
+            Self::ReviewDecision => "review_decision",
         }
     }
 
@@ -143,12 +152,16 @@ impl SyncKind {
             Self::AgentMemory => "agent_memories",
             Self::RecordOrigin => "record_origins",
             Self::Discussion => "discussions",
+            Self::TodayTodo => "today_todos",
+            Self::TodayTick => "today_ticks",
+            Self::ReviewDecision => "inbox_review_decisions",
         }
     }
 
     pub(crate) fn scan_table(self) -> &'static str {
         match self {
             Self::RecordOrigin => "portable_record_origins",
+            Self::ReviewDecision => "synced_review_decisions",
             _ => self.table(),
         }
     }
@@ -198,10 +211,13 @@ const FILE_FORMAT_WITH_WHITEBOARD_INSTRUCTIONS: i64 = 19;
 /// A ticket file that carries `project_status`, `assigned_agent` or `fields`.
 pub(crate) const FILE_FORMAT_WITH_TICKET_ENTRIES: i64 = 20;
 pub(crate) const FILE_FORMAT_WITH_WORKSPACE_STATUS: i64 = 21;
+pub(crate) const PROJECT_STATUS_SOURCE: &str = "status_source";
+/// The Today instructions Document, protected from readers that do not know its role.
+const FILE_FORMAT_WITH_TODAY_INSTRUCTIONS: i64 = 22;
+const FILE_FORMAT_WITH_STATUS_DAY: i64 = 23;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-pub(crate) const PROJECT_STATUS_SOURCE: &str = "status_source";
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_WORKSPACE_STATUS;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_STATUS_DAY;
 
 pub(crate) const PROJECT_STATUS: &str = "project_status";
 pub(crate) const DUPLICATE_RESTORE_PROJECT_STATUS: &str = "duplicate_restore_project_status";
@@ -832,6 +848,11 @@ const PLAN_EVENT: &[Field] = &[
 /// The whole record or passage is one field, so competing relocations are one review.
 /// `pinned` and `original_pin` place it in a File. They are carried as stored: a new
 /// kind of location needs nothing here.
+const REVIEW_DECISION: &[Field] = &[
+    ("dismissed", Type::Flag, true),
+    ("changed_at", Type::Time, true),
+    ("deferred_until", Type::Text, false),
+];
 const DISCUSSION: &[Field] = &[
     (
         "source_kind",
@@ -939,6 +960,8 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Part(SyncPartKind::Evidence) => (EVIDENCE, false),
         Block::Part(SyncPartKind::PlanEvent) => (PLAN_EVENT, false),
         Block::Record(SyncKind::Discussion) => (DISCUSSION, false),
+        Block::Record(SyncKind::TodayTodo | SyncKind::TodayTick) => (&[], true),
+        Block::Record(SyncKind::ReviewDecision) => (REVIEW_DECISION, false),
         Block::Part(SyncPartKind::Comment) => (COMMENT, true),
         Block::Part(SyncPartKind::Outcome) => (OUTCOME, true),
         Block::Part(SyncPartKind::ArtifactVersion) => (ARTIFACT_VERSION, false),
@@ -979,6 +1002,15 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::Document) if format >= FILE_FORMAT_WITH_DOCUMENT_ROLE => {
             DOCUMENT_ROLE
         }
+        _ => &[],
+    };
+    let status_day: &[Field] = match block {
+        Block::Record(SyncKind::RecordOrigin) if format >= FILE_FORMAT_WITH_STATUS_DAY => &[
+            ("today_day", Type::Text, false),
+            ("today_order", Type::Count, false),
+            ("today_wall_day", Type::Text, false),
+            ("today_predecessor", Type::Id, false),
+        ],
         _ => &[],
     };
     let presentation = match block {
@@ -1042,6 +1074,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
             .chain(agent_profile)
             .chain(agent_advisers)
             .chain(versioned_fields)
+            .chain(status_day)
             .chain(presentation)
             .chain(project_instructions)
             .chain(status_source)
@@ -1305,7 +1338,7 @@ fn expected(kind: Type) -> String {
         }
         Type::Guide => "a workflow guide GUID or \"trashed <GUID>\"".into(),
         Type::ProjectGuide => "a workflow guide GUID, \"none\" or \"trashed <GUID>\"".into(),
-        Type::DocumentRole => "workflow_guide, tickets, updates, documents, files, evidence, plans or whiteboards".into(),
+        Type::DocumentRole => "workflow_guide, tickets, updates, documents, files, evidence, plans, whiteboards or today".into(),
         Type::AutomationHarness => {
             let options: Vec<_> = HARNESS_DESCRIPTORS
                 .iter()
@@ -1569,12 +1602,21 @@ fn write_block(
         }
         Block::Record(SyncKind::Document)
             if text(fields, "role")
+                == Some(DocumentRole::Instructions(InstructionTopic::Today).as_str()) =>
+        {
+            FILE_FORMAT_WITH_TODAY_INSTRUCTIONS
+        }
+        Block::Record(SyncKind::Document)
+            if text(fields, "role")
                 == Some(DocumentRole::Instructions(InstructionTopic::Whiteboards).as_str()) =>
         {
             FILE_FORMAT_WITH_WHITEBOARD_INSTRUCTIONS
         }
         Block::Record(SyncKind::Ticket) if fields.keys().any(|name| is_ticket_entry(name)) => {
             FILE_FORMAT_WITH_TICKET_ENTRIES
+        }
+        Block::Record(SyncKind::RecordOrigin) if fields.contains_key("today_day") => {
+            FILE_FORMAT_WITH_STATUS_DAY
         }
         Block::Record(SyncKind::RecordOrigin)
             if ORIGIN_STATUS_IDS
@@ -2274,6 +2316,9 @@ impl SyncRecord {
             SyncKind::RecordOrigin => format!("{} origin ({})", field("record_kind"), self.id),
             SyncKind::WorkspaceInstructions => "Workflow guide".to_owned(),
             SyncKind::Discussion => format!("Discussion {}", self.id),
+            SyncKind::TodayTodo => format!("To-do {}", self.id),
+            SyncKind::TodayTick => format!("To-do tick {}", self.id),
+            SyncKind::ReviewDecision => format!("Review decision {}", self.id),
             SyncKind::Plan
             | SyncKind::Project
             | SyncKind::Board
@@ -2635,6 +2680,9 @@ impl SyncRecord {
         if self.kind == SyncKind::Artifact {
             crate::sync::artifacts::validate(self)?;
         }
+        if crate::today::sync::owns(self.kind) {
+            crate::today::sync::validate(self)?;
+        }
         if self.kind == SyncKind::RecordOrigin {
             provenance::validate_sync_record(self)?;
         }
@@ -2879,6 +2927,9 @@ fn read_record_with_vocab(
     }
     if kind == SyncKind::Artifact {
         return crate::sync::artifacts::read(c, id);
+    }
+    if crate::today::sync::owns(kind) {
+        return crate::today::sync::read(c, kind, id);
     }
     let mut record = read_record_inner(c, kind, id, true)?;
     if let Some(record) = &mut record {
@@ -3249,6 +3300,9 @@ fn read_record_inner(
             | SyncKind::Ticket => {
                 return Ok(None);
             }
+            SyncKind::TodayTodo | SyncKind::TodayTick | SyncKind::ReviewDecision => {
+                return Err(bad("expected a non-Today record"));
+            }
             SyncKind::Project => (
                 "SELECT name, archived,
                         CASE workflow_guide_mode
@@ -3260,11 +3314,12 @@ fn read_record_inner(
             ),
             SyncKind::RecordOrigin => (
                 "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
-                        channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id FROM record_origins WHERE id = ?1",
+                        channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id,
+                        today_day, CAST(today_order AS TEXT), today_wall_day, today_predecessor FROM record_origins WHERE id = ?1",
                 &[
                     "record_kind", "record_id", "ticket_id", "created_at", "actor", "device_label",
                     "checkout_label", "channel", "source_label", "from_status", "to_status", "work_action",
-                    "from_status_id", "to_status_id",
+                    "from_status_id", "to_status_id", "today_day", "today_order", "today_wall_day", "today_predecessor",
                 ],
             ),
             SyncKind::Document => (
@@ -3460,6 +3515,9 @@ fn read_record_inner(
         | SyncKind::Artifact
         | SyncKind::RecordOrigin
         | SyncKind::Discussion
+        | SyncKind::TodayTodo
+        | SyncKind::TodayTick
+        | SyncKind::ReviewDecision
         | SyncKind::Ticket => {}
     }
     let mut parts = Vec::new();
@@ -3999,7 +4057,10 @@ impl Apply<'_> {
             SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
             | SyncKind::AttachmentTags
-            | SyncKind::RecordOrigin => {
+            | SyncKind::RecordOrigin
+            | SyncKind::TodayTodo
+            | SyncKind::TodayTick
+            | SyncKind::ReviewDecision => {
                 return Err(bad("this record kind must be applied as a whole"));
             }
         }
@@ -4044,7 +4105,11 @@ impl Apply<'_> {
             None => None,
         };
         if old_project == project && old_kind == new_kind && old_status == status {
-            return Ok(());
+            return if kind == Status::Done && self.status_origin.is_some() {
+                crate::today::reconcile_today_ticket(c, id)
+            } else {
+                Ok(())
+            };
         }
         let shown = statuses::of_ticket(c, id)?.1;
         c.prepare_cached(
@@ -4057,7 +4122,7 @@ impl Apply<'_> {
             let now = statuses::of_ticket(c, id)?.1;
             history::set_status_ids(c, id, shown.as_deref(), now.as_deref())?;
         }
-        Ok(())
+        crate::today::reconcile_today_ticket(c, id)
     }
 
     fn write(&mut self, field: &str) -> Result<(), Error> {
@@ -4917,7 +4982,10 @@ impl Apply<'_> {
                 | SyncKind::AttachmentTags
                 | SyncKind::Artifact
                 | SyncKind::RecordOrigin
-                | SyncKind::Discussion => {}
+                | SyncKind::Discussion
+                | SyncKind::TodayTodo
+                | SyncKind::TodayTick
+                | SyncKind::ReviewDecision => {}
             }
         }
         if !self.defer_automation_check
@@ -5106,7 +5174,10 @@ impl Workspace {
             | SyncKind::TicketField
             | SyncKind::TicketFieldOption
             | SyncKind::ProjectField
-            | SyncKind::RecordOrigin => Error::NotFound(id.to_owned()),
+            | SyncKind::RecordOrigin
+            | SyncKind::TodayTodo
+            | SyncKind::TodayTick
+            | SyncKind::ReviewDecision => Error::NotFound(id.to_owned()),
             SyncKind::AutomationAgent => Error::AutomationAgentNotFound(id.to_owned()),
             SyncKind::AgentMemory => Error::AgentMemoryNotFound(id.to_owned()),
             SyncKind::Automation => Error::AutomationNotFound(id.to_owned()),
@@ -5370,6 +5441,10 @@ impl Workspace {
             ));
         }
         crate::write_scope::run(&self.connection, |transaction| {
+            if crate::today::sync::owns(record.kind) {
+                crate::today::sync::apply(transaction, record)?;
+                return Ok(Vec::new());
+            }
             if record.kind == SyncKind::RecordOrigin {
                 provenance::apply_sync_record(transaction, record)?;
                 return Ok(Vec::new());
@@ -5683,6 +5758,9 @@ automation_agent: name harness model turn_limit time_limit_minutes read_files ed
 ticket: ref title status project_status project assigned_agent fields plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore duplicate_restore_project_status tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation: name trashed
 record_origin: record_kind record_id ticket_id created_at actor device_label checkout_label channel source_label from_status to_status work_action
+today_todo:
+today_tick:
+review_decision: dismissed changed_at deferred_until
 <!-- ticketd:activity -->: reported_at updated_at agent document
 <!-- ticketd:evidence -->: kind name value created_at updated_at agent
 ";
@@ -5821,7 +5899,12 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "project_field: project field position on_cards types trashed workspace inherited position_override cards_override types_override\n",
         ).replace("ticket_field: name type\n", "ticket_field: name type workspace_protected\n")
          .replace("ticket_field_option: field name color position trashed\n", "ticket_field_option: field name color position trashed workspace_protected\n");
-        assert_eq!(LATEST_FILE_FORMAT, 21);
+        // Format 22 adds the Today instructions role without adding a field.
+        let format_23 = format_21.replace(
+            "to_status_id\n",
+            "to_status_id today_day today_order today_wall_day today_predecessor\n",
+        );
+        assert_eq!(LATEST_FILE_FORMAT, 23);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -5844,6 +5927,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (19, format_19.as_str()),
             (20, format_20.as_str()),
             (21, format_21.as_str()),
+            (22, format_21.as_str()),
+            (23, format_23.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,

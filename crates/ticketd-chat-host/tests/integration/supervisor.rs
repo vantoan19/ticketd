@@ -2554,6 +2554,7 @@ async fn incompatible_answers_leave_a_native_approval_waiting_for_its_option() {
                 id: "permission-option-7".to_owned(),
                 label: "Allow".to_owned(),
                 warning: None,
+                kind: None,
             }],
         },
         detail: None,

@@ -1096,7 +1096,7 @@ test("Sub-agent page removes header ticket chips while Details keeps its linked 
   }
 });
 
-test("Chat details v19 rail renders quiet 500 header, Files with typographic minus, always-visible PlanSplitBar, and Environment-style Context", async () => {
+test("Chat Details shows a regular-weight heading, file changes, plan progress, and context", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -1181,8 +1181,7 @@ test("Chat details v19 rail renders quiet 500 header, Files with typographic min
     name: "Chat details",
   });
   const heading = within(rail).getByRole("heading", { name: "Details" });
-  expect(heading.className).toContain("font-medium");
-  expect(heading.className).not.toContain("font-semibold");
+  expect(heading.classList.contains("font-normal")).toBe(true);
   expect(rail.querySelector(".rail-scroll")).toBeTruthy();
 
   const filesSection = within(rail).getByRole("region", { name: "Files" });

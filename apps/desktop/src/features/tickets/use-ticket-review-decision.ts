@@ -422,7 +422,7 @@ export function useTicketReviewDecision(
               });
         line.show({
           message: send
-            ? `Sent ${reference} back to ${statusWord(updated)}`
+            ? `Asked for a change on ${reference} · ${statusWord(updated)}`
             : `Moved ${reference} to ${statusWord(updated)}`,
           ...(undo && {
             undo: async () => {
@@ -484,16 +484,16 @@ export function useTicketReviewDecision(
         const failure = describeFailure(
           reason,
           retainingNote
-            ? "save the Send back note"
+            ? "save the Ask for a change note"
             : send
-              ? `send ${reference} back`
+              ? `ask for a change on ${reference}`
               : `move ${reference} to Done`,
         );
         if (failure.code === "conflict") await retry();
         line.show({
           tone: "error",
           message: retainingNote
-            ? `${failure.title}. The note is still available in Send back.`
+            ? `${failure.title}. The note is still available in Ask for a change.`
             : `${failure.title}. ${failure.sentence}`,
           details: failure.details,
           ...(failure.action === "retry" && {
@@ -512,7 +512,8 @@ export function useTicketReviewDecision(
       if (current?.reviewNumber !== reviewNumber || !current.brief.trim()) {
         line.show({
           tone: "error",
-          message: "Open Send back to review the saved note before sending.",
+          message:
+            "Open Ask for a change to review the saved note before sending.",
         });
         return;
       }

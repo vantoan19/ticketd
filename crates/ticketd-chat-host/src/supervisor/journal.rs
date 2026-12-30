@@ -1141,7 +1141,7 @@ impl Supervisor {
                     .map(|unattended| unattended.settings.run_id.clone());
                 self.read_workspace_within(CLOSE_TIMEOUT, move |core| match run_id {
                     Some(run_id) => core
-                        .automation_chat_owned_by_run(&chat_id, &run_id)
+                        .unattended_chat_owned_by_run(&chat_id, &run_id)
                         .map(|_| ()),
                     None => core.chat(&chat_id).map(|_| ()),
                 })

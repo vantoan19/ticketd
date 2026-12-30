@@ -43,10 +43,13 @@ pub enum RecordKind {
     ProjectField,
     RecordOrigin,
     Discussion,
+    TodayTodo,
+    TodayTick,
+    ReviewDecision,
 }
 
 impl RecordKind {
-    pub(super) fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Ticket => "ticket",
             Self::TicketTagLayout => "ticket_tag_layout",
@@ -69,6 +72,9 @@ impl RecordKind {
             Self::ProjectField => "project_field",
             Self::RecordOrigin => "record_origin",
             Self::Discussion => "discussion",
+            Self::TodayTodo => "today_todo",
+            Self::TodayTick => "today_tick",
+            Self::ReviewDecision => "review_decision",
         }
     }
 }
@@ -97,6 +103,9 @@ impl FromSql for RecordKind {
             "project_field" => Ok(Self::ProjectField),
             "record_origin" => Ok(Self::RecordOrigin),
             "discussion" => Ok(Self::Discussion),
+            "today_todo" => Ok(Self::TodayTodo),
+            "today_tick" => Ok(Self::TodayTick),
+            "review_decision" => Ok(Self::ReviewDecision),
             _ => Err(rusqlite::types::FromSqlError::InvalidType),
         }
     }
@@ -231,14 +240,20 @@ fn append_capture_table_sql(sql: &mut String, table: &str, kind: RecordKind, own
     } else {
         "UPDATE"
     };
+    // Legacy review cycles use a ticket GUID plus a local history number.
+    let (new_filter, old_filter) = if table == "inbox_review_decisions" {
+        (" AND length(NEW.id) = 36", " AND length(OLD.id) = 36")
+    } else {
+        ("", "")
+    };
     let _ = writeln!(
         sql,
         "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_insert AFTER INSERT ON \"{table}\"
-             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
+             WHEN (SELECT applying FROM sync_capture) = 0{new_filter} BEGIN {new} END;
          CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_update AFTER {update} ON \"{table}\"
-             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old}{new} END;
+             WHEN (SELECT applying FROM sync_capture) = 0{new_filter} BEGIN {old}{new} END;
          CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_delete AFTER DELETE ON \"{table}\"
-             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old} END;"
+             WHEN (SELECT applying FROM sync_capture) = 0{old_filter} BEGIN {old} END;"
     );
 }
 

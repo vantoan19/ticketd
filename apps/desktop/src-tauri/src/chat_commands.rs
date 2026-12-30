@@ -255,6 +255,8 @@ pub fn watch_overview(app: &AppHandle) {
         let mut labels = LabelWatch::new(None);
         let mut sub_agent_links = SubAgentLinkWatch::new(None);
         let mut notifier = Notifier::default();
+        let mut native_overview = None;
+        let mut next_attention_read = Instant::now() + Duration::from_secs(60);
         // Run startup Project refresh, initial overview bundle, and settled answer recovery
         // under one blocking closure sharing a single Workspace handle.
         let startup = {
@@ -271,23 +273,21 @@ pub fn watch_overview(app: &AppHandle) {
             .and_then(Result::err)
             .map(|_| Instant::now() + OVERVIEW_INTERVAL);
         // The first reading sets what is already there; nothing in it is announced.
-        let sent = if let Some(Ok(bundle)) = &initial_bundle {
-            notify(&app, &chats, &mut notifier, &bundle.rows);
-            shown = Some((bundle.rows.clone(), bundle.trashed.clone()));
-            set_badge(&app, bundle.overview.app_icon);
-            tray::update_chat_overview(&app, &bundle.overview);
-            Some(emit_overview(
-                &app,
-                bundle.overview.clone(),
-                bundle.ticket_agents.as_ref(),
-            ))
-        } else {
-            None
+        let (sent, current, current_sub_links) = match initial_bundle {
+            Some(Ok(bundle)) => {
+                let rows = Arc::new(bundle.rows);
+                notify(&app, &chats, &mut notifier, &rows);
+                shown = Some((rows, bundle.trashed));
+                publish_native_attention(&app, &mut native_overview, &bundle.overview);
+                let sent = Some(emit_overview(
+                    &app,
+                    bundle.overview,
+                    bundle.ticket_agents.as_ref(),
+                ));
+                (sent, bundle.ticket_agents, bundle.sub_agent_links)
+            }
+            _ => (None, None, None),
         };
-        let (current, current_sub_links) = initial_bundle
-            .and_then(Result::ok)
-            .map(|bundle| (bundle.ticket_agents, bundle.sub_agent_links))
-            .unwrap_or((None, None));
         labels.after_overview(current, sent);
         let mut label_retry = labels
             .retry_due()
@@ -337,17 +337,36 @@ pub fn watch_overview(app: &AppHandle) {
                     Wake::Workspace
                 }
                 () = sleep_until(quiet) => Wake::Chat,
+                () = sleep_until(Some(next_attention_read)) => {
+                    // Only time-based badge eligibility can change without a write.
+                    next_attention_read = Instant::now() + Duration::from_secs(60);
+                    if let Some((rows, _)) = &shown {
+                        let chats = chats.clone();
+                        let rows = Arc::clone(rows);
+                        if let Ok(Ok(overview)) =
+                            blocking(move || chats.inbox_overview(&rows)).await
+                        {
+                            publish_native_attention(&app, &mut native_overview, &overview);
+                        }
+                    }
+                    continue;
+                }
             };
             let projects_changed = match wake {
                 Wake::Workspace => {
                     // Combine answer publishing, Project refresh, ticket agent labels,
-                    // sub-agent links, and conditional overview calculation into one
-                    // blocking closure sharing a single Workspace handle.
+                    // sub-agent links, native inbox attention, and conditional overview
+                    // calculation into one blocking closure sharing a single Workspace handle.
                     let chats = chats.clone();
+                    let shown_rows = shown.as_ref().map(|(rows, _)| Arc::clone(rows));
                     let refresh = blocking(move || {
-                        let step = chats.watch_workspace_refresh(|current, current_sub_links| {
-                            labels.changed(current) || sub_agent_links.changed(current_sub_links)
-                        });
+                        let step = chats.watch_workspace_refresh(
+                            shown_rows.as_deref().map(Vec::as_slice),
+                            |current, current_sub_links| {
+                                labels.changed(current)
+                                    || sub_agent_links.changed(current_sub_links)
+                            },
+                        );
                         (labels, sub_agent_links, step)
                     })
                     .await;
@@ -367,6 +386,9 @@ pub fn watch_overview(app: &AppHandle) {
                         }
                     };
                     if !projects_changed {
+                        if let Some(native) = &step.native_overview {
+                            publish_native_attention(&app, &mut native_overview, native);
+                        }
                         let overview = step.overview;
                         announce_refresh(
                             &mut labels,
@@ -452,7 +474,7 @@ pub fn watch_overview(app: &AppHandle) {
             };
             let (overview, rows, trashed, current, current_sub_links) = (
                 bundle.overview,
-                bundle.rows,
+                Arc::new(bundle.rows),
                 bundle.trashed,
                 bundle.ticket_agents,
                 bundle.sub_agent_links,
@@ -463,10 +485,9 @@ pub fn watch_overview(app: &AppHandle) {
             // Lists are fetched again on this event, so it fires only when a row or the
             // counts would read differently; a text checkpoint alone changes neither.
             let mut sent = None;
+            publish_native_attention(&app, &mut native_overview, &overview);
             if shown.as_ref() != Some(&digest) || announced {
                 shown = Some(digest);
-                tray::update_chat_overview(&app, &overview);
-                set_badge(&app, overview.app_icon);
                 sent = Some(emit_overview(&app, overview, current.as_ref()));
             }
             labels.after_overview(current, sent);
@@ -493,6 +514,19 @@ pub struct ChatOverview<T> {
     #[serde(flatten)]
     counts: Overview,
     ticket_agents: Option<T>,
+}
+
+fn publish_native_attention(app: &AppHandle, previous: &mut Option<Overview>, overview: &Overview) {
+    if previous.as_ref().is_some_and(|saved| {
+        saved.app_icon == overview.app_icon
+            && saved.tray_attention == overview.tray_attention
+            && saved.working == overview.working
+    }) {
+        return;
+    }
+    tray::update_chat_overview(app, overview);
+    set_badge(app, overview.app_icon);
+    *previous = Some(overview.clone());
 }
 
 fn emit_overview(app: &AppHandle, counts: Overview, ticket_agents: Option<&LabelDigest>) -> bool {
@@ -675,6 +709,33 @@ pub fn chat_set_notify(bridge: State<'_, ChatBridge>, enabled: bool) {
 #[tauri::command]
 pub async fn chat_mark_read(bridge: State<'_, ChatBridge>, chat_id: String) -> Outcome<()> {
     bridge.chats.mark_read(&chat_id).await
+}
+
+#[tauri::command]
+pub async fn chat_dismiss_turn_attention(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    turn_id: String,
+    undo: Option<bool>,
+) -> Outcome<()> {
+    match undo {
+        Some(undo) => {
+            bridge
+                .chats
+                .change_turn_attention(&chat_id, turn_id, Some(undo))
+                .await
+        }
+        None => bridge.chats.dismiss_turn_attention(&chat_id, turn_id).await,
+    }
+}
+
+#[tauri::command]
+pub async fn chat_continue_interrupted(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    turn_id: String,
+) -> Outcome<()> {
+    bridge.chats.continue_interrupted(&chat_id, &turn_id).await
 }
 
 /// The person read the transcript through `item_id`; the New marker goes after it.
@@ -941,6 +1002,20 @@ pub async fn chat_send(
             &excluded.unwrap_or_default(),
             &notes.unwrap_or_default(),
         )
+        .await
+}
+
+#[tauri::command]
+pub async fn chat_retry_message(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    turn_id: String,
+    message_id: String,
+    attachment_ids: Vec<String>,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .retry_message(&chat_id, &turn_id, &message_id, &attachment_ids)
         .await
 }
 
@@ -1542,12 +1617,15 @@ fn page_close_keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -
 
 fn chat_close_action(bridge: &ChatBridge) -> CloseAction {
     let (stopping, automations_on, continues_scheduled) = bridge.chats.close_check();
-    close_action(stopping, automations_on || continues_scheduled)
+    close_action(
+        stopping,
+        automations_on || continues_scheduled || bridge.chats.weekday_planning_enabled(),
+    )
 }
 
 fn cached_chat_close_action(bridge: &ChatBridge) -> CloseAction {
-    let (stopping, automations_on, continues_scheduled) = bridge.chats.cached_close_check();
-    close_action(stopping, automations_on || continues_scheduled)
+    let (stopping, keeps_running_flags) = bridge.chats.cached_close_check();
+    close_action(stopping, keeps_running_flags)
 }
 
 /// Fires scheduled usage-limit continuations once they come due (including overdue ones
@@ -1969,6 +2047,8 @@ command_family![
     chat_overview: blocking,
     chat_set_notify,
     chat_mark_read,
+    chat_dismiss_turn_attention,
+    chat_continue_interrupted,
     chat_read_through: blocking,
     chat_folder_project: blocking,
     chat_worktree_branch_choices: blocking,
@@ -1993,6 +2073,7 @@ command_family![
     chat_earlier,
     chat_close,
     chat_send,
+    chat_retry_message,
     chat_capture_attachment: blocking,
     chat_export_attachment: blocking,
     chat_attachment_preview: blocking,

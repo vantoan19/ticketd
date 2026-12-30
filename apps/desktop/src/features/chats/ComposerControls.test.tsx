@@ -110,22 +110,7 @@ const css = readFileSync(join(__dirname, "chats.css"), "utf8").replace(
   /\/\*[\s\S]*?\*\//g,
   "",
 );
-/** The widest composer, in px, whose container query holds a rule for `selector`. */
-const hiddenBelow = (selector: string) => {
-  const widths = [
-    ...css.matchAll(/@container \(max-width: (\d+)px\) \{([\s\S]*?\n)\}\n/g),
-  ]
-    .filter((block) => (block[2] ?? "").includes(selector))
-    .map((block) => Number(block[1]));
-  return widths[0];
-};
-
-test("the effort's word yields at 719px before Permissions drops its label at 510px, keeping the model name readable at 1280px", () => {
-  const permission = hiddenBelow(".chat-permission-label");
-  const word = hiddenBelow(".chat-control-effort");
-  expect(word).toBe(719);
-  expect(word).toBeGreaterThan(permission ?? 0);
-  expect(permission).toBe(510);
+test("the model name keeps more room than the effort label when the controls shrink", () => {
   expect(css).toMatch(
     /\.chat-controls > \[data-control="permission"\]\s*\{[^}]*flex:\s*none;/,
   );

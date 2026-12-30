@@ -12,11 +12,7 @@ import { useDeliberatePress } from "@/features/agents/use-deliberate-press";
 import { useOpenItem } from "@/features/agents/use-open-item";
 import { ChatError, useChatClient } from "@/features/chats/client";
 import { draftOf } from "@/features/chats/drafts";
-import {
-  isDenyOption,
-  isPlainApproval,
-  type PendingRequest,
-} from "@/features/chats/model";
+import { isPlainApproval, type PendingRequest } from "@/features/chats/model";
 import {
   REQUEST_CLOSED,
   useRequestAnswer,
@@ -290,7 +286,9 @@ function Approval({
   const command = request.command || request.subject;
   const lines = command?.split("\n") ?? [];
   const more = lines.length - COMMAND_LINES;
-  const primary = request.options.find((option) => !isDenyOption(option));
+  const primary = request.options.find(
+    (option) => option.approval_scope === "allow_once",
+  );
   const failure = error?.failure ?? (closed ? REQUEST_CLOSED : null);
   return (
     <>

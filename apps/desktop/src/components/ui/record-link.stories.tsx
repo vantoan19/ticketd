@@ -8,7 +8,7 @@ function TicketMention({
   variant,
 }: {
   gone: boolean;
-  variant: "context" | "row" | "prose";
+  variant: "context" | "row" | "result" | "prose";
 }) {
   const [opened, setOpened] = useState(false);
   return (
@@ -41,13 +41,16 @@ const meta = {
     docs: {
       description: {
         component:
-          "Use RecordLink to open a record from prose, a structured row or a compact context trail. Tab to the link and press Enter. Use Reference alone for a read-only identifier. Keep missing records readable with gone to avoid an inert button. [RecordLink source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/record-link.tsx) · [Reference source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/reference.tsx)",
+          "Use RecordLink to open a record from prose, a structured row, a result with its own icon and metadata, or a compact context trail. Tab to the link and press Enter. Use Reference alone for a read-only identifier. Keep missing records readable with gone to avoid an inert button. [RecordLink source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/record-link.tsx) · [Reference source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/reference.tsx)",
       },
     },
   },
   args: { gone: false, variant: "prose" },
   argTypes: {
-    variant: { control: "radio", options: ["prose", "row", "context"] },
+    variant: {
+      control: "radio",
+      options: ["prose", "row", "result", "context"],
+    },
   },
 } satisfies Meta<typeof TicketMention>;
 export default meta;

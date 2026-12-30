@@ -6,7 +6,7 @@ import { placeBesideRow } from "@/components/ui/context-menu-anchor";
 import { MenuPartsProvider } from "@/components/ui/menu-parts";
 import { setSyncMotionFeatures } from "@/components/ui/motion-loader";
 import { resetOverlayObserverForTests } from "@/components/ui/tooltip";
-import { clearTrashedDocumentCache } from "@/features/markdown/MarkdownDocument";
+import { clearTrashedDocumentCache } from "@/features/markdown/trashed-document-cache";
 import { clearMainObjectViewMemory } from "@/features/tabs/record-tab-navigation";
 import {
   createContextParts,

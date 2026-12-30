@@ -100,9 +100,16 @@ const targets: {
   key?: ShortcutId;
   alias?: string;
 }[] = [
+  { id: "today", label: "Today", icon: "Calendar", key: "go-today" },
   { id: "inbox", label: "Inbox", icon: "Inbox", key: "go-inbox" },
   { id: "all", label: "All tickets", icon: "ListTodo", key: "go-all" },
   { id: "ready", label: "Ready", icon: "CircleCheck", key: "go-ready" },
+  {
+    id: "progress",
+    label: "In progress",
+    icon: "CirclePlay",
+    key: "go-progress",
+  },
   { id: "chats", label: "Chats", icon: "MessagesSquare", key: "go-chats" },
   { id: "agents", label: "Agents", icon: "Bot" },
   { id: "automations", label: "Automations", icon: "Workflow" },
@@ -304,6 +311,7 @@ export function CommandPalette({
   workspaceGraphActive = false,
   create,
   createDisabledReason,
+  addTicketToToday,
   open,
   onOpenChange,
   go,
@@ -346,6 +354,7 @@ export function CommandPalette({
   workspaceGraphActive?: boolean;
   create: (kind: "ticket" | "capture" | "chat" | "plan") => void;
   createDisabledReason: string | null;
+  addTicketToToday?: (reference: string) => void;
   initialTicket: BrowseTicket | null;
   reference: string | null;
   initialScope: TicketCommandScope | null;
@@ -990,6 +999,25 @@ export function CommandPalette({
                       run={run}
                     />
                   )}
+                  {addTicketToToday &&
+                    !createDisabledReason &&
+                    matches("Add to Today") && (
+                      <CommandItem
+                        value="add-to-today"
+                        shortcutId="ticket-add-today"
+                        onSelect={() =>
+                          run(() => addTicketToToday(actions.ticket!.reference))
+                        }
+                      >
+                        <DesktopIcon name="Calendar" />
+                        <span className="flex-1">
+                          <CommandMatch text="Add to Today" query={filter} />
+                        </span>
+                        <CommandShortcut aria-hidden="true">
+                          {shortcutLabel("ticket-add-today")}
+                        </CommandShortcut>
+                      </CommandItem>
+                    )}
                   {matches("copy reference") && (
                     <CommandItem
                       value="copy-reference"
@@ -1353,6 +1381,7 @@ export function CommandPalette({
                     .filter(
                       (target) =>
                         matches(target.label) ||
+                        matches("Go to " + target.label) ||
                         (target.alias && matches(target.alias)),
                     )
                     .map((target) => {

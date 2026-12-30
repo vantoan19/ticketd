@@ -33,6 +33,9 @@ const ICONS: Record<SyncPendingItem["kind"], DesktopIconName> = {
   record_origin: "FileText",
   artifact: "Box",
   discussion: "MessageSquare",
+  today_todo: "ListTodo",
+  today_tick: "CheckSquare",
+  review_decision: "Inbox",
 };
 
 /** `count` is how many uploads wait; `pending` may list only the first of them. */

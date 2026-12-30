@@ -1,3 +1,10 @@
+import { planningClient, todayClient } from "@/lib/api/today";
+import { TodayQueueHint } from "@/features/today/TodayQueueHint";
+import { describeFailure } from "@/lib/api/describe-failure";
+import {
+  TodayMenusContext,
+  TodayWorkNavigation,
+} from "@/features/today/today-context";
 import {
   ARTIFACTS_PLACE_KEY,
   freshArtifactsPlace,
@@ -61,6 +68,8 @@ import {
   type ContextGraph as GraphData,
 } from "@/lib/api/client";
 import { countsClient, type SidebarCounts } from "@/lib/api/counts";
+import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
+import { workingRows } from "@/features/today/today-working-model";
 import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
 import { LazyTicketPage } from "@/features/tickets/LazyTicketPage";
 import { LazyTicketDetails } from "@/features/tickets/LazyTicketDetails";
@@ -299,6 +308,9 @@ const renderChatTab: NonNullable<
       {...(owner.kind === "board" && { boardId: owner.id })}
     />
   ) : null;
+const Today = lazyView(() =>
+  import("@/features/today/Today").then((module) => module.Today),
+);
 const Inbox = lazyView(() =>
   import("@/features/tickets/Inbox").then((module) => module.Inbox),
 );
@@ -360,6 +372,7 @@ const TIER1_PREFETCH: readonly PreloadableView[] = [
   LazyTicketPage,
   CommandPalette,
   CreateTicketDialog,
+  Today,
 ];
 const PREFETCH_GAP_MS = 150;
 
@@ -395,6 +408,8 @@ function viewsForDestination(
       return [AutomationsView];
     case "workflow":
       return [WorkflowPage];
+    case "today":
+      return [Today];
     case "inbox":
       return [Inbox];
     case "tickets":
@@ -544,6 +559,8 @@ function PagePalette({
 }
 
 function AppContent() {
+  const inboxAttention = useInboxAttention();
+  const [todayWork, setTodayWork] = useState<{ reference: string }>();
   const workspaceReplaced = useReplaced();
   const [chatWorkspace, setChatWorkspace] = useState(0);
   const pageZoom = usePageZoom();
@@ -970,6 +987,7 @@ function AppContent() {
   }, [workspaceProblem]);
   const workspace = useTicketWorkspace(nav.goTo, setCreating, {
     places: nav.places,
+    queueCounts: counts,
     active: shownView === "tickets",
     // Opening beside the Inbox Chat is a history step tied to that Chat;
     // triage list selection itself keeps Inbox as the place.
@@ -1136,10 +1154,23 @@ function AppContent() {
       (firstCreated &&
         workspace.tickets.length === 0 &&
         !workspace.refreshFailed));
+  // Writes made outside a ticket's page (the palette, bulk edits) report to the
+  // Ticket reads, so the loaded List and an open ticket show them at once.
+  const reportChange = useTicketChanged();
   const createTicket = async (...args: Parameters<typeof create>) => {
     if (firstRun) setFirstCreated(true);
     try {
-      return await create(...args);
+      const reference = await create(...args);
+      if (createSeed?.todayRow) {
+        await todayClient.convert(
+          createSeed.todayRow,
+          reference,
+          `today:${args[7] ?? reference}`,
+        );
+        await reportChange();
+        setCreateSeed(null);
+      }
+      return reference;
     } catch (reason) {
       setFirstCreated(false);
       throw reason;
@@ -1163,6 +1194,29 @@ function AppContent() {
     workspaceInfo.documents === 0 &&
     workspaceInfo.projects === 0 &&
     workspaceInfo.active_plans === 0;
+  const [hintDay, setHintDay] = useState<string | null>(null);
+  const { startToday } = nav;
+  const settledLaunch = useRef(false);
+  useEffect(() => {
+    if (!infoRead || settledLaunch.current) return;
+    if (looksNew) {
+      settledLaunch.current = true;
+      return;
+    }
+    let current = true;
+    void planningClient.migrationHint().then(
+      (settings) => {
+        if (!current) return;
+        settledLaunch.current = true;
+        setHintDay(settings.migration_hint_day ?? null);
+        if (settings.start_on_today !== false) startToday();
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [infoRead, looksNew, startToday]);
   const firstRunScope =
     projects.length === 0 &&
     plans.length === 0 &&
@@ -1193,11 +1247,20 @@ function AppContent() {
         )));
   const hideForFirstRunPending = firstRunPending && !coldStartTicketSkeleton;
   const goTo = (target: GoTo) => {
-    if (target === "all" || target === "ready" || target === "trash") {
+    if (
+      target === "all" ||
+      target === "ready" ||
+      target === "progress" ||
+      target === "trash"
+    ) {
       scope(target);
       nav.goTo("tickets");
     } else openView(target);
   };
+  function showTodayWork(reference: string) {
+    setTodayWork({ reference });
+    openView("today");
+  }
   function actionReference() {
     const focused =
       document.activeElement instanceof Element
@@ -1228,12 +1291,48 @@ function AppContent() {
   function openTicketUpdate() {
     if (workspace.selected) requestTicketUpdate(workspace.selected);
   }
+  function addTicketToToday(reference: string) {
+    void todayClient
+      .list()
+      .then(
+        (list) => {
+          if (
+            workingRows(list, inboxAttention, [], Date.now()).some(
+              ({ tickets }) => tickets.has(reference),
+            )
+          ) {
+            showTodayWork(reference);
+            return;
+          }
+          return todayClient.write({
+            operation: "add",
+            target: { type: "record", kind: "ticket", id: reference },
+          });
+        },
+        () =>
+          todayClient.write({
+            operation: "add",
+            target: { type: "record", kind: "ticket", id: reference },
+          }),
+      )
+      .then(
+        () => reportChange(),
+        (reason: unknown) => {
+          const failure = describeFailure(reason, "add the ticket to Today");
+          workspace.setError(`${failure.title}. ${failure.sentence}`);
+        },
+      );
+  }
   useCommandKeys(
     () => openPalette(),
     goTo,
     (event) => {
       const reference = actionReference();
       if (!reference) return false;
+      if (matchesShortcut(event, "ticket-add-today") && !createDisabledReason) {
+        addTicketToToday(reference);
+        return true;
+      }
       const action = ticketCommandActions.find((action) =>
         matchesShortcut(event, action.shortcut),
       );
@@ -1290,9 +1389,6 @@ function AppContent() {
       });
     }
   };
-  // Writes made outside a ticket's page (the palette, bulk edits) report to the
-  // Ticket reads, so the loaded List and an open ticket show them at once.
-  const reportChange = useTicketChanged();
   const pendingSourceSetup =
     projectSource?.mode === "setup" ? projectSource : null;
   const scopedProject = projects.find((item) => item.id === navigation.project);
@@ -1316,6 +1412,9 @@ function AppContent() {
     },
     onOpenChats: () => {
       openView("chats");
+    },
+    onOpenInbox: () => {
+      openView("inbox");
     },
     onOpenSettings: (section) => {
       openView("settings");
@@ -1754,6 +1853,7 @@ function AppContent() {
           }}
         >
           <ShellNavigation
+            showTodayWork={showTodayWork}
             setup={{
               newTicket: (trigger) => {
                 createTriggerRef.current = trigger;
@@ -2119,6 +2219,7 @@ function AppContent() {
                                       resolveReturnFocus={resolvePaletteFocus}
                                       onOpenChange={setPaletteOpen}
                                       go={goTo}
+                                      addTicketToToday={addTicketToToday}
                                       openAgent={(agentId) =>
                                         openAgents({ page: "home", agentId })
                                       }
@@ -2930,6 +3031,97 @@ function AppContent() {
                                                 </ChatFeatureWhileShown>
                                               </div>
                                             )}
+                                            {shownView === "today" &&
+                                              shownGraphOrigin === null &&
+                                              !hideForFirstRunPending && (
+                                                <Today
+                                                  onNewAgent={() =>
+                                                    openAgents({
+                                                      page: "new",
+                                                      planning: true,
+                                                    })
+                                                  }
+                                                  migrationHint={(day) =>
+                                                    hintDay === day && (
+                                                      <TodayQueueHint
+                                                        onDismiss={() =>
+                                                          setHintDay(null)
+                                                        }
+                                                        onShow={() =>
+                                                          goTo("all")
+                                                        }
+                                                      />
+                                                    )
+                                                  }
+                                                  focusWork={todayWork}
+                                                  projects={projects}
+                                                  plans={plans}
+                                                  onOpenRecord={({
+                                                    kind,
+                                                    id,
+                                                  }) => {
+                                                    switch (kind) {
+                                                      case "ticket":
+                                                        nav.openRecord(
+                                                          "tickets",
+                                                          {
+                                                            key: ticketsKey,
+                                                            record: id,
+                                                          },
+                                                        );
+                                                        break;
+                                                      case "plan":
+                                                        scope("all", "all", id);
+                                                        break;
+                                                      case "chat":
+                                                        nav.openRecord(
+                                                          "chats",
+                                                          {
+                                                            key: id,
+                                                            record: null,
+                                                          },
+                                                        );
+                                                        chat.requestChat({
+                                                          kind: "open",
+                                                          chatId: id,
+                                                          retention: "active",
+                                                        });
+                                                        break;
+                                                      case "document":
+                                                        setDocumentTarget({
+                                                          id,
+                                                          key: ++documentTargetKey.current,
+                                                        });
+                                                        nav.openRecord(
+                                                          "documents",
+                                                          { record: id },
+                                                        );
+                                                        break;
+                                                      case "artifact":
+                                                        nav.openRecord(
+                                                          "artifacts",
+                                                          { record: id },
+                                                        );
+                                                        break;
+                                                      case "whiteboard":
+                                                        nav.openRecord(
+                                                          "whiteboards",
+                                                          { record: id },
+                                                        );
+                                                        break;
+                                                    }
+                                                  }}
+                                                  disabledReason={
+                                                    createDisabledReason
+                                                  }
+                                                  onOpenTicket={(reference) =>
+                                                    nav.openRecord("tickets", {
+                                                      key: ticketsKey,
+                                                      record: reference,
+                                                    })
+                                                  }
+                                                />
+                                              )}
                                             {shownView === "agents" && (
                                               <div
                                                 className="context-view-wrapper"
@@ -2948,6 +3140,29 @@ function AppContent() {
                                                       preparedPlace.key,
                                                     )}
                                                     onRoute={openAgents}
+                                                    onPlanningAgent={async (
+                                                      agent,
+                                                    ) => {
+                                                      const settings =
+                                                        await planningClient.settings();
+                                                      const harness =
+                                                        agent.runs_with.harness;
+                                                      await planningClient.settings(
+                                                        {
+                                                          ...settings,
+                                                          helper: {
+                                                            kind: "agent",
+                                                            id: agent.id,
+                                                          },
+                                                          fallback_app: harness,
+                                                          weekday:
+                                                            settings.weekday &&
+                                                            harness !==
+                                                              "antigravity",
+                                                        },
+                                                      );
+                                                      openView("today");
+                                                    }}
                                                     onOpenChats={() =>
                                                       openView("chats")
                                                     }
@@ -3285,11 +3500,13 @@ function PageNavigation({
 
 /** The shell's two ways out of a view: a context graph, and one Settings page. */
 function ShellNavigation({
+  showTodayWork,
   graph,
   settings,
   setup,
   children,
 }: {
+  showTodayWork: (reference: string) => void;
   graph: NonNullable<ContextType<typeof ContextGraphNavigation>>;
   settings: NavigateSettings;
   /** What Set up ticketd starts outside Settings. */
@@ -3307,7 +3524,11 @@ function ShellNavigation({
     <SteadyProvider context={SettingsNavigation} value={settings}>
       <SetupActionsContext.Provider value={actions}>
         <SteadyProvider context={ContextGraphNavigation} value={graph}>
-          {children}
+          <TodayMenusContext.Provider value={!newTicketDisabledReason}>
+            <SteadyProvider context={TodayWorkNavigation} value={showTodayWork}>
+              {children}
+            </SteadyProvider>
+          </TodayMenusContext.Provider>
         </SteadyProvider>
       </SetupActionsContext.Provider>
     </SteadyProvider>

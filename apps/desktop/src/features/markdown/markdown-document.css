@@ -10,7 +10,7 @@
 }
 @media (pointer: coarse) {
   .chat-you-actions .ui-button,
-  .chat-turnpart .chat-fold {
+  .chat-turnpart button.chat-fold {
     min-width: var(--target-coarse);
     min-height: var(--target-coarse);
   }
@@ -18,36 +18,33 @@
 /* A reply reads at the body size, Markdown root and progress notes included. */
 .chat-ai,
 .chat-ai .markdown-document {
-  font-size: var(--text-body);
-  line-height: var(--text-body-line);
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
 }
 .chat-ai .markdown-document code.inline-code {
   line-height: inherit;
 }
 .chat-ai .markdown-document strong {
-  font-weight: 600;
+  font-weight: 500;
 }
 .chat-ai .markdown-document :where(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
   color: var(--foreground);
-  font-size: var(--text-reading-heading);
+  font-size: var(--text-conversation);
   font-weight: 500;
-  line-height: var(--text-reading-heading-line);
+  line-height: var(--text-conversation-line);
   letter-spacing: 0;
 }
 .chat-ai
   .markdown-document
   > *
   + :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
-  margin-top: 28px;
+  margin-top: 26px;
 }
 .chat-ai
   .markdown-document
   > :is(h1, h2, h3, h4, h5, h6, p[data-bold-only])
   + * {
-  margin-top: 12px;
-}
-.chat-ai .markdown-document > :is(h1, h2, h3) + * {
-  margin-top: 6px;
+  margin-top: 8px;
 }
 .chat-ai .markdown-document li + li {
   margin-top: 4px;

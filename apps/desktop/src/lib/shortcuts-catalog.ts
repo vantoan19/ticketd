@@ -250,6 +250,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   bound("go-inbox", "Everywhere", "Go to Inbox"),
   bound("go-all", "Everywhere", "Go to All tickets"),
   bound("go-ready", "Everywhere", "Go to Ready"),
+  bound("go-progress", "Everywhere", "Go to In progress"),
+  bound("go-today", "Everywhere", "Go to Today"),
   bound("go-chats", "Everywhere", "Go to Chats"),
   bound("go-documents", "Everywhere", "Go to Documents"),
   bound("go-whiteboards", "Everywhere", "Go to Whiteboards"),
@@ -389,6 +391,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   bound("ticket-tags", "Ticket", "Edit tags"),
   bound("ticket-assign", "Ticket", "Assign an Agent"),
   bound("ticket-reminder", "Ticket", "Remind me"),
+  bound("ticket-add-today", "Ticket", "Add to Today"),
   bound("ticket-follow", "Ticket", "Follow ticket"),
   bound("ticket-update", "Ticket", "Write an update"),
   bound("ticket-copy-reference", "Ticket", "Copy reference"),
@@ -420,8 +423,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   bound(
     "ticket-review-send-back-submit",
     "Ticket",
-    "Send back with the update",
-    "In the Send back field.",
+    "Ask for a change with the update",
+    "In the Ask for a change field.",
   ),
   {
     id: "ticket-edit",

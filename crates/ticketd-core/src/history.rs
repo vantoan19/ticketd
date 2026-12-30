@@ -461,6 +461,34 @@ pub(crate) fn insert_sync_snapshot(
     Ok(())
 }
 
+/// Record a new review or completion cycle even when an intervening status stayed
+/// on the other desktop. The origin supplies the exact history once it arrives.
+pub(crate) fn observe_synced_status(
+    connection: &Connection,
+    ticket_id: &str,
+    kind: &str,
+    origin: &str,
+) -> Result<(), Error> {
+    if current_status_origin(connection, ticket_id, kind)?.as_deref() == Some(origin) {
+        return Ok(());
+    }
+    connection.execute(
+        "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, sync_snapshot, origin_id)
+         SELECT t.id, 'status', COALESCE(
+           (SELECT o.from_status FROM record_origins o WHERE o.id = ?2),
+           (SELECT h.from_value FROM ticket_history h WHERE h.ticket_id = t.id
+              AND h.kind = 'status' AND h.to_value = t.status AND h.from_value <> h.to_value
+              ORDER BY h.number DESC LIMIT 1),
+           'Todo'), t.status, 1, ?2
+         FROM tickets t WHERE t.id = ?1 AND t.status = ?3
+           AND NOT EXISTS (SELECT 1 FROM record_origins o WHERE o.id = ?2 AND
+             (o.kind <> 'status' OR o.ticket_id IS NOT t.id OR o.to_status IS NOT t.status
+              OR o.from_status IS t.status))",
+        params![ticket_id, origin, kind],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn current_status_origin(
     connection: &Connection,
     ticket_id: &str,
@@ -469,10 +497,11 @@ pub(crate) fn current_status_origin(
     Ok(connection
         .prepare_cached(
             "SELECT CASE WHEN h.to_value = ?2 AND NOT EXISTS (
-                 SELECT 1 FROM record_origins o WHERE o.id = h.origin_id
+                 SELECT 1 FROM record_origins o WHERE o.id = COALESCE(r.origin_id, h.origin_id)
                   AND (o.kind != 'status' OR o.ticket_id IS NOT h.ticket_id OR o.to_status IS NOT h.to_value)
-             ) THEN h.origin_id END
-             FROM ticket_history h WHERE h.ticket_id = ?1 AND h.kind = 'status'
+             ) THEN COALESCE(r.origin_id, h.origin_id) END
+             FROM ticket_history h LEFT JOIN inbox_review_resumptions r ON r.number = h.number
+             WHERE h.ticket_id = ?1 AND h.kind = 'status'
                AND h.from_value <> h.to_value
              ORDER BY h.number DESC LIMIT 1",
         )?

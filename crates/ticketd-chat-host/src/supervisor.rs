@@ -117,6 +117,7 @@ pub(crate) enum Command {
         attachments: Vec<ChatAttachmentContent>,
         change: Option<ChatInputChange>,
         note: Option<ChatMessageNote>,
+        admission: Option<crate::StartAdmission>,
         reply: Reply<ChatInputReceipt>,
     },
     ScheduleSaved {
@@ -124,6 +125,7 @@ pub(crate) enum Command {
         reply: Reply<()>,
     },
     SendUnattended {
+        owner: Arc<UnattendedChat>,
         text: String,
         reply: Reply<Instant>,
     },
@@ -145,7 +147,7 @@ pub(crate) enum Command {
         reply: Reply<()>,
     },
     RecoverStorage(Reply<()>),
-    ResumeQueue(Reply<()>),
+    ResumeQueue(Option<crate::StartAdmission>, Reply<()>),
     ScheduleReviewHandoff(Reply<()>),
     /// The person asked for one queued input to go out now, ahead of the queue.
     SendQueuedNow {
@@ -177,6 +179,10 @@ pub(crate) enum Command {
     },
     /// Continues a Chat after a claimed usage-limit reset.
     ContinueAfterLimit(Reply<()>),
+    ContinueInterrupted {
+        turn_id: String,
+        reply: Reply<()>,
+    },
     /// The person asked for input whose delivery is uncertain to be sent again.
     Resend {
         message_id: String,
@@ -1229,13 +1235,14 @@ impl Supervisor {
                 *mode = SendMode::Queue;
                 Some(command)
             }
-            Command::ResumeQueue(reply)
+            Command::ResumeQueue(_, reply)
             | Command::SendQueuedNow { reply, .. }
             | Command::Resend { reply, .. }
             | Command::Resume { reply, .. }
             | Command::PrepareFirstSend { reply, .. }
             | Command::SendSubAgent { reply, .. }
-            | Command::Respond { reply, .. } => {
+            | Command::Respond { reply, .. }
+            | Command::ContinueInterrupted { reply, .. } => {
                 let _ = reply.send(Err(superseded()));
                 None
             }
@@ -1280,7 +1287,7 @@ impl Supervisor {
             | Command::ScheduleSaved { .. }
             | Command::SendUnattended { .. }
             | Command::RecoverStorage(_)
-            | Command::ResumeQueue(_)
+            | Command::ResumeQueue(..)
             | Command::ScheduleReviewHandoff(_)
             | Command::SendQueuedNow { .. }
             | Command::ReorderQueued { .. }
@@ -1288,6 +1295,7 @@ impl Supervisor {
             | Command::Respond { .. }
             | Command::Resume { .. }
             | Command::ContinueAfterLimit(_)
+            | Command::ContinueInterrupted { .. }
             | Command::Resend { .. }
             | Command::StartWith(_)
             | Command::PrepareFirstSend { .. }
@@ -1311,7 +1319,15 @@ impl Supervisor {
                     reply,
                 });
             }
-            Command::SendUnattended { text, reply } => {
+            Command::SendUnattended { owner, text, reply } => {
+                if self.unattended.is_none()
+                    && self.runtime.is_none()
+                    && self.opening.is_none()
+                    && ticketd_core::today::is_planning_claim(&owner.settings.run_id)
+                {
+                    // The Chat may already have an idle history subscriber.
+                    self.unattended = Some(owner);
+                }
                 let Some(unattended) = self.unattended.clone() else {
                     let _ = reply.send(Err(HostError::Quitting));
                     return;
@@ -1322,8 +1338,12 @@ impl Supervisor {
                     let chat_id = self.chat_id.clone();
                     let run_id = unattended.settings.run_id.clone();
                     self.write_unattended_command(move |core| {
-                        core.save_automation_chat_prompt(&chat_id, &run_id, &text)
-                            .map(|message| (message, Instant::now()))
+                        let message = if ticketd_core::today::is_planning_claim(&run_id) {
+                            core.save_planning_prompt(&chat_id, &run_id, &text)
+                        } else {
+                            core.save_automation_chat_prompt(&chat_id, &run_id, &text)
+                        }?;
+                        Ok((message, Instant::now()))
                     })
                     .await
                 }
@@ -1348,6 +1368,7 @@ impl Supervisor {
                 attachments,
                 change,
                 note,
+                admission,
                 reply,
             } => {
                 let input = Arc::new(UserInput {
@@ -1357,7 +1378,7 @@ impl Supervisor {
                     change,
                     note,
                 });
-                let result = self.send(mode, input).await;
+                let result = self.send_with_admission(mode, input, admission).await;
                 let _ = reply.send(result);
             }
             Command::ScheduleSaved { message_id, reply } => {
@@ -1431,11 +1452,14 @@ impl Supervisor {
                 }
                 let _ = reply.send(self.recover_pending_storage().await);
             }
-            Command::ResumeQueue(reply) => {
-                let _ = reply.send(self.resume_queue().await);
+            Command::ResumeQueue(admission, reply) => {
+                let _ = reply.send(self.resume_queue(admission).await);
             }
             Command::ContinueAfterLimit(reply) => {
                 let _ = reply.send(self.continue_after_limit().await);
+            }
+            Command::ContinueInterrupted { turn_id, reply } => {
+                let _ = reply.send(self.continue_interrupted(turn_id).await);
             }
             Command::ScheduleReviewHandoff(reply) => {
                 // Unlike a person's immediate send, a review handoff joins the
@@ -1757,10 +1781,20 @@ impl Supervisor {
         snapshot.items.splice(..0, missing);
     }
 
+    #[cfg(test)]
     async fn send(
         &mut self,
         mode: SendMode,
         input: Arc<UserInput>,
+    ) -> Result<ChatInputReceipt, HostError> {
+        self.send_with_admission(mode, input, None).await
+    }
+
+    async fn send_with_admission(
+        &mut self,
+        mode: SendMode,
+        input: Arc<UserInput>,
+        admission: Option<crate::StartAdmission>,
     ) -> Result<ChatInputReceipt, HostError> {
         self.queue_probe_needed = true;
         let stop_revision = self.stop_revision;
@@ -1830,13 +1864,24 @@ impl Supervisor {
         let auto = mode == SendMode::Auto;
         let (receipt, linked, older) = self
             .write_user_input(move |core| {
-                let (receipt, linked) = core.save_chat_input_with_change(
-                    input.command_id.as_deref(),
-                    &chat,
-                    &input.text,
-                    &input.attachments,
-                    input.change.as_ref(),
-                )?;
+                let (receipt, linked) = if let Some(check) = admission {
+                    core.save_chat_input_checked(
+                        input.command_id.as_deref(),
+                        &chat,
+                        &input.text,
+                        &input.attachments,
+                        input.change.as_ref(),
+                        check,
+                    )?
+                } else {
+                    core.save_chat_input_with_change(
+                        input.command_id.as_deref(),
+                        &chat,
+                        &input.text,
+                        &input.attachments,
+                        input.change.as_ref(),
+                    )?
+                };
                 if let Some(note) = &input.note {
                     core.record_chat_message_note(&chat, &receipt.id, note)?;
                 }
@@ -2030,7 +2075,10 @@ impl Supervisor {
         }) == Some(false)
     }
 
-    async fn resume_queue(&mut self) -> Result<(), HostError> {
+    async fn resume_queue(
+        &mut self,
+        admission: Option<crate::StartAdmission>,
+    ) -> Result<(), HostError> {
         self.queue_probe_needed = true;
         let stop_revision = self.stop_revision;
         self.recover_pending_storage().await?;
@@ -2068,7 +2116,11 @@ impl Supervisor {
         let check = superseded.clone();
         let result = self
             .write_workspace_command(move |core| {
-                core.resume_chat_queue_if(&chat, || !check.load(Ordering::SeqCst))
+                let current = || !check.load(Ordering::SeqCst);
+                match admission {
+                    Some(admit) => core.resume_chat_queue_checked(&chat, current, admit),
+                    None => core.resume_chat_queue_if(&chat, current),
+                }
             })
             .await;
         self.queue_resume_superseded = None;
@@ -2136,6 +2188,43 @@ impl Supervisor {
             self.continue_state.prompt_pending = true;
             self.continue_state.origin_pending = true;
         }
+        self.direct_held_after_off = false;
+        self.stop_pause_epoch = self.accepted_stop_epoch;
+        self.views.invalidate_live();
+        Ok(())
+    }
+
+    async fn continue_interrupted(&mut self, turn_id: String) -> Result<(), HostError> {
+        self.lifecycle.serving()?;
+        if self.shutting_down || self.unattended.is_some() {
+            return Err(HostError::Working);
+        }
+        self.recover_pending_storage().await?;
+        if self.continue_state.prompt_pending || self.continue_state.sent {
+            return Ok(());
+        }
+        if self.active.is_some() || self.dispatching.is_some() || self.unconfirmed_start.is_some() {
+            return Err(HostError::Working);
+        }
+        let chat_id = self.chat_id.clone();
+        let can_continue = self
+            .read_workspace_command(move |core| {
+                let chat = core.chat(&chat_id)?;
+                let current = core.chat_latest_turn(&chat_id)?;
+                Ok(!chat.archived
+                    && !chat.trashed
+                    && current.is_some_and(|turn| {
+                        turn.id == turn_id
+                            && turn.position > chat.attention_dismissed_through
+                            && TurnEnding::of(&turn).is_some_and(|ending| ending.can_continue())
+                    }))
+            })
+            .await?;
+        if !can_continue {
+            return Err(Error::Chat("This turn no longer needs to continue.".into()).into());
+        }
+        self.continue_state.prompt_pending = true;
+        self.continue_state.origin_pending = true;
         self.direct_held_after_off = false;
         self.stop_pause_epoch = self.accepted_stop_epoch;
         self.views.invalidate_live();
@@ -2214,9 +2303,7 @@ impl Supervisor {
 
     fn continue_failed(&mut self, detail: &str) {
         self.continue_state.cancel();
-        self.notice(format!(
-            "ticketd could not continue this Chat after the usage limit reset: {detail}"
-        ));
+        self.notice(format!("ticketd could not continue this Chat: {detail}"));
     }
 
     fn on_continue_dispatched(&mut self, attempt: String, current: bool, outcome: DispatchOutcome) {
@@ -2929,6 +3016,18 @@ impl Supervisor {
                                 .to_owned(),
                         ));
                     }
+                    let planning = workspace.is_today_planning_chat(&admission_chat.id)?;
+                    if planning
+                        && ordinary_chat
+                        && (admission_chat.harness != "antigravity"
+                            || workspace
+                                .working_planning_turn(&admission_chat.id)?
+                                .is_none())
+                    {
+                        return Err(Error::InvalidToday(
+                            "Send a planning message from Today".into(),
+                        ));
+                    }
                     let (folder, worktree_use) = workspace.admit_managed_worktree_runtime(
                         Path::new(&admission_chat.execution_folder),
                     )?;
@@ -2964,6 +3063,7 @@ impl Supervisor {
                         worktree_use,
                         silent_link_seq,
                         taken_over,
+                        planning,
                         previous_context,
                         participant,
                         task_runs,
@@ -2979,6 +3079,7 @@ impl Supervisor {
                     worker_use,
                     silent_link_seq,
                     taken_over,
+                    planning,
                     previous_context,
                     participant,
                     task_runs,
@@ -3015,6 +3116,10 @@ impl Supervisor {
                 };
                 request.working_directory = folder;
                 request.taken_over = taken_over;
+                if planning && ordinary_chat {
+                    request.settings.permission = Some("default".to_owned());
+                    request.recorded_settings = None;
+                }
                 request.ticketd_cli = ticketd_cli.ok().flatten();
                 // A participant keeps its own saved facts, so its session stays out
                 // of the memory the Harness shares across sessions.
@@ -6386,6 +6491,7 @@ mod tests {
                 attachments: Vec::new(),
                 change: None,
                 note: None,
+                admission: None,
                 reply,
             })
             .await
@@ -6404,7 +6510,10 @@ mod tests {
                 .save_chat_input(None, &chat.id, "Previously queued")
                 .unwrap();
             let (reply, old_resume) = oneshot::channel();
-            commands.send(Command::ResumeQueue(reply)).await.unwrap();
+            commands
+                .send(Command::ResumeQueue(None, reply))
+                .await
+                .unwrap();
             let (reply, old_send_now) = oneshot::channel();
             commands
                 .send(Command::SendQueuedNow {
@@ -6422,6 +6531,7 @@ mod tests {
                     attachments: Vec::new(),
                     change: None,
                     note: None,
+                    admission: None,
                     reply,
                 })
                 .await
@@ -6539,7 +6649,10 @@ mod tests {
             timeout(Duration::from_secs(5), async {
                 loop {
                     let (reply, fresh_resume) = oneshot::channel();
-                    commands.send(Command::ResumeQueue(reply)).await.unwrap();
+                    commands
+                        .send(Command::ResumeQueue(None, reply))
+                        .await
+                        .unwrap();
                     match fresh_resume.await.unwrap() {
                         Ok(()) => break,
                         Err(HostError::Working) => {
@@ -6957,7 +7070,7 @@ mod tests {
             open_workspace()
         });
 
-        let (resumed, ()) = tokio::join!(supervisor.resume_queue(), async {
+        let (resumed, ()) = tokio::join!(supervisor.resume_queue(None), async {
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
             while matches!(waiting.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
                 assert!(
@@ -8204,7 +8317,7 @@ mod tests {
         supervisor.on_dispatched(DispatchOutcome::Written);
 
         supervisor.wait_for_save().await.unwrap();
-        supervisor.resume_queue().await.unwrap();
+        supervisor.resume_queue(None).await.unwrap();
         supervisor.pump().await;
         assert_eq!(supervisor.links.pending_text(), Some("new links"));
     }
@@ -8375,7 +8488,7 @@ mod tests {
             })
         ));
         assert!(matches!(
-            supervisor.resume_queue().await,
+            supervisor.resume_queue(None).await,
             Err(HostError::Harness(Problem {
                 kind: crate::ProblemKind::LoginRequired,
                 ..
@@ -9384,7 +9497,7 @@ mod tests {
         assert_eq!(live.activity, Activity::Idle);
         assert!(!live.waking);
 
-        supervisor.resume_queue().await.unwrap();
+        supervisor.resume_queue(None).await.unwrap();
         supervisor.pump().await;
         assert!(supervisor.dispatching.is_some());
         assert_eq!(supervisor.live().activity, Activity::Working);
@@ -9700,7 +9813,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn continue_after_limit_sends_prompt_preserving_full_access_and_marks_turn_origin() {
+    async fn continuing_an_interrupted_turn_sends_one_prompt_and_marks_its_origin() {
         let dir = tempfile::tempdir().unwrap();
         let workspace_path = dir.path().join("workspace.sqlite3");
         let mut workspace = Workspace::open(&workspace_path).unwrap();
@@ -9722,6 +9835,28 @@ mod tests {
                 &serde_json::json!({ "permission": "full" }).to_string(),
             )
             .unwrap();
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![
+                    ChatObservation::TurnStarted {
+                        turn_id: "quit-turn".to_owned(),
+                        native_turn_id: None,
+                        origin: None,
+                    },
+                    ChatObservation::TurnEnded {
+                        turn_id: "quit-turn".to_owned(),
+                        state: ChatTurnState::Interrupted,
+                        detail: None,
+                        ending: Some("stopped_by_ticketd:quit".to_owned()),
+                        problem: None,
+                        problem_resets_at: None,
+                    },
+                ],
+            )
+            .unwrap();
+        let interrupted = workspace.chat_latest_turn(&chat.id).unwrap().unwrap();
+        workspace.mark_chat_seen(&chat.id).unwrap();
         drop(workspace);
 
         let fake = FakeAdapter::claude();
@@ -9730,7 +9865,15 @@ mod tests {
             vec![Arc::new(fake.clone())],
         )
         .unwrap();
-        host.continue_after_limit(&chat.id).await.unwrap();
+        assert!(
+            host.continue_interrupted(&chat.id, "another-turn")
+                .await
+                .is_err()
+        );
+        host.continue_interrupted(&chat.id, &interrupted.id)
+            .await
+            .unwrap();
+        let _ = host.continue_interrupted(&chat.id, &interrupted.id).await;
         timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
             .await
             .unwrap();

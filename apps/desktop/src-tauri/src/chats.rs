@@ -43,6 +43,10 @@ use crate::folder_probe;
 mod advice;
 pub(crate) use advice::tend_advice;
 mod participation;
+mod planning;
+mod today;
+pub(crate) use planning::{PlanningMessage, PlanningPlace, PlanningView, tend_planning};
+pub(crate) use today::{TodayGiveInput, TodayGiven, TodayStartStatus};
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
 pub use participation::{
@@ -429,6 +433,7 @@ pub struct PartAnswer {
 pub enum UncertainDecision {
     Resend,
     Discard,
+    UndoDiscard,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -576,6 +581,7 @@ pub struct WorkspaceRefreshStep {
     pub labels: Option<TicketAgentDigest>,
     pub sub_agent_links: Option<SubAgentLinkDigest>,
     pub overview: Option<Overview>,
+    pub native_overview: Option<Overview>,
 }
 
 pub type TicketAgentDigest = Vec<(String, Vec<TicketAgentView>)>;
@@ -589,8 +595,10 @@ pub struct Overview {
     pub needs_you: usize,
     /// Chats with an unseen outcome that does not wait for the person.
     pub unread: usize,
-    /// Waiting Chats that are not muted: the app-icon count.
+    /// Inbox attention excluding muted Chats: the app-icon count.
     pub app_icon: usize,
+    #[serde(skip)]
+    pub(crate) tray_attention: Option<usize>,
     /// Chats running without waiting on the person: no Chat is in both counts.
     pub working: usize,
 }
@@ -1241,6 +1249,17 @@ fn folder_users(workspace: &Workspace) -> Result<Vec<Chat>, ticketd_core::Error>
     let mut chats = workspace.list_chats(ChatListFilter::Active)?;
     chats.extend(workspace.list_chats(ChatListFilter::Archived)?);
     Ok(chats)
+}
+
+fn visible_today_chat(
+    chat: &Chat,
+    starts: &HashMap<String, (String, bool)>,
+    live: &HashMap<String, ChatLive>,
+) -> bool {
+    starts.get(&chat.id).is_none_or(|(_, spoke)| *spoke)
+        || live
+            .get(&chat.id)
+            .is_some_and(|state| state.activity == Activity::WaitingForYou)
 }
 
 fn first_line_if_cut(
@@ -1924,7 +1943,10 @@ struct BuiltRows {
     /// Workspace-wide `change_token` when all rows in this cache were freshly read.
     change_token: i64,
     projects: Arc<Vec<Project>>,
+    today: HashMap<String, (String, bool)>,
     users: Arc<Vec<Chat>>,
+    visible_users: Arc<Vec<Chat>>,
+    visible_summaries: Arc<Vec<Summary>>,
     trashed: Arc<Vec<Chat>>,
     rows: HashMap<String, Arc<BuiltRow>>,
     active_ids: Vec<String>,
@@ -1941,6 +1963,7 @@ struct CloseFlags {
     going_runs: usize,
     automations_on: bool,
     continues_scheduled: bool,
+    weekday_planning_enabled: bool,
 }
 
 /// One Chat's row, with the live state and check it was built with.
@@ -2025,6 +2048,7 @@ pub struct Chats {
     restore_state: Mutex<RestoreState>,
     /// Starts on tickets go one at a time, so that two clicks make one Chat.
     ticket_starts: tokio::sync::Mutex<()>,
+    planning_starts: tokio::sync::Mutex<()>,
     /// A restore waits here for in-flight New Chat, worktree, and sub-agent link writes.
     worktree_creations: tokio::sync::RwLock<()>,
     restore_owner: tokio::sync::Mutex<()>,
@@ -2136,6 +2160,7 @@ impl Chats {
             restore_state: Mutex::default(),
             worktree_creations: tokio::sync::RwLock::new(()),
             ticket_starts: tokio::sync::Mutex::new(()),
+            planning_starts: tokio::sync::Mutex::new(()),
             restore_owner: tokio::sync::Mutex::new(()),
             host: Mutex::new(None),
             checked: Mutex::new(HashMap::new()),
@@ -2418,11 +2443,16 @@ impl Chats {
                 let going = workspace.running_automation_runs().unwrap_or_default();
                 let automations_on = workspace.any_automation_on().unwrap_or(false);
                 let continues_scheduled = workspace.any_chat_continue_scheduled().unwrap_or(false);
+                let weekday_planning_enabled = workspace
+                    .planning_settings()
+                    .map(|settings| settings.weekday)
+                    .unwrap_or(false);
                 Ok(CloseFlags {
                     going_chat_ids: going.chat_ids.into_iter().collect(),
                     going_runs: going.runs,
                     automations_on,
                     continues_scheduled,
+                    weekday_planning_enabled,
                 })
             })
             .unwrap_or_default();
@@ -2457,7 +2487,7 @@ impl Chats {
 
     /// Live stopping Chats combined with the last workspace close flags read in the
     /// background, without touching SQLite on the main UI thread.
-    pub fn cached_close_check(&self) -> (Stopping, bool, bool) {
+    pub fn cached_close_check(&self) -> (Stopping, bool) {
         let mut live = self
             .started_host()
             .map(|host| host.stopping_chat_ids())
@@ -2471,8 +2501,7 @@ impl Chats {
                 chats: live.len(),
                 runs: flags.going_runs,
             },
-            flags.automations_on,
-            flags.continues_scheduled,
+            flags.automations_on || flags.continues_scheduled || flags.weekday_planning_enabled,
         )
     }
 
@@ -2820,6 +2849,38 @@ impl Chats {
         Ok(())
     }
 
+    pub async fn dismiss_turn_attention(
+        self: &Arc<Self>,
+        chat_id: &str,
+        turn_id: String,
+    ) -> Outcome<()> {
+        self.change_turn_attention(chat_id, turn_id, None).await
+    }
+
+    pub async fn change_turn_attention(
+        self: &Arc<Self>,
+        chat_id: &str,
+        turn_id: String,
+        undo: Option<bool>,
+    ) -> Outcome<()> {
+        let (host, ()) = self
+            .save_workspace_change(chat_id, move |_, workspace, id| {
+                match undo {
+                    Some(undo) => {
+                        workspace.set_chat_turn_attention_dismissed(id, &turn_id, !undo)?
+                    }
+                    None => workspace.dismiss_chat_turn_attention(id, &turn_id)?,
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
+    pub async fn continue_interrupted(&self, chat_id: &str, turn_id: &str) -> Outcome<()> {
+        Ok(self.host()?.continue_interrupted(chat_id, turn_id).await?)
+    }
+
     /// Mark as unread: the last turn reads as unseen until the Chat is next opened.
     pub async fn mark_unread(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
         let (host, _) = self
@@ -2877,6 +2938,7 @@ impl Chats {
         chats: &[Chat],
         projects: &[Project],
         live: &HashMap<String, ChatLive>,
+        today: &HashMap<String, (String, bool)>,
     ) -> Outcome<Vec<Summary>> {
         if chats.is_empty() {
             return Ok(Vec::new());
@@ -2917,7 +2979,7 @@ impl Chats {
             let chat_live = live.get(&chat.id).unwrap_or(&idle);
             let tracked_main_turn =
                 history.latest_turn.is_some() && tracked_turns.contains(&chat.id);
-            summaries.push(self.summary_with(
+            let mut summary = self.summary_with(
                 workspace,
                 chat,
                 projects,
@@ -2930,7 +2992,10 @@ impl Chats {
                     tracked_main_turn: Some(tracked_main_turn),
                     checked: Some(checked_snapshot.get(&chat.id).cloned()),
                 },
-            )?);
+            )?;
+            summary.today_todo_id = today.get(&chat.id).map(|(row, _)| row.clone());
+            today::hide_unavailable_today_answer(workspace, &mut summary)?;
+            summaries.push(summary);
         }
         Ok(summaries)
     }
@@ -3086,6 +3151,10 @@ impl Chats {
             )?,
         );
         summary.tracked_main_turn = tracked_main_turn;
+        summary.planning = workspace.is_today_planning_chat(&chat.id)?;
+        if summary.first_ticket.is_some() {
+            summary.started_agent_name = workspace.started_chat_agent_name(&chat.id)?;
+        }
         let live_requests: Vec<_> = live
             .interactions
             .iter()
@@ -3276,6 +3345,10 @@ impl Chats {
             return OverviewCheck::Unchanged;
         }
         let bundle = self.overview_bundle_in(&workspace, &live, include_sub_agent_links);
+        drop(workspace);
+        if let Ok(bundle) = &bundle {
+            self.settle_today_delegations(&bundle.rows, &bundle.trashed);
+        }
         OverviewCheck::Changed {
             digest: current,
             bundle,
@@ -3337,8 +3410,8 @@ impl Chats {
     }
 
     /// Runs initial `watch_overview` startup under one Workspace checkout: refreshes
-    /// Projects, builds the initial overview bundle (with sub-agent links), and
-    /// publishes any settled agent answers left from a prior quit.
+    /// Projects, builds the initial overview bundle (with sub-agent links), publishes
+    /// settled agent answers, and settles Today delegations.
     pub fn watch_overview_startup(&self) -> (Outcome<bool>, Outcome<OverviewBundle>) {
         let mut workspace = match self.workspace() {
             Ok(workspace) => workspace,
@@ -3348,15 +3421,20 @@ impl Chats {
         let live = self.live_states();
         let bundle = self.overview_bundle_in(&workspace, &live, true);
         self.publish_agent_answers_in(&mut workspace);
+        drop(workspace);
+        if let Ok(bundle) = &bundle {
+            self.settle_today_delegations(&bundle.rows, &bundle.trashed);
+        }
         (projects_result, bundle)
     }
 
     /// Runs a workspace-wake refresh under a single Workspace checkout: publishes settled
     /// agent answers, refreshes Projects, and (when Projects did not change) reads ticket
-    /// agent labels, sub-agent links, and — only when `needs_overview` reports a change —
-    /// the overview counts.
+    /// agent labels, sub-agent links, native inbox attention, and — only when
+    /// `needs_overview` reports a change — the overview counts.
     pub fn watch_workspace_refresh(
         &self,
+        shown_rows: Option<&[Summary]>,
         needs_overview: impl FnOnce(&Option<TicketAgentDigest>, &Option<SubAgentLinkDigest>) -> bool,
     ) -> WorkspaceRefreshStep {
         let mut workspace = match self.workspace() {
@@ -3367,6 +3445,7 @@ impl Chats {
                     labels: None,
                     sub_agent_links: None,
                     overview: None,
+                    native_overview: None,
                 };
             }
         };
@@ -3379,8 +3458,10 @@ impl Chats {
                 labels: None,
                 sub_agent_links: None,
                 overview: None,
+                native_overview: None,
             };
         }
+        let native_overview = shown_rows.and_then(|rows| inbox_overview(&workspace, rows).ok());
         let cursor = workspace.chat_change_cursor().ok();
         let labels = match &cursor {
             Some((generation, sequence)) => self
@@ -3407,6 +3488,7 @@ impl Chats {
             labels,
             sub_agent_links,
             overview,
+            native_overview,
         }
     }
 
@@ -3441,6 +3523,7 @@ impl Chats {
         let projects = self.projects.borrow().clone();
         // Read first: a write after it is caught by the next call.
         let (generation, sequence) = workspace.chat_change_cursor()?;
+        let today = workspace.today_chat_rows()?;
         let idle = ChatLive::idle();
         let checked_snapshot = lock(&self.checked).clone();
         let (
@@ -3458,38 +3541,53 @@ impl Chats {
                 && built.workspace == generation
                 && built.sequence == sequence
                 && !projects_changed
+                && built.today == today
                 && built.rows.iter().all(|(id, row)| {
                     row.live == *live.get(id).unwrap_or(&idle)
                         && row.checked.as_deref() == checked_snapshot.get(id).map(String::as_str)
                 })
-                && live
-                    .iter()
-                    .all(|(id, state)| built.rows.contains_key(id) || *state == idle)
+                && live.iter().all(|(id, state)| {
+                    built.rows.contains_key(id)
+                        || *state == idle
+                        || (today.get(id).is_some_and(|(_, spoke)| !*spoke)
+                            && state.activity != Activity::WaitingForYou)
+                })
             {
-                let (rows, trashed) = if include_rows {
-                    let rows = built
-                        .active_ids
-                        .iter()
-                        .chain(built.archived_ids.iter())
-                        .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
-                        .collect();
-                    let trashed = built
+                let visible = Arc::clone(&built.visible_summaries);
+                let visible_users = Arc::clone(&built.visible_users);
+                let trashed = if include_rows {
+                    built
                         .trashed_ids
                         .iter()
                         .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
-                        .collect();
-                    (rows, trashed)
+                        .collect()
                 } else {
-                    (Vec::new(), Vec::new())
+                    Vec::new()
+                };
+                let cached_sequence = built.sequence;
+                drop(built);
+                let overview = inbox_overview(workspace, &visible)?;
+                {
+                    let mut built = lock(&self.built_rows);
+                    if built.valid
+                        && built.workspace == generation
+                        && built.sequence == cached_sequence
+                    {
+                        built.overview = overview.clone();
+                    }
+                }
+                let rows = if include_rows {
+                    (*visible).clone()
+                } else {
+                    Vec::new()
                 };
                 let result = OverviewDigestResult {
-                    overview: built.overview.clone(),
+                    overview,
                     rows,
                     trashed,
-                    users: Arc::clone(&built.users),
-                    cursor: (generation, built.sequence),
+                    users: visible_users,
+                    cursor: (generation, cached_sequence),
                 };
-                drop(built);
                 self.evict_expired_active_snapshots(&result.cursor.0, result.cursor.1);
                 return Ok(result);
             }
@@ -3531,8 +3629,23 @@ impl Chats {
             let trashed = Arc::new(workspace.list_chats(ChatListFilter::Trashed)?);
             (users, trashed)
         };
+        let visible_users = if today.is_empty()
+            || users
+                .iter()
+                .all(|chat| visible_today_chat(chat, &today, live))
+        {
+            Arc::clone(&users)
+        } else {
+            Arc::new(
+                users
+                    .iter()
+                    .filter(|chat| visible_today_chat(chat, &today, live))
+                    .cloned()
+                    .collect(),
+            )
+        };
         let mut stale_chats = Vec::new();
-        for chat in users.iter().chain(trashed_chats.iter()) {
+        for chat in visible_users.iter().chain(trashed_chats.iter()) {
             let chat_live = live.get(&chat.id).unwrap_or(&idle);
             let checked = checked_snapshot.get(&chat.id).map(String::as_str);
             let fresh = prev_rows.get(&chat.id).is_some_and(|row| {
@@ -3545,35 +3658,60 @@ impl Chats {
             }
         }
         if same_workspace && changed.is_empty() && stale_chats.is_empty() && !projects_changed {
-            let mut built = lock(&self.built_rows);
-            if built.valid && built.workspace == generation {
-                if sequence > built.sequence {
-                    built.sequence = sequence;
-                }
-                let (rows, trashed) = if include_rows {
-                    let rows = built
-                        .active_ids
+            let fast_hit = {
+                let mut built = lock(&self.built_rows);
+                if built.valid
+                    && built.workspace == generation
+                    && built.today == today
+                    && built.visible_users.len() == visible_users.len()
+                    && built
+                        .visible_users
                         .iter()
-                        .chain(built.archived_ids.iter())
-                        .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
-                        .collect();
-                    let trashed = built
-                        .trashed_ids
-                        .iter()
-                        .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
-                        .collect();
-                    (rows, trashed)
+                        .zip(visible_users.iter())
+                        .all(|(a, b)| a.id == b.id)
+                {
+                    if sequence > built.sequence {
+                        built.sequence = sequence;
+                    }
+                    let visible = Arc::clone(&built.visible_summaries);
+                    let visible_users = Arc::clone(&built.visible_users);
+                    let trashed = if include_rows {
+                        built
+                            .trashed_ids
+                            .iter()
+                            .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    Some((visible, visible_users, trashed, built.sequence))
                 } else {
-                    (Vec::new(), Vec::new())
+                    None
+                }
+            };
+            if let Some((visible, visible_users, trashed, cached_sequence)) = fast_hit {
+                let overview = inbox_overview(workspace, &visible)?;
+                {
+                    let mut built = lock(&self.built_rows);
+                    if built.valid
+                        && built.workspace == generation
+                        && built.sequence == cached_sequence
+                    {
+                        built.overview = overview.clone();
+                    }
+                }
+                let rows = if include_rows {
+                    (*visible).clone()
+                } else {
+                    Vec::new()
                 };
                 let result = OverviewDigestResult {
-                    overview: built.overview.clone(),
+                    overview,
                     rows,
                     trashed,
-                    users: Arc::clone(&built.users),
-                    cursor: (generation, built.sequence),
+                    users: visible_users,
+                    cursor: (generation, cached_sequence),
                 };
-                drop(built);
                 self.evict_expired_active_snapshots(&result.cursor.0, result.cursor.1);
                 return Ok(result);
             }
@@ -3618,11 +3756,12 @@ impl Chats {
             workspace.main_turn_has_ticket_work_batch(&turn_pairs)?
         };
         let mut kept: HashMap<String, Arc<BuiltRow>> =
-            HashMap::with_capacity(users.len() + trashed_chats.len());
+            HashMap::with_capacity(visible_users.len() + trashed_chats.len());
         let mut reused_any = false;
         let mut build_row = |chat: &Chat| -> Outcome<Arc<BuiltRow>> {
             let chat_live = live.get(&chat.id).unwrap_or(&idle);
             let checked = checked_snapshot.get(&chat.id).map(String::as_str);
+            let expected_todo_id = today.get(&chat.id).map(|(row, _)| row.as_str());
             let built_row = match prev_rows.remove(&chat.id) {
                 Some(mut row_arc)
                     if !changed.contains(&chat.id)
@@ -3635,6 +3774,10 @@ impl Chats {
                         if row_arc.summary.project != new_project {
                             Arc::make_mut(&mut row_arc).summary.project = new_project;
                         }
+                    }
+                    if row_arc.summary.today_todo_id.as_deref() != expected_todo_id {
+                        Arc::make_mut(&mut row_arc).summary.today_todo_id =
+                            expected_todo_id.map(str::to_owned);
                     }
                     row_arc
                 }
@@ -3654,7 +3797,7 @@ impl Chats {
                         history.latest_turn.is_some() && tracked_turns.contains(&chat.id)
                     });
                     let checked_owned = checked.map(str::to_owned);
-                    let summary = self.summary_with(
+                    let mut summary = self.summary_with(
                         workspace,
                         chat,
                         &projects,
@@ -3668,6 +3811,7 @@ impl Chats {
                             checked: Some(checked_owned.clone()),
                         },
                     )?;
+                    summary.today_todo_id = expected_todo_id.map(str::to_owned);
                     Arc::new(BuiltRow {
                         live: chat_live.clone(),
                         checked: checked_owned,
@@ -3681,23 +3825,15 @@ impl Chats {
         };
         let mut active_ids = Vec::new();
         let mut archived_ids = Vec::new();
-        let mut rows = if include_rows {
-            Vec::with_capacity(users.len())
-        } else {
-            Vec::new()
-        };
-        let mut overview = Overview::default();
-        for chat in users.iter() {
+        let mut visible_summaries = Vec::with_capacity(visible_users.len());
+        for chat in visible_users.iter() {
             if chat.archived {
                 archived_ids.push(chat.id.clone());
             } else {
                 active_ids.push(chat.id.clone());
             }
             let built_row = build_row(chat)?;
-            accumulate_overview(&mut overview, &built_row.summary);
-            if include_rows {
-                rows.push(built_row.summary.clone());
-            }
+            visible_summaries.push(built_row.summary.clone());
         }
         let trashed_ids: Vec<String> = trashed_chats.iter().map(|chat| chat.id.clone()).collect();
         let mut trashed = if include_rows {
@@ -3711,36 +3847,53 @@ impl Chats {
                 trashed.push(built_row.summary.clone());
             }
         }
+        let overview = inbox_overview(workspace, &visible_summaries)?;
         let change_token = if same_workspace && reused_any {
             prev_change_token
         } else {
             workspace.change_token()?
         };
+        let visible_summaries = Arc::new(visible_summaries);
         self.prune_active_snapshots(&generation, sequence, &active_ids);
-        let mut built = lock(&self.built_rows);
-        if built.workspace != generation || sequence >= built.sequence {
-            *built = BuiltRows {
-                valid: true,
-                workspace: generation.clone(),
-                sequence,
-                change_token,
-                projects,
-                users: Arc::clone(&users),
-                trashed: Arc::clone(&trashed_chats),
-                rows: kept,
-                active_ids,
-                archived_ids,
-                trashed_ids,
-                overview: overview.clone(),
-            };
+        {
+            let mut built = lock(&self.built_rows);
+            if built.workspace != generation || sequence >= built.sequence {
+                *built = BuiltRows {
+                    valid: true,
+                    workspace: generation.clone(),
+                    sequence,
+                    change_token,
+                    projects,
+                    today,
+                    users: Arc::clone(&users),
+                    visible_users: Arc::clone(&visible_users),
+                    visible_summaries: Arc::clone(&visible_summaries),
+                    trashed: Arc::clone(&trashed_chats),
+                    rows: kept,
+                    active_ids,
+                    archived_ids,
+                    trashed_ids,
+                    overview: overview.clone(),
+                };
+            }
         }
+        let rows = if include_rows {
+            Arc::try_unwrap(visible_summaries).unwrap_or_else(|arc| (*arc).clone())
+        } else {
+            Vec::new()
+        };
         Ok(OverviewDigestResult {
             overview,
             rows,
             trashed,
-            users,
+            users: visible_users,
             cursor: (generation, sequence),
         })
+    }
+
+    pub(crate) fn inbox_overview(&self, rows: &[Summary]) -> Outcome<Overview> {
+        let workspace = self.workspace()?;
+        inbox_overview(&workspace, rows)
     }
 
     /// The agents at work on one ticket (the ticket's label), in the order it reads them.
@@ -3785,6 +3938,7 @@ impl Chats {
         read: impl FnOnce(&mut ticket_agents::Reader<'_>) -> Outcome<T>,
     ) -> Outcome<T> {
         let live = self.live_states();
+        let today = workspace.today_chat_rows()?;
         let projects = self.projects_for(workspace)?;
         let (cached_users, ticket_references) = {
             let built = lock(&self.built_rows);
@@ -3800,8 +3954,26 @@ impl Chats {
             }
         };
         let chats = match cached_users {
-            Some(users) => users,
-            None => Arc::new(folder_users(workspace)?),
+            Some(users)
+                if today.is_empty()
+                    || users
+                        .iter()
+                        .all(|chat| visible_today_chat(chat, &today, &live)) =>
+            {
+                users
+            }
+            Some(users) => Arc::new(
+                users
+                    .iter()
+                    .filter(|chat| visible_today_chat(chat, &today, &live))
+                    .cloned()
+                    .collect(),
+            ),
+            None => {
+                let mut chats = folder_users(workspace)?;
+                chats.retain(|chat| visible_today_chat(chat, &today, &live));
+                Arc::new(chats)
+            }
         };
         let checked_snapshot = lock(&self.checked).clone();
         let load_snapshot = |chat_id: &str| {
@@ -3809,6 +3981,7 @@ impl Chats {
         };
         let summarize = |chat: &Chat, chat_live: &ChatLive| {
             let checked = checked_snapshot.get(&chat.id).map(String::as_str);
+            let expected_todo_id = today.get(&chat.id).map(|(row, _)| row.as_str());
             let cached = {
                 let built = lock(&self.built_rows);
                 if built.valid
@@ -3824,14 +3997,17 @@ impl Chats {
                     None
                 }
             };
-            if let Some(summary) = cached {
+            if let Some(mut summary) = cached {
+                if summary.today_todo_id.as_deref() != expected_todo_id {
+                    summary.today_todo_id = expected_todo_id.map(str::to_owned);
+                }
                 return Ok(summary);
             }
             let tickets = workspace
                 .chat_list_tickets(std::slice::from_ref(chat))?
                 .into_iter()
                 .next();
-            self.summary_with(
+            let mut summary = self.summary_with(
                 workspace,
                 chat,
                 &projects,
@@ -3843,7 +4019,9 @@ impl Chats {
                     checked: Some(checked.map(str::to_owned)),
                     ..SummaryHints::default()
                 },
-            )
+            )?;
+            summary.today_todo_id = expected_todo_id.map(str::to_owned);
+            Ok(summary)
         };
         let mut reader = ticket_agents::Reader::new(workspace, &chats, &live, &summarize)?
             .with_snapshot_loader(&load_snapshot)
@@ -3870,9 +4048,12 @@ impl Chats {
                 row.live == *live.get(id).unwrap_or(&idle)
                     && row.checked.as_deref() == checked_snapshot.get(id).map(String::as_str)
             })
-            && live
-                .iter()
-                .all(|(id, state)| built.rows.contains_key(id) || *state == idle)
+            && live.iter().all(|(id, state)| {
+                built.rows.contains_key(id)
+                    || *state == idle
+                    || (built.today.get(id).is_some_and(|(_, spoke)| !*spoke)
+                        && state.activity != Activity::WaitingForYou)
+            })
     }
 
     /// Fresh Active and Archived Chat lists from a single summary pass per distinct Chat.
@@ -3881,7 +4062,7 @@ impl Chats {
         let workspace = self.workspace()?;
         let live = self.live_states();
         let projects = self.projects_for(&workspace)?;
-        {
+        let cached = {
             let (generation, sequence) = workspace.chat_change_cursor()?;
             let change_token = workspace.change_token()?;
             let checked_snapshot = lock(&self.checked).clone();
@@ -3895,7 +4076,7 @@ impl Chats {
                 &live,
                 &checked_snapshot,
             ) {
-                let mut active: Vec<Summary> = built
+                let active: Vec<Summary> = built
                     .active_ids
                     .iter()
                     .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
@@ -3905,34 +4086,36 @@ impl Chats {
                     .iter()
                     .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
                     .collect();
-                // An archived Chat that asks the person something shows in Active until answered.
-                active.extend(
-                    archived
-                        .iter()
-                        .filter(|row| matches!(row.status.rank, Rank::Approval | Rank::Question))
-                        .cloned(),
-                );
-                return Ok(AttentionChats { active, archived });
+                Some((active, archived))
+            } else {
+                None
             }
+        };
+        if let Some((mut active, mut archived)) = cached {
+            for summary in active.iter_mut().chain(archived.iter_mut()) {
+                today::hide_unavailable_today_answer(&workspace, summary)?;
+            }
+            return Ok(AttentionChats { active, archived });
         }
+        let today = workspace.today_chat_rows()?;
         let mut chats = workspace.list_chats(ChatListFilter::Active)?;
+        chats.retain(|chat| visible_today_chat(chat, &today, &live));
         let active_count = chats.len();
-        chats.extend(workspace.list_chats(ChatListFilter::Archived)?);
+        chats.extend(
+            workspace
+                .list_chats(ChatListFilter::Archived)?
+                .into_iter()
+                .filter(|chat| visible_today_chat(chat, &today, &live)),
+        );
         if chats.is_empty() {
             return Ok(AttentionChats {
                 active: Vec::new(),
                 archived: Vec::new(),
             });
         }
-        let mut active = self.summaries_for(&workspace, &chats, &projects, &live)?;
+        let mut active = self.summaries_for(&workspace, &chats, &projects, &live, &today)?;
         let archived = active.split_off(active_count);
-        // An archived Chat that asks the person something shows in Active until answered.
-        active.extend(
-            archived
-                .iter()
-                .filter(|row| matches!(row.status.rank, Rank::Approval | Rank::Question))
-                .cloned(),
-        );
+
         Ok(AttentionChats { active, archived })
     }
 
@@ -3944,7 +4127,7 @@ impl Chats {
         let (generation, sequence) = workspace.chat_change_cursor()?;
         let change_token = workspace.change_token()?;
         let checked_snapshot = lock(&self.checked).clone();
-        {
+        let cached = {
             let built = lock(&self.built_rows);
             if Self::built_rows_fresh_for_list(
                 &built,
@@ -3955,87 +4138,38 @@ impl Chats {
                 &live,
                 &checked_snapshot,
             ) {
-                return Ok(match scope {
-                    ChatListFilter::Active => {
-                        let mut active: Vec<Summary> = built
-                            .active_ids
-                            .iter()
-                            .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
-                            .collect();
-                        // An archived Chat that asks the person something shows in Active until answered.
-                        active.extend(
-                            built
-                                .archived_ids
-                                .iter()
-                                .filter_map(|id| built.rows.get(id))
-                                .filter(|row| {
-                                    matches!(
-                                        row.summary.status.rank,
-                                        Rank::Approval | Rank::Question
-                                    )
-                                })
-                                .map(|row| row.summary.clone()),
-                        );
-                        active
-                    }
-                    ChatListFilter::Archived => built
-                        .archived_ids
-                        .iter()
+                let ids = match scope {
+                    ChatListFilter::Active => &built.active_ids,
+                    ChatListFilter::Archived => &built.archived_ids,
+                    ChatListFilter::Trashed => &built.trashed_ids,
+                };
+                Some(
+                    ids.iter()
                         .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
-                        .collect(),
-                    ChatListFilter::Trashed => built
-                        .trashed_ids
-                        .iter()
-                        .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
-                        .collect(),
-                });
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                None
             }
+        };
+        if let Some(mut rows) = cached {
+            for summary in &mut rows {
+                today::hide_unavailable_today_answer(&workspace, summary)?;
+            }
+            return Ok(rows);
         }
-        if scope == ChatListFilter::Active {
-            let mut chats = workspace.list_chats(ChatListFilter::Active)?;
-            let active_count = chats.len();
-            let archived_chats = workspace.list_chats(ChatListFilter::Archived)?;
-            if !archived_chats.is_empty() {
-                let idle = ChatLive::idle();
-                let built = lock(&self.built_rows);
-                let cache_matches =
-                    built.valid && built.workspace == generation && built.sequence == sequence;
-                for chat in archived_chats {
-                    let known_quiet = cache_matches && {
-                        let chat_live = live.get(&chat.id).unwrap_or(&idle);
-                        let checked = checked_snapshot.get(&chat.id).map(String::as_str);
-                        built.rows.get(&chat.id).is_some_and(|row| {
-                            row.live == *chat_live
-                                && row.checked.as_deref() == checked
-                                && !matches!(
-                                    row.summary.status.rank,
-                                    Rank::Approval | Rank::Question
-                                )
-                        })
-                    };
-                    if !known_quiet {
-                        chats.push(chat);
-                    }
-                }
-            }
-            if chats.is_empty() {
-                return Ok(Vec::new());
-            }
-            let mut active = self.summaries_for(&workspace, &chats, &projects, &live)?;
-            let archived = active.split_off(active_count);
-            // An archived Chat that asks the person something shows in Active until answered.
-            active.extend(
-                archived
-                    .into_iter()
-                    .filter(|row| matches!(row.status.rank, Rank::Approval | Rank::Question)),
-            );
-            return Ok(active);
-        }
-        let chats = workspace.list_chats(scope)?;
+        let mut chats = workspace.list_chats(scope)?;
         if chats.is_empty() {
             return Ok(Vec::new());
         }
-        self.summaries_for(&workspace, &chats, &projects, &live)
+        let today = workspace.today_chat_rows()?;
+        if scope != ChatListFilter::Trashed {
+            chats.retain(|chat| visible_today_chat(chat, &today, &live));
+            if chats.is_empty() {
+                return Ok(Vec::new());
+            }
+        }
+        self.summaries_for(&workspace, &chats, &projects, &live, &today)
     }
 
     pub fn overview(&self) -> Outcome<Overview> {
@@ -4209,9 +4343,12 @@ impl Chats {
     /// Creates a Chat and sends its first message. Repeating `command_id` finds the Chat
     /// and the message an earlier try saved instead of making them again.
     pub async fn create(self: &Arc<Self>, input: NewChatInput) -> Outcome<Created> {
-        self.create_following(input, None).await
+        self.create_following(input, None, None).await
     }
 
+    // Single-checkout helper consolidating all post-create bindings (ticket start,
+    // follow links, Today todo link, and first-message preparation).
+    #[allow(clippy::too_many_arguments)]
     fn apply_post_create_bindings(
         workspace: &mut Workspace,
         first: &str,
@@ -4220,6 +4357,7 @@ impl Chats {
         notes: &[String],
         board: Option<&str>,
         follows: Option<participation::Follows>,
+        today: Option<&today::TodayDispatch>,
     ) -> Outcome<()> {
         // Bound before the first send, so the first Turn carries the Agent's defaults.
         if let Some(home) = home {
@@ -4233,6 +4371,15 @@ impl Chats {
         }
         if let Some(board) = board {
             workspace.set_chat_board(chat_id, board)?;
+        }
+        if let Some(today) = today {
+            workspace.bind_today_chat_start(today.input.request_id, chat_id)?;
+            today.check(workspace, chat_id)?;
+            if follows.is_none()
+                && let Some(agent) = today.input.agent_id()
+            {
+                workspace.prepare_chat_input(first, chat_id, Some(agent), &[])?;
+            }
         }
         match follows {
             Some(participation::Follows::Chat {
@@ -4249,6 +4396,7 @@ impl Chats {
             Some(participation::Follows::Ticket {
                 ticket_id,
                 agent_id,
+                ..
             }) => workspace.begin_ticket_start(first, chat_id, &ticket_id, &agent_id)?,
             None => {}
         }
@@ -4260,6 +4408,7 @@ impl Chats {
         self: &Arc<Self>,
         input: NewChatInput,
         follows: Option<participation::Follows>,
+        today: Option<today::TodayDispatch>,
     ) -> Outcome<Created> {
         struct CreatePrepared {
             host: ChatHost,
@@ -4551,17 +4700,30 @@ impl Chats {
             self.check_new_chat_generation(generation)?;
             return Ok(created);
         }
-        let on_ticket = matches!(follows, Some(participation::Follows::Ticket { .. }));
+        let ticket_start = match &follows {
+            Some(participation::Follows::Ticket {
+                ticket_id,
+                agent_id,
+                expected_status,
+            }) => Some((ticket_id.clone(), agent_id.clone(), *expected_status)),
+            _ => None,
+        };
         let is_worktree_create = worktree_replay.is_none() && worktree_id.is_some();
         let chats = Arc::clone(self);
         let settings = picks.clone();
         let first_for_create = first.clone();
+        let today_for_create = today.clone();
         let (chat, attachments, message, folder_error) = blocking(move || -> Outcome<_> {
             let chat = if let Some(chat) = worktree_replay {
                 // The receipt already binds the checkout and links. Only the first input
                 // still needs to be sent.
                 chats.check_new_chat_generation(generation)?;
-                if home.is_some() || !notes.is_empty() || board.is_some() || follows.is_some() {
+                if home.is_some()
+                    || !notes.is_empty()
+                    || board.is_some()
+                    || follows.is_some()
+                    || today_for_create.is_some()
+                {
                     let mut workspace = chats.workspace()?;
                     Self::apply_post_create_bindings(
                         &mut workspace,
@@ -4571,6 +4733,7 @@ impl Chats {
                         &notes,
                         board.as_deref(),
                         follows,
+                        today_for_create.as_ref(),
                     )?;
                 }
                 chat
@@ -4627,6 +4790,7 @@ impl Chats {
                     &notes,
                     board.as_deref(),
                     follows,
+                    today_for_create.as_ref(),
                 )?;
                 chat
             } else {
@@ -4654,6 +4818,7 @@ impl Chats {
                     &notes,
                     board.as_deref(),
                     follows,
+                    today_for_create.as_ref(),
                 )?;
                 chat
             };
@@ -4679,7 +4844,6 @@ impl Chats {
                 failed(error.to_string())
             }
         })??;
-
         let created = |send_error| Created {
             chat_id: chat.id.clone(),
             send_error,
@@ -4695,7 +4859,7 @@ impl Chats {
                     failed(format!("The agent couldn’t start. {error}"))
                         .with_worktree(id, &chat.execution_folder)
                 })?;
-        } else if on_ticket {
+        } else if ticket_start.is_some() || today.is_some() {
             // A start says why the Agent couldn't start, so its app opens first.
             host.prepare_first_send(&chat.id, picks)
                 .await
@@ -4705,15 +4869,35 @@ impl Chats {
                 .await
                 .map_err(ChatFailure::from)?;
         }
-        let sent = host
-            .send_with_attachments(
-                &chat.id,
-                Some(&first),
-                &message,
-                SendMode::Auto,
-                attachments,
-            )
-            .await;
+        self.check_new_chat_generation(generation)?;
+        let admission = match (today, ticket_start) {
+            (Some(today), _) => Some(today.admission(chat.id.clone())),
+            (_, Some((ticket, agent, expected_status))) => {
+                Some(participation::ticket_start_admission(
+                    ticket,
+                    agent,
+                    chat.id.clone(),
+                    expected_status,
+                ))
+            }
+            _ => None,
+        };
+        let sent = match admission {
+            Some(check) => {
+                host.send_start(&chat.id, &first, &message, attachments, check)
+                    .await
+            }
+            None => {
+                host.send_with_attachments(
+                    &chat.id,
+                    Some(&first),
+                    &message,
+                    SendMode::Auto,
+                    attachments,
+                )
+                .await
+            }
+        };
         if let Some(id) = worktree_id {
             sent.map_err(|error| {
                 ChatFailure::from(error).with_worktree(id, &chat.execution_folder)
@@ -4767,6 +4951,9 @@ impl Chats {
             let first = format!("{command_id}:first");
             let workspace = chats.workspace()?;
             let source = workspace.chat(&input.source_chat_id)?;
+            if workspace.is_today_planning_chat(&source.id)? {
+                return Err(failed("A planning Chat stays with its day and helper."));
+            }
             let targets = workspace.chat_branch_targets(&source.id)?;
             let target = targets
                 .get(&input.message_id)
@@ -6092,6 +6279,71 @@ impl Chats {
         Ok(())
     }
 
+    /// Send a fresh copy of the failed turn's input using the original attachment bytes.
+    pub async fn retry_message(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+        message_id: &str,
+        attachment_ids: &[String],
+    ) -> Outcome<()> {
+        let host = self.host()?;
+        let (text, attachments) = {
+            let workspace = self.workspace()?;
+            let chat = workspace.chat(chat_id)?;
+            if chat.archived
+                || chat.trashed
+                || workspace
+                    .chat_latest_turn(chat_id)?
+                    .is_none_or(|turn| turn.id != turn_id || turn.state != ChatTurnState::Failed)
+            {
+                return Err(stale(
+                    "The Chat moved on. Open the Chat to see its latest turn.",
+                ));
+            }
+            let Some(ChatItem::Message(message)) =
+                workspace.chat_history_item(chat_id, message_id)?
+            else {
+                return Err(stale(
+                    "Open the Chat to find the message you want to send again.",
+                ));
+            };
+            if message.role != ChatRole::User || message.owner != ChatOwner::Main || message.queued
+            {
+                return Err(stale(
+                    "Open the Chat to find the message you want to send again.",
+                ));
+            }
+            let unavailable = || {
+                ChatFailure {
+                code: "gone",
+                message: "An original attachment is unavailable. Open Chat and attach the file before sending again.".into(),
+                prepared_worktree: None,
+            }
+            };
+            if message
+                .attachments
+                .iter()
+                .map(|file| &file.id)
+                .ne(attachment_ids.iter())
+            {
+                return Err(unavailable());
+            }
+            let attachments = attachment_ids
+                .iter()
+                .map(|id| {
+                    workspace
+                        .chat_attachment_content(chat_id, id)
+                        .map_err(|_| unavailable())
+                })
+                .collect::<Outcome<Vec<_>>>()?;
+            (message.text, attachments)
+        };
+        host.send_linking(chat_id, &text, SendMode::Auto, attachments, Vec::new())
+            .await?;
+        Ok(())
+    }
+
     fn decode_message_attachments(
         text: &str,
         files: Vec<AttachmentInput>,
@@ -6388,7 +6640,16 @@ impl Chats {
             .map(|host| host.live())
             .unwrap_or_default();
         let projects = self.projects_for(&workspace)?;
-        let summaries = self.summaries_for(&workspace, &relevant_chats, &projects, &live_map)?;
+        let today = workspace.today_chat_rows()?;
+        let relevant_chats: Vec<_> = relevant_chats
+            .into_iter()
+            .filter(|chat| visible_today_chat(chat, &today, &live_map))
+            .collect();
+        if relevant_chats.is_empty() {
+            return Ok(Vec::new());
+        }
+        let summaries =
+            self.summaries_for(&workspace, &relevant_chats, &projects, &live_map, &today)?;
         let by_id: HashMap<String, Summary> = summaries
             .iter()
             .map(|row| (row.id.clone(), row.clone()))
@@ -6767,6 +7028,10 @@ impl Chats {
         let discard = matches!(decision, UncertainDecision::Discard);
         let (host, ()) = self
             .save_workspace_change(chat_id, move |_, workspace, chat_id| {
+                if decision == UncertainDecision::UndoDiscard {
+                    workspace.undo_discard_uncertain_chat_submission(chat_id, &id)?;
+                    return Ok(());
+                }
                 if !matches!(
                     workspace.chat_history_item(chat_id, &id)?,
                     Some(ChatItem::Message(message)) if message.awaits_decision()
@@ -6781,7 +7046,9 @@ impl Chats {
             })
             .await?;
         match decision {
-            UncertainDecision::Discard => Ok(host.notify_changed(chat_id).await?),
+            UncertainDecision::Discard | UncertainDecision::UndoDiscard => {
+                Ok(host.notify_changed(chat_id).await?)
+            }
             // A new submission of this message alone; the rest of the queue waits.
             UncertainDecision::Resend => Ok(host.resend(chat_id, message_id).await?),
         }
@@ -7632,13 +7899,29 @@ fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
     Err(gone())
 }
 
-fn accumulate_overview(overview: &mut Overview, row: &Summary) {
-    let needs_you = row.status.rank.needs_you();
-    overview.needs_you += usize::from(needs_you);
-    overview.app_icon += usize::from(needs_you && !row.muted);
-    overview.unread += usize::from(row.status.unread());
-    // A Chat waiting on the person is counted as needing them, not as working.
-    overview.working += usize::from(row.status.rank == Rank::Working);
+fn inbox_overview(workspace: &Workspace, rows: &[Summary]) -> Outcome<Overview> {
+    let mut overview = overview_of(rows);
+    let (tray, icon) = today::inbox_badges(workspace, rows)?;
+    overview.tray_attention = Some(tray);
+    overview.app_icon = icon;
+    Ok(overview)
+}
+
+/// Chat overview counts before projecting the Inbox and system badge.
+pub fn overview_of(rows: &[Summary]) -> Overview {
+    let mut overview = Overview::default();
+    for row in rows {
+        if row.planning && row.status.rank != Rank::Approval {
+            continue;
+        }
+        let needs_you = row.status.rank.needs_you();
+        overview.needs_you += usize::from(needs_you);
+        overview.app_icon += usize::from(needs_you && !row.muted);
+        overview.unread += usize::from(row.status.unread());
+        // A Chat waiting on the person is counted as needing them, not as working.
+        overview.working += usize::from(row.status.rank == Rank::Working);
+    }
+    overview
 }
 
 /// What closing the main window does.
@@ -7680,7 +7963,15 @@ pub fn quit_action(stopping: Stopping, confirmed: bool) -> QuitAction {
 /// The tray icon's tooltip while the window is hidden. A Chat that needs the person
 /// (an approval or question, a failure, uncertain delivery) is named before work.
 pub fn tray_tooltip(overview: &Overview) -> String {
-    match (overview.needs_you, overview.working) {
+    match overview.tray_attention {
+        Some(1) => return "ticketd: 1 item needs you".to_owned(),
+        Some(count) if count > 1 => return format!("ticketd: {count} items need you"),
+        _ => {}
+    }
+    match (
+        overview.tray_attention.unwrap_or(overview.needs_you),
+        overview.working,
+    ) {
         (0, 0) => "ticketd is running in the background".to_owned(),
         (0, _) => "ticketd: Chats are still working".to_owned(),
         (1, _) => "ticketd: 1 Chat needs you".to_owned(),

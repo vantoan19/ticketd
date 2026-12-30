@@ -58,32 +58,6 @@ function loadSettingsLazy(): Promise<SettingsStateLazy> {
   return loadingSettingsLazy;
 }
 
-/** Defers startup work until after Frame 1 paints, cancelling cleanly on unmount. */
-function deferAfterFirstFrame(task: () => void): () => void {
-  let frame: number | undefined;
-  let timer: number | undefined;
-  let cancelled = false;
-  const run = () => {
-    timer = undefined;
-    if (!cancelled) task();
-  };
-  if (typeof window.requestAnimationFrame === "function") {
-    frame = window.requestAnimationFrame(() => {
-      frame = undefined;
-      if (!cancelled) {
-        timer = window.setTimeout(run, 0);
-      }
-    });
-  } else {
-    timer = window.setTimeout(run, 0);
-  }
-  return () => {
-    cancelled = true;
-    if (frame !== undefined) window.cancelAnimationFrame(frame);
-    if (timer !== undefined) window.clearTimeout(timer);
-  };
-}
-
 /** Holds what the nav and the pages share while Settings is open. */
 export function SettingsStateProvider({
   active = true,
@@ -135,25 +109,15 @@ export function SettingsStateProvider({
   useEffect(() => {
     if (lazy) return;
     let current = true;
-    const load = () => {
-      void loadSettingsLazy()
-        .then((module) => {
-          if (current) setLazy(module);
-        })
-        .catch(() => {});
-    };
-    if (active) {
-      load();
-      return () => {
-        current = false;
-      };
-    }
-    const cancelDeferred = deferAfterFirstFrame(load);
+    void loadSettingsLazy()
+      .then((module) => {
+        if (current) setLazy(module);
+      })
+      .catch(() => {});
     return () => {
       current = false;
-      cancelDeferred();
     };
-  }, [active, lazy]);
+  }, [lazy]);
 
   const refreshIndicators = useCallback(
     (section?: SettingsRead, options?: { refreshPath?: boolean }) => {
@@ -242,23 +206,15 @@ export function SettingsStateProvider({
     follow();
     return store.subscribe(follow);
   }, [chats, lazy]);
-  // Read once at startup (deferred past Frame 1 when Settings is closed), so the
-  // nav shows its dots on Settings' first frame instead of popping them in, then
-  // again each time Settings opens. A reading keeps the last result until the
-  // new one arrives. Pages refresh after they change something.
+  // Read once at startup, so the nav shows its dots on Settings' first frame
+  // instead of popping them in, then again each time Settings opens. A reading
+  // keeps the last result until the new one arrives. Pages refresh after they
+  // change something.
   const read = useRef(false);
   useEffect(() => {
     if (!active && read.current) return;
-    if (active) {
-      read.current = true;
-      refreshIndicators();
-      return;
-    }
-    return deferAfterFirstFrame(() => {
-      if (read.current) return;
-      read.current = true;
-      refreshIndicators();
-    });
+    read.current = true;
+    refreshIndicators();
   }, [active, refreshIndicators]);
   // An agent that writes an update changes the Workspace: look again for the
   // first one until it is found. A person who runs one in a terminal and comes

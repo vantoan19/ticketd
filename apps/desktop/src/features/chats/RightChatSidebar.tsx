@@ -1173,7 +1173,7 @@ export const RightChatSidebar = memo(function RightChatSidebar({
               <h2
                 id="chat-sidebar-heading"
                 data-chat-sidebar-heading=""
-                className="font-medium"
+                className="font-normal"
                 tabIndex={-1}
               >
                 Details

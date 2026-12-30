@@ -417,7 +417,7 @@ impl AutomationPromptAdmission {
             return Err(Refusal::RuntimeClosed);
         }
         let workspace = workspace.map_err(|_| Refusal::AutomationPromptOwnershipUnavailable)?;
-        match workspace.automation_chat_owned_by_run(&self.chat_id, &self.run_id) {
+        match workspace.unattended_chat_owned_by_run(&self.chat_id, &self.run_id) {
             Ok(true) => Ok(()),
             Ok(false) => Err(Refusal::AutomationPromptNotAllowed),
             Err(_) => Err(Refusal::AutomationPromptOwnershipUnavailable),
@@ -1394,6 +1394,16 @@ pub struct ApprovalOption {
     pub id: String,
     pub label: String,
     pub warning: Option<String>,
+    /// The provider's own presentation kind, when understood. Selection still uses the ID.
+    pub kind: Option<ApprovalOptionKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalOptionKind {
+    AllowOnce,
+    AllowAlways,
+    RejectOnce,
+    RejectAlways,
 }
 
 impl InteractionKind {

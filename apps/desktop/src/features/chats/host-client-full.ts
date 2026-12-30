@@ -583,6 +583,21 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
     ticketAgents: async (ticketId) =>
       ticketAgentsSchema.parse(await call("chat_ticket_agents", { ticketId })),
     dismissTicketWork: (id) => run("chat_dismiss_ticket_work", { id }),
+    retryMessage: (id, turnId, messageId, attachmentIds) =>
+      run("chat_retry_message", {
+        chatId: id,
+        turnId,
+        messageId,
+        attachmentIds,
+      }),
+    dismissTurnAttention: (id, turnId, undo) =>
+      run("chat_dismiss_turn_attention", {
+        chatId: id,
+        turnId,
+        ...(undo !== undefined && { undo }),
+      }),
+    continueInterrupted: (id, turnId) =>
+      run("chat_continue_interrupted", { chatId: id, turnId }),
     folderFiles: async (folder, query) =>
       z
         .array(folderFileSchema)

@@ -28,7 +28,7 @@ use crate::background_task_output;
 use crate::chat_reports::{self, ContextView, FileView, PlanStepView, Report, SettingsView};
 use crate::chat_ticketd::{self, Call};
 use crate::folder_probe::Branch;
-use ticketd_chat_host::step_kind;
+use ticketd_chat_host::{ApprovalOptionKind, step_kind};
 
 pub fn harness_name(id: &str) -> &str {
     ticketd_core::harnesses::descriptor(id).map_or(id, |descriptor| descriptor.name)
@@ -266,6 +266,32 @@ pub struct RequestOption {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_scope: Option<ApprovalScope>,
+}
+
+/// Presentation scope for a known choice, independent of the option ID.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalScope {
+    AllowOnce,
+    AllowForSession,
+    AllowAlways,
+    DenyOnce,
+    DenyAlways,
+}
+
+impl From<ApprovalOptionKind> for ApprovalScope {
+    fn from(kind: ApprovalOptionKind) -> Self {
+        match kind {
+            ApprovalOptionKind::AllowOnce => Self::AllowOnce,
+            ApprovalOptionKind::AllowAlways => Self::AllowAlways,
+            ApprovalOptionKind::RejectOnce => Self::DenyOnce,
+            ApprovalOptionKind::RejectAlways => Self::DenyAlways,
+        }
+    }
 }
 
 /// One part of a question that has several, or that allows several answers.
@@ -942,6 +968,9 @@ pub struct LinkedSubAgentView {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Summary {
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub today_answer: Option<TodayAnswer>,
     pub id: String,
     pub title: String,
     pub harness_id: String,
@@ -952,6 +981,24 @@ pub struct Summary {
     pub model: Option<String>,
     pub turn_running: bool,
     pub tracked_main_turn: bool,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub today_todo_id: Option<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub planning: bool,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_ticket_title: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_agent_name: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_started_at: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continue_at: Option<String>,
     pub legacy_ticket_request: Option<ChatInteractionKind>,
     pub first_ticket: Option<String>,
     /// The Chat's Project, as the header names its folder's Project.
@@ -991,6 +1038,14 @@ pub struct Summary {
     /// Running monitor and daemon tasks: a quiet count beside Done or Idle, never a status.
     #[serde(skip_serializing_if = "is_zero")]
     pub quiet_tasks: usize,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TodayAnswer {
+    pub turn: String,
+    pub ended_at: String,
+    pub background_failed: bool,
 }
 
 fn is_zero(count: &usize) -> bool {
@@ -2551,16 +2606,21 @@ impl Tracker {
 }
 
 fn approval_option(decision: ApprovalDecision) -> RequestOption {
-    let (id, label) = match decision {
-        ApprovalDecision::Allow => ("allow", "Allow once"),
-        ApprovalDecision::AllowForSession => ("allow_for_session", "Allow for this session"),
-        ApprovalDecision::Deny => ("deny", "Deny"),
+    let (id, label, scope) = match decision {
+        ApprovalDecision::Allow => ("allow", "Allow once", ApprovalScope::AllowOnce),
+        ApprovalDecision::AllowForSession => (
+            "allow_for_session",
+            "Allow for this session",
+            ApprovalScope::AllowForSession,
+        ),
+        ApprovalDecision::Deny => ("deny", "Deny", ApprovalScope::DenyOnce),
     };
     RequestOption {
         id: id.to_owned(),
         label: label.to_owned(),
         description: None,
         warning: None,
+        approval_scope: Some(scope),
     }
 }
 
@@ -2571,6 +2631,7 @@ fn written_option(option: &QuestionOption) -> RequestOption {
         label: option.label.clone(),
         description: option.description.clone(),
         warning: None,
+        approval_scope: None,
     }
 }
 
@@ -2756,6 +2817,7 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
                     label: option.label.clone(),
                     description: None,
                     warning: option.warning.clone(),
+                    approval_scope: option.kind.map(ApprovalScope::from),
                 })
                 .collect(),
             false,
@@ -4657,13 +4719,33 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
         .collect()
 }
 
+fn quota_ready(chat: &Chat, tracker: &Tracker, problem: Option<&Problem>, now: i64) -> bool {
+    if chat.archived || chat.trashed || chat.continue_at.is_some() {
+        return false;
+    }
+    if let Some(turn) = tracker.last_turn.as_ref()
+        && let Some(TurnEnding::Failed {
+            kind: ProblemKind::QuotaExhausted,
+            resets_at,
+            ..
+        }) = TurnEnding::of(turn)
+    {
+        return turn.position > chat.attention_dismissed_through
+            && resets_at.is_none_or(|reset| reset <= now);
+    }
+    problem.is_some_and(|problem| {
+        problem.kind == ChatProblemKind::UsageLimit
+            && problem.resets_at.is_none_or(|reset| reset <= now)
+    })
+}
+
 pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroundings) -> Summary {
     let first_change = tracker.first_change();
     let activity = activity(live, tracker);
-    let problem = problem(chat, live, tracker, around);
+    let mut problem = problem(chat, live, tracker, around);
     let harness = harness_name(&chat.harness);
     let asking = asking(chat, live, tracker, harness);
-    let status = attention::status(&Facts {
+    let mut status = attention::status(&Facts {
         asking: &asking,
         chat,
         harness,
@@ -4683,6 +4765,37 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         stopped_sub_agents: tracker.stopped_sub_agents(),
         background_tasks: &tracker.background_tasks,
     });
+    if status.rank == Rank::Idle
+        && quota_ready(
+            chat,
+            tracker,
+            problem.as_ref(),
+            chrono::Utc::now().timestamp(),
+        )
+    {
+        let quota = problem.get_or_insert_with(|| {
+            harness_problem(&chat.harness, ProblemKind::QuotaExhausted, None)
+        });
+        if quota.kind == ChatProblemKind::UsageLimit {
+            status.rank = Rank::Blocked;
+            status.word = "Usage limit reached".to_owned();
+            status.label = status.word.clone();
+            status.detail = None;
+            status.attention_turn = tracker
+                .last_turn
+                .as_ref()
+                .filter(|turn| {
+                    matches!(
+                        TurnEnding::of(turn),
+                        Some(TurnEnding::Failed {
+                            kind: ProblemKind::QuotaExhausted,
+                            ..
+                        })
+                    )
+                })
+                .map(|turn| turn.id.clone());
+        }
+    }
     let interruption = match tracker.last_turn.as_ref().and_then(TurnEnding::of) {
         _ if activity != "interrupted" => None,
         _ if live.stop == Some(StopState::Unconfirmed) => Some("unconfirmed"),
@@ -4703,7 +4816,29 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
             .max_by_key(|tool| tool.position)
             .and_then(|tool| running_words(tool, chat))
     });
+    let today_answer = tracker.last_turn.as_ref().and_then(|turn| {
+        if chat.archived
+            || chat.trashed
+            || turn.position <= chat.attention_dismissed_through
+            || !matches!(status.rank, Rank::Done | Rank::Idle)
+            || !matches!(TurnEnding::of(turn), Some(TurnEnding::Completed))
+        {
+            return None;
+        }
+        Some(TodayAnswer {
+            turn: turn.id.clone(),
+            ended_at: turn.ended_at.clone()?,
+            background_failed: tracker.background_tasks.iter().any(|task| {
+                task.state == ticketd_core::BackgroundTaskState::Failed
+                    && task
+                        .ended_at
+                        .as_ref()
+                        .is_some_and(|at| at >= &turn.started_at)
+            }),
+        })
+    });
     Summary {
+        today_answer,
         id: chat.id.clone(),
         title: display_title(chat, around),
         harness_id: chat.harness.clone(),
@@ -4714,6 +4849,18 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         model: main_agent_model(live),
         turn_running: chat.active_turn.is_some() && live.activity != Activity::Idle,
         tracked_main_turn: false,
+        today_todo_id: None,
+        planning: false,
+        first_ticket_title: around.links.iter().find_map(|link| match link {
+            LinkedRecord::Ticket { title, .. } => Some(title.clone()),
+            _ => None,
+        }),
+        started_agent_name: None,
+        turn_started_at: chat
+            .active_turn
+            .as_ref()
+            .map(|turn| turn.started_at.clone()),
+        continue_at: chat.continue_at.clone(),
         legacy_ticket_request: None,
         first_ticket: around.links.iter().find_map(|link| match link {
             LinkedRecord::Ticket { reference, .. } => Some(reference.clone()),
@@ -4922,6 +5069,23 @@ mod tests {
         assert!(storage.message.unwrap().contains("Could not write history"));
     }
 
+    #[test]
+    fn quota_attention_waits_for_the_reset_and_for_unscheduled_work() {
+        let mut chat = chat(None);
+        let tracker = Tracker::default();
+        let mut problem = super::Problem {
+            kind: ChatProblemKind::UsageLimit,
+            resets_at: Some(100),
+            ..super::Problem::default()
+        };
+        assert!(!super::quota_ready(&chat, &tracker, Some(&problem), 99));
+        assert!(super::quota_ready(&chat, &tracker, Some(&problem), 100));
+        problem.resets_at = None;
+        assert!(super::quota_ready(&chat, &tracker, Some(&problem), 99));
+        chat.continue_at = Some("2099-01-01T00:00:00Z".to_owned());
+        assert!(!super::quota_ready(&chat, &tracker, Some(&problem), 100));
+    }
+
     fn chat(active_turn: Option<&str>) -> Chat {
         Chat {
             id: "c1".to_owned(),
@@ -4952,6 +5116,7 @@ mod tests {
                 branch_point_id: None,
             }),
             seen_through: 0,
+            attention_dismissed_through: 0,
             read_through: None,
             marked_unread: false,
             muted: false,
@@ -5847,9 +6012,11 @@ mod tests {
     }
 
     #[test]
-    fn a_live_native_approval_serializes_each_choices_warning() {
+    fn a_live_native_approval_serializes_only_provider_supplied_scopes_and_warnings() {
         use super::item;
-        use ticketd_chat_host::{ApprovalOption, InteractionKind, LiveInteraction};
+        use ticketd_chat_host::{
+            ApprovalOption, ApprovalOptionKind, InteractionKind, LiveInteraction,
+        };
 
         let reason = "Review the command.";
         let approval = ChatItem::Interaction(
@@ -5879,11 +6046,31 @@ mod tests {
                         id: "allow".to_owned(),
                         label: "Allow once".to_owned(),
                         warning: None,
+                        kind: None,
                     },
                     ApprovalOption {
                         id: "provider-option-7".to_owned(),
                         label: "Allow always".to_owned(),
                         warning: Some("Adds a persistent rule.".to_owned()),
+                        kind: Some(ApprovalOptionKind::AllowAlways),
+                    },
+                    ApprovalOption {
+                        id: "option-37".to_owned(),
+                        label: "Run it this time".to_owned(),
+                        warning: None,
+                        kind: Some(ApprovalOptionKind::AllowOnce),
+                    },
+                    ApprovalOption {
+                        id: "option-67".to_owned(),
+                        label: "Skip".to_owned(),
+                        warning: None,
+                        kind: Some(ApprovalOptionKind::RejectOnce),
+                    },
+                    ApprovalOption {
+                        id: "option-93".to_owned(),
+                        label: "Skip every time".to_owned(),
+                        warning: None,
+                        kind: Some(ApprovalOptionKind::RejectAlways),
                     },
                 ],
             },
@@ -5896,7 +6083,10 @@ mod tests {
             json["options"],
             json!([
                 {"id": "allow", "label": "Allow once"},
-                {"id": "provider-option-7", "label": "Allow always", "warning": "Adds a persistent rule."},
+                {"id": "provider-option-7", "label": "Allow always", "warning": "Adds a persistent rule.", "approval_scope": "allow_always"},
+                {"id": "option-37", "label": "Run it this time", "approval_scope": "allow_once"},
+                {"id": "option-67", "label": "Skip", "approval_scope": "deny_once"},
+                {"id": "option-93", "label": "Skip every time", "approval_scope": "deny_always"},
             ])
         );
     }
@@ -9461,6 +9651,8 @@ mod tests {
             assert_eq!(shown["state"], "pending", "{harness}");
             assert_eq!(shown["title"], "wants to run", "{harness}");
             assert_eq!(shown["subject"], subject, "{harness}");
+            assert_eq!(shown["options"][0]["approval_scope"], "allow_once");
+            assert_eq!(shown["options"][1]["approval_scope"], "deny_once");
             // Its Step waits with it, and is the sub-agent's.
             let step = rows
                 .iter()

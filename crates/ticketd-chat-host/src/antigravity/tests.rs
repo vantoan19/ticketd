@@ -6,9 +6,10 @@ use ticketd_core::ChatAttachmentContent;
 use crate::conformance::{GENERATION, drain, open_request, start_turn};
 use crate::scripted::{Peer, pipes};
 use crate::{
-    DeliveryEvidence, DispatchOutcome, EventKind, HarnessSettings, InteractionAnswer,
-    InteractionKind, InteractionResponse, NativeSessionId, OpenRequest, OpenedRuntime, ProblemKind,
-    Refusal, RespondOutcome, SessionStart, SettingChange, SettingKey, SettingOutcome, TurnOutcome,
+    ApprovalOptionKind, DeliveryEvidence, DispatchOutcome, EventKind, HarnessSettings,
+    InteractionAnswer, InteractionKind, InteractionResponse, NativeSessionId, OpenRequest,
+    OpenedRuntime, ProblemKind, Refusal, RespondOutcome, SessionStart, SettingChange, SettingKey,
+    SettingOutcome, TurnOutcome,
 };
 
 use super::{ANTIGRAVITY, runtime, settings};
@@ -1685,20 +1686,23 @@ async fn keeps_native_warnings_with_their_choices_and_sends_the_chosen_id() {
             .map(|option| (
                 option.id.as_str(),
                 option.label.as_str(),
-                option.warning.as_deref()
+                option.warning.as_deref(),
+                option.kind,
             ))
             .collect::<Vec<_>>(),
         [
-            ("allow", "Allow", None),
+            ("allow", "Allow", None, Some(ApprovalOptionKind::AllowOnce)),
             (
                 "provider-option-7",
                 "Allow always",
                 Some("Allowing this command always adds an Antigravity permission rule."),
+                Some(ApprovalOptionKind::AllowAlways),
             ),
             (
                 "provider-option-9",
                 "Deny always",
                 Some("Denying this command always adds an Antigravity permission rule."),
+                Some(ApprovalOptionKind::RejectAlways),
             ),
         ],
     );

@@ -63,6 +63,9 @@ fn subfolder(kind: RemoteKind) -> &'static str {
         RemoteKind::TicketTagAppearance => "ticket_tag_appearances",
         RemoteKind::RecordOrigin => "record_origins",
         RemoteKind::Discussion => "discussions",
+        RemoteKind::TodayTodo => "today_todos",
+        RemoteKind::TodayTick => "today_ticks",
+        RemoteKind::ReviewDecision => "inbox_review_decisions",
         RemoteKind::Attachment => "attachments",
         RemoteKind::Devices => "devices",
     }
@@ -92,6 +95,9 @@ fn extension(kind: RemoteKind) -> &'static str {
         | RemoteKind::Artifact
         | RemoteKind::RecordOrigin
         | RemoteKind::Discussion
+        | RemoteKind::TodayTodo
+        | RemoteKind::TodayTick
+        | RemoteKind::ReviewDecision
         | RemoteKind::TicketTagAppearance => ".md",
     }
 }
@@ -119,6 +125,9 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::Artifact
         | RemoteKind::RecordOrigin
         | RemoteKind::Discussion
+        | RemoteKind::TodayTodo
+        | RemoteKind::TodayTick
+        | RemoteKind::ReviewDecision
         | RemoteKind::TicketTagAppearance => "text/markdown",
     }
 }

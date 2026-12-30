@@ -1,4 +1,10 @@
+@import "../../components/ui/surface-roles/agents-agent-face.css";
 /* Saved Agents, drawn from the Desktop 73 Agent screens. */
+.agent-face[data-size="36"] {
+  width: 36px;
+  height: 36px;
+  padding: 3px;
+}
 .agent-page-frame {
   position: relative;
   display: flex;

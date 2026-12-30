@@ -49,6 +49,7 @@ export function PlanRowMenuBody({
       actions={{
         onOpen,
         ...(openGraph && { onOpenGraph: () => openGraph(plan.id) }),
+        ...(!plan.archived && { todayId: plan.id }),
         ...(!plan.archived && {
           rename: {
             run: () => onAction({ kind: "rename", anchor: openRecordTarget() }),

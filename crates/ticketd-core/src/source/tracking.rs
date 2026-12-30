@@ -4108,7 +4108,8 @@ fn write_status(
         &to.to_string(),
         provider,
     )?;
-    history::set_status_ids(connection, ticket_id, before.as_deref(), after.as_deref())
+    history::set_status_ids(connection, ticket_id, before.as_deref(), after.as_deref())?;
+    crate::today::record_ticket_status(connection, ticket_id, from, to, false)
 }
 
 /// Applies the closure of an issue that was already closed when it was linked

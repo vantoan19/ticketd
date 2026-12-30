@@ -38,7 +38,7 @@ pub(crate) fn due(schedule: &Schedule, since: NaiveDateTime, now: NaiveDateTime)
     }
 }
 
-fn weekday(day: chrono::Weekday) -> Weekday {
+pub(crate) fn weekday(day: chrono::Weekday) -> Weekday {
     match day {
         chrono::Weekday::Mon => Weekday::Mon,
         chrono::Weekday::Tue => Weekday::Tue,

@@ -2,6 +2,8 @@ import { useEffect, useEffectEvent } from "react";
 import { matchesShortcut, SEQUENCE_SHORTCUTS } from "@/lib/shortcuts";
 
 export type GoTo =
+  | "today"
+  | "progress"
   | "inbox"
   | "all"
   | "ready"
@@ -20,6 +22,8 @@ const destinations: Record<string, GoTo> = {
   "go-inbox": "inbox",
   "go-all": "all",
   "go-ready": "ready",
+  "go-progress": "progress",
+  "go-today": "today",
   "go-chats": "chats",
   "go-documents": "documents",
   "go-whiteboards": "whiteboards",

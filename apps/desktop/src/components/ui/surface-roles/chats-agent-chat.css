@@ -1,0 +1,104 @@
+.agent-author {
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+}
+.agent-author strong {
+  font-weight: 400;
+}
+.agent-author small {
+  line-height: var(--text-ui-line);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.agent-exchange {
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+}
+.agent-exchange > summary {
+  color: var(--muted-foreground);
+}
+.agent-exchange > summary:hover {
+  color: var(--foreground);
+}
+.agent-exchange > summary > small {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.agent-exchange-log {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+}
+.agent-line :is(strong, .agent-line-name) {
+  font-weight: 400;
+}
+.agent-line-name:hover {
+  text-decoration: underline;
+}
+.agent-line small {
+  line-height: var(--text-ui-line);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.agent-line p {
+  color: var(--muted-foreground);
+}
+.agent-exchange[data-many] {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+}
+.agent-exchange[data-many] > summary {
+  color: var(--foreground);
+}
+.agent-exchange[data-many] > summary:hover {
+  background: var(--hover);
+}
+.agent-exchange[data-many] > summary > strong {
+  font-weight: 400;
+}
+.agent-exchange[data-many] > summary > small,
+.agent-replied small {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.agent-source {
+  background: var(--surface);
+}
+.agent-source > button {
+  border-radius: var(--radius-card);
+}
+.agent-issue[data-presentation="advice"] {
+  border-radius: var(--radius-panel);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.agent-issue[data-presentation="advice"] .agent-issue-title {
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+}
+.agent-issue[data-presentation="advice"] .agent-issue-actions {
+  border: 0;
+}
+[data-agent-paused] {
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+[data-agent-paused] button {
+  color: var(--foreground);
+}
+.chat-new[data-home] .agent-intro h2 {
+  font-size: var(--text-entry);
+  font-weight: 400;
+  line-height: var(--text-entry-line);
+  letter-spacing: var(--text-hero-tracking);
+}
+.agent-intro > p {
+  color: var(--muted-foreground);
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+}
+.agent-starts > p {
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}

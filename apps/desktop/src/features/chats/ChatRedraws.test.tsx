@@ -313,7 +313,7 @@ test("ten agent steps with a Chat open do not redraw unrelated list rows or link
     { timeout: 3000 },
   );
 
-  const railRecordIcons = spies.onStatusIcon.mock.calls.filter(
+  const linkedRecordIcons = spies.onStatusIcon.mock.calls.filter(
     ([size]) => size === 14,
   ).length;
   const siblingStatusLines = spies.onStatusLine.mock.calls.filter(
@@ -323,9 +323,9 @@ test("ten agent steps with a Chat open do not redraw unrelated list rows or link
     ([id]) => id === "sa-run-1",
   ).length;
 
-  // Linked ticket rows in RightChatSidebar did not change and must not redraw
-  // across all 10 agent steps (before fix: 120+ draws).
-  expect(railRecordIcons).toBe(0);
+  // The linked ticket in the header and ticket rows in Details did not change
+  // and must not redraw their icons across the ten Steps.
+  expect(linkedRecordIcons).toBe(0);
   // Unrelated sibling Chat rows in the Chats list must not redraw.
   expect(siblingStatusLines).toBe(0);
   // Chrome reading overview counts/requests must not redraw when counts stay constant.

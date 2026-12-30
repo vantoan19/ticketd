@@ -4,8 +4,8 @@ import { StillFrame } from "../design/DesignFrame";
 import { useDesignPreview, useElementSize } from "../design/use-design";
 
 /** The design's cover: how tall a screen stands, and the room around them. */
-const HEIGHT = 136;
-const INSET = 12;
+const HEIGHT = 152;
+const INSET = 14;
 const GAP = 12;
 
 /**
@@ -68,15 +68,19 @@ function Screens({
   const { design } = preview.status;
   const screens = design.screens.slice(0, 3);
   const destinations = destinationsOf(design);
-  // Wide screens share the width; phone screens keep the full height.
-  const slot =
-    (width - 2 * INSET - GAP * (screens.length - 1)) / screens.length;
+  const screenWidth = screens.reduce((sum, screen) => sum + screen.width, 0);
+  const room = width - 2 * INSET - GAP * (screens.length - 1);
+  if (room <= 0 || screenWidth === 0) return fallback;
+  const scale = Math.min(
+    HEIGHT / Math.max(...screens.map((screen) => screen.height)),
+    room / screenWidth,
+  );
   return screens.map((screen) => (
     <StillFrame
       key={screen.id}
       session={session}
       destination={destinations.get(screen.id)!}
-      scale={Math.min(HEIGHT / screen.height, slot / screen.width)}
+      scale={scale}
       loaded
     />
   ));

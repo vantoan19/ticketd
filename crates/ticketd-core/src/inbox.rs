@@ -1,20 +1,40 @@
-use crate::format::{ChangeToken::Moves, Storage, Table};
+#[path = "inbox_review_cycles.rs"]
+mod review_cycles;
+pub use review_cycles::ReviewCycle;
+pub(crate) use review_cycles::{
+    dismissed_review_ticket_ids, report_author, resume as resume_review,
+};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[
-    Table::exported(
-        "inbox_entries",
-        "id, person, ticket_id, kind, from_value, to_value, timestamp, read, editing_agent",
-        Moves,
-    )
-    .legacy_export_order(36),
-    Table::exported("ticket_follows", "person, ticket_id", Moves).legacy_export_order(34),
-    Table::exported(
-        "ticket_reminders",
-        "person, ticket_id, due_at, delivered",
-        Moves,
-    )
-    .legacy_export_order(35),
-]);
+use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
+
+const ENTRIES_TABLE: Table = Table::exported(
+    "inbox_entries",
+    "id, person, ticket_id, kind, from_value, to_value, timestamp, read, editing_agent",
+    Moves,
+)
+.legacy_export_order(36);
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[
+        ENTRIES_TABLE,
+        Table::exported("ticket_follows", "person, ticket_id", Moves).legacy_export_order(34),
+        Table::exported(
+            "ticket_reminders",
+            "person, ticket_id, due_at, delivered",
+            Moves,
+        )
+        .legacy_export_order(35),
+    ],
+    migrations: &[
+        review_cycles::MIGRATION,
+        Migration {
+            id: "inbox.standalone-run-attention",
+            requires: &[],
+            apply: migrate_run_attention,
+            tables: &[ENTRIES_TABLE],
+        },
+    ],
+};
 
 use crate::{Error, Workspace};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -46,6 +66,13 @@ pub struct InboxEntry {
     /// True when the update this entry announces has since been deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_cycle: Option<ReviewCycle>,
+    /// An unfinished Automation run still needs action even after being read.
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run_needs_you: bool,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -59,6 +86,22 @@ pub struct InboxAttention {
     pub reviews: Vec<ReviewState>,
     /// The reminder each ticket with a reminder entry has now.
     pub reminders: Vec<ReminderState>,
+    /// Tickets where a command, Automation or another computer still owns work.
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub busy_tickets: Vec<String>,
+    /// Live status for linked answers, independent of when the Chat last changed.
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub closed_chat_tickets: Vec<String>,
+    /// To-dos with a closed or unavailable ticket, and deleted to-dos.
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub closed_today_todos: Vec<String>,
+    /// To-dos whose current ticket is available and open.
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub open_today_ticket_todos: Vec<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -89,12 +132,15 @@ pub struct ReminderState {
 
 /// The read of each `InboxEntry`, up to its `WHERE`. A status update is written right after
 /// the history row `h` it announces, which names the Project statuses of the change.
-const ENTRIES: &str = "SELECT i.id, t.reference, t.title, i.kind, i.from_value, i.to_value, i.timestamp, i.read, i.editing_agent,
+const ENTRIES: &str = "SELECT i.id, COALESCE(t.reference, ''), COALESCE(t.title, i.editing_agent, 'Automation run'), i.kind, i.from_value, i.to_value, i.timestamp, i.read, i.editing_agent,
         (i.kind = 'activity' AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.id = i.from_value)),
         (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
         (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
+        EXISTS (SELECT 1 FROM automation_runs r JOIN automations a ON a.id = r.automation_id
+          WHERE i.kind = 'automation_run' AND r.id = i.from_value AND a.trashed = 0
+          AND r.status = 'needs_attention' AND r.attention_cleared = 0) AS run_needs_you,
         i.ticket_id
-   FROM inbox_entries i JOIN tickets t ON t.id = i.ticket_id
+   FROM inbox_entries i LEFT JOIN tickets t ON t.id = i.ticket_id
    LEFT JOIN ticket_history h ON h.number =
         CASE WHEN i.kind = 'status' THEN (
              SELECT c.number FROM ticket_history c
@@ -102,12 +148,15 @@ const ENTRIES: &str = "SELECT i.id, t.reference, t.title, i.kind, i.from_value, 
                 AND c.from_value = i.from_value AND c.to_value = i.to_value
               ORDER BY c.timestamp DESC, c.number DESC LIMIT 1) END";
 
-const ENTRIES_NO_PROJECT_STATUSES: &str = "SELECT i.id, t.reference, t.title, i.kind, i.from_value, i.to_value, i.timestamp, i.read, i.editing_agent,
+const ENTRIES_NO_PROJECT_STATUSES: &str = "SELECT i.id, COALESCE(t.reference, ''), COALESCE(t.title, i.editing_agent, 'Automation run'), i.kind, i.from_value, i.to_value, i.timestamp, i.read, i.editing_agent,
         (i.kind = 'activity' AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.id = i.from_value)),
         NULL,
         NULL,
+        EXISTS (SELECT 1 FROM automation_runs r JOIN automations a ON a.id = r.automation_id
+          WHERE i.kind = 'automation_run' AND r.id = i.from_value AND a.trashed = 0
+          AND r.status = 'needs_attention' AND r.attention_cleared = 0) AS run_needs_you,
         i.ticket_id
-   FROM inbox_entries i JOIN tickets t ON t.id = i.ticket_id";
+   FROM inbox_entries i LEFT JOIN tickets t ON t.id = i.ticket_id";
 
 fn entries_sql(connection: &Connection) -> Result<&'static str, Error> {
     let has_project_statuses: bool = connection
@@ -203,8 +252,10 @@ fn entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxEntry> {
         read: row.get(7)?,
         editing_agent: row.get(8)?,
         deleted: row.get(9)?,
+        review_cycle: None,
         from_project_status: row.get(10)?,
         to_project_status: row.get(11)?,
+        run_needs_you: row.get(12)?,
     })
 }
 
@@ -221,6 +272,62 @@ struct ReviewIdentity {
     number: i64,
     entry_id: Option<i64>,
     transition: Option<crate::HistoryEntry>,
+}
+
+fn review_states(
+    connection: &Connection,
+    entries: &[InboxEntry],
+    review_ticket_ids: &std::collections::BTreeSet<String>,
+) -> Result<Vec<ReviewState>, Error> {
+    if review_ticket_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let review_ids_json = serde_json::to_string(review_ticket_ids)?;
+    let identities = review_identities(connection, entries, &review_ids_json)?;
+    let mut statement = connection.prepare_cached(&inbox_attention_reviews_sql())?;
+    statement
+        .query_map([review_ids_json], |row| {
+            let latest_status_change = match row.get::<_, Option<String>>(2)? {
+                Some(kind) => Some(crate::HistoryEntry {
+                    origin: crate::provenance::projected(row, 7)?,
+                    kind,
+                    from_value: row.get(3)?,
+                    to_value: row.get(4)?,
+                    timestamp: row.get(5)?,
+                    editing_agent: row.get(6)?,
+                    from_project_status: row.get(8)?,
+                    to_project_status: row.get(9)?,
+                    from_agent: None,
+                    to_agent: None,
+                    field: None,
+                }),
+                None => None,
+            };
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                latest_status_change,
+                row.get::<_, Option<crate::ProjectStatusRef>>(10)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .map(
+            |(reference, status, latest_status_change, project_status)| {
+                let identity = identities.get(&reference);
+                Ok(ReviewState {
+                    status: status.parse()?,
+                    project_status,
+                    latest_status_change,
+                    status_history_number: identity.map(|identity| identity.number),
+                    current_review_entry_id: identity.and_then(|identity| identity.entry_id),
+                    current_review_transition: identity
+                        .and_then(|identity| identity.transition.clone()),
+                    reference,
+                })
+            },
+        )
+        .collect::<Result<Vec<_>, Error>>()
 }
 
 fn review_identities(
@@ -404,6 +511,38 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
     Ok(())
 }
 
+fn migrate_run_attention(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.execute_batch(
+        "CREATE TABLE inbox_entries_with_runs (
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           person TEXT NOT NULL,
+           ticket_id TEXT REFERENCES tickets(id) CHECK (ticket_id IS NOT NULL OR kind = 'automation_run'),
+           kind TEXT NOT NULL,
+           from_value TEXT NOT NULL,
+           to_value TEXT NOT NULL,
+           timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+           read INTEGER NOT NULL DEFAULT 0,
+           editing_agent TEXT
+         );
+         INSERT INTO inbox_entries_with_runs
+           SELECT id, person, ticket_id, kind, from_value, to_value, timestamp, read, editing_agent
+           FROM inbox_entries;
+         INSERT INTO sqlite_sequence (name, seq)
+           SELECT 'inbox_entries_with_runs', seq FROM sqlite_sequence
+           WHERE name = 'inbox_entries' AND NOT EXISTS (
+               SELECT 1 FROM sqlite_sequence WHERE name = 'inbox_entries_with_runs'
+           );
+         UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE(
+             (SELECT seq FROM sqlite_sequence WHERE name = 'inbox_entries'), 0
+         )) WHERE name = 'inbox_entries_with_runs';
+         DROP TABLE inbox_entries;
+         ALTER TABLE inbox_entries_with_runs RENAME TO inbox_entries;
+         CREATE INDEX inbox_person_id ON inbox_entries(person, id DESC);",
+    )?;
+    crate::automation_endings::clear_deliberate_stops(tx)?;
+    crate::automation_runs::announce(tx)
+}
+
 pub(crate) fn migrate_reminders(tx: &Transaction<'_>) -> Result<(), Error> {
     tx.execute_batch("CREATE TABLE ticket_reminders (person TEXT NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(id), due_at TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(person, ticket_id));")?;
     Ok(())
@@ -556,6 +695,9 @@ fn store_reminder(
             "SELECT EXISTS(SELECT 1 FROM ticket_reminders WHERE person = ?1 AND ticket_id = ?2)",
         )?
         .query_row(params![LOCAL_PERSON, ticket_id], |row| row.get(0))?;
+    scope
+        .prepare_cached("DELETE FROM today_reminder_order WHERE ticket_id = ?1")?
+        .execute([ticket_id])?;
     // Snoozing or dismissing answers the reminder already delivered, so it
     // must not keep claiming to be due in the inbox.
     scope
@@ -732,10 +874,28 @@ impl Workspace {
     /// Every Inbox entry, newest first, along with review state and active reminders.
     /// A fixed number of queries, however long the Inbox is.
     pub fn inbox_attention(&self) -> Result<InboxAttention, Error> {
+        self.read_inbox_attention(false)
+    }
+
+    /// Native badges need current review cycles, outstanding runs and delivered
+    /// reminders. They never open historical entries or undo a review decision.
+    pub fn inbox_badge_attention(&self) -> Result<InboxAttention, Error> {
+        self.read_inbox_attention(true)
+    }
+
+    fn read_inbox_attention(&self, badges_only: bool) -> Result<InboxAttention, Error> {
         crate::read_scope::run(&self.connection, |connection| {
             let entries_query = entries_sql(connection)?;
+            let filter = if badges_only {
+                "AND ((i.kind = 'reminder' AND EXISTS (
+                    SELECT 1 FROM ticket_reminders r WHERE r.person = i.person
+                    AND r.ticket_id = i.ticket_id AND r.due_at = i.to_value))
+                  OR (i.kind = 'automation_run' AND run_needs_you))"
+            } else {
+                ""
+            };
             let mut statement = connection.prepare_cached(&format!(
-                "{entries_query} WHERE i.person = ?1 ORDER BY i.id DESC"
+                "{entries_query} WHERE i.person = ?1 {filter} ORDER BY i.id DESC"
             ))?;
             let mut entries = Vec::new();
             let mut review_ticket_ids: std::collections::BTreeSet<String> =
@@ -745,69 +905,26 @@ impl Workspace {
             let mut rows = statement.query([LOCAL_PERSON])?;
             while let Some(row) = rows.next()? {
                 let entry = entry_from_row(row)?;
-                let ticket_id: String = row.get(12)?;
-                if entry.kind == "status" && entry.to_value == "In review" {
-                    review_ticket_ids.insert(ticket_id);
-                } else if entry.kind == "reminder" {
-                    reminder_ticket_ids.insert(ticket_id);
+                if !badges_only && let Some(ticket_id) = row.get::<_, Option<String>>(13)? {
+                    if entry.kind == "status" && entry.to_value == "In review" {
+                        review_ticket_ids.insert(ticket_id);
+                    } else if entry.kind == "reminder" {
+                        reminder_ticket_ids.insert(ticket_id);
+                    }
                 }
                 entries.push(entry);
             }
             drop(rows);
             drop(statement);
 
-            let reviews = if review_ticket_ids.is_empty() {
+            let mut reviews = if badges_only {
                 Vec::new()
             } else {
-                let review_ids_json = serde_json::to_string(&review_ticket_ids)?;
-                let identities = review_identities(connection, &entries, &review_ids_json)?;
-                let mut statement = connection.prepare_cached(&inbox_attention_reviews_sql())?;
-                statement
-                    .query_map([review_ids_json], |row| {
-                        let latest_status_change = match row.get::<_, Option<String>>(2)? {
-                            Some(kind) => Some(crate::HistoryEntry {
-                                origin: crate::provenance::projected(row, 7)?,
-                                kind,
-                                from_value: row.get(3)?,
-                                to_value: row.get(4)?,
-                                timestamp: row.get(5)?,
-                                editing_agent: row.get(6)?,
-                                from_project_status: row.get(8)?,
-                                to_project_status: row.get(9)?,
-                                from_agent: None,
-                                to_agent: None,
-                                field: None,
-                            }),
-                            None => None,
-                        };
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            latest_status_change,
-                            row.get::<_, Option<crate::ProjectStatusRef>>(10)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?
-                    .into_iter()
-                    .map(
-                        |(reference, status, latest_status_change, project_status)| {
-                            let identity = identities.get(&reference);
-                            Ok(ReviewState {
-                                status: status.parse()?,
-                                project_status,
-                                latest_status_change,
-                                status_history_number: identity.map(|identity| identity.number),
-                                current_review_entry_id: identity
-                                    .and_then(|identity| identity.entry_id),
-                                current_review_transition: identity
-                                    .and_then(|identity| identity.transition.clone()),
-                                reference,
-                            })
-                        },
-                    )
-                    .collect::<Result<Vec<_>, Error>>()?
+                review_states(connection, &entries, &review_ticket_ids)?
             };
-            let reminders = if reminder_ticket_ids.is_empty() {
+            review_cycles::overlay(connection, &mut entries, &mut reviews)?;
+            // The badge query has already matched delivered entries to their active due time.
+            let reminders = if badges_only || reminder_ticket_ids.is_empty() {
                 Vec::new()
             } else {
                 let reminder_ids_json = serde_json::to_string(&reminder_ticket_ids)?;
@@ -827,10 +944,47 @@ impl Workspace {
                     })?
                     .collect::<Result<_, _>>()?
             };
+            let busy_tickets = self.today_non_chat_work()?;
+            let mut statement = connection.prepare_cached(
+                "SELECT DISTINCT t.reference FROM chat_links l JOIN tickets t ON t.id = l.target_id
+                 WHERE l.kind = 'ticket' AND (t.trashed = 1 OR t.status NOT IN ('Todo', 'In progress'))"
+            )?;
+            let closed_chat_tickets = statement
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            let mut statement = connection.prepare_cached(
+                "SELECT todo.id, json_extract(todo.payload, '$.deleted_at') IS NULL
+                         AND t.id IS NOT NULL AND t.trashed = 0 AND t.status IN ('Todo', 'In progress')
+                 FROM (SELECT DISTINCT todo_id FROM today_chat_starts WHERE chat_id IS NOT NULL) start
+                 JOIN today_todos todo ON todo.id = start.todo_id
+                 LEFT JOIN tickets t ON json_extract(todo.payload, '$.target.type') = 'record'
+                    AND json_extract(todo.payload, '$.target.kind') = 'ticket'
+                    AND t.id = json_extract(todo.payload, '$.target.id')
+                 WHERE json_extract(todo.payload, '$.deleted_at') IS NOT NULL
+                    OR (json_extract(todo.payload, '$.target.type') = 'record'
+                        AND json_extract(todo.payload, '$.target.kind') = 'ticket')
+                 ORDER BY todo.id",
+            )?;
+            let mut closed_today_todos = Vec::new();
+            let mut open_today_ticket_todos = Vec::new();
+            for result in statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            })? {
+                let (id, open) = result?;
+                if open {
+                    open_today_ticket_todos.push(id);
+                } else {
+                    closed_today_todos.push(id);
+                }
+            }
             Ok(InboxAttention {
                 entries,
                 reviews,
                 reminders,
+                busy_tickets,
+                closed_chat_tickets,
+                closed_today_todos,
+                open_today_ticket_todos,
             })
         })
     }
@@ -853,30 +1007,40 @@ impl Workspace {
                 "at most 100 inbox entries may be changed at once".into(),
             ));
         }
-        let ids_json = serde_json::to_string(ids)?;
+        let non_negative: Vec<i64> = ids.iter().copied().filter(|id| *id >= 0).collect();
+        let non_negative_json = (!non_negative.is_empty())
+            .then(|| serde_json::to_string(&non_negative))
+            .transpose()?;
         crate::write_scope::run(&self.connection, |scope| {
             // An entry can disappear after it was listed (its Activity or Automation run
             // is deleted), and marking it is then a no-op. An ID that was never issued
             // is a mistake, and nothing changes when any ID is one.
-            let valid: std::collections::HashSet<i64> = scope
-                .prepare_cached(
-                    "SELECT j.value FROM json_each(?2) j
-                      WHERE EXISTS(SELECT 1 FROM inbox_entries WHERE person = ?1 AND id = j.value)
-                         OR j.value BETWEEN 1 AND COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'inbox_entries'), 0)",
-                )?
-                .query_map(params![LOCAL_PERSON, ids_json], |row| row.get(0))?
-                .collect::<Result<_, _>>()?;
+            if let Some(ids_json) = non_negative_json.as_deref() {
+                let valid: std::collections::HashSet<i64> = scope
+                    .prepare_cached(
+                        "SELECT j.value FROM json_each(?2) j
+                          WHERE EXISTS(SELECT 1 FROM inbox_entries WHERE person = ?1 AND id = j.value)
+                             OR j.value BETWEEN 1 AND COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'inbox_entries'), 0)",
+                    )?
+                    .query_map(params![LOCAL_PERSON, ids_json], |row| row.get(0))?
+                    .collect::<Result<_, _>>()?;
+                for id in &non_negative {
+                    if !valid.contains(id) {
+                        return Err(Error::InboxEntryNotFound(*id));
+                    }
+                }
+                scope
+                    .prepare_cached(
+                        "UPDATE inbox_entries SET read = ?1
+                          WHERE person = ?2 AND id IN (SELECT value FROM json_each(?3))",
+                    )?
+                    .execute(params![read, LOCAL_PERSON, ids_json])?;
+            }
             for id in ids {
-                if !valid.contains(id) {
-                    return Err(Error::InboxEntryNotFound(*id));
+                if *id < 0 {
+                    review_cycles::set_read(scope, *id, read)?;
                 }
             }
-            scope
-                .prepare_cached(
-                    "UPDATE inbox_entries SET read = ?1
-                      WHERE person = ?2 AND id IN (SELECT value FROM json_each(?3))",
-                )?
-                .execute(params![read, LOCAL_PERSON, ids_json])?;
             Ok(())
         })
     }

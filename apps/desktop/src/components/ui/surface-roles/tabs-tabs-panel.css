@@ -1,0 +1,15 @@
+.tabs-panel[data-presentation="chat"] .tabs-tab {
+  border-radius: var(--radius);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 400;
+}
+
+.tabs-panel[data-presentation="chat"] .tabs-tab.on {
+  background: var(--chat-selection);
+  box-shadow: none;
+}
+
+.tabs-panel[data-presentation="chat"] .tabs-tab-icon {
+  color: var(--muted-foreground);
+}

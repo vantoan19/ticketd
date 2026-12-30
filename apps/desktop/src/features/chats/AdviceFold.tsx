@@ -63,7 +63,7 @@ function Line({
   const profile = useAgentProfile(agent);
   return (
     <div className="agent-line">
-      <AgentFace agent={profile} />
+      <AgentFace agent={profile} size={20} />
       <div>
         {onOpen ? (
           <Tooltip content="Open Chat">
@@ -138,7 +138,6 @@ export function AdviceFold({
     return (
       <details className="agent-exchange">
         <summary>
-          <Face advice={only} />
           <span>
             {leadName} asked {only.adviser_name}
           </span>
@@ -196,7 +195,7 @@ export function AdviceFold({
           {RETRY.has(each.state) && (
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="control"
               aria-label={`Ask ${each.adviser_name} again`}
               onClick={() =>
@@ -259,6 +258,7 @@ export function AdviceCard({
   return (
     <>
       <IssueCard
+        presentation="advice"
         title={
           only.state === "timed_out"
             ? `${only.adviser_name} didn’t reply in time`
@@ -275,18 +275,9 @@ export function AdviceCard({
         }
         actions={
           <>
-            <IssueButton
-              primary
-              onClick={() =>
-                retry
-                  ? run(adviceClient.retry(only.id), "ask for advice again")
-                  : run(adviceClient.resume(only.lead_chat_id), "resume")
-              }
-            >
-              {retry ? "Ask again" : saved ? "Resume with reply" : "Resume"}
-            </IssueButton>
             {only.discussion_request_id && (
               <IssueButton
+                variant="secondary"
                 onClick={() =>
                   run(
                     agentRequests.stop(only.discussion_request_id ?? ""),
@@ -297,6 +288,16 @@ export function AdviceCard({
                 Stop
               </IssueButton>
             )}
+            <IssueButton
+              primary
+              onClick={() =>
+                retry
+                  ? run(adviceClient.retry(only.id), "ask for advice again")
+                  : run(adviceClient.resume(only.lead_chat_id), "resume")
+              }
+            >
+              {retry ? "Ask again" : saved ? "Resume with reply" : "Resume"}
+            </IssueButton>
           </>
         }
       />

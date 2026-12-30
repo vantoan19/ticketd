@@ -230,6 +230,8 @@ export const chatStatusSchema = z.object({
   /** The word naming the rank, for one-line summaries: Idle after a reply says "Done". */
   label: z.string().nullish(),
   detail: z.string().nullish(),
+  attention_turn: z.string().optional(),
+  can_continue: z.boolean().optional(),
 });
 export type ChatStatus = z.infer<typeof chatStatusSchema>;
 
@@ -282,6 +284,19 @@ export const chatSummarySchema = z.object({
   model: z.string().nullish(),
   turn_running: z.boolean().optional(),
   tracked_main_turn: z.boolean().optional(),
+  today_todo_id: z.string().optional(),
+  today_answer: z
+    .object({
+      turn: z.string(),
+      ended_at: z.string(),
+      background_failed: z.boolean(),
+    })
+    .optional(),
+  planning: z.boolean().optional(),
+  started_agent_name: z.string().nullish(),
+  first_ticket_title: z.string().nullish(),
+  turn_started_at: z.string().nullish(),
+  continue_at: z.string().nullish(),
   legacy_ticket_request: z.enum(["approval", "question"]).nullish(),
   first_ticket: z.string().nullish(),
   project: projectRefSchema.nullish(),
@@ -563,6 +578,15 @@ const requestOptionSchema = z.object({
   label: z.string(),
   description: z.string().nullish(),
   warning: z.string().nullish(),
+  approval_scope: z
+    .enum([
+      "allow_once",
+      "allow_for_session",
+      "allow_always",
+      "deny_once",
+      "deny_always",
+    ])
+    .optional(),
 });
 
 /** One part of a question that has several, or that allows several answers. */
@@ -1806,6 +1830,13 @@ export interface ChatClient {
     /** Whiteboard notes that go with it, as they are now. */
     notes?: string[],
   ): Promise<void>;
+  /** Reuse the exact saved input and its attachments for the failed turn. */
+  retryMessage?(
+    id: string,
+    turnId: string,
+    messageId: string,
+    attachmentIds: readonly string[],
+  ): Promise<void>;
   /** The notes each message shared. Refetch on `revision`. */
   sharedNotes?(id: string): Promise<ChatSharedNotes[]>;
   /** Who this Chat can address and which of its inputs were addressed. */
@@ -1887,7 +1918,7 @@ export interface ChatClient {
   resolveUncertain(
     id: string,
     messageId: string,
-    decision: "resend" | "discard",
+    decision: "resend" | "discard" | "undo_discard",
   ): Promise<void>;
   /** Re-probes whatever blocked the Chat. */
   checkAgain(id: string): Promise<void>;
@@ -1956,6 +1987,12 @@ export interface ChatClient {
   suggestions(folder: string | null, linked: string[]): Promise<Suggestion[]>;
   /** Mark as read clears an unseen outcome, never a live request. */
   markRead(id: string): Promise<void>;
+  dismissTurnAttention?(
+    id: string,
+    turnId: string,
+    undo?: boolean,
+  ): Promise<void>;
+  continueInterrupted?(id: string, turnId: string): Promise<void>;
   /** The last turn reads as unseen until the Chat is next opened. */
   markUnread(id: string): Promise<void>;
   /** The person had the transcript in view through `itemId`; kept with the Chat. */

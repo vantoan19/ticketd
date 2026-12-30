@@ -28,7 +28,6 @@ import {
   Trash2,
   Search,
   PanelLeftClose,
-  SquarePen,
 } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -97,6 +96,9 @@ import {
   rowStatus,
 } from "@/features/chats/model";
 import { NewChat } from "@/features/chats/NewChat";
+import { AgentFace } from "@/features/agents/AgentFace";
+import type { Agent } from "@/features/agents/client";
+import { useAgentRecords } from "@/features/chats/use-agent-records";
 import { useAgentFilter } from "@/features/agents/use-agent-filter";
 import { useChatRequests, useChatList } from "@/features/chats/use-chats";
 
@@ -123,7 +125,13 @@ const PANEL_STYLE = {
   overflow: "hidden",
 } as const;
 type ChatFilter = "all" | "needs_you" | "active" | "unread";
-const TRIAGE_GROUPS = ["Pinned", "Needs you & Active", "Settled"] as const;
+const TRIAGE_GROUPS = ["Pinned", "Needs you", "Working", "Settled"] as const;
+const FILTER_OPTIONS: SegmentedOption<ChatFilter>[] = [
+  { value: "all", label: "All" },
+  { value: "needs_you", label: "Needs you" },
+  { value: "active", label: "Active" },
+  { value: "unread", label: "Unread" },
+];
 
 function matchesChat(chat: ChatSummary, query: string, filter: ChatFilter) {
   if (chat.sub_agent) return false;
@@ -231,9 +239,13 @@ function moveInList(event: React.KeyboardEvent<HTMLElement>) {
   }
 }
 
+const rowFocusTarget = (anchor: HTMLElement) =>
+  anchor.querySelector<HTMLButtonElement>(".chat-row");
+
 /** An agent's step changes its own Chat's row; the others are kept. */
 const ChatRow = memo(function ChatRow({
   chat,
+  identity,
   active,
   tabStop,
   order,
@@ -242,6 +254,7 @@ const ChatRow = memo(function ChatRow({
   query,
 }: {
   chat: ChatSummary;
+  identity: Agent | undefined;
   active: boolean;
   /** The row the list's one Tab stop lands on. */
   tabStop: boolean;
@@ -281,101 +294,125 @@ const ChatRow = memo(function ChatRow({
     returnFocus: row,
   });
   const strong = emphasised(chat.status);
+  const settled = rowTier(chat) === 3 && !chat.status.unseen;
+  const result = [
+    chat.title,
+    displayStatus.word,
+    displayStatus.detail,
+    chat.tickets[0]?.reference ?? chat.first_ticket ?? chat.project?.title,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const more = useRef<HTMLSpanElement>(null);
   // The actions are reached with Right Arrow, not Tab.
   useLayoutEffect(() => {
     more.current?.querySelector("button")?.setAttribute("tabindex", "-1");
   }, []);
   return (
-    <m.li
-      // Read in render, never cached, so a held key and reduced motion reach it.
-      {...glide(order)}
-      data-arrive="row"
-      className="chat-row-item"
-      onKeyDown={moveInList}
+    <Tooltip
+      content={result}
+      disabled={!settled}
+      focusTarget={rowFocusTarget}
+      side="right"
     >
-      <ContextMenuTarget
-        label={`Actions for ${chat.title}`}
-        selected={active}
-        menu={() => <ChatActionRows actions={actions} onOpen={open} />}
+      <m.li
+        // Read in render, never cached, so a held key and reduced motion reach it.
+        {...glide(order)}
+        data-arrive="row"
+        className="chat-row-item"
+        onKeyDown={moveInList}
       >
-        <Item asChild variant="navigator">
-          <button
-            ref={row}
-            type="button"
-            className="chat-row"
-            data-chat-id={chat.id}
-            tabIndex={tabStop ? 0 : -1}
-            aria-current={active ? "true" : undefined}
-            data-attention={strong ? "" : undefined}
-            onClick={open}
-          >
-            {/* Said after the title: a row reads title, harness, status, context, time. */}
-            <HarnessMark
-              harness={chat.harness_id}
-              name={chat.harness_name}
-              className="chat-row-mark"
-              decorative
-            />
-            <RowTitle
-              title={chat.title}
-              query={query}
-              harness={chat.harness_name}
-            />
-            <span className="chat-row-time">
-              {chat.muted && <BellOff size={14} aria-hidden="true" />}
-              {timeText}
-            </span>
-            <span className="chat-row-sub">
-              <ChatStatus
-                status={displayStatus}
-                activity={chat.activity}
-                spinner
-              />
-              <QuietTasks chat={chat} />
-              <RowContext chat={chat} />
-            </span>
-            {chat.status.unseen && <span className="sr-only">, unread</span>}
-            {chat.muted && <span className="sr-only">, muted</span>}
-          </button>
-        </Item>
-      </ContextMenuTarget>
-      <span
-        ref={more}
-        className="chat-row-more"
-        data-open={menu ? "" : undefined}
-      >
-        <ChatMoreMenu
-          rowAction
-          actions={actions}
+        <ContextMenuTarget
           label={`Actions for ${chat.title}`}
-          open={menu}
-          onOpenChange={setMenu}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            row.current?.focus();
-          }}
-        />
-      </span>
-      {actions.dialog}
-      {linking && (
-        <LinkPicker
-          linked={[]}
-          anchorClassName="chat-link-anchor"
-          open={linking}
-          onOpenChange={setLinking}
-          onPick={(record) =>
-            void client
-              .addLink(chat.id, { kind: record.kind, id: record.id })
-              .then(
-                () => onResult(null),
-                (reason: unknown) =>
-                  onResult(chatFailure(reason, `link ${record.title}`)),
-              )
-          }
-        />
-      )}
-    </m.li>
+          selected={active}
+          menu={() => <ChatActionRows actions={actions} onOpen={open} />}
+        >
+          <Item asChild variant="navigator">
+            <button
+              ref={row}
+              type="button"
+              className="chat-row"
+              data-chat-id={chat.id}
+              data-settled={settled ? "" : undefined}
+              data-needs-you={needsYou(chat.status) ? "" : undefined}
+              tabIndex={tabStop ? 0 : -1}
+              aria-current={active ? "true" : undefined}
+              data-attention={strong ? "" : undefined}
+              onClick={open}
+            >
+              {/* Said after the title: a row reads title, identity, status, context, time. */}
+              {identity ? (
+                <span className="chat-row-mark">
+                  <AgentFace agent={identity} size={18} />
+                </span>
+              ) : (
+                <HarnessMark
+                  harness={chat.harness_id}
+                  name={chat.harness_name}
+                  className="chat-row-mark"
+                  decorative
+                />
+              )}
+              <RowTitle
+                title={chat.title}
+                query={query}
+                identityName={identity?.name ?? chat.harness_name}
+              />
+              <span className="chat-row-time">
+                {chat.muted && <BellOff size={14} aria-hidden="true" />}
+                {timeText}
+              </span>
+              <span className="chat-row-sub">
+                <ChatStatus
+                  status={displayStatus}
+                  activity={chat.activity}
+                  spinner
+                />
+                <QuietTasks chat={chat} />
+                <RowContext chat={chat} />
+              </span>
+              {chat.status.unseen && <span className="sr-only">, unread</span>}
+              {chat.muted && <span className="sr-only">, muted</span>}
+            </button>
+          </Item>
+        </ContextMenuTarget>
+        <span
+          ref={more}
+          className="chat-row-more"
+          data-open={menu ? "" : undefined}
+        >
+          <ChatMoreMenu
+            rowAction
+            actions={actions}
+            label={`Actions for ${chat.title}`}
+            open={menu}
+            onOpenChange={setMenu}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              row.current?.focus();
+            }}
+          />
+        </span>
+        {actions.dialog}
+        {linking && (
+          <LinkPicker
+            linked={[]}
+            anchorClassName="chat-link-anchor"
+            open={linking}
+            onOpenChange={setLinking}
+            onPick={(record) =>
+              void client
+                .addLink(chat.id, { kind: record.kind, id: record.id })
+                .then(
+                  () => onResult(null),
+                  (reason: unknown) =>
+                    onResult(chatFailure(reason, `link ${record.title}`)),
+                )
+            }
+          />
+        )}
+      </m.li>
+    </Tooltip>
   );
 });
 
@@ -456,6 +493,8 @@ export function ChatsView({
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [filter, setFilter] = useState<ChatFilter>("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersId = useId();
   const [listCollapsed, setListCollapsed] = useState(false);
   const listId = useId();
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -561,6 +600,12 @@ export function ChatsView({
   const list = useChatList(scope, active);
   const listChats = list?.chats;
   const agent = useAgentFilter(listChats);
+  const agentRecords = useAgentRecords(agent.identityByChat.size > 0);
+  const clearFilters = () => {
+    setFilter("all");
+    agent.reset();
+    setFiltersOpen(false);
+  };
   const rootChats = useMemo(
     () => (listChats ?? []).filter((chat) => !chat.sub_agent),
     [listChats],
@@ -605,9 +650,11 @@ export function ChatsView({
           const group =
             chat.pinned && chat.retention === "active"
               ? (0 as const)
-              : tier < 3
+              : tier === 0
                 ? (1 as const)
-                : (2 as const);
+                : tier < 3
+                  ? (2 as const)
+                  : (3 as const);
           // Running rows keep the order they were made in, so they do not trade
           // places each time an agent writes.
           const at =
@@ -616,7 +663,7 @@ export function ChatsView({
               : (kept?.at ?? chat.updated_at);
           return {
             chat,
-            group: scope === "active" ? group : (2 as const),
+            group: scope === "active" ? group : (3 as const),
             tier,
             at: Date.parse(at),
             createdAtMs: Date.parse(chat.created_at),
@@ -633,7 +680,7 @@ export function ChatsView({
     [rootChats, term, activeHeld, filter, agentMatches, scope],
   );
   const groupCounts = useMemo(() => {
-    const counts = new Map<0 | 1 | 2, number>();
+    const counts = new Map<0 | 1 | 2 | 3, number>();
     for (const item of placed)
       counts.set(item.group, (counts.get(item.group) ?? 0) + 1);
     return counts;
@@ -645,6 +692,23 @@ export function ChatsView({
   const tabId = placed.some(({ chat }) => chat.id === openChatId)
     ? openChatId
     : placed[0]?.chat.id;
+  const rowsRef = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const rows = rowsRef.current;
+    if (!rows) return;
+    const measure = () => {
+      // Overlay scrollbars take no room. Classic scrollbars use the row inset.
+      const gutter = `${rows.offsetWidth - rows.clientWidth}px`;
+      rows.style.setProperty("--chat-list-scrollbar", gutter);
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measure);
+    observer?.observe(rows);
+    return () => observer?.disconnect();
+  }, []);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
   const [inspecting, setInspecting] = useState(false);
@@ -850,17 +914,10 @@ export function ChatsView({
     setQuery("");
     setSearchOpen(false);
   };
-  const filterOptions: SegmentedOption<ChatFilter>[] = [
-    { value: "all", label: "All" },
-    { value: "needs_you", label: "Needs you" },
-    { value: "active", label: "Active" },
-    { value: "unread", label: "Unread" },
-  ];
-
   const listPane = (
     <section
       id={listId}
-      className="ticket-list chat-pane"
+      className="ticket-list chat-pane chat-list-pane"
       aria-label="Chat list"
     >
       <PaneHeader
@@ -878,8 +935,7 @@ export function ChatsView({
                 value={scope}
                 onValueChange={(next) => {
                   setScope(next as Retention);
-                  setFilter("all");
-                  agent.reset();
+                  clearFilters();
                   show(null);
                 }}
               >
@@ -923,51 +979,86 @@ export function ChatsView({
           list?.known && (
             <>
               {/* One child, so the number crossfades; the noun is for readers. */}
-              <Count>{placed.length}</Count>
-              <span className="sr-only"> chats</span>
+              <span className="sr-only">
+                <Count>{placed.length}</Count> chats
+              </span>
             </>
           )
         }
         actions={
           <>
-            {searchOpen ? (
-              <IconButton label="Close search" onClick={closeSearch}>
-                <DesktopIcon name="X" size={15} />
-              </IconButton>
-            ) : (
-              <IconButton
-                ref={searchButton}
-                label="Search Chats"
-                onClick={() => setSearchOpen(true)}
-              >
-                <Search size={15} />
-              </IconButton>
-            )}
             {!single && !beside && (
               <IconButton
                 ref={collapseButton}
+                data-chat-list-collapse=""
+                size="icon-compact"
                 label="Collapse Chat list"
                 aria-expanded={!rail}
                 aria-controls={listId}
                 onClick={toggleList}
               >
-                <PanelLeftClose size={15} />
+                <PanelLeftClose />
               </IconButton>
             )}
-            {!searchOpen && (
-              <IconButton label="New Chat" onClick={startNew}>
-                <SquarePen size={15} />
+            {scope === "active" && !searchOpen && (
+              <IconButton
+                data-chat-list-filter=""
+                size="icon-compact"
+                label="Filter Chats"
+                tooltipLabel={
+                  filter !== "all" || agent.active
+                    ? "Clear Chat filters"
+                    : "Filter Chats"
+                }
+                aria-expanded={filtersOpen}
+                aria-controls={filtersId}
+                data-filtered={
+                  filter !== "all" || agent.active ? "" : undefined
+                }
+                onClick={() => {
+                  if (filtersOpen) clearFilters();
+                  else setFiltersOpen(true);
+                }}
+              >
+                <DesktopIcon name="ListFilter" />
               </IconButton>
+            )}
+            {searchOpen ? (
+              <IconButton
+                size="icon-compact"
+                label="Close search"
+                onClick={closeSearch}
+              >
+                <DesktopIcon name="X" />
+              </IconButton>
+            ) : (
+              <>
+                <IconButton
+                  ref={searchButton}
+                  size="icon-compact"
+                  label="Search Chats"
+                  onClick={() => setSearchOpen(true)}
+                >
+                  <Search />
+                </IconButton>
+                <IconButton
+                  size="icon-compact"
+                  label="New Chat"
+                  onClick={startNew}
+                >
+                  <DesktopIcon name="MessageSquarePlus" />
+                </IconButton>
+              </>
             )}
           </>
         }
       />
       {scope === "active" && (
-        <div className="chat-list-filters">
+        <div className="chat-list-filters" id={filtersId} hidden={!filtersOpen}>
           <SegmentedControl
             className="w-full"
             aria-label="Filter Chats"
-            options={filterOptions}
+            options={FILTER_OPTIONS}
             value={filter}
             onValueChange={setFilter}
           />
@@ -1026,7 +1117,7 @@ export function ChatsView({
       {list && !list.error && rootChats.length > 0 && placed.length === 0 && (
         <EmptyState size="hint" className="my-12" title="No matching Chats" />
       )}
-      <ul className="chat-rows" aria-label="Chats">
+      <ul ref={rowsRef} className="chat-rows q-scroll" aria-label="Chats">
         {list &&
           placed.map(({ chat, group }, index) => (
             <Fragment key={chat.id}>
@@ -1040,6 +1131,9 @@ export function ChatsView({
               )}
               <ChatRow
                 chat={chat}
+                identity={agentRecords?.get(
+                  agent.identityByChat.get(chat.id) ?? "",
+                )}
                 order={order}
                 active={open?.kind === "chat" && open.id === chat.id}
                 tabStop={tabId === chat.id}
@@ -1091,10 +1185,6 @@ export function ChatsView({
     openInAllTickets?.(reference),
   );
   const openInAllSteady = openInAllTickets ? openInAll : null;
-  const toggleTicket = useSteady((reference: string) => {
-    if (besideTicket) besideTicket.onClose();
-    else openBeside(reference);
-  });
   const newChat = useSteady(startNew);
   const expandPane = useSteady(paneProps.onExpand);
   const returnPane = useSteady(paneProps.onReturn);
@@ -1108,7 +1198,6 @@ export function ChatsView({
         notice={takenOver}
         visible={active}
         besideTicket={besideTicket}
-        {...(active && { onToggleTicket: toggleTicket })}
         onInspectingChange={setInspecting}
         onNewChat={newChat}
         expanded={paneProps.expanded}
@@ -1125,12 +1214,9 @@ export function ChatsView({
           ),
           onDiscussion: () => discussionReturn.back(discussionSource),
           discussionId: discussionSource.discussion_id,
-          quote: (
+          quote: (place) => (
             <>
-              <AgentSourceQuote
-                discussionId={discussionSource.discussion_id}
-                openTicket={openInShell}
-              />
+              <AgentSourceQuote place={place} openTicket={openInShell} />
               {discussionReturn.viewer}
             </>
           ),

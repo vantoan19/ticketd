@@ -36,7 +36,7 @@ export const WIDTH_PANES = [
   ".cgraph-scroll",
 ].join(", ");
 
-const PANE_CLASSES = new Set([
+const MEASURED_CLASSES = new Set([
   "plan-workspace",
   "plan-map",
   "ui-management-page",
@@ -49,15 +49,17 @@ const PANE_CLASSES = new Set([
   "context-view-wrapper",
   "cgraph-page",
   "cgraph-scroll",
+  "chat-scroll",
+  "chat-new",
 ]);
 
-function matchesPane(element: Element): boolean {
+function matchesMeasured(element: Element): boolean {
   const classes = element.classList;
   if (classes.length === 0) return false;
   let mainObjectMain = false;
   for (let i = 0; i < classes.length; i++) {
     const name = classes[i]!;
-    if (PANE_CLASSES.has(name)) return true;
+    if (MEASURED_CLASSES.has(name)) return true;
     if (name === "main-object-main") mainObjectMain = true;
   }
   return (
@@ -66,6 +68,9 @@ function matchesPane(element: Element): boolean {
 }
 
 /** The `max-width` breakpoints the stylesheets use, in px (inclusive). */
+const CHAT_SCROLLERS = ".chat-scroll, .chat-new";
+const MEASURED = `${WIDTH_PANES}, ${CHAT_SCROLLERS}`;
+
 const MAX = [
   300, 365, 400, 419, 420, 430, 450, 459, 460, 470, 479, 480, 509, 510, 519,
   529, 580, 599, 600, 619, 640, 700, 719, 728, 740, 760, 773, 799, 850, 860,
@@ -86,6 +91,14 @@ export function widthTokens(width: number): string {
 /** A hidden pane keeps its breakpoints: without them, showing it again would style and
     lay out its whole subtree twice. */
 function write(element: Element, width: number) {
+  if (element instanceof HTMLElement && element.matches(CHAT_SCROLLERS)) {
+    // The quiet scrollbar uses classic space on some platforms and overlays
+    // content on others. Keep it within the reading gutter either way.
+    const track = `${element.offsetWidth - element.clientWidth}px`;
+    if (element.style.getPropertyValue("--chat-scroll-track") !== track)
+      element.style.setProperty("--chat-scroll-track", track);
+    return;
+  }
   const tokens = widthTokens(width);
   if (tokens && element.getAttribute("data-width") !== tokens)
     element.setAttribute("data-width", tokens);
@@ -122,10 +135,10 @@ export function installWidthQueries(root: ParentNode = document): () => void {
   };
   const scan = (node: ParentNode) => {
     if (node instanceof Element) {
-      if (matchesPane(node)) add(node);
+      if (matchesMeasured(node)) add(node);
       if (node.childElementCount === 0) return;
     }
-    for (const pane of node.querySelectorAll(WIDTH_PANES)) add(pane);
+    for (const pane of node.querySelectorAll(MEASURED)) add(pane);
   };
   // Measured here too, before the first paint styles what the panes hold: the
   // observer reports after it, and new breakpoints would style it all again.
@@ -152,7 +165,7 @@ export function installWidthQueries(root: ParentNode = document): () => void {
       if (
         record.type === "attributes" &&
         record.target instanceof Element &&
-        matchesPane(record.target)
+        matchesMeasured(record.target)
       )
         add(record.target);
     }

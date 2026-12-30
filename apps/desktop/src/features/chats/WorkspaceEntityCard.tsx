@@ -1,6 +1,7 @@
-import { useContext } from "react";
+import { useContext, useLayoutEffect } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { Reference } from "@/components/ui/reference";
 import { SentLinksContext } from "@/features/chats/files";
 import type { Gone } from "@/features/chats/client";
@@ -13,6 +14,12 @@ import {
 } from "@/features/tabs/record-tab-navigation";
 import { useTicket } from "@/features/tickets/open-ticket/use-ticket";
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
+import {
+  linkedReceiptTicket,
+  ticketResultMetadata,
+  ticketResultWords,
+} from "./receipt-results";
+import { ChatSearchContext } from "./use-chat-search";
 import "./rich-blocks.css";
 
 export type WorkspaceEntityCardProps = {
@@ -27,7 +34,22 @@ export type WorkspaceEntityCardProps = {
   onOpen?:
     ((reference: string, options?: RecordClickOptions) => void) | undefined;
   className?: string | undefined;
+  row?: boolean | undefined;
+  searchAnchor?: string | undefined;
 };
+
+// A ticket may add its title or status after the row's Workspace read resolves.
+function TicketResultSearchText({
+  anchor,
+  text,
+}: {
+  anchor: string;
+  text: string;
+}) {
+  const index = useContext(ChatSearchContext)?.indexTicketResult;
+  useLayoutEffect(() => index?.(anchor, text), [anchor, index, text]);
+  return null;
+}
 
 function WorkspaceEntityCardView({
   reference,
@@ -39,12 +61,67 @@ function WorkspaceEntityCardView({
   gone,
   onOpen,
   className,
+  row,
+  searchAnchor,
 }: WorkspaceEntityCardProps) {
   const openTicket = useContext(TicketNavigation);
   const open = onOpen ?? openTicket;
   const resolvedTitle = title?.trim() || reference;
   const resolvedStatus = status?.trim() || (gone ? "Canceled" : "Todo");
   const goneSuffix = gone ? goneWords(gone).trim() : "";
+
+  if (row) {
+    const words = ticketResultWords({
+      reference,
+      title,
+      status,
+      projectStatus,
+      summary,
+      gone,
+    });
+    const body = (
+      <>
+        {searchAnchor && (
+          <TicketResultSearchText
+            anchor={searchAnchor}
+            text={words.searchText}
+          />
+        )}
+        <StatusIcon
+          status={resolvedStatus}
+          own={projectStatus}
+          size={16}
+          decorative
+        />
+        <Tooltip content={words.title} overflowOnly>
+          <span className="chat-result-title">{words.title}</span>
+        </Tooltip>{" "}
+        <span className="chat-result-meta">{words.reference}</span>{" "}
+        {words.detail && (
+          <span className="chat-result-meta chat-result-status">
+            {words.detail}
+          </span>
+        )}
+      </>
+    );
+    return gone || !open ? (
+      <div data-chat-result-row="" data-gone={gone ? "" : undefined}>
+        {body}
+      </div>
+    ) : (
+      <button
+        type="button"
+        data-chat-result-row=""
+        aria-label={`Open ${reference}`}
+        aria-description={`${resolvedTitle}, ${projectStatus?.name ?? resolvedStatus}`}
+        onClick={(event) =>
+          open(reference, isPromoteClick(event) ? { promote: true } : undefined)
+        }
+      >
+        {body}
+      </button>
+    );
+  }
 
   return (
     <div
@@ -112,6 +189,8 @@ function EnrichedWorkspaceEntityCard(props: WorkspaceEntityCardProps) {
       reference={props.reference}
       onOpen={props.onOpen}
       className={props.className}
+      row={props.row}
+      searchAnchor={props.searchAnchor}
       project={props.project}
       projectStatus={projectStatus}
       {...(title !== undefined && { title })}
@@ -129,20 +208,14 @@ function EnrichedWorkspaceEntityCard(props: WorkspaceEntityCardProps) {
 export function WorkspaceEntityCard(props: WorkspaceEntityCardProps) {
   const { links, trashed } = useContext(SentLinksContext);
   const hasReads = useContext(ReadsContext) !== null;
-  const linked = links.find(
-    (item) =>
-      item.kind === "ticket" &&
-      item.reference.toUpperCase() === props.reference.toUpperCase(),
-  );
-  const linkedTicket = linked?.kind === "ticket" ? linked : undefined;
+  const linkedTicket = linkedReceiptTicket(links, props.reference);
   const gone =
     props.gone ??
     (linkedTicket && trashed.includes(linkedTicket.id) ? "trashed" : undefined);
-  const title = props.title ?? linkedTicket?.title;
-  const status = props.status ?? linkedTicket?.status;
-  const projectStatus = props.status
-    ? props.projectStatus
-    : linkedTicket?.project_status;
+  const { title, status, projectStatus } = ticketResultMetadata(
+    props,
+    linkedTicket,
+  );
 
   if (hasReads) {
     return (

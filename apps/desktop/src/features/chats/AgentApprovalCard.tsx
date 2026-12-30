@@ -34,10 +34,10 @@ export function AgentApprovalCard({
       icon="approval"
       title={title}
       text={request.reason}
-      actions={options.map((option, index) => (
+      actions={options.map((option) => (
         <IssueButton
           key={option.id}
-          primary={index === 0 && !isDenyOption(option)}
+          primary={option.approval_scope === "allow_once"}
           busy={sending !== null}
           {...press}
           onClick={(event) => {

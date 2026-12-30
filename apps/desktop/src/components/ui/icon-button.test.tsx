@@ -67,3 +67,16 @@ test("a shortcut shows in the tooltip after the label and stays out of the name"
   expect(tooltip.textContent).toBe("StopEsc");
   expect(tooltip.querySelector("kbd")?.textContent).toBe("Esc");
 });
+
+test("an icon action can explain a disabled control on hover without enabling it", async () => {
+  render(
+    <IconButton label="Send" shortcut="Enter" disabled tooltipWhenDisabled>
+      <svg aria-hidden="true" />
+    </IconButton>,
+  );
+  const button = screen.getByRole("button", { name: "Send" });
+  expect(button).toHaveProperty("disabled", true);
+  const anchor = button.parentElement!;
+  fireEvent.pointerMove(anchor, { pointerType: "mouse" });
+  expect((await screen.findByRole("tooltip")).textContent).toBe("SendEnter");
+});

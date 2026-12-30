@@ -464,6 +464,7 @@ export function PlanHeader({
                   >
                     <PlanActionRows
                       actions={{
+                        ...(!plan.archived && { todayId: plan.id }),
                         ...(openGraph && {
                           onOpenGraph: () => openGraph(plan.id),
                         }),

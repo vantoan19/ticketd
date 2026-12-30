@@ -23,14 +23,14 @@ use crate::json_rpc::{self, CallOutcome, Connection, Incoming, Peer, Reply, Resp
 use crate::runtime::RuntimeState;
 use crate::stdio::Io;
 use crate::{
-    ADAPTER_CLOSE_TIMEOUT, ApprovalOption, CHECK_TIMEOUT, CloseOutcome, ContextUsage,
-    DeliveryEvidence, DispatchOutcome, EventKind, FileChange, HarnessCommand, HarnessRuntime,
-    InteractionAnswer, InteractionKind, InteractionRequest, InteractionResponse, InterruptOutcome,
-    InterruptRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeSubAgentId,
-    NativeTurnId, NoticeKind, OpenRequest, OpenedRuntime, Plan, PlanStep, PlanStepStatus, Problem,
-    ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent, RuntimeGeneration,
-    SessionStart, SettingChange, SettingKey, SettingOutcome, SubAgentOutcome, SubAgentStart,
-    SubAgentStopper, Submission, SubmissionId, TurnOutcome,
+    ADAPTER_CLOSE_TIMEOUT, ApprovalOption, ApprovalOptionKind, CHECK_TIMEOUT, CloseOutcome,
+    ContextUsage, DeliveryEvidence, DispatchOutcome, EventKind, FileChange, HarnessCommand,
+    HarnessRuntime, InteractionAnswer, InteractionKind, InteractionRequest, InteractionResponse,
+    InterruptOutcome, InterruptRequest, NativeItemId, NativeRequestId, NativeSessionId,
+    NativeSubAgentId, NativeTurnId, NoticeKind, OpenRequest, OpenedRuntime, Plan, PlanStep,
+    PlanStepStatus, Problem, ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent,
+    RuntimeGeneration, SessionStart, SettingChange, SettingKey, SettingOutcome, SubAgentOutcome,
+    SubAgentStart, SubAgentStopper, Submission, SubmissionId, TurnOutcome,
 };
 
 use super::background::{Advance, Executes};
@@ -1438,6 +1438,15 @@ impl Session {
             .map(|option| ApprovalOption {
                 id: option.option_id.0.to_string(),
                 label: option.name.clone(),
+                kind: match option.kind {
+                    acp::PermissionOptionKind::AllowOnce => Some(ApprovalOptionKind::AllowOnce),
+                    acp::PermissionOptionKind::AllowAlways => Some(ApprovalOptionKind::AllowAlways),
+                    acp::PermissionOptionKind::RejectOnce => Some(ApprovalOptionKind::RejectOnce),
+                    acp::PermissionOptionKind::RejectAlways => {
+                        Some(ApprovalOptionKind::RejectAlways)
+                    }
+                    _ => None,
+                },
                 warning: option
                     .meta
                     .as_ref()

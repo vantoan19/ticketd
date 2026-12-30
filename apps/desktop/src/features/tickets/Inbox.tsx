@@ -10,6 +10,7 @@ import { useInboxAction } from "./use-inbox-action";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import {
   useInboxTriage,
+  selectedReviewNumber,
   triageId,
   type TriageSelection,
 } from "./inbox-triage-context";
@@ -33,9 +34,9 @@ import {
   CheckCheck,
   Circle,
   Clock,
-  Copy,
   Eye,
   FileExclamationPoint,
+  Layers,
   GitCompare,
   Link2,
   Mail,
@@ -46,7 +47,6 @@ import {
 } from "@/lib/icons";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
-import { useCopyText } from "@/components/ui/use-copy-text";
 import { Pager } from "@/components/ui/pager";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -55,13 +55,22 @@ import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader } from "@/components/ui/list-header";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
+import { automationsClient } from "@/features/automations/client";
 import { RunNavigation } from "@/features/automations/navigation";
-import { DocumentNavigation } from "@/features/documents/navigation";
+import {
+  DocumentNavigation,
+  PlanNavigation,
+} from "@/features/documents/navigation";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { Time } from "@/components/ui/time";
 import { formatTime, plural, startOfLocalDay } from "@/lib/format";
 import { useNowSelector } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
+import { browserClient } from "@/lib/api/browser";
+import { DraftRecoveryReadyContext } from "@/lib/draft-recovery-context";
+import { todayClient } from "@/lib/api/today";
+import { TodayMenuItem } from "@/features/today/TodayMenuItem";
+import { TodayTicketCopy } from "@/features/today/TodayTicketCopy";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusIcon } from "./StatusIcon";
 import { progressBrief } from "./progress-brief";
@@ -69,9 +78,16 @@ import {
   entryNoun,
   attentionGroup,
   needsYou,
+  countInboxNeeds,
+  projectInboxAttention,
+  delegatedAnswer,
+  olderReview,
   snoozeChoices,
   snoozeInstant,
   summarize,
+  reviewClosingSource,
+  reviewCompletionReason,
+  ticketUnavailable,
   type Entry,
   type SnoozeChoice,
 } from "./inboxModel";
@@ -106,9 +122,65 @@ import { useChatClient, type ChatSummary } from "@/features/chats/client";
 import { useChatRequests } from "@/features/chats/chat-contexts";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
+import { client, type Ticket } from "@/lib/api/client";
+import { statusWord } from "@/lib/statuses";
+import { completeTicketReview } from "./use-ticket-review-decision";
+import { useTicket, useTicketChanged } from "./open-ticket";
+import { useRequestedTicket } from "./ticket-agent-context";
+import { InboxReviewPreview } from "./InboxReviewPreview";
 import { Count } from "@/components/ui/count";
 const PAGE_SIZE = 50;
 const MARK_BATCH = 100;
+const OLDER_REVIEWS = "Reviews older than seven days";
+
+function mergeWaitingChats(
+  entries: (Entry | SyncEntry)[],
+  chats: ChatSummary[],
+  now: number,
+  targets: Parameters<typeof delegatedAnswer>[2],
+): (Entry | SyncEntry | { chat: ChatSummary })[] {
+  const ordered = [
+    ...entries.map((entry) => ({
+      entry,
+      priority:
+        "summary" in entry
+          ? 0
+          : entry.kind === "reminder"
+            ? 2
+            : entry.kind === "status"
+              ? 1
+              : 0,
+      time: Date.parse(entry.timestamp),
+    })),
+    ...chats.map((chat) => {
+      const answer = delegatedAnswer(chat, now, targets);
+      return {
+        entry: { chat },
+        priority: answer ? 1 : 0,
+        time: Date.parse(answer?.ended_at ?? chat.updated_at),
+      };
+    }),
+  ];
+  return ordered
+    .sort(
+      (left, right) =>
+        left.priority - right.priority ||
+        (left.priority === 0 ? left.time - right.time : right.time - left.time),
+    )
+    .map(({ entry }) => entry);
+}
+
+function reviewsByPlan(entries: readonly Entry[]) {
+  const groups = new Map<string, Entry[]>();
+  for (const entry of entries) {
+    const id = entry.review_cycle?.plan_id;
+    if (!id) continue;
+    const members = groups.get(id);
+    if (members) members.push(entry);
+    else groups.set(id, [entry]);
+  }
+  return groups;
+}
 
 /** Reminders and runs each ask for their own action, so they keep their row. */
 const foldable = (entry: Entry) =>
@@ -172,7 +244,86 @@ function EntryIcon({ entry }: { entry: Entry }) {
 import { Snooze } from "./Snooze";
 export { Snooze } from "./Snooze";
 
-/** An Inbox row's right-click menu: Open, mark, Snooze (reminders), Copy reference. */
+type InboxRowActions = {
+  ticketActions?: boolean | undefined;
+  reviewActions?:
+    | {
+        number: number;
+        pending: boolean;
+        openSource: (url: string) => void;
+        complete: (changed: (ticket: Ticket) => Promise<void>) => void;
+        askForChange: () => void;
+      }
+    | undefined;
+  onDismissReminder?: (() => void) | undefined;
+};
+
+function InboxReviewMenu({
+  reference,
+  actions,
+  reason,
+}: {
+  reference: string;
+  actions: NonNullable<InboxRowActions["reviewActions"]>;
+  reason: string | undefined;
+}) {
+  const { Item } = useMenuParts();
+  const { value: ticket, failure, retry } = useTicket(reference);
+  const recoveryReady = useContext(DraftRecoveryReadyContext);
+  const requestedTicket = useRequestedTicket();
+  const changed = useTicketChanged();
+  const source = failure ? null : reviewClosingSource(ticket);
+  const blocked =
+    reason ?? (failure ? `${failure.title}. ${failure.sentence}` : null);
+  const unavailable = blocked ?? ticketUnavailable(ticket);
+  const active =
+    ticket?.status === "In review" &&
+    ticket.status_history_number === actions.number &&
+    !ticket.trashed;
+  const completeReason =
+    blocked ?? reviewCompletionReason(ticket, actions.number);
+  const askReason =
+    unavailable ?? (!recoveryReady ? "Drafts are still being restored." : null);
+  return (
+    <>
+      {source && active && (
+        <Item onSelect={() => actions.openSource(source.url)}>
+          <ArrowUpRight aria-hidden="true" />
+          Open on {source.provider_name}
+        </Item>
+      )}
+      {(!source || !active) && (
+        <Item
+          disabled={actions.pending || !!completeReason}
+          reason={completeReason}
+          onSelect={() => actions.complete(changed)}
+        >
+          Move to Done
+        </Item>
+      )}
+      {(active || ticket === undefined) && requestedTicket !== reference && (
+        <Item
+          disabled={actions.pending || !!askReason}
+          reason={askReason}
+          onSelect={actions.askForChange}
+        >
+          Ask for a change
+        </Item>
+      )}
+      {failure?.action === "retry" && (
+        <Item
+          onSelect={(event) => {
+            event.preventDefault();
+            void retry();
+          }}
+        >
+          Retry loading ticket
+        </Item>
+      )}
+    </>
+  );
+}
+
 function InboxRowMenu({
   reference,
   read,
@@ -181,6 +332,12 @@ function InboxRowMenu({
   onOpen,
   onMark,
   onSnooze,
+  onDismiss,
+  ticketActions,
+  reviewActions,
+  onDismissReminder,
+  openPlan,
+  movePlan,
 }: {
   reference: string | null;
   read: boolean;
@@ -189,7 +346,10 @@ function InboxRowMenu({
   onOpen: () => void;
   onMark: () => void;
   onSnooze: ((choice: SnoozeChoice) => void) | undefined;
-}) {
+  onDismiss: (() => void) | undefined;
+  openPlan?: (() => void) | undefined;
+  movePlan?: { run: () => void; pending: boolean };
+} & InboxRowActions) {
   const { Item, Separator, Shortcut, Meta, Sub, SubTrigger, SubContent } =
     useMenuParts();
   const reason = disabledReason ?? undefined;
@@ -199,19 +359,40 @@ function InboxRowMenu({
       {opens && (
         <Item onSelect={onOpen}>
           <ArrowUpRight aria-hidden="true" />
-          Open
+          {ticketActions ? "Open ticket" : "Open"}
           <Shortcut>↵</Shortcut>
         </Item>
       )}
-      <Item
-        disabled={!!disabledReason}
-        {...(reason && { reason })}
-        onSelect={onMark}
-      >
-        {read ? <Mail aria-hidden="true" /> : <MailOpen aria-hidden="true" />}
-        {read ? "Mark as unread" : "Mark as read"}
-        <Shortcut>{shortcutLabel("inbox-read")}</Shortcut>
-      </Item>
+      {openPlan && (
+        <Item onSelect={openPlan}>
+          <ArrowUpRight aria-hidden="true" />
+          Open Plan
+        </Item>
+      )}
+      {reference && reviewActions && (
+        <InboxReviewMenu
+          reference={reference}
+          actions={reviewActions}
+          reason={reason}
+        />
+      )}
+      {ticketActions && reference && !onDismiss && !onSnooze && (
+        <TodayMenuItem kind="ticket" id={reference} />
+      )}
+      {movePlan && (
+        <Item
+          disabled={!!reason || movePlan.pending}
+          reason={reason}
+          onSelect={movePlan.run}
+        >
+          Move all to Done
+        </Item>
+      )}
+      {onDismissReminder && (
+        <Item disabled={!!disabledReason} onSelect={onDismissReminder}>
+          Dismiss reminder
+        </Item>
+      )}
       {onSnooze && (
         <Sub>
           <SubTrigger disabled={!!disabledReason}>
@@ -236,24 +417,27 @@ function InboxRowMenu({
           </SubContent>
         </Sub>
       )}
+      <Item
+        disabled={!!disabledReason}
+        {...(reason && { reason })}
+        onSelect={onMark}
+      >
+        {read ? <Mail aria-hidden="true" /> : <MailOpen aria-hidden="true" />}
+        {read ? "Mark as unread" : "Mark as read"}
+        <Shortcut>{shortcutLabel("inbox-read")}</Shortcut>
+      </Item>
       {reference && (
         <>
           <Separator />
-          <InboxCopyItem reference={reference} />
+          <TodayTicketCopy reference={reference} />
         </>
       )}
+      {onDismiss && (
+        <Item disabled={!!disabledReason} reason={reason} onSelect={onDismiss}>
+          Dismiss
+        </Item>
+      )}
     </>
-  );
-}
-
-function InboxCopyItem({ reference }: { reference: string }) {
-  const { Item } = useMenuParts();
-  const copy = useCopyText();
-  return (
-    <Item onSelect={() => copy("reference", reference)}>
-      <Copy aria-hidden="true" />
-      Copy reference
-    </Item>
   );
 }
 
@@ -281,6 +465,11 @@ const InboxRow = memo(function InboxRow({
   opens = true,
   wrap = false,
   more = 0,
+  action,
+  onDismiss,
+  ticketActions,
+  reviewActions,
+  onDismissReminder,
 }: {
   reference: string | null;
   title: React.ReactNode;
@@ -307,7 +496,9 @@ const InboxRow = memo(function InboxRow({
   wrap?: boolean;
   /** Older updates on the same Ticket that this row also stands for. */
   more?: number;
-}) {
+  action?: React.ReactNode;
+  onDismiss?: () => void;
+} & InboxRowActions) {
   const [snoozeRequest, setSnoozeRequest] = useState(0);
   return (
     <EntrySlot arriving={arriving}>
@@ -324,6 +515,10 @@ const InboxRow = memo(function InboxRow({
             onOpen={onOpen}
             onMark={onMark}
             onSnooze={onSnooze}
+            onDismiss={onDismiss}
+            ticketActions={ticketActions}
+            reviewActions={reviewActions}
+            onDismissReminder={onDismissReminder}
           />
         )}
       >
@@ -418,6 +613,7 @@ const InboxRow = memo(function InboxRow({
               </IconButton>
             </span>
           </span>
+          {action}
           {more > 0 && (
             <span className="inbox-more" aria-hidden="true">
               {more} more
@@ -441,9 +637,19 @@ const InboxEntryRow = memo(function InboxEntryRow({
   current,
   blocked,
   pending,
+  old,
+  reviewNumber,
+  canDismissReminder,
+  hasOpenRun,
   onOpenEntry,
   onMarkIds,
   onSnoozeEntry,
+  onDismissReviews,
+  onDismissRun,
+  onDismissReminder,
+  onOpenReviewSource,
+  onCompleteReview,
+  onAskForChange,
 }: {
   entry: Entry;
   row: Entry[];
@@ -456,15 +662,75 @@ const InboxEntryRow = memo(function InboxEntryRow({
   current: boolean;
   blocked: string | null;
   pending: boolean;
+  old: boolean;
+  reviewNumber: number | undefined;
+  canDismissReminder: boolean;
+  hasOpenRun: boolean;
   onOpenEntry: (entry: Entry) => void;
   onMarkIds: (ids: number[], read: boolean) => void;
   onSnoozeEntry: (entry: Entry, choice: SnoozeChoice) => Promise<void>;
+  onDismissReviews: (items: readonly Entry[]) => void;
+  onDismissRun: (entry: Entry) => void;
+  onDismissReminder: (entry: Entry) => void;
+  onOpenReviewSource: (url: string) => void;
+  onCompleteReview: (
+    entry: Entry,
+    changed: (ticket: Ticket) => Promise<void>,
+  ) => void;
+  onAskForChange: (entry: Entry) => void;
 }) {
   const noun = entryNoun(entry);
+  const reviewActions: InboxRowActions["reviewActions"] =
+    entry.review_cycle && reviewNumber !== undefined
+      ? {
+          number: reviewNumber,
+          pending,
+          openSource: onOpenReviewSource,
+          complete: (changed) => onCompleteReview(entry, changed),
+          askForChange: () => onAskForChange(entry),
+        }
+      : undefined;
+  const action = entry.review_cycle ? (
+    <span className="inbox-review-actions">
+      {old && (
+        <Button
+          variant="ghost"
+          size="compact"
+          disabled={!!blocked || pending}
+          onClick={() => onDismissReviews([entry])}
+        >
+          Dismiss
+        </Button>
+      )}
+      <Button
+        variant="secondary"
+        size="compact"
+        onClick={() => onOpenEntry(entry)}
+      >
+        Review
+      </Button>
+    </span>
+  ) : entry.run_needs_you && hasOpenRun ? (
+    <Button
+      variant="outline"
+      size="sm"
+      data-inbox-primary
+      onClick={() => onOpenEntry(entry)}
+    >
+      Fix
+    </Button>
+  ) : undefined;
+  const onDismiss = entry.review_cycle
+    ? () => onDismissReviews([entry])
+    : entry.run_needs_you
+      ? () => onDismissRun(entry)
+      : undefined;
   return (
     <InboxRow
       arriving={arriving}
-      reference={entry.reference}
+      reference={entry.reference || null}
+      ticketActions={!!entry.reference && entry.kind !== "automation_run"}
+      reviewActions={reviewActions}
       title={entry.title}
       summary={
         reviewStatus && reviewStatus !== "In review" ? (
@@ -503,8 +769,10 @@ const InboxEntryRow = memo(function InboxEntryRow({
       more={row.length - 1}
       timestamp={entry.timestamp}
       current={current}
-      markLabel={`Mark ${entry.reference} ${noun} ${currentRead ? "unread" : "read"}`}
+      markLabel={`Mark ${entry.reference || entry.title} ${noun} ${currentRead ? "unread" : "read"}`}
       onOpen={() => onOpenEntry(entry)}
+      action={action}
+      {...(onDismiss && { onDismiss })}
       disabledReason={blocked}
       onMark={() =>
         onMarkIds(
@@ -513,6 +781,9 @@ const InboxEntryRow = memo(function InboxEntryRow({
         )
       }
       {...(entry.kind === "reminder" && {
+        onDismissReminder: canDismissReminder
+          ? () => onDismissReminder(entry)
+          : undefined,
         onSnooze: (choice: SnoozeChoice) => void onSnoozeEntry(entry, choice),
         snooze: (request: number) => (
           <Snooze
@@ -617,14 +888,50 @@ function InboxContent({
   selected?: string | null;
 }) {
   const { entries: sourceEntries } = useSources();
-  const attention = useInboxAttention()!;
+  const rawAttention = useInboxAttention()!;
+  const hasTimeSensitive =
+    rawAttention.reminders.size > 0 ||
+    rawAttention.entries.some((entry) => Boolean(entry.review_cycle)) ||
+    rawAttention.waitingChats.some(
+      (chat) =>
+        chat.problem === "usage_limit" && chat.limit_resets_at !== undefined,
+    ) ||
+    rawAttention.chats.some(
+      (chat) =>
+        (chat.problem === "usage_limit" &&
+          chat.limit_resets_at !== undefined) ||
+        Boolean(chat.today_answer),
+    );
+  const liveNow = useNowSelector((tick) =>
+    hasTimeSensitive ? tick : startOfLocalDay(new Date(tick)),
+  );
+  const attention = useMemo(
+    () => ({
+      ...rawAttention,
+      ...projectInboxAttention(rawAttention, liveNow),
+    }),
+    [rawAttention, liveNow],
+  );
   const triage = useInboxTriage();
   const [held, setHeld] = useState<Attention | null>(null);
   const [heldSync, setHeldSync] = useState<SyncEntry[] | null>(null);
   const [heldTime, setHeldTime] = useState<number | null>(null);
   const arrivalHold = useHeldArrivals();
   const known = arrivalHold.held;
-  const snapshot = held ?? attention;
+  const snapshot = useMemo(() => {
+    if (!held) return attention;
+    const currentReviewIds = new Set(
+      attention.entries
+        .filter((entry) => entry.review_cycle)
+        .map((entry) => entry.id),
+    );
+    return {
+      ...held,
+      entries: held.entries.filter(
+        (entry) => !entry.review_cycle || currentReviewIds.has(entry.id),
+      ),
+    };
+  }, [held, attention]);
   const projection = useMemo(
     () =>
       known
@@ -642,16 +949,12 @@ function InboxContent({
   );
   const chats = useChatClient();
   const chatFeature = useChatRequests();
-  const hasReminders =
-    projection.reminders.size > 0 || attention.reminders.size > 0;
-  const liveNow = useNowSelector((tick) =>
-    heldTime === null && hasReminders ? tick : startOfLocalDay(new Date(tick)),
-  );
   const now = heldTime ?? liveNow;
   const [pages, setPages] = useState(1);
   // Attention never disappears behind update paging, even when its event is old.
   const {
     urgent,
+    older,
     updateRows,
     shownRows,
     hiddenRows,
@@ -662,10 +965,14 @@ function InboxContent({
   } = useMemo(() => {
     const at = new Date(now);
     const urgentItems: Entry[] = [];
+    const olderItems: Entry[] = [];
     const updateItems: Entry[] = [];
     for (const entry of projection.entries) {
-      if (needsYou(entry, projection, at)) urgentItems.push(entry);
-      else updateItems.push(entry);
+      const isUrgent = needsYou(entry, projection, at);
+      const isOlder = olderReview(entry, at);
+      if (isUrgent) urgentItems.push(entry);
+      if (isOlder) olderItems.push(entry);
+      if (!isUrgent && !isOlder) updateItems.push(entry);
     }
     // Folded before paged, so a page is fifty rows and a row holds every update.
     const allUpdateRows = foldRows(updateItems, at);
@@ -684,6 +991,7 @@ function InboxContent({
     }
     return {
       urgent: urgentItems,
+      older: olderItems,
       updateRows: allUpdateRows,
       shownRows: visibleRows,
       hiddenRows: pagedOutRows,
@@ -700,6 +1008,13 @@ function InboxContent({
       ? rowEntries(row.entry).some((one) => id === `entry:${one.id}`)
       : triageId(row) === id;
   const more = hiddenRows.length > 0;
+  const [expandedPlans, setExpandedPlans] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [olderOpen, setOlderOpen] = useState(false);
+  const [reviewFailures, setReviewFailures] = useState<
+    ReadonlyMap<number, FailureDescription>
+  >(() => new Map());
   const [navigationError, setNavigationError] =
     useState<FailureDescription | null>(null);
   // Pausing the Inbox invalidates walks even if it resumes before they finish.
@@ -724,6 +1039,7 @@ function InboxContent({
   const [reviewing, setReviewing] = useState<ConflictSummary | null>(null);
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const openDocument = useContext(DocumentNavigation);
+  const openPlan = useContext(PlanNavigation);
   const reload = attention.reload;
   const blocked = editingBlockedReason(useWorkspaceState());
   const { pending, perform } = useInboxAction(
@@ -734,6 +1050,135 @@ function InboxContent({
     undefined,
     true,
   );
+  function dismissReviews(items: readonly Entry[]) {
+    const ids = items.flatMap((entry) =>
+      entry.review_cycle ? [entry.review_cycle.id] : [],
+    );
+    if (blocked || !ids.length) return;
+    const batches = Array.from(
+      { length: Math.ceil(ids.length / MARK_BATCH) },
+      (_, index) => ({
+        ids: ids.slice(index * MARK_BATCH, (index + 1) * MARK_BATCH),
+        request: crypto.randomUUID(),
+        undo: crypto.randomUUID(),
+      }),
+    );
+    void perform(
+      ids.length === 1
+        ? "Dismissed. The ticket stays In review"
+        : `Dismissed ${ids.length} reviews. The tickets stay In review`,
+      async () => {
+        for (const batch of batches)
+          await inboxClient.dismissReviews(batch.ids, true, batch.request);
+      },
+      async () => {
+        for (const batch of batches)
+          await inboxClient.dismissReviews(batch.ids, false, batch.undo);
+      },
+      "dismiss the reviews",
+    );
+  }
+
+  function completeReviews(
+    items: readonly Entry[],
+    single?: {
+      changed: (ticket: Ticket) => Promise<void>;
+      advance: () => void;
+    },
+  ) {
+    if (blocked || pending) return;
+    const attempts = items.map((entry) => ({
+      entry,
+      reviewNumber: selectedReviewNumber(entry, attention),
+      request: crypto.randomUUID(),
+      undo: crypto.randomUUID(),
+    }));
+    const moved = new Map<number, Ticket>();
+    void perform(
+      () => {
+        const destinations = new Set([...moved.values()].map(statusWord));
+        const destination = [...destinations].join(", ");
+        return `Moved ${plural(moved.size, "ticket")} to ${destination}`;
+      },
+      async () => {
+        const failures = new Map<number, FailureDescription>();
+        for (const { entry, reviewNumber, request } of attempts) {
+          if (moved.has(entry.id)) continue;
+          const action = `move ${entry.reference} to Done`;
+          try {
+            const reason =
+              reviewNumber === undefined
+                ? "The review changed. Open the ticket to see its current status."
+                : !single
+                  ? reviewCompletionReason(
+                      await client.showTicket(entry.reference),
+                      reviewNumber,
+                    )
+                  : null;
+            if (reason || reviewNumber === undefined) {
+              failures.set(entry.id, {
+                ...describeFailure(null, action),
+                sentence: reason ?? "The review changed.",
+              });
+              continue;
+            }
+            moved.set(
+              entry.id,
+              await completeTicketReview(
+                entry.reference,
+                reviewNumber,
+                request,
+              ),
+            );
+          } catch (reason) {
+            if (single) throw reason;
+            failures.set(entry.id, describeFailure(reason, action));
+          }
+        }
+        setReviewFailures((previous) => {
+          const next = new Map(previous);
+          for (const { entry } of attempts) next.delete(entry.id);
+          for (const [id, failure] of failures) next.set(id, failure);
+          return next;
+        });
+        if (!moved.size) throw new Error("Open the reviews for details.");
+        const ticket = moved.get(items[0]!.id);
+        if (single && ticket) {
+          single.advance();
+          await single.changed(ticket);
+        }
+      },
+      async () => {
+        const restored = await Promise.allSettled(
+          attempts.map(async ({ entry, undo }) => {
+            const completed = moved.get(entry.id);
+            if (!completed) return;
+            const number = completed.status_history_number;
+            if (number === undefined)
+              throw new Error("The review could not be restored safely.");
+            return client.changeTicket(
+              entry.reference,
+              {
+                status: "In review",
+                expected_status: "Done",
+                expected_status_history_number: number,
+              },
+              undo,
+            );
+          }),
+        );
+        const failed = restored.find((result) => result.status === "rejected");
+        if (failed) throw failed.reason;
+        const result = restored[0];
+        if (single && result?.status === "fulfilled" && result.value)
+          await single.changed(result.value);
+      },
+      single
+        ? `move ${items[0]!.reference} to Done`
+        : "move the reviews to Done",
+    );
+  }
+
   async function mark(ids: number[], read: boolean, notify = true) {
     if (blocked || !ids.length) return;
     const before = attention.entries.filter((entry) => ids.includes(entry.id));
@@ -779,6 +1224,33 @@ function InboxContent({
         await inboxClient.snooze(entry.reference, due, requestId);
       },
       () => inboxClient.snooze(entry.reference, before ?? null, undoId),
+    );
+  }
+  function dismissReminder(entry: Entry) {
+    if (blocked || pending) return;
+    const reference = entry.reference;
+    const expected = entry.to_value;
+    const request = crypto.randomUUID();
+    const undo = crypto.randomUUID();
+    let ticked = false;
+    void perform(
+      `Dismissed reminder for ${reference}`,
+      async () => {
+        ticked =
+          (await todayClient.changeReminder(
+            { reference, expected, due_at: null, tick_joined: true },
+            null,
+            request,
+          )) !== null;
+      },
+      async () => {
+        await todayClient.changeReminder(
+          { reference, expected: null, due_at: expected },
+          ticked ? { operation: "undo", request_id: request } : null,
+          undo,
+        );
+      },
+      "dismiss the reminder",
     );
   }
   async function markSync(ids: string[], read: boolean) {
@@ -841,9 +1313,7 @@ function InboxContent({
         newEntries.length +
         newChats.length +
         sync.entries.filter(({ id }) => !listed.has(`sync:${id}`)).length,
-      newNeedsYou:
-        newChats.length +
-        newEntries.filter((entry) => needsYou(entry, attention, liveAt)).length,
+      newNeedsYou: countInboxNeeds(newEntries, newChats, attention, liveAt),
     };
   }, [held, known, projection, syncShown, attention, sync.entries, liveNow]);
   // Holding waits for both reads: an unread list would hold nothing at all.
@@ -911,8 +1381,7 @@ function InboxContent({
         .map((e) => e.id),
     [syncShown, syncReadById],
   );
-  // A conflict still waiting for review needs you as much as an approval does,
-  // even though it is listed under Updates.
+  // A conflict still waiting for review needs you as much as an approval does.
   const unreadConflicts = useMemo(() => {
     const unreadSyncSet = new Set(unreadSync);
     return syncShown.some((e) => e.conflict && unreadSyncSet.has(e.id));
@@ -920,9 +1389,9 @@ function InboxContent({
   // A held row shows what the Chat is now, not what it was when held: the
   // live waiting list, then the live active list (a Chat that resumed has left
   // the first), and the held value only for one in neither (an archived Chat).
-  const chatUnseen = (chat: ChatSummary) =>
-    (waitingChatById.get(chat.id) ?? activeChatById.get(chat.id) ?? chat).status
-      .unseen;
+  const currentChat = (chat: ChatSummary) =>
+    waitingChatById.get(chat.id) ?? activeChatById.get(chat.id) ?? chat;
+  const chatUnseen = (chat: ChatSummary) => currentChat(chat).status.unseen;
   const unreadWaiting = projection.waitingChats.filter(chatUnseen);
   const unreadCount =
     unreadShown.length + unreadSync.length + unreadWaiting.length;
@@ -936,12 +1405,14 @@ function InboxContent({
   const grouped = useMemo(() => {
     const map = new Map<string, (Entry | SyncEntry)[]>([
       ["Needs you", []],
+      [OLDER_REVIEWS, []],
       [CONFLICT_GROUP, []],
       ["Updates", []],
       ["Earlier", []],
     ]);
     for (const entry of [
       ...urgent,
+      ...older,
       ...shownRows.map((row) => row[0]!),
       ...syncShown,
     ].sort((a, b) => b.timestamp.localeCompare(a.timestamp))) {
@@ -949,24 +1420,49 @@ function InboxContent({
         together && "summary" in entry && entry.conflict
           ? CONFLICT_GROUP
           : "summary" in entry
-            ? attentionGroup(entry, nowDate)
-            : needsYou(entry, projection, nowDate)
+            ? entry.conflict
               ? "Needs you"
-              : attentionGroup(entry, nowDate);
+              : attentionGroup(entry, nowDate)
+            : olderReview(entry, nowDate)
+              ? OLDER_REVIEWS
+              : needsYou(entry, projection, nowDate)
+                ? "Needs you"
+                : attentionGroup(entry, nowDate);
       map.get(group)?.push(entry);
     }
     map.get("Needs you")?.sort((a, b) => {
-      const priority = (entry: Entry | SyncEntry) =>
-        "kind" in entry && entry.kind === "status" ? 0 : 1;
-      return priority(a) - priority(b);
+      const priority = (entry: Entry | SyncEntry) => {
+        if ("kind" in entry && entry.kind === "reminder") return 2;
+        return "kind" in entry && entry.kind === "status" ? 1 : 0;
+      };
+      return (
+        priority(a) - priority(b) ||
+        (priority(a) === 0 ? a.timestamp.localeCompare(b.timestamp) : 0)
+      );
     });
     return map;
-  }, [urgent, shownRows, syncShown, together, nowDate, projection]);
+  }, [urgent, older, shownRows, syncShown, together, nowDate, projection]);
   const isRead = (entry: Entry) =>
     attentionReadById.get(entry.id) ?? entry.read;
   const groups = [...grouped].filter(
     ([group, items]) =>
       items.length || (group === "Needs you" && projection.waitingChats.length),
+  );
+  const planReviews = reviewsByPlan(urgent);
+  const olderPlanReviews = reviewsByPlan(older);
+  const planGroups = (group: string) =>
+    group === OLDER_REVIEWS ? olderPlanReviews : planReviews;
+  const orderedGroups = groups.map(
+    ([group, items]) =>
+      [
+        group,
+        group === "Needs you"
+          ? mergeWaitingChats(items, projection.waitingChats, now, attention)
+          : group === CONFLICT_GROUP && !allConflicts
+            ? items.slice(0, GROUPED_CONFLICTS)
+            : items,
+        items,
+      ] as const,
   );
   const arrivals = useNewEntries(
     [
@@ -1019,14 +1515,25 @@ function InboxContent({
     );
   }
   const queue: TriageSelection[] = [
-    ...projection.waitingChats.map((chat) => ({
-      kind: "chat" as const,
-      chat,
-    })),
-    ...groups.flatMap(([, items]) =>
-      items.flatMap((entry) =>
-        "summary" in entry ? [] : [{ kind: "entry" as const, entry }],
-      ),
+    ...orderedGroups.flatMap(([group, items]) =>
+      group === OLDER_REVIEWS && !olderOpen
+        ? []
+        : items.flatMap<TriageSelection>((entry) => {
+            if ("chat" in entry)
+              return [{ kind: "chat" as const, chat: entry.chat }];
+            if ("summary" in entry) return [];
+            const id = entry.review_cycle?.plan_id;
+            const members = id
+              ? (group === OLDER_REVIEWS ? olderPlanReviews : planReviews).get(
+                  id,
+                )
+              : undefined;
+            if (members && members[0]?.id !== entry.id) return [];
+            return (members ?? [entry]).map((one) => ({
+              kind: "entry" as const,
+              entry: one,
+            }));
+          }),
     ),
   ];
   const selectionVersion = useRef(0);
@@ -1081,6 +1588,81 @@ function InboxContent({
   const onSnoozeEntry = useSteady((entry: Entry, choice: SnoozeChoice) =>
     snooze(entry, choice),
   );
+  const onDismissReviews = useSteady((items: readonly Entry[]) =>
+    dismissReviews(items),
+  );
+  const onDismissRun = useSteady((entry: Entry) => {
+    void perform("Dismissed", async () => {
+      await automationsClient.dismissRun(entry.from_value);
+      setHeld(
+        (value) =>
+          value && {
+            ...value,
+            entries: value.entries.map((one) =>
+              one.id === entry.id
+                ? {
+                    ...one,
+                    read: true,
+                    run_needs_you: false,
+                  }
+                : one,
+            ),
+          },
+      );
+    });
+  });
+  const onDismissReminder = useSteady((entry: Entry) => dismissReminder(entry));
+  const onOpenReviewSource = useSteady((url: string) => {
+    void perform(
+      "",
+      () => browserClient.openExternalUrl(url),
+      undefined,
+      "open the review at its source",
+    );
+  });
+  function advancePlanReview(entry: Entry) {
+    const id = entry.review_cycle?.plan_id;
+    const plan =
+      id &&
+      (olderReview(entry, new Date(now)) ? olderPlanReviews : planReviews).get(
+        id,
+      );
+    if (!plan) return;
+    const index = plan.findIndex((item) => item.id === entry.id);
+    const next = plan[index + 1] ?? plan[0];
+    if (next && next.id !== entry.id)
+      openSelection({ kind: "entry", entry: next });
+  }
+  const onCompleteReview = useSteady(
+    (entry: Entry, changed: (ticket: Ticket) => Promise<void>) => {
+      const isCurrent = guardSelection();
+      completeReviews([entry], {
+        changed,
+        advance: () => {
+          if (isCurrent()) advancePlanReview(entry);
+        },
+      });
+    },
+  );
+  const onAskForChange = useSteady((entry: Entry) =>
+    openSelection(
+      { kind: "entry", entry, askForChange: true },
+      undefined,
+      false,
+    ),
+  );
+  function reviewMenu(entry: Entry) {
+    const number = selectedReviewNumber(entry, attention);
+    if (number === undefined) return;
+    return {
+      number,
+      pending,
+      openSource: onOpenReviewSource,
+      complete: (changed: (ticket: Ticket) => Promise<void>) =>
+        onCompleteReview(entry, changed),
+      askForChange: () => onAskForChange(entry),
+    };
+  }
   const hiddenQueue: TriageSelection[] = hiddenRows.map((row) => ({
     kind: "entry",
     entry: row[0]!,
@@ -1176,6 +1758,14 @@ function InboxContent({
   useLayoutEffect(() => {
     if (!active) return;
     triage?.registerWalk(walk);
+    triage?.registerPlanReview?.((entry) => {
+      if (
+        triage.selection?.kind !== "entry" ||
+        triage.selection.entry.id !== entry.id
+      )
+        return;
+      advancePlanReview(entry);
+    });
     const selected = triage?.selection;
     const index = selected
       ? queue.findIndex((row) => inRow(row, triageId(selected)))
@@ -1270,6 +1860,96 @@ function InboxContent({
     arriving.current = null;
     first.focus();
   }, [shownRows.length]);
+  function renderWaitingChat(heldChat: ChatSummary) {
+    const chat = currentChat(heldChat);
+    const answer = delegatedAnswer(chat, now, attention);
+    const turn = chat.status.attention_turn ?? answer?.turn;
+    const open = () =>
+      triage
+        ? openSelection({ kind: "chat", chat })
+        : chatFeature.requestChat({
+            kind: "open",
+            chatId: chat.id,
+            retention: chat.retention,
+          });
+    const resume = !!(
+      turn &&
+      chat.status.can_continue &&
+      chats.continueInterrupted
+    );
+    return (
+      <InboxRow
+        key={`chat:${chat.id}`}
+        arriving={arrivals.has(`chat:${chat.id}`)}
+        reference={null}
+        title={
+          <>
+            {chat.title}
+            <span className="sr-only">, {chat.harness_name},</span>
+          </>
+        }
+        summary={
+          answer ? (
+            "Answered"
+          ) : (
+            <ChatStatus status={chat.status} activity={chat.activity} />
+          )
+        }
+        icon={
+          <HarnessMark
+            harness={chat.harness_id ?? ""}
+            name={chat.harness_name}
+            decorative
+          />
+        }
+        read={!chatUnseen(chat)}
+        timestamp={answer?.ended_at ?? chat.updated_at}
+        current={
+          triage?.selection?.kind === "chat" &&
+          triage.selection.chat.id === chat.id
+        }
+        markLabel={`Mark ${chat.title} ${chatUnseen(chat) ? "read" : "unread"}`}
+        disabledReason={blocked}
+        onMark={() => void markChat(chat)}
+        onOpen={open}
+        action={
+          turn && (
+            <Button
+              data-inbox-primary
+              variant="outline"
+              size="sm"
+              disabled={resume && (pending || !!blocked)}
+              onClick={() =>
+                resume
+                  ? void perform("Chat continued", () =>
+                      chats.continueInterrupted!(chat.id, turn),
+                    )
+                  : open()
+              }
+            >
+              {answer ? "Read answer" : resume ? "Continue" : "Fix"}
+            </Button>
+          )
+        }
+        {...(turn &&
+          chats.dismissTurnAttention && {
+            onDismiss: () =>
+              void perform("Dismissed", async () => {
+                await chats.dismissTurnAttention!(chat.id, turn);
+                setHeld(
+                  (value) =>
+                    value && {
+                      ...value,
+                      waitingChats: value.waitingChats.filter(
+                        ({ id }) => id !== chat.id,
+                      ),
+                    },
+                );
+              }),
+          })}
+      />
+    );
+  }
   return (
     <div
       className="inbox"
@@ -1404,7 +2084,7 @@ function InboxContent({
               }
             />
           ))}
-        {groups.map(([group, items]) => (
+        {orderedGroups.map(([group, ordered, items]) => (
           <section
             key={group}
             className={group === CONFLICT_GROUP ? "inbox-conflicts" : undefined}
@@ -1414,16 +2094,53 @@ function InboxContent({
               {(group === "Needs you" || group === CONFLICT_GROUP) && (
                 <StatusDot tone="attention" size={6} />
               )}
-              {group}
+              {group === OLDER_REVIEWS ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  aria-expanded={olderOpen}
+                  aria-controls="older-review-rows"
+                  onClick={() => setOlderOpen((open) => !open)}
+                >
+                  {group}
+                </Button>
+              ) : (
+                group
+              )}
               <Count>
-                {items.reduce(
-                  (total, item) =>
-                    total + ("summary" in item ? 1 : rowEntries(item).length),
-                  0,
-                ) +
-                  (hiddenCounts.get(group) ?? 0) +
-                  (group === "Needs you" ? projection.waitingChats.length : 0)}
+                {group === "Needs you"
+                  ? countInboxNeeds(
+                      urgent,
+                      projection.waitingChats,
+                      projection,
+                      new Date(now),
+                    ) + items.filter((item) => "summary" in item).length
+                  : items.reduce(
+                      (total, item) =>
+                        total +
+                        ("summary" in item
+                          ? 1
+                          : item.review_cycle?.plan_id
+                            ? Number(
+                                planGroups(group).get(
+                                  item.review_cycle.plan_id,
+                                )?.[0]?.id === item.id,
+                              )
+                            : rowEntries(item).length),
+                      0,
+                    ) + (hiddenCounts.get(group) ?? 0)}
               </Count>
+              {group === OLDER_REVIEWS && olderOpen && (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  disabled={!!blocked || pending}
+                  onClick={() => dismissReviews(older)}
+                >
+                  Dismiss all
+                </Button>
+              )}
               {group === CONFLICT_GROUP && (
                 <Button
                   variant="ghost"
@@ -1434,56 +2151,13 @@ function InboxContent({
                 </Button>
               )}
             </h2>
-            <ul className="inbox-entries">
-              {group === "Needs you" &&
-                projection.waitingChats.map((chat) => (
-                  <InboxRow
-                    key={`chat:${chat.id}`}
-                    arriving={arrivals.has(`chat:${chat.id}`)}
-                    reference={null}
-                    title={
-                      <>
-                        {chat.title}
-                        <span className="sr-only">, {chat.harness_name},</span>
-                      </>
-                    }
-                    summary={
-                      <ChatStatus
-                        status={chat.status}
-                        activity={chat.activity}
-                      />
-                    }
-                    icon={
-                      <HarnessMark
-                        harness={chat.harness_id ?? ""}
-                        name={chat.harness_name}
-                        decorative
-                      />
-                    }
-                    read={!chatUnseen(chat)}
-                    timestamp={chat.updated_at}
-                    current={
-                      triage?.selection?.kind === "chat" &&
-                      triage.selection.chat.id === chat.id
-                    }
-                    markLabel={`Mark ${chat.title} ${chatUnseen(chat) ? "read" : "unread"}`}
-                    disabledReason={blocked}
-                    onMark={() => void markChat(chat)}
-                    onOpen={() =>
-                      triage
-                        ? openSelection({ kind: "chat", chat })
-                        : chatFeature.requestChat({
-                            kind: "open",
-                            chatId: chat.id,
-                            retention: chat.retention,
-                          })
-                    }
-                  />
-                ))}
-              {(group === CONFLICT_GROUP && !allConflicts
-                ? items.slice(0, GROUPED_CONFLICTS)
-                : items
-              ).map((e) => {
+            <ul
+              className="inbox-entries"
+              id={group === OLDER_REVIEWS ? "older-review-rows" : undefined}
+              hidden={group === OLDER_REVIEWS && !olderOpen}
+            >
+              {ordered.map((e) => {
+                if ("chat" in e) return renderWaitingChat(e.chat);
                 if ("summary" in e)
                   return (
                     <SyncRow
@@ -1514,6 +2188,176 @@ function InboxContent({
                       }}
                     />
                   );
+                const old = group === OLDER_REVIEWS;
+                const planId = e.review_cycle?.plan_id;
+                const members = planId
+                  ? planGroups(group).get(planId)
+                  : undefined;
+                const groupKey = `${group}:${planId}`;
+                const expanded = expandedPlans.has(groupKey);
+                if (members && (members.length > 1 || expanded)) {
+                  if (members[0]?.id !== e.id) return null;
+                  const openReview = (entry: Entry) =>
+                    openSelection({ kind: "entry", entry });
+                  const showPlan =
+                    openPlan && planId ? () => openPlan(planId) : undefined;
+                  const moveAll = () => {
+                    if (blocked || pending) return;
+                    setExpandedPlans((previous) =>
+                      new Set(previous).add(groupKey),
+                    );
+                    completeReviews(members);
+                  };
+                  return (
+                    <li className="inbox-plan-review" key={groupKey}>
+                      <ContextMenuTarget
+                        label={`${e.review_cycle?.plan_name} review actions`}
+                        menu={() => (
+                          <InboxRowMenu
+                            reference={null}
+                            read={members.every(isRead)}
+                            opens={false}
+                            disabledReason={blocked}
+                            onOpen={() => {}}
+                            onMark={() =>
+                              void mark(
+                                members.map(({ id }) => id),
+                                !members.every(isRead),
+                              )
+                            }
+                            onSnooze={undefined}
+                            onDismiss={() => dismissReviews(members)}
+                            openPlan={showPlan}
+                            movePlan={{ run: moveAll, pending }}
+                          />
+                        )}
+                      >
+                        <div className="inbox-review-heading">
+                          <span className="inbox-dot">
+                            <UnreadDot read={members.every(isRead)} />
+                          </span>
+                          <Layers aria-hidden="true" size={16} />
+                          <div>
+                            <div>{e.review_cycle?.plan_name}</div>
+                            <span className="text-muted-foreground">
+                              {plural(members.length, "ticket")} waiting for
+                              your review
+                            </span>
+                          </div>
+                          {old && (
+                            <Button
+                              variant="ghost"
+                              size="compact"
+                              disabled={!!blocked || pending}
+                              onClick={() => dismissReviews(members)}
+                            >
+                              Dismiss
+                            </Button>
+                          )}
+                          <Button
+                            variant="secondary"
+                            size="compact"
+                            aria-expanded={expanded}
+                            onClick={() =>
+                              setExpandedPlans((previous) => {
+                                const next = new Set(previous);
+                                if (next.has(groupKey)) next.delete(groupKey);
+                                else next.add(groupKey);
+                                return next;
+                              })
+                            }
+                          >
+                            {expanded ? "Close reviews" : "Review"}
+                          </Button>
+                        </div>
+                      </ContextMenuTarget>
+                      {expanded && (
+                        <>
+                          <ul
+                            className="inbox-review-members"
+                            aria-label={
+                              e.review_cycle?.plan_name ?? "Plan reviews"
+                            }
+                          >
+                            {members.map((entry) => (
+                              <ContextMenuTarget
+                                key={entry.id}
+                                label={`${entry.reference} actions`}
+                                menu={() => (
+                                  <InboxRowMenu
+                                    reference={entry.reference}
+                                    read={isRead(entry)}
+                                    opens
+                                    ticketActions
+                                    reviewActions={reviewMenu(entry)}
+                                    disabledReason={blocked}
+                                    onOpen={() => openReview(entry)}
+                                    onMark={() =>
+                                      void mark([entry.id], !isRead(entry))
+                                    }
+                                    onSnooze={undefined}
+                                    onDismiss={() => dismissReviews([entry])}
+                                  />
+                                )}
+                              >
+                                <li>
+                                  <InboxReviewPreview
+                                    entry={entry}
+                                    reviewNumber={attention.reviewHistoryNumbers?.get(
+                                      entry.reference,
+                                    )}
+                                    onOpen={() => openReview(entry)}
+                                    onDismiss={
+                                      old
+                                        ? () => dismissReviews([entry])
+                                        : undefined
+                                    }
+                                    fallback={
+                                      projection.chats.find(
+                                        (chat) =>
+                                          chat.harness_name ===
+                                            entry.editing_agent &&
+                                          chat.tickets.some(
+                                            ({ reference }) =>
+                                              reference === entry.reference,
+                                          ),
+                                      )?.preview
+                                    }
+                                    blocked={!!blocked || pending}
+                                  />
+                                  {reviewFailures.has(entry.id) && (
+                                    <FailureAlert
+                                      size="compact"
+                                      failure={reviewFailures.get(entry.id)!}
+                                    />
+                                  )}
+                                </li>
+                              </ContextMenuTarget>
+                            ))}
+                          </ul>
+                          {showPlan && (
+                            <Button
+                              className="ms-6"
+                              variant="ghost"
+                              size="compact"
+                              onClick={showPlan}
+                            >
+                              Open Plan
+                            </Button>
+                          )}
+                          <Button
+                            className="ms-6"
+                            size="compact"
+                            disabled={!!blocked || pending}
+                            onClick={moveAll}
+                          >
+                            Move all to Done
+                          </Button>
+                        </>
+                      )}
+                    </li>
+                  );
+                }
                 const row = rowEntries(e);
                 const currentRead = row.every(isRead);
                 const reviewStatus =
@@ -1542,9 +2386,26 @@ function InboxContent({
                     }
                     blocked={blocked}
                     pending={pending}
+                    old={old}
+                    reviewNumber={
+                      e.review_cycle
+                        ? selectedReviewNumber(e, attention)
+                        : undefined
+                    }
+                    canDismissReminder={
+                      e.kind === "reminder" &&
+                      attention.reminders.get(e.reference) === e.to_value
+                    }
+                    hasOpenRun={Boolean(openRun)}
                     onOpenEntry={onOpenEntry}
                     onMarkIds={onMarkIds}
                     onSnoozeEntry={onSnoozeEntry}
+                    onDismissReviews={onDismissReviews}
+                    onDismissRun={onDismissRun}
+                    onDismissReminder={onDismissReminder}
+                    onOpenReviewSource={onOpenReviewSource}
+                    onCompleteReview={onCompleteReview}
+                    onAskForChange={onAskForChange}
                   />
                 );
               })}
