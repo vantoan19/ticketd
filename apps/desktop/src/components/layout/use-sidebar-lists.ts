@@ -16,7 +16,7 @@ function enterWorkspace(scope: symbol) {
   return {
     scope,
     opened: loadPreferences().sidebarOpened,
-    revealed: new Set<SidebarListKind>(),
+    revealed: new Map<SidebarListKind, string | null>(),
   };
 }
 
@@ -58,12 +58,15 @@ export function useSidebarLists() {
   const workspaceId = owner?.scope === scope ? owner.id : undefined;
   const ownerFailure = owner?.scope === scope ? owner.failure : undefined;
   const pins = workspaceId ? sidebarPins[workspaceId] : undefined;
-  const reveal = useCallback((kind: SidebarListKind) => {
-    setVisit((current) => ({
-      ...current,
-      revealed: new Set([...current.revealed, kind]),
-    }));
-  }, []);
+  const reveal = useCallback(
+    (kind: SidebarListKind, selected: string | null) => {
+      setVisit((current) => ({
+        ...current,
+        revealed: new Map(current.revealed).set(kind, selected),
+      }));
+    },
+    [],
+  );
   const togglePin = useCallback(
     (kind: SidebarListKind, id: string, pinned: boolean) =>
       !!workspaceId && setSidebarPin(workspaceId, kind, id, pinned),
@@ -74,6 +77,11 @@ export function useSidebarLists() {
       opened: visit.opened,
       revealed: visit.revealed,
       reveal,
+      // Keep the row that was already visible above the disclosure point.
+      selectionForOrder: (kind: SidebarListKind, selected: string | null) =>
+        visit.revealed.has(kind)
+          ? (visit.revealed.get(kind) ?? null)
+          : selected,
       pins,
       workspaceId,
       ownerFailure,

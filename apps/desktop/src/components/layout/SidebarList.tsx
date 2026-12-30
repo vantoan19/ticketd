@@ -43,6 +43,7 @@ export function SidebarList<
   label,
   visible,
   hidden,
+  selected,
   read,
   lists,
   row,
@@ -53,6 +54,7 @@ export function SidebarList<
   label: string;
   visible: readonly T[];
   hidden: readonly T[];
+  selected: string | null;
   read: SidebarListRead;
   lists: SidebarLists;
   row: (entry: T) => ReactNode;
@@ -108,7 +110,7 @@ export function SidebarList<
           </SidebarMenuItem>
         )}
         {!failure && (loading || rows.length === 0) && (
-          <SidebarMenuItem className="sidebar-list-hint">
+          <SidebarMenuItem data-sidebar-list-hint="">
             {loading ? (
               <span role="status">
                 <Spinner />
@@ -150,7 +152,7 @@ export function SidebarList<
           );
         })}
         {firstHidden && (
-          <SidebarMenuItem className="sidebar-more">
+          <SidebarMenuItem data-sidebar-more="">
             <SidebarMenuButton
               aria-expanded={false}
               data-sidebar-dismiss="false"
@@ -163,7 +165,7 @@ export function SidebarList<
                     scroll: { element, top: element.scrollTop },
                   }),
                 };
-                lists.reveal(kind);
+                lists.reveal(kind, selected);
               }}
             >
               <DesktopIcon name="ChevronDown" />{" "}

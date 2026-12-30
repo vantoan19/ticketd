@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { useCallback, useMemo, useState, type ComponentProps } from "react";
 import {
   act,
   cleanup,
@@ -133,6 +134,17 @@ function mount(over: {
   };
   function DirectorySidebar() {
     const lists = useSidebarLists();
+    const [activePlan, setActivePlan] = useState(navigation.plan);
+    const planNavigation = useMemo(
+      () => ({ ...navigation, plan: activePlan }),
+      [activePlan],
+    );
+    const chooseScope = useCallback<
+      ComponentProps<typeof WorkspaceSidebar>["scope"]
+    >((kind, project, plan) => {
+      scope(kind, project, plan);
+      if (typeof plan === "string") setActivePlan(plan);
+    }, []);
     const replaceWorkspace = useReplaced();
     const fetched = useRead(fetchedProjects, over.loadProjects ? null : skip);
     return (
@@ -163,10 +175,10 @@ function mount(over: {
               : staticRead
           }
           planRead={staticRead}
-          scope={scope}
+          scope={chooseScope}
           setCreating={setCreating}
           createTriggerRef={createTriggerRef}
-          navigation={navigation}
+          navigation={planNavigation}
           onError={onError}
           onProjectChange={onProjectChange}
         />
@@ -377,6 +389,16 @@ test("Plans keep the recent and active rows and move focus to the next Plan when
   expect(
     group.queryByRole("button", { name: /Show .* more|Show fewer/ }),
   ).toBeNull();
+  const order = () =>
+    group
+      .getAllByRole("button")
+      .filter((button) => button.dataset.slot === "sidebar-menu-button");
+  const revealed = order();
+  fireEvent.click(group.getByRole("button", { name: "Plan 5" }));
+  expect(
+    group.getByRole("button", { name: "Plan 5", current: "page" }),
+  ).toBeTruthy();
+  expect(order()).toEqual(revealed);
 });
 
 test("a Plan's draft and the five Plan rows survive resizing below 1000 pixels", async () => {
@@ -498,11 +520,12 @@ test("Personal Agents show two pins, five recents, the ninth unpinned selection 
 test("switching Workspaces waits for the new pin owner and starts with each group collapsed again", async () => {
   const owner = deferred<string>();
   const next = deferred<Project[]>();
-  const oldProjects = Array.from({ length: 7 }, (_, i) => ({
+  const oldProjects = Array.from({ length: 7 }, (_, i): Project => ({
     id: `p${i}`,
     name: `Old Project ${i}`,
+    path: "",
     paths: [],
-  })) as Project[];
+  }));
   const newProjects = oldProjects.map((project, i) => ({
     ...project,
     name: `New Project ${i}`,

@@ -46,7 +46,7 @@ export function SidebarAgentsList({
     agents,
     lists.pins?.agents ?? [],
     lists.opened,
-    open,
+    lists.selectionForOrder("agents", open),
   );
   return (
     <SidebarList
@@ -54,6 +54,7 @@ export function SidebarAgentsList({
       label="Personal Agents"
       visible={visible}
       hidden={hidden}
+      selected={open}
       lists={lists}
       read={read}
       onError={onError}

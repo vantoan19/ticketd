@@ -81,6 +81,7 @@ export function SidebarAgents({
           read={read}
           visible={[]}
           hidden={[]}
+          selected={null}
           row={() => null}
           onError={onError}
         />

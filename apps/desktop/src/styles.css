@@ -2479,7 +2479,7 @@ html[data-window-bar] {
     opacity: 0;
   }
 }
-.sidebar-list-hint {
+[data-sidebar-list-hint] {
   padding-inline-start: calc(var(--spacing) * 8);
   color: var(--muted-foreground);
   font-size: var(--text-ui);
@@ -2617,13 +2617,13 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .sidebar-scroll .ui-expand-body {
   overflow: clip;
 }
-.sidebar-nav .sidebar-more button {
+.sidebar-nav [data-sidebar-more] button {
   color: var(--muted-foreground);
 }
-.sidebar-nav .sidebar-more button:hover {
+.sidebar-nav [data-sidebar-more] button:hover {
   color: var(--foreground);
 }
-.sidebar-more .sidebar-count {
+[data-sidebar-more] .sidebar-count {
   gap: 8px;
 }
 .sidebar:not([data-collapsed]) .sidebar-group[data-open] .sidebar-heading {

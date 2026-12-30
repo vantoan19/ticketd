@@ -410,7 +410,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     lists.workspaceId ? projects.filter((project) => !project.archived) : [],
     lists.pins?.projects ?? [],
     lists.opened,
-    activeProjectId,
+    lists.selectionForOrder("projects", activeProjectId),
   );
   const projectEntry = (project: Project): GroupEntry => ({
     id: project.id,
@@ -470,7 +470,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     lists.workspaceId ? plans.filter((plan) => !plan.archived) : [],
     lists.pins?.plans ?? [],
     lists.opened,
-    activePlanId,
+    lists.selectionForOrder("plans", activePlanId),
   );
   const planEntry = (plan: (typeof plans)[number]): GroupEntry => {
     const progress = planProgress(plan.id);
@@ -866,6 +866,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   label="Project scopes"
                   visible={projectVisible}
                   hidden={projectHidden}
+                  selected={activeProjectId}
                   lists={lists}
                   read={projectRead}
                   row={projectButton}
@@ -917,6 +918,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   label="Plan scopes"
                   visible={planVisible}
                   hidden={planHidden}
+                  selected={activePlanId}
                   lists={lists}
                   read={planRead}
                   row={(entry) => (
