@@ -5404,6 +5404,11 @@ button.web-source-pill {
   .chats-workspace .chat-pane .chat-new {
     padding-top: 36px;
   }
+  .chats-workspace .chat-pane:not([data-width~="max-580"]) .chat-dock {
+    padding-block: 6px 10px;
+  }
+}
+@media (max-height: 520px) {
   .chats-workspace .chat-pane .chat-dock {
     padding-block: 6px 10px;
   }
