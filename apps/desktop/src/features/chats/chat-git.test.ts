@@ -276,6 +276,9 @@ test.each([
   ],
   ["the CI job planner", "./scripts/check plan HEAD", "/work/chat"],
   ["a TypeScript config query", "tsc --showConfig", "/work/chat"],
+  ["TypeScript setup", "tsc --init", "/work/chat"],
+  ["an ESLint environment query", "eslint --env-info", "/work/chat"],
+  ["a pytest fixture listing", "pytest --fixtures", "/work/chat"],
   ["test discovery", "vitest list", "/work/chat"],
 ])(
   "a success from %s leaves the commit without a reported check",

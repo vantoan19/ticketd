@@ -2064,7 +2064,7 @@ test("Antigravity approval warnings stay with their choices when an answer needs
   const reason = "Review the command before approving.";
   const allowWarning = "Adds a rule to always allow this command.";
   const denyWarning = "Adds a rule to always deny this command.";
-  const options = [
+  const options: typeof approval.options = [
     { id: "once", label: "Allow once", approval_scope: "allow_once" },
     { id: "provider-option-7", label: "Allow always", warning: allowWarning },
     { id: "provider-option-9", label: "Deny always", warning: denyWarning },
@@ -2200,7 +2200,7 @@ test("an approval with unknown scope keeps every choice in supplied order", asyn
   expect(
     choices.map((choice) => choice.getAttribute("aria-keyshortcuts")),
   ).toEqual(["1", "2", "3"]);
-  choices[0].focus();
+  button("Allow always").focus();
   await user.keyboard("2");
   expect(answer.mock.calls).toEqual([["c1", "req-1", { option_id: "once" }]]);
 });
@@ -8283,6 +8283,11 @@ test("the inspected running Step keeps its output mounted when it finishes and t
     one({ id: chatId, title: "Limiter", activity: "working" }, [
       youSaid,
       turnTiming("active"),
+      stepItem("commit", {
+        kind: "run",
+        target: 'git commit -m "Add limiter"',
+        output: "[fix/limiter b12c34d] Add limiter",
+      }),
       stepItem("build", {
         ...npmTest,
         target: "npm run build",
@@ -8304,8 +8309,18 @@ test("the inspected running Step keeps its output mounted when it finishes and t
   });
   output.scrollTop = 150;
   output.focus();
+  const resultsStayAbove = () => {
+    const commit = conversation().getByRole("article", {
+      name: "Commit b12c34d",
+    });
+    expect(
+      commit.compareDocumentPosition(output) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  };
+  resultsStayAbove();
 
   act(() => client.push(chatId, stepItem("review", running)));
+  resultsStayAbove();
   expect(button("Ran npm run check:review")).toBe(row);
   expect(document.activeElement).toBe(output);
 

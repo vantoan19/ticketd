@@ -1743,6 +1743,7 @@ function StretchView({
   revealed,
   found,
   beforeCurrent,
+  onInspect,
 }: {
   stretch: Stretch;
   chatId: string;
@@ -1758,6 +1759,7 @@ function StretchView({
   revealed: number;
   found?: boolean | undefined;
   beforeCurrent?: ReactNode;
+  onInspect: (key: string) => void;
 }) {
   const prefix = `${chatId}:stretch:`;
   const stretchKey = prefix + stretch.key;
@@ -1798,22 +1800,30 @@ function StretchView({
     () => ({
       ...reading,
       keep(element, openedId) {
-        if (openedId) setInspected(true);
+        if (openedId) {
+          setInspected(true);
+          if (currentKey) {
+            setInspectedCurrent((key) => key ?? currentKey);
+            onInspect(stretch.key);
+          }
+        }
         reading.keep(element, openedId);
       },
     }),
-    [reading],
+    [reading, currentKey, onInspect, stretch.key],
   );
   const currentReading = useMemo<Reading>(
     () => ({
       ...reading,
       keep(element, openedId) {
-        if (openedId && currentKey)
+        if (openedId && currentKey) {
           setInspectedCurrent((key) => key ?? currentKey);
+          onInspect(stretch.key);
+        }
         reading.keep(element, openedId);
       },
     }),
-    [reading, currentKey],
+    [reading, currentKey, onInspect, stretch.key],
   );
   const part = useRef<HTMLDivElement>(null);
   const rowButton = useRef<HTMLButtonElement>(null);
@@ -2177,15 +2187,19 @@ const TurnView = memo(function TurnView({
       response={turn.final?.text}
     />
   );
+  const [inspectedStretch, setInspectedStretch] = useState<string>();
   const activeStretch = turn.live
-    ? turn.blocks.find(
+    ? (turn.blocks.find(
         (block) =>
           block.kind === "stretch" &&
           block.ongoing &&
           block.rows.some(
             (row) => row.kind === "step" && row.step.state === "running",
           ),
-      )
+      ) ??
+      turn.blocks.find(
+        (block) => block.kind === "stretch" && block.key === inspectedStretch,
+      ))
     : undefined;
   const liveResultsBeforeWork = activeStretch !== undefined;
   const liveResults = liveResultsBeforeWork ? (
@@ -2213,6 +2227,7 @@ const TurnView = memo(function TurnView({
           revealed={revealed}
           found={searched?.stretch === block.key}
           beforeCurrent={block === activeStretch ? liveResults : undefined}
+          onInspect={setInspectedStretch}
         />
       ) : null
     ) : rowVisible(block) ? (

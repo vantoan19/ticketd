@@ -107,6 +107,21 @@ function restoreAnchor(box: HTMLElement, anchor: NonNullable<Anchor>) {
   return true;
 }
 
+function revealDisclosure(
+  box: HTMLElement,
+  trigger: Element,
+  detail: HTMLElement,
+) {
+  const rect = detail.getBoundingClientRect();
+  const bottom = box.getBoundingClientRect().top + box.clientHeight;
+  const triggerTop = trigger.getBoundingClientRect().top;
+  const room = box.clientHeight - Math.max(0, rect.top - triggerTop);
+  const reveal = Math.min(rect.height, DISCLOSURE_PREVIEW, Math.max(0, room));
+  const needed = Math.max(0, rect.top + reveal - bottom);
+  if (needed) box.scrollTop += needed;
+  return needed > 0;
+}
+
 /** Keeps where the Chat is now, for when it reopens this session. */
 function remember(
   chatId: string,
@@ -301,6 +316,11 @@ export function useTranscriptScroll(
   useEffect(() => {
     const box = root.current;
     if (!box || !column || typeof ResizeObserver === "undefined") return;
+    let revealFrame: number | undefined;
+    const cancelRevealFrame = () => {
+      if (revealFrame !== undefined) cancelAnimationFrame(revealFrame);
+      revealFrame = undefined;
+    };
     const observer = new ResizeObserver(() => {
       if (follows.current) {
         box.scrollTop = box.scrollHeight;
@@ -319,23 +339,28 @@ export function useTranscriptScroll(
             opened.heightBeforeJumpStrip !== undefined &&
             box.clientHeight < opened.heightBeforeJumpStrip;
           if (rect.height > opened.height || jumpStripAppeared) {
-            const bottom = box.getBoundingClientRect().top + box.clientHeight;
-            const triggerTop = opened.trigger.getBoundingClientRect().top;
-            const room = box.clientHeight - Math.max(0, rect.top - triggerTop);
-            const reveal = Math.min(
-              rect.height,
-              DISCLOSURE_PREVIEW,
-              Math.max(0, room),
-            );
-            box.scrollTop += Math.max(0, rect.top + reveal - bottom);
+            revealDisclosure(box, opened.trigger, detail);
             opened.height = rect.height;
             if (jumpStripAppeared) opened.heightBeforeJumpStrip = undefined;
-            if (
-              rect.height >= DISCLOSURE_PREVIEW &&
-              opened.heightBeforeJumpStrip === undefined
-            ) {
-              disclosure.current = null;
-            }
+            // CSS layout can move the body again as the Jump strip settles,
+            // even when the scroller and the column keep the same size.
+            cancelRevealFrame();
+            revealFrame = requestAnimationFrame(() => {
+              revealFrame = undefined;
+              if (disclosure.current !== opened || !box.contains(detail))
+                return;
+              if (revealDisclosure(box, opened.trigger, detail)) {
+                lastTop.current = box.scrollTop;
+                read(box);
+                remember(chatId, false, box, anchor.current);
+              }
+              if (
+                opened.height >= DISCLOSURE_PREVIEW &&
+                opened.heightBeforeJumpStrip === undefined
+              ) {
+                disclosure.current = null;
+              }
+            });
           }
         }
         lastTop.current = box.scrollTop;
@@ -354,7 +379,10 @@ export function useTranscriptScroll(
     });
     observer.observe(column);
     observer.observe(box);
-    return () => observer.disconnect();
+    return () => {
+      cancelRevealFrame();
+      observer.disconnect();
+    };
   }, [chatId, column]);
 
   const onScroll = () => {
