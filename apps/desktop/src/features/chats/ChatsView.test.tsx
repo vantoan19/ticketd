@@ -5127,7 +5127,9 @@ test.each(["standard", "summary"] as const)(
       fireEvent.click(disclosure);
       expect(document.activeElement).toBe(disclosure);
       expect(log.getByRole("group", { name: "Turn results" })).toBe(results);
-      act(() => composer().focus());
+      const copyReply = log.getByRole("button", { name: "Copy response" });
+      act(() => copyReply.focus());
+      expect(document.activeElement).toBe(copyReply);
       const settledResults = log.getByRole("group", { name: "Turn results" });
       expect(
         log
