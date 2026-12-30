@@ -143,3 +143,24 @@ async fn notion_refuses_sign_in_when_no_public_tool_has_a_usable_schema() {
         assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
     }
 }
+
+#[tokio::test]
+async fn notion_rejects_search_that_excludes_internal_queries() {
+    let (result, requests) = fixture_with(
+        &[
+            Response::Initialize,
+            Response::Initialized,
+            Response::NotionTools(json!([
+                {"name":"notion-get-self","inputSchema":{"type":"object"}},
+                {"name":"notion-search","inputSchema":{"type":"object","properties":{
+                    "query":{"type":"string"},
+                    "query_type":{"type":"string","enum":["external"]}
+                }}}
+            ])),
+        ],
+        async |mcp, _, key| verify(mcp, key).await,
+    )
+    .await;
+    assert_eq!(result, Err(SignInError::NoCompatibleTools));
+    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
+}

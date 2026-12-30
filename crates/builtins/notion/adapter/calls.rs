@@ -127,19 +127,25 @@ impl RemoteConnector for Notion {
         };
         supports_fields(input_schema, fields)
             && match tool {
+                SEARCH => accepts_literal(input_schema, "query_type", json!("internal")),
                 DATABASE => {
-                    !requires_field(input_schema, "data_source_url")
-                        || !requires_field(input_schema, "view_url")
+                    (!requires_field(input_schema, "view_url")
+                        && accepts_literal(input_schema, "mode", json!("rows")))
+                        || (!requires_field(input_schema, "data_source_url")
+                            && accepts_literal(input_schema, "mode", json!("view")))
                 }
                 CREATE => {
-                    !requires_field(input_schema, "parent")
-                        || !requires_field(input_schema, "creation_mode")
+                    !requires_field(input_schema, "creation_mode")
+                        || (!requires_field(input_schema, "parent")
+                            && accepts_literal(input_schema, "creation_mode", json!("draft")))
                 }
                 UPDATE => {
                     input_schema
                         .pointer("/properties/allow_deleting_content/type")
                         .and_then(Value::as_str)
                         == Some("boolean")
+                        && accepts_literal(input_schema, "command", json!("update_content"))
+                        && accepts_literal(input_schema, "allow_deleting_content", json!(false))
                 }
                 _ => true,
             }
@@ -550,6 +556,12 @@ fn scoped_id(input: &str, scheme: &str) -> Option<Uuid> {
     (scheme == prefix).then(|| parse_id(id)).flatten()
 }
 
+// A string or boolean can still exclude the exact value ticketd always sends.
+fn accepts_literal(schema: &Value, field: &str, value: Value) -> bool {
+    jsonschema::validator_for(&schema["properties"][field])
+        .is_ok_and(|validator| validator.is_valid(&value))
+}
+
 fn supports_fields(schema: &Value, fields: &[(&str, &str)]) -> bool {
     allows_type(schema, "object")
         && schema.get("required").is_none_or(|required| {
@@ -594,6 +606,7 @@ fn supports_database_data(input_schema: &Value) -> bool {
                     && variant["properties"]["mode"]["type"] == "string"
                     && variant["properties"][url]["type"] == "string"
                     && supports_fields(variant, &[("mode", "string"), (url, "string")])
+                    && accepts_literal(variant, "mode", json!(mode))
                     && requires_field(variant, "mode")
                     && requires_field(variant, url)
                     && matches!(
