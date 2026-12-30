@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -10,6 +10,84 @@ const MAX_EDGES: usize = 300;
 const MAX_WORK: usize = 3000;
 /// Outside tickets a Plan graph adds beyond its members, so a dense Plan still shows them.
 const MAX_OUTSIDE: usize = 20;
+
+const DEPENDENCY_BLOCKERS_SQL: &str = "SELECT anchor.value, (
+    WITH neighbors(neighbor) AS (
+        SELECT d.blocker_id
+        FROM dependencies d
+        JOIN tickets t ON t.id = d.blocker_id
+        WHERE d.dependent_id = anchor.value
+        ORDER BY t.number
+        LIMIT CAST(?2 AS INTEGER)
+    )
+    SELECT json_group_array(neighbor) FROM neighbors
+)
+FROM json_each(?1) AS anchor
+ORDER BY anchor.key";
+
+const DEPENDENCY_DEPENDENTS_SQL: &str = "SELECT anchor.value, (
+    WITH neighbors(neighbor) AS (
+        SELECT d.dependent_id
+        FROM dependencies d
+        JOIN tickets t ON t.id = d.dependent_id
+        WHERE d.blocker_id = anchor.value
+        ORDER BY t.number
+        LIMIT CAST(?2 AS INTEGER)
+    )
+    SELECT json_group_array(neighbor) FROM neighbors
+)
+FROM json_each(?1) AS anchor
+ORDER BY anchor.key";
+
+const PLAN_DEPENDENCY_BLOCKERS_SQL: &str = "SELECT anchor.value, (
+    WITH neighbors(neighbor, in_plan) AS (
+        SELECT d.blocker_id, (t.plan_id IS ?3)
+        FROM dependencies d
+        JOIN tickets t ON t.id = d.blocker_id
+        WHERE d.dependent_id = anchor.value
+        ORDER BY d.blocker_id
+        LIMIT CAST(?2 AS INTEGER)
+    )
+    SELECT json_group_array(json_array(neighbor, in_plan)) FROM neighbors
+)
+FROM json_each(?1) AS anchor
+ORDER BY anchor.key";
+
+const PLAN_DEPENDENCY_DEPENDENTS_SQL: &str = "SELECT anchor.value, (
+    WITH neighbors(neighbor, in_plan) AS (
+        SELECT d.dependent_id, (t.plan_id IS ?3)
+        FROM dependencies d
+        JOIN tickets t ON t.id = d.dependent_id
+        WHERE d.blocker_id = anchor.value
+        ORDER BY d.dependent_id
+        LIMIT CAST(?2 AS INTEGER)
+    )
+    SELECT json_group_array(json_array(neighbor, in_plan)) FROM neighbors
+)
+FROM json_each(?1) AS anchor
+ORDER BY anchor.key";
+
+struct GraphTableProbe {
+    has_project_statuses: bool,
+    has_external_ownership: bool,
+    has_dependencies: bool,
+}
+
+fn probe_graph_tables(tx: &rusqlite::Connection) -> Result<GraphTableProbe, Error> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM project_statuses),
+                    EXISTS(SELECT 1 FROM external_ownership),
+                    EXISTS(SELECT 1 FROM dependencies)",
+        )?
+        .query_row([], |row| {
+            Ok(GraphTableProbe {
+                has_project_statuses: row.get(0)?,
+                has_external_ownership: row.get(1)?,
+                has_dependencies: row.get(2)?,
+            })
+        })?)
+}
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
@@ -57,6 +135,7 @@ impl Workspace {
     pub fn dependency_graph(&self, reference: &str) -> Result<DependencyGraph, Error> {
         crate::read_scope::run(&self.connection, |tx| {
             let root = relationships::id(tx, reference)?;
+            let probe = probe_graph_tables(tx)?;
             let mut ids = vec![root.clone()];
             let mut depths = HashMap::from([(root.clone(), 0)]);
             let mut frontier = vec![root];
@@ -64,80 +143,66 @@ impl Workspace {
             let mut omitted_neighbors = false;
             let mut incomplete = false;
             let mut work = 0;
-            for depth in 0..=MAX_DEPTH {
-                if frontier.is_empty() {
-                    break;
-                }
-                // Each term is independently limited before the UNION. The two covering
-                // indexes make the budget effective even for very high-degree tickets.
-                let quota = (MAX_WORK - work) / (frontier.len() * 2);
-                if quota == 0 {
-                    incomplete = true;
-                    break;
-                }
-                let mut terms = Vec::new();
-                let mut parameters = Vec::new();
-                for id in &frontier {
-                    for (column, other, outgoing) in [
-                        ("dependent_id", "blocker_id", 0),
-                        ("blocker_id", "dependent_id", 1),
-                    ] {
-                        // Neighbors are chosen by ticket number so the same ones are shown on
-                        // every read, whatever their opaque ids happen to be.
-                        terms.push(format!("SELECT ? AS root, {outgoing} AS outgoing, neighbor FROM (SELECT d.{other} AS neighbor FROM dependencies d JOIN tickets t ON t.id = d.{other} WHERE d.{column} = ? ORDER BY t.number LIMIT {})", quota + 1));
-                        parameters.push(id.clone());
-                        parameters.push(id.clone());
+            if probe.has_dependencies {
+                for depth in 0..=MAX_DEPTH {
+                    if frontier.is_empty() {
+                        break;
                     }
-                }
-                let mut statement = tx.prepare(&terms.join(" UNION ALL "))?;
-                let rows = statement
-                    .query_map(rusqlite::params_from_iter(parameters), |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, bool>(1)?,
-                            row.get::<_, String>(2)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
-                drop(statement);
-                // Blockers take the node budget before dependents; the sort is stable, so
-                // each group keeps its ticket-number order.
-                let mut rows = rows;
-                rows.sort_by_key(|(_, outgoing, _)| *outgoing);
-                let mut seen_per_direction: HashMap<(String, bool), usize> = HashMap::new();
-                let mut next = Vec::new();
-                for (id, outgoing, neighbor) in rows {
-                    let count = seen_per_direction
-                        .entry((id.clone(), outgoing))
-                        .or_default();
-                    *count += 1;
-                    if *count > quota {
+                    // Each term is independently limited per anchor. The two covering
+                    // indexes make the budget effective even for very high-degree tickets.
+                    let quota = (MAX_WORK - work) / (frontier.len() * 2);
+                    if quota == 0 {
                         incomplete = true;
-                        continue;
+                        break;
                     }
-                    work += 1;
-                    let edge = if outgoing {
-                        (id.clone(), neighbor.clone())
-                    } else {
-                        (neighbor.clone(), id.clone())
-                    };
-                    candidates.insert(edge);
-                    if let std::collections::hash_map::Entry::Vacant(entry) =
-                        depths.entry(neighbor.clone())
-                    {
-                        if depth == MAX_DEPTH || ids.len() == MAX_NODES {
-                            omitted_neighbors = true;
-                        } else {
-                            entry.insert(depth + 1);
-                            ids.push(neighbor.clone());
-                            next.push(neighbor);
+                    let frontier_json = serde_json::to_string(&frontier)?;
+                    let limit = (quota + 1) as i64;
+                    let mut next = Vec::new();
+                    // Blockers take the node budget before dependents; each group keeps
+                    // its frontier and ticket-number order.
+                    for (sql, outgoing) in [
+                        (DEPENDENCY_BLOCKERS_SQL, false),
+                        (DEPENDENCY_DEPENDENTS_SQL, true),
+                    ] {
+                        let mut statement = tx.prepare_cached(sql)?;
+                        let batches = statement
+                            .query_map(rusqlite::params![&frontier_json, limit], |row| {
+                                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                            })?
+                            .collect::<Result<Vec<_>, _>>()?;
+                        drop(statement);
+                        for (id, batch) in batches {
+                            let neighbors: Vec<String> = serde_json::from_str(&batch)?;
+                            if neighbors.len() > quota {
+                                incomplete = true;
+                            }
+                            for neighbor in neighbors.into_iter().take(quota) {
+                                work += 1;
+                                let edge = if outgoing {
+                                    (id.clone(), neighbor.clone())
+                                } else {
+                                    (neighbor.clone(), id.clone())
+                                };
+                                candidates.insert(edge);
+                                if let std::collections::hash_map::Entry::Vacant(entry) =
+                                    depths.entry(neighbor.clone())
+                                {
+                                    if depth == MAX_DEPTH || ids.len() == MAX_NODES {
+                                        omitted_neighbors = true;
+                                    } else {
+                                        entry.insert(depth + 1);
+                                        ids.push(neighbor.clone());
+                                        next.push(neighbor);
+                                    }
+                                }
+                            }
                         }
                     }
+                    frontier = next;
                 }
-                frontier = next;
             }
             omitted_neighbors |= incomplete;
-            let (nodes, references) = graph_nodes(tx, &ids, &BTreeSet::new())?;
+            let (nodes, references) = graph_nodes(tx, &ids, &BTreeSet::new(), &probe)?;
             let mut edges = Vec::new();
             let mut omitted_edges = incomplete;
             for (blocker, dependent) in candidates {
@@ -173,88 +238,80 @@ impl Workspace {
     pub fn plan_dependency_graph(&self, plan: &str) -> Result<DependencyGraph, Error> {
         crate::read_scope::run(&self.connection, |tx| {
             crate::plans::get(tx, plan)?;
-            let mut stmt = tx.prepare(
-            "SELECT id FROM tickets WHERE plan_id = ?1 AND trashed = 0 ORDER BY number LIMIT ?2",
-        )?;
+            let probe = probe_graph_tables(tx)?;
+            let mut stmt = tx.prepare_cached(
+                "SELECT id FROM tickets WHERE plan_id = ?1 AND trashed = 0 ORDER BY number LIMIT ?2",
+            )?;
             let mut ids = stmt
                 .query_map(rusqlite::params![plan, MAX_NODES + 1], |row| {
                     row.get::<_, String>(0)
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(stmt);
-            let total_members: usize = tx.query_row(
-                "SELECT COUNT(*) FROM tickets WHERE plan_id = ?1 AND trashed = 0",
-                [plan],
-                |row| row.get(0),
-            )?;
+            let total_members: usize = tx
+                .prepare_cached("SELECT COUNT(*) FROM tickets WHERE plan_id = ?1 AND trashed = 0")?
+                .query_row([plan], |row| row.get(0))?;
             let mut omitted_neighbors = ids.len() > MAX_NODES;
             ids.truncate(MAX_NODES);
             let members = ids.clone();
+            let mut id_set: HashSet<String> = ids.iter().cloned().collect();
             let mut boundaries = BTreeSet::new();
             let mut outside_seen = BTreeSet::new();
             let mut candidates = BTreeSet::new();
             let mut incomplete = false;
             let quota = MAX_WORK / (members.len().max(1) * 2);
-            if !members.is_empty() {
+            if !members.is_empty() && probe.has_dependencies {
                 // Prerequisites and tickets that wait on a member, both outside the Plan.
-                let mut terms = Vec::new();
-                let mut parameters = Vec::new();
-                for id in &members {
-                    for (column, other, outgoing) in [
-                        ("dependent_id", "blocker_id", 0),
-                        ("blocker_id", "dependent_id", 1),
-                    ] {
-                        terms.push(format!("SELECT ? AS member, {outgoing} AS outgoing, neighbor FROM (SELECT {other} AS neighbor FROM dependencies WHERE {column} = ? ORDER BY {other} LIMIT {})", quota + 1));
-                        parameters.push(id);
-                        parameters.push(id);
-                    }
-                }
-                let mut stmt = tx.prepare(&terms.join(" UNION ALL "))?;
-                let rows = stmt
-                    .query_map(rusqlite::params_from_iter(parameters), |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, bool>(1)?,
-                            row.get::<_, String>(2)?,
-                        ))
+                let members_json = serde_json::to_string(&members)?;
+                let limit = (quota + 1) as i64;
+                let blockers_by_member = {
+                    let mut stmt = tx.prepare_cached(PLAN_DEPENDENCY_BLOCKERS_SQL)?;
+                    stmt.query_map(rusqlite::params![&members_json, limit, plan], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
                     })?
-                    .collect::<Result<Vec<_>, _>>()?;
-                drop(stmt);
-                let mut counts = HashMap::<(String, bool), usize>::new();
-                for (member, outgoing, neighbor) in rows {
-                    let count = counts.entry((member.clone(), outgoing)).or_default();
-                    *count += 1;
-                    if *count > quota {
-                        incomplete = true;
-                        continue;
-                    }
-                    if !ids.contains(&neighbor) {
-                        // A member past the node limit is omitted, not an outside ticket.
-                        let in_plan = tx.query_row(
-                            "SELECT plan_id IS ?2 FROM tickets WHERE id = ?1",
-                            rusqlite::params![neighbor, plan],
-                            |row| row.get::<_, bool>(0),
-                        )?;
-                        if in_plan {
-                            omitted_neighbors = true;
-                            continue;
+                    .collect::<Result<Vec<_>, _>>()?
+                };
+                let dependents_by_member = {
+                    let mut stmt = tx.prepare_cached(PLAN_DEPENDENCY_DEPENDENTS_SQL)?;
+                    stmt.query_map(rusqlite::params![&members_json, limit, plan], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?
+                };
+                for ((member, blockers_batch), (_, dependents_batch)) in
+                    blockers_by_member.into_iter().zip(dependents_by_member)
+                {
+                    for (outgoing, batch) in [(false, blockers_batch), (true, dependents_batch)] {
+                        let neighbors: Vec<(String, u8)> = serde_json::from_str(&batch)?;
+                        if neighbors.len() > quota {
+                            incomplete = true;
                         }
-                        outside_seen.insert(neighbor.clone());
-                        if boundaries.len() == MAX_OUTSIDE {
-                            omitted_neighbors = true;
-                            continue;
+                        for (neighbor, in_plan) in neighbors.into_iter().take(quota) {
+                            if !id_set.contains(&neighbor) {
+                                // A member past the node limit is omitted, not an outside ticket.
+                                if in_plan != 0 {
+                                    omitted_neighbors = true;
+                                    continue;
+                                }
+                                outside_seen.insert(neighbor.clone());
+                                if boundaries.len() == MAX_OUTSIDE {
+                                    omitted_neighbors = true;
+                                    continue;
+                                }
+                                boundaries.insert(neighbor.clone());
+                                id_set.insert(neighbor.clone());
+                                ids.push(neighbor.clone());
+                            }
+                            candidates.insert(if outgoing {
+                                (member.clone(), neighbor)
+                            } else {
+                                (neighbor, member.clone())
+                            });
                         }
-                        boundaries.insert(neighbor.clone());
-                        ids.push(neighbor.clone());
                     }
-                    candidates.insert(if outgoing {
-                        (member, neighbor)
-                    } else {
-                        (neighbor, member)
-                    });
                 }
             }
-            let (nodes, references) = graph_nodes(tx, &ids, &boundaries)?;
+            let (nodes, references) = graph_nodes(tx, &ids, &boundaries, &probe)?;
             let mut edges = Vec::new();
             let mut omitted_edges = incomplete;
             for (blocker, dependent) in candidates {
@@ -293,14 +350,26 @@ fn graph_nodes(
     tx: &rusqlite::Connection,
     ids: &[String],
     boundaries: &BTreeSet<String>,
+    probe: &GraphTableProbe,
 ) -> Result<(Vec<GraphNode>, HashMap<String, String>), Error> {
+    if ids.is_empty() {
+        return Ok((Vec::new(), HashMap::new()));
+    }
     let ids_json = serde_json::to_string(&ids)?;
-    let sql = format!(
-        "SELECT t.id, t.reference, t.title, t.status, t.trashed, {}, t.project_id, {} FROM tickets t WHERE t.id IN (SELECT value FROM json_each(?1))",
-        crate::readiness::indicator_sql("t"),
-        crate::statuses::ref_sql("t")
+    let indicator = crate::readiness::indicator_sql_with(
+        "t",
+        probe.has_external_ownership,
+        probe.has_dependencies,
     );
-    let mut statement = tx.prepare(&sql)?;
+    let status_ref = if probe.has_project_statuses {
+        crate::statuses::ref_sql("t")
+    } else {
+        "NULL".to_owned()
+    };
+    let sql = format!(
+        "SELECT t.id, t.reference, t.title, t.status, t.trashed, {indicator}, t.project_id, {status_ref} FROM tickets t WHERE t.id IN (SELECT value FROM json_each(?1))"
+    );
+    let mut statement = tx.prepare_cached(&sql)?;
     let rows = statement
         .query_map([ids_json], |row| {
             Ok((

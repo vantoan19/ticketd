@@ -126,8 +126,14 @@ pub(super) fn apply(
     ordered: &[&Migration],
     target: Option<&BTreeSet<String>>,
 ) -> Result<(), Error> {
-    let applied = applied(transaction)?;
-    validate_applied(ordered, &applied)?;
+    let defer = super::defer_fresh_triggers_active();
+    let applied = if defer {
+        BTreeSet::new()
+    } else {
+        let applied = applied(transaction)?;
+        validate_applied(ordered, &applied)?;
+        applied
+    };
     if let Some(target) = target {
         validate_applied(ordered, target)?;
     }
@@ -137,7 +143,7 @@ pub(super) fn apply(
             continue;
         }
         (migration.apply)(transaction)?;
-        if user_version(transaction)? != before {
+        if !defer && user_version(transaction)? != before {
             return Err(Error::Backup(format!(
                 "workspace migration {} changed user_version itself",
                 migration.id
@@ -149,6 +155,11 @@ pub(super) fn apply(
         transaction
             .prepare_cached("INSERT INTO workspace_migrations (id) VALUES (?1)")?
             .execute([migration.id])?;
+    }
+    if defer && user_version(transaction)? != before {
+        return Err(Error::Backup(
+            "a workspace migration changed user_version itself".into(),
+        ));
     }
     Ok(())
 }

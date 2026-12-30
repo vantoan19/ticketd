@@ -166,6 +166,17 @@ const CAPTURED: [(&str, RecordKind, &str); 36] = [
 
 /// Safe to run again after a later migration rebuilds a captured table.
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
+    if let Some(already_ready) = crate::format::defer_sync_capture_tables_ready() {
+        if !already_ready {
+            connection.execute_batch(
+                "CREATE TABLE IF NOT EXISTS sync_dirty (kind TEXT NOT NULL, id TEXT NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY(kind, id));
+                 CREATE TABLE IF NOT EXISTS sync_capture (id INTEGER PRIMARY KEY CHECK (id = 1), applying INTEGER NOT NULL, marks INTEGER NOT NULL, origin TEXT);
+                 INSERT OR IGNORE INTO sync_capture (id, applying, marks) VALUES (1, 0, 0);",
+            )?;
+        }
+        crate::format::defer_sync_capture_migrate();
+        return Ok(());
+    }
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS sync_dirty (kind TEXT NOT NULL, id TEXT NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY(kind, id));
          CREATE TABLE IF NOT EXISTS sync_capture (id INTEGER PRIMARY KEY CHECK (id = 1), applying INTEGER NOT NULL, marks INTEGER NOT NULL, origin TEXT);
@@ -231,6 +242,24 @@ fn append_capture_table_sql(sql: &mut String, table: &str, kind: RecordKind, own
     );
 }
 
+fn append_capture_table_insert_delete_sql(
+    sql: &mut String,
+    table: &str,
+    kind: RecordKind,
+    owner: &str,
+) {
+    use std::fmt::Write;
+    let kind = kind.as_str();
+    let (old, new) = (mark(kind, "OLD", owner), mark(kind, "NEW", owner));
+    let _ = writeln!(
+        sql,
+        "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_insert AFTER INSERT ON \"{table}\"
+             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
+         CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_delete AFTER DELETE ON \"{table}\"
+             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old} END;"
+    );
+}
+
 /// The triggers that mark the record owning a row of `table` dirty. A named migration that
 /// adds a synced table calls this for it.
 pub(crate) fn capture_table(
@@ -241,6 +270,10 @@ pub(crate) fn capture_table(
 ) -> Result<(), Error> {
     let mut sql = String::new();
     append_capture_table_sql(&mut sql, table, kind, owner);
+    if crate::format::defer_fresh_triggers_active() {
+        crate::format::defer_sync_capture_ddl(table, sql);
+        return Ok(());
+    }
     connection.execute_batch(&sql)?;
     Ok(())
 }
@@ -248,7 +281,7 @@ pub(crate) fn capture_table(
 /// Acceptances name their Artifact only through the version, and are only ever added.
 pub(crate) fn capture_artifact_acceptances(connection: &Connection) -> Result<(), Error> {
     let kind = RecordKind::Artifact.as_str();
-    connection.execute_batch(&format!(
+    let sql = format!(
         "CREATE TRIGGER sync_capture_artifact_acceptances_insert AFTER INSERT ON artifact_acceptances
          WHEN (SELECT applying FROM sync_capture) = 0
          BEGIN
@@ -258,7 +291,12 @@ pub(crate) fn capture_artifact_acceptances(connection: &Connection) -> Result<()
              (SELECT marks FROM sync_capture))
            ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
          END;"
-    ))?;
+    );
+    if crate::format::defer_fresh_triggers_active() {
+        crate::format::defer_sync_capture_ddl("artifact_acceptances", sql);
+        return Ok(());
+    }
+    connection.execute_batch(&sql)?;
     Ok(())
 }
 
@@ -275,12 +313,17 @@ fn mark(kind: &str, row: &str, owner: &str) -> String {
 pub(crate) fn migrate_agent_memory_capture(connection: &Connection) -> Result<(), Error> {
     let kind = RecordKind::AgentMemory.as_str();
     let (old, new) = (mark(kind, "OLD", "id"), mark(kind, "NEW", "id"));
-    connection.execute_batch(&format!(
+    let sql = format!(
         "CREATE TRIGGER IF NOT EXISTS sync_capture_agent_memories_insert AFTER INSERT ON agent_memories
          WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
          CREATE TRIGGER IF NOT EXISTS sync_capture_agent_memories_update AFTER UPDATE ON agent_memories
          WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old}{new} END;"
-    ))?;
+    );
+    if crate::format::defer_fresh_triggers_active() {
+        crate::format::defer_sync_capture_ddl("agent_memories", sql);
+        return Ok(());
+    }
+    connection.execute_batch(&sql)?;
     Ok(())
 }
 
@@ -288,12 +331,17 @@ pub(crate) fn migrate_agent_memory_capture(connection: &Connection) -> Result<()
 pub(crate) fn migrate_project_status_capture(connection: &Connection) -> Result<(), Error> {
     let kind = RecordKind::ProjectStatus.as_str();
     let (old, new) = (mark(kind, "OLD", "id"), mark(kind, "NEW", "id"));
-    connection.execute_batch(&format!(
+    let sql = format!(
         "CREATE TRIGGER IF NOT EXISTS sync_capture_project_statuses_insert AFTER INSERT ON project_statuses
          WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
          CREATE TRIGGER IF NOT EXISTS sync_capture_project_statuses_update AFTER UPDATE ON project_statuses
          WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old}{new} END;"
-    ))?;
+    );
+    if crate::format::defer_fresh_triggers_active() {
+        crate::format::defer_sync_capture_ddl("project_statuses", sql);
+        return Ok(());
+    }
+    connection.execute_batch(&sql)?;
     Ok(())
 }
 
@@ -319,29 +367,40 @@ fn capture_tables(
     connection: &Connection,
     tables: &[(&str, RecordKind, &str)],
 ) -> Result<(), Error> {
+    let defer = crate::format::defer_fresh_triggers_active();
     for &(table, record, column) in tables {
         let kind = record.as_str();
         let (old, new) = (mark(kind, "OLD", column), mark(kind, "NEW", column));
-        connection.execute_batch(&format!(
+        let sql = format!(
             "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_insert AFTER INSERT ON {table}
              WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
              CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_update AFTER UPDATE ON {table}
              WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
              CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_delete AFTER DELETE ON {table}
              WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old} END;"
-        ))?;
+        );
+        if defer {
+            crate::format::defer_sync_capture_ddl(table, sql);
+        } else {
+            connection.execute_batch(&sql)?;
+        }
     }
     Ok(())
 }
 
 pub(crate) fn migrate_record_origin_capture(connection: &Connection) -> Result<(), Error> {
     let mark = mark(RecordKind::RecordOrigin.as_str(), "NEW", "id");
-    connection.execute_batch(&format!(
+    let sql = format!(
         "CREATE TRIGGER sync_capture_record_origins_insert AFTER INSERT ON record_origins
          WHEN (SELECT applying FROM sync_capture) = 0
           AND EXISTS (SELECT 1 FROM portable_record_origins WHERE id = NEW.id)
          BEGIN {mark} END;"
-    ))?;
+    );
+    if crate::format::defer_fresh_triggers_active() {
+        crate::format::defer_sync_capture_ddl("record_origins", sql);
+        return Ok(());
+    }
+    connection.execute_batch(&sql)?;
     Ok(())
 }
 
@@ -353,6 +412,9 @@ pub(crate) fn migrate_record_origin_capture(connection: &Connection) -> Result<(
 /// `tickets` makes this trigger again, or a change to that column alone is not uploaded;
 /// a test checks it.
 pub(crate) fn migrate_unchanged_tickets(connection: &Connection) -> Result<(), Error> {
+    if crate::format::defer_sync_unchanged_tickets() {
+        return Ok(());
+    }
     let mut statement = connection.prepare("SELECT name FROM pragma_table_info('tickets')")?;
     let changed = statement
         .query_map([], |row| row.get::<_, String>(0))?
@@ -373,13 +435,70 @@ pub(crate) fn migrate_unchanged_tickets(connection: &Connection) -> Result<(), E
 /// Capture portable state changes without syncing local refresh metadata.
 pub(crate) fn migrate_source_observation_capture(connection: &Connection) -> Result<(), Error> {
     let marks = mark(Ticket.as_str(), "NEW", "ticket_id");
-    connection.execute_batch(&format!(
+    let sql = format!(
         "CREATE TRIGGER IF NOT EXISTS sync_capture_source_observation AFTER UPDATE ON source_sync
          WHEN (SELECT applying FROM sync_capture) = 0 AND (
              OLD.state_category IS NOT NEW.state_category OR OLD.state_name IS NOT NEW.state_name
              OR OLD.external_updated_at IS NOT NEW.external_updated_at
          ) BEGIN {marks} END;"
-    ))?;
+    );
+    if crate::format::defer_fresh_triggers_active() {
+        crate::format::defer_sync_capture_ddl("source_observation", sql);
+        return Ok(());
+    }
+    connection.execute_batch(&sql)?;
+    Ok(())
+}
+
+pub(crate) fn append_deferred_sql(
+    connection: &Connection,
+    ddl: &mut String,
+    existing_tables: &std::collections::HashMap<String, i64>,
+    run_migrate: bool,
+    run_unchanged_tickets: bool,
+    extra_ddl: &std::collections::BTreeMap<String, String>,
+) -> Result<(), Error> {
+    if run_migrate {
+        for (table, kind, owner) in CAPTURED {
+            if !existing_tables.contains_key(table) {
+                continue;
+            }
+            if table == "tickets" && run_unchanged_tickets {
+                append_capture_table_insert_delete_sql(ddl, table, kind, owner);
+            } else {
+                append_capture_table_sql(ddl, table, kind, owner);
+            }
+        }
+    }
+    if run_unchanged_tickets {
+        let mut statement = connection.prepare("SELECT name FROM pragma_table_info('tickets')")?;
+        let changed = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .map(|column| column.map(|column| format!("OLD.\"{column}\" IS NOT NEW.\"{column}\"")))
+            .collect::<Result<Vec<_>, _>>()?
+            .join(" OR ");
+        drop(statement);
+        let kind = Ticket.as_str();
+        let (old, new) = (mark(kind, "OLD", "id"), mark(kind, "NEW", "id"));
+        use std::fmt::Write as _;
+        if !run_migrate {
+            let _ = writeln!(ddl, "DROP TRIGGER IF EXISTS sync_capture_tickets_update;");
+        }
+        let _ = writeln!(
+            ddl,
+            "CREATE TRIGGER sync_capture_tickets_update AFTER UPDATE ON tickets
+             WHEN (SELECT applying FROM sync_capture) = 0 AND ({changed}) BEGIN {old}{new} END;"
+        );
+    }
+    for (key, sql) in extra_ddl {
+        if run_migrate && CAPTURED.iter().any(|(table, _, _)| *table == key.as_str()) {
+            continue;
+        }
+        ddl.push_str(sql);
+        if !sql.ends_with('\n') {
+            ddl.push('\n');
+        }
+    }
     Ok(())
 }
 

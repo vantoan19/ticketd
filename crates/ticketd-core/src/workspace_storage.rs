@@ -123,14 +123,29 @@ pub(crate) static SCHEMA: Schema = Schema::new(
 pub(crate) fn clone_empty_workspace(
     path: &std::path::Path,
     flags: rusqlite::OpenFlags,
-) -> Result<(), Error> {
-    if matches!(
-        SCHEMA.clone_empty_workspace(path)?,
-        crate::format::EmptyWorkspaceInit::Cloned
-    ) {
-        refresh_cloned_workspace_identity(path, flags)?;
+) -> Result<Option<Connection>, Error> {
+    match SCHEMA.clone_empty_workspace(path)? {
+        crate::format::EmptyWorkspaceInit::Fresh => Ok(None),
+        crate::format::EmptyWorkspaceInit::Cloned => Ok(Some(
+            refresh_cloned_workspace_identity_connection(path, flags)?,
+        )),
     }
-    Ok(())
+}
+
+#[cfg(unix)]
+pub(crate) fn clone_and_open_empty_workspace(
+    path: &std::path::Path,
+    flags: rusqlite::OpenFlags,
+) -> Result<Connection, Error> {
+    match clone_empty_workspace(path, flags)? {
+        Some(connection) => Ok(connection),
+        None => {
+            let connection = Connection::open_with_flags(path, flags)?;
+            configure(&connection)?;
+            connection.pragma_update(None, "foreign_keys", "ON")?;
+            Ok(connection)
+        }
+    }
 }
 
 #[cfg(feature = "test-schema")]
@@ -141,10 +156,18 @@ pub fn create_workspace_at_format_version(
     SCHEMA.create_workspace_at_format_version(path, version)
 }
 
+#[cfg(test)]
 pub(crate) fn refresh_cloned_workspace_identity(
     path: &std::path::Path,
     flags: rusqlite::OpenFlags,
 ) -> Result<(), Error> {
+    refresh_cloned_workspace_identity_connection(path, flags).map(|_| ())
+}
+
+fn refresh_cloned_workspace_identity_connection(
+    path: &std::path::Path,
+    flags: rusqlite::OpenFlags,
+) -> Result<Connection, Error> {
     let connection = Connection::open_with_flags(path, flags)?;
     configure(&connection)?;
     connection.pragma_update(None, "foreign_keys", "ON")?;
@@ -156,5 +179,5 @@ pub(crate) fn refresh_cloned_workspace_identity(
     // Workspace starts at token 0, matching a fresh ladder migration.
     tx.execute("UPDATE workspace_changes SET token = 0 WHERE id = 1", [])?;
     tx.commit()?;
-    Ok(())
+    Ok(connection)
 }

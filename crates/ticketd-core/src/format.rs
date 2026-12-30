@@ -11,7 +11,8 @@
 //! the code that shipped it stops validating. `format-ledger.txt` and the fixtures in
 //! `tests/fixtures/format` exist to make such an edit show up in review.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
@@ -214,6 +215,170 @@ fn run_migrations(
 
 type AfterStep<'a> = &'a mut dyn FnMut(i64, &Connection) -> Result<(), Error>;
 
+#[derive(Default)]
+struct DeferredTriggers {
+    workspace_changes_ready: bool,
+    tracked_tables: BTreeMap<String, i64>,
+    sync_capture_tables_ready: bool,
+    sync_capture_migrate: bool,
+    sync_unchanged_tickets: bool,
+    sync_capture_extra_ddl: BTreeMap<String, String>,
+}
+
+thread_local! {
+    static DEFERRED_TRIGGERS: RefCell<Option<DeferredTriggers>> = const { RefCell::new(None) };
+}
+
+struct DeferGuard {
+    previous: Option<DeferredTriggers>,
+    active: bool,
+}
+
+impl DeferGuard {
+    fn enter() -> Self {
+        let previous =
+            DEFERRED_TRIGGERS.with(|cell| cell.replace(Some(DeferredTriggers::default())));
+        Self {
+            previous,
+            active: true,
+        }
+    }
+
+    fn finish(mut self) -> Option<DeferredTriggers> {
+        self.active = false;
+        DEFERRED_TRIGGERS.with(|cell| cell.replace(self.previous.take()))
+    }
+}
+
+impl Drop for DeferGuard {
+    fn drop(&mut self) {
+        if self.active {
+            DEFERRED_TRIGGERS.with(|cell| {
+                let _ = cell.replace(self.previous.take());
+            });
+        }
+    }
+}
+
+pub(crate) fn defer_fresh_triggers_active() -> bool {
+    DEFERRED_TRIGGERS.with(|cell| cell.borrow().is_some())
+}
+
+pub(crate) fn defer_workspace_changes_ready() -> Option<bool> {
+    DEFERRED_TRIGGERS.with(|cell| {
+        cell.borrow_mut().as_mut().map(|state| {
+            let ready = state.workspace_changes_ready;
+            state.workspace_changes_ready = true;
+            ready
+        })
+    })
+}
+
+pub(crate) fn defer_track_table(table: &str, rowid: i64) -> bool {
+    DEFERRED_TRIGGERS.with(|cell| {
+        if let Some(state) = cell.borrow_mut().as_mut() {
+            state.tracked_tables.insert(table.to_owned(), rowid);
+            true
+        } else {
+            false
+        }
+    })
+}
+
+pub(crate) fn defer_track_tables(tables: impl IntoIterator<Item = (String, i64)>) -> bool {
+    DEFERRED_TRIGGERS.with(|cell| {
+        if let Some(state) = cell.borrow_mut().as_mut() {
+            state.tracked_tables.extend(tables);
+            true
+        } else {
+            false
+        }
+    })
+}
+
+pub(crate) fn defer_untrack_table(table: &str) -> bool {
+    DEFERRED_TRIGGERS.with(|cell| {
+        if let Some(state) = cell.borrow_mut().as_mut() {
+            state.tracked_tables.remove(table);
+            true
+        } else {
+            false
+        }
+    })
+}
+
+pub(crate) fn defer_sync_capture_tables_ready() -> Option<bool> {
+    DEFERRED_TRIGGERS.with(|cell| {
+        cell.borrow_mut().as_mut().map(|state| {
+            let ready = state.sync_capture_tables_ready;
+            state.sync_capture_tables_ready = true;
+            ready
+        })
+    })
+}
+
+pub(crate) fn defer_sync_capture_migrate() -> bool {
+    DEFERRED_TRIGGERS.with(|cell| {
+        if let Some(state) = cell.borrow_mut().as_mut() {
+            state.sync_capture_migrate = true;
+            true
+        } else {
+            false
+        }
+    })
+}
+
+pub(crate) fn defer_sync_unchanged_tickets() -> bool {
+    DEFERRED_TRIGGERS.with(|cell| {
+        if let Some(state) = cell.borrow_mut().as_mut() {
+            state.sync_unchanged_tickets = true;
+            true
+        } else {
+            false
+        }
+    })
+}
+
+pub(crate) fn defer_sync_capture_ddl(key: &str, sql: String) -> bool {
+    DEFERRED_TRIGGERS.with(|cell| {
+        if let Some(state) = cell.borrow_mut().as_mut() {
+            state.sync_capture_extra_ddl.insert(key.to_owned(), sql);
+            true
+        } else {
+            false
+        }
+    })
+}
+
+fn install_deferred_triggers(
+    tx: &Transaction<'_>,
+    deferred: DeferredTriggers,
+) -> Result<(), Error> {
+    let mut existing_tables: HashMap<String, i64> = HashMap::new();
+    {
+        let mut statement =
+            tx.prepare("SELECT name, rowid FROM sqlite_master WHERE type = 'table'")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            existing_tables.insert(row.get(0)?, row.get(1)?);
+        }
+    }
+    let mut ddl = String::with_capacity(64 * 1024);
+    crate::change_token::append_deferred_sql(&mut ddl, &deferred.tracked_tables, &existing_tables);
+    crate::sync::capture::append_deferred_sql(
+        tx,
+        &mut ddl,
+        &existing_tables,
+        deferred.sync_capture_migrate,
+        deferred.sync_unchanged_tickets,
+        &deferred.sync_capture_extra_ddl,
+    )?;
+    if !ddl.is_empty() {
+        tx.execute_batch(&ddl)?;
+    }
+    Ok(())
+}
+
 fn run_migrations_inner(
     ladder: &[(i64, Step)],
     connection: &mut Connection,
@@ -225,6 +390,8 @@ fn run_migrations_inner(
     // Schema51 rebuilds the parent attachment table without cascading into
     // reference/retention rows. Validate all foreign keys before committing.
     connection.pragma_update(None, "foreign_keys", "OFF")?;
+    let defer = from == 0 && target == FORMAT_VERSION && selected.is_none() && after_step.is_none();
+    let mut defer_guard = defer.then(DeferGuard::enter);
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if from == 0 && after_step.is_none() {
         let mut last_version = None;
@@ -268,21 +435,31 @@ fn run_migrations_inner(
     if target == FORMAT_VERSION {
         if from < FORMAT_VERSION {
             transaction.execute_batch(named::CREATE_LEDGER)?;
-            // An earlier build of this branch numbered its epoch 135, before main's step 135
-            // added this column; a Workspace it moved there skips that step.
-            add_column_if_missing(&transaction, "chats", "codex_account", "TEXT")?;
+            if !defer {
+                // An earlier build of this branch numbered its epoch 135, before main's step 135
+                // added this column; a Workspace it moved there skips that step.
+                add_column_if_missing(&transaction, "chats", "codex_account", "TEXT")?;
+            }
         }
         named::apply(&transaction, ordered, selected)?;
+        if let Some(guard) = defer_guard.take()
+            && let Some(deferred) = guard.finish()
+        {
+            install_deferred_triggers(&transaction, deferred)?;
+        }
         transaction.pragma_update(None, "user_version", FORMAT_VERSION)?;
     }
-    let violations: i64 =
-        transaction.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
-            r.get(0)
-        })?;
-    if violations != 0 {
-        return Err(Error::Attachment(
-            "migration would invalidate existing references; preserved pre-migration backup".into(),
-        ));
+    if !defer {
+        let violations: i64 =
+            transaction.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })?;
+        if violations != 0 {
+            return Err(Error::Attachment(
+                "migration would invalidate existing references; preserved pre-migration backup"
+                    .into(),
+            ));
+        }
     }
     transaction.commit()?;
     connection.pragma_update(None, "foreign_keys", "ON")?;

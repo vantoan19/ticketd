@@ -1,101 +1,259 @@
-const GROUPS: [(&str, &str); 24] = [
-    (
-        "SELECT blocker_id, dependent_id, NULL FROM dependencies WHERE blocker_id = ?1 ORDER BY dependent_id LIMIT ?2",
-        "blocks",
-    ),
-    (
-        "SELECT blocker_id, dependent_id, NULL FROM dependencies WHERE dependent_id = ?1 ORDER BY blocker_id LIMIT ?2",
-        "blocks",
-    ),
-    (
-        "SELECT plan_id, id, NULL FROM tickets WHERE plan_id = ?1 ORDER BY trashed, number LIMIT ?2",
-        "membership",
-    ),
-    (
-        "SELECT plan_id, id, NULL FROM tickets WHERE id = ?1 AND plan_id IS NOT NULL LIMIT ?2",
-        "membership",
-    ),
-    (
-        "SELECT pd.plan_id, pd.document_id, CASE WHEN p.spec_document_id = pd.document_id THEN 'Primary spec' ELSE NULL END FROM plan_documents pd JOIN plans p ON p.id = pd.plan_id WHERE pd.plan_id = ?1 ORDER BY pd.document_id LIMIT ?2",
-        "document",
-    ),
-    (
-        "SELECT pd.plan_id, pd.document_id, CASE WHEN p.spec_document_id = pd.document_id THEN 'Primary spec' ELSE NULL END FROM plan_documents pd JOIN plans p ON p.id = pd.plan_id WHERE pd.document_id = ?1 ORDER BY pd.plan_id LIMIT ?2",
-        "document",
-    ),
-    (
-        "SELECT m.source_id, COALESCE(t.id, ''), MIN(m.passage) FROM numeric_mentions m LEFT JOIN tickets t ON t.reference = m.reference WHERE m.source_id = ?1 AND m.activity = 0 GROUP BY m.reference ORDER BY m.reference LIMIT ?2",
-        "mention",
-    ),
-    (
-        "SELECT m.source_id, t.id, MIN(m.passage) FROM tickets t JOIN numeric_mentions m ON m.reference = t.reference AND m.activity = 0 WHERE t.id = ?1 GROUP BY m.source_id ORDER BY m.source_id LIMIT ?2",
-        "mention",
-    ),
-    (
-        "SELECT m.ticket_id, COALESCE(t.id, ''), MIN(m.passage) FROM activity_graph_numbers m LEFT JOIN tickets t ON t.reference = m.reference WHERE m.ticket_id = ?1 GROUP BY m.reference ORDER BY m.reference LIMIT ?2",
-        "activity",
-    ),
-    (
-        "SELECT a.ticket_id, t.id, MIN(m.passage) FROM tickets t JOIN numeric_mentions m ON m.reference = t.reference AND m.activity = 1 JOIN activities a ON a.id = m.source_id WHERE t.id = ?1 GROUP BY a.ticket_id ORDER BY a.ticket_id LIMIT ?2",
-        "activity",
-    ),
-    (
-        "SELECT source_id, target_id, MIN(passage) FROM context_mentions WHERE source_id = ?1 GROUP BY target_id ORDER BY target_id LIMIT ?2",
-        "mention",
-    ),
-    (
-        "SELECT source_id, target_id, MIN(passage) FROM context_mentions WHERE target_id = ?1 GROUP BY source_id ORDER BY source_id LIMIT ?2",
-        "mention",
-    ),
-    (
-        "SELECT ticket_id, target_id, MIN(passage) FROM activity_graph_targets WHERE ticket_id = ?1 GROUP BY target_id ORDER BY target_id LIMIT ?2",
-        "activity",
-    ),
-    (
-        "SELECT a.ticket_id, m.target_id, MIN(m.passage) FROM activity_mentions m JOIN activities a ON a.id = m.activity_id WHERE m.target_id = ?1 GROUP BY a.ticket_id ORDER BY a.ticket_id LIMIT ?2",
-        "activity",
-    ),
-    (
-        "SELECT ticket_id, supporting_document_id, substr(brief, 1, 512) FROM activities WHERE ticket_id = ?1 AND supporting_document_id IS NOT NULL GROUP BY supporting_document_id ORDER BY supporting_document_id LIMIT ?2",
-        "support",
-    ),
-    (
-        "SELECT ticket_id, supporting_document_id, substr(brief, 1, 512) FROM activities WHERE supporting_document_id = ?1 GROUP BY ticket_id ORDER BY ticket_id LIMIT ?2",
-        "support",
-    ),
-    (
-        "SELECT parent_id, child_id, NULL FROM ticket_parents WHERE parent_id = ?1 ORDER BY child_id LIMIT ?2",
-        "subticket",
-    ),
-    (
-        "SELECT parent_id, child_id, NULL FROM ticket_parents WHERE child_id = ?1 ORDER BY parent_id LIMIT ?2",
-        "subticket",
-    ),
-    (
-        "SELECT source_id, target_id, NULL FROM contextual_relationships WHERE kind = 'related' AND source_id = ?1 ORDER BY target_id LIMIT ?2",
-        "related",
-    ),
-    (
-        "SELECT source_id, target_id, NULL FROM contextual_relationships WHERE kind = 'related' AND target_id = ?1 ORDER BY source_id LIMIT ?2",
-        "related",
-    ),
-    (
-        "SELECT source_id, target_id, NULL FROM contextual_relationships WHERE kind = 'discovered' AND source_id = ?1 ORDER BY target_id LIMIT ?2",
-        "discovered",
-    ),
-    (
-        "SELECT source_id, target_id, NULL FROM contextual_relationships WHERE kind = 'discovered' AND target_id = ?1 ORDER BY source_id LIMIT ?2",
-        "discovered",
-    ),
-    (
-        "SELECT ticket_id, document_id, NULL FROM ticket_documents WHERE ticket_id = ?1 ORDER BY document_id LIMIT ?2",
-        "attached",
-    ),
-    (
-        "SELECT ticket_id, document_id, NULL FROM ticket_documents WHERE document_id = ?1 ORDER BY ticket_id LIMIT ?2",
-        "attached",
-    ),
+#[derive(Clone, Copy)]
+enum GroupBacking {
+    Dependencies,
+    PlanTickets,
+    PlanDocuments,
+    NumericMentions,
+    ActivityGraphNumbers,
+    ContextMentions,
+    ActivityGraphTargets,
+    ActivityMentions,
+    SupportingDocuments,
+    TicketParents,
+    Related,
+    Discovered,
+    TicketDocuments,
+}
+
+#[derive(Clone, Copy)]
+struct GroupSpec {
+    sql: &'static str,
+    kind: &'static str,
+    backing: GroupBacking,
+    can_touch_document: bool,
+}
+
+const GROUPS: [GroupSpec; 24] = [
+    GroupSpec {
+        sql: "SELECT blocker_id, dependent_id, NULL FROM dependencies WHERE blocker_id = ?1 ORDER BY dependent_id LIMIT ?2",
+        kind: "blocks",
+        backing: GroupBacking::Dependencies,
+        can_touch_document: false,
+    },
+    GroupSpec {
+        sql: "SELECT blocker_id, dependent_id, NULL FROM dependencies WHERE dependent_id = ?1 ORDER BY blocker_id LIMIT ?2",
+        kind: "blocks",
+        backing: GroupBacking::Dependencies,
+        can_touch_document: false,
+    },
+    GroupSpec {
+        sql: "SELECT plan_id, id, NULL FROM tickets WHERE plan_id = ?1 ORDER BY trashed, number LIMIT ?2",
+        kind: "membership",
+        backing: GroupBacking::PlanTickets,
+        can_touch_document: false,
+    },
+    GroupSpec {
+        sql: "SELECT plan_id, id, NULL FROM tickets WHERE id = ?1 AND plan_id IS NOT NULL LIMIT ?2",
+        kind: "membership",
+        backing: GroupBacking::PlanTickets,
+        can_touch_document: false,
+    },
+    GroupSpec {
+        sql: "SELECT pd.plan_id, pd.document_id, CASE WHEN p.spec_document_id = pd.document_id THEN 'Primary spec' ELSE NULL END FROM plan_documents pd JOIN plans p ON p.id = pd.plan_id WHERE pd.plan_id = ?1 ORDER BY pd.document_id LIMIT ?2",
+        kind: "document",
+        backing: GroupBacking::PlanDocuments,
+        can_touch_document: true,
+    },
+    GroupSpec {
+        sql: "SELECT pd.plan_id, pd.document_id, CASE WHEN p.spec_document_id = pd.document_id THEN 'Primary spec' ELSE NULL END FROM plan_documents pd JOIN plans p ON p.id = pd.plan_id WHERE pd.document_id = ?1 ORDER BY pd.plan_id LIMIT ?2",
+        kind: "document",
+        backing: GroupBacking::PlanDocuments,
+        can_touch_document: true,
+    },
+    GroupSpec {
+        sql: "SELECT m.source_id, COALESCE(t.id, ''), MIN(m.passage) FROM numeric_mentions m LEFT JOIN tickets t ON t.reference = m.reference WHERE m.source_id = ?1 AND m.activity = 0 GROUP BY m.reference ORDER BY m.reference LIMIT ?2",
+        kind: "mention",
+        backing: GroupBacking::NumericMentions,
+        can_touch_document: true,
+    },
+    GroupSpec {
+        sql: "SELECT m.source_id, t.id, MIN(m.passage) FROM tickets t JOIN numeric_mentions m ON m.reference = t.reference AND m.activity = 0 WHERE t.id = ?1 GROUP BY m.source_id ORDER BY m.source_id LIMIT ?2",
+        kind: "mention",
+        backing: GroupBacking::NumericMentions,
+        can_touch_document: true,
+    },
+    GroupSpec {
+        sql: "SELECT m.ticket_id, COALESCE(t.id, ''), MIN(m.passage) FROM activity_graph_numbers m LEFT JOIN tickets t ON t.reference = m.reference WHERE m.ticket_id = ?1 GROUP BY m.reference ORDER BY m.reference LIMIT ?2",
+        kind: "activity",
+        backing: GroupBacking::ActivityGraphNumbers,
+        can_touch_document: false,
+    },
+    GroupSpec {
+        sql: "SELECT a.ticket_id, t.id, MIN(m.passage) FROM tickets t JOIN numeric_mentions m ON m.reference = t.reference AND m.activity = 1 JOIN activities a ON a.id = m.source_id WHERE t.id = ?1 GROUP BY a.ticket_id ORDER BY a.ticket_id LIMIT ?2",
+        kind: "activity",
+        backing: GroupBacking::NumericMentions,
+        can_touch_document: false,
+    },
+    GroupSpec {
+        sql: "SELECT source_id, target_id, MIN(passage) FROM context_mentions WHERE source_id = ?1 GROUP BY target_id ORDER BY target_id LIMIT ?2",
+        kind: "mention",
+        backing: GroupBacking::ContextMentions,
+        can_touch_document: true,
+    },
+    GroupSpec {
+        sql: "SELECT source_id, target_id, MIN(passage) FROM context_mentions WHERE target_id = ?1 GROUP BY source_id ORDER BY source_id LIMIT ?2",
+        kind: "mention",
+        backing: GroupBacking::ContextMentions,
+        can_touch_document: true,
+    },
+    GroupSpec {
+        sql: "SELECT ticket_id, target_id, MIN(passage) FROM activity_graph_targets WHERE ticket_id = ?1 GROUP BY target_id ORDER BY target_id LIMIT ?2",
+        kind: "activity",
+        backing: GroupBacking::ActivityGraphTargets,
+        can_touch_document: true,
+    },
+    GroupSpec {
+        sql: "SELECT a.ticket_id, m.target_id, MIN(m.passage) FROM activity_mentions m JOIN activities a ON a.id = m.activity_id WHERE m.target_id = ?1 GROUP BY a.ticket_id ORDER BY a.ticket_id LIMIT ?2",
+        kind: "activity",
+        backing: GroupBacking::ActivityMentions,
+        can_touch_document: true,
+    },
+    GroupSpec {
+        sql: "SELECT ticket_id, supporting_document_id, substr(brief, 1, 512) FROM activities WHERE ticket_id = ?1 AND supporting_document_id IS NOT NULL GROUP BY supporting_document_id ORDER BY supporting_document_id LIMIT ?2",
+        kind: "support",
+        backing: GroupBacking::SupportingDocuments,
+        can_touch_document: true,
+    },
+    GroupSpec {
+        sql: "SELECT ticket_id, supporting_document_id, substr(brief, 1, 512) FROM activities WHERE supporting_document_id = ?1 GROUP BY ticket_id ORDER BY ticket_id LIMIT ?2",
+        kind: "support",
+        backing: GroupBacking::SupportingDocuments,
+        can_touch_document: true,
+    },
+    GroupSpec {
+        sql: "SELECT parent_id, child_id, NULL FROM ticket_parents WHERE parent_id = ?1 ORDER BY child_id LIMIT ?2",
+        kind: "subticket",
+        backing: GroupBacking::TicketParents,
+        can_touch_document: false,
+    },
+    GroupSpec {
+        sql: "SELECT parent_id, child_id, NULL FROM ticket_parents WHERE child_id = ?1 ORDER BY parent_id LIMIT ?2",
+        kind: "subticket",
+        backing: GroupBacking::TicketParents,
+        can_touch_document: false,
+    },
+    GroupSpec {
+        sql: "SELECT source_id, target_id, NULL FROM contextual_relationships WHERE kind = 'related' AND source_id = ?1 ORDER BY target_id LIMIT ?2",
+        kind: "related",
+        backing: GroupBacking::Related,
+        can_touch_document: false,
+    },
+    GroupSpec {
+        sql: "SELECT source_id, target_id, NULL FROM contextual_relationships WHERE kind = 'related' AND target_id = ?1 ORDER BY source_id LIMIT ?2",
+        kind: "related",
+        backing: GroupBacking::Related,
+        can_touch_document: false,
+    },
+    GroupSpec {
+        sql: "SELECT source_id, target_id, NULL FROM contextual_relationships WHERE kind = 'discovered' AND source_id = ?1 ORDER BY target_id LIMIT ?2",
+        kind: "discovered",
+        backing: GroupBacking::Discovered,
+        can_touch_document: false,
+    },
+    GroupSpec {
+        sql: "SELECT source_id, target_id, NULL FROM contextual_relationships WHERE kind = 'discovered' AND target_id = ?1 ORDER BY source_id LIMIT ?2",
+        kind: "discovered",
+        backing: GroupBacking::Discovered,
+        can_touch_document: false,
+    },
+    GroupSpec {
+        sql: "SELECT ticket_id, document_id, NULL FROM ticket_documents WHERE ticket_id = ?1 ORDER BY document_id LIMIT ?2",
+        kind: "attached",
+        backing: GroupBacking::TicketDocuments,
+        can_touch_document: true,
+    },
+    GroupSpec {
+        sql: "SELECT ticket_id, document_id, NULL FROM ticket_documents WHERE document_id = ?1 ORDER BY ticket_id LIMIT ?2",
+        kind: "attached",
+        backing: GroupBacking::TicketDocuments,
+        can_touch_document: true,
+    },
 ];
+
+struct GraphProbe {
+    dependencies: bool,
+    plan_tickets: bool,
+    plan_documents: bool,
+    numeric_mentions: bool,
+    activity_graph_numbers: bool,
+    context_mentions: bool,
+    activity_graph_targets: bool,
+    activity_mentions: bool,
+    supporting_documents: bool,
+    ticket_parents: bool,
+    related: bool,
+    discovered: bool,
+    ticket_documents: bool,
+    has_hidden_details: bool,
+    has_project_statuses: bool,
+    has_ticket_tags: bool,
+    has_document_tags: bool,
+}
+
+impl GraphProbe {
+    fn has(&self, backing: GroupBacking) -> bool {
+        match backing {
+            GroupBacking::Dependencies => self.dependencies,
+            GroupBacking::PlanTickets => self.plan_tickets,
+            GroupBacking::PlanDocuments => self.plan_documents,
+            GroupBacking::NumericMentions => self.numeric_mentions,
+            GroupBacking::ActivityGraphNumbers => self.activity_graph_numbers,
+            GroupBacking::ContextMentions => self.context_mentions,
+            GroupBacking::ActivityGraphTargets => self.activity_graph_targets,
+            GroupBacking::ActivityMentions => self.activity_mentions,
+            GroupBacking::SupportingDocuments => self.supporting_documents,
+            GroupBacking::TicketParents => self.ticket_parents,
+            GroupBacking::Related => self.related,
+            GroupBacking::Discovered => self.discovered,
+            GroupBacking::TicketDocuments => self.ticket_documents,
+        }
+    }
+}
+
+fn probe_graph(tx: &rusqlite::Connection) -> Result<GraphProbe, Error> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT
+                EXISTS(SELECT 1 FROM dependencies),
+                EXISTS(SELECT 1 FROM tickets WHERE plan_id IS NOT NULL),
+                EXISTS(SELECT 1 FROM plan_documents),
+                EXISTS(SELECT 1 FROM numeric_mentions),
+                EXISTS(SELECT 1 FROM activity_graph_numbers),
+                EXISTS(SELECT 1 FROM context_mentions),
+                EXISTS(SELECT 1 FROM activity_graph_targets),
+                EXISTS(SELECT 1 FROM activity_mentions),
+                EXISTS(SELECT 1 FROM activities WHERE supporting_document_id IS NOT NULL),
+                EXISTS(SELECT 1 FROM ticket_parents),
+                EXISTS(SELECT 1 FROM contextual_relationships WHERE kind = 'related'),
+                EXISTS(SELECT 1 FROM contextual_relationships WHERE kind = 'discovered'),
+                EXISTS(SELECT 1 FROM ticket_documents),
+                EXISTS(SELECT 1 FROM documents WHERE COALESCE(originating_activity_id, originating_plan_update_id) IS NOT NULL AND NOT kept),
+                EXISTS(SELECT 1 FROM project_statuses),
+                EXISTS(SELECT 1 FROM ticket_tags),
+                EXISTS(SELECT 1 FROM document_tags)",
+        )?
+        .query_row([], |row| {
+            Ok(GraphProbe {
+                dependencies: row.get(0)?,
+                plan_tickets: row.get(1)?,
+                plan_documents: row.get(2)?,
+                numeric_mentions: row.get(3)?,
+                activity_graph_numbers: row.get(4)?,
+                context_mentions: row.get(5)?,
+                activity_graph_targets: row.get(6)?,
+                activity_mentions: row.get(7)?,
+                supporting_documents: row.get(8)?,
+                ticket_parents: row.get(9)?,
+                related: row.get(10)?,
+                discovered: row.get(11)?,
+                ticket_documents: row.get(12)?,
+                has_hidden_details: row.get(13)?,
+                has_project_statuses: row.get(14)?,
+                has_ticket_tags: row.get(15)?,
+                has_document_tags: row.get(16)?,
+            })
+        })?)
+}
 
 use crate::{Error, Workspace};
 use rusqlite::{OptionalExtension, params};
@@ -206,6 +364,7 @@ impl Workspace {
                 .optional()?
                 .ok_or_else(|| Error::NotFound(reference.to_owned()))?
             };
+            let probe = probe_graph(tx)?;
             // Each independently indexed direction has its own limit: a hub in one
             // relationship cannot consume all the work reserved for other groups.
             let groups = GROUPS;
@@ -263,12 +422,18 @@ impl Workspace {
                     continue;
                 }
                 let mut candidate_groups = Vec::new();
-                for (group, (sql, kind)) in groups.iter().copied().enumerate() {
+                for (group, spec) in groups.iter().enumerate() {
                     if page.is_some_and(|(selected, _)| selected != group) {
                         continue;
                     }
+                    let key = (anchor.clone(), group);
+                    if !probe.has(spec.backing) {
+                        queried.insert(key.clone());
+                        continuations.remove(&key);
+                        continue;
+                    }
                     let offset = page.map_or(0, |(_, offset)| offset);
-                    let sql = format!("{} OFFSET ?3", group_with_bound_limit(sql));
+                    let sql = format!("{} OFFSET ?3", group_with_bound_limit(spec.sql));
                     let mut statement = tx.prepare_cached(&sql)?;
                     let rows = statement
                         .query_map(
@@ -282,7 +447,6 @@ impl Workspace {
                             },
                         )?
                         .collect::<Result<Vec<_>, _>>()?;
-                    let key = (anchor.clone(), group);
                     queried.insert(key.clone());
                     if rows.len() > GROUP_LIMIT {
                         continuations.insert(
@@ -290,7 +454,7 @@ impl Workspace {
                             ContextGraphContinuation {
                                 anchor: anchor.clone(),
                                 group,
-                                kind: kind.to_owned(),
+                                kind: spec.kind.to_owned(),
                                 next_offset: (offset < 200).then_some(offset + GROUP_LIMIT),
                             },
                         );
@@ -302,10 +466,10 @@ impl Workspace {
                         if target.is_empty() {
                             continue;
                         }
-                        let kind = if kind == "document" && explanation.is_some() {
+                        let kind = if spec.kind == "document" && explanation.is_some() {
                             "spec"
                         } else {
-                            kind
+                            spec.kind
                         };
                         candidates.push((source, target, kind.to_owned(), explanation));
                     }
@@ -323,21 +487,20 @@ impl Workspace {
                         break;
                     }
                 }
-                let mut candidate_ids = BTreeSet::from([anchor.clone()]);
-                for (source, target, _, _) in &candidates {
-                    candidate_ids.insert(source.clone());
-                    candidate_ids.insert(target.clone());
-                }
                 let mut hidden = BTreeSet::new();
-                let candidate_ids: Vec<_> = candidate_ids.into_iter().collect();
-                for chunk in candidate_ids.chunks(100) {
-                    let placeholders = vec!["?"; chunk.len()].join(",");
-                    let mut statement = tx.prepare(&format!("SELECT id FROM documents WHERE id IN ({placeholders}) AND COALESCE(originating_activity_id, originating_plan_update_id) IS NOT NULL AND NOT kept"))?;
+                if !include_details && probe.has_hidden_details && !candidates.is_empty() {
+                    let mut candidate_ids = BTreeSet::from([anchor.as_str()]);
+                    for (source, target, _, _) in &candidates {
+                        candidate_ids.insert(source.as_str());
+                        candidate_ids.insert(target.as_str());
+                    }
+                    let ids_json = serde_json::to_string(&candidate_ids)?;
+                    let mut statement = tx.prepare_cached(
+                        "SELECT id FROM documents WHERE id IN (SELECT value FROM json_each(?1)) AND COALESCE(originating_activity_id, originating_plan_update_id) IS NOT NULL AND NOT kept",
+                    )?;
                     hidden.extend(
                         statement
-                            .query_map(rusqlite::params_from_iter(chunk), |r| {
-                                r.get::<_, String>(0)
-                            })?
+                            .query_map([ids_json], |r| r.get::<_, String>(0))?
                             .collect::<Result<Vec<_>, _>>()?,
                     );
                 }
@@ -386,13 +549,16 @@ impl Workspace {
             let anchors = GraphAnchors::new(ids.iter().filter(|id| *id != &center))?;
             const INDUCED_QUOTA: usize = 2;
             let mut over_quota = Vec::new();
-            for (sql, kind) in groups {
-                let rows = anchors.adjacency_rows(tx, sql, INDUCED_QUOTA)?;
+            for spec in &groups {
+                if !probe.has(spec.backing) {
+                    continue;
+                }
+                let rows = anchors.adjacency_rows(tx, spec.sql, INDUCED_QUOTA)?;
                 for (index, (source, target, explanation)) in rows {
-                    let kind = if kind == "document" && explanation.is_some() {
+                    let kind = if spec.kind == "document" && explanation.is_some() {
                         "spec"
                     } else {
-                        kind
+                        spec.kind
                     };
                     let key = (
                         source.clone(),
@@ -439,7 +605,7 @@ impl Workspace {
                     continuation.next_offset = None;
                 }
             }
-            let nodes = graph_nodes(tx, &ids)?;
+            let nodes = graph_nodes(tx, &ids, probe.has_project_statuses)?;
             Ok(ContextGraph {
                 center,
                 nodes,
@@ -462,35 +628,36 @@ impl Workspace {
 fn graph_nodes(
     tx: &rusqlite::Connection,
     ids: &BTreeSet<String>,
+    has_project_statuses: bool,
 ) -> Result<Vec<ContextGraphNode>, Error> {
-    let ids: Vec<_> = ids.iter().cloned().collect();
-    let mut nodes = Vec::new();
-    for chunk in ids.chunks(100) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let sql = format!(
-            "SELECT id, 'ticket', reference || ' · ' || substr(title, 1, 200), status, trashed, 0, reference, {} FROM tickets WHERE id IN ({placeholders}) UNION ALL SELECT d.id, 'document', {}, NULL, d.trashed, COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept, NULL, NULL FROM documents d WHERE d.id IN ({placeholders}) UNION ALL SELECT id, 'plan', substr(name, 1, 200), CASE WHEN archived THEN 'Archived' ELSE 'Active' END, 0, 0, NULL, NULL FROM plans WHERE id IN ({placeholders})",
-            crate::statuses::ref_sql("tickets"),
-            crate::documents::HEADING
-        );
-        let mut statement = tx.prepare(&sql)?;
-        let parameters = (0..3).flat_map(|_| chunk.iter());
-        nodes.extend(
-            statement
-                .query_map(rusqlite::params_from_iter(parameters), |r| {
-                    Ok(ContextGraphNode {
-                        id: r.get(0)?,
-                        kind: r.get(1)?,
-                        label: r.get(2)?,
-                        state: r.get(3)?,
-                        trashed: r.get(4)?,
-                        activity_detail: r.get(5)?,
-                        ticket_reference: r.get(6)?,
-                        project_status: r.get(7)?,
-                    })
-                })?
-                .collect::<Result<Vec<_>, _>>()?,
-        );
+    if ids.is_empty() {
+        return Ok(Vec::new());
     }
+    let ids_json = serde_json::to_string(ids)?;
+    let status_ref = if has_project_statuses {
+        crate::statuses::ref_sql("tickets")
+    } else {
+        "NULL".to_owned()
+    };
+    let sql = format!(
+        "SELECT id, 'ticket', reference || ' · ' || substr(title, 1, 200), status, trashed, 0, reference, {status_ref} FROM tickets WHERE id IN (SELECT value FROM json_each(?1)) UNION ALL SELECT d.id, 'document', {}, NULL, d.trashed, COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept, NULL, NULL FROM documents d WHERE d.id IN (SELECT value FROM json_each(?1)) UNION ALL SELECT id, 'plan', substr(name, 1, 200), CASE WHEN archived THEN 'Archived' ELSE 'Active' END, 0, 0, NULL, NULL FROM plans WHERE id IN (SELECT value FROM json_each(?1))",
+        crate::documents::HEADING
+    );
+    let mut statement = tx.prepare_cached(&sql)?;
+    let mut nodes = statement
+        .query_map([ids_json], |r| {
+            Ok(ContextGraphNode {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                label: r.get(2)?,
+                state: r.get(3)?,
+                trashed: r.get(4)?,
+                activity_detail: r.get(5)?,
+                ticket_reference: r.get(6)?,
+                project_status: r.get(7)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
     nodes.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(nodes)
 }
@@ -535,7 +702,7 @@ const NODE_KINDS: [&str; 3] = ["ticket", "document", "plan"];
 /// The relationship names a workspace graph can be limited to: every group's kind, and `spec`,
 /// the name of a Plan's primary-spec connection.
 fn relationship_names() -> Vec<&'static str> {
-    let mut names: Vec<&str> = GROUPS.iter().map(|(_, kind)| *kind).collect();
+    let mut names: Vec<&str> = GROUPS.iter().map(|group| group.kind).collect();
     names.push("spec");
     names.sort_unstable();
     names.dedup();
@@ -586,6 +753,7 @@ impl Workspace {
     ) -> Result<WorkspaceGraph, Error> {
         validate_workspace_request(request)?;
         crate::read_scope::run(&self.connection, |tx| {
+            let probe = probe_graph(tx)?;
             let node_limit = if request.hydrate_only {
                 request.node_limit.unwrap_or(100).clamp(1, 250)
             } else {
@@ -612,7 +780,7 @@ impl Workspace {
                 filter.push_str(" AND e.kind = ?");
                 args.push(kind.to_owned().into());
             }
-            if !request.include_details {
+            if !request.include_details && probe.has_hidden_details {
                 filter.push_str(" AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id = e.id AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept)");
             }
             if let Some(search) = request.search.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -642,14 +810,20 @@ impl Workspace {
                     args.push(expression.clone().into());
                 }
                 // A Document is also found by its visible heading, which can come from the
-                // originating update's brief and is not in the full-text index.
-                filter.push_str(" OR e.id IN (SELECT d.id FROM documents d WHERE ");
+                // originating update's brief and is not in the full-text index. Compute
+                // `lower({HEADING})` once per row in a non-flattened derived table before
+                // per-word `LIKE` filters.
+                filter.push_str(&format!(
+                    " OR e.id IN (SELECT id FROM (SELECT d.id AS id, lower({}) AS heading FROM documents d LIMIT -1) WHERE ",
+                    crate::documents::HEADING
+                ));
                 for (index, word) in words.iter().enumerate() {
                     if index > 0 {
                         filter.push_str(" AND ");
                     }
-                    filter.push_str(&format!("{} LIKE ? ESCAPE '\\'", crate::documents::HEADING));
+                    filter.push_str("heading LIKE ? ESCAPE '\\'");
                     let escaped = word
+                        .to_ascii_lowercase()
                         .replace('\\', "\\\\")
                         .replace('%', "\\%")
                         .replace('_', "\\_");
@@ -695,11 +869,11 @@ impl Workspace {
                     };
                     let probes: Vec<String> = GROUPS
                         .iter()
-                        .filter(|(_, kind)| *kind == group_kind)
-                        .map(|(sql, _)| {
+                        .filter(|group| group.kind == group_kind && probe.has(group.backing))
+                        .map(|group| {
                             format!(
                                 "EXISTS (WITH g(a, b, c) AS ({}) SELECT 1 FROM g WHERE b <> ''{only_spec})",
-                                sql.replace("?1", "e.id").replace("?2", "1000")
+                                group.sql.replace("?1", "e.id").replace("?2", "1000")
                             )
                         })
                         .collect();
@@ -728,7 +902,7 @@ impl Workspace {
                 None
             };
             ids.extend(candidates.into_iter().map(|(id, _)| id));
-            let mut nodes = graph_nodes(tx, &ids)?;
+            let mut nodes = graph_nodes(tx, &ids, probe.has_project_statuses)?;
             nodes.retain(|node| {
                 ids.contains(&node.id)
                     && (request.include_details || !node.activity_detail)
@@ -736,13 +910,12 @@ impl Workspace {
             });
             ids = nodes.iter().map(|node| node.id.clone()).collect();
             let mut node_tags = BTreeMap::new();
-            if !ids.is_empty() {
-                let placeholders = vec!["?"; ids.len()].join(",");
-                let sql = format!(
-                    "SELECT e.id, coalesce((SELECT group_concat(tag_name, ', ') FROM (SELECT tag_name FROM ticket_tags WHERE ticket_id=e.id ORDER BY tag_name)), (SELECT group_concat(tag_name, ', ') FROM (SELECT tag_name FROM document_tags WHERE document_id=e.id ORDER BY tag_name))) FROM entities e WHERE e.id IN ({placeholders})"
-                );
-                let mut stmt = tx.prepare(&sql)?;
-                for row in stmt.query_map(rusqlite::params_from_iter(&ids), |r| {
+            if !ids.is_empty() && (probe.has_ticket_tags || probe.has_document_tags) {
+                let ids_json = serde_json::to_string(&ids)?;
+                let mut stmt = tx.prepare_cached(
+                    "SELECT e.id, coalesce((SELECT group_concat(tag_name, ', ') FROM (SELECT tag_name FROM ticket_tags WHERE ticket_id=e.id ORDER BY tag_name)), (SELECT group_concat(tag_name, ', ') FROM (SELECT tag_name FROM document_tags WHERE document_id=e.id ORDER BY tag_name))) FROM entities e WHERE e.id IN (SELECT value FROM json_each(?1))",
+                )?;
+                for row in stmt.query_map([ids_json], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
                 })? {
                     let (id, tag) = row?;
@@ -763,20 +936,21 @@ impl Workspace {
             let adjacency_limit = request.adjacency_limit.clamp(3, 12);
             let mut over_limit = Vec::new();
             let mut anchors = GraphAnchors::new(ids.iter())?;
-            for (sql, kind) in GROUPS {
-                if request
-                    .relationship
-                    .as_deref()
-                    .is_some_and(|filter| filter != kind)
+            for group in &GROUPS {
+                if !probe.has(group.backing)
+                    || request
+                        .relationship
+                        .as_deref()
+                        .is_some_and(|filter| filter != group.kind)
                 {
                     continue;
                 }
-                let rows = anchors.adjacency_rows(tx, sql, adjacency_limit)?;
+                let rows = anchors.adjacency_rows(tx, group.sql, adjacency_limit)?;
                 for (index, (source, target, explanation)) in rows {
-                    let edge_kind = if kind == "document" && explanation.is_some() {
+                    let edge_kind = if group.kind == "document" && explanation.is_some() {
                         "spec"
                     } else {
-                        kind
+                        group.kind
                     };
                     let key = (
                         source.clone(),
@@ -797,7 +971,7 @@ impl Workspace {
                         continue;
                     }
                     if edges.len() == edge_limit {
-                        omitted_groups.insert(kind.to_owned());
+                        omitted_groups.insert(group.kind.to_owned());
                         continue;
                     }
                     edges.push(ContextGraphEdge {
@@ -824,20 +998,21 @@ impl Workspace {
             }
             // List the shown items newest first, like paging does.
             let mut recency = BTreeMap::new();
-            for chunk in nodes.chunks(100) {
-                let placeholders = vec!["?"; chunk.len()].join(",");
-                let mut stmt = tx.prepare(&format!(
-                    "SELECT e.id, {RECENCY} FROM entities e WHERE e.id IN ({placeholders})"
+            if !nodes.is_empty() {
+                let node_ids: Vec<&str> = nodes.iter().map(|node| node.id.as_str()).collect();
+                let ids_json = serde_json::to_string(&node_ids)?;
+                let mut stmt = tx.prepare_cached(&format!(
+                    "SELECT e.id, {RECENCY} FROM entities e WHERE e.id IN (SELECT value FROM json_each(?1))"
                 ))?;
-                for row in stmt.query_map(
-                    rusqlite::params_from_iter(chunk.iter().map(|node| &node.id)),
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-                )? {
+                for row in stmt.query_map([ids_json], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })? {
                     let (id, key) = row?;
                     recency.insert(id, key);
                 }
             }
-            let connection_counts = anchors.connection_counts(tx, request.include_details)?;
+            let connection_counts =
+                anchors.connection_counts(tx, request.include_details, &probe)?;
             nodes.sort_by(|a, b| {
                 recency
                     .get(&b.id)
@@ -923,6 +1098,7 @@ impl<'a> GraphAnchors<'a> {
         &self,
         tx: &rusqlite::Connection,
         include_details: bool,
+        probe: &GraphProbe,
     ) -> Result<BTreeMap<String, usize>, Error> {
         let mut counts = BTreeMap::new();
         let (anchor, from, ids) = match self {
@@ -930,22 +1106,28 @@ impl<'a> GraphAnchors<'a> {
             Self::One(id) => ("?1", "", *id),
             Self::Batch(ids) => ("anchor.value", "FROM json_each(?1) AS anchor", ids.as_str()),
         };
-        let visible = if include_details {
-            ""
-        } else {
-            " AND NOT EXISTS (
-                SELECT 1 FROM documents d WHERE d.id IN (edges.source, edges.target)
-                AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL
-                AND NOT d.kept
-            )"
-        };
-        for (sql, _) in GROUPS {
+        for group in &GROUPS {
+            if !probe.has(group.backing) {
+                continue;
+            }
+            let visible = if !include_details
+                && probe.has_hidden_details
+                && group.can_touch_document
+            {
+                " AND NOT EXISTS (
+                    SELECT 1 FROM documents d WHERE d.id IN (edges.source, edges.target)
+                    AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL
+                    AND NOT d.kept
+                )"
+            } else {
+                ""
+            };
             // Each direction counts up to 1,000 rows per node before excluding
             // unresolved mentions and hidden update details.
-            let group = sql.replace("?1", anchor).replace("?2", "1000");
+            let group_sql = group.sql.replace("?1", anchor).replace("?2", "1000");
             let mut stmt = tx.prepare_cached(&format!(
                 "SELECT {anchor} AS anchor, (
-                    WITH edges(source, target, explanation) AS ({group})
+                    WITH edges(source, target, explanation) AS ({group_sql})
                     SELECT COUNT(*) FROM edges WHERE target <> ''{visible}
                  ) {from}"
             ))?;

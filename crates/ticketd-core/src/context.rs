@@ -775,30 +775,53 @@ impl Workspace {
             let documents = if options.documents {
                 // One row per Document, by the strongest source: attached, then
                 // mentioned in the description, then mentioned in an update.
-                let mut stmt = tx.prepare_cached(&format!("SELECT d.id, {}, d.trashed, x.source, x.activity_id FROM (SELECT document_id AS did, 'explicit' AS source, NULL AS activity_id, 0 AS rank, rowid AS position FROM ticket_documents WHERE ticket_id = ?1 UNION ALL SELECT target_id, 'description', NULL, 1, rowid FROM context_mentions WHERE source_id = ?1 UNION ALL SELECT m.target_id, 'update', m.activity_id, 2, m.rowid FROM activity_mentions m JOIN activities a ON a.id = m.activity_id WHERE a.ticket_id = ?1) x JOIN documents d ON d.id = x.did ORDER BY x.rank, x.position", crate::documents::HEADING))?;
-                let mut seen = std::collections::HashSet::new();
-                let mut rows = Vec::new();
-                for row in stmt.query_map(params![id], |r| {
-                    let document_id: String = r.get(0)?;
-                    Ok(ContextDocument {
-                        fetch: format!("ticketd document read {document_id}"),
-                        id: document_id,
-                        heading: text(r.get(1)?, LABEL),
-                        trashed: r.get(2)?,
-                        source: r.get(3)?,
-                        activity_id: r.get(4)?,
-                    })
-                })? {
-                    let row = row?;
-                    if seen.insert(row.id.clone()) {
-                        rows.push(row);
-                    }
-                }
-                let rows = rows
-                    .into_iter()
-                    .skip(options.offset as usize)
-                    .take(PAGE + 1)
-                    .collect::<Vec<_>>();
+                // Filter non-Document mentions, deduplicate, and paginate before joining
+                // `documents` and evaluating `HEADING`.
+                let mut stmt = tx.prepare_cached(&format!(
+                    "WITH raw AS (
+                        SELECT document_id AS did, 'explicit' AS source, NULL AS activity_id, 0 AS rank, rowid AS position
+                          FROM ticket_documents WHERE ticket_id = ?1
+                        UNION ALL
+                        SELECT target_id, 'description', NULL, 1, rowid
+                          FROM context_mentions WHERE source_id = ?1
+                           AND EXISTS (SELECT 1 FROM documents d_doc WHERE d_doc.id = target_id)
+                        UNION ALL
+                        SELECT m.target_id, 'update', m.activity_id, 2, m.rowid
+                          FROM activity_mentions m JOIN activities a ON a.id = m.activity_id
+                         WHERE a.ticket_id = ?1
+                           AND EXISTS (SELECT 1 FROM documents d_doc WHERE d_doc.id = m.target_id)
+                     ),
+                     deduped AS (
+                        SELECT did, source, activity_id, rank, position,
+                               ROW_NUMBER() OVER (PARTITION BY did ORDER BY rank, position) AS rn
+                          FROM raw
+                     ),
+                     page AS (
+                        SELECT did, source, activity_id, rank, position
+                          FROM deduped
+                         WHERE rn = 1
+                         ORDER BY rank, position
+                         LIMIT ?2 OFFSET ?3
+                     )
+                     SELECT d.id, {}, d.trashed, page.source, page.activity_id
+                       FROM page
+                       JOIN documents d ON d.id = page.did
+                      ORDER BY page.rank, page.position",
+                    crate::documents::HEADING
+                ))?;
+                let rows = stmt
+                    .query_map(params![id, PAGE as u32 + 1, options.offset], |r| {
+                        let document_id: String = r.get(0)?;
+                        Ok(ContextDocument {
+                            fetch: format!("ticketd document read {document_id}"),
+                            id: document_id,
+                            heading: text(r.get(1)?, LABEL),
+                            trashed: r.get(2)?,
+                            source: r.get(3)?,
+                            activity_id: r.get(4)?,
+                        })
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
                 Some(page(rows, options.offset))
             } else {
                 None

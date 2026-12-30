@@ -258,9 +258,14 @@ pub(crate) fn migrate_summary(tx: &rusqlite::Transaction<'_>) -> Result<(), Erro
 }
 
 pub(crate) fn migrate_search(tx: &rusqlite::Transaction<'_>) -> Result<(), Error> {
-    tx.execute_batch("CREATE VIRTUAL TABLE IF NOT EXISTS document_fts USING fts5(title, body, content='documents', content_rowid='rowid');
-        INSERT INTO document_fts(document_fts) VALUES ('rebuild');
-        CREATE TRIGGER IF NOT EXISTS document_fts_insert AFTER INSERT ON documents BEGIN
+    let rebuild = if crate::format::defer_fresh_triggers_active() {
+        ""
+    } else {
+        "INSERT INTO document_fts(document_fts) VALUES ('rebuild');\n        "
+    };
+    tx.execute_batch(&format!(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS document_fts USING fts5(title, body, content='documents', content_rowid='rowid');
+        {rebuild}CREATE TRIGGER IF NOT EXISTS document_fts_insert AFTER INSERT ON documents BEGIN
             INSERT INTO document_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
         END;
         CREATE TRIGGER IF NOT EXISTS document_fts_delete AFTER DELETE ON documents BEGIN
@@ -272,7 +277,8 @@ pub(crate) fn migrate_search(tx: &rusqlite::Transaction<'_>) -> Result<(), Error
         END;
         CREATE TABLE IF NOT EXISTS document_pins (document_id TEXT PRIMARY KEY REFERENCES documents(id));
         CREATE TABLE IF NOT EXISTS document_tags (document_id TEXT NOT NULL REFERENCES documents(id), tag_name TEXT NOT NULL REFERENCES tags(name), PRIMARY KEY(document_id, tag_name));
-        CREATE INDEX IF NOT EXISTS document_tags_tag ON document_tags(tag_name, document_id);")?;
+        CREATE INDEX IF NOT EXISTS document_tags_tag ON document_tags(tag_name, document_id);"
+    ))?;
     Ok(())
 }
 
@@ -284,7 +290,19 @@ pub(crate) fn summary_columns() -> &'static str {
     static SQL: OnceLock<String> = OnceLock::new();
     SQL.get_or_init(|| {
         format!(
-            "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id), EXISTS (SELECT 1 FROM document_pins WHERE document_id = d.id), d.project_id, (SELECT p.name FROM projects p WHERE p.id = d.project_id), (SELECT p.archived FROM projects p WHERE p.id = d.project_id), d.instruction_mode",
+            "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, CASE WHEN d.role = 'workflow_guide' THEN EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id) ELSE 0 END, EXISTS (SELECT 1 FROM document_pins WHERE document_id = d.id), d.project_id, CASE WHEN d.project_id IS NOT NULL THEN (SELECT p.name FROM projects p WHERE p.id = d.project_id) END, CASE WHEN d.project_id IS NOT NULL THEN (SELECT p.archived FROM projects p WHERE p.id = d.project_id) END, d.instruction_mode",
+            tickets = tickets_json()
+        )
+    })
+}
+
+/// Same 17 columns as [`summary_columns`], reading `doc_project.name` and
+/// `doc_project.archived` from a single `LEFT JOIN projects doc_project ON doc_project.id = d.project_id`.
+fn summary_columns_with_project_join() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "d.id, {HEADING}, (SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=d.originating_activity_id), d.body, d.updated_at, (SELECT group_concat(tag_name, char(31)) FROM (SELECT tag_name FROM document_tags WHERE document_id = d.id ORDER BY tag_name)), d.summary, {PLANS_JSON}, {tickets}, EXISTS (SELECT 1 FROM document_opens WHERE document_id = d.id), d.role, CASE WHEN d.role = 'workflow_guide' THEN EXISTS (SELECT 1 FROM workspace_instructions WHERE active_guide_id = d.id) ELSE 0 END, EXISTS (SELECT 1 FROM document_pins WHERE document_id = d.id), d.project_id, doc_project.name, doc_project.archived, d.instruction_mode",
             tickets = tickets_json()
         )
     })
@@ -772,8 +790,10 @@ impl Workspace {
     pub fn document_row(&self, id: &str) -> Result<DocumentSummary, Error> {
         static SQL: OnceLock<String> = OnceLock::new();
         let sql = SQL.get_or_init(|| {
-            let columns = summary_columns();
-            format!("SELECT {columns} FROM documents d WHERE d.id = ?1")
+            let columns = summary_columns_with_project_join();
+            format!(
+                "SELECT {columns} FROM documents d LEFT JOIN projects doc_project ON doc_project.id = d.project_id WHERE d.id = ?1"
+            )
         });
         self.connection
             .prepare_cached(sql)?
@@ -818,7 +838,7 @@ impl Workspace {
         include_support: bool,
         filter: &LibraryTagFilter,
     ) -> Result<Vec<DocumentSummary>, Error> {
-        let columns = summary_columns();
+        let columns = summary_columns_with_project_join();
         let mut values = vec![limit.min(100).into(), offset.into(), include_support.into()];
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         let order = "open_sequence DESC, doc_created_at DESC, doc_id";
@@ -835,6 +855,7 @@ impl Workspace {
                 ORDER BY {order} LIMIT ?1 OFFSET ?2
              )
              SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             LEFT JOIN projects doc_project ON doc_project.id = d.project_id
              ORDER BY {order}"
         );
         let mut statement = self.connection.prepare_cached(&sql)?;
@@ -863,7 +884,7 @@ impl Workspace {
     ) -> Result<Vec<DocumentSummary>, Error> {
         let mut values = vec![limit.min(100).into(), offset.into(), include_support.into()];
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
-        let columns = summary_columns();
+        let columns = summary_columns_with_project_join();
         let sql = format!(
             "WITH page AS (
                 SELECT d.id AS doc_id, d.updated_at AS doc_updated_at
@@ -872,6 +893,7 @@ impl Workspace {
                 ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2
              )
              SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             LEFT JOIN projects doc_project ON doc_project.id = d.project_id
              ORDER BY page.doc_updated_at DESC, page.doc_id"
         );
         let mut statement = self.connection.prepare_cached(&sql)?;
@@ -892,9 +914,9 @@ impl Workspace {
     ) -> Result<Vec<DocumentSummary>, Error> {
         let mut values = vec![limit.min(100).into(), offset.into()];
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
-        let columns = summary_columns();
+        let columns = summary_columns_with_project_join();
         let sql = format!(
-            "SELECT {columns} FROM document_pins p JOIN documents d ON d.id = p.document_id WHERE d.trashed = 0{tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
+            "SELECT {columns} FROM document_pins p JOIN documents d ON d.id = p.document_id LEFT JOIN projects doc_project ON doc_project.id = d.project_id WHERE d.trashed = 0{tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
         );
         let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
@@ -941,16 +963,19 @@ impl Workspace {
         filter: &LibraryTagFilter,
     ) -> Result<Vec<DocumentSearchResult>, Error> {
         let query = query.trim();
-        let columns = summary_columns();
-        let mut values: Vec<Value> =
-            vec![limit.min(100).into(), offset.into(), include_support.into()];
+        let limit = limit.min(100);
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let columns = summary_columns_with_project_join();
+        let mut values: Vec<Value> = vec![limit.into(), offset.into(), include_support.into()];
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
         if query.is_empty() {
             if tags.is_empty() {
                 return Ok(Vec::new());
             }
             let sql = format!(
-                "SELECT {columns} FROM documents d WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
+                "SELECT {columns} FROM documents d LEFT JOIN projects doc_project ON doc_project.id = d.project_id WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
             );
             let mut statement = self.connection.prepare_cached(&sql)?;
             return Ok(statement
@@ -967,6 +992,57 @@ impl Workspace {
             .join(" ");
         values.push(expression.into());
         let expression = values.len();
+        // Run branch 1 (`source = 0`, FTS5) first so full pages never scan support-document headings.
+        let fts_sql = format!(
+            "WITH page AS (
+                SELECT d.id AS doc_id, rank AS score
+                FROM document_fts
+                JOIN documents d ON d.rowid = document_fts.rowid
+                WHERE d.trashed = 0
+                  AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1)
+                  AND document_fts MATCH ?{expression}{tags}
+                ORDER BY score, doc_id
+                LIMIT ?1 OFFSET ?2
+             )
+             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             LEFT JOIN projects doc_project ON doc_project.id = d.project_id
+             ORDER BY page.score, page.doc_id"
+        );
+        let mut results: Vec<DocumentSearchResult> = self
+            .connection
+            .prepare_cached(&fts_sql)?
+            .query_map(params_from_iter(values.iter()), |row| {
+                summary_from_row(row, Some(query)).map(Into::into)
+            })?
+            .collect::<Result<_, _>>()?;
+        if results.len() == limit as usize {
+            return Ok(results);
+        }
+        // Only fall back to support-document heading search when candidate support docs exist.
+        let has_support_docs: bool = self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM documents WHERE trashed = 0 AND COALESCE(originating_activity_id, originating_plan_update_id) IS NOT NULL AND (?1 OR kept = 1))",
+            )?
+            .query_row([include_support], |row| row.get(0))?;
+        if !has_support_docs {
+            return Ok(results);
+        }
+        let remaining_limit = limit - results.len() as u32;
+        let branch2_offset = if !results.is_empty() || offset == 0 {
+            0
+        } else {
+            let count_sql = format!(
+                "SELECT COUNT(*) FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1) AND document_fts MATCH ?{expression}{tags}"
+            );
+            let fts_total: u32 = self
+                .connection
+                .prepare_cached(&count_sql)?
+                .query_row(params_from_iter(values.iter()), |row| row.get(0))?;
+            offset.saturating_sub(fts_total)
+        };
+        values[0] = remaining_limit.into();
+        values[1] = branch2_offset.into();
         // An Activity-details Document is shown under its originating Activity's brief, which is
         // not in the full-text index; match every word against that displayed heading too.
         // Compute `lower({HEADING})` once per candidate inside a non-flattened derived table so
@@ -978,25 +1054,24 @@ impl Workspace {
             let prefix = if index == 0 { "" } else { " AND " };
             let _ = write!(heading_match, "{prefix}instr(h, ?{})", values.len());
         }
-        let sql = format!(
+        let fallback_sql = format!(
             "WITH page AS (
-                SELECT doc_id, source, score FROM (
-                    SELECT d.id AS doc_id, 0 AS source, rank AS score FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1) AND document_fts MATCH ?{expression}{tags}
-                    UNION ALL
-                    SELECT doc_id, 1 AS source, 0 AS score FROM (
-                        SELECT d.id AS doc_id, lower({HEADING}) AS h FROM documents d WHERE d.trashed = 0 AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND (?3 OR d.kept = 1) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags} LIMIT -1
-                    ) WHERE {heading_match}
-                ) ORDER BY source, score, doc_id LIMIT ?1 OFFSET ?2
+                SELECT doc_id FROM (
+                    SELECT d.id AS doc_id, lower({HEADING}) AS h FROM documents d WHERE d.trashed = 0 AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND (?3 OR d.kept = 1) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags} LIMIT -1
+                ) WHERE {heading_match}
+                ORDER BY doc_id LIMIT ?1 OFFSET ?2
              )
-             SELECT {columns}, page.source, page.score FROM page JOIN documents d ON d.id = page.doc_id
-             ORDER BY page.source, page.score, page.doc_id"
+             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             LEFT JOIN projects doc_project ON doc_project.id = d.project_id
+             ORDER BY page.doc_id"
         );
-        let mut statement = self.connection.prepare_cached(&sql)?;
-        Ok(statement
-            .query_map(params_from_iter(values), |row| {
-                summary_from_row(row, Some(query)).map(Into::into)
-            })?
-            .collect::<Result<_, _>>()?)
+        let mut statement = self.connection.prepare_cached(&fallback_sql)?;
+        for row in statement.query_map(params_from_iter(values), |row| {
+            summary_from_row(row, Some(query)).map(Into::into)
+        })? {
+            results.push(row?);
+        }
+        Ok(results)
     }
 
     pub fn keep_document(&mut self, id: &str) -> Result<Document, Error> {
@@ -1166,7 +1241,7 @@ impl Workspace {
     ) -> Result<Vec<DocumentSummary>, Error> {
         let mut values = vec![limit.min(100).into(), offset.into()];
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
-        let columns = summary_columns();
+        let columns = summary_columns_with_project_join();
         let sql = format!(
             "WITH page AS (
                 SELECT d.id AS doc_id, d.updated_at AS doc_updated_at
@@ -1174,6 +1249,7 @@ impl Workspace {
                 ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2
              )
              SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+             LEFT JOIN projects doc_project ON doc_project.id = d.project_id
              ORDER BY page.doc_updated_at DESC, page.doc_id"
         );
         let mut statement = self.connection.prepare_cached(&sql)?;
@@ -1354,7 +1430,8 @@ mod tests {
         assert_eq!(row.id, fixture.open_doc_id);
         assert_eq!(row.tickets.len(), 2);
         row_plan.assert_target_first_document_tickets_plan("document_row", |sql| {
-            sql.contains("FROM documents d WHERE d.id =")
+            sql.contains("FROM documents d LEFT JOIN projects doc_project")
+                && sql.contains("WHERE d.id =")
         });
 
         let (search_text, search_text_plan) = inspect_query_plans(&fixture.workspace, |ws| {
@@ -1364,11 +1441,11 @@ mod tests {
         assert_eq!(search_text.len(), 1);
         assert_eq!(search_text[0].id, fixture.open_doc_id);
         assert_eq!(search_text[0].tickets, row.tickets);
-        // `search_documents_filtered` now projects `summary_columns()` once over the
-        // paged `WITH page` CTE instead of once per `UNION ALL` branch.
+        // `search_documents_filtered` runs the FTS5 branch first and projects summaries once over
+        // its paged `WITH page` CTE.
         search_text_plan.assert_target_first_branches(
             "search_documents (query)",
-            |sql| sql.contains("document_fts MATCH") && sql.contains("UNION ALL"),
+            |sql| sql.contains("document_fts MATCH"),
             1,
         );
 
@@ -1458,10 +1535,10 @@ mod tests {
             .map(|ticket| ticket.reference.as_str())
             .collect();
         assert_eq!(fallback_refs, ["T-KQ1", "T-KQ2"]);
-        // Same single outer `summary_columns()` projection over the paged CTE.
+        // Same single outer summary projection over the paged fallback CTE.
         search_fallback_plan.assert_target_first_branches(
             "search_documents (brief fallback)",
-            |sql| sql.contains("document_fts MATCH") && sql.contains("UNION ALL"),
+            |sql| sql.contains("document_fts MATCH") && sql.contains("instr(h,"),
             1,
         );
     }

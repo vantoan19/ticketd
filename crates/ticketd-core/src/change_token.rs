@@ -6,7 +6,10 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
     Unchanged,
 )]);
 
-use std::{collections::HashSet, fmt::Write as _};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fmt::Write as _,
+};
 
 use crate::{Error, Workspace, format::ChangeToken};
 use rusqlite::Connection;
@@ -32,6 +35,25 @@ fn is_untracked(table: &str) -> bool {
 /// One counter, bumped by a trigger after every insert, update or delete of the
 /// tables views show. Pollers compare it instead of refetching their data.
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
+    if let Some(already_ready) = crate::format::defer_workspace_changes_ready() {
+        if !already_ready {
+            connection.execute_batch(
+                "CREATE TABLE IF NOT EXISTS workspace_changes (id INTEGER PRIMARY KEY CHECK (id = 1), token INTEGER NOT NULL);
+                 INSERT OR IGNORE INTO workspace_changes (id, token) VALUES (1, 0);",
+            )?;
+        }
+        let mut statement = connection
+            .prepare_cached("SELECT name, rowid FROM sqlite_master WHERE type = 'table'")?;
+        let tables = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        crate::format::defer_track_tables(
+            tables.into_iter().filter(|(table, _)| !is_untracked(table)),
+        );
+        return Ok(());
+    }
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS workspace_changes (id INTEGER PRIMARY KEY CHECK (id = 1), token INTEGER NOT NULL);
          INSERT OR IGNORE INTO workspace_changes (id, token) VALUES (1, 0);",
@@ -70,6 +92,13 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
 /// Installs the trigger for one table. Reuse this from the numbered migrations
 /// that shipped before named steps acquired their own tracking policy.
 pub(crate) fn track(connection: &Connection, table: &str) -> Result<(), Error> {
+    if crate::format::defer_fresh_triggers_active() {
+        let rowid: i64 = connection
+            .prepare_cached("SELECT rowid FROM sqlite_master WHERE type = 'table' AND name = ?1")?
+            .query_row([table], |row| row.get(0))?;
+        crate::format::defer_track_table(table, rowid);
+        return Ok(());
+    }
     connection.execute_batch(&format!(
         "CREATE TRIGGER IF NOT EXISTS workspace_change_{table}_INSERT AFTER INSERT ON \"{table}\" BEGIN UPDATE workspace_changes SET token = token + 1 WHERE id = 1; END;\n\
          CREATE TRIGGER IF NOT EXISTS workspace_change_{table}_UPDATE AFTER UPDATE ON \"{table}\" BEGIN UPDATE workspace_changes SET token = token + 1 WHERE id = 1; END;\n\
@@ -79,6 +108,19 @@ pub(crate) fn track(connection: &Connection, table: &str) -> Result<(), Error> {
 }
 
 pub(crate) fn set_tracking(connection: &Connection, table: &Table) -> Result<(), Error> {
+    if crate::format::defer_fresh_triggers_active() {
+        if table.change_token == ChangeToken::Moves {
+            let rowid: i64 = connection
+                .prepare_cached(
+                    "SELECT rowid FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                )?
+                .query_row([table.name], |row| row.get(0))?;
+            crate::format::defer_track_table(table.name, rowid);
+        } else {
+            crate::format::defer_untrack_table(table.name);
+        }
+        return Ok(());
+    }
     let name = table.name;
     let installed: i64 = connection
         .prepare_cached(
@@ -107,6 +149,24 @@ pub(crate) fn set_tracking(connection: &Connection, table: &Table) -> Result<(),
          DROP TRIGGER IF EXISTS workspace_change_{name}_DELETE;"
     ))?;
     Ok(())
+}
+
+pub(crate) fn append_deferred_sql(
+    ddl: &mut String,
+    tracked: &BTreeMap<String, i64>,
+    existing_tables: &HashMap<String, i64>,
+) {
+    for (table, recorded_rowid) in tracked {
+        if existing_tables.get(table) != Some(recorded_rowid) {
+            continue;
+        }
+        for event in ["INSERT", "UPDATE", "DELETE"] {
+            let _ = writeln!(
+                ddl,
+                "CREATE TRIGGER IF NOT EXISTS workspace_change_{table}_{event} AFTER {event} ON \"{table}\" BEGIN UPDATE workspace_changes SET token = token + 1 WHERE id = 1; END;"
+            );
+        }
+    }
 }
 
 impl Workspace {

@@ -1809,8 +1809,26 @@ impl Workspace {
             if brand_new {
                 trace.initialized = true;
                 session::remove_wal_files(path)?;
-                crate::workspace_storage::clone_empty_workspace(path, flags)?;
-                continue;
+                #[cfg(unix)]
+                {
+                    let connection =
+                        crate::workspace_storage::clone_and_open_empty_workspace(path, flags)?;
+                    FileExt::lock_shared(&lock)?;
+                    if last.get().is_some() {
+                        tell(UpgradeState::Done);
+                    }
+                    return Ok(Self {
+                        connection,
+                        chat_write_budget: None,
+                        acting_local_person: false,
+                        _lock: lock,
+                    });
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = crate::workspace_storage::clone_empty_workspace(path, flags)?;
+                    continue;
+                }
             }
             let mut connection = Connection::open_with_flags(path, flags)?;
             crate::workspace_storage::configure(&connection)?;
@@ -1831,7 +1849,25 @@ impl Workspace {
                 trace.initialized = true;
                 drop(connection);
                 session::remove_wal_files(path)?;
-                crate::workspace_storage::clone_empty_workspace(path, flags)?;
+                #[cfg(unix)]
+                {
+                    let connection =
+                        crate::workspace_storage::clone_and_open_empty_workspace(path, flags)?;
+                    FileExt::lock_shared(&lock)?;
+                    if last.get().is_some() {
+                        tell(UpgradeState::Done);
+                    }
+                    return Ok(Self {
+                        connection,
+                        chat_write_budget: None,
+                        acting_local_person: false,
+                        _lock: lock,
+                    });
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = crate::workspace_storage::clone_empty_workspace(path, flags)?;
+                }
             } else if needs_upgrade {
                 if version > 0 {
                     migration_guard.check(path, version)?;
