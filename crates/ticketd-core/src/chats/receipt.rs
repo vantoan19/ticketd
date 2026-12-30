@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{
@@ -103,20 +104,20 @@ impl ChatReceiptReader {
     }
 
     fn read_boundary(&self) -> Result<EndBoundary, Error> {
+        static BOUNDARY_SQL: OnceLock<String> = OnceLock::new();
+        let sql = BOUNDARY_SQL.get_or_init(|| format!("SELECT {FEED_HEADS}, {NOW}"));
         let lock = std::fs::File::open(crate::workspace_lock::lock_path(&self.path))?;
         fs2::FileExt::try_lock_shared(&lock)?;
         let connection = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         connection.busy_timeout(std::time::Duration::ZERO)?;
         // Take the time after both heads from the same read snapshot. Keep the
         // original observation time as the fallback when this read is unavailable.
-        Ok(
-            connection.query_row(&format!("SELECT {FEED_HEADS}, {NOW}"), [], |row| {
-                Ok(EndBoundary {
-                    at: row.get(1)?,
-                    feed_heads: Some(row.get(0)?),
-                })
-            })?,
-        )
+        Ok(connection.query_row(sql, [], |row| {
+            Ok(EndBoundary {
+                at: row.get(1)?,
+                feed_heads: Some(row.get(0)?),
+            })
+        })?)
     }
 }
 

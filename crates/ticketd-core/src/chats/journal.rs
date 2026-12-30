@@ -987,6 +987,14 @@ impl ChatJournal {
         self.workspace.still_at_path()
     }
 
+    /// Returns a lock-free predicate checking whether this journal's currently bound
+    /// Workspace file still resides at its canonical path with the same file identity.
+    pub fn workspace_watch(&self) -> Arc<dyn Fn() -> Result<bool, Error> + Send + Sync> {
+        let path = self.workspace.path.clone();
+        let file = self.workspace.file.clone();
+        Arc::new(move || Ok(file_identity(&path)?.as_ref() == Some(&file)))
+    }
+
     fn verify_files_at_path(&self) -> Result<(), Error> {
         Self::verify_files(&self.workspace, &self.owner_file, &self.sidecar_file)
     }

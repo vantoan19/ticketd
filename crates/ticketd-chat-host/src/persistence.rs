@@ -111,6 +111,8 @@ impl PendingObservation {
     }
 }
 
+pub(crate) type WorkspaceWatch = Arc<dyn Fn() -> Result<bool, Error> + Send + Sync>;
+
 pub(crate) trait PendingStore: Send {
     fn accept(&mut self, generation: u64, batch: &ChatObservationBatch) -> Result<u64, Error>;
     fn accept_encoded(
@@ -149,6 +151,10 @@ pub(crate) trait PendingStore: Send {
 
     fn workspace_still_at_path(&self) -> Result<bool, Error> {
         Ok(true)
+    }
+
+    fn workspace_watch(&self) -> Option<WorkspaceWatch> {
+        None
     }
 
     fn matches_workspace(&self, _workspace: &Workspace) -> Result<bool, Error> {
@@ -292,6 +298,10 @@ impl PendingStore for DurableStore {
 
     fn workspace_still_at_path(&self) -> Result<bool, Error> {
         self.journal.workspace_still_at_path()
+    }
+
+    fn workspace_watch(&self) -> Option<WorkspaceWatch> {
+        Some(self.journal.workspace_watch())
     }
 
     fn matches_workspace(&self, workspace: &Workspace) -> Result<bool, Error> {
@@ -548,6 +558,7 @@ pub(crate) struct Persistence {
     // Take the store before state when an operation needs both. SQLite calls keep
     // the journal binding serialized without holding the drain state lock.
     store: Mutex<Box<dyn PendingStore>>,
+    watched_workspace: Mutex<Option<WorkspaceWatch>>,
     max_batch_bytes: usize,
     state: Mutex<State>,
     active_drains: watch::Sender<usize>,
@@ -564,9 +575,11 @@ impl Persistence {
         receipt_reader: ChatReceiptReader,
         store: Box<dyn PendingStore>,
     ) -> Arc<Self> {
+        let watched_workspace = store.workspace_watch();
         Arc::new(Self {
             max_batch_bytes: store.max_batch_bytes(),
             store: Mutex::new(store),
+            watched_workspace: Mutex::new(watched_workspace),
             state: Mutex::new(State {
                 draining: false,
                 drain_paused: false,
@@ -1107,9 +1120,18 @@ impl Persistence {
     }
 
     pub(crate) fn needs_rebind(&self) -> Result<bool, Error> {
-        let store = self.store();
-        let recovering = self.state().recovering;
-        Ok(recovering || !store.workspace_still_at_path()?)
+        if self.state().recovering {
+            return Ok(true);
+        }
+        let watch = self
+            .watched_workspace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match watch {
+            Some(still_at_path) => Ok(!still_at_path()?),
+            None => Ok(!self.store().workspace_still_at_path()?),
+        }
     }
 
     pub(crate) fn workspace_opener(self: &Arc<Self>, generation: u64) -> WorkspaceOpener {
@@ -1150,6 +1172,10 @@ impl Persistence {
                 }
             }
             store.rebind(workspace)?;
+            *self
+                .watched_workspace
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = store.workspace_watch();
         }
         if self.state().recovering {
             replay_before_reconciliation(workspace, store.as_mut(), &self.lifecycle)?;

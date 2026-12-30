@@ -5,14 +5,17 @@
 //! Chat knows participants only as opaque IDs. Who they are and what they may see is
 //! decided by whoever builds the [`AddressedInput`]; ordinary Chats have none.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
-use crate::{ChatDelivery, ChatMessage, ChatRole, ChatTurnState, Error, Workspace};
+use crate::{
+    ChatDelivery, ChatDeliveryDecision, ChatInputStanding, ChatRole, ChatTurnState, Error,
+    Workspace,
+};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -355,8 +358,10 @@ impl Workspace {
 
     /// The person's words of a saved input.
     pub(crate) fn chat_input_text(&self, message_id: &str) -> Result<String, Error> {
-        super::read_message(&self.connection, message_id)?
-            .map(|message| message.text)
+        self.connection
+            .prepare_cached("SELECT text FROM chat_messages WHERE id = ?1")?
+            .query_row([message_id], |row| row.get(0))
+            .optional()?
             .ok_or_else(|| Error::Chat("saved input is missing".to_owned()))
     }
 
@@ -473,30 +478,378 @@ pub(super) fn participant(connection: &Connection, chat_id: &str) -> Result<Opti
         .optional()?)
 }
 
+/// Slim settled status of one saved user input, without reading assistant reply text
+/// payloads or the Turn's full input list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SettledStatus {
+    /// Missing from `chat_messages`, wrong `chat_id`, or not a `user` message.
+    Missing,
+    /// Not sent yet, or its Turn is still active. `handed_over` reports whether at least
+    /// one attempt reached `possible`, `acknowledged`, or `uncertain`.
+    Waiting { handed_over: bool },
+    /// May have reached the Harness, but no Turn was observed for it.
+    Unconfirmed,
+    /// The person set it aside; no answer will come.
+    SetAside,
+    /// Completed Turn with non-empty, complete final assistant words after its last Step.
+    Answered { turn_id: String },
+    /// Turn ended without a final answer.
+    Unanswered {
+        turn_id: String,
+        state: ChatTurnState,
+    },
+}
+
+struct AttemptSummary {
+    delivery: ChatDelivery,
+    turn_id: Option<String>,
+    decision: Option<ChatDeliveryDecision>,
+}
+
+fn attempt_received(attempt: &AttemptSummary) -> bool {
+    attempt.delivery == ChatDelivery::Acknowledged || attempt.turn_id.is_some()
+}
+
+fn standing_of(attempts: &[AttemptSummary]) -> ChatInputStanding {
+    if attempts.iter().any(attempt_received) {
+        return ChatInputStanding::Delivered;
+    }
+    if attempts
+        .iter()
+        .any(|attempt| attempt.decision == Some(ChatDeliveryDecision::Discarded))
+    {
+        return ChatInputStanding::SetAside;
+    }
+    // Nothing is queued while any submission is still in flight.
+    if attempts
+        .iter()
+        .any(|attempt| attempt.delivery == ChatDelivery::Possible)
+    {
+        return ChatInputStanding::Sending;
+    }
+    match attempts.last().map(|attempt| attempt.delivery) {
+        None => ChatInputStanding::Queued,
+        Some(ChatDelivery::Possible) => ChatInputStanding::Sending,
+        Some(ChatDelivery::Acknowledged) => ChatInputStanding::Delivered,
+        Some(ChatDelivery::Uncertain) => ChatInputStanding::AwaitsDecision,
+        // A resend that was not accepted settles nothing about the attempt before it.
+        Some(ChatDelivery::NotDelivered | ChatDelivery::Rejected) => {
+            if attempts.iter().rev().any(|attempt| {
+                attempt.delivery == ChatDelivery::Uncertain && !attempt_received(attempt)
+            }) {
+                ChatInputStanding::AwaitsDecision
+            } else {
+                ChatInputStanding::Queued
+            }
+        }
+    }
+}
+
+fn handed_over_of(attempts: &[AttemptSummary]) -> bool {
+    attempts.iter().any(|attempt| {
+        matches!(
+            attempt.delivery,
+            ChatDelivery::Possible | ChatDelivery::Acknowledged | ChatDelivery::Uncertain
+        )
+    })
+}
+
+fn has_non_empty_final_words(
+    connection: &Connection,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<bool, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT m.text FROM chat_messages m
+         WHERE m.chat_id = ?1 AND m.turn_id = ?2
+           AND m.role = 'assistant' AND m.sub_agent_id IS NULL
+           AND m.position > COALESCE((
+               SELECT MAX(position) FROM chat_tools
+               WHERE chat_id = ?1 AND turn_id = ?2
+                 AND sub_agent_id IS NULL AND name NOT LIKE 'ticketd %'
+           ), 0)",
+    )?;
+    let mut rows = statement.query([chat_id, turn_id])?;
+    while let Some(row) = rows.next()? {
+        let text = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+        if !text.trim().is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Batched equivalent of [`Workspace::chat_settled_result`] + `input_was_handed_over`
+/// preserving input order, using 3 constant `json_each` queries and skipping assistant
+/// text payloads and Turn input lists.
+pub(crate) fn settled_statuses(
+    connection: &Connection,
+    pairs: &[(&str, &str)],
+) -> Result<Vec<SettledStatus>, Error> {
+    if pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut unique_messages: Vec<&str> = Vec::with_capacity(pairs.len());
+    let mut msg_index: HashMap<&str, usize> = HashMap::with_capacity(pairs.len());
+    for &(_, message_id) in pairs {
+        msg_index.entry(message_id).or_insert_with(|| {
+            let idx = unique_messages.len();
+            unique_messages.push(message_id);
+            idx
+        });
+    }
+
+    // 1. Validate message existence, chat ownership, and `user` role.
+    let mut msg_meta: Vec<Option<(String, ChatRole)>> = vec![None; unique_messages.len()];
+    {
+        let ids_json = serde_json::to_string(&unique_messages)?;
+        let mut statement = connection.prepare_cached(
+            "SELECT id, chat_id, role FROM chat_messages
+             WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut rows = statement.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            let id = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            if let Some(&idx) = msg_index.get(id) {
+                msg_meta[idx] = Some((row.get(1)?, super::named(row, 2)?));
+            }
+        }
+    }
+
+    let mut valid_pair = vec![false; pairs.len()];
+    let mut valid_messages: Vec<&str> = Vec::with_capacity(unique_messages.len());
+    let mut valid_msg_index: HashMap<&str, usize> = HashMap::with_capacity(unique_messages.len());
+    for (pair_idx, &(chat_id, message_id)) in pairs.iter().enumerate() {
+        let Some(&m_idx) = msg_index.get(message_id) else {
+            continue;
+        };
+        if matches!(&msg_meta[m_idx], Some((owner_chat_id, ChatRole::User)) if owner_chat_id == chat_id)
+        {
+            valid_pair[pair_idx] = true;
+            valid_msg_index.entry(message_id).or_insert_with(|| {
+                let v_idx = valid_messages.len();
+                valid_messages.push(message_id);
+                v_idx
+            });
+        }
+    }
+    if valid_messages.is_empty() {
+        return Ok(vec![SettledStatus::Missing; pairs.len()]);
+    }
+
+    // 2. Load attempts for all valid messages in rowid order per message.
+    let mut attempts_by_msg: Vec<Vec<AttemptSummary>> =
+        (0..valid_messages.len()).map(|_| Vec::new()).collect();
+    {
+        let ids_json = serde_json::to_string(&valid_messages)?;
+        let mut statement = connection.prepare_cached(
+            "SELECT message_id, delivery, turn_id, decision
+             FROM chat_submission_attempts
+             WHERE message_id IN (SELECT value FROM json_each(?1))
+             ORDER BY message_id, rowid",
+        )?;
+        let mut rows = statement.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            let msg_id = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            if let Some(&v_idx) = valid_msg_index.get(msg_id) {
+                attempts_by_msg[v_idx].push(AttemptSummary {
+                    delivery: super::named(row, 1)?,
+                    turn_id: row.get(2)?,
+                    decision: row
+                        .get::<_, Option<String>>(3)?
+                        .map(|_| super::named(row, 3))
+                        .transpose()?,
+                });
+            }
+        }
+    }
+
+    struct ResolvedMessage {
+        handed_over: bool,
+        turn_id: Option<String>,
+        no_turn_status: Option<SettledStatus>,
+    }
+    let mut resolved_msgs: Vec<ResolvedMessage> = Vec::with_capacity(valid_messages.len());
+    let mut unique_turns: Vec<String> = Vec::new();
+    let mut seen_turns: HashSet<String> = HashSet::new();
+    for attempts in &attempts_by_msg {
+        let handed_over = handed_over_of(attempts);
+        let turn_id = attempts
+            .iter()
+            .rev()
+            .find_map(|attempt| attempt.turn_id.clone());
+        let no_turn_status = if let Some(tid) = &turn_id {
+            if seen_turns.insert(tid.clone()) {
+                unique_turns.push(tid.clone());
+            }
+            None
+        } else {
+            use ChatInputStanding as Standing;
+            Some(match standing_of(attempts) {
+                Standing::Queued | Standing::Sending | Standing::Delivered => {
+                    SettledStatus::Waiting { handed_over }
+                }
+                Standing::SetAside => SettledStatus::SetAside,
+                Standing::AwaitsDecision => SettledStatus::Unconfirmed,
+            })
+        };
+        resolved_msgs.push(ResolvedMessage {
+            handed_over,
+            turn_id,
+            no_turn_status,
+        });
+    }
+
+    // 3. Load turn states + correlated completion check without reading text payloads.
+    let mut turn_info: HashMap<String, (String, ChatTurnState, bool)> =
+        HashMap::with_capacity(unique_turns.len());
+    if !unique_turns.is_empty() {
+        let turns_json = serde_json::to_string(&unique_turns)?;
+        let mut unicode_check: Vec<(String, String)> = Vec::new();
+        {
+            let mut statement = connection.prepare_cached(
+                "SELECT t.id, t.chat_id, t.state,
+                        CASE WHEN t.state = 'completed' THEN (
+                            WITH last_step(pos) AS (
+                                SELECT COALESCE(MAX(position), 0)
+                                FROM chat_tools
+                                WHERE chat_id = t.chat_id AND turn_id = t.id
+                                  AND sub_agent_id IS NULL AND name NOT LIKE 'ticketd %'
+                            )
+                            SELECT CASE
+                                WHEN EXISTS (
+                                    SELECT 1 FROM chat_messages m, last_step
+                                    WHERE m.chat_id = t.chat_id AND m.turn_id = t.id
+                                      AND m.role = 'assistant' AND m.sub_agent_id IS NULL
+                                      AND m.position > last_step.pos
+                                      AND m.complete = 0
+                                ) THEN 0
+                                WHEN EXISTS (
+                                    SELECT 1 FROM chat_messages m, last_step
+                                    WHERE m.chat_id = t.chat_id AND m.turn_id = t.id
+                                      AND m.role = 'assistant' AND m.sub_agent_id IS NULL
+                                      AND m.position > last_step.pos
+                                      AND m.text GLOB '*[!-~]*'
+                                ) THEN 1
+                                WHEN EXISTS (
+                                    SELECT 1 FROM chat_messages m, last_step
+                                    WHERE m.chat_id = t.chat_id AND m.turn_id = t.id
+                                      AND m.role = 'assistant' AND m.sub_agent_id IS NULL
+                                      AND m.position > last_step.pos
+                                      AND trim(m.text, char(9, 10, 11, 12, 13, 32)) <> ''
+                                ) THEN 2
+                                ELSE 0
+                            END
+                        ) ELSE 0 END
+                 FROM chat_turns t
+                 WHERE t.id IN (SELECT value FROM json_each(?1))",
+            )?;
+            let mut rows = statement.query([&turns_json])?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let chat_id: String = row.get(1)?;
+                let state: ChatTurnState = super::named(row, 2)?;
+                let answer_status: i64 = row.get(3)?;
+                if answer_status == 2 {
+                    unicode_check.push((id.clone(), chat_id.clone()));
+                }
+                turn_info.insert(id, (chat_id, state, answer_status == 1));
+            }
+        }
+        for (turn_id, chat_id) in unicode_check {
+            let answered = has_non_empty_final_words(connection, &chat_id, &turn_id)?;
+            if let Some(entry) = turn_info.get_mut(&turn_id) {
+                entry.2 = answered;
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(pairs.len());
+    for (pair_idx, &(chat_id, message_id)) in pairs.iter().enumerate() {
+        if !valid_pair[pair_idx] {
+            out.push(SettledStatus::Missing);
+            continue;
+        }
+        let Some(&v_idx) = valid_msg_index.get(message_id) else {
+            out.push(SettledStatus::Missing);
+            continue;
+        };
+        let resolved = &resolved_msgs[v_idx];
+        if let Some(status) = &resolved.no_turn_status {
+            out.push(status.clone());
+            continue;
+        }
+        let Some(turn_id) = &resolved.turn_id else {
+            out.push(SettledStatus::Missing);
+            continue;
+        };
+        let Some((turn_chat_id, state, answered)) = turn_info.get(turn_id) else {
+            return Err(rusqlite::Error::QueryReturnedNoRows.into());
+        };
+        if turn_chat_id != chat_id {
+            return Err(rusqlite::Error::QueryReturnedNoRows.into());
+        }
+        let status = match *state {
+            ChatTurnState::Active => SettledStatus::Waiting {
+                handed_over: resolved.handed_over,
+            },
+            ChatTurnState::Failed | ChatTurnState::Interrupted | ChatTurnState::Unknown => {
+                SettledStatus::Unanswered {
+                    turn_id: turn_id.clone(),
+                    state: *state,
+                }
+            }
+            ChatTurnState::Completed if *answered => SettledStatus::Answered {
+                turn_id: turn_id.clone(),
+            },
+            ChatTurnState::Completed => SettledStatus::Unanswered {
+                turn_id: turn_id.clone(),
+                state: *state,
+            },
+        };
+        out.push(status);
+    }
+    Ok(out)
+}
+
 fn settled(
     connection: &Connection,
     chat_id: &str,
     message_id: &str,
 ) -> Result<ChatSettledResult, Error> {
-    let message: ChatMessage = super::read_message(connection, message_id)?
-        .filter(|message| message.role == ChatRole::User)
-        .ok_or_else(|| Error::Chat("saved input is missing".to_owned()))?;
-    let owns: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE id = ?1 AND chat_id = ?2)",
-        [message_id, chat_id],
-        |row| row.get(0),
-    )?;
-    if !owns {
+    let found: Option<(String, ChatRole)> = connection
+        .prepare_cached("SELECT chat_id, role FROM chat_messages WHERE id = ?1")?
+        .query_row([message_id], |row| Ok((row.get(0)?, super::named(row, 1)?)))
+        .optional()?;
+    if !matches!(&found, Some((owner_chat_id, ChatRole::User)) if owner_chat_id == chat_id) {
         return Err(Error::Chat("saved input is missing".to_owned()));
     }
-    let Some(turn_id) = message
-        .attempts
+    let attempts = {
+        let mut statement = connection.prepare_cached(
+            "SELECT delivery, turn_id, decision FROM chat_submission_attempts
+             WHERE message_id = ?1 ORDER BY rowid",
+        )?;
+        statement
+            .query_map([message_id], |row| {
+                Ok(AttemptSummary {
+                    delivery: super::named(row, 0)?,
+                    turn_id: row.get(1)?,
+                    decision: row
+                        .get::<_, Option<String>>(2)?
+                        .map(|_| super::named(row, 2))
+                        .transpose()?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let Some(turn_id) = attempts
         .iter()
         .rev()
         .find_map(|attempt| attempt.turn_id.clone())
     else {
-        use crate::ChatInputStanding as Standing;
-        return Ok(match message.standing() {
+        use ChatInputStanding as Standing;
+        return Ok(match standing_of(&attempts) {
             // Not sent, or in flight with its evidence still to come.
             Standing::Queued | Standing::Sending | Standing::Delivered => {
                 ChatSettledResult::Waiting
@@ -506,11 +859,9 @@ fn settled(
             Standing::AwaitsDecision => ChatSettledResult::Unconfirmed,
         });
     };
-    let state: ChatTurnState = connection.query_row(
-        "SELECT state FROM chat_turns WHERE id = ?1 AND chat_id = ?2",
-        [&turn_id, chat_id],
-        |row| super::named(row, 0),
-    )?;
+    let state: ChatTurnState = connection
+        .prepare_cached("SELECT state FROM chat_turns WHERE id = ?1 AND chat_id = ?2")?
+        .query_row([&turn_id, chat_id], |row| super::named(row, 0))?;
     match state {
         ChatTurnState::Active => return Ok(ChatSettledResult::Waiting),
         ChatTurnState::Failed | ChatTurnState::Interrupted | ChatTurnState::Unknown => {

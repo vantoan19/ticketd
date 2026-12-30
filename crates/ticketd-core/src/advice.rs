@@ -7,9 +7,10 @@
 //! what came of it ([`Workspace::settle_advice`]). Times are passed in, so the caller
 //! owns the clock.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use crate::chats::addressing::{ParticipantKey, quoted};
+use crate::chats::addressing::{ParticipantKey, SettledStatus, quoted, settled_statuses};
 use crate::participation::{profile_section, saved_input};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -158,14 +159,12 @@ pub struct LeadInput {
 
 struct Stored {
     advice: Advice,
-    lead_turn_id: String,
     /// The answer is still owed to the lead: after a resume, or (`late`) because it
     /// was asked for again and came after the lead had replied.
     resumed: bool,
     late: bool,
     generation: String,
     command_id: Option<String>,
-    deadline_ms: i64,
     state: String,
 }
 
@@ -198,13 +197,11 @@ fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
             stop_unconfirmed: false,
             with_next_message: false,
         },
-        lead_turn_id: row.get(9)?,
         resumed: row.get::<_, i64>(10)? > 0,
         late: row.get::<_, i64>(10)? == LATE,
         generation: row.get(11)?,
         state: row.get(12)?,
         command_id: row.get(14)?,
-        deadline_ms: row.get::<_, Option<i64>>(15)?.unwrap_or_default(),
     })
 }
 
@@ -214,6 +211,19 @@ fn stored(connection: &Connection, filter: &str, value: &str) -> Result<Vec<Stor
     Ok(statement
         .query_map([value], stored_row)?
         .collect::<Result<_, _>>()?)
+}
+
+fn parse_advice_state(stored_state: &str, sent: bool) -> Result<AdviceState, Error> {
+    match stored_state {
+        "open" if sent => Ok(AdviceState::Asking),
+        "open" => Ok(AdviceState::Waiting),
+        "answered" => Ok(AdviceState::Answered),
+        "timed_out" => Ok(AdviceState::TimedOut),
+        "failed" => Ok(AdviceState::Failed),
+        "cancelled" => Ok(AdviceState::Cancelled),
+        "interrupted" => Ok(AdviceState::Interrupted),
+        other => Err(refused(format!("unknown advice state {other:?}"))),
+    }
 }
 
 fn chat_has_active_turn(connection: &Connection, chat_id: &str) -> Result<bool, Error> {
@@ -432,11 +442,77 @@ impl Workspace {
                     })?
                     .collect::<Result<Vec<_>, _>>()?
             };
-            rows.into_iter()
-                .map(|(advice, late, state, sent, supplied)| {
-                    workspace.finalize_advice_view(advice, late, &state, sent.as_deref(), supplied)
-                })
-                .collect()
+            let mut advices = Vec::with_capacity(rows.len());
+            let mut sents: Vec<Option<String>> = Vec::with_capacity(rows.len());
+            for (mut advice, late, state, sent, supplied) in rows {
+                advice.state = parse_advice_state(&state, sent.is_some())?;
+                advice.with_next_message = late && !supplied;
+                advices.push(advice);
+                sents.push(sent);
+            }
+            let mut check_slots: Vec<usize> = Vec::new();
+            let mut check_pairs: Vec<(&str, &str)> = Vec::new();
+            for (idx, (advice, sent)) in advices.iter().zip(&sents).enumerate() {
+                if let (Some(chat_id), Some(message), None) =
+                    (&advice.chat_id, sent.as_deref(), &advice.answer)
+                    && matches!(advice.state, AdviceState::Cancelled | AdviceState::TimedOut)
+                {
+                    check_slots.push(idx);
+                    check_pairs.push((chat_id.as_str(), message));
+                }
+            }
+            if !check_pairs.is_empty() {
+                let statuses = settled_statuses(&workspace.connection, &check_pairs)?;
+                let mut waiting_slots: Vec<(usize, String)> = Vec::new();
+                let mut waiting_chats: Vec<String> = Vec::new();
+                let mut waiting_seen: HashSet<String> = HashSet::new();
+                for (idx, status) in check_slots.into_iter().zip(statuses) {
+                    match status {
+                        SettledStatus::Unconfirmed => {
+                            advices[idx].stop_unconfirmed = true;
+                        }
+                        SettledStatus::Unanswered { state, .. } => {
+                            advices[idx].stop_unconfirmed = state == ChatTurnState::Unknown;
+                        }
+                        SettledStatus::Waiting { .. } => {
+                            if let Some(chat_id) = advices[idx].chat_id.clone() {
+                                if waiting_seen.insert(chat_id.clone()) {
+                                    waiting_chats.push(chat_id.clone());
+                                }
+                                waiting_slots.push((idx, chat_id));
+                            }
+                        }
+                        SettledStatus::Answered { .. }
+                        | SettledStatus::SetAside
+                        | SettledStatus::Missing => {}
+                    }
+                }
+                if !waiting_chats.is_empty() {
+                    let chats_json = serde_json::to_string(&waiting_chats)?;
+                    let active_by_chat: HashMap<String, bool> = {
+                        let mut statement = workspace.connection.prepare_cached(
+                            "SELECT c.id,
+                                    EXISTS(SELECT 1 FROM chat_turns t
+                                           WHERE t.chat_id = c.id AND t.state = 'active')
+                             FROM chats c
+                             WHERE c.id IN (SELECT value FROM json_each(?1))",
+                        )?;
+                        statement
+                            .query_map([&chats_json], |row| {
+                                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+                            })?
+                            .collect::<Result<_, _>>()?
+                    };
+                    for (idx, chat_id) in waiting_slots {
+                        let active = active_by_chat
+                            .get(&chat_id)
+                            .copied()
+                            .ok_or_else(|| Error::ChatNotFound(chat_id))?;
+                        advices[idx].stop_unconfirmed = active;
+                    }
+                }
+            }
+            Ok(advices)
         })
     }
 
@@ -488,16 +564,7 @@ impl Workspace {
         sent: Option<&str>,
         supplied: bool,
     ) -> Result<Advice, Error> {
-        advice.state = match stored_state {
-            "open" if sent.is_some() => AdviceState::Asking,
-            "open" => AdviceState::Waiting,
-            "answered" => AdviceState::Answered,
-            "timed_out" => AdviceState::TimedOut,
-            "failed" => AdviceState::Failed,
-            "cancelled" => AdviceState::Cancelled,
-            "interrupted" => AdviceState::Interrupted,
-            other => return Err(refused(format!("unknown advice state {other:?}"))),
-        };
+        advice.state = parse_advice_state(stored_state, sent.is_some())?;
         if let (Some(chat_id), Some(message), None) = (&advice.chat_id, sent, &advice.answer) {
             advice.stop_unconfirmed =
                 matches!(advice.state, AdviceState::Cancelled | AdviceState::TimedOut)
@@ -657,29 +724,113 @@ impl Workspace {
     /// Record what came of each open request: an answer, a failure, a timeout, or the end
     /// of the lead's own Turn without one. Returns the adviser Chats to stop.
     pub fn settle_advice(&mut self, now_ms: i64) -> Result<Vec<String>, Error> {
+        struct OpenAdvice {
+            id: String,
+            attempt: u32,
+            chat_id: Option<String>,
+            deadline_ms: i64,
+            lead_stopped: bool,
+            sent: Option<String>,
+        }
         self.in_immediate_write(|workspace| {
-            let mut stop = Vec::new();
-            for request in stored(&workspace.connection, "r.state = ?1", "open")? {
-                let id = &request.advice.id;
-                let lead_stopped: bool = workspace.connection.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM chat_turns
-                     WHERE id = ?1 AND state IN ('failed', 'interrupted'))",
-                    [&request.lead_turn_id],
-                    |row| row.get(0),
+            let rows: Vec<OpenAdvice> = {
+                let mut statement = workspace.connection.prepare_cached(
+                    "SELECT r.id, r.attempt, a.chat_id, a.deadline_ms,
+                            EXISTS(SELECT 1 FROM chat_turns
+                                   WHERE id = r.lead_turn_id AND state IN ('failed', 'interrupted')),
+                            CASE WHEN ro.outcome IS NOT NULL
+                                  AND json_valid(ro.outcome)
+                                  AND json_type(ro.outcome) = 'text'
+                                 THEN json_extract(ro.outcome, '$') END
+                     FROM advice_requests r
+                     LEFT JOIN advice_attempts a ON a.request_id = r.id AND a.number = r.attempt
+                     LEFT JOIN request_outcomes ro ON ro.id = a.command_id
+                     WHERE r.state = 'open'
+                     ORDER BY r.rowid",
                 )?;
-                if lead_stopped && request.advice.attempt == 1 {
-                    workspace.set_advice_state(id, AdviceState::Cancelled)?;
-                    stop.extend(request.advice.chat_id.clone());
+                statement
+                    .query_map([], |row| {
+                        Ok(OpenAdvice {
+                            id: row.get(0)?,
+                            attempt: row.get(1)?,
+                            chat_id: row.get(2)?,
+                            deadline_ms: row.get::<_, Option<i64>>(3)?.unwrap_or_default(),
+                            lead_stopped: row.get(4)?,
+                            sent: row.get(5)?,
+                        })
+                    })?
+                    .collect::<Result<_, _>>()?
+            };
+            if rows.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut status_slots: Vec<usize> = Vec::new();
+            let mut status_pairs: Vec<(&str, &str)> = Vec::new();
+            for (idx, row) in rows.iter().enumerate() {
+                if !(row.lead_stopped && row.attempt == 1)
+                    && let (Some(chat_id), Some(message)) =
+                        (row.chat_id.as_deref(), row.sent.as_deref())
+                {
+                    status_slots.push(idx);
+                    status_pairs.push((chat_id, message));
+                }
+            }
+            let mut statuses: Vec<Option<SettledStatus>> = vec![None; rows.len()];
+            if !status_pairs.is_empty() {
+                for (idx, status) in status_slots
+                    .into_iter()
+                    .zip(settled_statuses(&workspace.connection, &status_pairs)?)
+                {
+                    statuses[idx] = Some(status);
+                }
+            }
+            let mut stop = Vec::new();
+            for (row, status) in rows.into_iter().zip(statuses) {
+                if row.lead_stopped && row.attempt == 1 {
+                    workspace.set_advice_state(&row.id, AdviceState::Cancelled)?;
+                    stop.extend(row.chat_id);
                     continue;
                 }
-                match workspace.advice_answer(&request)? {
-                    Some(Some(answer)) => workspace.save_advice_answer(id, &answer)?,
-                    Some(None) => workspace.set_advice_state(id, AdviceState::Failed)?,
-                    None if request.advice.chat_id.is_some() && now_ms >= request.deadline_ms => {
-                        workspace.set_advice_state(id, AdviceState::TimedOut)?;
-                        stop.extend(request.advice.chat_id.clone());
+                match status {
+                    Some(SettledStatus::Answered { .. }) => {
+                        if let (Some(chat_id), Some(message)) =
+                            (row.chat_id.as_deref(), row.sent.as_deref())
+                        {
+                            match workspace.chat_settled_result(chat_id, message) {
+                                Ok(ChatSettledResult::Answered { text, .. }) => {
+                                    workspace.save_advice_answer(&row.id, &text)?;
+                                }
+                                Ok(
+                                    ChatSettledResult::Unanswered { .. }
+                                    | ChatSettledResult::SetAside,
+                                )
+                                | Err(Error::Chat(_)) => {
+                                    workspace.set_advice_state(&row.id, AdviceState::Failed)?;
+                                }
+                                Ok(ChatSettledResult::Waiting | ChatSettledResult::Unconfirmed) => {
+                                    if now_ms >= row.deadline_ms {
+                                        workspace
+                                            .set_advice_state(&row.id, AdviceState::TimedOut)?;
+                                        stop.extend(row.chat_id);
+                                    }
+                                }
+                                Err(error) => return Err(error),
+                            }
+                        }
                     }
-                    None => {}
+                    Some(
+                        SettledStatus::Unanswered { .. }
+                        | SettledStatus::SetAside
+                        | SettledStatus::Missing,
+                    ) => {
+                        workspace.set_advice_state(&row.id, AdviceState::Failed)?;
+                    }
+                    Some(SettledStatus::Waiting { .. } | SettledStatus::Unconfirmed) | None => {
+                        if row.chat_id.is_some() && now_ms >= row.deadline_ms {
+                            workspace.set_advice_state(&row.id, AdviceState::TimedOut)?;
+                            stop.extend(row.chat_id);
+                        }
+                    }
                 }
             }
             Ok(stop)

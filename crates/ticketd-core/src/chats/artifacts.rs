@@ -241,10 +241,18 @@ impl Workspace {
                     }
                 }
             }
-            for (item, payload_id) in found.iter_mut().zip(winner_payloads) {
-                if let (Some(thumb), Some(payload_id)) = (&mut item.card.thumbnail, payload_id) {
-                    thumb.target =
-                        artifacts::view::member_target(tx, &thumb.attachment_id, &payload_id, "")?;
+            let mut target_slots: Vec<usize> = Vec::new();
+            let mut target_requests: Vec<(&str, &str, &str)> = Vec::new();
+            for (idx, (item, payload_id)) in found.iter().zip(&winner_payloads).enumerate() {
+                if let (Some(thumb), Some(payload_id)) = (&item.card.thumbnail, payload_id) {
+                    target_slots.push(idx);
+                    target_requests.push((thumb.attachment_id.as_str(), payload_id.as_str(), ""));
+                }
+            }
+            let targets = artifacts::view::member_targets(tx, &target_requests)?;
+            for (idx, target) in target_slots.into_iter().zip(targets) {
+                if let Some(thumb) = &mut found[idx].card.thumbnail {
+                    thumb.target = target;
                 }
             }
             Ok(found)

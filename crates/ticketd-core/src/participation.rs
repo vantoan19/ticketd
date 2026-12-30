@@ -13,8 +13,10 @@
 //! [`Workspace::address_chat_input`] and publication is decided from committed Chat
 //! facts by [`Workspace::publish_agent_answers`].
 
+use std::collections::{HashMap, HashSet};
+
 use crate::ArtifactPin;
-use crate::chats::addressing::quoted;
+use crate::chats::addressing::{SettledStatus, quoted, settled_statuses};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
@@ -231,8 +233,7 @@ pub(super) const COLUMNS_R: &str = "r.id, r.discussion_id, r.agent_id, r.agent_n
     r.question, r.excluded, r.approved, r.question_entry_id, r.answer_entry_id, r.stopped, \
     r.generation, r.given_entry_id";
 
-pub(super) struct ViewHints<'a> {
-    pub(super) generation: &'a str,
+pub(super) struct ViewHints {
     pub(super) message_id: Option<String>,
     pub(super) was_resumed: bool,
     pub(super) resumed_turn_id: Option<String>,
@@ -1480,15 +1481,15 @@ impl Workspace {
                 return Ok(Vec::new());
             }
             let generation = crate::chats::journal::workspace_generation(&workspace.connection)?;
-            rows.into_iter()
+            let items = rows
+                .into_iter()
                 .map(
                     |(request, was_resumed, resumed_turn_id, outcome, chat_queue_paused)| {
                         let message_id =
                             outcome.and_then(|json| serde_json::from_str::<String>(&json).ok());
-                        workspace.view_with(
+                        (
                             request,
                             ViewHints {
-                                generation: &generation,
                                 message_id,
                                 was_resumed,
                                 resumed_turn_id,
@@ -1497,7 +1498,8 @@ impl Workspace {
                         )
                     },
                 )
-                .collect()
+                .collect();
+            workspace.view_many(&generation, items)
         })
     }
 
@@ -1535,32 +1537,26 @@ impl Workspace {
                 return Ok(Vec::new());
             }
             let generation = crate::chats::journal::workspace_generation(&workspace.connection)?;
-            rows.into_iter()
-                .map(
-                    |(
-                        request,
+            let mut items = Vec::with_capacity(rows.len());
+            let mut baselines = Vec::with_capacity(rows.len());
+            for (request, was_resumed, resumed_turn_id, outcome, chat_queue_paused, baseline) in
+                rows
+            {
+                let message_id =
+                    outcome.and_then(|json| serde_json::from_str::<String>(&json).ok());
+                items.push((
+                    request,
+                    ViewHints {
+                        message_id,
                         was_resumed,
                         resumed_turn_id,
-                        outcome,
                         chat_queue_paused,
-                        baseline,
-                    )| {
-                        let message_id =
-                            outcome.and_then(|json| serde_json::from_str::<String>(&json).ok());
-                        let view = workspace.view_with(
-                            request,
-                            ViewHints {
-                                generation: &generation,
-                                message_id,
-                                was_resumed,
-                                resumed_turn_id,
-                                chat_queue_paused,
-                            },
-                        )?;
-                        Ok((view, baseline))
                     },
-                )
-                .collect()
+                ));
+                baselines.push(baseline);
+            }
+            let views = workspace.view_many(&generation, items)?;
+            Ok(views.into_iter().zip(baselines).collect())
         })
     }
 
@@ -1584,108 +1580,166 @@ impl Workspace {
             })?;
         let generation = crate::chats::journal::workspace_generation(&self.connection)?;
         let message_id = outcome.and_then(|json| serde_json::from_str::<String>(&json).ok());
-        self.view_with(
-            request,
-            ViewHints {
-                generation: &generation,
-                message_id,
-                was_resumed,
-                resumed_turn_id,
-                chat_queue_paused,
-            },
-        )
+        self.view_many(
+            &generation,
+            vec![(
+                request,
+                ViewHints {
+                    message_id,
+                    was_resumed,
+                    resumed_turn_id,
+                    chat_queue_paused,
+                },
+            )],
+        )?
+        .pop()
+        .ok_or_else(|| Error::Chat("the request is unknown".to_owned()))
     }
 
-    fn view_with(&self, request: Stored, hints: ViewHints<'_>) -> Result<AgentRequest, Error> {
-        let restored = request.generation != hints.generation;
-        let open = request.answer_entry_id.is_none() && !request.stopped && !restored;
-        let mut interrupted_turn_id: Option<String> = None;
-        let state = if request.answer_entry_id.is_some() {
-            AgentRequestState::Answered
-        } else if request.stopped || restored {
-            AgentRequestState::Stopped
+    fn view_many(
+        &self,
+        generation: &str,
+        items: Vec<(Stored, ViewHints)>,
+    ) -> Result<Vec<AgentRequest>, Error> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut status_slots: Vec<usize> = Vec::new();
+        let mut status_pairs: Vec<(&str, &str)> = Vec::new();
+        for (idx, (request, hints)) in items.iter().enumerate() {
+            let restored = request.generation != generation;
+            if request.answer_entry_id.is_none()
+                && !request.stopped
+                && !restored
+                && let Some(message) = hints.message_id.as_deref()
+            {
+                status_slots.push(idx);
+                status_pairs.push((request.chat_id.as_str(), message));
+            }
+        }
+        let mut statuses: Vec<Option<SettledStatus>> = vec![None; items.len()];
+        if !status_pairs.is_empty() {
+            for (idx, status) in status_slots
+                .into_iter()
+                .zip(settled_statuses(&self.connection, &status_pairs)?)
+            {
+                statuses[idx] = Some(status);
+            }
+        }
+
+        let mut latest_turn_chats: Vec<&str> = Vec::new();
+        let mut latest_turn_seen: HashSet<&str> = HashSet::new();
+        for (idx, (request, hints)) in items.iter().enumerate() {
+            let restored = request.generation != generation;
+            let open = request.answer_entry_id.is_none() && !request.stopped && !restored;
+            let needs_latest_turn = matches!(
+                statuses[idx],
+                Some(SettledStatus::Unanswered {
+                    state: ChatTurnState::Interrupted | ChatTurnState::Unknown,
+                    ..
+                })
+            ) || (open
+                && hints.was_resumed
+                && hints.message_id.is_none()
+                && hints.resumed_turn_id.is_some());
+            if needs_latest_turn && latest_turn_seen.insert(request.chat_id.as_str()) {
+                latest_turn_chats.push(request.chat_id.as_str());
+            }
+        }
+        let latest_turns: HashMap<String, Option<String>> = if latest_turn_chats.is_empty() {
+            HashMap::new()
         } else {
-            match &hints.message_id {
-                // A resume that never left is not on its way: the person decides again.
-                None if hints.was_resumed => AgentRequestState::Unanswered,
-                None => AgentRequestState::Waiting,
-                Some(message) => match self.chat_settled_result(&request.chat_id, message) {
-                    Ok(ChatSettledResult::Waiting) => {
-                        if self.input_was_handed_over(message)? {
+            let chats_json = serde_json::to_string(&latest_turn_chats)?;
+            let mut statement = self.connection.prepare_cached(
+                "SELECT j.value,
+                        (SELECT t.id FROM chat_turns t
+                         WHERE t.chat_id = j.value
+                         ORDER BY t.position DESC LIMIT 1)
+                 FROM json_each(?1) j",
+            )?;
+            statement
+                .query_map([&chats_json], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })?
+                .collect::<Result<_, _>>()?
+        };
+
+        let mut requests = Vec::with_capacity(items.len());
+        for ((request, hints), status) in items.into_iter().zip(statuses) {
+            let restored = request.generation != generation;
+            let open = request.answer_entry_id.is_none() && !request.stopped && !restored;
+            let mut interrupted_turn_id: Option<String> = None;
+            let state = if request.answer_entry_id.is_some() {
+                AgentRequestState::Answered
+            } else if request.stopped || restored {
+                AgentRequestState::Stopped
+            } else {
+                match (&hints.message_id, status) {
+                    // A resume that never left is not on its way: the person decides again.
+                    (None, _) if hints.was_resumed => AgentRequestState::Unanswered,
+                    (None, _) => AgentRequestState::Waiting,
+                    (Some(_), Some(SettledStatus::Waiting { handed_over })) => {
+                        if handed_over {
                             AgentRequestState::Working
                         } else {
                             AgentRequestState::Waiting
                         }
                     }
-                    Ok(ChatSettledResult::Unconfirmed) => AgentRequestState::Unconfirmed,
+                    (Some(_), Some(SettledStatus::Unconfirmed)) => AgentRequestState::Unconfirmed,
                     // Settled but not yet written to the discussion.
-                    Ok(ChatSettledResult::Answered { .. }) => AgentRequestState::Working,
-                    Ok(ChatSettledResult::Unanswered { turn_id, state }) => {
+                    (Some(_), Some(SettledStatus::Answered { .. })) => AgentRequestState::Working,
+                    (Some(_), Some(SettledStatus::Unanswered { turn_id, state })) => {
                         if matches!(state, ChatTurnState::Interrupted | ChatTurnState::Unknown) {
                             interrupted_turn_id = Some(turn_id);
                         }
                         AgentRequestState::Unanswered
                     }
-                    Ok(ChatSettledResult::SetAside) | Err(Error::Chat(_)) => {
+                    (Some(_), Some(SettledStatus::SetAside | SettledStatus::Missing) | None) => {
                         AgentRequestState::Stopped
                     }
-                    Err(error) => return Err(error),
-                },
-            }
-        };
-        let interrupted = match interrupted_turn_id {
-            Some(turn_id) => self
-                .connection
-                .prepare_cached(
-                    "SELECT id = ?2 FROM chat_turns WHERE chat_id = ?1
-                     ORDER BY position DESC LIMIT 1",
-                )?
-                .query_row([&request.chat_id, &turn_id], |row| row.get::<_, bool>(0))?,
-            None => false,
-        };
-        let unsent_resume = if !interrupted
-            && open
-            && hints.was_resumed
-            && hints.message_id.is_none()
-            && let Some(resumed_turn_id) = &hints.resumed_turn_id
-        {
-            let latest_turn: Option<String> = self
-                .connection
-                .prepare_cached(
-                    "SELECT id FROM chat_turns WHERE chat_id = ?1
-                     ORDER BY position DESC LIMIT 1",
-                )?
-                .query_row([&request.chat_id], |row| row.get(0))
-                .optional()?;
-            latest_turn.as_deref() == Some(resumed_turn_id.as_str())
-        } else {
-            false
-        };
-        let resumable = interrupted || unsent_resume;
-        let paused = state == AgentRequestState::Waiting
-            && hints.message_id.is_some()
-            && match hints.chat_queue_paused {
-                Some(paused) => paused,
-                None => self
-                    .connection
-                    .prepare_cached(
-                        "SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?1 AND queue_paused = 1)",
-                    )?
-                    .query_row([&request.chat_id], |row| row.get(0))?,
+                }
             };
-        Ok(AgentRequest {
-            id: request.id,
-            discussion_id: request.discussion_id,
-            agent_id: request.agent_id,
-            agent_name: request.agent_name,
-            chat_id: request.chat_id,
-            question_entry_id: request.question_entry_id,
-            answer_entry_id: request.answer_entry_id,
-            resumable,
-            paused,
-            message_id: hints.message_id,
-            state,
-        })
+            let interrupted = match interrupted_turn_id {
+                Some(turn_id) => {
+                    latest_turns
+                        .get(&request.chat_id)
+                        .and_then(|latest| latest.as_deref())
+                        == Some(turn_id.as_str())
+                }
+                None => false,
+            };
+            let unsent_resume = if !interrupted
+                && open
+                && hints.was_resumed
+                && hints.message_id.is_none()
+                && let Some(resumed_turn_id) = &hints.resumed_turn_id
+            {
+                latest_turns
+                    .get(&request.chat_id)
+                    .and_then(|latest| latest.as_deref())
+                    == Some(resumed_turn_id.as_str())
+            } else {
+                false
+            };
+            let resumable = interrupted || unsent_resume;
+            let paused = state == AgentRequestState::Waiting
+                && hints.message_id.is_some()
+                && hints.chat_queue_paused.unwrap_or(false);
+            requests.push(AgentRequest {
+                id: request.id,
+                discussion_id: request.discussion_id,
+                agent_id: request.agent_id,
+                agent_name: request.agent_name,
+                chat_id: request.chat_id,
+                question_entry_id: request.question_entry_id,
+                answer_entry_id: request.answer_entry_id,
+                resumable,
+                paused,
+                message_id: hints.message_id,
+                state,
+            });
+        }
+        Ok(requests)
     }
 
     fn input_was_handed_over(&self, message_id: &str) -> Result<bool, Error> {
@@ -2075,17 +2129,22 @@ impl Workspace {
             )?
             .query_row([chat_id], |row| row.get(0))
             .optional()?;
+        let Some(latest_turn) = latest_turn else {
+            return Ok(Vec::new());
+        };
+        let pairs: Vec<(&str, &str)> = candidates
+            .iter()
+            .map(|message| (chat_id, message.as_str()))
+            .collect();
+        let statuses = settled_statuses(&self.connection, &pairs)?;
         let mut inputs = Vec::new();
-        for message in candidates {
-            let cut_off = match self.chat_settled_result(chat_id, &message) {
-                Ok(ChatSettledResult::Unanswered {
-                    turn_id,
-                    state: ChatTurnState::Interrupted | ChatTurnState::Unknown,
-                }) => latest_turn.as_deref() == Some(turn_id.as_str()),
-                Ok(_) | Err(Error::Chat(_)) => false,
-                Err(error) => return Err(error),
-            };
-            if cut_off {
+        for (message, status) in candidates.into_iter().zip(statuses) {
+            if let SettledStatus::Unanswered {
+                turn_id,
+                state: ChatTurnState::Interrupted | ChatTurnState::Unknown,
+            } = status
+                && turn_id == latest_turn
+            {
                 inputs.push(message);
             }
         }
@@ -2163,16 +2222,32 @@ impl Workspace {
                 })?
                 .collect::<Result<_, _>>()?
         };
+        let candidates: Vec<(String, String, String, String)> = open
+            .into_iter()
+            .filter_map(|(id, chat_id, agent_id, outcome)| {
+                let message = serde_json::from_str::<String>(&outcome).ok()?;
+                Some((id, chat_id, agent_id, message))
+            })
+            .collect();
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let statuses = self.read(|workspace| {
+            let pairs: Vec<(&str, &str)> = candidates
+                .iter()
+                .map(|(_, chat_id, _, message)| (chat_id.as_str(), message.as_str()))
+                .collect();
+            settled_statuses(&workspace.connection, &pairs)
+        })?;
         let mut published = Vec::new();
-        for (id, chat_id, agent_id, outcome) in open {
-            let Ok(message) = serde_json::from_str::<String>(&outcome) else {
-                continue;
-            };
+        for ((id, _, agent_id, _), status) in candidates.into_iter().zip(statuses) {
             // Most still wait. Only a settled one is worth the write lock.
-            let ChatSettledResult::Answered { turn_id, .. } =
-                self.chat_settled_result(&chat_id, &message)?
-            else {
-                continue;
+            let turn_id = match status {
+                SettledStatus::Answered { turn_id } => turn_id,
+                SettledStatus::Missing => {
+                    return Err(Error::Chat("saved input is missing".to_owned()));
+                }
+                _ => continue,
             };
             let answered_by_it: bool = self
                 .connection

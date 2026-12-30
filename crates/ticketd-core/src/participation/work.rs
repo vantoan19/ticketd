@@ -165,7 +165,8 @@ impl Workspace {
                     })?
                     .collect::<Result<Vec<_>, _>>()?
             };
-            let mut work = Vec::with_capacity(rows.len());
+            let mut items = Vec::with_capacity(rows.len());
+            let mut meta = Vec::with_capacity(rows.len());
             for row in rows {
                 let Some(source) = row.source else {
                     continue;
@@ -174,26 +175,42 @@ impl Workspace {
                     .outcome
                     .and_then(|json| serde_json::from_str::<String>(&json).ok());
                 let question = row.request.question.clone();
-                let request = workspace.view_with(
+                items.push((
                     row.request,
                     ViewHints {
-                        generation: &generation,
                         message_id,
                         was_resumed: row.was_resumed,
                         resumed_turn_id: row.resumed_turn_id,
                         chat_queue_paused: row.chat_queue_paused,
                     },
-                )?;
-                work.push(AgentWork {
+                ));
+                meta.push((
                     question,
-                    asked_at: row.asked_at,
-                    title: row.title,
-                    ticket_reference: row.ticket_reference,
+                    row.asked_at,
+                    row.title,
+                    row.ticket_reference,
                     source,
-                    passage: row.passage,
-                    request,
-                });
+                    row.passage,
+                ));
             }
+            let requests = workspace.view_many(&generation, items)?;
+            let work = requests
+                .into_iter()
+                .zip(meta)
+                .map(
+                    |(request, (question, asked_at, title, ticket_reference, source, passage))| {
+                        AgentWork {
+                            question,
+                            asked_at,
+                            title,
+                            ticket_reference,
+                            source,
+                            passage,
+                            request,
+                        }
+                    },
+                )
+                .collect();
             Ok(work)
         })
     }
