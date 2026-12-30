@@ -175,12 +175,17 @@ async fn an_interrupted_command_leaves_one_paged_read_and_one_record_in_its_own_
         AppReply::Error { code, .. } if code == "result_unavailable"
     ));
 
+    let before_read = workspace.change_token().unwrap();
     service.release.add_permits(1);
     let first = page(
         broker
             .clone()
             .answers(caller.clone(), read_result(id, 0))
             .await,
+    );
+    assert!(
+        workspace.change_token().unwrap() > before_read,
+        "Plugins must refresh Recent activity when a read completes"
     );
     assert_eq!(first.id, id);
     assert_eq!(first.state, CallState::Made);

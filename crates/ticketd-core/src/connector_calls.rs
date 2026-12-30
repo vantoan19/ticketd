@@ -67,6 +67,18 @@ pub(crate) const STORAGE: Storage = Storage {
         changes::LATER_NOTES_MIGRATION,
         policy::MIGRATION,
         history::MIGRATION,
+        // The changes migration replaces the read-only table. Declare tracking
+        // afterwards so existing installations also gain the activity triggers.
+        Migration {
+            id: "connectors.activity-refresh",
+            requires: &["connectors.receipts"],
+            apply: |_| Ok(()),
+            tables: &[Table::omitted(
+                "connector_calls",
+                "connector call history is kept in Workspace backups and omitted from exports",
+                crate::format::ChangeToken::Moves,
+            )],
+        },
         automation::MIGRATION,
         automation::REQUESTS_MIGRATION,
     ],
