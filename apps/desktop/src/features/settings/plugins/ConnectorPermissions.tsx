@@ -62,11 +62,14 @@ function summarize(tools: ConnectorToolSetting[]) {
   const asks = tools.filter((tool) => tool.choice === "ask").length;
   const blocked = tools.length - allowed - asks;
   const counts = [
-    allowed ? `${allowed} run without asking` : "",
-    asks ? `${asks} ask first` : "",
-    blocked ? `${blocked} are blocked` : "",
+    allowed
+      ? `${allowed} ${allowed === 1 ? "runs" : "run"} without asking`
+      : "",
+    asks ? `${asks} ${asks === 1 ? "asks" : "ask"} first` : "",
+    blocked ? `${blocked} ${blocked === 1 ? "is" : "are"} blocked` : "",
   ].filter(Boolean);
-  return `In your Chats, ${new Intl.ListFormat(undefined).format(counts)} out of ${tools.length} tools.`;
+  const total = `${tools.length} ${tools.length === 1 ? "tool" : "tools"}`;
+  return `In your Chats, ${new Intl.ListFormat(undefined).format(counts)} out of ${total}.`;
 }
 
 export function ConnectorPermissions({

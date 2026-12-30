@@ -61,7 +61,11 @@ test("a remembered choice is dated and can be taken back for one tool", async ()
 
   const row = within(screen.getByRole("radiogroup", { name: "List issues" }));
   fireEvent.click(row.getByRole("radio", { name: "Ask" }));
-  expect(await screen.findByText(/1 ask first/)).toBeTruthy();
+  expect(
+    await screen.findByText(
+      "In your Chats, 1 asks first and 1 is blocked out of 2 tools.",
+    ),
+  ).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("choose_connector_tool_settings", {
     connectorId: "linear",
     kind: "read",
@@ -69,4 +73,40 @@ test("a remembered choice is dated and can be taken back for one tool", async ()
     tool: key,
   });
   expect(screen.queryByText(/You chose Always allow in a Chat/)).toBeNull();
+});
+
+test("the summary uses singular wording as a single tool changes permission", async () => {
+  const tool = {
+    connector: "linear",
+    tool: "list_issues",
+    kind: "read",
+    revision: "f4beea9b-038b-4cd0-a3b6-3591f68b0001",
+    description: "Read issues",
+    choice: "allow",
+    review: null,
+    always_at: null,
+  };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([tool])
+    .mockResolvedValueOnce([{ ...tool, choice: "ask" }])
+    .mockResolvedValue([{ ...tool, choice: "block" }]);
+
+  render(<ConnectorPermissions connectorId="linear" />);
+  expect(
+    await screen.findByText(
+      "In your Chats, 1 runs without asking out of 1 tool.",
+    ),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Read" }));
+  const row = within(screen.getByRole("radiogroup", { name: "List issues" }));
+  fireEvent.click(row.getByRole("radio", { name: "Ask" }));
+  expect(
+    await screen.findByText("In your Chats, 1 asks first out of 1 tool."),
+  ).toBeTruthy();
+
+  fireEvent.click(row.getByRole("radio", { name: "Block" }));
+  expect(
+    await screen.findByText("In your Chats, 1 is blocked out of 1 tool."),
+  ).toBeTruthy();
 });
