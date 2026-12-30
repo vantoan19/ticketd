@@ -760,7 +760,7 @@ test('a new Workspace shows neither placeholders nor "No tickets yet" while it i
   expect(onShow("No tickets yet")).toBe(false);
 });
 
-test("Settings' way back names the view it returns to", async () => {
+test("Files opens from Context and retains the selected preview through Workspace navigation", async () => {
   const user = userEvent.setup();
   const file = {
     id: "login-file",
@@ -789,7 +789,16 @@ test("Settings' way back names the view it returns to", async () => {
     return bridgeDefault(command, args);
   }, bridge.invoke);
   render(<App />);
-  await openFiles();
+  // Settings replaces the sidebar. Resolve its current controls on every visit.
+  const openFromContext = async () => {
+    const context = within(
+      await screen.findByRole("navigation", { name: "Context" }),
+    );
+    const row = context.getByRole("button", { name: "Files" });
+    await user.click(row);
+    expect(row.getAttribute("aria-current")).toBe("page");
+  };
+  await openFromContext();
   // Shell SH-21: it said "Back to tickets" whatever the origin.
   await user.click(screen.getByRole("button", { name: "Settings" }));
   await user.click(
@@ -800,6 +809,24 @@ test("Settings' way back names the view it returns to", async () => {
     await screen.findByRole("button", { name: "login-form.html" }),
   );
   await screen.findByText("Login preview");
+  const fileMenu = await screen.findByRole("button", {
+    name: "More actions for login-form.html",
+  });
+  fireEvent.keyDown(fileMenu, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+  expect(
+    await screen.findByRole("textbox", { name: "Display name" }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await screen.findByRole("region", { name: "login-form.html" });
+
+  await user.click(screen.getByRole("button", { name: /^All tickets/ }));
+  expect(screen.queryByRole("region", { name: "login-form.html" })).toBeNull();
+  await openFromContext();
+  const previewPane = await screen.findByRole("region", {
+    name: "login-form.html",
+  });
+  expect(within(previewPane).getByText("Login preview")).toBeTruthy();
   fireEvent.scroll(document.querySelector(".attachment-list-scroll")!, {
     target: { scrollTop: 120 },
   });

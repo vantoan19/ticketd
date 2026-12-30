@@ -58,6 +58,7 @@ function mount(over: {
   setCreating?: (value: boolean) => void;
   requestChat?: (request: unknown) => void;
   unread?: number;
+  needsCount?: number;
   reload?: () => void;
   plans?: { id: string; name: string; archived: boolean }[];
   activePlan?: string;
@@ -70,7 +71,7 @@ function mount(over: {
       id: id + 1,
       read: false,
     })),
-    needsCount: 0,
+    needsCount: over.needsCount ?? 0,
     reload: over.reload ?? vi.fn(),
   } as unknown as Attention;
   const feature = {
@@ -144,6 +145,23 @@ test("Chats offers New Chat and Inbox marks everything read with Undo", async ()
   expect((setRead.mock.calls[0] as unknown[])[0]).toEqual([1, 2]);
   expect((setRead.mock.calls[0] as unknown[])[1]).toBe(true);
 });
+
+test.each(["open", "folded"] as const)(
+  "Inbox announces attention and offers keyboard read actions when the sidebar is %s",
+  (sidebar) => {
+    setPreference("sidebar", sidebar);
+    mount({ unread: 2, needsCount: 2 });
+    const inbox = screen.getByRole("button", { name: "Inbox, 2 need you" });
+    inbox.focus();
+    fireEvent.keyDown(inbox, { key: "F10", shiftKey: true });
+    const menu = screen.getByRole("menu", { name: "Inbox actions" });
+    expect(
+      within(menu)
+        .getByRole("menuitem", { name: "Mark all as read" })
+        .getAttribute("aria-disabled"),
+    ).not.toBe("true");
+  },
+);
 
 test("Inbox's Mark all as read is unavailable with nothing unread", () => {
   mount({ unread: 0 });
