@@ -1396,12 +1396,13 @@ fn reconnect_retires_changed_tools_even_if_approval_was_interrupted() {
     )
     .unwrap();
     let (staged, _) = plugins.prepare_update("harbor").unwrap();
-    let updated = plugins.add(staged, &workspace).unwrap();
-    let entry = &updated.folder.servers[0];
+    plugins.add(staged, &workspace).unwrap();
     // Approval reached disk, but the app stopped before it could resume the
     // saved binding. Reconnecting must still apply the approved changes.
     drop(workspace);
     let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    let updated = plugins.list().unwrap().pop().unwrap();
+    let entry = &updated.folder.servers[0];
     let checked = workspace
         .begin_folder_connector_sign_in(updated.clone(), entry, BTreeMap::new())
         .unwrap()
@@ -1456,7 +1457,8 @@ fn reconnect_retires_changed_tools_even_if_approval_was_interrupted() {
     plugins.add(removed, &workspace).unwrap();
     std::fs::write(&manifest, original).unwrap();
     let (restored, _) = plugins.prepare_update("harbor").unwrap();
-    let updated = plugins.add(restored, &workspace).unwrap();
+    plugins.add(restored, &workspace).unwrap();
+    let updated = plugins.list().unwrap().pop().unwrap();
     assert_eq!(updated.revision, approved.revision);
     let entry = &updated.folder.servers[0];
     let checked = workspace
