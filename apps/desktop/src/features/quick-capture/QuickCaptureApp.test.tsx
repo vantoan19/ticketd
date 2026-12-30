@@ -162,6 +162,8 @@ describe("QuickCaptureApp", () => {
     await user.click(stopButton);
     await screen.findByRole("button", { name: "Preview recording-1.mp4" });
     expect(fireEvent.contextMenu(document.body)).toBe(true);
+    // Stopping gives the keyboard back, and the recording is not saved yet.
+    expect(fireEvent.keyDown(document.body, { key: "F5" })).toBe(false);
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     await user.click(
       screen.getByRole("button", { name: "Save to Scratchpad" }),

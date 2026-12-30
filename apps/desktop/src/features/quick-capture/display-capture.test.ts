@@ -49,7 +49,11 @@ class FakeRecorder {
   }
 }
 
-const track = Object.assign(new EventTarget(), { stop: vi.fn() });
+let displaySurface = "window";
+const track = Object.assign(new EventTarget(), {
+  stop: vi.fn(),
+  getSettings: () => ({ displaySurface }),
+});
 const getDisplayMedia = vi.fn();
 
 beforeEach(() => {
@@ -96,6 +100,15 @@ test.each([
   expect(file.size).toBe(14);
   expect(reachedLimit).toBe(false);
   expect(track.stop).toHaveBeenCalled();
+});
+
+test.each([
+  ["window", "avc3"],
+  ["monitor", "avc1"],
+])("a recorded %s is written as %s", async (surface, codec) => {
+  displaySurface = surface;
+  await startDisplayRecording(MB);
+  expect(FakeRecorder.last.mimeType).toBe(`video/mp4;codecs=${codec}`);
 });
 
 test("a recording ends with the last piece that fits the upload limit", async () => {

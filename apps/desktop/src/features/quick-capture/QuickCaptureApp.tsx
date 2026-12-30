@@ -277,23 +277,22 @@ export function QuickCaptureApp({
     return () => window.clearTimeout(timer);
   }, [focusRequest]);
 
-  // Reloading the page would lose the draft and what is being captured.
+  // Reloading the page would lose the draft and its recordings.
   useEffect(() => {
-    if (!capturing) return;
-    const keep = (event: globalThis.KeyboardEvent | MouseEvent) => {
-      const reloads =
-        !("key" in event) ||
-        event.key === "F5" ||
-        ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r");
-      if (reloads) event.preventDefault();
+    const keep = (event: globalThis.KeyboardEvent) => {
+      const mod = event.ctrlKey || event.metaKey;
+      if (event.key === "F5" || (mod && event.key.toLowerCase() === "r"))
+        event.preventDefault();
     };
     window.addEventListener("keydown", keep, true);
-    // The engine's own menu offers Refresh.
+    return () => window.removeEventListener("keydown", keep, true);
+  }, []);
+  // The engine's own menu offers Refresh too, beside Copy and Paste.
+  useEffect(() => {
+    if (!capturing) return;
+    const keep = (event: Event) => event.preventDefault();
     window.addEventListener("contextmenu", keep, true);
-    return () => {
-      window.removeEventListener("keydown", keep, true);
-      window.removeEventListener("contextmenu", keep, true);
-    };
+    return () => window.removeEventListener("contextmenu", keep, true);
   }, [capturing]);
 
   // Dynamically resize the frameless native window to fit content cleanly.

@@ -28,7 +28,8 @@ const KEY_FRAME_MS = 1000;
 /**
  * MP4 plays everywhere ticketd runs; WebM is what older engines can write. avc3
  * keeps the frame size beside the frames, so a window resized while it is
- * recorded still plays; avc1 writes it once, for the first size.
+ * recorded still plays; avc1 writes it once, for the first size. A whole screen
+ * keeps its size, so it takes avc1, the kind more players know.
  */
 const RECORDING_TYPES = [
   "video/mp4;codecs=avc3",
@@ -97,7 +98,9 @@ export async function startDisplayRecording(
   const stream = await pickDisplay();
   if (!stream) return null;
   try {
-    const mimeType = RECORDING_TYPES.find((type) =>
+    const wholeScreen =
+      stream.getVideoTracks()[0]?.getSettings().displaySurface === "monitor";
+    const mimeType = RECORDING_TYPES.slice(wholeScreen ? 1 : 0).find((type) =>
       MediaRecorder.isTypeSupported(type),
     );
     const recorder = new MediaRecorder(stream, {
