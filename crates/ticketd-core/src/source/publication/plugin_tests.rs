@@ -1169,6 +1169,11 @@ fn approval_admission_failures_record_why_publication_was_not_sent() {
             "Check the Workspace before asking again.",
         ),
         (
+            super::PublicationApprovalFailure::PluginApprovalUnavailable,
+            "Could not read the saved plugin approval.",
+            "Check the installed plugin in Settings → Plugins before publishing again.",
+        ),
+        (
             super::PublicationApprovalFailure::HostUnavailable,
             "The Chat could not request publication approval.",
             "Resume the Chat in ticketd before asking again.",

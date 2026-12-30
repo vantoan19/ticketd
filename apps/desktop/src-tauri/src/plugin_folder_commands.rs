@@ -115,9 +115,28 @@ pub(crate) fn register(
     entry: ServerEntry,
     changes_recovered: bool,
 ) -> Result<(), BridgeFailure> {
+    register_from(
+        crate::open_workspace()?,
+        broker,
+        registry,
+        plugin,
+        entry,
+        changes_recovered,
+    )
+}
+
+fn register_from(
+    workspace: ticketd_core::WorkspaceGuard,
+    broker: &ReadBroker,
+    registry: &PluginRegistry,
+    plugin: ApprovedPlugin,
+    entry: ServerEntry,
+    changes_recovered: bool,
+) -> Result<(), BridgeFailure> {
     let id = ConnectorId::from_plugin(&plugin.folder, &entry.name)
         .ok_or("The plugin connector is unavailable.")?;
-    let tools = crate::open_workspace()?.folder_connector_tools(&id, &plugin.revision)?;
+    let tools = workspace.folder_connector_tools(&id, &plugin.revision)?;
+    drop(workspace);
     let _approval = registry
         .approval_lease(&plugin)
         .map_err(failure)?
@@ -136,42 +155,76 @@ pub(crate) fn register_approved(
 ) -> Result<(), BridgeFailure> {
     let mut interrupted = Vec::new();
     for plugin in registry.look().map_err(failure)? {
-        if plugin.changes_pending || plugin.removal_pending {
-            continue;
-        }
-        for entry in &plugin.folder.servers {
-            match crate::open_workspace()
-                .and_then(|workspace| workspace.folder_connector_refresh_revision(&plugin, entry))
-            {
-                Ok(Some(binding)) => {
-                    interrupted.push((plugin.clone(), entry.clone(), binding));
-                    continue;
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(
-                        error_kind = error.kind().code(),
-                        plugin_id = %plugin.folder.name,
-                        "could not read an approved plugin connector"
-                    );
-                    continue;
-                }
+        interrupted.extend(restore_connectors(
+            crate::open_workspace,
+            broker,
+            registry,
+            &plugin,
+            changes_recovered,
+        ));
+    }
+    resume_refreshes(app, broker, registry, changes_recovered, interrupted);
+    Ok(())
+}
+
+// A linked folder can be paused before startup or while Settings is open.
+// Both paths must restore the same adapters and resume interrupted refreshes.
+fn restore_connectors(
+    open: impl Fn() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error>,
+    broker: &ReadBroker,
+    registry: &PluginRegistry,
+    plugin: &ApprovedPlugin,
+    changes_recovered: bool,
+) -> Vec<(ApprovedPlugin, ServerEntry, Uuid)> {
+    let mut interrupted = Vec::new();
+    if plugin.changes_pending || plugin.removal_pending {
+        return interrupted;
+    }
+    for entry in &plugin.folder.servers {
+        let workspace = match open().and_then(|workspace| {
+            let revision = workspace.folder_connector_refresh_revision(plugin, entry)?;
+            Ok((workspace, revision))
+        }) {
+            Ok((_, Some(binding))) => {
+                interrupted.push((plugin.clone(), entry.clone(), binding));
+                continue;
             }
-            if let Err(error) = register(
-                broker,
-                registry,
-                plugin.clone(),
-                entry.clone(),
-                changes_recovered,
-            ) {
+            Ok((workspace, None)) => workspace,
+            Err(error) => {
                 tracing::warn!(
-                    error_kind = error.code,
+                    error_kind = error.kind().code(),
                     plugin_id = %plugin.folder.name,
-                    "could not load an approved plugin connector"
+                    "could not read an approved plugin connector"
                 );
+                continue;
             }
+        };
+        if let Err(error) = register_from(
+            workspace,
+            broker,
+            registry,
+            plugin.clone(),
+            entry.clone(),
+            changes_recovered,
+        ) {
+            tracing::warn!(
+                error_kind = error.code,
+                plugin_id = %plugin.folder.name,
+                "could not load an approved plugin connector"
+            );
         }
     }
+
+    interrupted
+}
+
+fn resume_refreshes(
+    app: &AppHandle,
+    broker: &Arc<ReadBroker>,
+    registry: &PluginRegistry,
+    changes_recovered: bool,
+    interrupted: Vec<(ApprovedPlugin, ServerEntry, Uuid)>,
+) {
     if !interrupted.is_empty() {
         tauri::async_runtime::spawn(refresh_approved_connectors(
             app.clone(),
@@ -181,7 +234,6 @@ pub(crate) fn register_approved(
             interrupted,
         ));
     }
-    Ok(())
 }
 
 fn refresh_approved_connectors(
@@ -582,13 +634,26 @@ fn plugin_folder_prepare_update(
 fn plugin_folder_develop(
     name: String,
     enabled: bool,
+    app: AppHandle,
     sources: State<'_, SourceRegistry>,
+    broker: State<'_, Arc<ReadBroker>>,
+    changes: State<'_, FolderChanges>,
 ) -> Result<InstalledPluginView, BridgeFailure> {
-    sources
-        .plugins()
-        .develop(&name, enabled)
-        .map(Into::into)
-        .map_err(failure)
+    let registry = sources.plugins();
+    let plugin = registry.develop(&name, enabled).map_err(failure)?;
+    if plugin.changes_pending {
+        broker.pause_plugin_approval(&name, &plugin.approval_id());
+    } else if enabled {
+        let pending = restore_connectors(
+            crate::open_workspace,
+            &broker,
+            &registry,
+            &plugin,
+            changes.0,
+        );
+        resume_refreshes(&app, &broker, &registry, changes.0, pending);
+    }
+    Ok(plugin.into())
 }
 
 #[tauri::command]
@@ -929,7 +994,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn listing_an_edited_plugin_retires_its_questions() {
+    async fn development_restores_tools_without_reviving_questions_after_a_folder_edit() {
+        use ticketd_core::connector_setup::{FolderTool, ToolKind, ToolShape};
         use ticketd_core::{Workspace, WorkspaceSession, source::ExtensionRegistry};
 
         let fixture = tempfile::tempdir().unwrap();
@@ -948,13 +1014,40 @@ mod tests {
         .unwrap();
         let registry = ExtensionRegistry::new(fixture.path().join("extensions")).plugins();
         let path = fixture.path().join("workspace.sqlite3");
-        let workspace = Workspace::open(&path).unwrap();
+        let mut workspace = Workspace::open(&path).unwrap();
         let plugin = registry
             .add(registry.prepare(&folder).unwrap(), &workspace)
             .unwrap();
+        let entry = &plugin.folder.servers[0];
+        let id = ConnectorId::from_plugin(&plugin.folder, &entry.name).unwrap();
+        let checked = workspace
+            .begin_folder_connector_sign_in(plugin.clone(), entry, BTreeMap::new())
+            .unwrap()
+            .check(vec![FolderTool {
+                shape: ToolShape {
+                    name: "find".into(),
+                    kind: ToolKind::Read,
+                    input: serde_json::json!({"type":"object"}),
+                    output: None,
+                },
+                description: "Find".into(),
+            }])
+            .unwrap();
+        workspace
+            .complete_folder_connector_sign_in(checked, &registry)
+            .unwrap();
         drop(workspace);
         let session = WorkspaceSession::for_file_with_memory_keys(path).unwrap();
-        let broker = ReadBroker::new(Arc::new(move || session.workspace()), Default::default());
+        let store = session.clone();
+        let broker = ReadBroker::new(Arc::new(move || store.workspace()), Default::default());
+        let restore = |plugin: &ApprovedPlugin| {
+            assert!(
+                restore_connectors(|| session.workspace(), &broker, &registry, plugin, true)
+                    .is_empty()
+            );
+        };
+        restore(&plugin);
+        assert_eq!(broker.tool_settings(id.as_str()).unwrap().len(), 1);
         let mut question = broker
             .watch_plugin_approval(&registry, &plugin)
             .unwrap()
@@ -968,6 +1061,11 @@ mod tests {
         let shown = look_at_installed_folders(&registry, &broker).unwrap();
         assert_eq!(shown[0].approval_id(), plugin.approval_id());
         assert!(shown[0].changes_pending);
+        assert!(broker.tool_settings(id.as_str()).unwrap().is_empty());
+        let resumed = registry.develop(&plugin.folder.name, true).unwrap();
+        assert_eq!(resumed.approval_id(), plugin.approval_id());
+        restore(&resumed);
+        assert_eq!(broker.tool_settings(id.as_str()).unwrap().len(), 1);
         assert!(
             tokio::time::timeout(std::time::Duration::from_secs(5), question.changed())
                 .await

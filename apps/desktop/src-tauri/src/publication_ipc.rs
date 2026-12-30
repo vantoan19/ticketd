@@ -171,7 +171,12 @@ async fn wait_for_approval(
             answer = ask => answer,
         },
         Some(Ok(None)) => return Some(PublicationApprovalFailure::DeclinedOrExpired),
-        Some(Err(_)) => return Some(PublicationApprovalFailure::HostUnavailable),
+        Some(Err(error)) => {
+            if let ticketd_core::plugins::FolderError::Storage(cause) = error {
+                tracing::warn!(kind = ?cause.kind(), "could not verify plugin publication approval");
+            }
+            return Some(PublicationApprovalFailure::PluginApprovalUnavailable);
+        }
     };
     approval_failure(answer)
 }
@@ -295,6 +300,21 @@ mod tests {
                 .watch_plugin_approval(&registry, &plugin)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn unreadable_plugin_approval_never_opens_a_question_or_exposes_local_paths() {
+        let failure = wait_for_approval(
+            Some(Err(std::io::Error::other("private fixture path").into())),
+            async { panic!("no approval question without a verified plugin") },
+        )
+        .await
+        .unwrap();
+        assert_eq!(failure.code(), "plugin_approval_unavailable");
+        assert_eq!(
+            failure.message(),
+            "Could not read the saved plugin approval."
         );
     }
 
