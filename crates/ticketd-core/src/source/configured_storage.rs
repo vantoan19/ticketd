@@ -519,6 +519,7 @@ fn configured_row(
             account_key: account_key.clone(),
             configuration: config,
             namespace: namespace.clone(),
+            pinned_revision: None,
         });
     Ok(ConfiguredSource {
         saved,

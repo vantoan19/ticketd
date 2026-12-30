@@ -804,7 +804,11 @@ impl Access {
             Self::Command { .. } => {
                 let mut pinned = source.clone();
                 pinned.permitted_env = Default::default();
-                pinned.credential_binding = None;
+                // Keep the source check at process startup even though this
+                // command cannot adopt replacement credentials.
+                if let Some(binding) = &mut pinned.credential_binding {
+                    binding.pinned_revision = Some(source.revision.clone());
+                }
                 std::borrow::Cow::Owned(pinned)
             }
             Self::Window | Self::Shell | Self::Repeat(_) => std::borrow::Cow::Borrowed(source),

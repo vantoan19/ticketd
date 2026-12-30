@@ -41,13 +41,32 @@ pub(super) struct CredentialBinding {
     pub(super) account_key: String,
     pub(super) configuration: String,
     pub(super) namespace: Option<String>,
+    pub(super) pinned_revision: Option<String>,
 }
 
 impl CredentialBinding {
+    pub(super) fn current(&self, id: &str) -> bool {
+        self.read_current(id, |_, _| Ok(()))
+            .is_ok_and(|current| current.is_some())
+    }
+
     pub(super) fn replacement(
         &self,
         id: &str,
     ) -> Result<Option<(References, String)>, crate::Error> {
+        if self.pinned_revision.is_some() {
+            return Ok(None);
+        }
+        self.read_current(id, |db, revision| {
+            Ok((Keys::source_references(db, id)?, revision))
+        })
+    }
+
+    fn read_current<T>(
+        &self,
+        id: &str,
+        read: impl FnOnce(&rusqlite::Connection, String) -> Result<T, crate::Error>,
+    ) -> Result<Option<T>, crate::Error> {
         let current = crate::workspace_storage::try_open_current(
             &self.path,
             OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -59,7 +78,8 @@ impl CredentialBinding {
                     "SELECT revision FROM source_connections WHERE id = ?1
                         AND provider = ?2 AND site = ?3 AND configuration = ?4
                         AND credential_namespace IS ?5 AND account_key = ?6
-                        AND json_extract(derived_configuration, '$.ticketd_plugin_owner') IS ?7",
+                        AND json_extract(derived_configuration, '$.ticketd_plugin_owner') IS ?7
+                        AND (?8 IS NULL OR revision = ?8)",
                     rusqlite::params![
                         id,
                         self.provider,
@@ -67,14 +87,13 @@ impl CredentialBinding {
                         self.configuration,
                         self.namespace,
                         self.account_key,
-                        self.plugin_owner
+                        self.plugin_owner,
+                        self.pinned_revision
                     ],
                     |row| row.get(0),
                 )
                 .optional()?;
-            revision
-                .map(|revision| Ok((Keys::source_references(db, id)?, revision)))
-                .transpose()
+            revision.map(|revision| read(db, revision)).transpose()
         })
     }
 }

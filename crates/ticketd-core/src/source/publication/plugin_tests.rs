@@ -869,6 +869,60 @@ fn unproven_plugin_creation_replies_leave_publication_unconfirmed() {
 }
 
 #[test]
+fn disconnect_between_preflight_and_dispatch_prevents_a_new_program_start() {
+    let tracker = Tracker::new();
+    let store = || Workspace::open(tracker.root.path().join("workspace.sqlite3"));
+    let (mut workspace, registry) = open(tracker.root.path());
+    let engine = registry.engine().unwrap();
+    connect(&mut workspace, &registry, &tracker.connection);
+    let caller = chat_caller(&mut workspace, &tracker);
+    let chat_id = caller.chat_id.clone();
+    let start = workspace
+        .prepare_command_publication(
+            &engine,
+            &registry,
+            command(&tracker, &tracker.reference),
+            caller,
+        )
+        .unwrap();
+    approve(&mut workspace, &chat_id, &start.approval.unwrap());
+    let workspace_path = tracker.root.path().join("workspace.sqlite3");
+    let connection = tracker.connection.clone();
+    let registry_for_disconnect = ExtensionRegistry::new(tracker.root.path().join("extensions"));
+    let start_log = tracker.data.join("program-starts");
+    let log_after_disconnect = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let log = log_after_disconnect.clone();
+    ON_CHECKPOINT.set(Some(Box::new(move |stage| {
+        if stage == "before" {
+            Workspace::open(&workspace_path)
+                .unwrap()
+                .remove_source_connection_with_registry(&registry_for_disconnect, &connection)
+                .unwrap();
+            *log.borrow_mut() = Some(fs::read_to_string(&start_log).unwrap());
+        }
+    })));
+    let result = start
+        .publication
+        .publish(store, &engine, || false, admit_write);
+    ON_CHECKPOINT.set(None);
+
+    assert!(matches!(
+        result,
+        Err(crate::Error::Publication(
+            super::PublicationError::Failed { .. }
+        ))
+    ));
+    assert_eq!(
+        fs::read_to_string(tracker.data.join("program-starts")).unwrap(),
+        log_after_disconnect
+            .take()
+            .expect("the source was disconnected"),
+    );
+    assert!(tracker.requests().is_empty());
+    registry.shutdown();
+}
+
+#[test]
 fn a_full_question_queue_records_why_publication_was_not_sent() {
     use crate::connector_calls::{ChangeOwner, ConnectorOutcome};
 
@@ -898,21 +952,39 @@ fn a_full_question_queue_records_why_publication_was_not_sent() {
         )
         .unwrap();
     let id = start.approval.unwrap().call_id;
-    start
-        .publication
-        .finish_without_approval(
-            store,
-            || false,
-            super::PublicationApprovalFailure::QuestionQueueFull,
+    let joined = workspace
+        .prepare_command_publication(
+            &engine,
+            &registry,
+            command(&tracker, &tracker.reference),
+            super::PublicationCaller {
+                chat_id: owner.chat_id.clone(),
+                participant_id: None,
+                advice_lead_chat_id: None,
+                run_id: None,
+                agent_id: None,
+            },
         )
         .unwrap();
+    assert!(joined.approval.is_none());
+    let failure = super::PublicationApprovalFailure::QuestionQueueFull;
+    assert_eq!(failure.code(), "question_queue_full");
+    start
+        .publication
+        .finish_without_approval(store, || false, failure)
+        .unwrap();
+
+    let reason = "This Chat already has eight open questions.";
+    assert!(matches!(
+        joined.publication.publish(store, &engine, || false, admit_write),
+        Err(crate::Error::Source(crate::source::SourceError::NotSent(message))) if message == reason
+    ));
 
     let workspace = store().unwrap();
     let receipt = workspace
         .connector_change_receipt(&owner.chat_id, &turn, id)
         .unwrap()
         .unwrap();
-    let reason = "This Chat already has eight open questions.";
     assert_eq!(receipt.summary.outcome, ConnectorOutcome::NotMade);
     assert_eq!(receipt.summary.why.as_deref(), Some(reason));
     let record = workspace

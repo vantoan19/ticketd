@@ -97,11 +97,7 @@ impl SourceConnection {
     pub(super) fn program_binding(&self) -> Option<Arc<dyn Fn() -> bool + Send + Sync>> {
         let binding = self.binding.clone()?;
         let id = self.id.clone()?;
-        Some(Arc::new(move || {
-            binding
-                .replacement(&id)
-                .is_ok_and(|current| current.is_some())
-        }))
+        Some(Arc::new(move || binding.current(&id)))
     }
 
     pub(super) fn draft_settings(&self, raw: &ConfigValues) -> ConfigValues {

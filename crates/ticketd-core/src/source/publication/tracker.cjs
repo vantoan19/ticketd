@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const data = (name) => path.join(process.env.PLUGIN_DATA, name);
+fs.appendFileSync(data("program-starts"), "started\n");
 const mode = () =>
   fs.existsSync(data("mode")) ? fs.readFileSync(data("mode"), "utf8") : "";
 const fields = {
