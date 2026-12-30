@@ -113,7 +113,7 @@ fn installed_plugin_check_requires_open_desktop_for_names_and_approved_paths() {
     let extensions = root.path().join("extensions");
     let registry = ticketd_core::source::ExtensionRegistry::new(extensions.clone()).plugins();
     let workspace = root.path().join("workspace.sqlite3");
-    let opened = ticketd_core::Workspace::open(&root.path().join("approval.sqlite3")).unwrap();
+    let opened = ticketd_core::Workspace::open(root.path().join("approval.sqlite3")).unwrap();
     registry
         .add(registry.prepare(&folder).unwrap(), &opened)
         .unwrap();
