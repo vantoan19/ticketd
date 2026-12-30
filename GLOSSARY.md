@@ -210,7 +210,9 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Connector** (Plugins): An integration that gives Agents tools for a service and has its own device-local sign-in. Built-in Connectors come with ticketd.
 
-**Plugin**: An Agent Plugins folder a person can add that declares Connectors, a Ticket source, or both.
+**Plugin**: An integration in the Agent Plugins format that declares Connectors, a Ticket source, or both. A person can add it from a bundle or link a folder for development.
+
+**Plugin bundle**: A single ZIP file (`.ticketd-plugin` or `.zip`) containing one Plugin. Once approved, the installed Plugin is independent of that file.
 
 **Connector sign-in**: One checked connection per Connector on this computer. It can identify a service account or verify access to a hosted server. Its saved key or browser grant lives in the operating system keychain, or in memory for the current session on Linux without Secret Service.
 

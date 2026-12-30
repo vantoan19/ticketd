@@ -1,8 +1,12 @@
-use std::{ffi::OsString, io::Write, path::Path};
+use std::{
+    ffi::OsString,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 use ticketd_core::{
     app_channel::{self, AppReply, CallerClaims, SessionSecret},
-    plugins::{CheckReport, CheckTarget},
+    plugins::{CheckReport, CheckTarget, bundle},
     source::ExtensionRegistry,
     terminal_ipc::{TerminalIpcError, endpoint_path_for_workspace, load_endpoint_metadata},
 };
@@ -18,6 +22,23 @@ impl std::fmt::Display for FailedCheck {
 
 impl std::error::Error for FailedCheck {}
 
+pub(crate) fn pack(
+    output: &mut impl Write,
+    folder: &Path,
+    file: Option<PathBuf>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let report = bundle::inspect_folder(folder)?;
+    let path = file.unwrap_or_else(|| PathBuf::from(format!("{}.ticketd-plugin", report.name)));
+    bundle::pack(folder, &path)?;
+    let result = serde_json::json!({
+        "name": report.name,
+        "path": path.to_string_lossy(),
+        "warnings": report.warnings
+    });
+    writeln!(output, "{result}")?;
+    Ok(())
+}
+
 pub(crate) fn check(
     output: &mut impl Write,
     origin: &super::Origin,
@@ -25,38 +46,26 @@ pub(crate) fn check(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let registry = ExtensionRegistry::device()?;
     let path = Path::new(&target);
-    // Bare names select an approval even if the working directory has a folder
-    // with the same name. Use an explicit path to select that folder.
-    let installed =
-        if path.is_absolute() || path.parent().is_some_and(|parent| parent != Path::new("")) {
-            let folder = std::path::absolute(path)?;
-            if !registry.plugins().has_approved_folder(&folder)? {
-                let report = ticketd_core::plugins::read(&folder, &registry)?;
-                writeln!(output, "{}", serde_json::to_string(&report)?)?;
-                return Ok(());
-            }
-            CheckTarget::Folder(folder)
-        } else {
-            // Accept the existing bare relative-folder syntax if no approval has
-            // this exact name. An explicit ./ path can always disambiguate.
-            let name = target
-                .into_string()
-                .map_err(|_| "Use an explicit path to select this folder.")?;
-            let selector = CheckTarget::Name(name.clone());
-            let folder = Path::new(&name);
-            if !registry.plugins().has_check_name(&name)? && folder.is_dir() {
-                let folder = std::path::absolute(folder)?;
-                if registry.plugins().has_approved_folder(&folder)? {
-                    CheckTarget::Folder(folder)
-                } else {
-                    let report = ticketd_core::plugins::read(&folder, &registry)?;
-                    writeln!(output, "{}", serde_json::to_string(&report)?)?;
-                    return Ok(());
-                }
-            } else {
-                selector
-            }
-        };
+    // A bundle always gets a static check, even if its plugin is installed.
+    // A bare name selects an approval before a same-named folder.
+    let archive = bundle::is_bundle(path) && path.is_file();
+    let explicit =
+        path.is_absolute() || path.parent().is_some_and(|parent| parent != Path::new(""));
+    let installed = if !archive
+        && !explicit
+        && let Some(name) = path.to_str()
+        && (!path.is_dir() || registry.plugins().has_check_name(name)?)
+    {
+        CheckTarget::Name(name.to_owned())
+    } else {
+        let path = std::path::absolute(path)?;
+        if archive || !registry.plugins().has_approved_folder(&path)? {
+            let report = ticketd_core::plugins::read(&path, &registry)?;
+            writeln!(output, "{}", serde_json::to_string(&report)?)?;
+            return Ok(());
+        }
+        CheckTarget::Folder(path)
+    };
     let workspace = match ticketd_core::test_workspace_env() {
         Some(path) => path,
         None => ticketd_core::default_workspace_path()?,

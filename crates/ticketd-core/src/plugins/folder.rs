@@ -90,6 +90,8 @@ pub struct Tickets {
 
 #[derive(Debug, thiserror::Error)]
 pub enum FolderError {
+    #[error("Cannot use this plugin bundle. {0}")]
+    Bundle(String),
     #[error("plugin.json: {0}")]
     Refused(String),
     #[error("No usable server in mcp.json. {0}")]
@@ -109,8 +111,26 @@ pub(super) fn manifest_id(folder: &Path) -> Option<String> {
     Some(name.replace('.', "-"))
 }
 
-pub fn read(folder: &Path, registry: &ExtensionRegistry) -> Result<Folder, FolderError> {
-    inspect(folder, |id| registry.registration_exists(id))
+pub fn read(path: &Path, registry: &ExtensionRegistry) -> Result<Folder, FolderError> {
+    if super::bundle::is_bundle(path) && path.is_file() {
+        let extracted = unpack_bundle(path)?;
+        // A downloaded replacement can share the name of an installed plugin.
+        return super::bundle::inspect_folder(extracted.path());
+    }
+    inspect(path, |id| registry.registration_exists(id))
+}
+
+pub(super) fn unpack_bundle(path: &Path) -> Result<tempfile::TempDir, FolderError> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("ticketd-plugin-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let extracted = builder.tempdir()?;
+    super::bundle::unpack(path, extracted.path())?;
+    Ok(extracted)
 }
 
 pub(super) fn inspect(

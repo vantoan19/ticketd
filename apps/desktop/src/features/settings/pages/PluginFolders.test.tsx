@@ -397,6 +397,132 @@ test.each([false, true])(
   },
 );
 
+const bundle = {
+  ...directory,
+  origin: "/downloads/harbor.ticketd-plugin",
+  bundle: true,
+};
+
+test("choosing a bundle shows what will be installed before explicit approval", async () => {
+  let added = false;
+  vi.mocked(open).mockResolvedValue(bundle.origin);
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [];
+      case "list_plugin_folders":
+        return added ? [bundle] : [];
+      case "plugin_folder_prepare":
+        return { ...bundle, id: "bundle-review" };
+      case "plugin_folder_approve":
+        added = true;
+        return bundle;
+      default:
+        throw new Error(command);
+    }
+  });
+
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Choose bundle…" }),
+  );
+  const review = within(
+    await screen.findByRole("dialog", { name: "Add Harbor?" }),
+  );
+  expect(open).toHaveBeenCalledWith(
+    expect.objectContaining({
+      directory: false,
+      multiple: false,
+      filters: [
+        expect.objectContaining({ extensions: ["ticketd-plugin", "zip"] }),
+      ],
+    }),
+  );
+  expect(invoke).toHaveBeenCalledWith("plugin_folder_prepare", {
+    folder: bundle.origin,
+  });
+  expect(review.getByText(/Harbor Software/)).toBeTruthy();
+  expect(review.getByText("read_customer")).toBeTruthy();
+  expect(review.getByText(bundle.origin)).toBeTruthy();
+  expect(review.queryByText(/folder/i)).toBeNull();
+  expect(added).toBe(false);
+  fireEvent.click(review.getByRole("button", { name: "Add plugin" }));
+  expect(
+    await screen.findByRole("button", { name: "Open Harbor" }),
+  ).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("plugin_folder_approve", {
+    id: "bundle-review",
+  });
+});
+
+test("an installed bundle takes updates from a new file and shows the changes before approval", async () => {
+  let approved = false;
+  const replacement = {
+    ...bundle,
+    origin: "/downloads/harbor-v2.zip",
+    folder: { ...directory.folder, version: "2.0" },
+    revision: "revision-two",
+  };
+  vi.mocked(open).mockResolvedValue(replacement.origin);
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [];
+      case "list_plugin_folders":
+        return [approved ? replacement : bundle];
+      case "plugin_folder_prepare":
+        return {
+          ...replacement,
+          id: "bundle-update",
+          update: {
+            changed_files: 3,
+            servers: [
+              {
+                name: "crm",
+                new_tools: [],
+                changed_tools: ["read_customer"],
+                removed_tools: [],
+                added_hosts: ["new.harbor.test"],
+                removed_hosts: [],
+                command: null,
+              },
+            ],
+          },
+        };
+      case "plugin_folder_approve":
+        approved = true;
+        return replacement;
+      default:
+        throw new Error(command);
+    }
+  });
+
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+  expect(screen.queryByRole("switch", { name: "Development mode" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Show folder|Look for updates/ }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Choose bundle…" }));
+  const review = within(
+    await screen.findByRole("dialog", { name: "Approve changes to Harbor?" }),
+  );
+  expect(invoke).toHaveBeenCalledWith("plugin_folder_prepare", {
+    folder: replacement.origin,
+  });
+  expect(review.getByText("3 files changed")).toBeTruthy();
+  expect(review.getByText("Changed tools · Blocked")).toBeTruthy();
+  expect(review.getByText("new.harbor.test")).toBeTruthy();
+  expect(review.queryByText(/Nothing starts before/)).toBeNull();
+  expect(approved).toBe(false);
+  fireEvent.click(review.getByRole("button", { name: "Approve changes" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(invoke).toHaveBeenCalledWith("plugin_folder_approve", {
+    id: "bundle-update",
+  });
+  expect(await screen.findByText(/Version 2.0/)).toBeTruthy();
+});
+
 test("choosing a folder discloses its publisher, address and tools before approval, then requires explicit Connect", async () => {
   let added = false;
   let connected = false;
@@ -436,6 +562,9 @@ test("choosing a folder discloses its publisher, address and tools before approv
     await screen.findByRole("dialog", { name: "Add Harbor?" }),
   );
   expect(review.getByText(/Harbor Software/)).toBeTruthy();
+  expect(open).toHaveBeenCalledWith(
+    expect.objectContaining({ directory: true }),
+  );
   expect(review.getByText("https://mcp.harbor.test/team")).toBeTruthy();
   expect(review.getByText("read_customer")).toBeTruthy();
   await waitFor(() =>
@@ -592,59 +721,62 @@ test.each(["no sign-in", "an API key"])(
   },
 );
 
-test("dropping another folder on installed plugins opens its review", async () => {
-  vi.stubGlobal("__TAURI_INTERNALS__", {});
-  onDragDropEvent.mockResolvedValue(() => undefined);
-  const nextFolder = "/fixtures/archive";
-  vi.mocked(invoke).mockImplementation(async (command) => {
-    switch (command) {
-      case "list_plugin_connectors":
-        return [connector];
-      case "list_plugin_folders":
-        return [directory];
-      case "plugin_folder_prepare":
-        return {
-          ...directory,
-          id: "archive-preview",
-          origin: nextFolder,
-          folder: { ...directory.folder, display_name: "Archive" },
-        };
-      case "plugin_folder_cancel":
-        return null;
-      default:
-        throw new Error(command);
-    }
-  });
+test.each(["/fixtures/archive", "/fixtures/archive.zip"])(
+  "dropping %s on installed plugins opens its review",
+  async (nextFolder) => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    onDragDropEvent.mockResolvedValue(() => undefined);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      switch (command) {
+        case "list_plugin_connectors":
+          return [connector];
+        case "list_plugin_folders":
+          return [directory];
+        case "plugin_folder_prepare":
+          return {
+            ...directory,
+            id: "archive-preview",
+            origin: nextFolder,
+            bundle: nextFolder.endsWith(".zip"),
+            folder: { ...directory.folder, display_name: "Archive" },
+          };
+        case "plugin_folder_cancel":
+          return null;
+        default:
+          throw new Error(command);
+      }
+    });
 
-  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
-  const installed = await screen.findByRole("list", { name: "Your plugins" });
-  installed.getBoundingClientRect = () => new DOMRect(0, 0, 300, 64);
-  await waitFor(() => expect(onDragDropEvent).toHaveBeenCalledOnce());
-  const [drop] = onDragDropEvent.mock.calls[0] ?? [];
-  if (!drop) throw new Error("Expected the native drop handler");
-  drop({
-    event: "tauri://drag-drop",
-    id: 1,
-    payload: {
-      type: "drop",
-      paths: [nextFolder],
-      position: new PhysicalPosition(30, 30),
-    },
-  });
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+    const installed = await screen.findByRole("list", { name: "Your plugins" });
+    installed.getBoundingClientRect = () => new DOMRect(0, 0, 300, 64);
+    await waitFor(() => expect(onDragDropEvent).toHaveBeenCalledOnce());
+    const [drop] = onDragDropEvent.mock.calls[0] ?? [];
+    if (!drop) throw new Error("Expected the native drop handler");
+    drop({
+      event: "tauri://drag-drop",
+      id: 1,
+      payload: {
+        type: "drop",
+        paths: [nextFolder],
+        position: new PhysicalPosition(30, 30),
+      },
+    });
 
-  const review = within(
-    await screen.findByRole("dialog", { name: "Add Archive?" }),
-  );
-  expect(invoke).toHaveBeenCalledWith("plugin_folder_prepare", {
-    folder: nextFolder,
-  });
-  fireEvent.click(review.getByRole("button", { name: "Cancel" }));
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Add plugin" }),
-    ),
-  );
-});
+    const review = within(
+      await screen.findByRole("dialog", { name: "Add Archive?" }),
+    );
+    expect(invoke).toHaveBeenCalledWith("plugin_folder_prepare", {
+      folder: nextFolder,
+    });
+    fireEvent.click(review.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Add plugin" }),
+      ),
+    );
+  },
+);
 
 test("a queued CLI request shows program facts and cancels without approving", async () => {
   vi.stubGlobal("__TAURI_INTERNALS__", {});
@@ -708,7 +840,9 @@ test("a queued CLI request shows program facts and cancels without approving", a
   const review = within(
     await screen.findByRole("dialog", { name: "Add Postbox?" }),
   );
-  expect(review.getByText(/A command asked to add this plugin/)).toBeTruthy();
+  expect(
+    review.getByText(/This request came from outside ticketd/),
+  ).toBeTruthy();
   expect(
     review.getByText(/with access to your files and the network/),
   ).toBeTruthy();
@@ -1069,7 +1203,7 @@ test("confirmed removal returns to the list before close autofocus", async () =>
     expect(invoke).toHaveBeenCalledWith("plugin_folder_remove", {
       confirmation: preview,
     });
-    expect(screen.getByRole("button", { name: "Choose folder…" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose bundle…" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Remove plugin…" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open Harbor" })).toBeNull();
   } finally {
@@ -1080,7 +1214,7 @@ test("confirmed removal returns to the list before close autofocus", async () =>
   }
   await waitFor(() =>
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Choose folder…" }),
+      screen.getByRole("button", { name: "Choose bundle…" }),
     ),
   );
 });

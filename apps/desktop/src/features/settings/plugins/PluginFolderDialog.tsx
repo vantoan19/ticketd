@@ -21,62 +21,87 @@ import {
   type InstalledPlugin,
   type PluginFolderPreview,
 } from "@/lib/api/plugin-folders";
+import { droppedPlugin } from "./plugin-drop";
 import { PluginFolderContents } from "./PluginFolderContents";
+
+type Choice = "bundle" | "folder";
+type Request = { folder: string } | { choice: Choice };
 
 export function PluginFolderDrop({
   enabled,
   busy = false,
   opener,
+  folderOpener,
+  bundleOnly = false,
   onChoose,
   onDrop,
 }: {
   enabled: boolean;
   busy?: boolean;
   opener?: RefObject<HTMLButtonElement | null>;
-  onChoose: () => void;
+  folderOpener?: RefObject<HTMLButtonElement | null>;
+  bundleOnly?: boolean;
+  onChoose: (choice: Choice, button: HTMLButtonElement) => void;
   onDrop: (paths: string[]) => void;
 }) {
   const target = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState(false);
   useNativeFileDrop(target, enabled && !busy, onDrop, setOver);
   return (
-    <div
-      ref={target}
-      className="attachment-dropzone plugin-folder-drop"
-      data-over={(enabled && !busy && over) || undefined}
-    >
-      <DesktopIcon name="Folder" />
-      <div className="min-w-0">
-        <p className="text-sm font-medium">Drop a plugin’s folder here</p>
-        <p className="text-xs text-muted-foreground">
-          You see what it does before it’s added.
-        </p>
-      </div>
-      <Button
-        ref={opener}
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={busy}
-        onClick={onChoose}
+    <>
+      <div
+        ref={target}
+        className="attachment-dropzone plugin-folder-drop"
+        data-over={(enabled && !busy && over) || undefined}
       >
-        Choose folder…
-      </Button>
-    </div>
+        <DesktopIcon name="Package" />
+        <div className="min-w-0">
+          <p className="text-sm font-medium">Drop a plugin bundle here</p>
+          <p className="text-xs text-muted-foreground">
+            .ticketd-plugin or .zip · Review before approval
+          </p>
+        </div>
+        <Button
+          ref={opener}
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={(event) => onChoose("bundle", event.currentTarget)}
+        >
+          Choose bundle…
+        </Button>
+      </div>
+      {!bundleOnly && (
+        <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+          Developing a plugin?
+          <Button
+            ref={folderOpener}
+            type="button"
+            variant="ghost"
+            size="compact"
+            disabled={busy}
+            onClick={(event) => onChoose("folder", event.currentTarget)}
+          >
+            Choose folder…
+          </Button>
+        </div>
+      )}
+    </>
   );
 }
 
-type Request = { folder: string } | { choice: true };
-
 export function PluginFolderDialog({
   request,
-  command = false,
+  external = false,
+  replacing,
   returnFocus,
   onClose,
   onAdded,
 }: {
   request?: Request | undefined;
-  command?: boolean;
+  external?: boolean;
+  replacing?: InstalledPlugin | undefined;
   returnFocus?: RefObject<HTMLButtonElement | null> | undefined;
   onClose: () => void;
   onAdded: (plugin: InstalledPlugin) => void;
@@ -87,6 +112,7 @@ export function PluginFolderDialog({
   const [busy, setBusy] = useState(false);
   const [reviewAgain, setReviewAgain] = useState(false);
   const chooser = useRef<HTMLButtonElement>(null);
+  const folderChooser = useRef<HTMLButtonElement>(null);
   const canceledChooser = useRef<HTMLButtonElement | null>(null);
   const busyRef = useRef(false);
   const mounted = useRef(false);
@@ -113,7 +139,7 @@ export function PluginFolderDialog({
     if (busy) return;
     const button = canceledChooser.current;
     canceledChooser.current = null;
-    if (!open || !button?.isConnected || chooser.current !== button) return;
+    if (!open || !button?.isConnected) return;
 
     // Wait until the chooser is enabled. A newer focus target takes precedence.
     const active = document.activeElement;
@@ -142,10 +168,15 @@ export function PluginFolderDialog({
   }
 
   async function prepare(next: Request) {
-    await run("read the plugin folder", async () => {
-      const button = chooser.current;
+    await run("read the plugin", async () => {
+      const button =
+        "choice" in next && next.choice === "folder" && !preview
+          ? folderChooser.current
+          : chooser.current;
       const path =
-        "folder" in next ? next.folder : await pluginFoldersClient.choose();
+        "folder" in next
+          ? next.folder
+          : await pluginFoldersClient.choose(next.choice);
       if (!mounted.current) return;
       if (!path) {
         if ("choice" in next) canceledChooser.current = button;
@@ -155,11 +186,26 @@ export function PluginFolderDialog({
       if (previous) {
         await pluginFoldersClient.cancel(previous.id);
         staged.current = null;
-        if (mounted.current) setPreview(null);
       }
+      if (!mounted.current) return;
+      setPreview(null);
       const prepared = await pluginFoldersClient.prepare(path);
       if (!mounted.current) {
         await pluginFoldersClient.cancel(prepared.id);
+        return;
+      }
+      if (
+        replacing &&
+        (!prepared.bundle ||
+          !prepared.update ||
+          prepared.folder.name !== replacing.folder.name)
+      ) {
+        await pluginFoldersClient.cancel(prepared.id);
+        setFailure({
+          ...describeFailure(null, "update the plugin"),
+          title: `Choose a bundle for ${replacing.folder.display_name}.`,
+          sentence: "The selected plugin doesn’t match the installed one.",
+        });
         return;
       }
       staged.current = prepared;
@@ -169,7 +215,7 @@ export function PluginFolderDialog({
   }
 
   async function close() {
-    await run("cancel adding the plugin", async () => {
+    await run("cancel the plugin review", async () => {
       if (staged.current) await pluginFoldersClient.cancel(staged.current.id);
       staged.current = null;
       if (mounted.current) setOpen(false);
@@ -177,32 +223,46 @@ export function PluginFolderDialog({
   }
 
   async function approve() {
-    await run("add the plugin", async () => {
-      const pending = staged.current;
-      if (!pending) return;
-      staged.current = null;
-      try {
-        approved.current = await pluginFoldersClient.approve(pending.id);
-      } catch (reason) {
-        const installed = await pluginFoldersClient.list().catch(() => []);
-        approved.current =
-          installed.find(
-            (plugin) =>
-              plugin.folder.name === pending.folder.name &&
-              plugin.origin === pending.origin &&
-              plugin.revision === pending.revision,
-          ) ?? null;
-        if (!approved.current) {
-          void pluginFoldersClient.cancel(pending.id).catch(() => undefined);
-          if (mounted.current) setReviewAgain(true);
-          throw reason;
+    await run(
+      preview?.update ? "update the plugin" : "add the plugin",
+      async () => {
+        const pending = staged.current;
+        if (!pending) return;
+        staged.current = null;
+        try {
+          approved.current = await pluginFoldersClient.approve(pending.id);
+        } catch (reason) {
+          const installed = await pluginFoldersClient.list().catch(() => []);
+          approved.current =
+            installed.find(
+              (plugin) =>
+                plugin.folder.name === pending.folder.name &&
+                plugin.origin === pending.origin &&
+                plugin.revision === pending.revision &&
+                !plugin.changes_pending,
+            ) ?? null;
+          if (!approved.current) {
+            void pluginFoldersClient.cancel(pending.id).catch(() => undefined);
+            if (mounted.current) setReviewAgain(true);
+            throw reason;
+          }
         }
-      }
-      if (mounted.current) setOpen(false);
-    });
+        if (mounted.current) setOpen(false);
+      },
+    );
   }
 
-  const chooseAnother = () => void prepare({ choice: true });
+  const chooseAnother = () =>
+    void prepare({ choice: preview?.bundle ? "bundle" : "folder" });
+  const update = preview?.update;
+  const requested =
+    external && request && "folder" in request && request.folder === preview?.origin
+      ? "This request came from outside ticketd. "
+      : "";
+  const trust = "ticketd can’t verify the publisher. Only approve plugins you trust.";
+  const outcome = update
+    ? "Saved connections may restart. New and changed tools start blocked."
+    : "Nothing starts before you connect it.";
   const folder = preview?.folder;
   return (
     <DialogShell
@@ -218,14 +278,30 @@ export function PluginFolderDialog({
       {...(returnFocus && { returnFocus })}
       initialFocus="cancel"
       size="md"
-      title={folder ? `Add ${folder.display_name}?` : "Add a plugin"}
+      title={
+        folder
+          ? update
+            ? `Approve changes to ${folder.display_name}?`
+            : `Add ${folder.display_name}?`
+          : replacing
+            ? `Update ${replacing.folder.display_name}`
+            : "Add a plugin"
+      }
       description={
         folder
-          ? `${command ? "A command asked to add this plugin. " : ""}ticketd can’t check who made a plugin. Add it only if you trust the folder. Nothing starts before you connect it.`
-          : "A plugin is a folder. It can bring connectors and a ticket source."
+          ? `${requested}${trust} ${outcome}`
+          : replacing
+            ? "Choose the new bundle to review what changed."
+            : "A plugin can bring connectors and a ticket source."
       }
       primaryLabel={
-        folder ? (reviewAgain ? "Review again" : "Add plugin") : null
+        folder
+          ? reviewAgain
+            ? "Review again"
+            : update
+              ? "Approve changes"
+              : "Add plugin"
+          : null
       }
       blockedReason={null}
       footerLeading={
@@ -243,8 +319,10 @@ export function PluginFolderDialog({
         )
       }
       onSubmit={() => {
-        if (reviewAgain && preview) void prepare({ folder: preview.origin });
-        else void approve();
+        if (reviewAgain && preview) {
+          if (preview.bundle) chooseAnother();
+          else void prepare({ folder: preview.origin });
+        } else void approve();
       }}
       error={failure && <FailureAlert size="compact" failure={failure} />}
       busy={busy}
@@ -253,6 +331,8 @@ export function PluginFolderDialog({
         <PluginFolderContents
           folder={preview.folder}
           origin={preview.origin}
+          bundle={preview.bundle}
+          update={update}
           review
         />
       ) : (
@@ -261,23 +341,21 @@ export function PluginFolderDialog({
             enabled={open}
             busy={busy}
             opener={chooser}
-            onChoose={chooseAnother}
+            folderOpener={folderChooser}
+            bundleOnly={Boolean(replacing)}
+            onChoose={(choice) => void prepare({ choice })}
             onDrop={(paths) => {
-              const path = paths[0];
-              if (paths.length === 1 && path) void prepare({ folder: path });
-              else
-                setFailure({
-                  ...describeFailure(null, "read plugin folders"),
-                  title: "Choose one plugin folder at a time.",
-                  sentence:
-                    "Drop one folder here or choose it from this computer.",
-                });
+              const path = droppedPlugin(paths);
+              if (typeof path === "string") void prepare({ folder: path });
+              else setFailure(path);
             }}
           />
-          <p className="text-sm text-muted-foreground">
-            Or run <code className="font-mono">ticketd plugin add FOLDER</code>{" "}
-            in a terminal. It opens the same dialog here.
-          </p>
+          {!replacing && (
+            <p className="text-sm text-muted-foreground">
+              Or run <code className="font-mono">ticketd plugin add PATH</code>{" "}
+              in a terminal. It opens the same dialog here.
+            </p>
+          )}
         </>
       )}
     </DialogShell>

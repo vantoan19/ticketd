@@ -359,6 +359,175 @@ fn protects_builtin_and_registered_names_and_only_offers_valid_ticket_ids() {
 }
 
 #[test]
+fn bundle_check_reads_only_the_download_even_when_the_name_is_installed() {
+    let device = tempfile::tempdir().unwrap();
+    let extensions = ExtensionRegistry::new(device.path().join("extensions"));
+    let plugins = extensions.plugins();
+    let source = folder("acme.docs", r#""local":{"type":"stdio","command":"node"}"#);
+    plugins
+        .add(
+            plugins.prepare(source.path()).unwrap(),
+            &approval_workspace(device.path()),
+        )
+        .unwrap();
+    let candidate = folder(
+        "acme.docs",
+        r#""remote":{"type":"streamable-http","url":"https://new.example/mcp"}"#,
+    );
+    let download = device.path().join("docs.zip");
+    super::bundle::pack(candidate.path(), &download).unwrap();
+
+    let report = read(&download, &extensions).unwrap();
+    assert_eq!(report.servers[0].hosts, ["new.example"]);
+    assert_eq!(plugins.list().unwrap()[0].folder.servers[0].name, "local");
+}
+
+#[test]
+fn bundle_approval_uses_the_reviewed_files_and_never_watches_the_download() {
+    let device = tempfile::tempdir().unwrap();
+    let extensions = device.path().join("extensions");
+    let plugins = ExtensionRegistry::new(extensions.clone()).plugins();
+    let source = folder("acme.docs", r#""local":{"type":"stdio","command":"./run"}"#);
+    fs::write(source.path().join("run"), "reviewed").unwrap();
+    let download = device.path().join("docs.ticketd-plugin");
+    super::bundle::pack(source.path(), &download).unwrap();
+    let origin = download.canonicalize().unwrap();
+
+    let (prepared, review) = plugins.prepare_import(&download).unwrap();
+    assert!(prepared.is_bundle());
+    assert_eq!(prepared.origin(), origin);
+    assert!(review.is_none());
+    fs::write(&download, "changed before approval").unwrap();
+    let approved = plugins
+        .add(prepared, &approval_workspace(device.path()))
+        .unwrap();
+    assert!(approved.bundle);
+    assert!(!approved.changes_pending);
+    assert_eq!(
+        fs::read_to_string(approved.installed.join("run")).unwrap(),
+        "reviewed"
+    );
+    assert!(!plugins.has_approved_folder(&download).unwrap());
+    assert!(plugins.develop("acme.docs", true).is_err());
+    assert!(plugins.prepare_update("acme.docs").is_err());
+
+    fs::remove_file(download).unwrap();
+    let reopened = ExtensionRegistry::new(extensions).plugins();
+    let installed = reopened.look().unwrap().pop().unwrap();
+    assert!(installed.bundle);
+    assert_eq!(installed.origin, origin);
+    assert!(!installed.changes_pending);
+    assert!(reopened.with_current(&installed, || ()).unwrap().is_some());
+}
+
+#[test]
+fn replacing_a_bundle_reviews_changes_and_invalidates_old_approvals() {
+    let device = tempfile::tempdir().unwrap();
+    let workspace = approval_workspace(device.path());
+    let plugins = ExtensionRegistry::new(device.path().join("extensions")).plugins();
+    let original = folder(
+        "acme.docs",
+        r#""docs":{"type":"streamable-http","url":"https://docs.example/mcp",
+        "extensions":{"dev.ticketd":{"tools":{"get":{"kind":"read"}}}}}"#,
+    );
+    let first = device.path().join("first.zip");
+    super::bundle::pack(original.path(), &first).unwrap();
+    let (prepared, _) = plugins.prepare_import(&first).unwrap();
+    let approved = plugins.add(prepared, &workspace).unwrap();
+
+    let replacement = folder(
+        "acme.docs",
+        r#""docs":{"type":"streamable-http","url":"https://docs.example/mcp",
+        "extensions":{"dev.ticketd":{"tools":{"get":{"kind":"change"},"search":{"kind":"read"}}}}}"#,
+    );
+    let second = device.path().join("second.ticketd-plugin");
+    super::bundle::pack(replacement.path(), &second).unwrap();
+    let (cancelled, review) = plugins.prepare_import(&second).unwrap();
+    let review = review.unwrap();
+    assert_eq!(review.changed_files, 1);
+    assert_eq!(review.servers[0].new_tools, ["search"]);
+    assert_eq!(review.servers[0].changed_tools, ["get"]);
+    drop(cancelled);
+    assert!(plugins.approval_lease(&approved).unwrap().is_some());
+
+    let (stale, _) = plugins.prepare_import(&second).unwrap();
+    let (selected, _) = plugins.prepare_import(&second).unwrap();
+    fs::remove_file(second).unwrap();
+    let updated = plugins.add(selected, &workspace).unwrap();
+    assert!(plugins.add(stale, &workspace).is_err());
+    assert!(plugins.approval_lease(&approved).unwrap().is_none());
+    assert!(plugins.approval_lease(&updated).unwrap().is_some());
+    assert_eq!(updated.added_tools("docs"), ["search"]);
+    assert_eq!(
+        updated.permission_changes_since("docs", approved.permission_generation()),
+        (false, vec!["get".to_owned(), "search".to_owned()])
+    );
+}
+
+#[test]
+fn bundles_cannot_take_over_linked_folders_or_normalized_name_collisions() {
+    let device = tempfile::tempdir().unwrap();
+    let workspace = approval_workspace(device.path());
+    let extensions = device.path().join("extensions");
+    let plugins = ExtensionRegistry::new(extensions.clone()).plugins();
+    let entry = r#""local":{"type":"stdio","command":"node"}"#;
+    let linked = folder("acme.linked", entry);
+    let (prepared, review) = plugins.prepare_import(linked.path()).unwrap();
+    assert!(!prepared.is_bundle());
+    assert!(review.is_none());
+    let approved = plugins.add(prepared, &workspace).unwrap();
+    let download = device.path().join("linked.zip");
+    super::bundle::pack(linked.path(), &download).unwrap();
+    assert!(plugins.prepare_import(&download).is_err());
+    assert!(plugins.approval_lease(&approved).unwrap().is_some());
+
+    let original = folder("acme.docs", entry);
+    let first = device.path().join("docs.zip");
+    super::bundle::pack(original.path(), &first).unwrap();
+    let (prepared, _) = plugins.prepare_import(&first).unwrap();
+    let (late, _) = plugins.prepare_import(&first).unwrap();
+    plugins.add(prepared, &workspace).unwrap();
+    assert!(plugins.add(late, &workspace).is_err());
+    let alias = folder("acme-docs", entry);
+    let collision = device.path().join("alias.zip");
+    super::bundle::pack(alias.path(), &collision).unwrap();
+    assert!(plugins.prepare_import(&collision).is_err());
+
+    let source = folder("acme.source", entry);
+    let reserved = device.path().join("reserved.zip");
+    super::bundle::pack(source.path(), &reserved).unwrap();
+    fs::write(extensions.join("acme-source.json"), "{}").unwrap();
+    assert!(plugins.prepare_import(&reserved).is_err());
+}
+
+#[test]
+fn editing_an_installed_bundle_pauses_its_program_until_a_new_review() {
+    let device = tempfile::tempdir().unwrap();
+    let workspace = approval_workspace(device.path());
+    let plugins = ExtensionRegistry::new(device.path().join("extensions")).plugins();
+    let source = folder("acme.docs", r#""local":{"type":"stdio","command":"./run"}"#);
+    fs::write(source.path().join("run"), "approved").unwrap();
+    let download = device.path().join("docs.zip");
+    super::bundle::pack(source.path(), &download).unwrap();
+    let (prepared, _) = plugins.prepare_import(&download).unwrap();
+    let approved = plugins.add(prepared, &workspace).unwrap();
+    let tools = || plugins.cached_program_tools("acme.docs", "local", &approved.revision);
+    assert!(tools().is_ok());
+    fs::write(approved.installed.join("run"), "tampered").unwrap();
+    assert!(matches!(tools(), Err(super::StartError::NotApproved)));
+    assert!(plugins.look().unwrap()[0].changes_pending);
+
+    let (replacement, review) = plugins.prepare_import(&download).unwrap();
+    assert_eq!(review.unwrap().changed_files, 1);
+    let restored = plugins.add(replacement, &workspace).unwrap();
+    assert!(!restored.changes_pending);
+    assert_eq!(
+        fs::read_to_string(restored.installed.join("run")).unwrap(),
+        "approved"
+    );
+}
+
+#[test]
 fn only_an_approved_copy_can_supply_an_online_connector() {
     let folder = folder(
         "acme.docs",

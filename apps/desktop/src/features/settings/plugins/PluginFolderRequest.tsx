@@ -4,7 +4,7 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import { pluginFoldersClient } from "@/lib/api/plugin-folders";
 import { PluginFolderDialog } from "./PluginFolderDialog";
 
-/** A CLI request can arrive on any page. Approval stays in the desktop dialog. */
+/** A CLI or file-open request can arrive on any page. Approval stays in the desktop dialog. */
 export function PluginFolderRequest({
   paused = false,
   onAdded,
@@ -22,7 +22,7 @@ export function PluginFolderRequest({
     let dismiss: (() => void) | void;
     function report(reason: unknown) {
       if (controller.signal.aborted) return;
-      const failure = describeFailure(reason, "load plugin folder requests");
+      const failure = describeFailure(reason, "load plugin requests");
       dismiss?.();
       dismiss = statusLine.show({
         message: failure.title,
@@ -55,7 +55,7 @@ export function PluginFolderRequest({
     <PluginFolderDialog
       key={request.key}
       request={request}
-      command
+      external
       onAdded={onAdded}
       onClose={() => setQueue((queue) => queue.slice(1))}
     />

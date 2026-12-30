@@ -3,7 +3,7 @@ title: Write a Plugin
 description: Build a local MCP Plugin that offers one agent tool and imports a board as tickets.
 ---
 
-Create a Plugin from an empty folder, check it before adding it, then run it in ticketd. This example uses Node.js 22 and its standard library. It has one agent tool and a Ticket source with a synthetic issue. It sends no network requests and needs no account or key.
+Build a Plugin in an empty folder, pack it into one file you can share, then run it in ticketd. This example uses Node.js 22 and its standard library. It has one agent tool and a Ticket source with a synthetic issue. It sends no network requests and needs no account or key.
 
 ## 1. Create the folder
 
@@ -31,7 +31,7 @@ sample-board/
 
 The schema and permanent name are required. `version`, `displayName`,
 `description` and `author` are optional. The downloadable file includes them
-so the review can identify the folder and its publisher.
+so the review can identify the Plugin and its publisher.
 
 ### Minimal mcp.json
 
@@ -60,26 +60,31 @@ Plugins client can use the transport without the ticketd-specific extension.
 
 To point ticketd at a service's hosted MCP endpoint instead, use HTTPS and the `streamable-http` transport. See the two-file [Sentry example](/docs/plugins/sentry). Use `stdio` if you need your own program or a Ticket source. An existing Contract 2 extension uses the [ticket source extension format](https://github.com/vantoan19/ticketd/blob/main/docs/contracts/ticket-source-extensions.md).
 
-## 2. Check and add it
+## 2. Pack and check the bundle
 
-From the parent directory:
+From the parent directory, run these commands.
 
 ```sh
 node --version
-ticketd plugin check ./sample-board
+ticketd plugin pack ./sample-board
+ticketd plugin check ./sample-board.ticketd-plugin
 ```
 
-Check that the report includes the `board` server, the command `node`, and ticket source `sample-board`. For an unadded folder, this check only reads files. It cannot tell you that Node is available to the desktop or confirm how the program answers.
+`pack` writes `sample-board.ticketd-plugin` in the current directory. The filename comes from the `name` in `plugin.json`. Share just this file. The recipient still needs Node.js 22 to run the example. For your own Plugin, [pack a clean folder](/docs/plugins/format#bundle-contents) and keep tokens and private settings out of it.
 
-Open the app and use **Settings › Plugins › Add plugin**, or run:
+Check that the report includes the `board` server, the command `node`, and Ticket source `sample-board`. Checking a bundle reads local files, even with the app closed. It cannot tell you whether the desktop can find Node or how the program answers.
+
+## 3. Add and connect
+
+Open the bundle in ticketd or run the following command to open the desktop review.
 
 ```sh
-ticketd plugin add ./sample-board
+ticketd plugin add ./sample-board.ticketd-plugin
 ```
 
-Review and approve the folder in the app. Choose **Connect…** for Sample Board and confirm the connection. This starts the program and checks its live tools. For a custom program that needs a key, declare a secret field in `mcp.json` and read its environment variable in the program. See [sign-in fields](/docs/plugins/format#sign-in-fields).
+Review the command and tools, then choose **Add plugin**. Select **Connect…** for Sample Board and confirm the connection. This starts the program and checks its live tools. For a custom program that needs a key, declare a secret field in `mcp.json` and read its environment variable in the program. See [sign-in fields](/docs/plugins/format#sign-in-fields).
 
-## 3. Call the tool and import the issue
+## 4. Call the tool and import the issue
 
 In a ticketd Chat, ask the agent to run:
 
@@ -102,10 +107,29 @@ ticketd plugin check sample-board
 
 The live report shows `passed`, `skipped` or `fix` for each finding. The check reads the live tool catalog and samples read tools that accept an empty input object. For a Ticket source it checks the account, chooses a visible place, samples its first page and reads one issue. If supported, it also tries comments. Use a sample board with an issue on its first page so the check can exercise both list and lookup. It never calls publication or any other write. An explicit folder path naming the approved copy or original folder also selects the live check.
 
-## Change it
+## Share an update
 
-For a first change, edit the title in `server.mjs` and review the result in **Settings › Plugins › Sample Board › Look for updates**. Approve the new version, refresh the Ticket source, and check the edited issue. Keep the permanent issue ID and advance the `updated` timestamp when changing its contents.
+Edit the title in `server.mjs` and advance the issue's `updated` timestamp. Keep its permanent ID and the Plugin's `name`. Pack the edited folder into a new file. Use `--output` to choose a different filename because `pack` never overwrites a file.
 
-For frequent code edits, use **Development mode** on the Plugin's details. It runs the chosen program from your original folder and uses new code without asking for each edit. Only enable it for a folder you control. Turn it off to return to normal approval. Approve the edited folder before continuing with the changed code.
+```sh
+ticketd plugin pack ./sample-board --output sample-board-v2.ticketd-plugin
+ticketd plugin check ./sample-board-v2.ticketd-plugin
+ticketd plugin add ./sample-board-v2.ticketd-plugin
+```
+
+[Review the changes](/docs/plugins#review-an-update), approve the update and refresh the Ticket source to see the edited issue.
+
+## Develop from a folder
+
+For frequent edits, link a folder from the start. Select **Choose folder…** in **Settings › Plugins** or use the commands below in place of the bundle steps. A linked folder and a bundle cannot share an installed name.
+
+```sh
+ticketd plugin check ./sample-board
+ticketd plugin add ./sample-board
+```
+
+Approve the folder and connect as above. After editing the original, use **Settings › Plugins › Sample Board › Look for updates** to review the changes.
+
+Linked folders also offer **Development mode** in the Plugin's details. It runs the program from your original folder and uses new code without asking for each edit. Enable it only for a folder you control. Turn it off to return to normal approval. Approve the edited folder before continuing with the changed code.
 
 Use the [Plugin format reference](/docs/plugins/format) to replace the synthetic board with your service, add credentials or support publication.

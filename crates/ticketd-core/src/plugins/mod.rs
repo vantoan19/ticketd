@@ -1,8 +1,9 @@
-//! Agent Plugins folder inspection and the shared folder approval store.
+//! Agent Plugins inspection and the shared approval store.
 mod read_fault;
 pub use read_fault::ReadFault;
 
 mod approved_files;
+pub mod bundle;
 mod check;
 mod folder;
 mod paths;

@@ -51,6 +51,7 @@ pub struct PluginRegistry {
 pub struct PreparedPlugin {
     registry: Store,
     copy: PackageCopy,
+    bundle_origin: Option<PathBuf>,
     folder: Folder,
     revision: String,
     replacing: Option<Uuid>,
@@ -72,7 +73,13 @@ impl PreparedPlugin {
     }
 
     pub fn origin(&self) -> &Path {
-        self.copy.source()
+        self.bundle_origin
+            .as_deref()
+            .unwrap_or_else(|| self.copy.source())
+    }
+
+    pub fn is_bundle(&self) -> bool {
+        self.bundle_origin.is_some()
     }
 }
 
@@ -81,6 +88,9 @@ impl PreparedPlugin {
 pub struct ApprovedPlugin {
     pub folder: Folder,
     pub origin: PathBuf,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bundle: bool,
     pub revision: String,
     pub development: bool,
     pub changes_pending: bool,
@@ -155,6 +165,8 @@ struct Record {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     retired_packages: Vec<Uuid>,
     origin: PathBuf,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    bundle: bool,
     revision: String,
     warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -177,6 +189,12 @@ struct Record {
     permission_changes: BTreeMap<String, PermissionChanges>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     connector_rebinds: BTreeMap<String, Uuid>,
+}
+
+impl Record {
+    fn watched_folder(&self) -> Option<&Path> {
+        (!self.bundle && !self.development).then_some(self.origin.as_path())
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -256,38 +274,64 @@ impl PluginRegistry {
     }
 
     pub fn prepare(&self, folder: &Path) -> Result<PreparedPlugin, FolderError> {
-        self.prepare_copy(folder, None)
+        self.prepare_copy(folder, |id| self.registration_exists(id))
+    }
+
+    /// A bundle's path is provenance only. Approval uses the staged files even
+    /// if the download is replaced or deleted before the review finishes.
+    pub fn prepare_import(
+        &self,
+        path: &Path,
+    ) -> Result<(PreparedPlugin, Option<PluginReview>), FolderError> {
+        if !super::bundle::is_bundle(path) || !path.is_file() {
+            return self.prepare(path).map(|prepared| (prepared, None));
+        }
+        let origin = path.canonicalize()?;
+        let extracted = super::folder::unpack_bundle(path)?;
+        let mut prepared = self.prepare_copy(extracted.path(), |id| {
+            self.extensions.registration_exists(id)
+        })?;
+        prepared.bundle_origin = Some(origin);
+        let id = checked_id(&prepared.folder.name)?;
+        let _approval = self.approved.lock_approvals(false)?;
+        if !self.approved.registration_exists(&id)? {
+            return Ok((prepared, None));
+        }
+        let record = self.read_record(&id)?;
+        if record.removing.is_some() {
+            return Err(removal_pending().into());
+        }
+        if !record.bundle {
+            return Err(FolderError::Bundle(
+                "A linked folder already uses this name. Update the folder instead.".into(),
+            ));
+        }
+        let registry = self.approved.registry_dir()?;
+        let before = self.read_copy(&registry, &id, false)?;
+        let review = Self::review_update(&registry, &record, &before.folder, &mut prepared)?;
+        Ok((prepared, Some(review)))
     }
 
     fn prepare_copy(
         &self,
         folder: &Path,
-        replacing: Option<(&str, Uuid)>,
+        registration_exists: impl FnOnce(&str) -> io::Result<bool>,
     ) -> Result<PreparedPlugin, FolderError> {
         let mut warnings = Vec::new();
         self.reap_abandoned_copies();
         let copy = PackageCopy::prepare_in(folder, &self.approved, |root, destination| {
             copy_plugin(root, destination, &mut warnings)
         })?;
-        let mut folder = inspect(copy.path(), |id| {
-            if replacing.is_some_and(|(name, _)| name.replace('.', "-") == id) {
-                return Ok(false);
-            }
-            self.registration_exists(id)
-        })?;
-        if replacing.is_some_and(|(name, _)| name != folder.name) {
-            return Err(FolderError::Refused(
-                "The plugin name changed. Keep the approved name to update this plugin.".into(),
-            ));
-        }
+        let mut folder = inspect(copy.path(), registration_exists)?;
         folder.warnings.extend(warnings);
         let revision = folder_digest(copy.path())?;
         Ok(PreparedPlugin {
             registry: self.approved.clone(),
             copy,
+            bundle_origin: None,
             folder,
             revision,
-            replacing: replacing.map(|(_, generation)| generation),
+            replacing: None,
             tool_changes: BTreeMap::new(),
         })
     }
@@ -303,12 +347,22 @@ impl PluginRegistry {
         if record.removing.is_some() {
             return Err(removal_pending().into());
         }
+        if record.bundle {
+            return Err(FolderError::Bundle(
+                "Choose a new bundle to review an update.".into(),
+            ));
+        }
         let before = self.read_copy(&registry, &id, false)?;
         drop(_approval);
         if before.folder.name != name {
             return Err(FolderError::Refused("The plugin is unavailable.".into()));
         }
-        let mut prepared = self.prepare_copy(&record.origin, Some((name, record.package)))?;
+        let mut prepared = self.prepare_copy(&record.origin, |candidate| {
+            if candidate == id {
+                return Ok(false);
+            }
+            self.registration_exists(candidate)
+        })?;
         let _approval = self.approved.lock_approvals(false)?;
         let current = self.read_record(&id)?;
         if current.removing.is_some() {
@@ -316,6 +370,21 @@ impl PluginRegistry {
         }
         if current.package != record.package {
             return Err(io::Error::other("The approval changed. Review the update again.").into());
+        }
+        let review = Self::review_update(&registry, &record, &before.folder, &mut prepared)?;
+        Ok((prepared, review))
+    }
+
+    fn review_update(
+        registry: &Path,
+        record: &Record,
+        before: &Folder,
+        prepared: &mut PreparedPlugin,
+    ) -> Result<PluginReview, FolderError> {
+        if before.name != prepared.folder.name {
+            return Err(FolderError::Refused(
+                "The plugin name changed. Keep the approved name to update this plugin.".into(),
+            ));
         }
         let package = registry.join(record.package.to_string());
         let changed_files = record.files.map_or(Ok(0), |files| {
@@ -326,7 +395,8 @@ impl PluginRegistry {
                 files,
             )
         })?;
-        let review = PluginReview::between(&before.folder, &prepared.folder, changed_files);
+        let review = PluginReview::between(before, &prepared.folder, changed_files);
+        prepared.replacing = Some(record.package);
         prepared.tool_changes = review
             .servers
             .iter()
@@ -350,7 +420,7 @@ impl PluginRegistry {
                 )
             })
             .collect();
-        Ok((prepared, review))
+        Ok(review)
     }
 
     pub fn add(
@@ -362,6 +432,7 @@ impl PluginRegistry {
         let PreparedPlugin {
             registry,
             copy,
+            bundle_origin,
             folder,
             revision,
             replacing,
@@ -385,14 +456,18 @@ impl PluginRegistry {
         } else {
             None
         };
-        if previous.is_none() && self.registration_exists(&id)? {
+        if self.extensions.registration_exists(&id)?
+            || (previous.is_none() && self.approved.registration_exists(&id)?)
+        {
             return Err(FolderError::Refused(format!(
                 "A plugin or ticket source already uses {:?}. Choose another name.",
                 folder.name
             )));
         }
         let registry = self.approved.registry_dir()?;
-        let files = approved_files::write(copy.staging(), copy.path(), copy.source())?;
+        let bundle = bundle_origin.is_some();
+        let source_folder = (!bundle).then_some(copy.source());
+        let files = approved_files::write(copy.staging(), copy.path(), source_folder)?;
         if folder_digest(copy.path())? != revision {
             return Err(io::Error::other("The copy changed. Choose the folder again.").into());
         }
@@ -405,7 +480,7 @@ impl PluginRegistry {
         let changes_pending = !approved_files::matches(
             copy.staging(),
             copy.path(),
-            (!development).then_some(copy.source()),
+            source_folder.filter(|_| !development),
             files,
         )
         .unwrap_or(false)
@@ -500,7 +575,8 @@ impl PluginRegistry {
             retired_packages,
             removing: None,
             ticket_providers,
-            origin: copy.source().to_owned(),
+            origin: bundle_origin.unwrap_or_else(|| copy.source().to_owned()),
+            bundle,
             revision,
             warnings: folder.warnings.clone(),
             files: Some(files),
@@ -571,6 +647,7 @@ impl PluginRegistry {
                 installed
             },
             origin: record.origin,
+            bundle: record.bundle,
             revision: record.revision,
             development: record.development,
             changes_pending,
@@ -620,6 +697,11 @@ impl PluginRegistry {
         let before = self.read_copy(&registry, &id, false)?;
         if before.folder.name != name {
             return Err(FolderError::Refused("The plugin is unavailable.".into()));
+        }
+        if record.bundle {
+            return Err(FolderError::Bundle(
+                "Development mode requires a linked folder.".into(),
+            ));
         }
         if enabled && record.origin.canonicalize()? != record.origin {
             return Err(io::Error::other("The original folder was moved or replaced.").into());
@@ -834,9 +916,9 @@ impl PluginRegistry {
                     let installed = registry
                         .join(record.package.to_string())
                         .join(super::store::PACKAGE_DIR);
-                    if [&record.origin, &installed]
-                        .into_iter()
-                        .any(|saved| saved == path || canonical.as_ref() == Some(saved))
+                    let matches_path =
+                        |saved: &Path| saved == path || canonical.as_deref() == Some(saved);
+                    if matches_path(&installed) || (!record.bundle && matches_path(&record.origin))
                     {
                         matches.push(id.to_owned());
                     }
@@ -1196,12 +1278,9 @@ impl PluginRegistry {
             return Ok(false);
         }
         match record.files {
-            Some(files) => approved_files::matches(
-                &package,
-                &installed,
-                (!record.development).then_some(&record.origin),
-                files,
-            ),
+            Some(files) => {
+                approved_files::matches(&package, &installed, record.watched_folder(), files)
+            }
             None => Ok(folder_digest(&installed)? == record.revision),
         }
     }
@@ -1223,7 +1302,7 @@ impl PluginRegistry {
                 .clone();
             let mut verified = files.lock().unwrap_or_else(|error| error.into_inner());
             let package = registry.join(record.package.to_string());
-            let origin = Some(record.origin.as_path());
+            let origin = record.watched_folder();
             if let Some(files) = &verified.files {
                 if monitoring
                     && files.is_for(&package, origin, expected)
@@ -1337,6 +1416,7 @@ impl PluginRegistry {
                 installed
             },
             origin: record.origin,
+            bundle: record.bundle,
             revision: record.revision,
             development: record.development,
             changes_pending,
@@ -1470,6 +1550,7 @@ fn checked_id(name: &str) -> Result<String, FolderError> {
 
 fn log_damaged_approval(id: &str, error: &FolderError) {
     let error_kind = match error {
+        FolderError::Bundle(_) => "bundle",
         FolderError::Refused(_) => "refused",
         FolderError::NothingToUse(_) => "nothing_to_use",
         FolderError::Storage(_) => "storage",

@@ -118,6 +118,9 @@ pub(super) fn ignored_addition(path: &Path) -> bool {
         })
 }
 
+pub(super) const MAX_ENTRIES: usize = 20_000;
+pub(super) const MAX_BYTES: u64 = 500_000_000;
+
 pub(super) fn copy_plugin(
     root: &Path,
     destination: &Path,
@@ -167,7 +170,7 @@ pub(super) fn copy_plugin(
         if metadata.is_file() {
             budget.bytes = budget.bytes.saturating_add(metadata.len());
         }
-        if budget.entries > 20_000 || budget.bytes > 500_000_000 {
+        if budget.entries > MAX_ENTRIES || budget.bytes > MAX_BYTES {
             return Err(io::Error::other(
                 "The plugin folder exceeds 20,000 entries or 500 MB.",
             ));

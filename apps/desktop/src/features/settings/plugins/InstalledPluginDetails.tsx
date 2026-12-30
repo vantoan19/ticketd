@@ -21,7 +21,6 @@ import {
   pluginFoldersClient,
   type InstalledPlugin,
   type PluginFolderServer,
-  type PluginProgram,
   type PluginRemoval,
   type PluginUpdateReview,
 } from "@/lib/api/plugin-folders";
@@ -30,13 +29,12 @@ import { workspaceClient } from "@/lib/api/workspace";
 
 import {
   PluginFolderContents,
-  PluginProgramWarning,
+  PluginChanges,
   type PluginComponentLinks,
 } from "./PluginFolderContents";
 import { PluginRemovalDialog } from "./PluginRemovalDialog";
 import { folderConnectorRecovery } from "./folder-connector-recovery";
 import { pluginByline } from "./plugin-folder-byline";
-import { programCommand } from "./plugin-program-command";
 
 type Review = { development: boolean } | { update: PluginUpdateReview };
 
@@ -49,6 +47,7 @@ export function InstalledPluginDetails({
   onChanged,
   onRemoved,
   onReviewChange,
+  onChooseBundle,
 }: {
   plugin: InstalledPlugin;
   connectors: PluginConnector[];
@@ -58,6 +57,7 @@ export function InstalledPluginDetails({
   onChanged: (plugin?: InstalledPlugin) => void;
   onRemoved: () => void;
   onReviewChange: (open: boolean) => void;
+  onChooseBundle: (button: HTMLButtonElement) => void;
 }) {
   const [removal, setRemoval] = useState<PluginRemoval | null>(null);
   const [review, setReview] = useState<Review | null>(null);
@@ -212,14 +212,17 @@ export function InstalledPluginDetails({
         plugin.removal_pending
           ? "Finish removing this plugin. Its programs and connectors are stopped."
           : plugin.changes_pending
-            ? "Its files changed. It stays off until you approve the changes."
+            ? plugin.bundle
+              ? "Its installed files changed. Choose a trusted bundle to restore the plugin."
+              : "Its files changed. It stays off until you approve the changes."
             : (firstStopped?.recovery.message ?? pluginByline(plugin.folder))
       }
       onBack={onBack}
       hidden={hidden}
       scrollTitleIntoView
       headerAction={
-        plugin.removal_pending ? null : plugin.changes_pending ? (
+        plugin.removal_pending ? null : plugin.changes_pending &&
+          !plugin.bundle ? (
           <Button
             type="button"
             size="sm"
@@ -228,7 +231,7 @@ export function InstalledPluginDetails({
           >
             Review changes…
           </Button>
-        ) : firstStopped ? (
+        ) : firstStopped && !plugin.changes_pending ? (
           <Button
             type="button"
             size="sm"
@@ -239,6 +242,16 @@ export function InstalledPluginDetails({
           >
             <DesktopIcon name="RefreshCw" />
             Try again
+          </Button>
+        ) : plugin.bundle ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={(event) => onChooseBundle(event.currentTarget)}
+          >
+            Choose bundle…
           </Button>
         ) : (
           <Button
@@ -275,71 +288,80 @@ export function InstalledPluginDetails({
       <PluginFolderContents
         folder={plugin.folder}
         origin={plugin.origin}
+        bundle={plugin.bundle}
         stopped={plugin.changes_pending}
         componentLinks={componentLinks}
       />
-      {!plugin.removal_pending && (
-        <SettingsSection title="Updates">
-          <SettingsList>
-            <SettingsRow
-              title="Development mode"
-              description="Keep running when files in this folder change. For plugins you’re writing."
-              trailing={
-                <Switch
-                  ref={developmentSwitch}
-                  size="compact"
-                  aria-label="Development mode"
-                  checked={plugin.development}
-                  disabled={busy}
-                  onCheckedChange={(enabled) => {
-                    const button = developmentSwitch.current;
-                    if (button) showReview({ development: enabled }, button);
-                  }}
+      {!plugin.removal_pending &&
+        (!plugin.bundle || stoppedConnectors.length > 1) && (
+          <SettingsSection
+            title={plugin.bundle ? "Paused connectors" : "Updates"}
+          >
+            <SettingsList>
+              {!plugin.bundle && (
+                <SettingsRow
+                  title="Development mode"
+                  description="Keep running when files in this folder change. For plugins you’re writing."
+                  trailing={
+                    <Switch
+                      ref={developmentSwitch}
+                      size="compact"
+                      aria-label="Development mode"
+                      checked={plugin.development}
+                      disabled={busy}
+                      onCheckedChange={(enabled) => {
+                        const button = developmentSwitch.current;
+                        if (button)
+                          showReview({ development: enabled }, button);
+                      }}
+                    />
+                  }
                 />
-              }
-            />
-            {stoppedConnectors.slice(1).map(({ connector, recovery }) => (
-              <SettingsRow
-                key={connector.id}
-                title={connector.name}
-                description={recovery.message}
-                trailing={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => tryAgain(connector, recovery.action)}
-                  >
-                    Try again
-                  </Button>
-                }
-              />
-            ))}
-            <SettingsListFooter
-              actions={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => {
-                    void run("open the plugin folder", () =>
-                      workspaceClient.reveal(plugin.origin),
-                    );
-                  }}
+              )}
+              {stoppedConnectors.slice(1).map(({ connector, recovery }) => (
+                <SettingsRow
+                  key={connector.id}
+                  title={connector.name}
+                  description={recovery.message}
+                  trailing={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => tryAgain(connector, recovery.action)}
+                    >
+                      Try again
+                    </Button>
+                  }
+                />
+              ))}
+              {!plugin.bundle && (
+                <SettingsListFooter
+                  actions={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => {
+                        void run("open the plugin folder", () =>
+                          workspaceClient.reveal(plugin.origin),
+                        );
+                      }}
+                    >
+                      Show folder
+                    </Button>
+                  }
                 >
-                  Show folder
-                </Button>
-              }
-            >
-              {plugin.development
-                ? "Development mode is on for this folder. Changes run without another approval."
-                : "ticketd stops this plugin when its files change, until you approve them."}
-            </SettingsListFooter>
-          </SettingsList>
-        </SettingsSection>
-      )}
+                  {plugin.development
+                    ? "Development mode is on for this folder. Changes run without another approval."
+                    : "ticketd stops this plugin when its files change, until you approve them."}
+                </SettingsListFooter>
+              )}
+            </SettingsList>
+          </SettingsSection>
+        )}
       <div className="flex justify-end">
         <Button
           type="button"
@@ -405,111 +427,11 @@ export function InstalledPluginDetails({
           error={failure && <FailureAlert size="compact" failure={failure} />}
           onSubmit={confirm}
         >
-          {"update" in review && <PluginChanges review={review.update} />}
+          {"update" in review && (
+            <PluginChanges changes={review.update.changes} />
+          )}
         </DialogShell>
       )}
     </SettingsDrillIn>
-  );
-}
-
-function PluginChanges({ review }: { review: PluginUpdateReview }) {
-  const { changed_files: changed, servers } = review.changes;
-  const programs = servers.flatMap(({ command }) => command?.after ?? []);
-  return (
-    <div className="grid min-w-0 gap-4" data-folder-review>
-      {programs.length > 0 && <PluginProgramWarning programs={programs} />}
-      <SettingsList>
-        {servers.map((server) => (
-          <SettingsRow
-            key={server.name}
-            title={server.name}
-            description={
-              <div className="grid gap-1">
-                <NamedChanges
-                  label="New tools · Blocked"
-                  values={server.new_tools}
-                />
-                <NamedChanges
-                  label="Changed tools · Blocked"
-                  values={server.changed_tools}
-                />
-                <NamedChanges
-                  label="Removed tools"
-                  values={server.removed_tools}
-                />
-                <NamedChanges label="New hosts" values={server.added_hosts} />
-                <NamedChanges
-                  label="Removed hosts"
-                  values={server.removed_hosts}
-                />
-                {server.command && <ProgramChanges {...server.command} />}
-              </div>
-            }
-          />
-        ))}
-        <SettingsRow
-          title={`${changed} ${changed === 1 ? "file" : "files"} changed`}
-        />
-      </SettingsList>
-    </div>
-  );
-}
-
-function NamedChanges({ label, values }: { label: string; values: string[] }) {
-  if (!values.length) return null;
-  return (
-    <div>
-      <span>{label}</span>
-      <ul role="list" className="m-0 list-none p-0">
-        {values.map((value) => (
-          <li key={value}>
-            <code className="break-all whitespace-pre-wrap font-mono">
-              {value}
-            </code>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function ProgramChanges({
-  before,
-  after,
-}: {
-  before: PluginProgram | null;
-  after: PluginProgram | null;
-}) {
-  const previousCommand = before && programCommand(before);
-  const nextCommand = after && programCommand(after);
-  const previousFolder = before && (before.cwd ?? "./");
-  const nextFolder = after && (after.cwd ?? "./");
-  return (
-    <>
-      {previousCommand !== nextCommand && (
-        <>
-          <NamedChanges
-            label="Previous command"
-            values={previousCommand ? [previousCommand] : []}
-          />
-          <NamedChanges
-            label="New command"
-            values={nextCommand ? [nextCommand] : []}
-          />
-        </>
-      )}
-      {previousFolder !== nextFolder && (
-        <>
-          <NamedChanges
-            label="Previous working folder"
-            values={previousFolder ? [previousFolder] : []}
-          />
-          <NamedChanges
-            label="New working folder"
-            values={nextFolder ? [nextFolder] : []}
-          />
-        </>
-      )}
-    </>
   );
 }

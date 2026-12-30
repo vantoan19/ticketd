@@ -1,9 +1,23 @@
 ---
 title: Plugin format
-description: Reference for Agent Plugins folders, ticketd extension fields, MCP tools and issue identity.
+description: Reference for Plugin bundles, Agent Plugins folders, ticketd extension fields, MCP tools and issue identity.
 ---
 
-ticketd reads [Agent Plugins 1.1](https://agent-plugins.org/specification) folders. Place `plugin.json` and `mcp.json` at the root. In `plugin.json`, use the [manifest schema](https://agent-plugins.org/schemas/1.1.0/plugin.schema.json) and choose a permanent `name` of up to 64 lowercase letters and digits with single dots or hyphens as separators. If the Plugin brings tickets in, start with a letter. ticketd changes dots to hyphens for the source provider ID. Choose a name whose provider ID does not collide with a built-in service, Plugin, source or reserved command. Set `displayName` and `author.name` to identify the Plugin and publisher to the person approving it.
+A Plugin bundle is a ZIP file with the extension `.ticketd-plugin` or `.zip`. It contains one [Agent Plugins 1.1](https://agent-plugins.org/specification) Plugin. Hosted Connectors, local programs and Ticket sources use the same format.
+
+## Bundle contents
+
+Place `plugin.json` and `mcp.json` at the root of the archive. If you create a ZIP yourself, compress the contents of the folder so both files appear at the top level. Include any programs or assets the Plugin needs. Use regular files and directories only. Avoid names that differ only in case or Unicode normalization.
+
+- Keep each relative path within 64 components and 1,024 UTF-8 bytes.
+- Include up to 20,000 entries, counting the root and all other directories.
+- Keep the ZIP file within 550 MB, its unpacked contents within 500 MB and each manifest within 1 MiB.
+
+Use [`ticketd plugin pack`](/docs/reference/cli#plugins) with a clean release folder. It skips `.git`, `.env`, `.env.*`, `.DS_Store`, existing `.ticketd-plugin` files and the top-level `skills` and `hooks.json` entries. Other hidden files and `node_modules` can be included. Inspect the bundle before sharing it. Keep keys and private configuration out of the folder and request credentials through [sign-in fields](#sign-in-fields).
+
+## Manifests
+
+The manifests work the same way when you link the folder directly. In `plugin.json`, use the [manifest schema](https://agent-plugins.org/schemas/1.1.0/plugin.schema.json) and choose a permanent `name` of up to 64 lowercase letters and digits with single dots or hyphens as separators. If the Plugin brings tickets in, start with a letter. ticketd changes dots to hyphens for the source provider ID. Choose a name whose provider ID does not collide with a built-in service, Plugin, source or reserved command. Set `displayName` and `author.name` to identify the Plugin and publisher to the person approving it.
 
 In `mcp.json`, use the [MCP schema](https://agent-plugins.org/schemas/1.1.0/mcp.schema.json) and put named entries in `mcpServers`. The supported transports are `streamable-http` with an HTTPS `url`, and `stdio` with a `command` and optional `args`, `env` and `cwd`. Pass arguments as a list of strings. Use a bare executable name on the computer's search path or a bundled executable starting with `./`. The working folder defaults to the Plugin folder. Use `${PLUGIN_ROOT}` or `${PLUGIN_DATA}` in arguments, environment values or the working folder when you need an explicit path. Write persistent data in `PLUGIN_DATA`. The Connector and each Ticket source connection use separate processes and can restart independently.
 
@@ -43,7 +57,7 @@ Ask for the installation address once in a plain field such as `ACME_URL` if bot
 
 ## Tool permissions and previews
 
-Set a tool's `kind` to `read`, `send` for adding something, `change` for replacing something, or `delete`. When the folder omits a kind, ticketd reads MCP annotations in this order:
+Set a tool's `kind` to `read`, `send` for adding something, `change` for replacing something, or `delete`. When the Plugin omits a kind, ticketd reads MCP annotations in this order:
 
 1. `readOnlyHint: true` is a read.
 2. Otherwise, `destructiveHint: false` is a send.

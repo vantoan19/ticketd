@@ -68,6 +68,9 @@ export function PluginRemovalDialog({
   }
 
   const ticketSource = plugin.folder.servers.some((entry) => entry.tickets);
+  const removed = ticketSource
+    ? "Its connector and ticket source go with it."
+    : "Its connectors go with it.";
   return (
     <DialogShell
       open={open}
@@ -80,11 +83,7 @@ export function PluginRemovalDialog({
       cancelRef={cancelReview}
       size="sm"
       title={`Remove ${plugin.folder.display_name}?`}
-      description={
-        ticketSource
-          ? "Its connector and ticket source go with it. Its folder stays where it is."
-          : "Its connectors go with it. Its folder stays where it is."
-      }
+      description={plugin.bundle ? removed : `${removed} Its folder stays where it is.`}
       blockedReason={null}
       busy={busy}
       primaryLabel={preview ? "Remove plugin" : "Review again"}

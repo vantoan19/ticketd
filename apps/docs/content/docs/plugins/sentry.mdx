@@ -5,25 +5,26 @@ description: Use Sentry's hosted MCP service from ticketd with two JSON files an
 
 This example uses Sentry's hosted MCP server to read issues from a Chat. It needs two JSON files and a Sentry personal token. Get the account owner's approval before trying it with a real account.
 
-## Make the folder
+## Make the bundle
 
 Create an empty folder named `sentry`. Save [plugin.json](/examples/plugins/sentry/plugin.json) and [mcp.json](/examples/plugins/sentry/mcp.json) directly in it. The names must end in `.json`.
 
 By default the folder points to Sentry's hosted endpoint with `access=inspect` to limit the tools to inspection. To limit it to one project, set `mcpServers.sentry.url` in `mcp.json` to `https://mcp.sentry.dev/mcp/ORG_SLUG/PROJECT_SLUG?access=inspect` using your organization and project slugs. The manifest tells ticketd to send the token using Sentry's `Sentry-Bearer` authorization scheme. See [Sentry's hosted token setup](https://github.com/getsentry/toolkit#remote-with-an-explicit-sentry-token).
 
-From the parent directory, run:
+Keep the token out of both files. From the parent directory, pack the folder and check the resulting bundle.
 
 ```sh
-ticketd plugin check ./sentry
+ticketd plugin pack ./sentry
+ticketd plugin check ./sentry.ticketd-plugin
 ```
 
-The report should include the `sentry` server with transport `streamable-http` and host `mcp.sentry.dev`. Checking an unadded folder reads the files locally. It works before you have a Sentry account or token.
+The report should include the `sentry` server with transport `streamable-http` and host `mcp.sentry.dev`. Checking a bundle reads the files locally. It works before you have a Sentry account or token.
 
 ## Connect and try a read
 
-1. Open **Settings › Plugins › Add plugin** and select the `sentry` folder. Review the host and approve.
+1. Drop `sentry.ticketd-plugin` on **Settings › Plugins**. Review the host and choose **Add plugin**.
 2. In Sentry, open **Account Settings › Developer Settings › Personal Tokens** and create a token with the read scopes your operation needs. For example, reading an issue requires `event:read`. Choose **Connect…** for Sentry in ticketd and paste the token in **Sentry personal token**. See [Sentry's token settings](https://docs.sentry.io/api/auth/#user-authentication-tokens) and [issue access scopes](https://docs.sentry.io/api/events/retrieve-an-issue/).
 3. Review the Connector's tools. Set any tool you do not want an agent to use to **Block**. If a read tool is marked **Ask**, approve the specific read or update that tool's permission.
-4. In a ticketd Chat, ask the agent to summarize an issue whose Sentry URL you supply. The Connector uses your Sentry access and generates Chat Steps. This folder supplies a Connector. It has no Ticket source.
+4. In a ticketd Chat, ask the agent to summarize an issue whose Sentry URL you supply. The Connector uses your Sentry access and generates Chat Steps. This Plugin supplies a Connector. It has no Ticket source.
 
 After connecting, `ticketd plugin check sentry` tests the installed Connector with the app open. It validates the live tools and samples eligible reads. See [how checks work](/docs/plugins/author#check-an-installed-plugin). To end access, see [Take access back](/docs/plugins#take-access-back). Use Sentry's account settings if you also need to revoke the token.

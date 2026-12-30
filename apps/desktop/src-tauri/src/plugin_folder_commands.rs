@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     future::Future,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -254,9 +254,24 @@ pub(crate) struct PluginFolderReview {
     folder: Folder,
     origin: PathBuf,
     revision: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<_>"))]
+    bundle: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    update: Option<PluginReview>,
 }
 
 impl PluginFolderOperations {
+    pub(crate) fn at_launch() -> Self {
+        // The main window drains the queue when its listener is ready.
+        let cwd = std::env::current_dir().unwrap_or_default();
+        Self {
+            requests: Mutex::new(bundle_arguments(std::env::args_os(), &cwd).collect()),
+            ..Self::default()
+        }
+    }
+
     fn refresh_failure(
         &self,
         connector_id: &str,
@@ -308,6 +323,47 @@ impl PluginFolderOperations {
 
     fn take_request(&self) -> Result<Option<PathBuf>, BridgeFailure> {
         Ok(self.requests.lock()?.pop_front())
+    }
+}
+
+// ZIP imports require an explicit choice in the app or CLI.
+fn bundle_path(path: PathBuf) -> Option<PathBuf> {
+    (path.is_absolute()
+        && path.to_str().is_some()
+        && path.extension()?.eq_ignore_ascii_case("ticketd-plugin"))
+    .then_some(path)
+}
+
+pub(crate) fn bundle_url(url: &tauri::Url) -> Option<PathBuf> {
+    if url.scheme() != "file" || url.host_str().is_some() {
+        return None;
+    }
+    bundle_path(url.to_file_path().ok()?)
+}
+
+pub(crate) fn bundle_arguments(
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    cwd: &Path,
+) -> impl Iterator<Item = PathBuf> {
+    args.into_iter().skip(1).filter_map(move |arg| {
+        let arg = arg.as_ref().to_str()?;
+        if arg.starts_with('-') {
+            return None;
+        }
+        if !Path::new(arg).is_absolute()
+            && let Ok(url) = tauri::Url::parse(arg)
+        {
+            return bundle_url(&url);
+        }
+        bundle_path(cwd.join(arg))
+    })
+}
+
+pub(crate) fn open_bundles(app: &AppHandle, paths: impl Iterator<Item = PathBuf>) {
+    for path in paths {
+        if open_request(app, path).is_err() {
+            tracing::warn!("could not queue a plugin bundle for review");
+        }
     }
 }
 
@@ -380,13 +436,15 @@ fn plugin_folder_prepare(
     sources: State<'_, SourceRegistry>,
     operations: State<'_, PluginFolderOperations>,
 ) -> Result<PluginFolderReview, BridgeFailure> {
-    let prepared = sources.plugins().prepare(&folder).map_err(failure)?;
+    let (prepared, update) = sources.plugins().prepare_import(&folder).map_err(failure)?;
     let id = Uuid::new_v4();
     let result = PluginFolderReview {
         id,
         folder: prepared.folder().clone(),
         origin: prepared.origin().to_owned(),
         revision: prepared.revision().to_owned(),
+        bundle: prepared.is_bundle(),
+        update,
     };
     operations.prepared.lock()?.insert(id, prepared);
     Ok(result)
@@ -829,6 +887,68 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn desktop_file_opens_only_accept_plugin_bundles_in_argument_order() {
+        let cwd = std::env::temp_dir();
+        let absolute = cwd.join("one.ticketd-plugin");
+        let encoded = cwd.join("two #2.ticketd-plugin");
+        let url = tauri::Url::from_file_path(&encoded).unwrap();
+        let args = [
+            "executable.ticketd-plugin",
+            "--flag=ignored.ticketd-plugin",
+            "ordinary.zip",
+            absolute.to_str().unwrap(),
+            "https://example.com/remote.ticketd-plugin",
+            "file://remote.example.com/share/plugin.ticketd-plugin",
+            url.as_str(),
+            "three.ticketd-plugin",
+        ];
+        assert_eq!(
+            bundle_arguments(args, &cwd).collect::<Vec<_>>(),
+            [absolute, encoded, cwd.join("three.ticketd-plugin")]
+        );
+    }
+
+    #[test]
+    fn preparing_a_bundle_reports_its_origin_and_waits_for_approval() {
+        use std::fs;
+        use ticketd_core::{plugins::bundle, source::ExtensionRegistry};
+
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("example");
+        fs::create_dir(&folder).unwrap();
+        fs::write(
+            folder.join("plugin.json"),
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"example"}"#,
+        )
+        .unwrap();
+        fs::write(
+            folder.join("mcp.json"),
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json","mcpServers":{"example":{"type":"stdio","command":"example-server"}}}"#,
+        )
+        .unwrap();
+        let file = root.path().join("example.ticketd-plugin");
+        bundle::pack(&folder, &file).unwrap();
+        let sources = Arc::new(ExtensionRegistry::new(root.path().join("extensions")));
+        let app = tauri::test::mock_builder()
+            .manage(sources.clone())
+            .manage(PluginFolderOperations::default())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+
+        let review = plugin_folder_prepare(file.clone(), app.state(), app.state()).unwrap();
+        let wire = serde_json::to_value(&review).unwrap();
+        assert_eq!(wire["bundle"], true);
+        assert_eq!(
+            review.origin.canonicalize().unwrap(),
+            file.canonicalize().unwrap()
+        );
+        assert!(wire.get("update").is_none());
+        assert!(sources.plugins().look().unwrap().is_empty());
+        plugin_folder_cancel(review.id, app.state()).unwrap();
+        assert!(sources.plugins().look().unwrap().is_empty());
     }
 
     #[test]

@@ -148,3 +148,66 @@ fn installed_plugin_check_requires_open_desktop_for_names_and_approved_paths() {
     assert_eq!(report["name"], "other");
     assert!(!workspace.exists());
 }
+
+#[test]
+fn pack_and_check_files_offline_without_overwriting_or_running_a_program() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("example");
+    fs::create_dir(&folder).unwrap();
+    let workspace = root.path().join("workspace.sqlite3");
+    let plugin = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ticketd"))
+            .arg("plugin")
+            .args(args)
+            .current_dir(root.path())
+            .env("TICKETD_TEST_WORKSPACE", &workspace)
+            .env(
+                "TICKETD_SOURCE_EXTENSIONS_DIR",
+                root.path().join("extensions"),
+            )
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        folder.join("plugin.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"example-plugin"}"#,
+    ).unwrap();
+    let default = "example-plugin.ticketd-plugin";
+    assert!(!plugin(&["pack", "example"]).status.success());
+    assert!(!root.path().join(default).exists());
+    fs::write(
+        folder.join("mcp.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+        "mcpServers":{"fixture":{"type":"stdio","command":"./server"}}}"#,
+    )
+    .unwrap();
+    fs::write(folder.join("server"), b"not executable").unwrap();
+    for (args, file) in [
+        (vec!["pack", "example"], default),
+        (vec!["pack", "example", "--output", "copy.zip"], "copy.zip"),
+    ] {
+        let result = plugin(&args);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let packed: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(packed["path"], file);
+        assert_eq!(packed["name"], "example-plugin");
+        let result = plugin(&["check", file]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["name"], "example-plugin");
+        assert_eq!(report["servers"][0]["name"], "fixture");
+        let path = root.path().join(file);
+        fs::write(&path, b"keep").unwrap();
+        assert!(!plugin(&args).status.success());
+        assert_eq!(fs::read(path).unwrap(), b"keep");
+    }
+    assert!(!workspace.exists());
+}

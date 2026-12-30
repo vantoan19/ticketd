@@ -664,7 +664,9 @@ pub fn run() -> Result<(), tauri::Error> {
     let builder = tauri::Builder::default()
         // Must be the first plugin. One process owns Chat execution: starting ticketd
         // again shows the running app's window instead of starting a second host.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let paths = plugin_folder_commands::bundle_arguments(args, cwd.as_ref());
+            plugin_folder_commands::open_bundles(app, paths);
             chat_commands::show_window(app);
         }));
     #[cfg(target_os = "linux")]
@@ -694,7 +696,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .manage(pull_request_refresh::ForegroundTicket::default())
         .manage(github_commands::GithubSignIns::default())
         .manage(plugin_connector_commands::BrowserConnectorOperations::default())
-        .manage(plugin_folder_commands::PluginFolderOperations::default())
+        .manage(plugin_folder_commands::PluginFolderOperations::at_launch())
         .manage(github_commands::GithubReadinessChecks::default())
         .manage(sync_commands::SyncHost {
             scheduler: std::sync::Arc::clone(&sync),
@@ -956,6 +958,11 @@ pub fn run() -> Result<(), tauri::Error> {
     }
     app.run(|app, event| {
         use tauri::Manager;
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = &event {
+            let paths = urls.iter().filter_map(plugin_folder_commands::bundle_url);
+            plugin_folder_commands::open_bundles(app, paths);
+        }
         if let tauri::RunEvent::Exit = event {
             // Tauri ends the process with `std::process::exit`, so the handle is dropped
             // here, where it still runs.

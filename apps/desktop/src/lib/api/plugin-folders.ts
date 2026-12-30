@@ -73,15 +73,40 @@ const installedSchema = lazySchema(() =>
       .optional(),
     origin: z.string(),
     revision: z.string(),
+    bundle: z.boolean().optional(),
     development: z.boolean().default(false),
     changes_pending: z.boolean().default(false),
     removal_pending: z.boolean().default(false),
   }),
 );
+const changesSchema = lazySchema(() =>
+  z.object({
+    changed_files: z.int().nonnegative(),
+    servers: z.array(
+      z.object({
+        name: z.string(),
+        new_tools: z.array(z.string()),
+        changed_tools: z.array(z.string()),
+        removed_tools: z.array(z.string()),
+        added_hosts: z.array(z.string()),
+        removed_hosts: z.array(z.string()),
+        command: z
+          .object({
+            before: pluginProgramSchema.nullable(),
+            after: pluginProgramSchema.nullable(),
+          })
+          .nullable(),
+      }),
+    ),
+  }),
+);
+
 const previewSchema = lazySchema(() =>
   z.object({
     folder: folderSchema,
     origin: z.string(),
+    bundle: z.boolean().optional(),
+    update: changesSchema.optional(),
     id: z.string(),
     revision: z.string().optional(),
   }),
@@ -91,25 +116,7 @@ const updateSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     revision: z.string().optional(),
-    changes: z.object({
-      changed_files: z.int().nonnegative(),
-      servers: z.array(
-        z.object({
-          name: z.string(),
-          new_tools: z.array(z.string()),
-          changed_tools: z.array(z.string()),
-          removed_tools: z.array(z.string()),
-          added_hosts: z.array(z.string()),
-          removed_hosts: z.array(z.string()),
-          command: z
-            .object({
-              before: pluginProgramSchema.nullable(),
-              after: pluginProgramSchema.nullable(),
-            })
-            .nullable(),
-        }),
-      ),
-    }),
+    changes: changesSchema,
   }),
 );
 
@@ -143,7 +150,16 @@ export type PluginRemoval = ValidatedWire<
 >;
 
 export const pluginFoldersClient = {
-  choose() {
+  choose(source: "bundle" | "folder") {
+    if (source === "bundle")
+      return open({
+        directory: false,
+        multiple: false,
+        title: "Choose a plugin bundle",
+        filters: [
+          { name: "Plugin bundles", extensions: ["ticketd-plugin", "zip"] },
+        ],
+      });
     return open({
       directory: true,
       multiple: false,

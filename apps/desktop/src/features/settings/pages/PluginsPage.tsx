@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { droppedPlugin } from "@/features/settings/plugins/plugin-drop";
 import { InstalledPluginDetails } from "@/features/settings/plugins/InstalledPluginDetails";
 import {
   PluginFolderDialog,
@@ -150,6 +151,8 @@ export function PluginsPage({
     useState<FailureDescription | null>(null);
   const [folderDialog, setFolderDialog] = useState<{
     request: FolderRequest;
+    opener: RowAction;
+    replacing: InstalledPlugin | undefined;
   } | null>(null);
   const [folderDetail, setFolderDetail] = useState<string | null>(null);
   const [folderFailure, setFolderFailure] = useState<FailureDescription | null>(
@@ -284,21 +287,15 @@ export function PluginsPage({
   );
 
   function addFolder(button: HTMLButtonElement | null, request: FolderRequest) {
-    folderOpener.current = button;
     setFolderFailure(null);
-    setFolderDialog({ request });
+    setFolderDialog({ request, opener: { current: button }, replacing: pluginDetail });
   }
 
   function dropFolders(paths: string[]) {
-    const folder = paths[0];
-    if (paths.length === 1 && folder)
+    const folder = droppedPlugin(paths);
+    if (typeof folder === "string")
       addFolder((folders?.length ? addOpener : dropOpener).current, { folder });
-    else
-      setFolderFailure({
-        ...describeFailure(null, "read plugin folders"),
-        title: "Choose one plugin folder at a time.",
-        sentence: "Drop one folder here or choose it from this computer.",
-      });
+    else setFolderFailure(folder);
   }
 
   const canDrop = !detail && !pluginDetail && !folderDialog && !dialog;
@@ -664,7 +661,7 @@ export function PluginsPage({
               <PluginFolderDrop
                 enabled={canDrop}
                 opener={dropOpener}
-                onChoose={() => addFolder(dropOpener.current, { choice: true })}
+                onChoose={(choice, button) => addFolder(button, { choice })}
                 onDrop={dropFolders}
               />
             )}
@@ -677,6 +674,7 @@ export function PluginsPage({
           hidden={Boolean(detail)}
           componentLinks={(server) => componentLinks(pluginDetail, server)}
           onReviewChange={setReviewingInstalled}
+          onChooseBundle={(button) => addFolder(button, { choice: "bundle" })}
           connectors={
             connectors?.filter(
               (connector) => connector.plugin_name === pluginDetail.folder.name,
@@ -716,7 +714,8 @@ export function PluginsPage({
       {folderDialog && (
         <PluginFolderDialog
           request={folderDialog.request}
-          returnFocus={folderOpener}
+          returnFocus={folderDialog.opener}
+          replacing={folderDialog.replacing}
           onClose={() => setFolderDialog(null)}
           onAdded={() => {
             if (needle || mode === "connectors") {
@@ -1085,7 +1084,7 @@ function InstalledPluginRow({
   const menu = (opener: () => RowAction) => (
     <InstalledPluginActions
       onOpen={() => menuActions.select(() => onOpen(opener().current))}
-      onShowFolder={onShowFolder}
+      onShowFolder={plugin.bundle ? undefined : onShowFolder}
     />
   );
   return (
@@ -1106,7 +1105,9 @@ function InstalledPluginRow({
           {plugin.removal_pending
             ? "Removal pending"
             : plugin.changes_pending
-              ? "Stopped · Review changes"
+              ? plugin.bundle
+                ? "Stopped · Choose a new bundle"
+                : "Stopped · Review changes"
               : paused.length
                 ? paused.length === 1
                   ? "Paused · Its program keeps crashing"
@@ -1178,7 +1179,7 @@ function InstalledPluginActions({
   onShowFolder,
 }: {
   onOpen: () => void;
-  onShowFolder: () => void;
+  onShowFolder: (() => void) | undefined;
 }) {
   const { Item } = useMenuParts();
   return (
@@ -1187,10 +1188,12 @@ function InstalledPluginActions({
         <DesktopIcon name="ArrowUpRight" />
         Open
       </Item>
-      <Item onSelect={onShowFolder}>
-        <DesktopIcon name="FolderOpen" />
-        Show folder
-      </Item>
+      {onShowFolder && (
+        <Item onSelect={onShowFolder}>
+          <DesktopIcon name="FolderOpen" />
+          Show folder
+        </Item>
+      )}
     </>
   );
 }

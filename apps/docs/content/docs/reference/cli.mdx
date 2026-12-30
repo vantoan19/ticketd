@@ -158,22 +158,30 @@ See [Ticket sources](/docs/concepts/ticket-sources) or run `ticketd skills get s
 
 ## Plugins
 
-| Command                         | What it does                                                                        |
-| ------------------------------- | ----------------------------------------------------------------------------------- |
-| `plugin add FOLDER`             | Open the folder for approval in the desktop app.                                    |
-| `plugin check ./FOLDER`         | Check local manifests. For an approved folder, run the installed check.             |
-| `plugin check NAME`             | Check the installed Plugin named in `plugin.json` using the open desktop app.       |
-| `connector tools [WORDS]`       | Discover Connector tools and their input schemas from a ticketd Chat or Automation. |
-| `connector call CONNECTOR TOOL` | Call a tool, using `--set=KEY=VALUE` or `--input FILE` for arguments.               |
-| `connector result CALL_ID`      | Retrieve the result of a call. Pass `--from OFFSET` to request the next page.       |
+| Command                              | What it does                                                                        |
+| ------------------------------------ | ----------------------------------------------------------------------------------- |
+| `plugin pack FOLDER [--output PATH]` | Pack a Plugin into one file.                                                        |
+| `plugin check FILE`                  | Check a bundle offline, even if the Plugin is installed.                            |
+| `plugin add FILE`                    | Open a bundle for installation or update review in the desktop app.                 |
+| `plugin add FOLDER`                  | Open a folder for review in the desktop app to link it for development.             |
+| `plugin check ./FOLDER`              | Check local manifests. For an approved folder, run the installed check.             |
+| `plugin check NAME`                  | Check the installed Plugin named in `plugin.json` using the open desktop app.       |
+| `connector tools [WORDS]`            | Discover Connector tools and their input schemas from a ticketd Chat or Automation. |
+| `connector call CONNECTOR TOOL`      | Call a tool, using `--set=KEY=VALUE` or `--input FILE` for arguments.               |
+| `connector result CALL_ID`           | Retrieve the result of a call. Pass `--from OFFSET` to request the next page.       |
 
-For an unadded folder, `plugin check` prints a JSON summary with the Plugin name,
-usable servers and warnings. A folder with an invalid manifest, a name conflict or
-no usable servers returns a nonzero exit status. The static check reads the local
+`plugin pack` writes `NAME.ticketd-plugin` in the current directory, using the
+`name` from `plugin.json`. To pick another filename, use `--output PATH` with
+a `.ticketd-plugin` or `.zip` extension. Both are ZIP files. The command refuses
+to overwrite an existing file. It prints the Plugin name, output path and warnings as JSON.
+
+For a bundle or an uninstalled folder, `plugin check` prints a JSON summary with the Plugin name,
+usable servers and warnings. An invalid manifest, a name conflict or a lack of
+usable servers gives a nonzero exit status. The static check reads the local
 files without opening the Workspace database, starting a program or contacting
 an MCP server.
 
-For an installed Plugin, the JSON object contains `plugin` and `findings`.
+When you check an installed Plugin by name or approved folder path, the JSON object contains `plugin` and `findings`.
 Each finding has `connector`, `tool` (a name or null), `state` and `message`.
 A `fix` finding gives a nonzero exit status. The check can run reads through
 a saved connection. It skips writes. See [Check an installed Plugin](/docs/plugins/author#check-an-installed-plugin)

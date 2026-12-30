@@ -38,7 +38,12 @@ fn hash(path: &Path) -> io::Result<[u8; 32]> {
     Ok(digest.finalize().into())
 }
 
-fn entries(root: &Path, origin: &Path, relative: &Path, result: &mut Vec<Entry>) -> io::Result<()> {
+fn entries(
+    root: &Path,
+    origin: Option<&Path>,
+    relative: &Path,
+    result: &mut Vec<Entry>,
+) -> io::Result<()> {
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
 
@@ -55,7 +60,8 @@ fn entries(root: &Path, origin: &Path, relative: &Path, result: &mut Vec<Entry>)
             .transpose()?,
         origin: None,
     };
-    if let Some(file) = &entry.file
+    if let Some(origin) = origin
+        && let Some(file) = &entry.file
         && let Ok(path) = super::paths::inside(origin, relative)
         && let Ok(meta) = path.symlink_metadata()
         && meta.is_file()
@@ -74,7 +80,11 @@ fn entries(root: &Path, origin: &Path, relative: &Path, result: &mut Vec<Entry>)
     Ok(())
 }
 
-pub(super) fn write(package: &Path, installed: &Path, origin: &Path) -> io::Result<[u8; 32]> {
+pub(super) fn write(
+    package: &Path,
+    installed: &Path,
+    origin: Option<&Path>,
+) -> io::Result<[u8; 32]> {
     let mut stamps = Vec::new();
     entries(installed, origin, Path::new(""), &mut stamps)?;
     let path = package.join(FILES);

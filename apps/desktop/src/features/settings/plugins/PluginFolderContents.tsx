@@ -12,6 +12,7 @@ import type {
   PluginFolder,
   PluginFolderServer,
   PluginProgram,
+  PluginUpdateReview,
 } from "@/lib/api/plugin-folders";
 
 import { pluginByline } from "./plugin-folder-byline";
@@ -33,12 +34,16 @@ export type PluginComponentLinks = {
 export function PluginFolderContents({
   folder,
   origin,
+  bundle,
+  update,
   review = false,
   stopped = false,
   componentLinks,
 }: {
   folder: PluginFolder;
   origin: string;
+  bundle?: boolean | undefined;
+  update?: PluginUpdateReview["changes"] | undefined;
   review?: boolean;
   stopped?: boolean;
   componentLinks?: (server: PluginFolderServer) => PluginComponentLinks;
@@ -65,6 +70,11 @@ export function PluginFolderContents({
             </Alert>
           )}
         </>
+      )}
+      {update && (
+        <SettingsSection title="What changed">
+          <PluginChanges changes={update} showWarning={false} />
+        </SettingsSection>
       )}
       <SettingsSection title="What it brings">
         <SettingsList>
@@ -93,8 +103,25 @@ export function PluginFolderContents({
             <ServerFacts key={server.name} server={server} review={review} />
           ))}
           <SettingsRow
-            title="Source folder"
-            description={<CodeText>{origin}</CodeText>}
+            title={
+              bundle
+                ? review
+                  ? "Plugin bundle"
+                  : "Installed from"
+                : "Source folder"
+            }
+            description={
+              <div className="grid gap-1">
+                <CodeText>{origin}</CodeText>
+                {bundle && (
+                  <span>
+                    {review
+                      ? "ticketd keeps its own copy. You can delete the bundle after installation."
+                      : "ticketd uses its own copy. Choose a new bundle to update this plugin."}
+                  </span>
+                )}
+              </div>
+            }
           />
         </SettingsList>
       </SettingsSection>
@@ -268,5 +295,115 @@ function ServerFacts({
 function CodeText({ children }: { children: string }) {
   return (
     <code className="break-all whitespace-pre-wrap font-mono">{children}</code>
+  );
+}
+
+export function PluginChanges({
+  changes,
+  showWarning = true,
+}: {
+  changes: PluginUpdateReview["changes"];
+  showWarning?: boolean;
+}) {
+  const { changed_files: changed, servers } = changes;
+  const programs = servers.flatMap(({ command }) => command?.after ?? []);
+  return (
+    <div className="grid min-w-0 gap-4" data-folder-review>
+      {showWarning && programs.length > 0 && (
+        <PluginProgramWarning programs={programs} />
+      )}
+      <SettingsList>
+        {servers.map((server) => (
+          <SettingsRow
+            key={server.name}
+            title={server.name}
+            description={
+              <div className="grid gap-1">
+                <NamedChanges
+                  label="New tools · Blocked"
+                  values={server.new_tools}
+                />
+                <NamedChanges
+                  label="Changed tools · Blocked"
+                  values={server.changed_tools}
+                />
+                <NamedChanges
+                  label="Removed tools"
+                  values={server.removed_tools}
+                />
+                <NamedChanges label="New hosts" values={server.added_hosts} />
+                <NamedChanges
+                  label="Removed hosts"
+                  values={server.removed_hosts}
+                />
+                {server.command && <ProgramChanges {...server.command} />}
+              </div>
+            }
+          />
+        ))}
+        <SettingsRow
+          title={`${changed} ${changed === 1 ? "file" : "files"} changed`}
+        />
+      </SettingsList>
+    </div>
+  );
+}
+
+function NamedChanges({ label, values }: { label: string; values: string[] }) {
+  if (!values.length) return null;
+  return (
+    <div>
+      <span>{label}</span>
+      <ul role="list" className="m-0 list-none p-0">
+        {values.map((value) => (
+          <li key={value}>
+            <code className="break-all whitespace-pre-wrap font-mono">
+              {value}
+            </code>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ProgramChanges({
+  before,
+  after,
+}: {
+  before: PluginProgram | null;
+  after: PluginProgram | null;
+}) {
+  const previousCommand = before && programCommand(before);
+  const nextCommand = after && programCommand(after);
+  const previousFolder = before && (before.cwd ?? "./");
+  const nextFolder = after && (after.cwd ?? "./");
+  return (
+    <>
+      {previousCommand !== nextCommand && (
+        <>
+          <NamedChanges
+            label="Previous command"
+            values={previousCommand ? [previousCommand] : []}
+          />
+          <NamedChanges
+            label="New command"
+            values={nextCommand ? [nextCommand] : []}
+          />
+        </>
+      )}
+      {previousFolder !== nextFolder && (
+        <>
+          <NamedChanges
+            label="Previous working folder"
+            values={previousFolder ? [previousFolder] : []}
+          />
+          <NamedChanges
+            label="New working folder"
+            values={nextFolder ? [nextFolder] : []}
+          />
+        </>
+      )}
+    </>
   );
 }

@@ -47,7 +47,7 @@ enum CliCommand {
         #[command(subcommand)]
         command: skills::Command,
     },
-    /// Inspect plugin folders
+    /// Pack, inspect and add plugins
     Plugin {
         #[command(subcommand)]
         command: PluginCommand,
@@ -80,14 +80,22 @@ enum CliCommand {
 enum PluginCommand {
     /// Open the Add plugin dialog in ticketd
     Add {
-        /// Folder containing plugin.json and mcp.json
-        #[arg(value_name = "FOLDER")]
+        /// Plugin folder, .ticketd-plugin or .zip file
+        #[arg(value_name = "PATH")]
         folder: PathBuf,
     },
-    /// Check a folder offline or test an added plugin in ticketd
+    /// Package a plugin folder without installing or running it
+    Pack {
+        /// Folder containing plugin.json and mcp.json
+        folder: PathBuf,
+        /// New .ticketd-plugin or .zip file (default NAME.ticketd-plugin in the current directory)
+        #[arg(long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+    /// Check a folder or bundle offline, or test an added plugin in ticketd
     Check {
-        /// Installed plugin name or folder containing plugin.json and mcp.json
-        #[arg(value_name = "PLUGIN_OR_FOLDER")]
+        /// Installed plugin name, folder, .ticketd-plugin or .zip file
+        #[arg(value_name = "PLUGIN_OR_PATH")]
         target: OsString,
     },
 }
@@ -3171,7 +3179,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         } => {
             if origin.automation_run_id.is_some() {
                 return Err(
-                    "An Automation cannot open Add plugin. Add the folder yourself in ticketd."
+                    "An Automation cannot open Add plugin. Add the plugin yourself in ticketd."
                         .into(),
                 );
             }
@@ -3183,6 +3191,13 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             writeln!(output, "Opened Add plugin in ticketd.")?;
             return Ok(());
         }
+        CliCommand::Plugin {
+            command:
+                PluginCommand::Pack {
+                    folder,
+                    output: file,
+                },
+        } => return plugin::pack(output, &folder, file),
         CliCommand::Plugin {
             command: PluginCommand::Check { target },
         } => return plugin::check(output, origin, target),
