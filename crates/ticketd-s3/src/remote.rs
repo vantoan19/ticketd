@@ -1041,18 +1041,17 @@ impl<'a> S3Remote<'a> {
         let size = content.seek(SeekFrom::End(0)).map_err(unreadable)?;
         content.seek(SeekFrom::Start(0)).map_err(unreadable)?;
         if size > SINGLE_PART_LIMIT {
-            if let Some(slot) = computed {
-                if let Some((pre_hash, pre_size)) = precomputed
-                    && pre_size == size
-                    && decode_sha256_hex(pre_hash).is_some()
-                {
-                    *slot = Some((pre_hash.to_ascii_lowercase(), size));
-                } else {
-                    *slot = Some(ticketd_remote_storage::digest(content)?);
-                }
-            }
             self.evict_cached_meta(folder, key);
-            return self.write_in_parts(folder, key, name, expected, content, size);
+            return self.write_in_parts(
+                folder,
+                key,
+                name,
+                expected,
+                content,
+                size,
+                precomputed,
+                computed,
+            );
         }
         let body = read_all(content)?;
         if body.len() as u64 > SINGLE_PART_LIMIT {

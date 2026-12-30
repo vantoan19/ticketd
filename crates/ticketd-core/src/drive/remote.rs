@@ -4,13 +4,14 @@
 //! Files and folders are identified by `appProperties`, never by name. Sync
 //! updates only files it created there; it never deletes or shares anything.
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
+use std::io::{SeekFrom, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 
 use super::client::{ClientError, DriveClient, Failure, ReadError, Retry};
 use super::{
@@ -280,6 +281,10 @@ fn check(folder: &str, key: Option<&RemoteKey>) -> Result<(), RemoteError> {
     } else {
         Err(invalid_identifier())
     }
+}
+
+fn valid_sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl<'a> DriveRemote<'a> {
@@ -683,6 +688,7 @@ impl<'a> DriveRemote<'a> {
     /// request, anything else through a resumable session. An update always takes a
     /// session: repeated in one request it could store a second revision, and
     /// `replaced_revision` would then miss what another device wrote before the first.
+    #[allow(clippy::too_many_arguments)]
     fn upload(
         &self,
         method: &'static str,
@@ -691,18 +697,27 @@ impl<'a> DriveRemote<'a> {
         kind: RemoteKind,
         size: u64,
         content: &mut dyn RemoteContent,
+        preloaded: Option<&[u8]>,
     ) -> Result<Result<Entry, u16>, RemoteError> {
         let parameters = format!("supportsAllDrives=true&fields={FILE_FIELDS}");
         if method == "POST" && (1..=ONE_REQUEST).contains(&size) {
-            let mut bytes = vec![0; size as usize];
-            content
-                .read_exact(&mut bytes)
-                .map_err(|_| RemoteError::Other("cannot read the content to upload".into()))?;
+            let owned;
+            let bytes = match preloaded {
+                Some(bytes) if bytes.len() as u64 == size => bytes,
+                _ => {
+                    let mut buf = vec![0; size as usize];
+                    content.read_exact(&mut buf).map_err(|_| {
+                        RemoteError::Other("cannot read the content to upload".into())
+                    })?;
+                    owned = buf;
+                    &owned
+                }
+            };
             let response = self.client.create_small(
                 &format!("{target}?uploadType=multipart&{parameters}"),
                 metadata.to_string().as_bytes(),
                 content_type(kind),
-                &bytes,
+                bytes,
                 Retry::Backoff,
             )?;
             return match response.status {
@@ -759,6 +774,111 @@ impl<'a> DriveRemote<'a> {
             return Ok(stored);
         }
         self.entry(&stored.id)?.ok_or_else(unreadable)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_inner(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+        name: &str,
+        expected: Option<&str>,
+        content: &mut dyn RemoteContent,
+        precomputed: Option<(&str, u64)>,
+        computed: Option<&mut Option<(String, u64)>>,
+    ) -> Result<RemoteFile, RemoteError> {
+        check(folder, Some(key))?;
+        let read_failed = |_| RemoteError::Other("cannot read the content to upload".into());
+        let actual_size = content.seek(SeekFrom::End(0)).map_err(read_failed)?;
+        content.seek(SeekFrom::Start(0)).map_err(read_failed)?;
+        let (hash, size, small_bytes) = if let Some((pre_hash, pre_size)) = precomputed
+            && valid_sha256_hex(pre_hash)
+            && actual_size == pre_size
+        {
+            (pre_hash.to_ascii_lowercase(), actual_size, None)
+        } else if expected.is_none() && (1..=ONE_REQUEST).contains(&actual_size) {
+            let mut bytes = vec![0_u8; actual_size as usize];
+            content.read_exact(&mut bytes).map_err(read_failed)?;
+            content.seek(SeekFrom::Start(0)).map_err(read_failed)?;
+            let hash = format!("{:x}", Sha256::digest(&bytes));
+            (hash, actual_size, Some(bytes))
+        } else {
+            let (hash, size) = digest(content)?;
+            (hash, size, None)
+        };
+        if let Some(slot) = computed {
+            *slot = Some((hash.clone(), size));
+        }
+        let folders = self.resolve(folder, true)?;
+        let current = self.current(folder, &folders, key)?;
+        let stored = current.as_ref().and_then(Entry::file);
+        let uploaded = match (&current, expected) {
+            (Some(entry), _) if entry.sha256_checksum.as_deref() == Some(hash.as_str()) => {
+                return stored.ok_or_else(unreadable);
+            }
+            (None, None) => {
+                let parent = self.parent(folder, &folders, key.kind)?;
+                let id = self.reserve()?;
+                let metadata = serde_json::json!({
+                    "id": id,
+                    "name": name,
+                    "mimeType": content_type(key.kind),
+                    "parents": [parent],
+                    "appProperties": { KIND: key.kind.as_str(), ID: key.id },
+                });
+                match self.upload(
+                    "POST",
+                    UPLOAD,
+                    &metadata,
+                    key.kind,
+                    size,
+                    content,
+                    small_bytes.as_deref(),
+                )? {
+                    Ok(entry) => entry,
+                    Err(404) => return Err(self.folder_gone(folder)),
+                    // The reserved ID exists: an earlier attempt already stored it.
+                    Err(_) => self.entry(&id)?.ok_or_else(unreadable)?,
+                }
+            }
+            (Some(entry), Some(version)) if entry.head_revision_id.as_deref() == Some(version) => {
+                let target = format!("{UPLOAD}/{}", entry.id);
+                let metadata = serde_json::json!({ "name": name });
+                match self.upload("PATCH", &target, &metadata, key.kind, size, content, None)? {
+                    Ok(entry) => entry,
+                    Err(_) => {
+                        self.forget(folder, key);
+                        return Err(RemoteError::PreconditionFailed { current: None });
+                    }
+                }
+            }
+            _ => {
+                return Err(RemoteError::PreconditionFailed {
+                    current: stored.map(Box::new),
+                });
+            }
+        };
+        // When an answer was lost, the one to the retry describes the file as it is by then, and
+        // another device may have written it since. The next run merges that first.
+        if uploaded
+            .sha256_checksum
+            .as_ref()
+            .is_some_and(|stored| *stored != hash)
+        {
+            return Err(RemoteError::PreconditionFailed {
+                current: uploaded.file().map(Box::new),
+            });
+        }
+        let file = RemoteFile {
+            key: key.clone(),
+            name: name.into(),
+            version: uploaded.head_revision_id.ok_or_else(unreadable)?,
+            size,
+            file_id: uploaded.id,
+            created: uploaded.created_time,
+        };
+        lock(&self.files).insert((folder.to_owned(), key.clone()), Known::from(&file));
+        Ok(file)
     }
 
     /// Live-check probe, not part of sync: whether `changes.list` reports this
@@ -1087,70 +1207,29 @@ impl RemoteStorage for DriveRemote<'_> {
         expected: Option<&str>,
         content: &mut dyn RemoteContent,
     ) -> Result<RemoteFile, RemoteError> {
-        check(folder, Some(key))?;
-        let (hash, size) = digest(content)?;
-        let folders = self.resolve(folder, true)?;
-        let current = self.current(folder, &folders, key)?;
-        let stored = current.as_ref().and_then(Entry::file);
-        let uploaded = match (&current, expected) {
-            (Some(entry), _) if entry.sha256_checksum.as_deref() == Some(hash.as_str()) => {
-                return stored.ok_or_else(unreadable);
-            }
-            (None, None) => {
-                let parent = self.parent(folder, &folders, key.kind)?;
-                let id = self.reserve()?;
-                let metadata = serde_json::json!({
-                    "id": id,
-                    "name": name,
-                    "mimeType": content_type(key.kind),
-                    "parents": [parent],
-                    "appProperties": { KIND: key.kind.as_str(), ID: key.id },
-                });
-                match self.upload("POST", UPLOAD, &metadata, key.kind, size, content)? {
-                    Ok(entry) => entry,
-                    Err(404) => return Err(self.folder_gone(folder)),
-                    // The reserved ID exists: an earlier attempt already stored it.
-                    Err(_) => self.entry(&id)?.ok_or_else(unreadable)?,
-                }
-            }
-            (Some(entry), Some(version)) if entry.head_revision_id.as_deref() == Some(version) => {
-                let target = format!("{UPLOAD}/{}", entry.id);
-                let metadata = serde_json::json!({ "name": name });
-                match self.upload("PATCH", &target, &metadata, key.kind, size, content)? {
-                    Ok(entry) => entry,
-                    Err(_) => {
-                        self.forget(folder, key);
-                        return Err(RemoteError::PreconditionFailed { current: None });
-                    }
-                }
-            }
-            _ => {
-                return Err(RemoteError::PreconditionFailed {
-                    current: stored.map(Box::new),
-                });
-            }
-        };
-        // When an answer was lost, the one to the retry describes the file as it is by then, and
-        // another device may have written it since. The next run merges that first.
-        if uploaded
-            .sha256_checksum
-            .as_ref()
-            .is_some_and(|stored| *stored != hash)
-        {
-            return Err(RemoteError::PreconditionFailed {
-                current: uploaded.file().map(Box::new),
-            });
-        }
-        let file = RemoteFile {
-            key: key.clone(),
-            name: name.into(),
-            version: uploaded.head_revision_id.ok_or_else(unreadable)?,
-            size,
-            file_id: uploaded.id,
-            created: uploaded.created_time,
-        };
-        lock(&self.files).insert((folder.to_owned(), key.clone()), Known::from(&file));
-        Ok(file)
+        self.write_inner(folder, key, name, expected, content, None, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_with_digest(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+        name: &str,
+        expected: Option<&str>,
+        content: &mut dyn RemoteContent,
+        precomputed: Option<(&str, u64)>,
+        computed: &mut Option<(String, u64)>,
+    ) -> Result<RemoteFile, RemoteError> {
+        self.write_inner(
+            folder,
+            key,
+            name,
+            expected,
+            content,
+            precomputed,
+            Some(computed),
+        )
     }
 
     fn revisions(&self, folder: &str, key: &RemoteKey) -> Result<Vec<RemoteRevision>, RemoteError> {

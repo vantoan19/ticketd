@@ -609,7 +609,9 @@ fn pack_external_one(
 ) -> Result<(String, u64, String), Error> {
     let (mut input, path) = open_retained_file(source, relative)?;
     let size = input.metadata()?.len();
-    let (hash, inline) = if size <= INLINE_PACK_MAX {
+    let can_link =
+        kind == ExternalFiles::Linked && !crate::attachments::natively_openable(relative);
+    let (hash, inline) = if !can_link && size <= INLINE_PACK_MAX {
         let data = read_exact_capped(&mut input, size, relative)?;
         let hash = sha256_hex(&data);
         progress(size);
@@ -656,15 +658,14 @@ fn pack_external_one(
     let unchanged_size = if kept_unchanged(&shared, size, &hash) {
         // The same bytes are already kept for an earlier point.
         Some(size)
-    } else if kind == ExternalFiles::Linked
-        && !crate::attachments::natively_openable(relative)
-        && fs::hard_link(&path, &shared).is_ok()
-    {
+    } else if can_link && fs::hard_link(&path, &shared).is_ok() {
         // Ticketd never writes retained files in place, only moves or deletes them, and a
         // link keeps the bytes through either. A file handed to an application to open
         // may be saved in place, which would change the backup too: it is copied below,
         // as is any file the file system cannot link.
-        None
+        fs::metadata(&shared)
+            .is_ok_and(|metadata| metadata.len() == size)
+            .then_some(size)
     } else {
         let mut staged = tempfile::NamedTempFile::new_in(store)?;
         if let Some(data) = inline {
@@ -837,8 +838,7 @@ pub(crate) fn pack_external(
         .filter_map(|(hash, size)| size.map(|size| (hash, size)))
         .collect();
     if verify {
-        let preverified = (kind == ExternalFiles::Copied).then_some(&verified_unchanged);
-        validate_into(connection, None, meter, preverified)?;
+        validate_into(connection, None, meter, Some(&verified_unchanged))?;
     }
     Ok(verified_unchanged)
 }
@@ -1151,9 +1151,12 @@ fn visit_files(
         _ => None,
     };
     if let Some((version, store)) = &shared {
-        let preverified = (*version == SHARED_CONTAINER_VERSION)
-            .then_some(preverified_shared)
-            .flatten();
+        let preverified = matches!(
+            *version,
+            SHARED_CONTAINER_VERSION | LINKED_CONTAINER_VERSION
+        )
+        .then_some(preverified_shared)
+        .flatten();
         return visit_shared_files(connection, store, destination, meter, preverified);
     }
     visit_embedded_files(connection, destination, meter)
@@ -1632,11 +1635,23 @@ fn visit_embedded_files(
 }
 
 pub(crate) fn unpack_database(connection: &Connection) -> Result<(), Error> {
-    let packaged = container_version(connection)?.is_some();
+    let version = container_version(connection)?;
+    let needs_vacuum = match version {
+        Some(CONTAINER_VERSION) => true,
+        Some(_) => {
+            table_exists(connection, "ticketd_backup_files")?
+                && connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM ticketd_backup_files WHERE length(data) > 0)",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )?
+        }
+        None => false,
+    };
     connection.execute_batch(
         "DROP TABLE IF EXISTS ticketd_backup_files; DROP TABLE IF EXISTS ticketd_backup_container;",
     )?;
-    if packaged {
+    if needs_vacuum {
         // DROP leaves blob pages in the freelist. Only the external attachment
         // root should retain those bytes in the restored live workspace.
         connection.execute_batch("VACUUM")?;

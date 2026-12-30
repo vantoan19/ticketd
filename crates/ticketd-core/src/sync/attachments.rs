@@ -10,6 +10,10 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, File},
     io::Write,
+    sync::{
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -22,7 +26,7 @@ use crate::attachment_revisions::merge;
 use crate::{
     Attachment, AttachmentKind, AttachmentPurgeState, Error, Workspace, attachments, write_scope,
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -55,6 +59,246 @@ const STALLED: Duration = Duration::from_secs(60);
 /// How many downloads of one Attachment the storage may fail in a row before
 /// runs stop trying it.
 const DOWNLOAD_ATTEMPTS: u32 = 3;
+const CLEAN_ATTACHMENT_SYNC_CACHE_LIMIT: usize = 64;
+const REVISION_RETENTION_DAYS: i64 = 30;
+
+#[derive(Clone)]
+struct CleanAttachmentSyncEntry {
+    folder: String,
+    manifest_version: Option<String>,
+    data_version: i64,
+    schema_version: i64,
+    total_changes: i64,
+    next_revision_expiry_at: Option<chrono::DateTime<chrono::Utc>>,
+    manifest: Arc<Manifest>,
+}
+
+pub(super) struct CleanAttachmentSyncToken {
+    conn_id: u64,
+    entry: CleanAttachmentSyncEntry,
+}
+
+static NEXT_ATTACHMENT_SYNC_CONN_ID: AtomicU64 = AtomicU64::new(1);
+static CLEAN_ATTACHMENT_SYNC_CACHE: OnceLock<Mutex<HashMap<u64, CleanAttachmentSyncEntry>>> =
+    OnceLock::new();
+
+fn clean_attachment_sync_cache() -> &'static Mutex<HashMap<u64, CleanAttachmentSyncEntry>> {
+    CLEAN_ATTACHMENT_SYNC_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn attachment_sync_conn_id(connection: &Connection, create: bool) -> Option<u64> {
+    if let Ok(id) = connection.query_row("SELECT ticketd_attachment_sync_conn_id()", [], |row| {
+        row.get::<_, i64>(0)
+    }) {
+        return u64::try_from(id).ok();
+    }
+    if !create {
+        return None;
+    }
+    let id = NEXT_ATTACHMENT_SYNC_CONN_ID.fetch_add(1, Ordering::Relaxed);
+    let id_i64 = i64::try_from(id).ok()?;
+    connection
+        .create_scalar_function(
+            "ticketd_attachment_sync_conn_id",
+            0,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            move |_| Ok(id_i64),
+        )
+        .ok()?;
+    Some(id)
+}
+
+fn attachment_sync_db_stamp(connection: &Connection) -> Result<(i64, i64, i64), Error> {
+    let data_version: i64 = connection.query_row("PRAGMA data_version", [], |row| row.get(0))?;
+    let schema_version: i64 =
+        connection.query_row("PRAGMA schema_version", [], |row| row.get(0))?;
+    let total_changes: i64 = connection
+        .prepare_cached("SELECT total_changes()")?
+        .query_row([], |row| row.get(0))?;
+    Ok((data_version, schema_version, total_changes))
+}
+
+fn lookup_clean_attachment_sync(
+    connection: &Connection,
+    folder: &str,
+    manifest_version: Option<&str>,
+) -> Result<Option<Arc<Manifest>>, Error> {
+    if clean_attachment_sync_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    let Some(conn_id) = attachment_sync_conn_id(connection, false) else {
+        return Ok(None);
+    };
+    let (data_version, schema_version, total_changes) = attachment_sync_db_stamp(connection)?;
+    let now = chrono::Utc::now();
+    let cache = clean_attachment_sync_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let hit = cache.get(&conn_id).filter(|entry| {
+        entry.folder == folder
+            && entry.manifest_version.as_deref() == manifest_version
+            && entry.data_version == data_version
+            && entry.schema_version == schema_version
+            && entry.total_changes == total_changes
+            && entry
+                .next_revision_expiry_at
+                .is_none_or(|expiry| now < expiry)
+    });
+    Ok(hit.map(|entry| Arc::clone(&entry.manifest)))
+}
+
+fn record_clean_attachment_sync(
+    connection: &Connection,
+    folder: &str,
+    manifest_version: Option<&str>,
+    next_revision_expiry_at: Option<chrono::DateTime<chrono::Utc>>,
+    manifest: Arc<Manifest>,
+) -> Result<(), Error> {
+    let Some(conn_id) = attachment_sync_conn_id(connection, true) else {
+        return Ok(());
+    };
+    let (data_version, schema_version, total_changes) = attachment_sync_db_stamp(connection)?;
+    let mut cache = clean_attachment_sync_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if cache.len() >= CLEAN_ATTACHMENT_SYNC_CACHE_LIMIT && !cache.contains_key(&conn_id) {
+        cache.clear();
+    }
+    cache.insert(
+        conn_id,
+        CleanAttachmentSyncEntry {
+            folder: folder.to_owned(),
+            manifest_version: manifest_version.map(str::to_owned),
+            data_version,
+            schema_version,
+            total_changes,
+            next_revision_expiry_at,
+            manifest,
+        },
+    );
+    Ok(())
+}
+
+pub(super) fn matching_clean_attachment_sync(
+    connection: &Connection,
+) -> Option<CleanAttachmentSyncToken> {
+    if clean_attachment_sync_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_empty()
+    {
+        return None;
+    }
+    let conn_id = attachment_sync_conn_id(connection, false)?;
+    let (data_version, schema_version, total_changes) =
+        attachment_sync_db_stamp(connection).ok()?;
+    let mut cache = clean_attachment_sync_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(existing) = cache.get(&conn_id)
+        && existing.data_version == data_version
+        && existing.schema_version == schema_version
+        && existing.total_changes == total_changes
+    {
+        return Some(CleanAttachmentSyncToken {
+            conn_id,
+            entry: existing.clone(),
+        });
+    }
+    cache.remove(&conn_id);
+    None
+}
+
+pub(super) fn advance_clean_attachment_sync(
+    connection: &Connection,
+    token: Option<CleanAttachmentSyncToken>,
+) {
+    if let Some(token) = token {
+        if let Ok((data_version, schema_version, total_changes)) =
+            attachment_sync_db_stamp(connection)
+            && data_version == token.entry.data_version
+            && schema_version == token.entry.schema_version
+        {
+            let mut cache = clean_attachment_sync_cache()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if cache.len() >= CLEAN_ATTACHMENT_SYNC_CACHE_LIMIT
+                && !cache.contains_key(&token.conn_id)
+            {
+                cache.clear();
+            }
+            cache.insert(
+                token.conn_id,
+                CleanAttachmentSyncEntry {
+                    total_changes,
+                    ..token.entry
+                },
+            );
+            return;
+        }
+        clean_attachment_sync_cache()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&token.conn_id);
+    } else if !clean_attachment_sync_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_empty()
+        && let Some(conn_id) = attachment_sync_conn_id(connection, false)
+    {
+        clean_attachment_sync_cache()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&conn_id);
+    }
+}
+
+fn has_unreadable_revision_notice(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(
+                SELECT 1 FROM sync_notices
+                WHERE cause >= 'attachment-revision:' AND cause < 'attachment-revision;'
+            )",
+        )?
+        .query_row([], |row| row.get(0))?)
+}
+
+fn next_revision_expiry_at(
+    connection: &Connection,
+) -> Result<Option<chrono::DateTime<chrono::Utc>>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT r.replaced_at
+         FROM attachment_revisions r
+         JOIN attachments a ON a.id = r.attachment_id
+         WHERE r.expired_at IS NULL
+           AND r.label IS NULL
+           AND r.replaced_at IS NOT NULL
+           AND a.kind = 'local_snapshot'
+           AND a.quarantined = 0
+           AND a.purge_state = 'retained'",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut earliest: Option<chrono::DateTime<chrono::Utc>> = None;
+    while let Some(row) = rows.next()? {
+        let replaced_at: String = row.get(0)?;
+        if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&replaced_at)
+            && let Some(deadline) = parsed
+                .to_utc()
+                .checked_add_signed(chrono::Duration::days(REVISION_RETENTION_DAYS))
+        {
+            earliest = Some(match earliest {
+                Some(current) => current.min(deadline),
+                None => deadline,
+            });
+        }
+    }
+    Ok(earliest)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
@@ -272,6 +516,7 @@ struct LocalAttachmentScan {
     rows: HashMap<String, LocalAttachmentRow>,
     renamed: BTreeMap<String, String>,
     pending: Vec<Attachment>,
+    has_unreadable: bool,
 }
 
 /// Pre-index all local attachment rows and their sync receipts in one scan for
@@ -292,6 +537,7 @@ fn scan_local_attachments(
     let mut rows = HashMap::new();
     let mut renamed = BTreeMap::new();
     let mut pending = Vec::new();
+    let mut has_unreadable = false;
     while let Some(row) = rows_cursor.next()? {
         let id: String = row.get(0)?;
         let name: String = row.get(1)?;
@@ -310,6 +556,9 @@ fn scan_local_attachments(
         let local_snapshot = kind == "local_snapshot";
         let retained = purge_state == "retained";
         let original_locator = is_original_locator(&locator, &id, &original_filename);
+        if failed.as_deref() == Some(UNREADABLE_HERE) {
+            has_unreadable = true;
+        }
         if changed.contains(id.as_str()) {
             renamed.insert(id.clone(), name.clone());
         }
@@ -355,6 +604,7 @@ fn scan_local_attachments(
         rows,
         renamed,
         pending,
+        has_unreadable,
     })
 }
 
@@ -628,7 +878,13 @@ impl Workspace {
         remote: &dyn RemoteStorage,
         folder: &str,
         manifest: Option<&str>,
-    ) -> Result<Manifest, Error> {
+    ) -> Result<Arc<Manifest>, Error> {
+        let manifest_version = manifest;
+        if let Some(cached) =
+            lookup_clean_attachment_sync(&self.connection, folder, manifest_version)?
+        {
+            return Ok(cached);
+        }
         let marks: Vec<DirtyRecord> = self
             .connection
             .prepare_cached(
@@ -645,13 +901,17 @@ impl Workspace {
         let changed: BTreeSet<&str> = marks.iter().map(|dirty| dirty.id.as_str()).collect();
 
         let loaded_manifest: super::setup::LoadedShared<Manifest> =
-            self.load_shared_file(remote, folder, MANIFEST, manifest)?;
+            self.load_shared_file(remote, folder, MANIFEST, manifest_version)?;
+        let loaded_version_matches = loaded_manifest.version.as_deref() == manifest_version;
+        let stamp_before_histories = attachment_sync_db_stamp(&self.connection)?;
         let histories = self.upload_attachment_histories(
             remote,
             folder,
-            manifest,
+            manifest_version,
             Some(&loaded_manifest.value),
         )?;
+        let histories_wrote_db =
+            attachment_sync_db_stamp(&self.connection)? != stamp_before_histories;
         let local_merges: Vec<(String, merge::Merge)> = merge::all(&self.connection)?
             .into_iter()
             .map(|merge| (merge_key(&merge), merge))
@@ -660,7 +920,9 @@ impl Workspace {
             rows: mut local_rows,
             renamed,
             pending,
+            has_unreadable,
         } = scan_local_attachments(&self.connection, &changed)?;
+        let had_pending = !pending.is_empty();
         let mut uploaded = BTreeSet::new();
         if !pending.is_empty() {
             let root = self.attachment_directory()?;
@@ -1058,12 +1320,12 @@ impl Workspace {
                 }
             }
         }
-        if !to_insert.is_empty()
+        let applied_incoming = !to_insert.is_empty()
             || !to_rename.is_empty()
             || !to_update_version.is_empty()
             || !merges_to_apply.is_empty()
-            || !histories_to_apply.is_empty()
-        {
+            || !histories_to_apply.is_empty();
+        if applied_incoming {
             self.applying_incoming(None, |workspace| {
                 let connection = &workspace.connection;
                 for (id, entry) in &to_insert {
@@ -1142,6 +1404,7 @@ impl Workspace {
                 }
             })
             .collect();
+        let remaining_dirty = to_clear.len() != marks.len();
         if !to_clear.is_empty() {
             write_scope::run(&self.connection, |connection| {
                 let mut delete = connection.prepare_cached(
@@ -1152,6 +1415,25 @@ impl Workspace {
                 }
                 Ok(())
             })?;
+        }
+        let manifest = Arc::new(manifest);
+        let clean = !had_pending
+            && !has_unreadable
+            && !histories_wrote_db
+            && !needs_manifest_write
+            && loaded_version_matches
+            && !applied_incoming
+            && !remaining_dirty
+            && !has_unreadable_revision_notice(&self.connection)?;
+        if clean {
+            let next_expiry = next_revision_expiry_at(&self.connection)?;
+            record_clean_attachment_sync(
+                &self.connection,
+                folder,
+                manifest_version,
+                next_expiry,
+                Arc::clone(&manifest),
+            )?;
         }
         Ok(manifest)
     }

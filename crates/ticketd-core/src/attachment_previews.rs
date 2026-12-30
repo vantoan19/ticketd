@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -1174,11 +1175,14 @@ pub(crate) fn text_of(bytes: &[u8], truncated: bool) -> Option<String> {
     if invalid > 1 + text.len() / INVALID_BYTES_PER_TEXT {
         return None;
     }
-    let text = strip_terminal_escapes(&text);
-    if text.chars().any(is_stray_control) {
+    let stripped = strip_terminal_escapes(&text);
+    if has_stray_control(&stripped) {
         return None;
     }
-    Some(text)
+    Some(match stripped {
+        Cow::Owned(owned) => owned,
+        Cow::Borrowed(_) => text.into_owned(),
+    })
 }
 
 /// A file is text while at most one invalid byte in this many (plus one) is replaced.
@@ -1186,6 +1190,25 @@ const INVALID_BYTES_PER_TEXT: usize = 100;
 
 fn is_stray_control(c: char) -> bool {
     c.is_control() && !matches!(c, '\t' | '\n' | '\r' | '\u{c}')
+}
+
+/// Exact byte-slice equivalent of `text.chars().any(is_stray_control)` for valid UTF-8:
+/// C0 controls (`0x00..=0x1f`) except `\t`, `\n`, `\r`, `\x0c`, DEL (`0x7f`), and C1 controls
+/// (`U+0080..=U+009F`, encoded in UTF-8 as `0xc2` followed by `0x80..=0x9f`).
+fn has_stray_control(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0c))
+            || b == 0x7f
+            || (b == 0xc2
+                && bytes
+                    .get(i + 1)
+                    .is_some_and(|&next| (0x80..=0x9f).contains(&next)))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Reads a text file for display: all of it up to `whole`, otherwise its last `tail` bytes
@@ -1197,24 +1220,52 @@ fn read_text_window(mut file: File, whole: u64, tail: u64) -> Result<String, Err
     // A tail also reads the byte before it, to tell whether it begins on a row.
     let read_from = start.saturating_sub(1);
     file.seek(SeekFrom::Start(read_from))?;
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(usize::try_from(length - read_from).unwrap_or(0));
     file.take(length - read_from).read_to_end(&mut bytes)?;
     let from = match bytes.split_first() {
         Some((before, rest)) if start > 0 => 1 + window_skip(*before, rest),
         _ => 0,
     };
-    Ok(display_text(&bytes[from..]))
+    if from == 0 {
+        Ok(display_text_owned(bytes))
+    } else {
+        Ok(display_text(&bytes[from..]))
+    }
+}
+
+fn display_text_owned(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(text) => {
+            let stripped = strip_terminal_escapes(&text);
+            if has_stray_control(&stripped) {
+                stripped
+                    .chars()
+                    .map(|c| if is_stray_control(c) { '\u{fffd}' } else { c })
+                    .collect()
+            } else {
+                match stripped {
+                    Cow::Owned(owned) => owned,
+                    Cow::Borrowed(_) => text,
+                }
+            }
+        }
+        Err(error) => display_text(error.as_bytes()),
+    }
 }
 
 pub(crate) fn display_text(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
-    let text = strip_terminal_escapes(&text);
-    if text.chars().any(is_stray_control) {
-        text.chars()
+    let stripped = strip_terminal_escapes(&text);
+    if has_stray_control(&stripped) {
+        stripped
+            .chars()
             .map(|c| if is_stray_control(c) { '\u{fffd}' } else { c })
             .collect()
     } else {
-        text
+        match stripped {
+            Cow::Owned(owned) => owned,
+            Cow::Borrowed(_) => text.into_owned(),
+        }
     }
 }
 
@@ -1332,53 +1383,90 @@ fn text_window_first_line(mut file: File, whole: u64, tail: u64) -> Result<u64, 
 /// backspace, so a coloured log reads as plain text. A sequence that is cut short (it
 /// meets a line break (LF or CR), a byte that cannot belong to it, or runs past
 /// `ESCAPE_STRING_LIMIT`) ends there and the text after it is kept.
-fn strip_terminal_escapes(text: &str) -> String {
+fn strip_terminal_escapes(text: &str) -> Cow<'_, str> {
+    let bytes = text.as_bytes();
+    if !bytes.iter().any(|&b| b == 0x1b || b == 0x07 || b == 0x08) {
+        return Cow::Borrowed(text);
+    }
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\u{7}' | '\u{8}' => {}
-            '\u{1b}' => match chars.next() {
-                // CSI: parameters (0 to ?) and intermediates (space to /), then one final
-                // byte (@ to ~). Anything else, a line break included, ends it unread.
-                Some('[') => {
-                    while chars.next_if(|c| (' '..='?').contains(c)).is_some() {}
-                    chars.next_if(|c| ('\u{40}'..='\u{7e}').contains(c));
-                }
-                // OSC, DCS, SOS, PM and APC strings end at BEL or ST (ESC \), or, when
-                // they never do, at the next line break.
-                Some(']' | 'P' | 'X' | '^' | '_') => {
-                    let mut length = 0;
-                    while let Some(c) = chars.next_if(|c| !matches!(*c, '\n' | '\r')) {
-                        length += 1;
-                        if c == '\u{7}' {
-                            break;
-                        }
-                        if c == '\u{1b}' {
-                            if chars.peek() == Some(&'\\') {
-                                chars.next();
+    let mut run_start = 0;
+    let mut pos = 0;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            0x07 | 0x08 => {
+                out.push_str(&text[run_start..pos]);
+                pos += 1;
+                run_start = pos;
+            }
+            0x1b => {
+                out.push_str(&text[run_start..pos]);
+                pos += 1;
+                if pos < bytes.len() {
+                    match bytes[pos] {
+                        // CSI: parameters (0 to ?) and intermediates (space to /), then one final
+                        // byte (@ to ~). Anything else, a line break included, ends it unread.
+                        b'[' => {
+                            pos += 1;
+                            while pos < bytes.len() && (0x20..=0x3f).contains(&bytes[pos]) {
+                                pos += 1;
                             }
-                            break;
+                            if pos < bytes.len() && (0x40..=0x7e).contains(&bytes[pos]) {
+                                pos += 1;
+                            }
                         }
-                        if length >= ESCAPE_STRING_LIMIT {
-                            break;
+                        // OSC, DCS, SOS, PM and APC strings end at BEL or ST (ESC \), or, when
+                        // they never do, at the next line break.
+                        b']' | b'P' | b'X' | b'^' | b'_' => {
+                            pos += 1;
+                            let mut length = 0;
+                            let mut chars = text[pos..].chars().peekable();
+                            while let Some(c) = chars.next_if(|c| !matches!(*c, '\n' | '\r')) {
+                                pos += c.len_utf8();
+                                length += 1;
+                                if c == '\u{7}' {
+                                    break;
+                                }
+                                if c == '\u{1b}' {
+                                    if chars.peek() == Some(&'\\') {
+                                        chars.next();
+                                        pos += 1;
+                                    }
+                                    break;
+                                }
+                                if length >= ESCAPE_STRING_LIMIT {
+                                    break;
+                                }
+                            }
+                        }
+                        // A character-set or similar sequence: intermediates, then a final byte.
+                        0x20..=0x2f => {
+                            pos += 1;
+                            while pos < bytes.len() && (0x20..=0x2f).contains(&bytes[pos]) {
+                                pos += 1;
+                            }
+                            if pos < bytes.len() && (b'0'..=b'~').contains(&bytes[pos]) {
+                                pos += 1;
+                            }
+                        }
+                        // An escape at the end of a line keeps its line break.
+                        b'\n' | b'\r' => {}
+                        // Any other two-character sequence (ESC c, ESC 7).
+                        _ => {
+                            if let Some(c) = text[pos..].chars().next() {
+                                pos += c.len_utf8();
+                            }
                         }
                     }
                 }
-                // A character-set or similar sequence: intermediates, then a final byte.
-                Some(' '..='/') => {
-                    while chars.next_if(|c| (' '..='/').contains(c)).is_some() {}
-                    chars.next_if(|c| ('0'..='~').contains(c));
-                }
-                // An escape at the end of a line keeps its line break.
-                Some(c @ ('\n' | '\r')) => out.push(c),
-                // Any other two-character sequence (ESC c, ESC 7).
-                Some(_) | None => {}
-            },
-            c => out.push(c),
+                run_start = pos;
+            }
+            _ => {
+                pos += 1;
+            }
         }
     }
-    out
+    out.push_str(&text[run_start..]);
+    Cow::Owned(out)
 }
 
 // Only passive media containers with header evidence. This is not a codec guarantee.
