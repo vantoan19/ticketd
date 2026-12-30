@@ -621,6 +621,8 @@ fi
             let file = origin.path().join("server");
             fs::write(&file, FIXTURE).unwrap();
             fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::create_dir(origin.path().join("lib")).unwrap();
+            fs::write(origin.path().join("lib/version"), "original").unwrap();
             let root = tempfile::tempdir().unwrap();
             let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
             let approved = registry
@@ -811,6 +813,51 @@ fi
                 .contains("planted-key-384")
         );
         fixture.registry.end_all().await;
+    }
+
+    #[tokio::test]
+    async fn warm_program_refuses_nested_edits_before_sending_another_request() {
+        for edit_origin in [true, false] {
+            let fixture = Fixture::new();
+            let start = || {
+                fixture.registry.program_at_approval(
+                    &fixture.approved,
+                    "server",
+                    Purpose::Tools,
+                    Given::default(),
+                )
+            };
+            start().await.unwrap();
+            let program = start().await.unwrap();
+            program
+                .call("first", Map::new(), Duration::from_secs(2))
+                .await
+                .unwrap();
+            assert_eq!(fixture.observed("starts").len(), 1);
+
+            let folder = if edit_origin {
+                &fixture.approved.origin
+            } else {
+                &fixture.approved.installed
+            };
+            fs::write(folder.join("lib/version"), "changed").unwrap();
+            assert!(matches!(
+                program
+                    .call("first", Map::new(), Duration::from_secs(2))
+                    .await,
+                Err(Fault::NotSent(_))
+            ));
+            assert!(matches!(start().await, Err(StartError::NotApproved)));
+            assert_eq!(
+                fixture
+                    .observed("methods")
+                    .iter()
+                    .filter(|method| *method == "tools/call")
+                    .count(),
+                1
+            );
+            fixture.registry.end_all().await;
+        }
     }
 
     #[tokio::test]

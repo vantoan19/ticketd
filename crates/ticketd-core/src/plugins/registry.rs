@@ -1006,14 +1006,19 @@ impl PluginRegistry {
             .with_launch_paths(registry))
     }
 
-    fn installed_matches(&self, registry: &Path, record: &Record) -> io::Result<bool> {
+    fn approved_files_match(&self, registry: &Path, record: &Record) -> io::Result<bool> {
         let package = registry.join(record.package.to_string());
         let installed = package.join(super::store::PACKAGE_DIR);
         if installed.canonicalize()? != installed {
             return Ok(false);
         }
         match record.files {
-            Some(files) => approved_files::matches(&package, &installed, files),
+            Some(files) => approved_files::matches(
+                &package,
+                &installed,
+                (!record.development).then_some(&record.origin),
+                files,
+            ),
             None => Ok(folder_digest(&installed)? == record.revision),
         }
     }
@@ -1029,25 +1034,12 @@ impl PluginRegistry {
         if !record.development && !matches!(marker.try_exists(), Ok(false)) {
             return true;
         }
-        let origin_matches = || {
-            record.files.is_none_or(|files| {
-                approved_files::origin_matches(
-                    &registry.join(record.package.to_string()),
-                    &record.origin,
-                    files,
-                )
-                .unwrap_or(false)
-            })
-        };
-        if self.installed_matches(registry, record).unwrap_or(false)
-            && if record.development {
-                record
+        if self.approved_files_match(registry, record).unwrap_or(false)
+            && (!record.development
+                || record
                     .origin
                     .canonicalize()
-                    .is_ok_and(|origin| origin == record.origin)
-            } else {
-                origin_matches()
-            }
+                    .is_ok_and(|origin| origin == record.origin))
         {
             return false;
         }

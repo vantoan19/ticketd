@@ -907,16 +907,11 @@ async fn start_slot(
     let mut slot = tokio::time::timeout_at(deadline.into(), slot.state.lock())
         .await
         .map_err(|_| StartError::Timeout)?;
-    if approval.generation.is_some_and(|generation| {
-        !registry.program_approval_current(&key.plugin, &approval.revision, generation)
-    }) {
-        return Err(StartError::NotApproved);
-    }
     slot.observe_running_exit();
-    if slot.paused {
-        return Err(StartError::Crashed);
-    }
-    if let Some(running) = &slot.running
+    // The wire validates the running revision and generation under the approval
+    // lock. A matching warm request needs only that one verification.
+    if !slot.paused
+        && let Some(running) = &slot.running
         && running.binding.approval.revision == approval.revision
         && approval
             .generation
@@ -933,6 +928,15 @@ async fn start_slot(
     {
         drop(Activity::begin(&running.program.0));
         return Ok(running.program.clone());
+    }
+    // A stale request must not stop a program belonging to a newer approval.
+    if approval.generation.is_some_and(|generation| {
+        !registry.program_approval_current(&key.plugin, &approval.revision, generation)
+    }) {
+        return Err(StartError::NotApproved);
+    }
+    if slot.paused {
+        return Err(StartError::Crashed);
     }
     let lookup = registry.clone();
     let plugin = key.plugin.clone();

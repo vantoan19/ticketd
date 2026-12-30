@@ -93,26 +93,26 @@ pub(super) fn read(package: &Path, expected: [u8; 32]) -> io::Result<Vec<Entry>>
     serde_json::from_reader(BufReader::new(bytes.as_slice())).map_err(io::Error::other)
 }
 
-pub(super) fn matches(package: &Path, installed: &Path, expected: [u8; 32]) -> io::Result<bool> {
-    for entry in read(package, expected)? {
+pub(super) fn matches(
+    package: &Path,
+    installed: &Path,
+    origin: Option<&Path>,
+    expected: [u8; 32],
+) -> io::Result<bool> {
+    let entries = read(package, expected)?;
+    for entry in &entries {
         if !entry.matches(installed, false)? {
             return Ok(false);
         }
     }
-    Ok(true)
-}
-
-pub(super) fn origin_matches(
-    package: &Path,
-    origin: &Path,
-    expected: [u8; 32],
-) -> io::Result<bool> {
+    let Some(origin) = origin else {
+        return Ok(true);
+    };
     match origin.symlink_metadata() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
         Err(error) => return Err(error),
         Ok(meta) => package_entry(&meta)?,
     }
-    let entries = read(package, expected)?;
     for entry in &entries {
         if !entry.matches(origin, true)? {
             return Ok(false);
@@ -151,10 +151,16 @@ fn count_new(root: &Path, relative: &Path, approved: &BTreeSet<PathBuf>) -> io::
         if !known && super::paths::ignored_addition(&path) {
             continue;
         }
+        let kind = child.file_type();
+        // An already recorded nondirectory cannot add a file or contain one.
+        // Its approval was checked above, so the additions walk needn't resolve it again.
+        if known && kind.as_ref().is_ok_and(|kind| !kind.is_dir()) {
+            continue;
+        }
         let Ok(resolved) = super::paths::inside(root, &path) else {
             continue;
         };
-        let kind = child.file_type()?;
+        let kind = kind?;
         if kind.is_dir() {
             count += count_new(root, &path, approved)?;
         } else if !known && resolved.is_file() {
