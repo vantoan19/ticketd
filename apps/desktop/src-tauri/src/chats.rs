@@ -58,6 +58,8 @@ use ticketd_chat_host::conditions::{ChatProblemKind, HarnessState, HarnessWord};
 pub(crate) const SUMMARY_ITEMS: usize = 50;
 const SEEN_RETRY_INTERVAL: Duration = Duration::from_millis(250);
 const WORKSPACE_WAKE_COALESCE: Duration = Duration::from_millis(150);
+const FEED_FOLDER_CHECK_TTL: Duration = Duration::from_secs(5);
+const MAX_INCREMENTAL_CHAT_PATCH: usize = 8;
 
 /// The requests the host still holds that a history window of `SUMMARY_ITEMS` left out: an
 /// older request stays answerable while other agents add history, so its asker is read
@@ -1113,6 +1115,14 @@ const SKIPPED_FOLDERS: [&str; 6] = [
 /// Bounds one search, so a home folder answers as quickly as a repository.
 const FILES_VISITED: usize = 20_000;
 const FILES_FOUND: usize = 20;
+const FOLDER_FILES_CACHE_MAX_ROOTS: usize = 8;
+const FOLDER_FILES_CACHE_TTL: Duration = Duration::from_secs(5);
+
+struct CachedFolderFiles {
+    root: PathBuf,
+    files: Arc<Vec<FolderFile>>,
+    captured_at: std::time::Instant,
+}
 
 fn join_relative(relative: &str, name: &str) -> String {
     if relative.is_empty() {
@@ -1149,6 +1159,7 @@ fn slice_contains_ascii_icase(haystack: &[u8], needle_lower: &[u8]) -> bool {
 
 /// Checks whether a match for `needle_lower` crosses the `'/'` boundary between
 /// ASCII `prefix` and ASCII `name`.
+#[cfg(test)]
 fn joined_boundary_contains_ascii_icase(prefix: &[u8], name: &[u8], needle_lower: &[u8]) -> bool {
     let n = needle_lower.len();
     let total = prefix.len() + 1 + name.len();
@@ -1180,6 +1191,7 @@ fn joined_boundary_contains_ascii_icase(prefix: &[u8], name: &[u8], needle_lower
 
 /// Files and folders under `root` whose path contains `query` (case-insensitive),
 /// shallowest first, then by path. Hidden entries and `SKIPPED_FOLDERS` are left out.
+#[cfg(test)]
 pub fn folder_files(root: &Path, query: &str) -> Vec<FolderFile> {
     let needle = query.trim().to_lowercase();
     let ascii_needle = needle.is_ascii().then_some(needle.as_bytes());
@@ -1265,6 +1277,77 @@ pub fn folder_files(root: &Path, query: &str) -> Vec<FolderFile> {
     found
 }
 
+/// Captures a shallowest-first, per-level-sorted snapshot of visible files and folders
+/// under `root` (up to [`FILES_VISITED`] entries), filtering hidden entries and
+/// [`SKIPPED_FOLDERS`].
+fn collect_folder_files(root: &Path) -> Vec<FolderFile> {
+    let mut all = Vec::new();
+    let mut visited = 0;
+    let mut level = vec![(root.to_path_buf(), String::new())];
+    while !level.is_empty() && visited < FILES_VISITED {
+        let mut next = Vec::new();
+        let mut level_entries = Vec::new();
+        for (dir_path, relative) in level {
+            let Ok(entries) = std::fs::read_dir(&dir_path) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                visited += 1;
+                let file_name = entry.file_name();
+                let name = file_name.to_string_lossy();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                if folder && SKIPPED_FOLDERS.contains(&name.as_ref()) {
+                    continue;
+                }
+                let shown = join_relative(&relative, &name);
+                if folder {
+                    level_entries.push(FolderFile {
+                        path: shown.clone(),
+                        folder: true,
+                    });
+                    next.push((entry.path(), shown));
+                } else {
+                    level_entries.push(FolderFile {
+                        path: shown,
+                        folder: false,
+                    });
+                }
+            }
+        }
+        level_entries.sort_by(|a, b| a.path.cmp(&b.path));
+        all.extend(level_entries);
+        next.sort_by(|a, b| a.1.cmp(&b.1));
+        level = next;
+    }
+    all
+}
+
+/// Filters a pre-sorted shallowest-first folder snapshot in memory up to [`FILES_FOUND`].
+fn filter_folder_files(entries: &[FolderFile], query: &str) -> Vec<FolderFile> {
+    let needle = query.trim().to_lowercase();
+    let ascii_needle = needle.is_ascii().then_some(needle.as_bytes());
+    let mut found = Vec::with_capacity(FILES_FOUND);
+    for entry in entries {
+        let matched = match ascii_needle {
+            Some([]) => true,
+            Some(needle_bytes) if entry.path.is_ascii() => {
+                slice_contains_ascii_icase(entry.path.as_bytes(), needle_bytes)
+            }
+            _ => needle.is_empty() || entry.path.to_lowercase().contains(&needle),
+        };
+        if matched {
+            found.push(entry.clone());
+            if found.len() >= FILES_FOUND {
+                break;
+            }
+        }
+    }
+    found
+}
+
 /// Every Chat outside the trash, read once per request for what Chats share.
 fn folder_users(workspace: &Workspace) -> Result<Vec<Chat>, ticketd_core::Error> {
     let mut chats = workspace.list_chats(ChatListFilter::Active)?;
@@ -1287,6 +1370,7 @@ fn first_line_if_cut(
 struct RowInputs {
     tickets: Option<Vec<ChatListTicket>>,
     folder_available: Option<bool>,
+    first_line: Option<Option<String>>,
 }
 
 #[derive(Default)]
@@ -1317,6 +1401,7 @@ fn base_surroundings(
     checked_turn: Option<String>,
     missing_folders: &Mutex<HashSet<String>>,
     folder_available: Option<bool>,
+    first_line: Option<Option<String>>,
 ) -> Result<Surroundings, ticketd_core::Error> {
     let available = match folder_available {
         Some(available) => available,
@@ -1324,10 +1409,14 @@ fn base_surroundings(
     };
     let folder_missing = !available;
     note_folder(missing_folders, &chat.id, folder_missing);
+    let first_line = match first_line {
+        Some(first_line) => first_line,
+        None => first_line_if_cut(workspace, chat)?,
+    };
     Ok(Surroundings {
         checked_turn,
         folder_missing,
-        first_line: first_line_if_cut(workspace, chat)?,
+        first_line,
         project: chat_project(chat, projects),
         ..Surroundings::default()
     })
@@ -1349,6 +1438,7 @@ fn list_surroundings(
         checked_turn,
         missing_folders,
         inputs.folder_available,
+        inputs.first_line,
     )?;
     let links = ticket_links(workspace, &chat.id, inputs.tickets)?;
     let queue = if matches!(live.problem, Some(ChatProblem::DispatchRefused { .. })) {
@@ -1444,6 +1534,7 @@ impl ChatLocalSurroundings {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn surroundings(
     workspace: &Workspace,
     chat: &Chat,
@@ -1452,6 +1543,7 @@ fn surroundings(
     live: &ChatLive,
     chats: &Chats,
     reuse: Option<ChatLocalSurroundings>,
+    cached_folder_missing: Option<bool>,
 ) -> Result<(Surroundings, (String, i64)), ticketd_core::Error> {
     let (mut around, cursor) = workspace.read(|workspace| {
         let cursor = workspace.chat_change_cursor()?;
@@ -1475,8 +1567,14 @@ fn surroundings(
                 &loaded
             }
         };
-        let folder_missing = !workspace.chat_execution_folder_available(chat)?;
-        note_folder(&chats.missing_folders, &chat.id, folder_missing);
+        let folder_missing = match cached_folder_missing {
+            Some(missing) => missing,
+            None => {
+                let missing = !workspace.chat_execution_folder_available(chat)?;
+                note_folder(&chats.missing_folders, &chat.id, missing);
+                missing
+            }
+        };
         let project = chat_project(chat, projects);
         let shared_with = workspace
             .chat_folder_peers(chat)?
@@ -2302,6 +2400,8 @@ struct View {
     around_chat_stale: bool,
     around_cursor: Option<(String, i64)>,
     branch_stale: bool,
+    folder_stale: bool,
+    folder_checked_at: Instant,
     state_dirty: bool,
     saving: Saving,
 }
@@ -2354,11 +2454,14 @@ struct BuiltRows {
     valid: bool,
     workspace: String,
     sequence: i64,
+    /// Workspace-wide `change_token` when all rows in this cache were freshly read.
+    change_token: i64,
     projects: Arc<Vec<Project>>,
     users: Arc<Vec<Chat>>,
     trashed: Arc<Vec<Chat>>,
     rows: HashMap<String, Arc<BuiltRow>>,
-    row_ids: Vec<String>,
+    active_ids: Vec<String>,
+    archived_ids: Vec<String>,
     trashed_ids: Vec<String>,
     overview: Overview,
 }
@@ -2413,6 +2516,7 @@ struct RowHistory {
     tracker: Tracker,
     latest_turn: Option<String>,
     snapshot_interaction_ids: Vec<String>,
+    first_line: Option<String>,
 }
 
 #[derive(Default)]
@@ -2480,6 +2584,7 @@ pub struct Chats {
     active_snapshots: Mutex<CachedSnapshots>,
     close_flags: Mutex<CloseFlags>,
     codex_accounts: Mutex<CachedCodexAccounts>,
+    folder_files_cache: Mutex<Vec<CachedFolderFiles>>,
     projects: watch::Sender<Arc<Vec<Project>>>,
     projects_loaded: AtomicBool,
     /// How often this service borrowed the workspace, for tests that bound it.
@@ -2579,6 +2684,7 @@ impl Chats {
             active_snapshots: Mutex::default(),
             close_flags: Mutex::default(),
             codex_accounts: Mutex::default(),
+            folder_files_cache: Mutex::default(),
             projects: watch::channel(Arc::new(Vec::new())).0,
             projects_loaded: AtomicBool::new(false),
             #[cfg(test)]
@@ -3290,17 +3396,6 @@ impl Chats {
         Ok(host.notify_changed(chat_id).await?)
     }
 
-    fn summaries(&self, filter: ChatListFilter) -> Outcome<Vec<Summary>> {
-        let workspace = self.workspace()?;
-        let chats = workspace.list_chats(filter)?;
-        if chats.is_empty() {
-            return Ok(Vec::new());
-        }
-        let live = self.live_states();
-        let projects = self.projects_for(&workspace)?;
-        self.summaries_for(&workspace, &chats, &projects, &live)
-    }
-
     fn summaries_for(
         &self,
         workspace: &Workspace,
@@ -3319,12 +3414,7 @@ impl Chats {
         let folder_available = resolve_folder_availability(workspace, chats)?;
         let mut histories = Vec::with_capacity(chats.len());
         for chat in chats {
-            histories.push(self.row_history_with_cursor(
-                workspace,
-                &chat.id,
-                &generation,
-                sequence,
-            )?);
+            histories.push(self.row_history_with_cursor(workspace, chat, &generation, sequence)?);
         }
         let turn_pairs: Vec<(&str, &str)> = chats
             .iter()
@@ -3373,10 +3463,11 @@ impl Chats {
     fn row_history_with_cursor(
         &self,
         workspace: &Workspace,
-        chat_id: &str,
+        chat: &Chat,
         generation: &str,
         sequence: i64,
     ) -> Outcome<Arc<RowHistory>> {
+        let chat_id = chat.id.as_str();
         let stale_since = {
             let mut histories = lock(&self.row_histories);
             if histories.workspace != generation {
@@ -3438,10 +3529,12 @@ impl Chats {
             tracker.note(&ChatItem::Turn(turn));
         }
         tracker.release_for_row();
+        let first_line = first_line_if_cut(workspace, chat)?;
         let history = Arc::new(RowHistory {
             tracker,
             latest_turn,
             snapshot_interaction_ids,
+            first_line,
         });
         let mut histories = lock(&self.row_histories);
         // Another pass may have moved on while this history was read.
@@ -3466,12 +3559,12 @@ impl Chats {
             Some(history) => history,
             None => match hints.cursor {
                 Some((generation, sequence)) => {
-                    self.row_history_with_cursor(workspace, &chat.id, generation, sequence)?
+                    self.row_history_with_cursor(workspace, chat, generation, sequence)?
                 }
                 None => {
                     // Read first: a write after it is caught by the next call.
                     let (generation, sequence) = workspace.chat_change_cursor()?;
-                    self.row_history_with_cursor(workspace, &chat.id, &generation, sequence)?
+                    self.row_history_with_cursor(workspace, chat, &generation, sequence)?
                 }
             },
         };
@@ -3513,6 +3606,7 @@ impl Chats {
                 RowInputs {
                     tickets: hints.tickets,
                     folder_available: hints.folder_available,
+                    first_line: Some(history.first_line.clone()),
                 },
             )?,
         );
@@ -3604,10 +3698,11 @@ impl Chats {
     /// written since the last call, or whose live state moved, are read again; the
     /// others keep the row built before. A list row may lag a change outside its Chat,
     /// such as a linked ticket's status, until its Chat next changes.
+    #[cfg(test)]
     pub fn overview_digest(&self) -> Outcome<(Overview, Vec<Summary>, Vec<Summary>)> {
         let workspace = self.workspace()?;
         let live = self.live_states();
-        let digest = self.overview_digest_in(&workspace, &live)?;
+        let digest = self.overview_digest_in(&workspace, &live, true)?;
         Ok((digest.overview, digest.rows, digest.trashed))
     }
 
@@ -3662,7 +3757,7 @@ impl Chats {
         include_sub_agent_links: bool,
     ) -> Outcome<OverviewBundle> {
         let _ = self.refresh_close_flags_in(workspace);
-        let digest = self.overview_digest_in(workspace, live)?;
+        let digest = self.overview_digest_in(workspace, live, true)?;
         let (generation, sequence) = digest.cursor;
         let ticket_agents = (|| -> Outcome<TicketAgentDigest> {
             let chats = digest.users;
@@ -3771,9 +3866,7 @@ impl Chats {
         };
         let overview = if needs_overview(&labels, &sub_agent_links) {
             let live = self.live_states();
-            self.overview_digest_in(&workspace, &live)
-                .ok()
-                .map(|digest| digest.overview)
+            self.overview_only_in(&workspace, &live).ok()
         } else {
             None
         };
@@ -3799,10 +3892,19 @@ impl Chats {
         refresh_projects.then(|| self.refresh_projects_in(&workspace))
     }
 
+    fn overview_only_in(
+        &self,
+        workspace: &Workspace,
+        live: &HashMap<String, ChatLive>,
+    ) -> Outcome<Overview> {
+        Ok(self.overview_digest_in(workspace, live, false)?.overview)
+    }
+
     fn overview_digest_in(
         &self,
         workspace: &Workspace,
         live: &HashMap<String, ChatLive>,
+        include_rows: bool,
     ) -> Outcome<OverviewDigestResult> {
         let projects = self.projects.borrow().clone();
         // Read first: a write after it is caught by the next call.
@@ -3812,6 +3914,7 @@ impl Chats {
         let (
             mut prev_rows,
             prev_sequence,
+            prev_change_token,
             projects_changed,
             same_workspace,
             cached_users,
@@ -3831,16 +3934,22 @@ impl Chats {
                     .iter()
                     .all(|(id, state)| built.rows.contains_key(id) || *state == idle)
             {
-                let rows = built
-                    .row_ids
-                    .iter()
-                    .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
-                    .collect();
-                let trashed = built
-                    .trashed_ids
-                    .iter()
-                    .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
-                    .collect();
+                let (rows, trashed) = if include_rows {
+                    let rows = built
+                        .active_ids
+                        .iter()
+                        .chain(built.archived_ids.iter())
+                        .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
+                        .collect();
+                    let trashed = built
+                        .trashed_ids
+                        .iter()
+                        .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
+                        .collect();
+                    (rows, trashed)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
                 return Ok(OverviewDigestResult {
                     overview: built.overview.clone(),
                     rows,
@@ -3860,6 +3969,7 @@ impl Chats {
             (
                 prev_rows,
                 built.sequence,
+                built.change_token,
                 projects_changed,
                 same_workspace,
                 cached_users,
@@ -3868,16 +3978,24 @@ impl Chats {
         };
         // With no row kept for this workspace, or when the sequence did not advance,
         // skip `chats_changed_since`.
-        let changed: HashSet<String> = if !same_workspace || sequence == prev_sequence {
-            HashSet::new()
+        let changed_with_seq: Vec<(String, i64)> = if !same_workspace || sequence == prev_sequence {
+            Vec::new()
         } else {
-            let changed = workspace.chats_changed_since(prev_sequence)?;
-            changed.into_iter().map(|(chat_id, _)| chat_id).collect()
+            workspace.chats_changed_since(prev_sequence)?
         };
+        let changed: HashSet<String> = changed_with_seq
+            .iter()
+            .map(|(chat_id, _)| chat_id.clone())
+            .collect();
         let (users, trashed_chats) = if changed.is_empty()
-            && let (Some(users), Some(trashed)) = (cached_users, cached_trashed)
+            && let (Some(users), Some(trashed)) = (&cached_users, &cached_trashed)
         {
-            (users, trashed)
+            (Arc::clone(users), Arc::clone(trashed))
+        } else if let (Some(cached_users), Some(cached_trashed)) = (&cached_users, &cached_trashed)
+            && let Some(patched) =
+                patch_changed_chats(workspace, cached_users, cached_trashed, &changed_with_seq)
+        {
+            patched
         } else {
             let users = Arc::new(folder_users(workspace)?);
             let trashed = Arc::new(workspace.list_chats(ChatListFilter::Trashed)?);
@@ -3902,16 +4020,22 @@ impl Chats {
                 if sequence > built.sequence {
                     built.sequence = sequence;
                 }
-                let rows = built
-                    .row_ids
-                    .iter()
-                    .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
-                    .collect();
-                let trashed = built
-                    .trashed_ids
-                    .iter()
-                    .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
-                    .collect();
+                let (rows, trashed) = if include_rows {
+                    let rows = built
+                        .active_ids
+                        .iter()
+                        .chain(built.archived_ids.iter())
+                        .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
+                        .collect();
+                    let trashed = built
+                        .trashed_ids
+                        .iter()
+                        .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
+                        .collect();
+                    (rows, trashed)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
                 return Ok(OverviewDigestResult {
                     overview: built.overview.clone(),
                     rows,
@@ -3943,8 +4067,7 @@ impl Chats {
         let mut stale_histories: HashMap<String, Arc<RowHistory>> =
             HashMap::with_capacity(stale_chats.len());
         for chat in &stale_chats {
-            let history =
-                self.row_history_with_cursor(workspace, &chat.id, &generation, sequence)?;
+            let history = self.row_history_with_cursor(workspace, chat, &generation, sequence)?;
             stale_histories.insert(chat.id.clone(), history);
         }
         let turn_pairs: Vec<(&str, &str)> = stale_chats
@@ -3963,7 +4086,8 @@ impl Chats {
         };
         let mut kept: HashMap<String, Arc<BuiltRow>> =
             HashMap::with_capacity(users.len() + trashed_chats.len());
-        let mut row = |chat: &Chat| -> Outcome<Summary> {
+        let mut reused_any = false;
+        let mut build_row = |chat: &Chat| -> Outcome<Arc<BuiltRow>> {
             let chat_live = live.get(&chat.id).unwrap_or(&idle);
             let checked = checked_snapshot.get(&chat.id).map(String::as_str);
             let built_row = match prev_rows.remove(&chat.id) {
@@ -3972,6 +4096,7 @@ impl Chats {
                         && row_arc.live == *chat_live
                         && row_arc.checked.as_deref() == checked =>
                 {
+                    reused_any = true;
                     if projects_changed {
                         let new_project = chat_project(chat, &projects);
                         if row_arc.summary.project != new_project {
@@ -4018,29 +4143,59 @@ impl Chats {
                     })
                 }
             };
-            let summary = built_row.summary.clone();
-            kept.insert(chat.id.clone(), built_row);
-            Ok(summary)
+            kept.insert(chat.id.clone(), Arc::clone(&built_row));
+            Ok(built_row)
         };
-        let row_ids: Vec<String> = users.iter().map(|chat| chat.id.clone()).collect();
+        let mut active_ids = Vec::new();
+        let mut archived_ids = Vec::new();
+        let mut rows = if include_rows {
+            Vec::with_capacity(users.len())
+        } else {
+            Vec::new()
+        };
+        let mut overview = Overview::default();
+        for chat in users.iter() {
+            if chat.archived {
+                archived_ids.push(chat.id.clone());
+            } else {
+                active_ids.push(chat.id.clone());
+            }
+            let built_row = build_row(chat)?;
+            accumulate_overview(&mut overview, &built_row.summary);
+            if include_rows {
+                rows.push(built_row.summary.clone());
+            }
+        }
         let trashed_ids: Vec<String> = trashed_chats.iter().map(|chat| chat.id.clone()).collect();
-        let rows = users.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
-        let trashed = trashed_chats
-            .iter()
-            .map(&mut row)
-            .collect::<Outcome<Vec<_>>>()?;
-        let overview = overview_of(&rows);
+        let mut trashed = if include_rows {
+            Vec::with_capacity(trashed_chats.len())
+        } else {
+            Vec::new()
+        };
+        for chat in trashed_chats.iter() {
+            let built_row = build_row(chat)?;
+            if include_rows {
+                trashed.push(built_row.summary.clone());
+            }
+        }
+        let change_token = if same_workspace && reused_any {
+            prev_change_token
+        } else {
+            workspace.change_token()?
+        };
         let mut built = lock(&self.built_rows);
         if built.workspace != generation || sequence >= built.sequence {
             *built = BuiltRows {
                 valid: true,
                 workspace: generation.clone(),
                 sequence,
+                change_token,
                 projects,
                 users: Arc::clone(&users),
                 trashed: Arc::clone(&trashed_chats),
                 rows: kept,
-                row_ids,
+                active_ids,
+                archived_ids,
                 trashed_ids,
                 overview: overview.clone(),
             };
@@ -4162,10 +4317,70 @@ impl Chats {
         read(&mut reader)
     }
 
+    fn built_rows_fresh_for_list(
+        built: &BuiltRows,
+        generation: &str,
+        sequence: i64,
+        change_token: i64,
+        projects: &Arc<Vec<Project>>,
+        live: &HashMap<String, ChatLive>,
+        checked_snapshot: &HashMap<String, String>,
+    ) -> bool {
+        let idle = ChatLive::idle();
+        built.valid
+            && built.workspace == generation
+            && built.sequence == sequence
+            && built.change_token == change_token
+            && Arc::ptr_eq(&built.projects, projects)
+            && built.rows.iter().all(|(id, row)| {
+                row.live == *live.get(id).unwrap_or(&idle)
+                    && row.checked.as_deref() == checked_snapshot.get(id).map(String::as_str)
+            })
+            && live
+                .iter()
+                .all(|(id, state)| built.rows.contains_key(id) || *state == idle)
+    }
+
     /// Fresh Active and Archived Chat lists from a single summary pass per distinct Chat.
     pub fn list_attention(&self) -> Outcome<AttentionChats> {
         self.host()?;
         let workspace = self.workspace()?;
+        let live = self.live_states();
+        let projects = self.projects_for(&workspace)?;
+        {
+            let (generation, sequence) = workspace.chat_change_cursor()?;
+            let change_token = workspace.change_token()?;
+            let checked_snapshot = lock(&self.checked).clone();
+            let built = lock(&self.built_rows);
+            if Self::built_rows_fresh_for_list(
+                &built,
+                &generation,
+                sequence,
+                change_token,
+                &projects,
+                &live,
+                &checked_snapshot,
+            ) {
+                let mut active: Vec<Summary> = built
+                    .active_ids
+                    .iter()
+                    .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
+                    .collect();
+                let archived: Vec<Summary> = built
+                    .archived_ids
+                    .iter()
+                    .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
+                    .collect();
+                // An archived Chat that asks the person something shows in Active until answered.
+                active.extend(
+                    archived
+                        .iter()
+                        .filter(|row| matches!(row.status.rank, Rank::Approval | Rank::Question))
+                        .cloned(),
+                );
+                return Ok(AttentionChats { active, archived });
+            }
+        }
         let mut chats = workspace.list_chats(ChatListFilter::Active)?;
         let active_count = chats.len();
         chats.extend(workspace.list_chats(ChatListFilter::Archived)?);
@@ -4175,8 +4390,6 @@ impl Chats {
                 archived: Vec::new(),
             });
         }
-        let live = self.live_states();
-        let projects = self.projects_for(&workspace)?;
         let mut active = self.summaries_for(&workspace, &chats, &projects, &live)?;
         let archived = active.split_off(active_count);
         // An archived Chat that asks the person something shows in Active until answered.
@@ -4190,16 +4403,65 @@ impl Chats {
     }
 
     pub fn list(&self, scope: ChatListFilter) -> Outcome<Vec<Summary>> {
+        self.host()?;
+        let workspace = self.workspace()?;
+        let live = self.live_states();
+        let projects = self.projects_for(&workspace)?;
+        let (generation, sequence) = workspace.chat_change_cursor()?;
+        let change_token = workspace.change_token()?;
+        let checked_snapshot = lock(&self.checked).clone();
+        {
+            let built = lock(&self.built_rows);
+            if Self::built_rows_fresh_for_list(
+                &built,
+                &generation,
+                sequence,
+                change_token,
+                &projects,
+                &live,
+                &checked_snapshot,
+            ) {
+                return Ok(match scope {
+                    ChatListFilter::Active => {
+                        let mut active: Vec<Summary> = built
+                            .active_ids
+                            .iter()
+                            .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
+                            .collect();
+                        // An archived Chat that asks the person something shows in Active until answered.
+                        active.extend(
+                            built
+                                .archived_ids
+                                .iter()
+                                .filter_map(|id| built.rows.get(id))
+                                .filter(|row| {
+                                    matches!(
+                                        row.summary.status.rank,
+                                        Rank::Approval | Rank::Question
+                                    )
+                                })
+                                .map(|row| row.summary.clone()),
+                        );
+                        active
+                    }
+                    ChatListFilter::Archived => built
+                        .archived_ids
+                        .iter()
+                        .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
+                        .collect(),
+                    ChatListFilter::Trashed => built
+                        .trashed_ids
+                        .iter()
+                        .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
+                        .collect(),
+                });
+            }
+        }
         if scope == ChatListFilter::Active {
-            self.host()?;
-            let workspace = self.workspace()?;
             let mut chats = workspace.list_chats(ChatListFilter::Active)?;
             let active_count = chats.len();
             let archived_chats = workspace.list_chats(ChatListFilter::Archived)?;
-            let live = self.live_states();
             if !archived_chats.is_empty() {
-                let (generation, sequence) = workspace.chat_change_cursor()?;
-                let checked_snapshot = lock(&self.checked).clone();
                 let idle = ChatLive::idle();
                 let built = lock(&self.built_rows);
                 let cache_matches =
@@ -4225,7 +4487,6 @@ impl Chats {
             if chats.is_empty() {
                 return Ok(Vec::new());
             }
-            let projects = self.projects_for(&workspace)?;
             let mut active = self.summaries_for(&workspace, &chats, &projects, &live)?;
             let archived = active.split_off(active_count);
             // An archived Chat that asks the person something shows in Active until answered.
@@ -4236,12 +4497,17 @@ impl Chats {
             );
             return Ok(active);
         }
-        self.host()?;
-        self.summaries(scope)
+        let chats = workspace.list_chats(scope)?;
+        if chats.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.summaries_for(&workspace, &chats, &projects, &live)
     }
 
     pub fn overview(&self) -> Outcome<Overview> {
-        Ok(self.overview_digest()?.0)
+        let workspace = self.workspace()?;
+        let live = self.live_states();
+        self.overview_only_in(&workspace, &live)
     }
 
     pub async fn read_usage(
@@ -5210,6 +5476,7 @@ impl Chats {
                     &attached.live,
                     &chats,
                     None,
+                    None,
                 )?;
                 (around, Some(cursor))
             } else {
@@ -5307,6 +5574,8 @@ impl Chats {
                 around_chat_stale: around_stale,
                 around_cursor,
                 branch_stale,
+                folder_stale: around_stale,
+                folder_checked_at: Instant::now(),
                 state_dirty: false,
                 saving,
             };
@@ -5457,10 +5726,13 @@ impl Chats {
             .any(|item| matches!(item, Item::Records { .. }));
         let needs_around = view.around_stale && !view.live.saving;
         let probe_branch = needs_around && view.branch_stale;
+        let check_folder = needs_around
+            && (view.folder_stale || view.folder_checked_at.elapsed() >= FEED_FOLDER_CHECK_TTL);
         if needs_gone_items || needs_gone_pending || needs_around {
             let chats = Arc::clone(self);
             let chat_snapshot = needs_around.then(|| view.chat.clone());
             let live_snapshot = needs_around.then(|| view.live.clone());
+            let cached_folder_missing = (!check_folder).then_some(view.around.folder_missing);
             let reuse_local = if needs_around && !view.around_chat_stale {
                 view.around_cursor
                     .clone()
@@ -5488,6 +5760,7 @@ impl Chats {
                             &live_snapshot,
                             &chats,
                             reuse_local,
+                            cached_folder_missing,
                         )
                         .ok();
                         drop(workspace);
@@ -5515,6 +5788,10 @@ impl Chats {
                         around.branch = view.around.branch.take();
                     } else {
                         view.branch_stale = false;
+                    }
+                    if check_folder {
+                        view.folder_stale = false;
+                        view.folder_checked_at = Instant::now();
                     }
                     view.around = around;
                     view.around_cursor = Some(cursor);
@@ -5802,6 +6079,7 @@ impl Chats {
                                 view.around_stale = true;
                                 view.around_chat_stale = true;
                                 view.branch_stale = true;
+                                view.folder_stale = true;
                                 view.state_dirty = true;
                                 refresh_while_saving = true;
                             }
@@ -5947,6 +6225,7 @@ impl Chats {
                                 view.around_stale = true;
                                 view.around_chat_stale = true;
                                 view.branch_stale = true;
+                                view.folder_stale = true;
                             }
                         } else if !view.live.saving
                             && (before.sending != view.live.sending
@@ -6045,10 +6324,13 @@ impl Chats {
             let needs_around =
                 !hidden && view.around_stale && (!view.live.saving || refresh_while_saving);
             let probe_branch = needs_around && view.branch_stale;
+            let check_folder = needs_around
+                && (view.folder_stale || view.folder_checked_at.elapsed() >= FEED_FOLDER_CHECK_TTL);
             let (pending_items, refreshed_around) = if needs_gone || needs_around {
                 let chats = Arc::clone(self);
                 let chat_snapshot = needs_around.then(|| view.chat.clone());
                 let live_snapshot = needs_around.then(|| view.live.clone());
+                let cached_folder_missing = (!check_folder).then_some(view.around.folder_missing);
                 let reuse_local = if needs_around && !view.around_chat_stale {
                     view.around_cursor.clone().map(|cursor| {
                         ChatLocalSurroundings::from_surroundings(cursor, &view.around)
@@ -6073,6 +6355,7 @@ impl Chats {
                                 &live_snapshot,
                                 &chats,
                                 reuse_local,
+                                cached_folder_missing,
                             )
                             .ok();
                             drop(workspace);
@@ -6116,6 +6399,10 @@ impl Chats {
                     around.branch = view.around.branch.take();
                 } else {
                     view.branch_stale = false;
+                }
+                if check_folder {
+                    view.folder_stale = false;
+                    view.folder_checked_at = Instant::now();
                 }
                 view.around = around;
                 view.around_cursor = Some(cursor);
@@ -6496,11 +6783,36 @@ impl Chats {
         Ok(content.media_type().to_owned())
     }
 
+    fn cached_folder_files(&self, root: &Path) -> Arc<Vec<FolderFile>> {
+        {
+            let mut cache = lock(&self.folder_files_cache);
+            cache.retain(|entry| entry.captured_at.elapsed() < FOLDER_FILES_CACHE_TTL);
+            if let Some(entry) = cache.iter().find(|entry| entry.root == root) {
+                return Arc::clone(&entry.files);
+            }
+        }
+        let files = Arc::new(collect_folder_files(root));
+        let mut cache = lock(&self.folder_files_cache);
+        cache.retain(|entry| {
+            entry.captured_at.elapsed() < FOLDER_FILES_CACHE_TTL && entry.root != root
+        });
+        if cache.len() >= FOLDER_FILES_CACHE_MAX_ROOTS {
+            cache.remove(0);
+        }
+        cache.push(CachedFolderFiles {
+            root: root.to_path_buf(),
+            files: Arc::clone(&files),
+            captured_at: std::time::Instant::now(),
+        });
+        files
+    }
+
     /// What the composer's `@` menu offers from a Chat's folder.
     pub fn files(&self, path: &str, query: &str) -> Outcome<Vec<FolderFile>> {
         self.host()?;
         let folder = folder_argument(path)?;
-        Ok(folder_files(Path::new(&folder), query))
+        let snapshot = self.cached_folder_files(Path::new(&folder));
+        Ok(filter_folder_files(&snapshot, query))
     }
 
     /// The Chats (and, for a ticket, linked sub-agents) outside the trash linked to
@@ -7300,7 +7612,7 @@ impl Chats {
         );
         // Projects are few and have no search index: match their names here.
         let needle = query.to_lowercase();
-        let projects = workspace.list_projects()?;
+        let projects = self.projects_for(&workspace)?;
         let matching = || {
             projects
                 .iter()
@@ -7782,17 +8094,122 @@ fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
 }
 
 /// The counts the sidebar and the app icon show, from the rows outside the trash.
-pub fn overview_of(rows: &[Summary]) -> Overview {
-    let mut overview = Overview::default();
-    for row in rows {
-        let needs_you = row.status.rank.needs_you();
-        overview.needs_you += usize::from(needs_you);
-        overview.app_icon += usize::from(needs_you && !row.muted);
-        overview.unread += usize::from(row.status.unread());
-        // A Chat waiting on the person is counted as needing them, not as working.
-        overview.working += usize::from(row.status.rank == Rank::Working);
+/// Incrementally reloads `1..=MAX_INCREMENTAL_CHAT_PATCH` changed Chats via point
+/// queries and re-sorts them within their existing buckets (`pinned DESC, MAX(sequence) DESC, id`),
+/// falling back to a full `folder_users` + `list_chats(Trashed)` reload if any Chat was
+/// created, deleted, or changed retention/pinning.
+type PatchedChatLists = (Arc<Vec<Chat>>, Arc<Vec<Chat>>);
+
+fn patch_changed_chats(
+    workspace: &Workspace,
+    cached_users: &Arc<Vec<Chat>>,
+    cached_trashed: &Arc<Vec<Chat>>,
+    changed: &[(String, i64)],
+) -> Option<PatchedChatLists> {
+    if changed.is_empty() || changed.len() > MAX_INCREMENTAL_CHAT_PATCH {
+        return None;
     }
-    overview
+    let mut seq_by_id: HashMap<&str, i64> = HashMap::with_capacity(changed.len());
+    let mut existing_meta: HashMap<&str, (bool, bool, bool)> =
+        HashMap::with_capacity(changed.len());
+    for (id, seq) in changed {
+        seq_by_id.insert(id.as_str(), *seq);
+    }
+    for chat in cached_users.iter() {
+        if seq_by_id.contains_key(chat.id.as_str()) {
+            existing_meta.insert(chat.id.as_str(), (chat.trashed, chat.archived, chat.pinned));
+        }
+    }
+    for chat in cached_trashed.iter() {
+        if seq_by_id.contains_key(chat.id.as_str()) {
+            existing_meta.insert(chat.id.as_str(), (chat.trashed, chat.archived, chat.pinned));
+        }
+    }
+    if existing_meta.len() != seq_by_id.len() {
+        return None;
+    }
+    let mut active_pinned_changed: Vec<(i64, Chat)> = Vec::new();
+    let mut active_unpinned_changed: Vec<(i64, Chat)> = Vec::new();
+    let mut archived_changed: Vec<(i64, Chat)> = Vec::new();
+    let mut trashed_changed: Vec<(i64, Chat)> = Vec::new();
+    for (id, seq) in changed {
+        let reloaded = workspace.chat(id).ok()?;
+        let &(was_trashed, was_archived, was_pinned) = existing_meta.get(id.as_str())?;
+        if reloaded.trashed != was_trashed
+            || reloaded.archived != was_archived
+            || reloaded.pinned != was_pinned
+        {
+            return None;
+        }
+        if reloaded.trashed {
+            trashed_changed.push((*seq, reloaded));
+        } else if reloaded.archived {
+            archived_changed.push((*seq, reloaded));
+        } else if reloaded.pinned {
+            active_pinned_changed.push((*seq, reloaded));
+        } else {
+            active_unpinned_changed.push((*seq, reloaded));
+        }
+    }
+    let sort_bucket = |bucket: &mut Vec<(i64, Chat)>| {
+        bucket.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
+    };
+    sort_bucket(&mut active_pinned_changed);
+    sort_bucket(&mut active_unpinned_changed);
+    sort_bucket(&mut archived_changed);
+    sort_bucket(&mut trashed_changed);
+
+    let users = if active_pinned_changed.is_empty()
+        && active_unpinned_changed.is_empty()
+        && archived_changed.is_empty()
+    {
+        Arc::clone(cached_users)
+    } else {
+        let mut rebuilt = Vec::with_capacity(cached_users.len());
+        rebuilt.extend(active_pinned_changed.into_iter().map(|(_, chat)| chat));
+        for chat in cached_users.iter() {
+            if !chat.archived && chat.pinned && !seq_by_id.contains_key(chat.id.as_str()) {
+                rebuilt.push(chat.clone());
+            }
+        }
+        rebuilt.extend(active_unpinned_changed.into_iter().map(|(_, chat)| chat));
+        for chat in cached_users.iter() {
+            if !chat.archived && !chat.pinned && !seq_by_id.contains_key(chat.id.as_str()) {
+                rebuilt.push(chat.clone());
+            }
+        }
+        rebuilt.extend(archived_changed.into_iter().map(|(_, chat)| chat));
+        for chat in cached_users.iter() {
+            if chat.archived && !seq_by_id.contains_key(chat.id.as_str()) {
+                rebuilt.push(chat.clone());
+            }
+        }
+        Arc::new(rebuilt)
+    };
+
+    let trashed = if trashed_changed.is_empty() {
+        Arc::clone(cached_trashed)
+    } else {
+        let mut rebuilt = Vec::with_capacity(cached_trashed.len());
+        rebuilt.extend(trashed_changed.into_iter().map(|(_, chat)| chat));
+        for chat in cached_trashed.iter() {
+            if !seq_by_id.contains_key(chat.id.as_str()) {
+                rebuilt.push(chat.clone());
+            }
+        }
+        Arc::new(rebuilt)
+    };
+
+    Some((users, trashed))
+}
+
+fn accumulate_overview(overview: &mut Overview, row: &Summary) {
+    let needs_you = row.status.rank.needs_you();
+    overview.needs_you += usize::from(needs_you);
+    overview.app_icon += usize::from(needs_you && !row.muted);
+    overview.unread += usize::from(row.status.unread());
+    // A Chat waiting on the person is counted as needing them, not as working.
+    overview.working += usize::from(row.status.rank == Rank::Working);
 }
 
 /// What closing the main window does.

@@ -10,8 +10,9 @@ use std::{
 };
 
 use serde::Serialize;
+#[cfg(test)]
+use ticketd_core::Workspace;
 use ticketd_core::{
-    Workspace,
     s3::{AwsCli, AwsCliError, ProfileCredentials, S3Target, checked_prefix, too_old_message},
     sync::{S3Binding, SyncStatus},
 };
@@ -71,12 +72,16 @@ fn cli() -> Outcome<AwsCli> {
     cli_at(chosen_program()?.as_deref())
 }
 
-/// Checks the program the person picked, and remembers it for this desktop, before any
-/// connection exists. A wrong file or an old CLI is refused with the CLI's own message and
-/// nothing is remembered.
-fn choose_cli(workspace: &mut Workspace, path: &Path) -> Outcome<()> {
+/// Checks the program the person picked before any Workspace connection is borrowed.
+/// A wrong file or an old CLI is refused with the CLI's own message and nothing is remembered.
+fn locate_chosen_program(path: &Path) -> Outcome<String> {
     let cli = AwsCli::locate_chosen(path).map_err(|error| failed(&error))?;
-    let program = cli.program().display().to_string();
+    Ok(cli.program().display().to_string())
+}
+
+#[cfg(test)]
+fn choose_cli(workspace: &mut Workspace, path: &Path) -> Outcome<()> {
+    let program = locate_chosen_program(path)?;
     workspace.set_sync_aws_cli_path(Some(&program))?;
     Ok(())
 }
@@ -84,9 +89,9 @@ fn choose_cli(workspace: &mut Workspace, path: &Path) -> Outcome<()> {
 /// Remembers the `aws` program the person picked, and uses it from now on.
 #[tauri::command]
 pub fn s3_choose_cli(path: String) -> Outcome<()> {
-    let mut workspace = open_workspace()?;
-    choose_cli(&mut workspace, Path::new(&path))?;
-    drop(workspace);
+    // Run `aws --version` before checking out a WorkspaceGuard from the pool.
+    let program = locate_chosen_program(Path::new(&path))?;
+    open_workspace()?.set_sync_aws_cli_path(Some(&program))?;
     // What was kept was made through the program before.
     crate::s3_storage::reset();
     crate::wake::CHANGED.notify();

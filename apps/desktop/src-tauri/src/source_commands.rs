@@ -293,6 +293,7 @@ fn invalidate_registry_cache() {
 pub(crate) fn cached_engine(
     registry: &ExtensionRegistry,
 ) -> Result<ticketd_core::source::Engine, ticketd_core::source::SourceError> {
+    crate::ensure_bundled_sources_installed();
     let registry_ptr = std::ptr::from_ref(registry) as usize;
     let stamp = read_extensions_stamp();
     if let Some(stamp) = &stamp {
@@ -325,6 +326,7 @@ pub(crate) fn cached_engine(
 fn cached_states(
     registry: &ExtensionRegistry,
 ) -> Result<Vec<ticketd_core::source::ExtensionState>, ticketd_core::source::SourceError> {
+    crate::ensure_bundled_sources_installed();
     let registry_ptr = std::ptr::from_ref(registry) as usize;
     let stamp = read_extensions_stamp();
     if let Some(stamp) = &stamp {
@@ -985,10 +987,13 @@ pub(super) fn publish_source_refresh_activity(
 pub(super) fn start_periodic_refresh(
     coordinator: std::sync::Arc<ticketd_core::source::RefreshCoordinator>,
     sources: SourceRegistry,
+    startup: crate::StartupGate,
 ) {
+    const WORKSPACE_WAKE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(200);
     let spawned = std::thread::Builder::new()
         .name("source-refresh".into())
         .spawn(move || {
+            startup.wait_staggered_blocking(std::time::Duration::from_millis(800));
             let mut reported: Option<String> = None;
             let mut seen = 0;
             loop {
@@ -1020,7 +1025,7 @@ pub(super) fn start_periodic_refresh(
                         }
                     }
                 }
-                wake::CHANGED.wait(&mut seen, wait);
+                wake::CHANGED.wait_coalesced(&mut seen, wait, WORKSPACE_WAKE_DEBOUNCE);
             }
         });
     if let Err(error) = spawned {

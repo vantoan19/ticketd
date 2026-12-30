@@ -14,13 +14,16 @@ use serde::Serialize;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
 use tauri_plugin_opener::OpenerExt;
-use ticketd_core::drive::{DriveFolder, DriveUploadDestination, DriveUploadState};
+use ticketd_core::drive::{
+    AttachmentProvider, DriveError, DriveFolder, DriveMetadata, DriveUploadDestination,
+    DriveUploadState, validate_drive_upload_destination,
+};
 use ticketd_core::{
     Attachment,
     drive::{DesktopOAuthClient, GoogleDrive, PickerSession, PlatformCredentialStore},
@@ -121,8 +124,7 @@ pub async fn select_drive_upload_folder(
             &PlatformCredentialStore,
             transport,
         );
-        let folder = open_workspace()
-            .and_then(|w| w.validate_drive_upload_destination(&destination, &provider))
+        let folder = validate_drive_upload_destination(&destination, &provider)
             .map_err(BridgeFailure::from)?;
         Ok(SelectedUploadFolder {
             destination,
@@ -308,6 +310,68 @@ pub struct DriveFiles {
     failures: Vec<String>,
 }
 
+const DRIVE_METADATA_CONCURRENCY: usize = 4;
+
+struct PrefetchedDriveMetadata(Result<DriveMetadata, DriveError>);
+
+impl AttachmentProvider for PrefetchedDriveMetadata {
+    fn metadata(
+        &self,
+        _file_id: &str,
+        _resource_key: Option<&str>,
+    ) -> Result<DriveMetadata, DriveError> {
+        self.0.clone()
+    }
+}
+
+fn fetch_drive_metadata_bounded<P: AttachmentProvider + Sync>(
+    file_ids: &[String],
+    provider: &P,
+    cancelled: &AtomicBool,
+) -> Vec<Option<Result<DriveMetadata, DriveError>>> {
+    let total = file_ids.len();
+    if total == 0 {
+        return Vec::new();
+    }
+    if total == 1 {
+        if cancelled.load(Ordering::SeqCst) {
+            return vec![None];
+        }
+        return vec![Some(provider.metadata(&file_ids[0], None))];
+    }
+    let next_index = AtomicUsize::new(0);
+    type MetadataSlot = Mutex<Option<Result<DriveMetadata, DriveError>>>;
+    let slots: Vec<MetadataSlot> = (0..total).map(|_| Mutex::new(None)).collect();
+    let workers = total.min(DRIVE_METADATA_CONCURRENCY);
+    let run_worker = || {
+        loop {
+            if cancelled.load(Ordering::SeqCst) {
+                break;
+            }
+            let index = next_index.fetch_add(1, Ordering::Relaxed);
+            if index >= total {
+                break;
+            }
+            let fetched = provider.metadata(&file_ids[index], None);
+            *slots[index].lock().unwrap_or_else(PoisonError::into_inner) = Some(fetched);
+        }
+    };
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+        for _ in 1..workers {
+            handles.push(scope.spawn(run_worker));
+        }
+        run_worker();
+        for handle in handles {
+            let _ = handle.join();
+        }
+    });
+    slots
+        .into_iter()
+        .map(|slot| slot.into_inner().unwrap_or_else(PoisonError::into_inner))
+        .collect()
+}
+
 #[tauri::command]
 pub async fn select_drive_files(
     app: tauri::AppHandle,
@@ -342,19 +406,49 @@ pub async fn select_drive_files(
         let selection = session
             .finish(transport, &PlatformCredentialStore, &cancelled)
             .map_err(BridgeFailure::from)?;
+        if selection.file_ids.is_empty() || cancelled.load(Ordering::SeqCst) {
+            return Ok(DriveFiles {
+                files: Vec::new(),
+                failures: Vec::new(),
+            });
+        }
         let provider = GoogleDrive::new(
             &selection.connection_id,
             &PlatformCredentialStore,
             transport,
         );
+        // Fetch metadata concurrently with zero WorkspaceGuard held, preserving input order.
+        let valid_connection = uuid::Uuid::parse_str(&selection.connection_id).is_ok();
+        let prefetched = if valid_connection {
+            fetch_drive_metadata_bounded(&selection.file_ids, &provider, &cancelled)
+        } else {
+            Vec::new()
+        };
         let mut workspace = open_workspace().map_err(BridgeFailure::from)?;
         let mut files = Vec::new();
         let mut failures = Vec::new();
-        for id in selection.file_ids {
+        if !valid_connection {
+            for id in selection.file_ids {
+                if cancelled.load(Ordering::SeqCst) {
+                    break;
+                }
+                if let Err(error) =
+                    workspace.reference_drive_file(&selection.connection_id, &id, None, &provider)
+                {
+                    failures.push(error.to_string());
+                }
+            }
+            return Ok(DriveFiles { files, failures });
+        }
+        for (id, fetched) in selection.file_ids.into_iter().zip(prefetched) {
             if cancelled.load(Ordering::SeqCst) {
                 break;
             }
-            match workspace.reference_drive_file(&selection.connection_id, &id, None, &provider) {
+            let Some(metadata) = fetched else {
+                break;
+            };
+            let cached = PrefetchedDriveMetadata(metadata);
+            match workspace.reference_drive_file(&selection.connection_id, &id, None, &cached) {
                 Ok(file) => {
                     if !files
                         .iter()

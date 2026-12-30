@@ -72,9 +72,7 @@ pub(crate) async fn tend_advice(chats: Arc<Chats>) {
             continue;
         };
         let changed_rx = host_changed.get_or_insert_with(|| host.changed());
-        if changed_rx.has_changed().unwrap_or(false)
-            || workspace_changed.has_changed().unwrap_or(false)
-        {
+        if workspace_changed.has_changed().unwrap_or(false) {
             refresh_advisers = true;
         }
         changed_rx.borrow_and_update();
@@ -118,9 +116,7 @@ pub(crate) async fn tend_advice(chats: Arc<Chats>) {
             }
         } else {
             tokio::select! {
-                Ok(()) = changed_rx.changed() => {
-                    refresh_advisers = true;
-                }
+                Ok(()) = changed_rx.changed() => {}
                 Ok(()) = workspace_changed.changed() => {
                     refresh_advisers = true;
                 }

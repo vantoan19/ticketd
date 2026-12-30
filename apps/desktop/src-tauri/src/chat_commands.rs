@@ -1551,11 +1551,13 @@ fn cached_chat_close_action(bridge: &ChatBridge) -> CloseAction {
 
 /// Fires scheduled usage-limit continuations once they come due (including overdue ones
 /// on startup), following the same wakeable timer pattern as reminders.
-pub fn start_continue_timer(app: &AppHandle) {
+pub(crate) fn start_continue_timer(app: &AppHandle, startup: crate::StartupGate) {
+    const WORKSPACE_WAKE_DEBOUNCE: Duration = Duration::from_millis(200);
     let chats = app.state::<ChatBridge>().chats();
     let spawned = std::thread::Builder::new()
         .name("chat-continue".into())
         .spawn(move || {
+            startup.wait_staggered_blocking(Duration::from_millis(400));
             let mut reported: Option<String> = None;
             let mut seen = 0;
             loop {
@@ -1585,7 +1587,7 @@ pub fn start_continue_timer(app: &AppHandle) {
                         crate::wake::IDLE
                     }
                 };
-                crate::wake::CHANGED.wait(&mut seen, wait);
+                crate::wake::CHANGED.wait_coalesced(&mut seen, wait, WORKSPACE_WAKE_DEBOUNCE);
             }
         });
     if let Err(error) = spawned {

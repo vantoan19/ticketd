@@ -1,5 +1,7 @@
 use std::{
+    borrow::Borrow,
     collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError, Weak},
     time::{Duration, Instant},
 };
@@ -135,11 +137,75 @@ impl GithubPullRequestRefresher {
         on_progress: &dyn Fn(),
     ) -> Result<bool, Error> {
         let groups = scheduled_links(workspace, foreground)?;
+        if groups.is_empty() && foreground.is_none() {
+            return Ok(false);
+        }
+        let workspace_id = embedded_attachments::workspace_id(&workspace.connection)?;
+        let cache_path = cache::path(&workspace.connection)?;
+        self.tick_snapshot(
+            groups,
+            workspace_id,
+            cache_path,
+            foreground,
+            github,
+            on_progress,
+            &|| cache::open(&workspace.connection),
+        )
+    }
+
+    fn tick_detached<W>(
+        &self,
+        open: &impl Fn() -> Result<W, Error>,
+        foreground: Option<&str>,
+        github: &GithubConnector,
+        on_progress: &dyn Fn(),
+    ) -> Result<bool, Error>
+    where
+        W: Borrow<Workspace>,
+    {
+        // Phase 1: brief Workspace read of scheduled links, workspace ID, and sidecar path.
+        let Some((groups, workspace_id, cache_path)) = ({
+            let guard = open()?;
+            let workspace = guard.borrow();
+            let groups = scheduled_links(workspace, foreground)?;
+            if groups.is_empty() && foreground.is_none() {
+                None
+            } else {
+                let workspace_id = embedded_attachments::workspace_id(&workspace.connection)?;
+                let cache_path = cache::path(&workspace.connection)?;
+                Some((groups, workspace_id, cache_path))
+            }
+        }) else {
+            return Ok(false);
+        };
+        // Phase 2: WorkspaceGuard is dropped; run `gh`/HTTPS + sidecar PR cache SQLite with
+        // zero main-workspace pool hold.
+        self.tick_snapshot(
+            groups,
+            workspace_id,
+            cache_path.clone(),
+            foreground,
+            github,
+            on_progress,
+            &|| open_cache_detached(&cache_path, open),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tick_snapshot(
+        &self,
+        groups: Candidates,
+        workspace_id: String,
+        cache_path: PathBuf,
+        foreground: Option<&str>,
+        github: &GithubConnector,
+        on_progress: &dyn Fn(),
+        open_cache: &dyn Fn() -> Result<rusqlite::Connection, Error>,
+    ) -> Result<bool, Error> {
         let has_credential_groups = !groups.is_empty();
         if !has_credential_groups && foreground.is_none() {
             return Ok(false);
         }
-        let workspace_id = embedded_attachments::workspace_id(&workspace.connection)?;
         let now = self.now();
         if foreground.is_none() {
             let controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
@@ -239,7 +305,7 @@ impl GithubPullRequestRefresher {
             }
             let cache_conn = match &main_cache {
                 Some(conn) => conn,
-                None => main_cache.insert(cache::open(&workspace.connection)?),
+                None => main_cache.insert(open_cache()?),
             };
             let pin = group.login.as_deref();
             let account = cache::AccountRef::new(cache_conn, &workspace_id, fingerprint);
@@ -306,7 +372,6 @@ impl GithubPullRequestRefresher {
         } else if fingerprint_groups.len() > 1 {
             const MAX_WORKERS: usize = 4;
             type GroupResultSlot = Mutex<Option<Result<bool, Error>>>;
-            let cache_path = cache::path(&workspace.connection)?;
             drop(main_cache);
             let total = fingerprint_groups.len();
             let workers = total.min(MAX_WORKERS);
@@ -639,6 +704,135 @@ impl GithubPullRequestRefresher {
         self.read_ticket_with_progress(workspace, reference, read, github, &|| {})
     }
 
+    fn read_ticket_detached<W>(
+        &self,
+        open: &impl Fn() -> Result<W, Error>,
+        reference: &str,
+        read: GithubPullRequestRead,
+        github: &GithubConnector,
+        on_progress: &dyn Fn(),
+    ) -> Result<Vec<GithubPullRequestWatch>, Error>
+    where
+        W: Borrow<Workspace>,
+    {
+        // Phase 1: brief Workspace read of ticket PR scope, workspace ID, and sidecar path.
+        let (ticket, workspace_id, cache_path) = {
+            let guard = open()?;
+            let workspace = guard.borrow();
+            let ticket = workspace.read(|_| {
+                let ticket_id = relationships::id(&workspace.connection, reference)?;
+                workspace.ticket_pull_request_scope(&ticket_id, 0, usize::MAX)
+            })?;
+            if ticket.keys.is_empty() {
+                return Ok(Vec::new());
+            }
+            let workspace_id = embedded_attachments::workspace_id(&workspace.connection)?;
+            let cache_path = cache::path(&workspace.connection)?;
+            (ticket, workspace_id, cache_path)
+        };
+        // Phase 2: WorkspaceGuard is dropped while resolving `gh` credentials and hitting GitHub.
+        let super::TicketPullRequestScope {
+            ticket_id,
+            pin,
+            keys,
+        } = ticket;
+        if matches!(read, GithubPullRequestRead::Cached) {
+            let (_, fingerprint) = match github.pull_request_credential(pin.as_deref()) {
+                Ok(credential) => credential,
+                Err(error) => {
+                    return Ok(with_problem(
+                        keys,
+                        pin.as_deref(),
+                        account_problem(&error, pin.as_deref(), self.now()),
+                    ));
+                }
+            };
+            let account = open_existing_cache_path(&cache_path)?
+                .map(|connection| cache::Account::new(connection, workspace_id, fingerprint));
+            let watches = match account {
+                Some(account) => account.read(&keys, pin.as_deref(), self.now())?,
+                None => keys.iter().map(|_| CachedWatch::default()).collect(),
+            };
+            return present_watches_detached(
+                open,
+                &ticket_id,
+                pin.as_deref(),
+                github,
+                fingerprint,
+                self.clock.as_ref(),
+                keys.into_iter().zip(watches),
+            );
+        }
+        let started = self.now();
+        let pin_ref = pin.as_deref();
+        let (scoped, fingerprint) = match github.pull_request_credential(pin_ref) {
+            Ok(credential) => credential,
+            Err(error) => {
+                return Ok(with_problem(
+                    keys,
+                    pin_ref,
+                    account_problem(&error, pin_ref, started),
+                ));
+            }
+        };
+        let scoped = self.with_budget(scoped, fingerprint);
+        let cache = open_cache_detached(&cache_path, open)?;
+        if let Some(presented) = self
+            .controls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .presented
+            .get_mut(&workspace_id)
+        {
+            presented.idle_schedule = None;
+        }
+        let scope = Scope {
+            cache: cache::AccountRef::new(&cache, &workspace_id, fingerprint),
+            github: &scoped,
+            fingerprint,
+            pin: pin_ref,
+            on_progress,
+        };
+        let mut cached_by_key = scope.cache.get_many(&keys, pin_ref)?;
+        let mut watches = keys
+            .into_iter()
+            .map(|key| {
+                let cached = cached_by_key.remove(&key).unwrap_or_default();
+                (key, cached)
+            })
+            .collect::<Vec<_>>();
+
+        let needs_check = |cached: &CachedWatch| match read {
+            GithubPullRequestRead::Cached => false,
+            GithubPullRequestRead::IfStale => !cached.is_recent(started),
+            GithubPullRequestRead::Refresh => true,
+        };
+        let refreshed = watches.iter().any(|(_, cached)| needs_check(cached));
+        if refreshed {
+            #[cfg(test)]
+            if let Some(on_ticket_cache_read) = &self.on_ticket_cache_read {
+                on_ticket_cache_read();
+            }
+            let gate = self.credential_gate(fingerprint);
+            let _guard = gate.lock().unwrap_or_else(PoisonError::into_inner);
+            self.refresh_watches(&scope, &mut watches, Trigger::Ticket, needs_check)?;
+            scope.cache.reconcile_revocation(&mut watches, pin_ref)?;
+        } else {
+            scope.cache.reload(&mut watches, pin_ref, started)?;
+        }
+
+        // Phase 3: brief Workspace re-open to verify the project's pinned login did not move.
+        present_watches_detached(
+            open,
+            &ticket_id,
+            pin_ref,
+            github,
+            fingerprint,
+            self.clock.as_ref(),
+            watches,
+        )
+    }
+
     pub(super) fn read_ticket_with_progress(
         &self,
         workspace: &Workspace,
@@ -951,4 +1145,130 @@ fn revision_changed(cached: &CachedWatch, next: &super::GithubPullRequestObserva
     let incoming = next.checks.as_ref();
     previous.map(|checks| (&checks.head_sha, &checks.revision))
         != incoming.map(|checks| (&checks.head_sha, &checks.revision))
+}
+
+fn open_existing_cache_path(path: &Path) -> Result<Option<rusqlite::Connection>, Error> {
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let cache =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    cache.busy_timeout(Duration::from_secs(5))?;
+    let initialized: bool = cache.query_row(
+        "SELECT COUNT(*) = 2
+         FROM sqlite_schema WHERE type = 'table'
+           AND name IN ('pull_request_observations', 'pull_request_revocations')",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(initialized.then_some(cache))
+}
+
+fn open_cache_detached<W>(
+    cache_path: &Path,
+    open: &impl Fn() -> Result<W, Error>,
+) -> Result<rusqlite::Connection, Error>
+where
+    W: Borrow<Workspace>,
+{
+    if cache_path.try_exists()? {
+        let conn = cache::open_initialized_path(cache_path)?;
+        let initialized: bool = conn.query_row(
+            "SELECT COUNT(*) = 2 AND EXISTS (
+                 SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'pull_request_attempt_sequence'
+             )
+             FROM sqlite_schema WHERE type = 'table'
+               AND name IN ('pull_request_observations', 'pull_request_revocations')",
+            [],
+            |row| row.get(0),
+        )?;
+        if initialized {
+            return Ok(conn);
+        }
+    }
+    let guard = open()?;
+    cache::open(&guard.borrow().connection)
+}
+
+fn present_watches_detached<W>(
+    open: &impl Fn() -> Result<W, Error>,
+    ticket_id: &str,
+    pin: Option<&str>,
+    github: &GithubConnector,
+    fingerprint: [u8; 32],
+    clock: &dyn Fn() -> DateTime<Utc>,
+    watches: impl IntoIterator<Item = (GithubPullRequest, CachedWatch)>,
+) -> Result<Vec<GithubPullRequestWatch>, Error>
+where
+    W: Borrow<Workspace>,
+{
+    let still_selected = github.matches_pull_request_credential(pin, fingerprint);
+    let current_pin = {
+        let guard = open()?;
+        let workspace = guard.borrow();
+        workspace.read(|_| workspace.pull_request_login(ticket_id))?
+    };
+    if !still_selected || current_pin.as_deref() != pin {
+        return Ok(with_problem(
+            watches.into_iter().map(|(key, _)| key),
+            current_pin.as_deref(),
+            GithubPullRequestProblem::LoginChanged,
+        ));
+    }
+    let retry = github
+        .pull_request_retry_until(Some(&fingerprint))
+        .and_then(|until| {
+            let remaining = until.checked_duration_since(Instant::now())?;
+            clock().checked_add_signed(TimeDelta::from_std(remaining).ok()?)
+        });
+    Ok(watches
+        .into_iter()
+        .map(|(key, cached)| {
+            let mut watch = cached.present(key, pin);
+            if let Some(retry) = retry {
+                apply_rate_limit(&mut watch.problem, retry);
+            }
+            watch
+        })
+        .collect())
+}
+
+impl Workspace {
+    /// Updates due observations on this device without holding the main Workspace
+    /// connection across `gh` subprocesses or GitHub HTTPS requests.
+    pub fn refresh_linked_pull_requests_detached<W>(
+        open: impl Fn() -> Result<W, Error>,
+        foreground: Option<&str>,
+        on_progress: impl Fn(),
+    ) -> Result<bool, Error>
+    where
+        W: Borrow<Self>,
+    {
+        GithubPullRequestRefresher::shared().tick_detached(
+            &open,
+            foreground,
+            &GithubConnector::for_pull_requests(),
+            &on_progress,
+        )
+    }
+
+    /// Reads (and optionally refreshes) one ticket's linked pull requests without
+    /// holding the main Workspace connection across `gh` subprocesses or HTTPS requests.
+    pub fn linked_pull_requests_detached<W>(
+        open: impl Fn() -> Result<W, Error>,
+        reference: &str,
+        read: GithubPullRequestRead,
+        on_progress: impl Fn(),
+    ) -> Result<Vec<GithubPullRequestWatch>, Error>
+    where
+        W: Borrow<Self>,
+    {
+        GithubPullRequestRefresher::shared().read_ticket_detached(
+            &open,
+            reference,
+            read,
+            &GithubConnector::for_pull_requests(),
+            &on_progress,
+        )
+    }
 }

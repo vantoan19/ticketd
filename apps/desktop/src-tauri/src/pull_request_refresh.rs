@@ -33,10 +33,22 @@ impl Default for ForegroundTicket {
     }
 }
 
-pub(crate) fn start(app: AppHandle) {
+pub(crate) fn start(app: AppHandle, mut startup: crate::StartupGate) {
     tauri::async_runtime::spawn(async move {
         let mut foreground_changed = app.state::<ForegroundTicket>().changed.subscribe();
         let mut workspace_changed = wake::CHANGED.subscribe();
+        let has_foreground = app
+            .state::<ForegroundTicket>()
+            .reference
+            .lock()
+            .ok()
+            .is_some_and(|current| current.is_some());
+        if !has_foreground {
+            tokio::select! {
+                () = startup.wait_staggered(Duration::from_secs(1)) => {}
+                Ok(()) = foreground_changed.changed() => {}
+            }
+        }
         let mut last_error = None;
         loop {
             foreground_changed.borrow_and_update();
@@ -49,12 +61,11 @@ pub(crate) fn start(app: AppHandle) {
                 .and_then(|current| current.clone());
             let progress_app = app.clone();
             let result = blocking(move || {
-                open_workspace().and_then(|workspace| {
-                    workspace
-                        .refresh_linked_pull_requests_with_progress(reference.as_deref(), || {
-                            notify(&progress_app)
-                        })
-                })
+                ticketd_core::Workspace::refresh_linked_pull_requests_detached(
+                    open_workspace,
+                    reference.as_deref(),
+                    || notify(&progress_app),
+                )
             })
             .await;
             let wait = match result {
@@ -146,9 +157,12 @@ pub(crate) async fn ticket_pull_requests(
 ) -> Result<Vec<GithubPullRequestWatch>, BridgeFailure> {
     let progress = app.clone();
     let watches = blocking(move || {
-        open_workspace().and_then(|workspace| {
-            workspace.linked_pull_requests_with_progress(&reference, mode, || notify(&progress))
-        })
+        ticketd_core::Workspace::linked_pull_requests_detached(
+            open_workspace,
+            &reference,
+            mode,
+            || notify(&progress),
+        )
     })
     .await
     .map_err(|_| BridgeFailure::plain("The pull request check stopped unexpectedly."))??;

@@ -278,12 +278,32 @@ fn workspace_session() -> Result<std::sync::Arc<ticketd_core::WorkspaceSession>,
 /// it takes the lock only when a reminder is due. It sleeps until the next reminder is
 /// due, or a change (a reminder set or moved) wakes it. A delivery moves the change
 /// token, so the views, and the reminder notification, follow at their next poll.
+#[cfg(test)]
 fn start_reminder_timer(
     open: impl Fn() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error> + Send + 'static,
 ) {
+    start_reminder_timer_inner(open, None);
+}
+
+fn start_reminder_timer_after(
+    open: impl Fn() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error> + Send + 'static,
+    startup: StartupGate,
+    stagger: std::time::Duration,
+) {
+    start_reminder_timer_inner(open, Some((startup, stagger)));
+}
+
+fn start_reminder_timer_inner(
+    open: impl Fn() -> Result<ticketd_core::WorkspaceGuard, ticketd_core::Error> + Send + 'static,
+    startup: Option<(StartupGate, std::time::Duration)>,
+) {
+    const WORKSPACE_WAKE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(200);
     let spawned = std::thread::Builder::new()
         .name("reminders".into())
         .spawn(move || {
+            if let Some((gate, stagger)) = startup {
+                gate.wait_staggered_blocking(stagger);
+            }
             let mut reported: Option<String> = None;
             let mut seen = 0;
             loop {
@@ -309,7 +329,7 @@ fn start_reminder_timer(
                         wake::IDLE
                     }
                 };
-                wake::CHANGED.wait(&mut seen, wait);
+                wake::CHANGED.wait_coalesced(&mut seen, wait, WORKSPACE_WAKE_DEBOUNCE);
             }
         });
     if let Err(error) = spawned {
@@ -559,19 +579,164 @@ fn guard_menu_quit(app: &tauri::AppHandle) -> tauri::Result<()> {
 /// Commands that read or change the logs take it from here.
 struct Logs(std::sync::Mutex<Option<ticketd_diagnostics::DesktopLogs>>);
 
+const STARTUP_BOOT_FALLBACK: std::time::Duration = std::time::Duration::from_millis(2_500);
+type BlockingGate = std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
+
 /// What the startup watchdog has heard from the boot module.
-#[derive(Default)]
 struct StartupProgress {
     /// The window is shown; from then on its visibility belongs to the person.
     revealed: std::sync::atomic::AtomicBool,
     /// The application modules loaded.
     booted: std::sync::atomic::AtomicBool,
+    booted_tx: tokio::sync::watch::Sender<bool>,
+    booted_blocking: BlockingGate,
+}
+
+impl Default for StartupProgress {
+    fn default() -> Self {
+        Self {
+            revealed: std::sync::atomic::AtomicBool::new(false),
+            booted: std::sync::atomic::AtomicBool::new(false),
+            booted_tx: tokio::sync::watch::channel(false).0,
+            booted_blocking: std::sync::Arc::new((
+                std::sync::Mutex::new(false),
+                std::sync::Condvar::new(),
+            )),
+        }
+    }
 }
 
 impl StartupProgress {
+    fn mark_booted(&self) {
+        self.booted.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = self.booted_tx.send(true);
+        let (lock, cvar) = &*self.booted_blocking;
+        *lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+        cvar.notify_all();
+    }
+
     fn finished(&self) -> bool {
         self.revealed.load(std::sync::atomic::Ordering::SeqCst)
             && self.booted.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn gate(&self, started: std::time::Instant) -> StartupGate {
+        StartupGate {
+            booted: self.booted_tx.subscribe(),
+            booted_blocking: std::sync::Arc::clone(&self.booted_blocking),
+            fallback_at: started + STARTUP_BOOT_FALLBACK,
+        }
+    }
+}
+
+/// Defers non-first-paint background loops until `ticketd://startup-booted` arrives
+/// (or [`STARTUP_BOOT_FALLBACK`] elapses), plus a small per-loop stagger.
+#[derive(Clone)]
+pub(crate) struct StartupGate {
+    booted: tokio::sync::watch::Receiver<bool>,
+    booted_blocking: BlockingGate,
+    fallback_at: std::time::Instant,
+}
+
+impl StartupGate {
+    pub(crate) async fn wait_staggered(&mut self, stagger: std::time::Duration) {
+        if !*self.booted.borrow() {
+            let remaining = self
+                .fallback_at
+                .saturating_duration_since(std::time::Instant::now());
+            if !remaining.is_zero() {
+                let _ = tokio::time::timeout(remaining, self.booted.wait_for(|&ready| ready)).await;
+            }
+        }
+        if !stagger.is_zero() {
+            tokio::time::sleep(stagger).await;
+        }
+    }
+
+    pub(crate) fn wait_staggered_blocking(self, stagger: std::time::Duration) {
+        let (lock, cvar) = &*self.booted_blocking;
+        let mut ready = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while !*ready {
+            let remaining = self
+                .fallback_at
+                .saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let (guard, timeout) = cvar
+                .wait_timeout(ready, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            ready = guard;
+            if timeout.timed_out() {
+                break;
+            }
+        }
+        drop(ready);
+        if !stagger.is_zero() {
+            std::thread::sleep(stagger);
+        }
+    }
+}
+
+static BUNDLED_SOURCES_READY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static BUNDLED_SOURCES_GATE: std::sync::OnceLock<BlockingGate> = std::sync::OnceLock::new();
+
+fn start_bundled_sources_install(registry: SourceRegistry) {
+    struct SignalDone(BlockingGate);
+    impl Drop for SignalDone {
+        fn drop(&mut self) {
+            let (lock, cvar) = &*self.0;
+            *lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+            BUNDLED_SOURCES_READY.store(true, std::sync::atomic::Ordering::Release);
+            cvar.notify_all();
+        }
+    }
+
+    let gate = std::sync::Arc::clone(BUNDLED_SOURCES_GATE.get_or_init(|| {
+        std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()))
+    }));
+    let worker_gate = std::sync::Arc::clone(&gate);
+    let worker_registry = registry.clone();
+    let spawned = std::thread::Builder::new()
+        .name("bundled-sources".into())
+        .spawn(move || {
+            let _done = SignalDone(worker_gate);
+            install_bundled_sources(&worker_registry);
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(
+            %error,
+            "could not spawn bundled source installer; installing inline"
+        );
+        let _done = SignalDone(gate);
+        install_bundled_sources(&registry);
+    }
+}
+
+/// Ensures background bundled-source installation has finished before reading the
+/// extension registry. Returns immediately once done (or in unit tests where startup
+/// did not schedule background installation).
+pub(crate) fn ensure_bundled_sources_installed() {
+    if BUNDLED_SOURCES_READY.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    if let Some(gate) = BUNDLED_SOURCES_GATE.get() {
+        let (lock, cvar) = &**gate;
+        let mut done = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while !*done {
+            done = cvar
+                .wait(done)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
     }
 }
 
@@ -634,7 +799,7 @@ pub fn run() -> Result<(), tauri::Error> {
     let sources = std::sync::Arc::new(ExtensionRegistry::device().map_err(|error| {
         tauri::Error::Setup((Box::new(error) as Box<dyn std::error::Error>).into())
     })?);
-    install_bundled_sources(&sources);
+    let bundled_sources = sources.clone();
     let refresh_registry = sources.clone();
     let context = tauri::generate_context!();
     #[cfg(feature = "perf-lab")]
@@ -692,6 +857,7 @@ pub fn run() -> Result<(), tauri::Error> {
             started,
         })
         .setup(move |app| {
+            start_bundled_sources_install(bundled_sources);
             #[cfg(target_os = "linux")]
             if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
                 let app = app.handle().clone();
@@ -711,6 +877,7 @@ pub fn run() -> Result<(), tauri::Error> {
             // application modules (booted). A broken module or stalled painting
             // IPC must never leave the process invisible or blank.
             let startup = std::sync::Arc::new(StartupProgress::default());
+            let startup_gate = startup.gate(started);
             let (progressed, mut progress) = tokio::sync::mpsc::unbounded_channel();
             let reveal_event = {
                 let (startup, progressed) = (startup.clone(), progressed.clone());
@@ -726,9 +893,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 let startup = startup.clone();
                 tauri::Listener::once(app, "ticketd://startup-booted", move |_| {
                     tracing::info!(elapsed_ms = elapsed_ms(started), "startup webview booted");
-                    startup
-                        .booted
-                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    startup.mark_booted();
                     let _ = progressed.send(());
                 })
             };
@@ -818,14 +983,18 @@ pub fn run() -> Result<(), tauri::Error> {
             tray::start(app.handle());
             chat_commands::on_notification_click(app.handle());
             chat_commands::watch_overview(app.handle());
-            chat_commands::start_continue_timer(app.handle());
+            chat_commands::start_continue_timer(app.handle(), startup_gate.clone());
             usage_scheduler::start(app.handle());
             updates::start(app.handle());
-            agent_skills::refresh_at_launch();
+            agent_skills::refresh_at_launch(startup_gate.clone());
             publish_source_refresh_activity(app.handle().clone(), coordinator.activity());
-            start_periodic_refresh(coordinator, refresh_registry);
-            pull_request_refresh::start(app.handle().clone());
-            start_reminder_timer(open_workspace);
+            start_periodic_refresh(coordinator, refresh_registry, startup_gate.clone());
+            pull_request_refresh::start(app.handle().clone(), startup_gate.clone());
+            start_reminder_timer_after(
+                open_workspace,
+                startup_gate.clone(),
+                std::time::Duration::from_millis(200),
+            );
             let handle = app.handle().clone();
             UPGRADE.attach(move |snapshot| {
                 if let Err(error) =
@@ -836,7 +1005,10 @@ pub fn run() -> Result<(), tauri::Error> {
             });
             restore_points::start(app.handle().clone(), open_workspace);
             sync_commands::publish_status(app.handle().clone(), std::sync::Arc::clone(&sync));
-            sync.start(started, sync_commands::at_launch);
+            sync.start(started, move || {
+                startup_gate.wait_staggered_blocking(std::time::Duration::from_millis(600));
+                sync_commands::at_launch();
+            });
             if cfg!(target_os = "macos") {
                 guard_menu_quit(app.handle())?;
             }

@@ -103,6 +103,34 @@ pub(crate) fn upload_request_claimed(connection: &Connection, id: &str) -> Resul
     )?)
 }
 
+/// Validates a Drive upload destination against `provider` without touching the Workspace DB.
+pub fn validate_drive_upload_destination(
+    destination: &DriveUploadDestination,
+    provider: &dyn DriveUploadProvider,
+) -> Result<DriveFolder, Error> {
+    if Uuid::parse_str(&destination.connection_id).is_err()
+        || !valid_file_id(&destination.folder_id)
+        || destination
+            .resource_key
+            .as_deref()
+            .is_some_and(|k| !valid_file_id(k))
+    {
+        return Err(Error::Attachment(
+            "select a valid Drive account and upload folder".into(),
+        ));
+    }
+    let folder = provider.folder(&destination.folder_id, destination.resource_key.as_deref())?;
+    if folder.id != destination.folder_id
+        || folder.name.trim().is_empty()
+        || !folder.can_add_children
+    {
+        return Err(Error::Attachment(
+            "choose a writable Drive folder; this folder cannot receive files".into(),
+        ));
+    }
+    Ok(folder)
+}
+
 impl Workspace {
     fn drive_upload_lock(&self, request_id: &str) -> Result<File, Error> {
         let locks = self.attachment_directory()?.join(".drive-upload-locks");
@@ -137,28 +165,7 @@ impl Workspace {
         destination: &DriveUploadDestination,
         provider: &dyn DriveUploadProvider,
     ) -> Result<DriveFolder, Error> {
-        if Uuid::parse_str(&destination.connection_id).is_err()
-            || !valid_file_id(&destination.folder_id)
-            || destination
-                .resource_key
-                .as_deref()
-                .is_some_and(|k| !valid_file_id(k))
-        {
-            return Err(Error::Attachment(
-                "select a valid Drive account and upload folder".into(),
-            ));
-        }
-        let folder =
-            provider.folder(&destination.folder_id, destination.resource_key.as_deref())?;
-        if folder.id != destination.folder_id
-            || folder.name.trim().is_empty()
-            || !folder.can_add_children
-        {
-            return Err(Error::Attachment(
-                "choose a writable Drive folder; this folder cannot receive files".into(),
-            ));
-        }
-        Ok(folder)
+        validate_drive_upload_destination(destination, provider)
     }
     pub fn drive_upload(&self, request_id: &str) -> Result<DriveUploadOperation, Error> {
         self.find_drive_upload(request_id)?
