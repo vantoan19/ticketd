@@ -1236,6 +1236,7 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         .unwrap()
         .unwrap();
     assert_eq!(checked.title, "Separate write");
+    drop(contender);
 
     let backup = fixture._folder.path().join("open.backup");
     workspace.backup(&backup).unwrap();

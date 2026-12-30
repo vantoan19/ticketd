@@ -709,7 +709,7 @@ mod shared_limit_tests {
     fn question(index: usize) -> EventKind {
         EventKind::InteractionRequested(InteractionRequest {
             request: NativeRequestId::new(format!("question-{index}")),
-            turn: Some(NativeTurnId::new("turn")),
+            turn: Some(NativeTurnId::new("turn-1")),
             owner: None,
             item: None,
             kind: InteractionKind::Question {
@@ -762,7 +762,7 @@ mod shared_limit_tests {
                 .unwrap();
             assert!(
                 fake.emit(EventKind::TurnStarted {
-                    turn: NativeTurnId::new("turn"),
+                    turn: NativeTurnId::new("turn-1"),
                     origin: None,
                 })
                 .await
@@ -807,7 +807,7 @@ mod shared_limit_tests {
                 })
                 .await
                 .unwrap();
-                // Claude can confirm its denial. There is no history card to resolve.
+                // The harness can confirm its denial. There is no history card to resolve.
                 assert!(
                     fake.emit(EventKind::InteractionResolved {
                         request: NativeRequestId::new("question-8"),

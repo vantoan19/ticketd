@@ -53,6 +53,7 @@ async fn desktop_shutdown_gives_a_dispatched_program_change_time_to_reply() {
         let sources = Arc::new(ExtensionRegistry::new(fixture.path().join("extensions")));
         let registry = sources.plugins();
         let path = fixture.path().join("workspace.sqlite3");
+        drop(Workspace::open(&path).unwrap());
         let session = WorkspaceSession::for_file_with_memory_keys(path.clone()).unwrap();
         let prepared = registry.prepare(&folder).unwrap();
         let plugin = registry

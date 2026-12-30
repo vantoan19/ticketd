@@ -669,7 +669,10 @@ impl PluginRegistry {
                     }
                 }
                 if !damaged.is_empty()
-                    && super::folder::manifest_id(path).is_some_and(|id| damaged.contains(&id))
+                    && canonical
+                        .as_deref()
+                        .and_then(super::folder::manifest_id)
+                        .is_some_and(|id| damaged.contains(&id))
                 {
                     return Err(FolderError::Storage(io::Error::other(
                         "The folder's plugin approval could not be read. Check its approval in Settings → Plugins.",
