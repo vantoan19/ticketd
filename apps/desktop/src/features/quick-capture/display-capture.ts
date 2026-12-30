@@ -127,7 +127,9 @@ export async function startDisplayRecording(
           release(stream);
           // The first piece may hold no pictures yet.
           if (reachedLimit && parts.length < 2)
-            return fail(new Error("The upload limit is too small to record."));
+            return fail(
+              new Error("The upload limit is too small for this recording."),
+            );
           if (!size) return fail(new Error("Nothing was recorded."));
           const type = recorder.mimeType.split(";")[0] || "video/webm";
           const extension = type === "video/mp4" ? "mp4" : "webm";
