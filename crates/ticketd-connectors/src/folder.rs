@@ -504,12 +504,16 @@ impl RemoteConnector for FolderRemote {
             return Err(ReadError::invalid("This tool is reserved for the plugin."));
         }
         let comparison = self.comparison(tool, &input)?;
-        let preview = match (comparison.is_none(), self.kind(tool)) {
-            (true, ToolKind::Delete) => Some(ConnectorApprovalPreview::Delete),
-            (true, ToolKind::Change) => Some(ConnectorApprovalPreview::Change {
-                replacement: Value::Object(input.clone()).to_string(),
-            }),
-            _ => None,
+        let preview = match self.kind(tool) {
+            ToolKind::Delete => comparison
+                .is_none()
+                .then_some(ConnectorApprovalPreview::Delete),
+            ToolKind::Change => comparison
+                .is_none()
+                .then(|| ConnectorApprovalPreview::Change {
+                    replacement: Value::Object(input.clone()).to_string(),
+                }),
+            ToolKind::Read | ToolKind::Send => None,
         };
         let action = tool.replace('_', " ");
         let target = self.service().to_owned();

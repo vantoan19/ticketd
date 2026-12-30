@@ -98,16 +98,27 @@ impl ConnectorCredential {
                         && first.refresh_token == second.refresh_token
                         && first.client_secret == second.client_secret
                 }
-                _ => false,
+                (
+                    CredentialValue::Pasted(_),
+                    CredentialValue::Folder(_) | CredentialValue::Browser(_),
+                )
+                | (
+                    CredentialValue::Folder(_),
+                    CredentialValue::Pasted(_) | CredentialValue::Browser(_),
+                )
+                | (
+                    CredentialValue::Browser(_),
+                    CredentialValue::Pasted(_) | CredentialValue::Folder(_),
+                ) => false,
             }
     }
 
     pub fn folder_browser_token(&self, resource: &str) -> Option<&str> {
         match &self.value {
-            CredentialValue::Browser(grant) if grant.valid_for_folder(resource) => {
-                Some(&grant.access_token)
-            }
-            _ => None,
+            CredentialValue::Browser(grant) => grant
+                .valid_for_folder(resource)
+                .then_some(grant.access_token.as_str()),
+            CredentialValue::Pasted(_) | CredentialValue::Folder(_) => None,
         }
     }
 

@@ -3903,8 +3903,29 @@ impl Apply<'_> {
         if field == "trashed" {
             match record.kind {
                 SyncKind::Ticket => crate::dispatch::before_ticket_change(c, id)?,
-                SyncKind::AutomationAgent if flag => crate::dispatch::before_authority_change(c)?,
-                _ => {}
+                SyncKind::AutomationAgent => {
+                    if flag {
+                        crate::dispatch::before_authority_change(c)?;
+                    }
+                }
+                SyncKind::TicketTagLayout
+                | SyncKind::TicketTagAppearance
+                | SyncKind::AttachmentTags
+                | SyncKind::Artifact
+                | SyncKind::Project
+                | SyncKind::ProjectStatus
+                | SyncKind::TicketField
+                | SyncKind::TicketFieldOption
+                | SyncKind::ProjectField
+                | SyncKind::Document
+                | SyncKind::Board
+                | SyncKind::Note
+                | SyncKind::WorkspaceInstructions
+                | SyncKind::Plan
+                | SyncKind::Automation
+                | SyncKind::AgentMemory
+                | SyncKind::RecordOrigin
+                | SyncKind::Discussion => {}
             }
         }
         match (record.kind, field) {

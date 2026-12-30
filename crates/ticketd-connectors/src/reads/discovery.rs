@@ -107,7 +107,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::unwrap_used)]
     async fn discovery_reserves_room_for_names_and_only_includes_schemas_that_fit() {
         let inventory = |connector: &'static str, tool: &'static str| -> Arc<dyn ReadServer> {
             Arc::new(Inventory(ReadTool {
