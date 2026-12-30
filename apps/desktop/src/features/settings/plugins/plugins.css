@@ -1,5 +1,9 @@
 @import "../../../components/ui/surface-roles/settings-plugins.css";
 
+.plugin-directory-filter {
+  margin-block-start: var(--set-top);
+}
+
 .plugin-directory,
 .installed-plugin-list {
   margin: 0;

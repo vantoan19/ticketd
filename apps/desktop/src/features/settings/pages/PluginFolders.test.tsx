@@ -703,6 +703,10 @@ test("a larger directory can filter packages and search for a connector before e
   const search = await screen.findByRole("searchbox", {
     name: "Search connectors and plugins",
   });
+  fireEvent.change(search, { target: { value: "No matching service" } });
+  expect(screen.getByRole("status").textContent).toContain(
+    "No connectors or plugins match",
+  );
   fireEvent.change(search, { target: { value: "Harbor" } });
   fireEvent.click(screen.getByRole("radio", { name: "Plugins" }));
   expect(screen.getByRole("button", { name: "Open Harbor" })).toBeTruthy();
@@ -711,6 +715,17 @@ test("a larger directory can filter packages and search for a connector before e
   expect(
     screen.queryByRole("button", { name: "Connect Harbor CRM" }),
   ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open Harbor" }));
+  expect(screen.getByRole("heading", { name: "Harbor" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to Plugins" }));
+  expect(
+    screen.getByRole<HTMLInputElement>("searchbox", {
+      name: "Search connectors and plugins",
+    }).value,
+  ).toBe("Harbor");
+  expect(
+    screen.getByRole("radio", { name: "Plugins", checked: true }),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "Connectors" }));
   expect(screen.queryByRole("button", { name: "Open Harbor" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Connect Harbor CRM" }));

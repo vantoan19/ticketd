@@ -372,7 +372,7 @@ export function PluginsPage({
         hidden={Boolean(detail || pluginDetail)}
       >
         {showFilters && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="plugin-directory-filter flex flex-wrap items-center gap-2">
             <SearchInput
               aria-label="Search connectors and plugins"
               placeholder="Search connectors and plugins…"
