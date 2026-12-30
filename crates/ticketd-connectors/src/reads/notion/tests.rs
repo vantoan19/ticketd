@@ -495,3 +495,153 @@ fn automation_inventory_reports_which_notion_changes_read_the_item_back() {
         assert_eq!(tool["can_read_back"], can_read_back, "{name}");
     }
 }
+
+#[test]
+fn database_reads_accept_checked_direct_and_nested_schemas() {
+    let legacy = schema(
+        json!({
+            "mode": {"type":"string", "enum":["rows","view"]},
+            "data_source_url": {"type":"string"},
+            "view_url": {"type":"string"}
+        }),
+        &["mode"],
+    );
+    let nested = schema(
+        json!({
+            "data": {
+                "anyOf": [
+                    schema(json!({"mode":{"type":"string","enum":["sql"]},"query":{"type":"string"}}), &["mode","query"]),
+                    schema(json!({"mode":{"type":"string","enum":["view"]},"view_url":{"type":"string"}}), &["mode","view_url"]),
+                    schema(json!({"mode":{"type":"string","enum":["rows"]},"data_source_url":{"type":"string"}}), &["mode","data_source_url"])
+                ]
+            },
+            "workspace": {"type":"string"}
+        }),
+        &["data"],
+    );
+    for (label, shape) in [("legacy", legacy), ("nested", nested.clone())] {
+        with_checked_database_schema(shape, |server, workspace| {
+            assert!(
+                server
+                    .policy_tools(workspace)
+                    .unwrap()
+                    .iter()
+                    .any(|tool| tool.tool == DATABASE),
+                "{label}"
+            );
+            for (field, scheme, mode) in [
+                ("data_source", "collection", "rows"),
+                ("view", "view", "view"),
+            ] {
+                let call = server
+                    .prepare(
+                        DATABASE,
+                        args(json!({(field):format!("{scheme}://{BRIEF}")})),
+                    )
+                    .unwrap();
+                assert_eq!(call.target, format!("Notion database ({mode})"));
+                server
+                    .validate_policy_input(workspace, &call.input, DATABASE)
+                    .unwrap();
+            }
+            for unexpected in [
+                json!({"data":{"mode":"sql","query":"SELECT 1"}}),
+                json!({"data_source":format!("collection://{BRIEF}"),"workspace":"other"}),
+                json!({"data_source":format!("collection://{BRIEF}"),"view":format!("view://{BRIEF}")}),
+            ] {
+                assert!(
+                    server.prepare(DATABASE, args(unexpected)).is_err(),
+                    "{label}"
+                );
+            }
+        });
+    }
+
+    let mut workspace_required = nested.clone();
+    workspace_required["required"] = json!(["data", "workspace"]);
+    with_checked_database_schema(workspace_required, |server, workspace| {
+        let call = server
+            .prepare(DATABASE, args(json!({"view":format!("view://{BRIEF}")})))
+            .unwrap();
+        assert!(
+            server
+                .validate_policy_input(workspace, &call.input, DATABASE)
+                .is_err()
+        );
+    });
+
+    let mut unsupported = nested;
+    unsupported["properties"]["data"]["anyOf"][2]["properties"]["data_source_url"]["type"] =
+        json!("number");
+    with_checked_database_schema(unsupported, |server, workspace| {
+        assert!(
+            server
+                .policy_tools(workspace)
+                .unwrap()
+                .iter()
+                .all(|tool| tool.tool != DATABASE)
+        );
+    });
+}
+
+fn with_checked_database_schema(
+    input: Value,
+    verify: impl FnOnce(&dyn crate::reads::ReadServer, &ticketd_core::Workspace),
+) {
+    use std::sync::Arc;
+
+    use crate::reads::remote::RemoteRead;
+    use ticketd_core::{
+        Workspace, WorkspaceSession,
+        connector_setup::{Account, BrowserClientAuth, BrowserGrant, ToolShape},
+    };
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let session = WorkspaceSession::for_file_with_memory_keys(path).unwrap();
+    let checked = session
+        .read(|workspace| {
+            workspace
+                .begin_plugin_connector_browser_sign_in(PluginConnectorId::Notion)?
+                .check_with_account(
+                    Notion::ADDRESS,
+                    BrowserGrant {
+                        resource: Notion::ADDRESS.into(),
+                        token_endpoint: "https://example.test/token".into(),
+                        revocation_endpoint: None,
+                        client_id: "fixture-client".into(),
+                        client_secret: None,
+                        auth_method: BrowserClientAuth::None,
+                        access_token: "fixture-access-token".into(),
+                        refresh_token: None,
+                        expires_at: None,
+                    },
+                    Account {
+                        id: "fixture-person".into(),
+                        name: "Fixture Person".into(),
+                        workspace_id: "fixture-workspace".into(),
+                        workspace: "Fixture Workspace".into(),
+                    },
+                    vec![ToolShape {
+                        name: DATABASE.into(),
+                        kind: ToolKind::Read,
+                        input,
+                        output: None,
+                    }],
+                )
+        })
+        .unwrap();
+    session
+        .write(|workspace| workspace.complete_plugin_connector_sign_in(checked))
+        .unwrap();
+
+    let workspace = session.workspace().unwrap();
+    let server = RemoteRead {
+        adapter: Arc::new(Notion),
+        workspace: Arc::new(move || session.workspace()),
+        changes_recovered: false,
+        sessions: Default::default(),
+    };
+    verify(&server, &workspace);
+}

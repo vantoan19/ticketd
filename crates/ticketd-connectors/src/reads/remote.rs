@@ -15,8 +15,8 @@ use ticketd_core::{
 use super::{Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool};
 
 /// Describes the visible tools and normalizes requests without invoking the service.
-/// Prepared inputs are the exact MCP arguments. The broker owns credentials, the
-/// live tool check, approvals and all requests on the wire.
+/// The broker owns credentials, the live tool check, approvals and all requests
+/// on the wire.
 pub trait RemoteConnector: Send + Sync {
     fn id(&self) -> ConnectorId;
     fn address(&self) -> &str;
@@ -117,6 +117,17 @@ pub trait RemoteConnector: Send + Sync {
     }
 
     fn prepare_read(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError>;
+
+    /// Adapt a prepared read to a checked wire schema before validating its arguments.
+    fn read_arguments(
+        &self,
+        _tool: &str,
+        _input_schema: &Value,
+        input: Input,
+    ) -> Result<Input, ReadError> {
+        Ok(input)
+    }
+
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError>;
     fn compare(
         &self,
@@ -794,13 +805,15 @@ impl RemoteRead {
             .find(|(entry, _)| entry.tool == call.tool)
             .ok_or_else(changed_tool)?
             .1;
-        if !safe_value(&call.input, &pin.secret, previous) {
+        let input = self
+            .adapter
+            .read_arguments(&call.tool, &schema.input, call.input.clone())?;
+        if !safe_value(&input, &pin.secret, previous) {
             return Err(withheld().into());
         }
-        let input = call.input.clone();
-        check_input(schema.input, input).await?;
+        check_input(schema.input, input.clone()).await?;
         let request = CallToolRequestParams::new(self.adapter.wire_tool(&call.tool).to_owned())
-            .with_arguments(call.input.clone());
+            .with_arguments(input);
         let response = tokio::select! {
             biased;
             error = watch_binding(&pin.binding, permit) => return Err(error.into()),
@@ -1141,8 +1154,10 @@ impl ReadServer for RemoteRead {
             .iter()
             .find(|schema| schema.kind == ToolKind::Read && schema.name == tool)
             .ok_or_else(changed_tool)?;
-        validate_input(&entry.input, input)?;
-        Ok(())
+        let input = self
+            .adapter
+            .read_arguments(tool, &entry.input, input.clone())?;
+        validate_input(&entry.input, &input)
     }
 
     fn unavailable_policy(&self, workspace: &Workspace) -> ReadError {

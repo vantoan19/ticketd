@@ -92,6 +92,9 @@ impl RemoteConnector for Notion {
     fn supports(&self, tool: &str, input_schema: &Value) -> bool {
         // A permissive schema accepting unknown keys does not establish that Notion
         // implements them. Require explicit support, especially for privacy and deletion.
+        if tool == DATABASE && requires_field(input_schema, "data") {
+            return supports_database_data(input_schema);
+        }
         let fields: &[&str] = match tool {
             SEARCH => &["query", "query_type"],
             FETCH => &["id"],
@@ -150,6 +153,29 @@ impl RemoteConnector for Notion {
             DATABASE => database(input),
             _ => Err(unknown_tool()),
         }
+    }
+
+    fn read_arguments(
+        &self,
+        tool: &str,
+        input_schema: &Value,
+        input: Input,
+    ) -> Result<Input, ReadError> {
+        if tool != DATABASE || !requires_field(input_schema, "data") {
+            return Ok(input);
+        }
+        if !supports_database_data(input_schema) {
+            return Err(super::changed_tool());
+        }
+        let url_field = match input.get("mode").and_then(Value::as_str) {
+            Some("rows") => "data_source_url",
+            Some("view") => "view_url",
+            _ => return Err(invalid_database()),
+        };
+        if input.len() != 2 || !input.get(url_field).is_some_and(Value::is_string) {
+            return Err(invalid_database());
+        }
+        Ok(object(json!({"data":input})))
     }
 
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
@@ -502,20 +528,53 @@ fn scoped_id(input: &str, scheme: &str) -> Option<Uuid> {
     (scheme == prefix).then(|| parse_id(id)).flatten()
 }
 
+fn supports_database_data(input_schema: &Value) -> bool {
+    let Some(variants) = input_schema
+        .pointer("/properties/data/anyOf")
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    [("rows", "data_source_url"), ("view", "view_url")]
+        .into_iter()
+        .all(|(mode, url)| {
+            variants.iter().any(|variant| {
+                let properties = &variant["properties"];
+                variant["type"] == "object"
+                    && requires_field(variant, "mode")
+                    && requires_field(variant, url)
+                    && properties["mode"]["type"] == "string"
+                    && properties[url]["type"] == "string"
+                    && matches!(
+                        properties["mode"]["enum"].as_array().map(Vec::as_slice),
+                        Some([value]) if value == mode
+                    )
+            })
+        })
+}
+
+fn requires_field(schema: &Value, field: &str) -> bool {
+    schema
+        .get("required")
+        .and_then(Value::as_array)
+        .is_some_and(|fields| fields.iter().any(|value| value.as_str() == Some(field)))
+}
+
+fn invalid_database() -> ReadError {
+    ReadError::invalid(
+        "Use one Notion collection:// link for rows or one view:// link for a saved view.",
+    )
+}
+
 fn database(input: Input) -> Result<PreparedRead, ReadError> {
     only(&input, &["data_source", "view"])?;
-    let invalid = || {
-        ReadError::invalid(
-            "Use one Notion collection:// link for rows or one view:// link for a saved view.",
-        )
-    };
     let (field, mode, scheme, raw) =
         match (optional(&input, "data_source")?, optional(&input, "view")?) {
             (Some(value), None) => ("data_source_url", "rows", "collection", value),
             (None, Some(value)) => ("view_url", "view", "view", value),
-            _ => return Err(invalid()),
+            _ => return Err(invalid_database()),
         };
-    let id = scoped_id(raw.trim(), scheme).ok_or_else(invalid)?;
+    let id = scoped_id(raw.trim(), scheme).ok_or_else(invalid_database)?;
     Ok(PreparedRead {
         tool: DATABASE.into(),
         target: format!("Notion database ({mode})"),
