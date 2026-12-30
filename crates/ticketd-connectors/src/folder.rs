@@ -1020,7 +1020,13 @@ mod tests {
 
     #[tokio::test]
     async fn installed_remote_sign_in_and_sample_send_the_default_bearer_key() {
-        use ticketd_core::plugins::CheckState;
+        use crate::reads::{ReadAdmission, ReadCaller};
+        use ticketd_core::{
+            ChatItem, ChatObservation, NewChat,
+            app_channel::AppReply,
+            connector_calls::{CallStep, ConnectorAction, ReadRecovery, STEP_RECORD},
+            plugins::CheckState,
+        };
 
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().join("plugin");
@@ -1041,11 +1047,33 @@ mod tests {
         .unwrap();
         let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
         let db = root.path().join("workspace.sqlite3");
-        let workspace = Workspace::open(&db).unwrap();
+        let mut workspace = Workspace::open(&db).unwrap();
         let approved = registry
             .add(registry.prepare(&folder).unwrap(), &workspace)
             .unwrap();
         let entry = approved.folder.servers[0].clone();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: root.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![ChatObservation::TurnStarted {
+                    turn_id: "plugin-sign-in".into(),
+                    native_turn_id: None,
+                    origin: None,
+                }],
+            )
+            .unwrap();
         drop(workspace);
         let session = WorkspaceSession::for_file_with_memory_keys(db).unwrap();
         let mut adapter = FolderRemote::new(
@@ -1082,10 +1110,11 @@ mod tests {
         adapter.endpoint = Some(format!("http://{}/mcp", listener.local_addr().unwrap()));
         let server = tokio::spawn(serve_fixture(listener, true, true));
         let id = adapter.id().as_str().to_owned();
-        let broker = crate::reads::ReadBroker::new(
-            Arc::new(move || session.workspace()),
+        let broker_session = session.clone();
+        let broker = Arc::new(crate::reads::ReadBroker::new(
+            Arc::new(move || broker_session.workspace()),
             Default::default(),
-        );
+        ));
         broker.register_remote_connector(Arc::new(adapter), true);
         let findings = broker
             .check_connection(&id, Some(&approved.approval_id()), None)
@@ -1104,6 +1133,56 @@ mod tests {
                 .unwrap()
                 .contains("private-fixture-content")
         );
+        let reply = broker
+            .answers(
+                ReadAdmission {
+                    caller: ReadCaller {
+                        chat_id: chat.id.clone(),
+                        participant_id: None,
+                        run_id: None,
+                        agent_id: None,
+                        advice_lead_chat_id: None,
+                    },
+                    change_approval: None,
+                    unattended_refusal: None,
+                    while_current: Arc::new(|effect| {
+                        effect();
+                        true
+                    }),
+                },
+                ConnectorAction::Call {
+                    connector: id,
+                    tool: "tickets_service_read".into(),
+                    input: Input::new(),
+                    set: Vec::new(),
+                    again: false,
+                }
+                .command()
+                .unwrap(),
+            )
+            .await;
+        assert!(matches!(reply, AppReply::Success { output } if output["state"] == "not_made"));
+        assert_eq!(
+            session
+                .read(|workspace| workspace.folder_connector_view(&approved, &entry))
+                .unwrap()
+                .status,
+            PluginConnectorStatus::SignInAgain,
+        );
+        let snapshot = session
+            .read(|workspace| workspace.chat_snapshot(&chat.id, 10))
+            .unwrap();
+        let step = snapshot
+            .items
+            .into_iter()
+            .find_map(|item| match item {
+                ChatItem::Tool(tool) if tool.name == STEP_RECORD => {
+                    Some(serde_json::from_str::<CallStep>(&tool.input).unwrap())
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(step.recovery, Some(ReadRecovery::SignInAgain));
         server.await.unwrap();
     }
 
@@ -1130,8 +1209,8 @@ mod tests {
     async fn serve_fixture(listener: TcpListener, sample: bool, bearer: bool) {
         let mut listed = false;
         let mut initialized = false;
-        let mut sampled = false;
-        while !listed || !initialized || (sample && !sampled) {
+        let mut samples = 0;
+        while !listed || !initialized || (sample && samples < 2) {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut request = Vec::new();
             let (headers, body) = loop {
@@ -1188,11 +1267,17 @@ mod tests {
                         Some(json!({"tools": tools}))
                     }
                     "tools/call" if sample => {
-                        assert!(!sampled);
                         assert_eq!(call["params"]["name"], "tickets_service_read");
                         assert_eq!(call["params"]["arguments"], json!({}));
-                        sampled = true;
-                        Some(json!({"content":[{"type":"text","text":"private-fixture-content"}]}))
+                        samples += 1;
+                        Some(if samples == 1 {
+                            json!({"content":[{"type":"text","text":"private-fixture-content"}]})
+                        } else {
+                            json!({
+                                "isError": true,
+                                "content": [{"type": "text", "text": "[sign in] The key expired."}],
+                            })
+                        })
                     }
                     method => panic!("The connector attempted unexpected method {method}"),
                 };
