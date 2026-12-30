@@ -670,6 +670,8 @@ async fn confirm_exit(
 
 #[cfg(all(test, unix))]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     enum WaitResult {

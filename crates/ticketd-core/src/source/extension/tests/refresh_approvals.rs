@@ -213,7 +213,7 @@ fn a_plugin_cannot_take_ownership_of_a_saved_extension_connection() {
 
     // Simulate a record left by the earlier approval path. Even an already
     // approved plugin must not delete another source's connection or key.
-    let empty = Workspace::open(&root.join("empty.sqlite3")).unwrap();
+    let empty = Workspace::open(root.join("empty.sqlite3")).unwrap();
     plugins
         .add(plugins.prepare(&folder).unwrap(), &empty)
         .unwrap();

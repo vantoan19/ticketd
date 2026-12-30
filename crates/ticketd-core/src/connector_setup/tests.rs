@@ -1890,7 +1890,7 @@ fn hosted_resume_cannot_pair_an_old_key_with_a_replacement_binding() {
         );
         let setting = workspace.connector_tool_setting(&tool).unwrap().unwrap();
         workspace
-            .choose_connector_tools(&[setting.key.clone()], true, ToolChoice::Ask)
+            .choose_connector_tools(std::slice::from_ref(&setting.key), true, ToolChoice::Ask)
             .unwrap();
         released.send(()).unwrap();
         assert!(resume.join().unwrap().is_err());
