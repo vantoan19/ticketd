@@ -67,11 +67,18 @@ export type TicketScope = {
   kind: "all" | "ready" | "progress" | "trash";
   project: string;
   plan: string;
+  /** Explicitly opened from an archived directory. */
+  includeArchived?: boolean;
 };
 
 /** A scope's key in the ticket places: scopes differ by kind, Project and Plan. */
-export const ticketScopeKey = ({ kind, project, plan }: TicketScope) =>
-  `${kind}:${project}:${plan}`;
+export const ticketScopeKey = ({
+  kind,
+  project,
+  plan,
+  includeArchived,
+}: TicketScope) =>
+  `${includeArchived ? "archive/" : ""}${kind}:${project}:${plan}`;
 
 /** All tickets, the scope the app starts in. */
 export const ALL_TICKETS = ticketScopeKey({
@@ -82,11 +89,14 @@ export const ALL_TICKETS = ticketScopeKey({
 
 /** The scope a key names, or null for a key that is not one. */
 export function ticketScopeOf(key: string): TicketScope | null {
-  const match = /^(all|ready|progress|trash):([^:]*):(.*)$/.exec(key);
+  const match = /^(archive\/)?(all|ready|progress|trash):([^:]*):(.*)$/.exec(
+    key,
+  );
   if (!match) return null;
   return {
-    kind: match[1] as TicketScope["kind"],
-    project: match[2] ?? "all",
-    plan: match[3] ?? "",
+    kind: match[2] as TicketScope["kind"],
+    project: match[3] ?? "all",
+    plan: match[4] ?? "",
+    ...(match[1] && { includeArchived: true }),
   };
 }

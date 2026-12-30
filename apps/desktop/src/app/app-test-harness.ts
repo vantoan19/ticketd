@@ -231,7 +231,8 @@ export async function renderBulk(handlers: Record<string, unknown>) {
   bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
     const handler = handlers[command];
     if (typeof handler === "function") return handler(args);
-    if (command === "count_tickets") return handler ?? bridgeDefault(command);
+    if (command === "count_tickets" || command === "attachment_workspace_id")
+      return handler ?? bridgeDefault(command);
     return handler ?? [];
   });
   render(createElement(App));

@@ -250,32 +250,95 @@ test("folded Plans keep the last good progress until a Workspace change succeeds
   expect(last("3/3 completed")).toBeTruthy();
 });
 
-test("when the current Plan is archived, the sidebar clears its selection and opens All tickets", async () => {
-  vi.useFakeTimers();
-  let archived = false;
-  bridge.invoke.mockImplementation((command: string, args) => {
-    if (command === "list_plans")
-      return [{ id: "p1", name: "Launch", archived }];
-    return bridgeDefault(command, args);
-  });
-  render(<App />);
-  await act(async () => vi.advanceTimersByTimeAsync(10));
-  const scopes = within(
-    screen.getByRole("navigation", { name: "Plan scopes" }),
-  );
-  fireEvent.click(scopes.getByRole("button", { name: "Launch" }));
-  await act(async () => vi.advanceTimersByTimeAsync(10));
-  expect(
-    scopes.getByRole("button", { name: "Launch", current: "page" }),
-  ).toBeTruthy();
+test.each(["Plan", "Project"])(
+  "opens an archived %s from its directory and can go Back and Forward",
+  async (kind) => {
+    vi.useFakeTimers();
+    const name = "Past launch";
+    const archived = { id: "p1", name, archived: true };
+    bridge.invoke.mockImplementation((command: string, args) => {
+      if (command === "list_plans" && kind === "Plan") return [archived];
+      if (command === "list_projects" && kind === "Project")
+        return [{ ...archived, path: "", paths: [] }];
+      if (command === "show_plan" && kind === "Plan")
+        return { plan: archived, members: [], counts: counted({}) };
+      return bridgeDefault(command, args);
+    });
+    render(<App />);
+    const settle = () => act(async () => vi.advanceTimersByTimeAsync(30));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: kind + "s" }));
+    await settle();
+    fireEvent.click(screen.getByRole("radio", { name: "Archived" }));
+    await settle();
+    const open =
+      kind === "Plan" ? "Open Plan " + name : "Open tickets of " + name;
+    fireEvent.click(screen.getByRole("button", { name: open }));
+    await settle();
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("heading", { name })).toBeTruthy();
+    expect(
+      within(
+        screen.getByRole("navigation", { name: kind + " scopes" }),
+      ).queryByRole("button", { name }),
+    ).toBeNull();
 
-  archived = true;
-  await act(async () => vi.advanceTimersByTimeAsync(2000));
-  expect(scopes.queryByRole("button", { name: "Launch" })).toBeNull();
-  expect(
-    screen.getByRole("button", { name: "All tickets", current: "page" }),
-  ).toBeTruthy();
-});
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+    await settle();
+    expect(screen.getByRole("button", { name: open })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+    await settle();
+    expect(main.getByRole("heading", { name })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "All tickets", current: "page" }),
+    ).toBeNull();
+  },
+);
+
+test.each(["Plan", "Project"])(
+  "when the current %s is archived, Back skips the stale scope",
+  async (kind) => {
+    vi.useFakeTimers();
+    let archived = false;
+    bridge.invoke.mockImplementation((command: string, args) => {
+      if (command === "list_plans" && kind === "Plan")
+        return [{ id: "p1", name: "Launch", archived }];
+      if (command === "list_projects" && kind === "Project")
+        return [{ id: "p1", name: "Launch", archived, path: "", paths: [] }];
+      return bridgeDefault(command, args);
+    });
+    render(<App />);
+    const settle = () => act(async () => vi.advanceTimersByTimeAsync(30));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+    await settle();
+    const scopes = within(
+      screen.getByRole("navigation", { name: kind + " scopes" }),
+    );
+    fireEvent.click(scopes.getByRole("button", { name: "Launch" }));
+    await settle();
+    expect(
+      scopes.getByRole("button", { name: "Launch", current: "page" }),
+    ).toBeTruthy();
+    archived = true;
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(scopes.queryByRole("button", { name: "Launch" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "All tickets", current: "page" }),
+    ).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+    await settle();
+    expect(
+      screen.getByRole("button", { name: "Inbox", current: "page" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+    await settle();
+    expect(
+      screen.getByRole("button", { name: "All tickets", current: "page" }),
+    ).toBeTruthy();
+  },
+);
 
 test("New Plan is reachable from the palette and its registered page key", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);

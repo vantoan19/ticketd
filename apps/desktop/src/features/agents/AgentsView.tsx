@@ -25,6 +25,7 @@ export function AgentsView({
   projects,
   route: given,
   onRoute,
+  onMissing,
   onOpenChats,
   onOpenAutomations,
   onPlanningAgent,
@@ -33,6 +34,7 @@ export function AgentsView({
   /** Where the shell's history is. Kept here when nothing owns it. */
   route?: AgentRoute | undefined;
   onRoute?: ((route: AgentRoute) => void) | undefined;
+  onMissing?: ((agentId: string) => void) | undefined;
   onOpenChats?: (() => void) | undefined;
   onOpenAutomations?: (() => void) | undefined;
   onPlanningAgent?: ((agent: Agent) => Promise<void>) | undefined;
@@ -49,8 +51,10 @@ export function AgentsView({
     !agents.some((agent) => agent.id === agentId) &&
     read.current;
   useEffect(() => {
-    if (missing) go({ page: "directory" });
-  }, [missing, go]);
+    if (!missing) return;
+    if (onMissing) onMissing(agentId);
+    else go({ page: "directory" });
+  }, [missing, agentId, go, onMissing]);
 
   // The page keeps its head while the list is read, or when it can't be.
   if (!agents)

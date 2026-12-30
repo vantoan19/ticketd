@@ -97,6 +97,7 @@ import {
 } from "./navigation";
 import { useHistoryKeys } from "./use-history-keys";
 import {
+  ALL_TICKETS,
   ticketScopeKey,
   ticketScopeOf,
 } from "@/features/tickets/tickets-place";
@@ -111,6 +112,7 @@ import {
 import { useInputModality } from "@/lib/input-modality";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { useSidebarLists } from "@/components/layout/use-sidebar-lists";
+import { restoreSidebarOffset } from "@/components/layout/sidebar-scroll";
 import { useWorkspaceScope } from "@/lib/workspace-change";
 import { ReturnCrumb, ShellSlotProvider } from "@/components/ui/list-header";
 import { NarrowNav } from "@/components/layout/NarrowNav";
@@ -776,6 +778,16 @@ function AppContent() {
     if ("agentId" in route && route.agentId) rememberOpened(route.agentId);
     nav.openRecord("agents", { key: agentRouteKey(route) });
   });
+  const discardUnavailableAgent = useSteady((agentId: string) => {
+    nav.replaceUnavailable(
+      "agents",
+      agentRouteKey({ page: "directory" }),
+      (key) => {
+        const route = agentRouteOf(key);
+        return "agentId" in route && route.agentId === agentId;
+      },
+    );
+  });
   /** The status a Board column asked the workflow page to show open. */
   const [workflowStep, setWorkflowStep] = useState<{
     projectId: string;
@@ -837,6 +849,7 @@ function AppContent() {
     setChatSidebarFolded((folded) => !folded);
   }, []);
   const sidebarScroll = useRef(0);
+  const stopSidebarRestore = useRef<(() => void) | undefined>(undefined);
   // The window opening, and a workspace switch, play the launch cascade; coming
   // back to the window does not.
   const workspaceRoot = useRef<HTMLDivElement>(null);
@@ -1068,10 +1081,19 @@ function AppContent() {
   // The place on screen, for the way back a jump or link leaves.
   const placeName =
     shownView === "tickets" ? workspace.scopeName : destinationName(shownView);
+  const discardUnavailableTicketScope = useSteady(() => {
+    if (
+      nav.replaceUnavailable("tickets", ALL_TICKETS, workspace.scopeUnavailable)
+    )
+      workspace.leaveUnavailableScope();
+  });
   useEffect(() => {
     arrive.current = (place) => {
-      if (place.view === "tickets") workspace.restore(place.key, place.record);
-      else if (place.view === "documents") {
+      if (place.view === "tickets") {
+        if (workspace.scopeUnavailable(place.key))
+          discardUnavailableTicketScope();
+        else workspace.restore(place.key, place.record);
+      } else if (place.view === "documents") {
         // A Documents step with no record returns to the list; one with a
         // record opens it unless the reader already shows it.
         if (!place.record)
@@ -1489,10 +1511,12 @@ function AppContent() {
     [workspace.plansKnown, workspace.plansFailure, workspace.refreshPlans],
   );
   const selectedScopeMissing =
-    view === "tickets" && !shownWorkspaceGraphOpen && workspace.scopeMissing;
+    view === "tickets" &&
+    !shownWorkspaceGraphOpen &&
+    workspace.scopeUnavailable(nav.place.key);
   useEffect(() => {
-    if (selectedScopeMissing) scopeFromSidebar("all");
-  }, [selectedScopeMissing, scopeFromSidebar]);
+    if (selectedScopeMissing) discardUnavailableTicketScope();
+  }, [selectedScopeMissing, discardUnavailableTicketScope]);
   const createFromSidebar = useCallback((value: boolean) => {
     if (value) setCreateStatus(undefined);
     setCreating(value);
@@ -1599,6 +1623,8 @@ function AppContent() {
     clearOpened();
     bulk.reset();
     mainObjectTabs.registry.reset();
+    stopSidebarRestore.current?.();
+    stopSidebarRestore.current = undefined;
     sidebarScroll.current = 0;
     nav.reset();
     await workspaceReplaced();
@@ -1617,15 +1643,25 @@ function AppContent() {
   const isMobile = useIsMobile();
   const restoreSidebarScroll = useCallback(
     (body: HTMLDivElement | null) => {
+      stopSidebarRestore.current?.();
+      stopSidebarRestore.current = undefined;
       if (body && !isMobile && !fullChats) {
-        body.scrollTop = sidebarScroll.current;
+        stopSidebarRestore.current = restoreSidebarOffset(
+          body,
+          sidebarScroll.current,
+          (top) => {
+            stopSidebarRestore.current = undefined;
+            sidebarScroll.current = top;
+          },
+        );
       }
     },
     [fullChats, isMobile],
   );
   const rememberSidebarScroll = useCallback(
     (position: number) => {
-      if (!isMobile && !fullChats) sidebarScroll.current = position;
+      if (!isMobile && !fullChats && !stopSidebarRestore.current)
+        sidebarScroll.current = position;
     },
     [fullChats, isMobile],
   );
@@ -3213,6 +3249,9 @@ function AppContent() {
                                                       preparedPlace.key,
                                                     )}
                                                     onRoute={openAgents}
+                                                    onMissing={
+                                                      discardUnavailableAgent
+                                                    }
                                                     onPlanningAgent={async (
                                                       agent,
                                                     ) => {

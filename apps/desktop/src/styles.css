@@ -2473,6 +2473,10 @@ html[data-window-bar] {
   justify-content: center;
   color: var(--icon-foreground);
 }
+.sidebar-nav
+  [data-sidebar-pin][aria-pressed="true"]:not(:hover, :focus-visible) {
+  background: transparent;
+}
 @media (hover: hover) {
   [data-sidebar-record]:not(:hover, :focus-within)
     > [data-sidebar-pin][aria-pressed="false"] {
@@ -2493,6 +2497,15 @@ html[data-window-bar] {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
+}
+.sidebar-nav[aria-label="Personal Agents"] .sidebar-count {
+  flex: 0 1000 auto;
+  min-width: 0;
+}
+.sidebar-nav[aria-label="Personal Agents"] .sidebar-count > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sidebar-nav button:hover {
   /* Hover is quieter than the current row (--accent). */
@@ -2549,6 +2562,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-size: var(--text-sidebar);
   font-weight: 500;
   line-height: var(--text-sidebar-line);
+}
+.sidebar-heading [data-slot="button"] {
+  color: var(--icon-foreground);
 }
 /* Projects and Plans headings open their page: the nav row's hover and
    current fills around the label, with the text where it rests. */

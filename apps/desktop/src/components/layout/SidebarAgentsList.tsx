@@ -1,17 +1,12 @@
 import { SidebarMenuButton } from "@/components/ui/sidebar";
-import { orderSidebarList } from "@/components/layout/sidebar-list-order";
-import {
-  SidebarList,
-  SidebarRecordLabel,
-  type SidebarListRead,
-} from "@/components/layout/SidebarList";
-import type { SidebarLists } from "@/components/layout/use-sidebar-lists";
+import { orderSidebarList } from "./sidebar-list-order";
+import { SidebarList, SidebarRecordLabel } from "./SidebarList";
+import type { SidebarListRead, SidebarLists } from "./use-sidebar-lists";
 import { agentActivity } from "@/features/agents/activity";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { AgentRoute } from "@/features/agents/route";
 import type { useAgentReads } from "@/features/agents/use-agent-reads";
 import { useChatList } from "@/features/chats/chat-contexts";
-import "@/features/agents/agent-face.css";
 
 type AgentReads = ReturnType<typeof useAgentReads>;
 

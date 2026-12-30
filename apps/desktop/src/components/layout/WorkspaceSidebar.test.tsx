@@ -597,3 +597,52 @@ test("a failed Project read offers Retry while its directory and other groups st
   fireEvent.click(retry);
   expect(await group.findByText("No projects yet")).toBeTruthy();
 });
+
+test("the collapsed Projects menu shows loading and stays open when Retry reloads the list", async () => {
+  setPreference("sidebar", "folded");
+  const pending = deferred<Project[]>();
+  const loadProjects = vi
+    .fn<() => Promise<Project[]>>()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue([
+      { id: "new-project", name: "Studio", path: "", paths: [] },
+    ]);
+  mount({ loadProjects });
+  const user = userEvent.setup();
+  screen.getByRole("button", { name: "Projects" }).focus();
+  await user.keyboard("{Enter}");
+  const menu = within(await screen.findByRole("menu"));
+  expect(menu.getByText("Loading Projects")).toBeTruthy();
+  expect(menu.getByRole("menuitem", { name: "All projects" })).toBeTruthy();
+  await act(async () =>
+    pending.reject({ code: "workspace_locked", message: "Database locked" }),
+  );
+  const retry = await menu.findByRole("menuitem", { name: "Retry" });
+  retry.focus();
+  await user.keyboard("{Enter}");
+  expect(
+    await menu.findByRole("menuitemradio", { name: "Studio" }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(
+    menu.getByRole("menuitem", { name: "All projects" }),
+  );
+});
+
+test("the collapsed Plans menu can retry the failed Workspace ID without losing its directory action", async () => {
+  setPreference("sidebar", "folded");
+  vi.mocked(readWorkspaceId).mockRejectedValueOnce({
+    code: "workspace_locked",
+    message: "Database locked",
+  });
+  mount({ plans: [{ id: "p1", name: "Launch", archived: false }] });
+  const user = userEvent.setup();
+  screen.getByRole("button", { name: "Plans" }).focus();
+  await user.keyboard("{Enter}");
+  const menu = within(await screen.findByRole("menu"));
+  expect(await menu.findByText(/load sidebar pins/)).toBeTruthy();
+  expect(menu.getByRole("menuitem", { name: "All Plans" })).toBeTruthy();
+  fireEvent.click(menu.getByRole("menuitem", { name: "Retry" }));
+  expect(
+    await menu.findByRole("menuitemradio", { name: "Launch" }),
+  ).toBeTruthy();
+});

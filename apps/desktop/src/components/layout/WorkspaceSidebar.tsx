@@ -2,12 +2,12 @@ import { Spinner } from "@/components/ui/spinner";
 import { FoldingGroup } from "./FoldingGroup";
 import { useMoreBelow } from "./use-folded-rows";
 import { orderSidebarList } from "./sidebar-list-order";
+import { SidebarList, SidebarRecordLabel } from "./SidebarList";
 import {
-  SidebarList,
-  SidebarRecordLabel,
+  sidebarListRead,
   type SidebarListRead,
-} from "./SidebarList";
-import type { SidebarLists } from "./use-sidebar-lists";
+  type SidebarLists,
+} from "./use-sidebar-lists";
 import { useInboxBadge } from "@/features/tickets/use-inbox-attention";
 import { GROUPED_CONFLICTS, useSyncStatus } from "@/features/sync/sync-status";
 import {
@@ -52,7 +52,7 @@ import {
   useChatOverview,
   useChatRequests,
 } from "@/features/chats/chat-contexts";
-import { SidebarAgents } from "@/features/agents/SidebarAgents";
+import { SidebarAgents } from "./SidebarAgents";
 import type { AgentRoute } from "@/features/agents/route";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { lazyView } from "@/lib/lazy-view";
@@ -837,6 +837,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       <GroupMenu
                         label="Projects"
                         icon="Folder"
+                        read={sidebarListRead(lists, projectRead)}
                         entries={[
                           ...projectVisible,
                           ...projectHidden,
@@ -893,6 +894,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       <GroupMenu
                         label="Plans"
                         icon="Layers"
+                        read={sidebarListRead(lists, planRead)}
                         entries={[...planVisible, ...planHidden]}
                         manage={{
                           label: "All Plans",

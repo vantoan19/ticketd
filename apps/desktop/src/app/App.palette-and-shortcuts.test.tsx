@@ -131,8 +131,9 @@ test("the command palette finds Files by name and by its former name", async () 
   fireEvent.change(input, { target: { value: "attachments" } });
   fireEvent.click(screen.getByRole("option", { name: "Files" }));
   expect(await screen.findByRole("region", { name: "Files" })).toBeTruthy();
-  // Files is reached from here and from its owners, not from a sidebar row.
-  expect(within(context).queryByRole("button", { name: "Files" })).toBeNull();
+  expect(
+    within(context).getByRole("button", { name: "Files", current: "page" }),
+  ).toBeTruthy();
 });
 
 test.each([
@@ -1513,15 +1514,17 @@ test("read-only creation explains the disabled sidebar action and C cannot open 
   expect(screen.queryByRole("dialog", { name: "New ticket" })).toBeNull();
 });
 
-test("first-run sidebar omits zero counts and empty scope groups", async () => {
+test("first-run sidebar omits zero counts and keeps empty scope directories available", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
   const all = await screen.findByRole("button", { name: "All tickets" });
   expect(all.textContent?.trim()).toBe("All tickets");
   expect(screen.queryByRole("button", { name: /^Ready/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^In progress/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Projects" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Plans" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Projects" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Plans" })).toBeTruthy();
+  expect(await screen.findByText("No projects yet")).toBeTruthy();
+  expect(await screen.findByText("No plans yet")).toBeTruthy();
   expect(screen.queryByText("Archived Plans")).toBeNull();
 });
 
@@ -1568,7 +1571,12 @@ test("sidebar and palette share full Plan progress and omit archived rows", asyn
     },
   );
   render(<App />);
-  const plan = await screen.findByRole("button", { name: /Board polish/ });
+  const sidebarPlans = within(
+    await screen.findByRole("navigation", { name: "Plan scopes" }),
+  );
+  const plan = await sidebarPlans.findByRole("button", {
+    name: /^Board polish/,
+  });
   expect(bridge.invoke.mock.calls.map(([command]) => command)).not.toContain(
     "show_plan",
   );

@@ -1,8 +1,8 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
-import { SidebarList } from "@/components/layout/SidebarList";
-import type { SidebarLists } from "@/components/layout/use-sidebar-lists";
-import { lazyView } from "@/app/lazy-view";
+import { SidebarList } from "./SidebarList";
+import type { SidebarLists } from "./use-sidebar-lists";
+import { lazyView } from "@/lib/lazy-view";
 import type { AgentRoute } from "@/features/agents/route";
 import { useAgentReads } from "@/features/agents/use-agent-reads";
 

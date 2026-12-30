@@ -213,6 +213,11 @@ type Action =
   | { type: "clear" }
   | { type: "reset" }
   | { type: "walk"; record: string | null }
+  | {
+      type: "discard";
+      key: string;
+      unavailable: (key: string | null) => boolean;
+    }
   | { type: "back" }
   | { type: "forward" };
 
@@ -584,6 +589,28 @@ function reduce(state: State, action: Action): State {
         steps: replaceAt(state.steps, state.index, walked),
       });
     }
+    case "discard": {
+      const { view } = currentOf(state);
+      const keep = (step: Step) =>
+        step.view !== view || !action.unavailable(step.key);
+      const before = state.steps.slice(0, state.index).filter(keep);
+      const after = state.steps.slice(state.index + 1).filter(keep);
+      const fallback = {
+        view,
+        key: action.key,
+        record: null,
+        graphOrigin: null,
+      };
+      const previous = before.at(-1);
+      if (previous && samePlace(previous, fallback)) before.pop();
+      if (after[0] && samePlace(after[0], fallback)) after.shift();
+      return using(
+        moveTo(
+          { ...state, steps: [...before, fallback, ...after] },
+          before.length,
+        ),
+      );
+    }
     case "back":
       return state.index > 0 ? moveTo(state, state.index - 1) : state;
     case "forward":
@@ -639,6 +666,12 @@ export interface Navigation {
    * current step takes it instead of adding one. Null closes the record.
    */
   walk: (record: string | null) => void;
+  /** Replaces the unavailable current Place and forgets matching history steps. */
+  replaceUnavailable: (
+    view: View,
+    fallbackKey: string,
+    unavailable: (key: string | null) => boolean,
+  ) => boolean;
   /** Open a graph: a ticket's or the whole Workspace's. */
   openGraph: (id: string, options?: GraphOptions) => void;
   /** Show a graph already open, or none. */
@@ -695,6 +728,23 @@ export function useNavigation(options: NavigationOptions = {}): Navigation {
       openRecord: (view: View, options?: OpenRecordOptions) =>
         apply({ type: "open", view, graph: graphMode(), ...options }),
       walk: (record: string | null) => apply({ type: "walk", record }),
+      replaceUnavailable: (
+        view: View,
+        key: string,
+        unavailable: (key: string | null) => boolean,
+      ) => {
+        const state = latest.current;
+        const here = currentOf(state);
+        if (here.view !== view || !unavailable(here.key)) return false;
+        if (view === "tickets") {
+          for (const step of state.steps) {
+            if (step.view === view && step.key && unavailable(step.key))
+              places.forget(view, step.key);
+          }
+        }
+        apply({ type: "discard", key, unavailable });
+        return true;
+      },
       openGraph: (id: string, options?: GraphOptions) =>
         apply({ type: "graph", id, ...(options && { options }) }),
       showGraph: (id: string | null, options?: GraphOptions) =>

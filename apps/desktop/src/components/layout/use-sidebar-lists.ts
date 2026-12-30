@@ -95,3 +95,18 @@ export function useSidebarLists(replacing = false) {
 }
 
 export type SidebarLists = ReturnType<typeof useSidebarLists>;
+
+export type SidebarListRead = {
+  known: boolean;
+  failure: FailureDescription | null;
+  retry: () => void | Promise<void>;
+};
+
+export function sidebarListRead(
+  lists: SidebarLists,
+  read: SidebarListRead,
+): SidebarListRead {
+  return lists.workspaceId
+    ? read
+    : { known: false, failure: lists.ownerFailure ?? null, retry: lists.retry };
+}

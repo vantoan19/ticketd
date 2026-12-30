@@ -415,6 +415,131 @@ test("Chats keeps the open Chat, its unsent draft and the ticket beside it acros
   ).toHaveProperty("value", "Unsent words");
 });
 
+test.each([false, true])(
+  "deep sidebar restoration after Chats respects user scroll = %s",
+  async (userScrolls) => {
+    const resize = new Set<() => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          this.refresh = () => callback([], this);
+          resize.add(this.refresh);
+        }
+        readonly refresh: () => void;
+        observe() {}
+        unobserve() {}
+        disconnect() {
+          resize.delete(this.refresh);
+        }
+      },
+    );
+    bridge.invoke.mockImplementation((command, args) => {
+      if (command === "list_plans")
+        return Array.from({ length: 100 }, (_, index) => ({
+          id: "p" + index,
+          name: "Plan " + index,
+          archived: false,
+        }));
+      return bridgeDefault(command, args);
+    });
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show 95 more" }),
+    );
+    const chats = screen.getByRole("button", { name: "Chats" });
+    const sidebar = chats.closest<HTMLElement>(".sidebar-body")!;
+    let range = 4000;
+    let position = 0;
+    Object.defineProperties(sidebar, {
+      clientHeight: { get: () => 500 },
+      scrollHeight: { get: () => 500 + range },
+      scrollTop: {
+        get: () => position,
+        set: (value: number) => {
+          position = Math.min(value, range);
+        },
+      },
+    });
+    sidebar.scrollTop = 3254;
+    fireEvent.scroll(sidebar);
+    fireEvent.click(chats);
+    await screen.findByRole("button", { name: "Expand sidebar" });
+    range = 0;
+    sidebar.scrollTop = 0;
+    fireEvent.scroll(sidebar);
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+    await screen.findByRole("button", { name: "Collapse sidebar" });
+    expect(sidebar.scrollTop).toBe(0);
+    if (userScrolls) fireEvent.wheel(sidebar, { deltaY: 40 });
+    range = 4000;
+    if (userScrolls) {
+      sidebar.scrollTop = 40;
+      fireEvent.scroll(sidebar);
+    }
+    act(() => {
+      for (const refresh of [...resize]) refresh();
+    });
+    expect(sidebar.scrollTop).toBe(userScrolls ? 40 : 3254);
+    expect(await screen.findByRole("button", { name: "Plan 99" })).toBeTruthy();
+  },
+);
+
+test("when an Agent disappears, Back skips the stale Agent and Forward returns to the directory", async () => {
+  vi.useFakeTimers();
+  let exists = true;
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === "agent_list")
+      return exists
+        ? [
+            {
+              id: "agent-a",
+              name: "Helper",
+              handle: "helper",
+              handle_ambiguous: false,
+              avatar: "",
+              description: "",
+              instructions: "",
+              preferences: "",
+              runs_with: { harness: "codex", model: null },
+              advisers: [],
+            },
+          ]
+        : [];
+    if (command === "agent_home")
+      return { chat_id: null, chat_harness: null, earlier_chat_ids: [] };
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const settle = (ms = 30) => act(async () => vi.advanceTimersByTimeAsync(ms));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+  await settle();
+  const agents = within(
+    screen.getByRole("navigation", { name: "Personal Agents" }),
+  );
+  fireEvent.click(agents.getByRole("button", { name: "Helper @helper" }));
+  await settle();
+  expect(
+    agents.getByRole("button", { name: "Helper @helper", current: "page" }),
+  ).toBeTruthy();
+  exists = false;
+  await settle(2000);
+  expect(
+    screen.getByRole("button", { name: "Personal Agents", current: "page" }),
+  ).toBeTruthy();
+  fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+  await settle();
+  expect(
+    screen.getByRole("button", { name: "Inbox", current: "page" }),
+  ).toBeTruthy();
+  fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+  await settle();
+  expect(
+    screen.getByRole("button", { name: "Personal Agents", current: "page" }),
+  ).toBeTruthy();
+});
+
 test("leaving Chats restores the rail when the visit started in the rail", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
@@ -705,7 +830,14 @@ test("an open row menu on a kept page closes immediately when something else cha
   expect(screen.queryByRole("menu")).toBeNull();
 
   // 2. Row "..." DropdownMenu on the kept Projects page, then another notification switches the page.
-  await user.click(screen.getByRole("button", { name: "Projects" }));
+  const rail = within(
+    await screen.findByRole("navigation", { name: "Projects" }),
+  );
+  rail.getByRole("button", { name: "Projects" }).focus();
+  await user.keyboard("{Enter}");
+  await user.click(
+    await screen.findByRole("menuitem", { name: "All projects" }),
+  );
   const actionsButton = within(
     await screen.findByRole("list", { name: "Projects" }),
   ).getByRole("button", { name: "Actions for Menu repo" });

@@ -10,15 +10,12 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { FailureDescription } from "@/lib/api/describe-failure";
 import type { SidebarListKind } from "@/lib/preferences";
-import type { SidebarLists } from "./use-sidebar-lists";
-
-export type SidebarListRead = {
-  known: boolean;
-  failure: FailureDescription | null;
-  retry: () => Promise<void>;
-};
+import {
+  sidebarListRead,
+  type SidebarListRead,
+  type SidebarLists,
+} from "./use-sidebar-lists";
 
 const emptyMessage: Record<SidebarListKind, string> = {
   agents: "No personal agents yet",
@@ -95,18 +92,14 @@ export function SidebarList<
   const waiting = firstHidden
     ? hidden.filter((entry) => entry.reviewCount).length
     : 0;
-  const failure = lists.workspaceId ? read.failure : lists.ownerFailure;
-  const loading = !read.known || !lists.workspaceId;
+  const { known, failure, retry } = sidebarListRead(lists, read);
+  const loading = !known;
   return (
     <nav aria-label={label} className="sidebar-nav">
       <SidebarMenu ref={menu}>
         {failure && (
           <SidebarMenuItem data-sidebar-dismiss="false">
-            <FailureAlert
-              failure={failure}
-              size="compact"
-              onRetry={lists.workspaceId ? read.retry : lists.retry}
-            />
+            <FailureAlert failure={failure} size="compact" onRetry={retry} />
           </SidebarMenuItem>
         )}
         {!failure && (loading || rows.length === 0) && (
