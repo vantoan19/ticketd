@@ -1,6 +1,3 @@
-import { invoke } from "@/lib/api/bridge-failure";
-import { open, save } from "@tauri-apps/plugin-dialog";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
 import type { BackupInspection as WireBackupInspection } from "./bindings/BackupInspection";
@@ -82,58 +79,10 @@ export type BackupInspection = ValidatedWire<
 >;
 
 export const workspaceLazyClient = {
-  /** Opens a native save dialog; resolves to null when it is cancelled. */
-  async chooseSavePath(options: {
-    title: string;
-    defaultPath: string;
-    filterName: string;
-    extension: string;
-  }) {
-    return save({
-      title: options.title,
-      defaultPath: options.defaultPath,
-      filters: [{ name: options.filterName, extensions: [options.extension] }],
-    });
+  parseBackupInspection(raw: unknown) {
+    return backupInspectionSchema.parse(raw);
   },
-  /** Opens a native open dialog for one backup file; resolves to null when it is cancelled. */
-  async chooseBackupFile(options: { title: string }) {
-    const chosen = await open({
-      title: options.title,
-      multiple: false,
-      directory: false,
-      filters: [
-        { name: "ticketd backup", extensions: ["sqlite3", "sqlite", "db"] },
-        { name: "All files", extensions: ["*"] },
-      ],
-    });
-    return typeof chosen === "string" ? chosen : null;
-  },
-  /** Opens a native folder picker; resolves to null when it is cancelled. */
-  async chooseFolder(options: { title: string }) {
-    const chosen = await open({
-      title: options.title,
-      multiple: false,
-      directory: true,
-    });
-    return typeof chosen === "string" ? chosen : null;
-  },
-  /** Checks a backup and summarizes it beside this workspace; changes nothing. */
-  async inspectBackup(path: string) {
-    return backupInspectionSchema.parse(
-      await invoke("inspect_backup", { path }),
-    );
-  },
-  /** Shows the workspace file in the platform file manager. */
-  async reveal(path: string) {
-    await revealItemInDir(path);
-  },
-  /** The favicon a Project's folder ships, probed now; null when it has none. */
-  async projectIcon(id: string) {
-    return projectIconSchema.parse(await invoke("project_icon", { id }));
-  },
-  /** Opens an https link in the default browser. */
-  async openLink(url: string) {
-    if (!url.startsWith("https://")) throw new Error("Only https links open.");
-    await openUrl(url);
+  parseProjectIcon(raw: unknown) {
+    return projectIconSchema.parse(raw);
   },
 };

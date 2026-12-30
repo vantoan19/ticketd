@@ -9,6 +9,7 @@ import {
 } from "@/features/automations/client";
 import { toFailure } from "@/lib/api/bridge-failure";
 import { describeFailure } from "@/lib/api/describe-failure";
+import { skip } from "@/lib/workspace-reads";
 import { useRead } from "@/lib/workspace-reads/use-read";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import type { Place } from "./starts-at";
@@ -25,10 +26,15 @@ export const WORDS = {
   change_ticket: { icon: "SquarePen", label: "Change ticket" },
 } as const;
 
-export function useStarts() {
+const EMPTY_AUTOMATIONS: readonly Automation[] = [];
+const EMPTY_AGENTS: readonly Agent[] = [];
+
+export function useStarts(enabled = true) {
   return {
-    automations: useRead(agentAutomationsRead, null).value ?? [],
-    agents: useRead(agentsRead, null).value ?? [],
+    automations:
+      useRead(agentAutomationsRead, enabled ? null : skip).value ??
+      EMPTY_AUTOMATIONS,
+    agents: useRead(agentsRead, enabled ? null : skip).value ?? EMPTY_AGENTS,
   };
 }
 

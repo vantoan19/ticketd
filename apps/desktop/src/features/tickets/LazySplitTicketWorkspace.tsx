@@ -44,9 +44,7 @@ function SplitTicketWorkspaceFallback({
       <div id="list" style={LIST_PANEL_FALLBACK_STYLE}>
         <div style={{ display: "contents" }}>{listContent}</div>
       </div>
-      <div id="detail" style={{ display: "none" }}>
-        {detailContent}
-      </div>
+      <div data-view-id="detail">{detailContent}</div>
     </div>
   );
 }

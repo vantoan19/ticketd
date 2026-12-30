@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import names from "@/assets/icons/icons.json";
+import type names from "@/assets/icons/icons.json";
 import AlarmClockSvg from "@/assets/icons/svg/AlarmClock.svg?raw";
 import ArchiveSvg from "@/assets/icons/svg/Archive.svg?raw";
 import ArchiveArrowUpSvg from "@/assets/icons/svg/ArchiveArrowUp.svg?raw";
@@ -169,9 +169,49 @@ function subscribeGlyphs(listener: () => void): () => void {
 
 export type DesktopIconName = keyof typeof names;
 
+/** Non-identity icon aliases; every other icon resolves to `svg/${name}.svg`. */
+const ICON_ALIASES: Partial<Record<DesktopIconName, string>> = {
+  AlertCircle: "svg/CircleAlert.svg",
+  BookBookmark: "svg/BookMarked.svg",
+  CheckCircle2: "svg/CircleCheck.svg",
+  CheckSquare: "svg/SquareCheck.svg",
+  CircleHelp: "svg/CircleQuestionMark.svg",
+  Clock3: "svg/Clock.svg",
+  Code2: "svg/CodeXml.svg",
+  CodeSquare: "svg/SquareCode.svg",
+  Cog: "svg/Settings.svg",
+  Columns3Cog: "svg/ColumnsSettings.svg",
+  Cuboid: "svg/Box.svg",
+  FilePlus2: "svg/FilePlusCorner.svg",
+  Filter: "svg/Funnel.svg",
+  Grid2X2: "svg/Grid2x2.svg",
+  HelpCircle: "svg/CircleQuestionMark.svg",
+  Kanban: "svg/SquareKanban.svg",
+  Laptop2: "svg/LaptopMinimal.svg",
+  Layers2: "svg/Layers.svg",
+  LayoutGrid: "svg/Grid2x2.svg",
+  MoreHorizontal: "svg/Ellipsis.svg",
+  MoveUpRight: "svg/ArrowUpRight.svg",
+  PanelsLeftRight: "svg/Columns3.svg",
+  PenLine: "svg/PencilLine.svg",
+  PlayCircle: "svg/CirclePlay.svg",
+  PlusSquare: "svg/SquarePlus.svg",
+  RotateCcwClock: "svg/History.svg",
+  Scan: "svg/Maximize.svg",
+  ShieldQuestionMark: "svg/ShieldQuestion.svg",
+  SlidersHorizontal: "svg/Settings2.svg",
+  SquareDashedMousePointer: "svg/MousePointerSquareDashed.svg",
+  Text: "svg/AlignLeft.svg",
+  TextAlignStart: "svg/AlignLeft.svg",
+  Trash2: "svg/Trash.svg",
+  TriangleExclamationPoint: "svg/TriangleAlert.svg",
+  Unlock: "svg/LockOpen.svg",
+  XCircle: "svg/CircleX.svg",
+};
+
 /** Raw checked-in SVG markup for a desktop icon drawing. */
 export function desktopIconSvg(name: DesktopIconName): string | undefined {
-  const path = names[name];
+  const path = ICON_ALIASES[name] ?? `svg/${name}.svg`;
   return coreDrawings[path] ?? extendedDrawings?.[path];
 }
 

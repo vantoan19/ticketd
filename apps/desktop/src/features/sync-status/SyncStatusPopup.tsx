@@ -314,315 +314,302 @@ export function SyncStatusPopupContent({
   return (
     <PopoverContent
       ref={popup}
-        side={narrow ? "top" : "right"}
-        align="end"
-        sideOffset={8}
-        collisionPadding={GUTTER}
-        collisionBoundary={[]}
-        variant="status"
-        data-sidebar-dismiss="false"
-        aria-labelledby={headingId}
-        onKeyDown={handleKeys}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          popup.current?.focus();
-          // The card opens on the first problem from the top. A narrow window
-          // keeps the list, which the card would cover.
-          const problem = rows.find(
-            (row) => row.urgency === "attention" && row.card,
-          );
-          if (!narrow && problem) setActiveId(problem.id);
-        }}
-        onEscapeKeyDown={(event) => {
-          if (!isInside(card.current, document.activeElement)) return;
-          event.preventDefault();
-          leaveCard();
-        }}
+      side={narrow ? "top" : "right"}
+      align="end"
+      sideOffset={8}
+      collisionPadding={GUTTER}
+      collisionBoundary={[]}
+      variant="status"
+      data-sidebar-dismiss="false"
+      aria-labelledby={headingId}
+      onKeyDown={handleKeys}
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        popup.current?.focus();
+        // The card opens on the first problem from the top. A narrow window
+        // keeps the list, which the card would cover.
+        const problem = rows.find(
+          (row) => row.urgency === "attention" && row.card,
+        );
+        if (!narrow && problem) setActiveId(problem.id);
+      }}
+      onEscapeKeyDown={(event) => {
+        if (!isInside(card.current, document.activeElement)) return;
+        event.preventDefault();
+        leaveCard();
+      }}
+    >
+      <div
+        className="sync-status-panel"
+        // Kept in layout under a narrow card, so the card sits where the list began.
+        data-covered={(narrow && !!active) || undefined}
+        aria-hidden={(narrow && !!active) || undefined}
+        inert={narrow && !!active}
       >
-        <div
-          className="sync-status-panel"
-          // Kept in layout under a narrow card, so the card sits where the list began.
-          data-covered={(narrow && !!active) || undefined}
-          aria-hidden={(narrow && !!active) || undefined}
-          inert={narrow && !!active}
-        >
-          <header className="sync-status-header">
-            {label === "Syncing…" ? <Spinner /> : <StatusDot tone={tone} />}
-            <h2 id={headingId} aria-live="polite">
-              {label}
-            </h2>
-          </header>
-          <div className="sync-status-groups">
-            {groups.map((group) => (
-              <section key={group.id} aria-label={group.label}>
-                <h3>{group.label}</h3>
-                {group.action && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="compact"
-                    onClick={group.action.onClick}
-                    disabled={group.action.disabled}
+        <header className="sync-status-header">
+          {label === "Syncing…" ? <Spinner /> : <StatusDot tone={tone} />}
+          <h2 id={headingId} aria-live="polite">
+            {label}
+          </h2>
+        </header>
+        <div className="sync-status-groups">
+          {groups.map((group) => (
+            <section key={group.id} aria-label={group.label}>
+              <h3>{group.label}</h3>
+              {group.action && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="compact"
+                  onClick={group.action.onClick}
+                  disabled={group.action.disabled}
+                >
+                  <DesktopIcon name="RefreshCw" size="inherit" />
+                  {group.action.label}
+                </Button>
+              )}
+              {group.rows.map((row) => {
+                const detailId = `${cardId}-${row.id}-detail`;
+                const action = row.action;
+                const isTextAction = action?.kind === "text";
+                return (
+                  <div
+                    key={row.id}
+                    className="sync-status-row"
+                    data-sync-status-row={row.id}
+                    data-active={active?.id === row.id || undefined}
+                    onPointerEnter={(event) => {
+                      if (narrow || event.pointerType === "touch") return;
+                      pointerRow.current = row.id;
+                      if (isInside(card.current, document.activeElement))
+                        return;
+                      if (active?.id === row.id) cancelTimer();
+                      else
+                        schedule(
+                          () => setActiveId(row.card ? row.id : null),
+                          OPEN_DELAY,
+                        );
+                    }}
+                    onPointerLeave={(event) => {
+                      if (narrow || event.pointerType === "touch") return;
+                      pointerRow.current = null;
+                      pointerLeavesSurfaces(event.relatedTarget);
+                    }}
+                    onBlur={(event) => {
+                      if (
+                        isInside(event.currentTarget, event.relatedTarget) ||
+                        isInside(card.current, event.relatedTarget)
+                      )
+                        return;
+                      keyboardOwnsCard.current = false;
+                      if (!pointerRow.current && !pointerCard.current)
+                        setActiveId(null);
+                    }}
                   >
-                    <DesktopIcon name="RefreshCw" size="inherit" />
-                    {group.action.label}
-                  </Button>
-                )}
-                {group.rows.map((row) => {
-                  const detailId = `${cardId}-${row.id}-detail`;
-                  const action = row.action;
-                  const isTextAction = action?.kind === "text";
-                  return (
-                    <div
-                      key={row.id}
-                      className="sync-status-row"
-                      data-sync-status-row={row.id}
-                      data-active={active?.id === row.id || undefined}
-                      onPointerEnter={(event) => {
-                        if (narrow || event.pointerType === "touch") return;
-                        pointerRow.current = row.id;
-                        if (isInside(card.current, document.activeElement))
-                          return;
-                        if (active?.id === row.id) cancelTimer();
-                        else
-                          schedule(
-                            () => setActiveId(row.card ? row.id : null),
-                            OPEN_DELAY,
-                          );
+                    <button
+                      type="button"
+                      ref={(element) => {
+                        if (element) buttons.current.set(row.id, element);
+                        else buttons.current.delete(row.id);
                       }}
-                      onPointerLeave={(event) => {
-                        if (narrow || event.pointerType === "touch") return;
-                        pointerRow.current = null;
-                        pointerLeavesSurfaces(event.relatedTarget);
+                      className="sync-status-row-button"
+                      data-sidebar-dismiss={
+                        !row.card && action?.closeOnSelect ? true : undefined
+                      }
+                      aria-label={row.name}
+                      aria-describedby={
+                        row.detail != null ? detailId : undefined
+                      }
+                      aria-expanded={row.card && active?.id === row.id}
+                      aria-controls={active?.id === row.id ? cardId : undefined}
+                      tabIndex={focused?.id === row.id ? 0 : -1}
+                      onPointerDown={(event) => {
+                        if (event.button !== 0 || !event.isPrimary) return;
+                        pointerPress.current = {
+                          id: event.pointerId,
+                          touch: event.pointerType === "touch",
+                          button: event.currentTarget,
+                        };
                       }}
-                      onBlur={(event) => {
+                      onFocus={(event) => {
+                        setFocusId(row.id);
                         if (
-                          isInside(event.currentTarget, event.relatedTarget) ||
-                          isInside(card.current, event.relatedTarget)
+                          pointerPress.current?.button ===
+                            event.currentTarget ||
+                          returnFocus.current ||
+                          narrow
                         )
                           return;
-                        keyboardOwnsCard.current = false;
-                        if (!pointerRow.current && !pointerCard.current)
-                          setActiveId(null);
+                        cancelTimer();
+                        keyboardOwnsCard.current = true;
+                        setActiveId(row.card ? row.id : null);
+                      }}
+                      onClick={(event) => {
+                        const press = pointerPress.current;
+                        const pressed = press?.button === event.currentTarget;
+                        if (pressed) pointerPress.current = null;
+                        if (!row.card) {
+                          if (action && !action.disabled && !row.busy) {
+                            if (action.closeOnSelect) close();
+                            action.onClick();
+                          }
+                        } else if (
+                          narrow ||
+                          event.detail === 0 ||
+                          (pressed && press.touch)
+                        )
+                          enterCard(row);
+                        else {
+                          cancelTimer();
+                          setActiveId(row.id);
+                        }
                       }}
                     >
-                      <button
-                        type="button"
-                        ref={(element) => {
-                          if (element) buttons.current.set(row.id, element);
-                          else buttons.current.delete(row.id);
-                        }}
-                        className="sync-status-row-button"
-                        data-sidebar-dismiss={
-                          !row.card && action?.closeOnSelect ? true : undefined
-                        }
-                        aria-label={row.name}
-                        aria-describedby={
-                          row.detail != null ? detailId : undefined
-                        }
-                        aria-expanded={row.card && active?.id === row.id}
-                        aria-controls={
-                          active?.id === row.id ? cardId : undefined
-                        }
-                        tabIndex={focused?.id === row.id ? 0 : -1}
-                        onPointerDown={(event) => {
-                          if (event.button !== 0 || !event.isPrimary) return;
-                          pointerPress.current = {
-                            id: event.pointerId,
-                            touch: event.pointerType === "touch",
-                            button: event.currentTarget,
-                          };
-                        }}
-                        onFocus={(event) => {
-                          setFocusId(row.id);
-                          if (
-                            pointerPress.current?.button ===
-                              event.currentTarget ||
-                            returnFocus.current ||
-                            narrow
-                          )
-                            return;
-                          cancelTimer();
-                          keyboardOwnsCard.current = true;
-                          setActiveId(row.card ? row.id : null);
-                        }}
-                        onClick={(event) => {
-                          const press = pointerPress.current;
-                          const pressed = press?.button === event.currentTarget;
-                          if (pressed) pointerPress.current = null;
-                          if (!row.card) {
-                            if (action && !action.disabled && !row.busy) {
-                              if (action.closeOnSelect) close();
-                              action.onClick();
-                            }
-                          } else if (
-                            narrow ||
-                            event.detail === 0 ||
-                            (pressed && press.touch)
-                          )
-                            enterCard(row);
-                          else {
-                            cancelTimer();
-                            setActiveId(row.id);
-                          }
-                        }}
+                      <span className="sync-status-icon" aria-hidden="true">
+                        {row.icon}
+                      </span>
+                      <span
+                        className="sync-status-name"
+                        data-placeholder={row.placeholder || undefined}
                       >
-                        <span className="sync-status-icon" aria-hidden="true">
-                          {row.icon}
-                        </span>
-                        <span
-                          className="sync-status-name"
-                          data-placeholder={row.placeholder || undefined}
-                        >
-                          {row.name}
-                        </span>
-                        {row.detail != null && (
-                          <span
-                            id={detailId}
-                            className="sync-status-row-detail"
-                          >
-                            <SyncStatusIndicator
-                              tone={row.tone}
-                              busy={row.busy}
-                            >
-                              {row.detail}
-                            </SyncStatusIndicator>
-                          </span>
-                        )}
-                      </button>
-                      {action && !row.busy && (
-                        <span className="sync-status-row-action">
-                          <Button
-                            ref={trackRowAction}
-                            variant={
-                              isTextAction ? "ghost-foreground" : "ghost"
-                            }
-                            size={
-                              isTextAction ? "compact-caption" : "icon-compact"
-                            }
-                            aria-label={action.label}
-                            data-sidebar-dismiss={
-                              action.closeOnSelect || undefined
-                            }
-                            disabled={action.disabled}
-                            onClick={() => {
-                              if (action.closeOnSelect) close();
-                              action.onClick();
-                            }}
-                          >
-                            {isTextAction
-                              ? action.label
-                              : (action.icon ?? (
-                                  <DesktopIcon
-                                    name="RefreshCw"
-                                    size="inherit"
-                                  />
-                                ))}
-                          </Button>
+                        {row.name}
+                      </span>
+                      {row.detail != null && (
+                        <span id={detailId} className="sync-status-row-detail">
+                          <SyncStatusIndicator tone={row.tone} busy={row.busy}>
+                            {row.detail}
+                          </SyncStatusIndicator>
                         </span>
                       )}
-                    </div>
-                  );
-                })}
-              </section>
-            ))}
-          </div>
-          <StatusLinks links={links} close={close} />
-        </div>
-        {active?.card && (
-          <section
-            id={cardId}
-            ref={card}
-            tabIndex={-1}
-            aria-label={`${active.name} details`}
-            className="sync-status-card"
-            data-narrow={narrow || undefined}
-            onPointerEnter={(event) => {
-              if (event.pointerType === "touch") return;
-              pointerCard.current = true;
-              cancelTimer();
-            }}
-            onPointerLeave={(event) => {
-              if (event.pointerType === "touch") return;
-              pointerCard.current = false;
-              if (
-                !isInside(
-                  buttons.current.get(active.id)?.parentElement ?? null,
-                  event.relatedTarget,
-                )
-              )
-                pointerLeavesSurfaces(event.relatedTarget);
-            }}
-            onBlur={(event) => {
-              if (isInside(event.currentTarget, event.relatedTarget)) return;
-              keyboardOwnsCard.current = false;
-              if (
-                !pointerCard.current &&
-                !pointerRow.current &&
-                !returnFocus.current
-              )
-                setActiveId(null);
-            }}
-          >
-            <div className="sync-status-card-surface">
-              <div className="sync-status-card-body">
-                <header>
-                  <div className="sync-status-card-title">
-                    <span className="sync-status-card-back">
-                      <IconButton
-                        label="Back to sync status"
-                        size="icon-card"
-                        tabIndex={narrow ? undefined : -1}
-                        onClick={leaveCard}
-                      >
-                        <ArrowLeft aria-hidden="true" />
-                      </IconButton>
-                    </span>
-                    <span className="sync-status-icon" aria-hidden="true">
-                      {active.icon}
-                    </span>
-                    <h3>{active.name}</h3>
-                    {active.card.plan}
+                    </button>
+                    {action && !row.busy && (
+                      <span className="sync-status-row-action">
+                        <Button
+                          ref={trackRowAction}
+                          variant={isTextAction ? "ghost-foreground" : "ghost"}
+                          size={
+                            isTextAction ? "compact-caption" : "icon-compact"
+                          }
+                          aria-label={action.label}
+                          data-sidebar-dismiss={
+                            action.closeOnSelect || undefined
+                          }
+                          disabled={action.disabled}
+                          onClick={() => {
+                            if (action.closeOnSelect) close();
+                            action.onClick();
+                          }}
+                        >
+                          {isTextAction
+                            ? action.label
+                            : (action.icon ?? (
+                                <DesktopIcon name="RefreshCw" size="inherit" />
+                              ))}
+                        </Button>
+                      </span>
+                    )}
                   </div>
-                  {active.card.status != null && (
-                    <div className="sync-status-card-status">
-                      {active.card.status}
+                );
+              })}
+            </section>
+          ))}
+        </div>
+        <StatusLinks links={links} close={close} />
+      </div>
+      {active?.card && (
+        <section
+          id={cardId}
+          ref={card}
+          tabIndex={-1}
+          aria-label={`${active.name} details`}
+          className="sync-status-card"
+          data-narrow={narrow || undefined}
+          onPointerEnter={(event) => {
+            if (event.pointerType === "touch") return;
+            pointerCard.current = true;
+            cancelTimer();
+          }}
+          onPointerLeave={(event) => {
+            if (event.pointerType === "touch") return;
+            pointerCard.current = false;
+            if (
+              !isInside(
+                buttons.current.get(active.id)?.parentElement ?? null,
+                event.relatedTarget,
+              )
+            )
+              pointerLeavesSurfaces(event.relatedTarget);
+          }}
+          onBlur={(event) => {
+            if (isInside(event.currentTarget, event.relatedTarget)) return;
+            keyboardOwnsCard.current = false;
+            if (
+              !pointerCard.current &&
+              !pointerRow.current &&
+              !returnFocus.current
+            )
+              setActiveId(null);
+          }}
+        >
+          <div className="sync-status-card-surface">
+            <div className="sync-status-card-body">
+              <header>
+                <div className="sync-status-card-title">
+                  <span className="sync-status-card-back">
+                    <IconButton
+                      label="Back to sync status"
+                      size="icon-card"
+                      tabIndex={narrow ? undefined : -1}
+                      onClick={leaveCard}
+                    >
+                      <ArrowLeft aria-hidden="true" />
+                    </IconButton>
+                  </span>
+                  <span className="sync-status-icon" aria-hidden="true">
+                    {active.icon}
+                  </span>
+                  <h3>{active.name}</h3>
+                  {active.card.plan}
+                </div>
+                {active.card.status != null && (
+                  <div className="sync-status-card-status">
+                    {active.card.status}
+                  </div>
+                )}
+              </header>
+              {active.card.description != null && (
+                <p className="sync-status-card-description">
+                  {active.card.description}
+                </p>
+              )}
+              {active.card.children}
+              {!!active.card.facts?.length && (
+                <dl className="sync-status-card-facts">
+                  {active.card.facts.map(({ label, value }) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value}</dd>
                     </div>
-                  )}
-                </header>
-                {active.card.description != null && (
-                  <p className="sync-status-card-description">
-                    {active.card.description}
-                  </p>
-                )}
-                {active.card.children}
-                {!!active.card.facts?.length && (
-                  <dl className="sync-status-card-facts">
-                    {active.card.facts.map(({ label, value }) => (
-                      <div key={label}>
-                        <dt>{label}</dt>
-                        <dd>{value}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
-              </div>
-              {active.card.primary ? (
-                <CardActionFooter
-                  primary={active.card.primary}
-                  links={active.card.links ?? []}
-                  close={close}
-                />
-              ) : (
-                <StatusLinks
-                  variant="card"
-                  links={active.card.links ?? []}
-                  close={close}
-                />
+                  ))}
+                </dl>
               )}
             </div>
-          </section>
-        )}
+            {active.card.primary ? (
+              <CardActionFooter
+                primary={active.card.primary}
+                links={active.card.links ?? []}
+                close={close}
+              />
+            ) : (
+              <StatusLinks
+                variant="card"
+                links={active.card.links ?? []}
+                close={close}
+              />
+            )}
+          </div>
+        </section>
+      )}
     </PopoverContent>
   );
 }

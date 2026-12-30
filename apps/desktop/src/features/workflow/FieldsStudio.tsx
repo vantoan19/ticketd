@@ -97,6 +97,7 @@ const sampleRead = read({
 });
 
 const ROW = 36;
+const ENGLISH_LIST = new Intl.ListFormat("en");
 
 /** In the list a row slides up and down. Away from it (`out`) a small chip follows the pointer. */
 type Drag = {
@@ -542,21 +543,29 @@ export function FieldsStudio({
               .map((item) => ({ item, from: other.name })),
       )
     : [];
-  const shared = reusable.filter(
-    ({ item }, index) =>
-      reusable.findIndex((one) => one.item.id === item.id) === index &&
-      !fields.some(
-        (own) =>
-          own.id === item.id ||
-          own.name.toLowerCase() === item.name.toLowerCase(),
-      ),
-  );
+  const ownFieldIds = new Set(fields.map((own) => own.id));
+  const ownFieldNames = new Set(fields.map((own) => own.name.toLowerCase()));
+  const seenReusableIds = new Set<string>();
+  const shared: { item: (typeof reusable)[number]["item"]; from: string }[] =
+    [];
+  for (const entry of reusable) {
+    const { item } = entry;
+    if (
+      seenReusableIds.has(item.id) ||
+      ownFieldIds.has(item.id) ||
+      ownFieldNames.has(item.name.toLowerCase())
+    ) {
+      continue;
+    }
+    seenReusableIds.add(item.id);
+    shared.push(entry);
+  }
   // The tag groups every Project's tickets share.
   const groups = (vocabulary?.groups ?? [])
     .filter((group) => group.scope.includes("tickets"))
     .map((group) => group.name);
   const everywhere = groups.length
-    ? ` ${new Intl.ListFormat("en").format(groups)} ${groups.length === 1 ? "is" : "are"} ${project ? "in every Project" : "available on every ticket"}.`
+    ? ` ${ENGLISH_LIST.format(groups)} ${groups.length === 1 ? "is" : "are"} ${project ? "in every Project" : "available on every ticket"}.`
     : "";
   const status = (sample?.status ?? "In progress") as TicketStatus;
   const slot =

@@ -470,79 +470,36 @@ const agentUpdateSchema = lazySchema(() =>
 );
 export type AgentUpdate = Infer<typeof agentUpdateSchema>;
 
+let resolvedLazy: typeof import("./client-lazy") | null = null;
 let loadingLazy: Promise<typeof import("./client-lazy")> | null = null;
 function loadLazy() {
-  return (loadingLazy ??= import("./client-lazy").catch((err: unknown) => {
-    loadingLazy = null;
-    throw err;
-  }));
+  if (resolvedLazy) return Promise.resolve(resolvedLazy);
+  return (loadingLazy ??= import("./client-lazy")
+    .then((mod) => {
+      resolvedLazy = mod;
+      return mod;
+    })
+    .catch((err: unknown) => {
+      loadingLazy = null;
+      throw err;
+    }));
 }
 
-const LAZY_METHODS = [
-  "workspaceGraph",
-  "contextGraphExpanded",
-  "contextGraph",
-  "movePlanTickets",
-  "contextualRelationships",
-  "changeContextualRelationship",
-  "previewDuplicate",
-  "evaluateDuplicate",
-  "markDuplicateReviewed",
-  "editDependenciesReviewed",
-  "takeOwnership",
-  "removeDuplicate",
-  "changeDependency",
-  "searchTags",
-  "changeTag",
-  "setTicketTagGroupValue",
-  "setPlan",
-  "setParent",
-  "detachChild",
-  "restoreWorkspace",
-  "exportWorkspace",
-  "dependencyGraph",
-  "setProjectFieldOnCards",
-  "linkSourceRepositoryProject",
-  "createSourceRepositoryProject",
-  "createProject",
-  "editProject",
-  "evidence",
-  "evidencePage",
-  "addEvidence",
-  "editEvidence",
-  "deleteEvidence",
-  "undoEvidenceRemoval",
-  "backlinks",
-  "mentionPassages",
-  "documentMentions",
-  "activityFeed",
-  "activityUpdateCount",
-  "activity",
-  "addActivity",
-  "addActivityWithDetails",
-  "editActivity",
-  "deleteActivity",
-  "projectAgents",
-  "assignAgentToStart",
-  "findTickets",
-  "sourceConversation",
-  "searchTickets",
-  "registerCheckout",
-  "removeCheckout",
-  "sendBack",
-  "retryReviewHandoff",
-  "reviewHandoffStatus",
-  "undoSendBack",
-] as const;
+export function preloadClientLazy(): Promise<void> {
+  return loadLazy().then(() => {});
+}
 
-const lazyForwarders: Record<string, (...args: unknown[]) => Promise<unknown>> =
-  {};
-for (const method of LAZY_METHODS) {
-  lazyForwarders[method] = async (...args: unknown[]) => {
-    const { clientLazy } = await loadLazy();
-    const fn = clientLazy[method] as (...callArgs: unknown[]) => unknown;
-    return fn(...args);
-  };
+async function parseLazy<T>(
+  raw: Promise<unknown>,
+  parse: (
+    parsers: (typeof import("./client-lazy"))["clientLazyParsers"],
+    reply: unknown,
+  ) => T,
+): Promise<T> {
+  const loading = resolvedLazy ? null : loadLazy();
+  const reply = await raw;
+  const mod = resolvedLazy ?? (await loading!);
+  return parse(mod.clientLazyParsers, reply);
 }
 
 const bootClient = {
@@ -764,9 +721,492 @@ const bootClient = {
       }),
     );
   },
+  async workspaceGraph(request: WorkspaceGraphRequest) {
+    return parseLazy(invoke("workspace_graph", { request }), (p, r) =>
+      p.workspaceGraph(r),
+    );
+  },
+  async contextGraphExpanded(
+    reference: string,
+    includeDetails: boolean,
+    expandedIds: string[],
+    pages: { anchor: string; group: number; offset: number }[],
+  ) {
+    return parseLazy(
+      invoke("context_graph_expanded", {
+        reference,
+        includeDetails,
+        expandedIds,
+        pages,
+      }),
+      (p, r) => p.contextGraph(r),
+    );
+  },
+  async contextGraph(reference: string, includeDetails: boolean) {
+    return parseLazy(
+      invoke("context_graph", { reference, includeDetails }),
+      (p, r) => p.contextGraph(r),
+    );
+  },
+  async movePlanTickets(
+    references: string[],
+    fromPlanId: string | null,
+    toPlanId: string | null,
+    skipConflicts: boolean,
+    requestId: string,
+  ) {
+    return g
+      .object({ tickets: g.array(ticketSchema), skipped: g.array(g.string()) })
+      .parse(
+        await structured(
+          invoke("move_plan_tickets", {
+            references,
+            fromPlanId,
+            toPlanId,
+            skipConflicts,
+            requestId,
+          }),
+        ),
+      );
+  },
+  async contextualRelationships(
+    reference: string,
+    offset = 0,
+  ): Promise<Relationships> {
+    return parseLazy(
+      invoke("contextual_relationships", { reference, offset }),
+      (p, r) => p.contextualRelationships(r),
+    );
+  },
+  async changeContextualRelationship(
+    source: string,
+    target: string,
+    kind: "related" | "discovered",
+    add: boolean,
+    requestId: string,
+  ) {
+    return ticketSchema.parse(
+      await invoke("change_contextual_relationship", {
+        source,
+        target,
+        kind,
+        add,
+        requestId,
+      }),
+    );
+  },
+  async previewDuplicate(source: string, canonical: string, separate = false) {
+    return parseLazy(
+      invoke("preview_duplicate_dependencies", {
+        source,
+        canonical,
+        separate,
+      }),
+      (p, r) => p.duplicatePreview(r),
+    );
+  },
+  async evaluateDuplicate(
+    source: string,
+    canonical: string,
+    separate: boolean,
+    decisions: DependencyDecision[],
+  ) {
+    return parseLazy(
+      structured(
+        invoke("evaluate_dependency_review", {
+          source,
+          canonical,
+          separate,
+          decisions,
+        }),
+      ),
+      (p, r) => p.waitingOutcomes(r),
+    );
+  },
+  async markDuplicateReviewed(
+    source: string,
+    canonical: string,
+    expectedCanonical: string,
+    decisions: DependencyDecision[],
+    requestId: string,
+  ) {
+    return ticketSchema.parse(
+      await structured(
+        invoke("mark_duplicate_reviewed", {
+          source,
+          canonical,
+          expectedCanonical,
+          decisions,
+          requestId,
+        }),
+      ),
+    );
+  },
+  async editDependenciesReviewed(
+    source: string,
+    canonical: string,
+    expectedCanonical: string,
+    decisions: DependencyDecision[],
+    requestId: string,
+  ) {
+    return ticketSchema.parse(
+      await structured(
+        invoke("edit_dependencies_reviewed", {
+          source,
+          canonical,
+          expectedCanonical,
+          decisions,
+          requestId,
+        }),
+      ),
+    );
+  },
+  async takeOwnership(reference: string, requestId: string) {
+    return ticketSchema.parse(
+      await invoke("take_ownership", { reference, requestId }),
+    );
+  },
+  async removeDuplicate(source: string, requestId: string) {
+    return ticketSchema.parse(
+      await invoke("remove_duplicate", { source, requestId }),
+    );
+  },
+  async changeDependency(
+    command: "add_dependency" | "remove_dependency",
+    blocker: string,
+    dependent: string,
+  ) {
+    await invoke(command, { blocker, dependent });
+  },
+  async searchTags(query: string) {
+    return g.array(g.string()).parse(await invoke("search_tags", { query }));
+  },
+  async changeTag(
+    command: "add_tag" | "remove_tag",
+    reference: string,
+    tag: string,
+  ) {
+    return ticketSchema.parse(await invoke(command, { reference, tag }));
+  },
+  async setTicketTagGroupValue(
+    reference: string,
+    groupId: string,
+    expectedTagId: string | null,
+    nextTagId: string | null,
+  ) {
+    return ticketSchema.parse(
+      await invoke("set_ticket_tag_group_value", {
+        reference,
+        groupId,
+        expectedTagId,
+        nextTagId,
+      }),
+    );
+  },
+  async setPlan(reference: string, plan: string | null) {
+    return ticketSchema.parse(await invoke("set_plan", { reference, plan }));
+  },
+  async setParent(reference: string, parent: string | null) {
+    await invoke("set_parent", { reference, parent });
+  },
+  async detachChild(child: string, parent: string) {
+    await invoke("detach_child", { child, parent });
+  },
+  async restoreWorkspace(path: string) {
+    return g
+      .object({
+        safety_path: g.string().nullish(),
+        warning: g.string().nullish(),
+      })
+      .parse(await invoke("restore_workspace", { path }));
+  },
+  async exportWorkspace(path: string) {
+    await invoke("export_workspace", { path });
+  },
+  async dependencyGraph(reference: string) {
+    return parseLazy(invoke("dependency_graph", { reference }), (p, r) =>
+      p.dependencyGraph(r),
+    );
+  },
+  async setProjectFieldOnCards(
+    projectId: string,
+    fieldId: string,
+    onCards: boolean,
+  ) {
+    await invoke("set_project_field_on_cards", { projectId, fieldId, onCards });
+  },
+  async linkSourceRepositoryProject(
+    connection: string,
+    repository: string,
+    projectId: string,
+  ) {
+    return projectSchema.parse(
+      await invoke("link_source_repository_project", {
+        connection,
+        repository,
+        projectId,
+      }),
+    );
+  },
+  async createSourceRepositoryProject(
+    connection: string,
+    repository: string,
+    name: string,
+    path: string,
+  ) {
+    return projectSchema.parse(
+      await invoke("create_source_repository_project", {
+        connection,
+        repository,
+        name,
+        path,
+      }),
+    );
+  },
+  async createProject(name: string, path: string, remote?: string) {
+    return projectSchema.parse(
+      await invoke("create_project", { name, path, ...(remote && { remote }) }),
+    );
+  },
+  async editProject(
+    id: string,
+    name: string,
+    path: string,
+    remote?: string | null,
+  ) {
+    return projectSchema.parse(
+      await invoke("edit_project", {
+        id,
+        name,
+        path,
+        ...(remote === null ? { clearRemote: true } : remote && { remote }),
+      }),
+    );
+  },
+  async evidence(reference: string, offset: number) {
+    return parseLazy(invoke("list_evidence", { reference, offset }), (p, r) =>
+      p.evidenceList(r),
+    );
+  },
+  async evidencePage(reference: string, offset: number) {
+    return parseLazy(
+      invoke("ticket_evidence_page", { reference, offset }),
+      (p, r) => p.evidencePage(r),
+    );
+  },
+  async addEvidence(
+    reference: string,
+    input: EvidenceInput,
+    requestId: string,
+  ) {
+    return parseLazy(
+      invoke("add_evidence", { reference, input, requestId }),
+      (p, r) => p.evidence(r),
+    );
+  },
+  async editEvidence(
+    reference: string,
+    id: string,
+    input: EvidenceInput,
+    requestId: string,
+  ) {
+    return parseLazy(
+      invoke("edit_evidence", { reference, id, input, requestId }),
+      (p, r) => p.evidence(r),
+    );
+  },
+  async deleteEvidence(reference: string, id: string, requestId: string) {
+    await invoke("delete_evidence", { reference, id, requestId });
+  },
+  async undoEvidenceRemoval(deletionRequestId: string) {
+    await invoke("undo_evidence_removal", { deletionRequestId });
+  },
+  async backlinks(reference: string, offset: number) {
+    return parseLazy(
+      invoke("ticket_backlinks", { reference, limit: 3, offset }),
+      (p, r) => p.backlinks(r),
+    );
+  },
+  async mentionPassages(
+    reference: string,
+    sourceReference: string,
+    offset: number,
+  ) {
+    return parseLazy(
+      invoke("ticket_mention_passages", {
+        reference,
+        sourceReference,
+        limit: 3,
+        offset,
+      }),
+      (p, r) => p.mentionPassages(r),
+    );
+  },
+  async documentMentions(reference: string, offset: number) {
+    return parseLazy(
+      invoke("ticket_document_mentions", {
+        reference,
+        limit: 3,
+        offset,
+      }),
+      (p, r) => p.documentMentions(r),
+    );
+  },
+  async activityFeed(reference: string, offset: number, updatesOnly = false) {
+    return parseLazy(
+      invoke("activity_feed", {
+        reference,
+        limit: 50,
+        offset,
+        ...(updatesOnly && { updatesOnly }),
+      }),
+      (p, r) => p.activityFeed(r),
+    );
+  },
+  async activityUpdateCount(reference: string) {
+    return g
+      .number()
+      .int()
+      .nonnegative()
+      .parse(await invoke("activity_update_count", { reference }));
+  },
+  async activity(reference: string, id: string) {
+    return parseLazy(invoke("get_activity", { reference, id }), (p, r) =>
+      p.nullableActivity(r),
+    );
+  },
+  async addActivity(reference: string, brief: string) {
+    return parseLazy(invoke("add_activity", { reference, brief }), (p, r) =>
+      p.activity(r),
+    );
+  },
+  async addActivityWithDetails(
+    reference: string,
+    brief: string,
+    details: string | null,
+    existingDocumentId: string | null,
+    requestId: string,
+  ) {
+    return parseLazy(
+      invoke("add_activity_with_details", {
+        reference,
+        brief,
+        details,
+        existingDocumentId,
+        requestId,
+      }),
+      (p, r) => p.activity(r),
+    );
+  },
+  async editActivity(reference: string, id: string, brief: string) {
+    return parseLazy(
+      invoke("edit_activity", { reference, id, patch: { brief } }),
+      (p, r) => p.activity(r),
+    );
+  },
+  async deleteActivity(reference: string, id: string) {
+    await invoke("delete_activity", { reference, id });
+  },
+  async projectAgents(projectId: string | null) {
+    return g
+      .array(g.string())
+      .parse(await invoke("project_agents", { projectId }));
+  },
+  async assignAgentToStart(
+    reference: string,
+    agentId: string,
+    expected: string | null,
+  ) {
+    return ticketSchema.parse(
+      await invoke("chat_assign_to_start", { reference, agentId, expected }),
+    );
+  },
+  async findTickets(filter: FindFilter) {
+    const page = g
+      .array(
+        g.object({
+          ticket: ticketSchema,
+          latest_update: latestUpdateSchema.nullable(),
+        }),
+      )
+      .parse(await invoke("find_tickets_with_updates", { filter }));
+    return page.map(({ ticket, latest_update }) => ({
+      ...ticket,
+      progress_summary: latest_update,
+    }));
+  },
+  async sourceConversation(reference: string) {
+    return parseLazy(invoke("source_conversation", { reference }), (p, r) =>
+      p.sourceConversation(r),
+    );
+  },
+  async searchTickets(query: string, filter: string, offset: number) {
+    return g.array(ticketSchema).parse(
+      await invoke("search_tickets", {
+        query,
+        project: filter === "all" || filter === "unlinked" ? null : filter,
+        unlinked: filter === "unlinked",
+        limit: 50,
+        offset,
+      }),
+    );
+  },
+  async registerCheckout(id: string, path: string) {
+    return projectSchema.parse(await invoke("register_checkout", { id, path }));
+  },
+  async removeCheckout(id: string, path: string) {
+    return projectSchema.parse(await invoke("remove_checkout", { id, path }));
+  },
+  async sendBack(
+    reference: string,
+    brief: string,
+    requestId: string,
+    expectedStatusHistoryNumber: number,
+  ) {
+    return parseLazy(
+      invoke("send_back", {
+        reference,
+        brief,
+        requestId,
+        expectedStatusHistoryNumber,
+      }),
+      (p, r) => p.sendBack(r),
+    );
+  },
+  async retryReviewHandoff(reference: string, sendRequestId: string) {
+    return parseLazy(
+      invoke("retry_review_handoff", { reference, sendRequestId }),
+      (p, r) => p.reviewDelivery(r),
+    );
+  },
+  async reviewHandoffStatus(reference: string, sendRequestId: string) {
+    return parseLazy(
+      invoke("review_handoff_status", { reference, sendRequestId }),
+      (p, r) => p.reviewDelivery(r),
+    );
+  },
+  async undoSendBack(
+    reference: string,
+    sendRequestId: string,
+    requestId: string,
+  ) {
+    const response = await invoke("undo_send_back", {
+      reference,
+      sendRequestId,
+      requestId,
+    });
+    const delivery = g
+      .object({
+        notified_chat_id: g.string().nullish(),
+        delivery_unconfirmed: g.boolean().optional(),
+      })
+      .parse(response);
+    return {
+      ticket: ticketSchema.parse(response),
+      notifiedChat: delivery.notified_chat_id,
+      deliveryUnconfirmed: delivery.delivery_unconfirmed ?? false,
+    };
+  },
 };
 
-export const client: typeof bootClient & typeof clientLazy = Object.assign(
-  lazyForwarders,
-  bootClient,
-) as unknown as typeof bootClient & typeof clientLazy;
+export const client: typeof bootClient & typeof clientLazy = bootClient;

@@ -1,5 +1,7 @@
 import { invoke } from "@/lib/api/bridge-failure";
 import { listen } from "@tauri-apps/api/event";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { g, type Infer } from "@/lib/wire-guard";
 import type { WorkspaceInfo as WireWorkspaceInfo } from "./bindings/WorkspaceInfo";
 import type { WorkspaceSummary as WireWorkspaceSummary } from "./bindings/WorkspaceSummary";
@@ -85,19 +87,42 @@ export const workspaceClient = {
     filterName: string;
     extension: string;
   }) {
-    return (await loadLazy()).workspaceLazyClient.chooseSavePath(options);
+    return save({
+      title: options.title,
+      defaultPath: options.defaultPath,
+      filters: [{ name: options.filterName, extensions: [options.extension] }],
+    });
   },
   /** Opens a native open dialog for one backup file; resolves to null when it is cancelled. */
   async chooseBackupFile(options: { title: string }) {
-    return (await loadLazy()).workspaceLazyClient.chooseBackupFile(options);
+    const chosen = await open({
+      title: options.title,
+      multiple: false,
+      directory: false,
+      filters: [
+        { name: "ticketd backup", extensions: ["sqlite3", "sqlite", "db"] },
+        { name: "All files", extensions: ["*"] },
+      ],
+    });
+    return typeof chosen === "string" ? chosen : null;
   },
   /** Opens a native folder picker; resolves to null when it is cancelled. */
   async chooseFolder(options: { title: string }) {
-    return (await loadLazy()).workspaceLazyClient.chooseFolder(options);
+    const chosen = await open({
+      title: options.title,
+      multiple: false,
+      directory: true,
+    });
+    return typeof chosen === "string" ? chosen : null;
   },
   /** Checks a backup and summarizes it beside this workspace; changes nothing. */
   async inspectBackup(path: string) {
-    return (await loadLazy()).workspaceLazyClient.inspectBackup(path);
+    const raw = invoke("inspect_backup", { path });
+    const [{ workspaceLazyClient }, reply] = await Promise.all([
+      loadLazy(),
+      raw,
+    ]);
+    return workspaceLazyClient.parseBackupInspection(reply);
   },
   /**
    * The daily restore points and the copies saved before a restore or an update, newest
@@ -123,14 +148,20 @@ export const workspaceClient = {
   },
   /** Shows the workspace file in the platform file manager. */
   async reveal(path: string) {
-    return (await loadLazy()).workspaceLazyClient.reveal(path);
+    await revealItemInDir(path);
   },
   /** The favicon a Project's folder ships, probed now; null when it has none. */
   async projectIcon(id: string) {
-    return (await loadLazy()).workspaceLazyClient.projectIcon(id);
+    const raw = invoke("project_icon", { id });
+    const [{ workspaceLazyClient }, reply] = await Promise.all([
+      loadLazy(),
+      raw,
+    ]);
+    return workspaceLazyClient.parseProjectIcon(reply);
   },
   /** Opens an https link in the default browser. */
   async openLink(url: string) {
-    return (await loadLazy()).workspaceLazyClient.openLink(url);
+    if (!url.startsWith("https://")) throw new Error("Only https links open.");
+    await openUrl(url);
   },
 };

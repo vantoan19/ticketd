@@ -189,6 +189,20 @@ export type PlanFlowSnapshot = Infer<typeof flowSchema>;
 export type PlanActivity = Infer<typeof activitySchema>[number];
 export type PlanTicketFiles = Infer<typeof filesSchema>[number];
 
+export const plansLazyParsers = {
+  files: (reply: unknown) => filesSchema.parse(reply),
+  activity: (reply: unknown) => activitySchema.parse(reply),
+  flow: (reply: unknown) => flowSchema.parse(reply),
+  view: (reply: unknown) => viewSchema.parse(reply),
+  plan: (reply: unknown) => planSchema.parse(reply),
+  record: (reply: unknown) => planRecordSchema.parse(reply),
+  evidencePage: (reply: unknown) => evidencePageSchema.parse(reply),
+  recordFeed: (reply: unknown) => g.array(planFeedEntrySchema).parse(reply),
+  update: (reply: unknown) => planUpdateSchema.parse(reply),
+  nullableUpdate: (reply: unknown) => planUpdateSchema.nullable().parse(reply),
+  evidence: (reply: unknown) => evidenceSchema.parse(reply),
+};
+
 export const plansLazyClient = {
   async files(id: string) {
     return filesSchema.parse(await invoke("plan_files", { id }));

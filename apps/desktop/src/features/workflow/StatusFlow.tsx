@@ -1,9 +1,11 @@
 /** The statuses as steps on a line, their tickets under them, and every rule of the line. */
 import { LayoutGroup, m } from "motion/react";
 import {
+  memo,
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -27,9 +29,14 @@ import { StepPanel } from "@/features/automations/StepPanel";
 import "@/features/automations/automations.css";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import "@/features/tickets/status-glyph.css";
-import { boardColumnCardsRead } from "@/features/tickets/ticket-workspace-reads";
+import type { Automation } from "@/features/automations/client";
 import { toFailure } from "@/lib/api/bridge-failure";
-import type { FindFilter, Project } from "@/lib/api/client";
+import {
+  client as ticketClient,
+  type BrowseTicket,
+  type FindFilter,
+  type Project,
+} from "@/lib/api/client";
 import {
   projectStatusSourceClient,
   type ProjectStatusSource,
@@ -47,8 +54,7 @@ import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
 import { plural } from "@/lib/format";
 import { enterTransition, exitTransition, spring } from "@/lib/motion-tokens";
 import type { TicketStatus } from "@/lib/statuses";
-import { fillRead, skip } from "@/lib/workspace-reads";
-import { usePagedRead } from "@/lib/workspace-reads/use-paged-read";
+import { fillRead, read, skip } from "@/lib/workspace-reads";
 import { useRead } from "@/lib/workspace-reads/use-read";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { aside, dragFrom, landing, moved } from "./drag";
@@ -74,6 +80,16 @@ import {
 const NEXT: TicketTagColor[] = ["teal", "orange", "purple", "green", "yellow"];
 /** How many of a step's tickets show under it. */
 const SHOWN = 6;
+const EMPTY_TICKETS: readonly BrowseTicket[] = [];
+const EMPTY_STEP_STARTS: readonly Automation[] = [];
+const EMPTY_PROJECT_NAMES: ReadonlyMap<string, string> = new Map();
+
+const statusColumnPreviewRead = read({
+  key: "workflow-status-preview",
+  call: ({ filter }: { name: string; filter: FindFilter }) =>
+    ticketClient.findTicketRowPage(filter).then((page) => page.rows),
+  failure: ({ name }) => `load ${name} tickets`,
+});
 
 /** A new status that has no name yet; it is not saved. */
 type Draft = {
@@ -245,20 +261,43 @@ export function StatusFlow({
     id: item.id,
     kind: item.kind,
   });
-  /** Nothing starts at a status that is not saved. */
-  const sharingProjectIds =
-    projectId === null
-      ? projects
-          ?.filter(({ status_source }) => status_source === "workspace")
-          .map(({ id }) => id)
-      : undefined;
+  const projectNameById = useMemo(
+    () =>
+      projects?.length
+        ? new Map(projects.map((item) => [item.id, item.name]))
+        : EMPTY_PROJECT_NAMES,
+    [projects],
+  );
+  const sharingProjectIds = useMemo(
+    () =>
+      projectId === null
+        ? projects
+            ?.filter(({ status_source }) => status_source === "workspace")
+            .map(({ id }) => id)
+        : undefined,
+    [projectId, projects],
+  );
+  const startsByStep = useMemo(() => {
+    const map = new Map<string, readonly Automation[]>();
+    for (const item of steps) {
+      if (item.key === draft?.key) {
+        map.set(item.key, EMPTY_STEP_STARTS);
+      } else {
+        map.set(
+          item.key,
+          startsAt(automations, {
+            projectId,
+            id: item.id,
+            kind: item.kind,
+            ...(sharingProjectIds && { sharingProjectIds }),
+          }),
+        );
+      }
+    }
+    return map;
+  }, [steps, draft?.key, automations, projectId, sharingProjectIds]);
   const startsOf = (item: Step) =>
-    item.key === draft?.key
-      ? []
-      : startsAt(automations, {
-          ...placeOf(item),
-          ...(sharingProjectIds && { sharingProjectIds }),
-        });
+    startsByStep.get(item.key) ?? EMPTY_STEP_STARTS;
   /** A status as the core knows it: by ID, or by name while it is built in. */
   const refOf = (item: Step) =>
     ids.current.get(item.key) ?? item.id ?? item.name;
@@ -1043,7 +1082,7 @@ export function StatusFlow({
                       />
                       <Column
                         project={projectId}
-                        projects={projects}
+                        projectNameById={projectNameById}
                         step={item.key === draft?.key ? null : item}
                         arriving={
                           isTarget
@@ -1296,17 +1335,17 @@ const KindLine = ({
   </span>
 );
 
-/** A step's first tickets, read as its Board column reads them. */
-function Column({
+/** A step's first tickets, read with a small preview limit. */
+const Column = memo(function Column({
   project,
-  projects,
+  projectNameById,
   step,
   arriving,
   gone,
   glide,
 }: {
   project: string | null;
-  projects: readonly Project[] | undefined;
+  projectNameById: ReadonlyMap<string, string>;
   step: Step | null;
   /** A status about to be deleted whose tickets would come here. */
   arriving: Step | null;
@@ -1343,7 +1382,7 @@ function Column({
             {ticket.reference}
             {project === null && ticket.project_id && (
               <span className="truncate">
-                {projects?.find(({ id }) => id === ticket.project_id)?.name}
+                {projectNameById.get(ticket.project_id)}
               </span>
             )}
           </span>
@@ -1353,7 +1392,7 @@ function Column({
       {total > SHOWN && <span className="wf-more">{total - SHOWN} more</span>}
     </div>
   );
-}
+});
 
 function useColumnTickets(project: string | null, step: Step | null) {
   const board: FindFilter = {
@@ -1366,12 +1405,12 @@ function useColumnTickets(project: string | null, step: Step | null) {
     availability: null,
     family: null,
     order: "Workflow",
-    limit: 50,
+    limit: SHOWN,
     offset: 0,
   };
   return (
-    usePagedRead(
-      boardColumnCardsRead,
+    useRead(
+      statusColumnPreviewRead,
       step
         ? {
             name: step.name,
@@ -1382,9 +1421,8 @@ function useColumnTickets(project: string | null, step: Step | null) {
                   status: step.kind,
                   ...(project === null && { workspace_status_scope: true }),
                 },
-            board,
           }
         : skip,
-    ).value?.tickets ?? []
+    ).value ?? EMPTY_TICKETS
   );
 }

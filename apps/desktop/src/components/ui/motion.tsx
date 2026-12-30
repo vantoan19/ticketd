@@ -7,12 +7,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import {
-  AnimatePresence,
-  LazyMotion,
-  m,
-  MotionConfig,
-} from "motion/react";
+import { AnimatePresence, LazyMotion, m, MotionConfig } from "motion/react";
 import { motionFeatures } from "./motion-loader";
 import { cn } from "cn";
 import {

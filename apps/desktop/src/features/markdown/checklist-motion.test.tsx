@@ -23,10 +23,7 @@ Object.defineProperty(window, "matchMedia", {
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 afterEach(cleanup);
 
-const styles = readFileSync(
-  join(__dirname, "markdown-document.css"),
-  "utf8",
-);
+const styles = readFileSync(join(__dirname, "markdown-document.css"), "utf8");
 
 /** The declarations of the first rule whose selector list contains `selector`. */
 function rule(selector: string): string {

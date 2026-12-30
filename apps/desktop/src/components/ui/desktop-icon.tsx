@@ -1,6 +1,20 @@
+import { cn } from "cn";
 import { useDesktopIconSvg, type DesktopIconName } from "@/lib/desktop-glyph";
 
 export type { DesktopIconName };
+
+const glyphClassCache = new Map<string, string>();
+function glyphClass(name: string): string {
+  let cached = glyphClassCache.get(name);
+  if (!cached) {
+    const kebab = (name.match(/\d+[xX]\d+|[A-Z]?[a-z]+|[A-Z]|\d+/g) ?? [])
+      .join("-")
+      .toLowerCase();
+    cached = `lucide lucide-${kebab}`;
+    glyphClassCache.set(name, cached);
+  }
+  return cached;
+}
 
 export function DesktopIcon({
   name,
@@ -25,7 +39,7 @@ export function DesktopIcon({
     : svg;
   return (
     <svg
-      className={className}
+      className={cn(glyphClass(name), className)}
       data-icon={dataIcon}
       data-glyph={name}
       width={size === "inherit" ? 16 : undefined}

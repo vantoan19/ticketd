@@ -1,4 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@/lib/api/bridge-failure";
 import { recordOriginSchema } from "@/lib/api/provenance";
 import { g, type Infer } from "@/lib/wire-guard";
@@ -84,6 +85,30 @@ export const attachmentSchema = g.object({
   link_origin: recordOriginSchema.nullish(),
 });
 
+const attachmentRevisionGuard = g.object({
+  id: g.string(),
+  filename: g.string(),
+  size_bytes: g.number().nonnegative(),
+  first_saved_at: g.string().nullable(),
+  saved_at: g.string().nullable(),
+  replaced_at: g.string().nullish(),
+  expired_at: g.string().nullish(),
+  author: g.string().nullable(),
+  label: g.string().nullable(),
+  current: g.boolean(),
+  merged_source: g
+    .object({
+      id: g.string(),
+      uploaded_at: g.string().nullable(),
+      tags: g.array(g.string()),
+    })
+    .optional(),
+});
+
+const resolvedAttachmentSchema = attachmentSchema.extend({
+  kept_version: attachmentRevisionGuard.optional(),
+});
+
 const draftRetentionSchema = g.object({
   owner: g.string(),
   kind: g.enum(["draft", "undo"]),
@@ -125,49 +150,34 @@ const LAZY_METHODS = [
   "setOrdinaryTag",
   "setTagGroupValue",
   "removeRemote",
-  "openRemovedRemote",
   "uploadDestination",
   "setUploadDestination",
   "useSyncUploadsFolder",
   "beginUpload",
   "inspectDriveCopy",
   "cleanupReview",
-  "purge",
   "checkDriveReference",
   "recoverDriveReference",
   "cleanupReviews",
-  "quarantine",
-  "restore",
-  "openDriveUpload",
   "chooseDriveFolder",
   "checkDriveUpload",
   "preview",
   "merge",
   "duplicateGroups",
   "mergeDuplicateGroup",
-  "undoMerge",
   "history",
   "updateContent",
   "keepVersion",
   "restoreVersion",
-  "versionUri",
-  "undoContent",
-  "downloadRevision",
-  "html",
   "openHtmlPreview",
-  "closeHtmlPreview",
-  "openHtmlPreviewLink",
   "pdf",
   "text",
   "textFirstLine",
   "driveInfo",
   "driveConfiguration",
   "selectDrive",
-  "cancelDriveSelection",
   "search",
   "searchFiles",
-  "recordPdfPages",
-  "recordOpen",
   "currentWork",
   "browse",
   "stackPage",
@@ -177,22 +187,13 @@ const LAZY_METHODS = [
   "contactSheet",
   "finished",
   "unused",
-  "rename",
   "usage",
   "uploadLimit",
   "setUploadLimit",
   "uri",
-  "resolve",
   "forTicket",
   "recent",
-  "inspect",
-  "chooseFile",
   "upload",
-  "cancel",
-  "setTicket",
-  "open",
-  "replaceTicket",
-  "export",
 ] as const;
 
 const lazyForwarders: Record<string, (...args: unknown[]) => Promise<unknown>> =
@@ -220,5 +221,121 @@ export const attachments: AttachmentsApi = Object.assign(lazyForwarders, {
     const url = `${convertFileSrc(workspace, "attachment-media")}/${encodeURIComponent(id)}`;
     // WebView2 can reuse decoded media for a URL even with a no-store response.
     return payload ? `${url}?payload=${payload}` : url;
+  },
+  async openRemovedRemote(url: string) {
+    await invoke("open_removed_drive_file", { url });
+  },
+  async purge(id: string) {
+    return attachmentSchema.parse(await invoke("purge_attachment", { id }));
+  },
+  async quarantine(id: string, requestId: string) {
+    return attachmentSchema.parse(
+      await invoke("quarantine_attachment", { id, requestId }),
+    );
+  },
+  async restore(id: string, requestId: string) {
+    return attachmentSchema.parse(
+      await invoke("restore_attachment", { id, requestId }),
+    );
+  },
+  async openDriveUpload(requestId: string) {
+    await invoke("open_drive_upload", { requestId });
+  },
+  async undoMerge(merge: AttachmentMerge) {
+    await invoke("undo_attachment_merge", { merge });
+  },
+  async versionUri(id: string, revision: string) {
+    return g
+      .string()
+      .parse(await invoke("attachment_version_uri", { id, revision }));
+  },
+  async undoContent(token: string) {
+    return attachmentSchema.parse(
+      await invoke("undo_attachment_content", { token }),
+    );
+  },
+  async downloadRevision(id: string, revision: string) {
+    await invoke("download_attachment_revision", { id, revision });
+  },
+  async html(workspace: string, id: string) {
+    return g.string().parse(await invoke("attachment_html", { workspace, id }));
+  },
+  async closeHtmlPreview(token: string) {
+    await invoke("close_html_preview", { token });
+  },
+  async openHtmlPreviewLink(token: string, url: string) {
+    await invoke("open_html_preview_link", { token, url });
+  },
+  async cancelDriveSelection(operationId: string) {
+    await invoke("cancel_drive_selection", { operationId });
+  },
+  async recordPdfPages(workspace: string, id: string, pages: number) {
+    await invoke("record_attachment_pdf_pages", { workspace, id, pages });
+  },
+  async recordOpen(workspace: string, id: string) {
+    return g
+      .string()
+      .parse(await invoke("record_attachment_open", { workspace, id }));
+  },
+  async rename(id: string, displayName: string) {
+    return attachmentSchema.parse(
+      await invoke("rename_attachment", { id, displayName }),
+    );
+  },
+  async resolve(uri: string) {
+    return resolvedAttachmentSchema.parse(
+      await invoke("resolve_attachment_uri", { uri }),
+    );
+  },
+  async inspect(id: string) {
+    return attachmentSchema.parse(await invoke("inspect_attachment", { id }));
+  },
+  async chooseFile(multiple = true) {
+    const chosen = await open({
+      title: "Attach file",
+      directory: false,
+      multiple,
+    });
+    return typeof chosen === "string" ? [chosen] : (chosen ?? []);
+  },
+  async cancel(requestId: string) {
+    await invoke("cancel_attachment_upload", { requestId });
+  },
+  async setTicket(
+    reference: string,
+    attachmentId: string,
+    present: boolean,
+    requestId: string,
+  ) {
+    await invoke("set_ticket_attachment", {
+      reference,
+      attachmentId,
+      present,
+      requestId,
+    });
+  },
+  async open(id: string) {
+    await invoke("open_attachment", { id });
+  },
+  async replaceTicket(
+    reference: string,
+    previousId: string,
+    replacementId: string,
+    requestId: string,
+  ) {
+    await invoke("replace_ticket_attachment", {
+      reference,
+      previousId,
+      replacementId,
+      requestId,
+    });
+  },
+  async export(file: Attachment) {
+    const destination = await save({
+      title: "Export file",
+      defaultPath: file.original_filename,
+    });
+    if (destination)
+      await invoke("export_attachment", { id: file.id, destination });
   },
 }) as unknown as AttachmentsApi;

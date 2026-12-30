@@ -131,6 +131,26 @@ const publishOutcomeSchema = g.object({
   replayed: g.boolean(),
 });
 
+export const sourcesLazyParsers = {
+  publicationPreview: (reply: unknown) => publicationPreviewSchema.parse(reply),
+  publicationReview: (reply: unknown) => publicationReviewSchema.parse(reply),
+  repositoryRoutes: (reply: unknown) =>
+    g.array(sourceRepositoryRouteSchema).parse(reply),
+  connection: (reply: unknown) => connectionSchema.parse(reply),
+  configurationSummary: (reply: unknown) =>
+    g.array(summaryPartSchema).parse(reply),
+  projectSourceCandidates: (reply: unknown) =>
+    g.array(projectSourceCandidateSchema).parse(reply),
+  connectSourcePreview: (reply: unknown) =>
+    connectSourcePreviewSchema.parse(reply),
+  connectSourceMatchCount: (reply: unknown) =>
+    connectSourceMatchCountSchema.parse(reply),
+  connectSourceOutcome: (reply: unknown) =>
+    connectSourceOutcomeSchema.parse(reply),
+  saveOutcome: (reply: unknown) => saveOutcomeSchema.parse(reply),
+  extensionConsent: (reply: unknown) => extensionConsentSchema.parse(reply),
+};
+
 export const sourcesLazyClient = {
   /** What publishing a local ticket would send. Makes no network call. */
   async previewPublication(

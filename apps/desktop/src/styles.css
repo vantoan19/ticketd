@@ -3236,9 +3236,15 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
    width spring flipped the panes halfway through its motion, ahead of the
    state that decides which pane shows. `:where` keeps each selector's
    specificity what the container query's was. */
+.ticket-workspace.unselected :is(#list, [data-view-id="list"]),
+.ticket-workspace[data-peek] :is(#list, [data-view-id="list"]),
 .ticket-workspace:where([data-narrow]) :is(#list, [data-view-id="list"]) {
   flex: 1 1 0 !important;
 }
+.ticket-workspace.unselected:not([data-pane-leaving="detail"])
+  :is(#detail, [data-view-id="detail"]),
+.ticket-workspace.unselected .split-handle,
+.ticket-workspace[data-peek] .split-handle,
 .ticket-workspace:where([data-narrow]):not([data-pane-leaving="detail"])
   :is(#detail, [data-view-id="detail"]),
 .ticket-workspace:where([data-narrow]) .split-handle {

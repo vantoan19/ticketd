@@ -304,6 +304,71 @@ const mentionPassageSchema = g.object({
 export type AuthoredActivity = Infer<typeof activitySchema>;
 export type ActivityFeedEntry = Infer<typeof activityFeedSchema>;
 
+const backlinksSchema = lazySchema(() =>
+  g.object({
+    total: g.number().int().nonnegative(),
+    items: g.array(
+      g.object({
+        reference: g.string(),
+        title: g.string(),
+        status: g.string(),
+        project_status: projectStatusRefSchema.optional(),
+        mentioned_at: g.string(),
+        passages: g.array(mentionPassageSchema).min(1),
+        next_offset: g.number().int().nonnegative().nullable().default(null),
+      }),
+    ),
+  }),
+);
+const mentionPassagesSchema = lazySchema(() =>
+  g.object({
+    items: g.array(mentionPassageSchema),
+    next_offset: g.number().int().nonnegative().nullable(),
+  }),
+);
+const documentMentionsSchema = lazySchema(() =>
+  g.object({
+    items: g.array(
+      g.object({
+        source_id: g.string(),
+        source_label: g.string(),
+        source_trashed: g.boolean(),
+        passage: g.string(),
+      }),
+    ),
+    total: g.number().int().nonnegative(),
+  }),
+);
+
+export const clientLazyParsers = {
+  workspaceGraph: (reply: unknown) => workspaceGraphSchema.parse(reply),
+  contextGraph: (reply: unknown) => contextGraphSchema.parse(reply),
+  contextualRelationships: (reply: unknown) =>
+    g.object({ relationships: relationshipsSchema }).parse(reply).relationships,
+  duplicatePreview: (reply: unknown) => duplicatePreviewSchema.parse(reply),
+  waitingOutcomes: (reply: unknown) =>
+    g.array(waitingOutcomeSchema).parse(reply),
+  dependencyGraph: (reply: unknown) => graphSchema.parse(reply),
+  evidenceList: (reply: unknown) => g.array(evidenceSchema).parse(reply),
+  evidencePage: (reply: unknown) => evidencePageSchema.parse(reply),
+  evidence: (reply: unknown) => evidenceSchema.parse(reply),
+  backlinks: (reply: unknown) => backlinksSchema.parse(reply),
+  mentionPassages: (reply: unknown) => mentionPassagesSchema.parse(reply),
+  documentMentions: (reply: unknown) => documentMentionsSchema.parse(reply),
+  activityFeed: (reply: unknown) => g.array(activityFeedSchema).parse(reply),
+  nullableActivity: (reply: unknown) => activitySchema.nullable().parse(reply),
+  activity: (reply: unknown) => activitySchema.parse(reply),
+  sourceConversation: (reply: unknown) =>
+    g.array(conversationEntrySchema).parse(reply),
+  reviewDelivery: (reply: unknown) => reviewDeliverySchema.parse(reply),
+  sendBack: (reply: unknown) => ({
+    ticket: ticketSchema.parse(reply),
+    delivery: g
+      .object({ review_delivery: reviewDeliverySchema.optional() })
+      .parse(reply).review_delivery,
+  }),
+};
+
 export const clientLazy = {
   async workspaceGraph(request: WorkspaceGraphRequest) {
     return workspaceGraphSchema.parse(

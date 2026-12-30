@@ -2,6 +2,8 @@ import { Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { g, type Infer } from "@/lib/wire-guard";
 import { BridgeFailure, invoke, structured, toFailure } from "./bridge-failure";
+import { publicationAttemptSchema } from "./publication";
+import type { PublicationResolution, ResolveConfirmation } from "./publication";
 import type {
   ConnectSourceMatchCount,
   ConnectSourcePreview,
@@ -303,47 +305,37 @@ export type SourceHealth = Infer<typeof sourceHealthSchema>;
 /** A failed source operation: the same structured failure every bridge command reports. */
 export { BridgeFailure as SourceFailure, toFailure as toSourceFailure };
 
+const publishOutcomeSchema = g.object({
+  attempt: publicationAttemptSchema,
+  replayed: g.boolean(),
+});
+
+let resolvedLazy: typeof import("./sources-lazy") | null = null;
 let loadingLazy: Promise<typeof import("./sources-lazy")> | null = null;
 function loadLazy() {
-  return (loadingLazy ??= import("./sources-lazy").catch((err: unknown) => {
-    loadingLazy = null;
-    throw err;
-  }));
+  if (resolvedLazy) return Promise.resolve(resolvedLazy);
+  return (loadingLazy ??= import("./sources-lazy")
+    .then((mod) => {
+      resolvedLazy = mod;
+      return mod;
+    })
+    .catch((err: unknown) => {
+      loadingLazy = null;
+      throw err;
+    }));
 }
 
-const LAZY_METHODS = [
-  "previewPublication",
-  "publish",
-  "reviewPublication",
-  "resolvePublication",
-  "repositoryRoutes",
-  "checkConnection",
-  "configurationSummary",
-  "options",
-  "projectSourceCandidates",
-  "previewConnectSource",
-  "connectSourceMatchCount",
-  "connectSource",
-  "preview",
-  "save",
-  "add",
-  "rename",
-  "signIn",
-  "remove",
-  "prepareExtension",
-  "addExtension",
-  "cancelExtension",
-  "removeExtension",
-] as const;
-
-const lazyForwarders: Record<string, (...args: unknown[]) => Promise<unknown>> =
-  {};
-for (const method of LAZY_METHODS) {
-  lazyForwarders[method] = async (...args: unknown[]) => {
-    const { sourcesLazyClient } = await loadLazy();
-    const fn = sourcesLazyClient[method] as (...callArgs: unknown[]) => unknown;
-    return fn(...args);
-  };
+async function parseLazy<T>(
+  raw: Promise<unknown>,
+  parse: (
+    parsers: (typeof import("./sources-lazy"))["sourcesLazyParsers"],
+    reply: unknown,
+  ) => T,
+): Promise<T> {
+  const loading = resolvedLazy ? null : loadLazy();
+  const reply = await raw;
+  const mod = resolvedLazy ?? (await loading!);
+  return parse(mod.sourcesLazyParsers, reply);
 }
 
 const bootSourcesClient = {
@@ -394,10 +386,223 @@ const bootSourcesClient = {
       .array(sourceEntrySchema)
       .parse(await structured(invoke("list_sources")));
   },
+  async previewPublication(
+    reference: string,
+    provider: string,
+    destination?: string,
+  ) {
+    return parseLazy(
+      structured(
+        invoke("preview_publication", {
+          reference,
+          provider,
+          destination: destination ?? null,
+        }),
+      ),
+      (p, reply) => p.publicationPreview(reply),
+    );
+  },
+  async publish(
+    reference: string,
+    provider: string,
+    destination: string | undefined,
+    expectedFingerprint: string,
+  ) {
+    return publishOutcomeSchema.parse(
+      await structured(
+        invoke("publish_ticket", {
+          reference,
+          provider,
+          destination: destination ?? null,
+          expectedFingerprint,
+        }),
+      ),
+    );
+  },
+  async reviewPublication(reference: string, search: boolean) {
+    return parseLazy(
+      structured(invoke("review_publication", { reference, search })),
+      (p, reply) => p.publicationReview(reply),
+    );
+  },
+  async resolvePublication(
+    reference: string,
+    resolution: PublicationResolution,
+    confirmation: ResolveConfirmation = {},
+  ) {
+    return publishOutcomeSchema.parse(
+      await structured(
+        invoke("resolve_publication", {
+          reference,
+          resolution,
+          acceptDifferentContent: confirmation.acceptDifferentContent ?? false,
+        }),
+      ),
+    );
+  },
+  async repositoryRoutes(connection: string) {
+    return parseLazy(
+      invoke("source_repository_routes", { connection }),
+      (p, reply) => p.repositoryRoutes(reply),
+    );
+  },
+  async checkConnection(
+    provider: string,
+    config: SourceConfig,
+    connection?: string,
+  ) {
+    return parseLazy(
+      structured(
+        invoke("source_check_connection", {
+          provider,
+          config,
+          ...(connection && { connection }),
+        }),
+      ),
+      (p, reply) => p.connection(reply),
+    );
+  },
+  async configurationSummary(provider: string, config: SourceConfig) {
+    return parseLazy(
+      structured(invoke("source_configuration_summary", { provider, config })),
+      (p, reply) => p.configurationSummary(reply),
+    );
+  },
+  async options(
+    provider: string,
+    field: string,
+    query: string,
+    config: SourceConfig,
+    connection?: string,
+  ) {
+    return g.array(choiceOptionSchema).parse(
+      await structured(
+        invoke("source_options", {
+          provider,
+          field,
+          query,
+          config,
+          ...(connection && { connection }),
+        }),
+      ),
+    );
+  },
+  async projectSourceCandidates(projectId: string) {
+    return parseLazy(
+      invoke("project_source_candidates", { projectId }),
+      (p, reply) => p.projectSourceCandidates(reply),
+    );
+  },
+  async previewConnectSource(source: string, projectId: string) {
+    return parseLazy(
+      invoke("preview_connect_source", { source, projectId }),
+      (p, reply) => p.connectSourcePreview(reply),
+    );
+  },
+  async connectSourceMatchCount(
+    source: string,
+    projectId: string,
+    expectedFingerprint: string,
+  ) {
+    return parseLazy(
+      invoke("connect_source_match_count", {
+        source,
+        projectId,
+        expectedFingerprint,
+      }),
+      (p, reply) => p.connectSourceMatchCount(reply),
+    );
+  },
+  async connectSource(
+    source: string,
+    projectId: string,
+    expectedFingerprint: string,
+  ) {
+    return parseLazy(
+      invoke("connect_source", {
+        source,
+        projectId,
+        expectedFingerprint,
+      }),
+      (p, reply) => p.connectSourceOutcome(reply),
+    );
+  },
+  async preview(provider: string, config: SourceConfig, connection?: string) {
+    return previewSchema.parse(
+      await structured(
+        invoke("source_preview", {
+          provider,
+          config,
+          ...(connection && { connection }),
+        }),
+      ),
+    );
+  },
+  async save(provider: string, config: SourceConfig, connection?: string) {
+    return parseLazy(
+      structured(
+        invoke("save_source", {
+          provider,
+          config,
+          ...(connection && { connection }),
+        }),
+      ),
+      (p, reply) => p.saveOutcome(reply),
+    );
+  },
+  async add(
+    provider: string,
+    connection: string,
+    name: string,
+    config: SourceConfig,
+  ) {
+    return parseLazy(
+      structured(
+        invoke("add_source_connection", {
+          provider,
+          connection,
+          name,
+          config,
+        }),
+      ),
+      (p, reply) => p.saveOutcome(reply),
+    );
+  },
+  async rename(connection: string, name: string) {
+    return savedSourceSchema.parse(
+      await structured(
+        invoke("rename_source_connection", { connection, name }),
+      ),
+    );
+  },
+  async signIn(connection: string, credentials: SourceConfig) {
+    return savedSourceSchema.parse(
+      await structured(
+        invoke("update_source_credentials", { connection, credentials }),
+      ),
+    );
+  },
+  async remove(connection: string) {
+    await structured(invoke("remove_source_connection", { connection }));
+  },
+  async prepareExtension(path: string) {
+    return parseLazy(
+      structured(invoke("source_extension_prepare", { path })),
+      (p, reply) => p.extensionConsent(reply),
+    );
+  },
+  async addExtension(token: string) {
+    return registeredExtensionSchema.parse(
+      await structured(invoke("source_extension_add", { token })),
+    );
+  },
+  async cancelExtension(token: string) {
+    await structured(invoke("source_extension_cancel", { token }));
+  },
+  async removeExtension(id: string) {
+    await structured(invoke("source_extension_remove", { id }));
+  },
 };
 
 export const sourcesClient: typeof bootSourcesClient &
-  typeof sourcesLazyClient = Object.assign(
-  lazyForwarders,
-  bootSourcesClient,
-) as unknown as typeof bootSourcesClient & typeof sourcesLazyClient;
+  typeof sourcesLazyClient = bootSourcesClient;

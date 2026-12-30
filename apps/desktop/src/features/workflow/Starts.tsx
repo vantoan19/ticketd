@@ -1,5 +1,5 @@
 /** What starts when a ticket gets to a status: its chips, its menu and its rows in the panel. */
-import { use, type ReactNode } from "react";
+import { memo, use, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
@@ -88,7 +88,7 @@ function StartMenu({
 }
 
 /** One chip for each, on the line that leads down to the status's tickets, and ⚡. */
-export function StatusStarts({
+export const StatusStarts = memo(function StatusStarts({
   name,
   automations,
   agents,
@@ -151,7 +151,7 @@ export function StatusStarts({
       </span>
     </div>
   );
-}
+});
 
 /** The panel's "When a ticket gets here". */
 export function PanelStarts({
@@ -220,26 +220,26 @@ export function PanelStarts({
   );
 }
 
-/**
- * On a Project or No project Board: the Agents that start when a card lands in this
- * column. Each opens that step of the workflow.
- */
-export function ColumnStarts({
+const ColumnStartsContent = memo(function ColumnStartsContent({
   projectId,
-  column,
+  columnId,
+  columnKind,
+  automations,
+  agents,
 }: {
   projectId: string | null;
-  /** A built-in column's id is its kind's name. */
-  column: { id: string; kind: TicketStatus };
+  columnId: string;
+  columnKind: TicketStatus;
+  automations: readonly Automation[];
+  agents: readonly Agent[];
 }) {
-  const { automations, agents } = useStarts();
   const open = use(WorkflowNavigation);
-  const id = column.id === column.kind ? null : column.id;
+  const id = columnId === columnKind ? null : columnId;
   const starting = new Set(
     startsAt(automations, {
       projectId,
       id,
-      kind: column.kind,
+      kind: columnKind,
     })
       .filter(({ enabled }) => enabled)
       .flatMap(agentsStarted),
@@ -251,13 +251,13 @@ export function ColumnStarts({
         <IconButton
           label={`${agent.name} starts when a ticket gets here`}
           onClick={() => {
-            if (projectId !== null) open?.(projectId, column.id);
+            if (projectId !== null) open?.(projectId, columnId);
             else
               open?.({
                 tab: "statuses",
                 statusEdit: {
                   action: "open",
-                  step: { id, name: column.kind, kind: column.kind },
+                  step: { id, name: columnKind, kind: columnKind },
                 },
               });
           }}
@@ -266,4 +266,69 @@ export function ColumnStarts({
         </IconButton>
       </span>
     ));
+});
+
+function ColumnStartsConnected({
+  projectId,
+  columnId,
+  columnKind,
+}: {
+  projectId: string | null;
+  columnId: string;
+  columnKind: TicketStatus;
+}) {
+  const { automations, agents } = useStarts();
+  return (
+    <ColumnStartsContent
+      projectId={projectId}
+      columnId={columnId}
+      columnKind={columnKind}
+      automations={automations}
+      agents={agents}
+    />
+  );
 }
+
+/**
+ * On a Project or No project Board: the Agents that start when a card lands in this
+ * column. Each opens that step of the workflow.
+ */
+export const ColumnStarts = memo(
+  function ColumnStarts({
+    projectId,
+    column,
+    automations,
+    agents,
+  }: {
+    projectId: string | null;
+    /** A built-in column's id is its kind's name. */
+    column: { id: string; kind: TicketStatus };
+    automations?: readonly Automation[];
+    agents?: readonly Agent[];
+  }) {
+    if (automations !== undefined && agents !== undefined) {
+      return (
+        <ColumnStartsContent
+          projectId={projectId}
+          columnId={column.id}
+          columnKind={column.kind}
+          automations={automations}
+          agents={agents}
+        />
+      );
+    }
+    return (
+      <ColumnStartsConnected
+        projectId={projectId}
+        columnId={column.id}
+        columnKind={column.kind}
+      />
+    );
+  },
+  (before, after) =>
+    before.projectId === after.projectId &&
+    before.column.id === after.column.id &&
+    before.column.kind === after.column.kind &&
+    before.automations === after.automations &&
+    before.agents === after.agents,
+);

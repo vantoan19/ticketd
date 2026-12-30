@@ -1,4 +1,5 @@
 import type { LucideProps } from "lucide-react";
+import { cn } from "cn";
 import { useDesktopIconSvg } from "@/lib/desktop-glyph";
 import "./motion.css";
 
@@ -9,6 +10,7 @@ import "./motion.css";
 export function Spinner({
   size = 14,
   strokeWidth = 1.75,
+  className,
   ...props
 }: LucideProps) {
   const svg = useDesktopIconSvg("LoaderCircle");
@@ -32,6 +34,7 @@ export function Spinner({
         aria-hidden="true"
         data-glyph="LoaderCircle"
         {...props}
+        className={cn("lucide lucide-loader-circle", className)}
         dangerouslySetInnerHTML={{ __html: artwork }}
       />
     </span>

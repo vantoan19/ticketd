@@ -194,14 +194,14 @@ function RowMenu({
   menu,
   ticket,
   open,
-  listed,
+  getListed,
   onOpen,
   children,
 }: {
   menu: Parameters<typeof TicketList>[0]["menu"];
   ticket: BrowseTicket;
   open: boolean;
-  listed: BrowseTicket[];
+  getListed: () => BrowseTicket[];
   onOpen: () => void;
   children: ReactElement;
 }) {
@@ -212,7 +212,7 @@ function RowMenu({
       projects={menu.projects}
       plans={menu.plans}
       {...(menu.bulk && { bulk: menu.bulk })}
-      listed={listed}
+      getListed={getListed}
       open={open}
       onOpen={onOpen}
     >
@@ -265,8 +265,39 @@ type RowTagsEntry = {
   icons: readonly TicketTagDisplay[];
 };
 
+const rowTagsCache = new WeakMap<
+  (tags: readonly string[]) => TicketTagDisplay[],
+  Map<string, RowTagsEntry>
+>();
+
+function cachedRowTags(
+  tagsFor: (tags: readonly string[]) => TicketTagDisplay[],
+  rawTags: readonly string[],
+): RowTagsEntry {
+  let byKey = rowTagsCache.get(tagsFor);
+  if (!byKey) {
+    byKey = new Map();
+    rowTagsCache.set(tagsFor, byKey);
+  }
+  const key = rawTags.join("\0");
+  let entry = byKey.get(key);
+  if (!entry) {
+    const tags = tagsFor(rawTags);
+    const primary = tags[0]?.primary ? tags[0] : undefined;
+    entry = {
+      primary,
+      lane: primary?.icon ? tags.slice(1) : tags,
+      icons: tags.filter((tag) => tag.icon),
+    };
+    if (byKey.size >= 512) byKey.clear();
+    byKey.set(key, entry);
+  }
+  return entry;
+}
+
 type RowHandlers = {
   bindRow: (id: string, node: HTMLButtonElement | null) => void;
+  getListed: () => BrowseTicket[];
   open: (reference: string, options?: RecordClickOptions) => void;
   arrivalEnd: (id: string) => void;
   pointerEnter: (id: string) => void;
@@ -307,7 +338,6 @@ type TicketListRowProps = {
   prAttention: PullRequestAttention | undefined;
   tags: RowTagsEntry | undefined;
   menu: TicketListMenu;
-  listed: BrowseTicket[];
   rowAction: ((ticket: BrowseTicket) => ReactNode) | undefined;
   arriving: boolean;
   order: string;
@@ -423,7 +453,6 @@ const TicketListRow = memo(function TicketListRow({
   prAttention,
   tags,
   menu,
-  listed,
   rowAction,
   arriving,
   order,
@@ -533,7 +562,7 @@ const TicketListRow = memo(function TicketListRow({
           menu={menu}
           ticket={ticket}
           open={isSelected}
-          listed={listed}
+          getListed={handlers.getListed}
           onOpen={openTicket}
         >
           <button
@@ -766,17 +795,21 @@ export function TicketList({
   const digest = useTicketAgentDigest();
   // Read the full attention context only when no host digest is supplied.
   const fallbackChats =
-    digest === null ? (use(InboxAttentionContext)?.chats ?? []) : [];
-  const ticketChats = new Map<string, ChatSummary>();
-  for (const chat of fallbackChats) {
-    const signal = linkedTicketSignal(chat);
-    if (!signal) continue;
-    for (const { reference } of chat.tickets) {
-      const previous = linkedTicketSignal(ticketChats.get(reference));
-      if (!previous || previous === "working" || signal === "approval")
-        ticketChats.set(reference, chat);
+    digest === null ? (use(InboxAttentionContext)?.chats ?? null) : null;
+  const ticketChats = useMemo(() => {
+    const map = new Map<string, ChatSummary>();
+    if (!fallbackChats?.length) return map;
+    for (const chat of fallbackChats) {
+      const signal = linkedTicketSignal(chat);
+      if (!signal) continue;
+      for (const { reference } of chat.tickets) {
+        const previous = linkedTicketSignal(map.get(reference));
+        if (!previous || previous === "working" || signal === "approval")
+          map.set(reference, chat);
+      }
     }
-  }
+    return map;
+  }, [fallbackChats]);
   const known = useKnownTicket();
   const sticky = useStickyRows(
     tickets,
@@ -793,25 +826,21 @@ export function TicketList({
   const { tagsFor, primaryHasIcons } = useTicketTagDisplay(
     sticky.tickets.length > 0,
   );
-  const rowTags = useMemo(
-    () =>
-      new Map(
-        sticky.tickets
-          .filter((ticket) => ticket.tags.length)
-          .map((ticket) => {
-            const tags = tagsFor(ticket.tags);
-            const primary = tags[0]?.primary ? tags[0] : undefined;
-            return [
-              ticket.id,
-              {
-                primary,
-                lane: primary?.icon ? tags.slice(1) : tags,
-                icons: tags.filter((tag) => tag.icon),
-              },
-            ];
-          }),
-      ),
-    [sticky.tickets, tagsFor],
+  const rowTags = useMemo(() => {
+    const map = new Map<string, RowTagsEntry>();
+    for (const ticket of sticky.tickets) {
+      if (ticket.tags.length)
+        map.set(ticket.id, cachedRowTags(tagsFor, ticket.tags));
+    }
+    return map;
+  }, [sticky.tickets, tagsFor]);
+  const indexedScope = useMemo<RowScope>(
+    () => ({
+      ...scope,
+      planById: new Map(scope.plans.map((item) => [item.id, item.name])),
+      projectById: new Map(scope.projects.map((item) => [item.id, item.name])),
+    }),
+    [scope],
   );
   // Sizes the reference column to the longest reference on screen (#289),
   // counting the rows held after the list dropped them.
@@ -835,38 +864,59 @@ export function TicketList({
     hasSyncProvider ? skip : null,
   );
   const conflictItems = hasSyncProvider
-    ? (syncStatus?.needs_review ?? [])
-    : (standaloneConflicts.value ?? []);
-  const needsReview = new Set(
-    conflictItems
-      .filter((item) => item.kind === "ticket")
-      .map((item) => item.id),
+    ? syncStatus?.needs_review
+    : standaloneConflicts.value;
+  const needsReview = useMemo(
+    () =>
+      new Set(
+        (conflictItems ?? [])
+          .filter((item) => item.kind === "ticket")
+          .map((item) => item.id),
+      ),
+    [conflictItems],
   );
   const rows = useRef(new Map<string, HTMLButtonElement>());
   const [rowFocus] = useState(createRowFocus);
   // Groups and rows share one list so a row that changes group keeps its
   // element and the list keeps its scroll position.
-  const entries: (
-    | { header: ReturnType<typeof groupTickets>[number] }
-    | { ticket: BrowseTicket }
-  )[] =
-    grouping && !singleStatus
-      ? groupTickets(
-          sticky.tickets,
-          grouping.counts,
-          sticky.placed,
-          grouping.source,
-        ).flatMap((group) => [
-          { header: group },
-          ...(group.kind === "Done" && grouping.done?.open === false
-            ? []
-            : group.tickets.map((ticket) => ({ ticket }))),
-        ])
-      : sticky.tickets.map((ticket) => ({ ticket }));
-  const ordered = entries.flatMap((entry) =>
-    "ticket" in entry ? [entry.ticket] : [],
+  const groupingCounts = grouping?.counts;
+  const groupingSource = grouping?.source;
+  const groupingDoneOpen = grouping?.done?.open;
+  const entries = useMemo<
+    (
+      | { header: ReturnType<typeof groupTickets>[number] }
+      | { ticket: BrowseTicket }
+    )[]
+  >(
+    () =>
+      groupingCounts && !singleStatus
+        ? groupTickets(
+            sticky.tickets,
+            groupingCounts,
+            sticky.placed,
+            groupingSource,
+          ).flatMap((group) => [
+            { header: group },
+            ...(group.kind === "Done" && groupingDoneOpen === false
+              ? []
+              : group.tickets.map((ticket) => ({ ticket }))),
+          ])
+        : sticky.tickets.map((ticket) => ({ ticket })),
+    [
+      groupingCounts,
+      groupingSource,
+      groupingDoneOpen,
+      singleStatus,
+      sticky.tickets,
+      sticky.placed,
+    ],
   );
-  const hideContext = hideSharedContext && hasSharedContext(ordered, scope);
+  const ordered = useMemo(
+    () => entries.flatMap((entry) => ("ticket" in entry ? [entry.ticket] : [])),
+    [entries],
+  );
+  const hideContext =
+    hideSharedContext && hasSharedContext(ordered, indexedScope);
   useLayoutEffect(
     () => rowFocus.reconcile(ordered, selected),
     [rowFocus, ordered, selected],
@@ -916,6 +966,9 @@ export function TicketList({
       bindRow(id, node) {
         if (node) rows.current.set(id, node);
         else rows.current.delete(id);
+      },
+      getListed() {
+        return latest.current.sticky.tickets;
       },
       open(reference, options) {
         latest.current.onOpen(reference, options);
@@ -1240,7 +1293,7 @@ export function TicketList({
                 unreadUpdate={
                   !ticket.trashed && unreadUpdates.has(ticket.reference)
                 }
-                scope={scope}
+                scope={indexedScope}
                 hideContext={hideContext}
                 simple={simple}
                 navigator={navigator}
@@ -1256,7 +1309,6 @@ export function TicketList({
                 prAttention={prAttention}
                 tags={tags}
                 menu={menu}
-                listed={sticky.tickets}
                 rowAction={rowAction}
                 arriving={arriving}
                 order={order}

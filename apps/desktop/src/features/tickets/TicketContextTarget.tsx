@@ -41,6 +41,7 @@ export function TicketContextTarget({
   onOpen,
   bulk,
   listed = [],
+  getListed,
   open = false,
   ring = "row",
   onChooseStatus,
@@ -55,6 +56,8 @@ export function TicketContextTarget({
   bulk?: BulkEdit;
   /** The tickets the list shows, for the bulk menu's counts. */
   listed?: BrowseTicket[];
+  /** Deferred reader for `listed` so list rows keep stable memo props. */
+  getListed?: () => BrowseTicket[];
   /** The ticket is open in the detail pane. */
   open?: boolean;
   ring?: ContextRing;
@@ -105,7 +108,7 @@ export function TicketContextTarget({
           <LazyTicketContextMenuBody
             showBulk={showBulk}
             bulk={bulk}
-            listed={listed}
+            listed={getListed ? getListed() : listed}
             ticket={ticket}
             projects={projects}
             plans={plans}

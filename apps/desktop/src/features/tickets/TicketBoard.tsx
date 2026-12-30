@@ -93,6 +93,7 @@ import {
   type RecordClickOptions,
 } from "@/features/tabs/record-tab-navigation";
 import { ColumnStarts } from "@/features/workflow/Starts";
+import { useStarts } from "@/features/workflow/use-starts";
 import { StatusIcon } from "./StatusIcon";
 import { AssignedFace } from "./AgentPicker";
 import { assignedName } from "./agent-picking";
@@ -413,6 +414,7 @@ export function TicketBoard({
   const oneProject = projectById.get(workspace.navigation.project);
   const singleStartScope =
     Boolean(oneProject) || workspace.navigation.project === "unlinked";
+  const boardStarts = useStarts(singleStartScope);
   const source = workspace.board.source ?? builtInBoardColumns;
   const ownColumns = Boolean(source.defaultColumn);
   // A kind without a status of the Project has a column only while it has tickets.
@@ -1092,6 +1094,8 @@ export function TicketBoard({
                           <ColumnStarts
                             projectId={oneProject?.id ?? null}
                             column={{ id: status, kind }}
+                            automations={boardStarts.automations}
+                            agents={boardStarts.agents}
                           />
                         )}
                         {allowed === false && (

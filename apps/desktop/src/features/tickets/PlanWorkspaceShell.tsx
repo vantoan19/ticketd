@@ -17,6 +17,8 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type Dispatch,
+  type SetStateAction,
 } from "react";
 import { cn } from "cn";
 import { setPreference, usePreferences } from "@/lib/preferences";
@@ -27,7 +29,10 @@ import { PlanEmptyState } from "@/features/plans/PlanEmptyState";
 import { PlanHeader, type PlanMode } from "@/features/plans/PlanHeader";
 import { usePlanHeaderState } from "@/features/plans/usePlanHeaderState";
 import { PlanSideContext } from "@/features/discussions/plan-side";
-import type { PlanOverviewPane } from "@/features/plans/PlanOverview";
+import {
+  PlanOverview,
+  type PlanOverviewPane,
+} from "@/features/plans/PlanOverview";
 import { usePlanLastLook } from "@/features/plans/plan-last-look";
 import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overview-work";
 import { usePlanView } from "@/features/plans/usePlanView";
@@ -95,9 +100,6 @@ const PlanDetailsSidebar = lazyView(() =>
 const PlanFlow = lazyView(() =>
   import("@/features/plans/PlanFlow").then((module) => module.PlanFlow),
 );
-const PlanOverview = lazyView(() =>
-  import("@/features/plans/PlanOverview").then((module) => module.PlanOverview),
-);
 
 const STACK_MIN_WIDTH = 880;
 const BESIDE_THREE_MIN_WIDTH = 1180;
@@ -121,7 +123,13 @@ export function PlanWorkspaceShell({
   onCreate,
   projectNotice,
   scopedPlan,
-}: TicketWorkspaceViewProps & { scopedPlan: Plan }) {
+  overviewPanes,
+  setOverviewPanes,
+}: TicketWorkspaceViewProps & {
+  scopedPlan: Plan;
+  overviewPanes: Record<string, PlanOverviewPane>;
+  setOverviewPanes: Dispatch<SetStateAction<Record<string, PlanOverviewPane>>>;
+}) {
   const { selected, setSelected, clearMention, expanded, setExpanded } =
     workspace;
   const displayedSelection = selected;
@@ -132,9 +140,6 @@ export function PlanWorkspaceShell({
 
   const { openTickets } = usePreferences();
   const [narrowDetail, setNarrowDetail] = useState(false);
-  const [overviewPanes, setOverviewPanes] = useState<
-    Record<string, PlanOverviewPane>
-  >({});
   const listRef = useRef<HTMLElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const planMainRef = useRef<HTMLDivElement>(null);
@@ -1151,9 +1156,7 @@ export function PlanWorkspaceShell({
                                     {listContent}
                                   </div>
                                 </div>
-                                <div id="detail" style={{ display: "none" }}>
-                                  {detailContent}
-                                </div>
+                                <div id="detail">{detailContent}</div>
                               </div>
                             )}
                           </AttachmentOpenInPane.Provider>

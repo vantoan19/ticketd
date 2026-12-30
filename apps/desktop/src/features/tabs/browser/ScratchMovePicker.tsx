@@ -33,9 +33,7 @@ export function ScratchMovePicker({
         const matching = chats.filter(
           (item) => !query || searchMatch(item.title, query) !== null,
         );
-        for (const item of query
-          ? matching
-          : matching.slice(0, RECENT_CHATS)) {
+        for (const item of query ? matching : matching.slice(0, RECENT_CHATS)) {
           found.push({
             kind: "chat",
             key: `chat:${item.id}`,

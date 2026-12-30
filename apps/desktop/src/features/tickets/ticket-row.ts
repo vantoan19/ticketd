@@ -12,6 +12,8 @@ export type RowScope = {
   showProject: boolean;
   plans: { id: string; name: string }[];
   projects: { id: string; name: string }[];
+  planById?: ReadonlyMap<string, string>;
+  projectById?: ReadonlyMap<string, string>;
 };
 
 export type Readiness =
@@ -99,16 +101,20 @@ export function rowContextItem(
       kind: "subticket",
       label: `Subticket of ${ticket.parent.reference}${ticket.parent.trashed ? " (trashed)" : ""}`,
     };
-  const plan =
+  const planName =
     scope.showPlan && ticket.plan_id
-      ? scope.plans.find((item) => item.id === ticket.plan_id)
+      ? scope.planById
+        ? scope.planById.get(ticket.plan_id)
+        : scope.plans.find((item) => item.id === ticket.plan_id)?.name
       : undefined;
-  if (plan) return { kind: "plan", label: plan.name };
-  const project =
+  if (planName) return { kind: "plan", label: planName };
+  const projectName =
     scope.showProject && ticket.project_id
-      ? scope.projects.find((item) => item.id === ticket.project_id)
+      ? scope.projectById
+        ? scope.projectById.get(ticket.project_id)
+        : scope.projects.find((item) => item.id === ticket.project_id)?.name
       : undefined;
-  return project ? { kind: "project", label: project.name } : null;
+  return projectName ? { kind: "project", label: projectName } : null;
 }
 
 /** Fit whole pills, reserving the actual count width whenever tags remain. */

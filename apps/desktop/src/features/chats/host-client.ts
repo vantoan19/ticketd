@@ -5,6 +5,7 @@ import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { g, type GuardLike } from "@/lib/wire-guard";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
+import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import {
   ChatError,
   openRequestSchema,
@@ -229,12 +230,118 @@ const bootHarnessInfoSchema = g.object({
   ),
 });
 
-const SYNC_SUBSCRIPTIONS = new Set<string>([
-  "subscribe",
+const LAZY_SYNC_SUBSCRIPTIONS = [
   "onHarnessSnapshot",
   "onHarnessReadiness",
   "onDroppedFiles",
-]);
+] as const;
+
+const LAZY_ASYNC_METHODS = [
+  "listChats",
+  "harnesses",
+  "harnessSnapshots",
+  "refreshHarnessTarget",
+  "trackCodexAccounts",
+  "codexAccounts",
+  "codexDefaultAccount",
+  "setCodexDefaultAccount",
+  "removeCodexAccount",
+  "retryCodexCleanup",
+  "pendingCodexCleanup",
+  "codexAccountReady",
+  "signInToCodex",
+  "cancelCodexSignIn",
+  "harnessOptions",
+  "harnessSkills",
+  "pickFolder",
+  "listProjectFolders",
+  "projectFolder",
+  "folderProject",
+  "worktreeBranchChoices",
+  "worktreeFolders",
+  "folderUse",
+  "createChat",
+  "branchFromMessage",
+  "openChat",
+  "loadEarlier",
+  "send",
+  "agents",
+  "continueChat",
+  "startTicketAgent",
+  "previewContext",
+  "captureAttachment",
+  "captureDroppedFile",
+  "attachmentPreview",
+  "exportAttachment",
+  "queue",
+  "sharedNotes",
+  "folderFiles",
+  "removeQueued",
+  "reorderQueued",
+  "editQueued",
+  "checkQueueEdits",
+  "confirmQueueEdit",
+  "resumeQueue",
+  "sendQueuedNow",
+  "stop",
+  "stopSubAgent",
+  "stopBackgroundTask",
+  "backgroundTaskOutput",
+  "sendSubAgent",
+  "answer",
+  "resolveUncertain",
+  "checkAgain",
+  "scheduleContinue",
+  "cancelContinue",
+  "setFolder",
+  "rename",
+  "archive",
+  "unarchive",
+  "trash",
+  "restore",
+  "searchRecords",
+  "addLink",
+  "removeLink",
+  "setSubAgentTicketLink",
+  "resume",
+  "changeSetting",
+  "openFile",
+  "readLocalImage",
+  "fileDiff",
+  "stepOutput",
+  "openFolder",
+  "gitStatus",
+  "gitCommit",
+  "gitOpenPr",
+  "saveAsDocument",
+  "suggestions",
+  "markRead",
+  "markUnread",
+  "readThrough",
+  "setMuted",
+  "setPinned",
+] as const;
+
+let fullHostModule: typeof import("./host-client-full") | null = null;
+let loadingFullHostModule: Promise<typeof import("./host-client-full")> | null =
+  null;
+
+function loadFullHostModule(): Promise<typeof import("./host-client-full")> {
+  if (fullHostModule) return Promise.resolve(fullHostModule);
+  return (loadingFullHostModule ??= import("./host-client-full")
+    .then((module) => {
+      fullHostModule = module;
+      return module;
+    })
+    .catch((error: unknown) => {
+      loadingFullHostModule = null;
+      throw error;
+    }));
+}
+
+export function preloadFullHostChatClient(): Promise<void> {
+  return loadFullHostModule().then(() => {});
+}
 
 /**
  * The Chat screens' client over the desktop backend, which owns all execution.
@@ -286,40 +393,23 @@ export function createHostChatClient(
     };
   }
 
-  const boot: Pick<
-    ChatClient,
-    | "overview"
-    | "subscribeOverview"
-    | "listAttentionChats"
-    | "harnessCatalog"
-    | "onOpenRequested"
-    | "onQuitRequested"
-    | "answerQuit"
-    | "setNotify"
-  > = {
-    overview: async () => chatOverviewSchema.parse(await call("chat_overview")),
-    subscribeOverview: (listener) =>
-      subscribeTo("chat-overview", chatOverviewSchema, listener),
-    listAttentionChats: async (): Promise<AttentionChats> =>
-      bootAttentionChatsSchema.parse(await call("chat_list_attention")),
-    harnessCatalog: async (): Promise<HarnessInfo[]> =>
-      g.array(bootHarnessInfoSchema).parse(await call("chat_harness_catalog")),
-    onOpenRequested: (listener) =>
-      subscribeTo("chat-open-requested", openRequestSchema, listener),
-    onQuitRequested: (listener) =>
-      subscribeTo("chat-quit-requested", stoppingSchema, listener),
-    answerQuit: (quit) => run("chat_answer_quit", { quit }),
-    setNotify: (enabled) => run("chat_set_notify", { enabled }),
-  };
-
   let resolvedFull: ChatClient | null = null;
   let loadingFull: Promise<ChatClient> | null = null;
+  function getFullSync(): ChatClient | null {
+    if (resolvedFull) return resolvedFull;
+    if (fullHostModule) {
+      resolvedFull = fullHostModule.createFullHostChatClient(bridge);
+      return resolvedFull;
+    }
+    return null;
+  }
   function loadFull(): Promise<ChatClient> {
-    if (resolvedFull) return Promise.resolve(resolvedFull);
+    const sync = getFullSync();
+    if (sync) return Promise.resolve(sync);
     if (!loadingFull) {
-      loadingFull = import("./host-client-full")
+      loadingFull = loadFullHostModule()
         .then((module) => {
-          resolvedFull = module.createFullHostChatClient(bridge);
+          resolvedFull ??= module.createFullHostChatClient(bridge);
           return resolvedFull;
         })
         .catch((error: unknown) => {
@@ -330,68 +420,91 @@ export function createHostChatClient(
     return loadingFull;
   }
 
-  return new Proxy(boot as ChatClient, {
-    get(target, prop, receiver) {
-      if (typeof prop !== "string" || prop === "then") {
-        return Reflect.get(target, prop, receiver);
+  const client: Record<string, unknown> = {
+    overview: async () => chatOverviewSchema.parse(await call("chat_overview")),
+    subscribeOverview: (
+      listener: Parameters<ChatClient["subscribeOverview"]>[0],
+    ) => subscribeTo("chat-overview", chatOverviewSchema, listener),
+    listAttentionChats: async (): Promise<AttentionChats> =>
+      bootAttentionChatsSchema.parse(await call("chat_list_attention")),
+    harnessCatalog: async (): Promise<HarnessInfo[]> =>
+      g.array(bootHarnessInfoSchema).parse(await call("chat_harness_catalog")),
+    linkedTo: async (link: Parameters<ChatClient["linkedTo"]>[0]) =>
+      g
+        .array(bootChatSummarySchema)
+        .parse(await call("chat_linked_to", { link })),
+    ticketAgents: async (ticketId: string) =>
+      ticketAgentsSchema.parse(await call("chat_ticket_agents", { ticketId })),
+    dismissTicketWork: (id: string) => run("chat_dismiss_ticket_work", { id }),
+    onOpenRequested: (listener: Parameters<ChatClient["onOpenRequested"]>[0]) =>
+      subscribeTo("chat-open-requested", openRequestSchema, listener),
+    onQuitRequested: (listener: Parameters<ChatClient["onQuitRequested"]>[0]) =>
+      subscribeTo("chat-quit-requested", stoppingSchema, listener),
+    answerQuit: (quit: boolean) => run("chat_answer_quit", { quit }),
+    setNotify: (enabled: boolean) => run("chat_set_notify", { enabled }),
+    subscribe: (
+      id: string,
+      cursor: number,
+      listener: Parameters<ChatClient["subscribe"]>[2],
+      signal?: AbortSignal,
+    ) => {
+      const sync = getFullSync();
+      if (sync) {
+        return sync.subscribe(id, cursor, listener, signal);
       }
-      if (Object.prototype.hasOwnProperty.call(target, prop)) {
-        return target[prop as keyof typeof boot];
-      }
-      if (resolvedFull) {
-        return resolvedFull[prop as keyof ChatClient];
-      }
-      if (prop === "subscribe") {
-        return (
-          _id: string,
-          cursor: number,
-          listener: (change: { seq: number; kind: "resync" }) => void,
-        ) => {
-          // No full client has been loaded yet, so no openChat feed exists for this cursor.
-          let current = true;
-          queueMicrotask(() => {
-            if (current) listener({ seq: cursor + 1, kind: "resync" });
-          });
-          return () => {
-            current = false;
-          };
-        };
-      }
-      if (SYNC_SUBSCRIPTIONS.has(prop)) {
-        return (...args: unknown[]) => {
-          if (resolvedFull) {
-            const fn = resolvedFull[prop as keyof ChatClient] as (
-              ...callArgs: unknown[]
-            ) => () => void;
-            return fn(...args);
-          }
-          let cancelled = false;
-          let unsubscribe: (() => void) | undefined;
-          void loadFull().then(
-            (client) => {
-              if (cancelled) return;
-              const fn = client[prop as keyof ChatClient];
-              if (typeof fn === "function") {
-                unsubscribe = (fn as (...callArgs: unknown[]) => () => void)(
-                  ...args,
-                );
-              }
-            },
-            () => {},
-          );
-          return () => {
-            cancelled = true;
-            unsubscribe?.();
-          };
-        };
-      }
-      return async (...args: unknown[]) => {
-        const client = await loadFull();
-        const fn = client[prop as keyof ChatClient] as (
-          ...callArgs: unknown[]
-        ) => unknown;
-        return fn(...args);
+      let cancelled = false;
+      let unsubscribe: (() => void) | undefined;
+      void loadFull().then(
+        (full) => {
+          if (cancelled) return;
+          unsubscribe = full.subscribe(id, cursor, listener, signal);
+        },
+        () => {},
+      );
+      return () => {
+        cancelled = true;
+        unsubscribe?.();
       };
     },
-  });
+  };
+
+  for (const prop of LAZY_SYNC_SUBSCRIPTIONS) {
+    client[prop] = (...args: unknown[]) => {
+      const sync = getFullSync();
+      if (sync) {
+        const fn = sync[prop] as (...callArgs: unknown[]) => () => void;
+        return fn(...args);
+      }
+      let cancelled = false;
+      let unsubscribe: (() => void) | undefined;
+      void loadFull().then(
+        (full) => {
+          if (cancelled) return;
+          const fn = full[prop] as (...callArgs: unknown[]) => () => void;
+          unsubscribe = fn(...args);
+        },
+        () => {},
+      );
+      return () => {
+        cancelled = true;
+        unsubscribe?.();
+      };
+    };
+  }
+
+  for (const prop of LAZY_ASYNC_METHODS) {
+    client[prop] = (...args: unknown[]) => {
+      const sync = getFullSync();
+      if (sync) {
+        const fn = sync[prop] as (...callArgs: unknown[]) => unknown;
+        return fn(...args);
+      }
+      return loadFull().then((full) => {
+        const fn = full[prop] as (...callArgs: unknown[]) => unknown;
+        return fn(...args);
+      });
+    };
+  }
+
+  return client as unknown as ChatClient;
 }

@@ -278,10 +278,7 @@ export function NoteCanvas({
         width: Math.round(
           Math.min(
             560,
-            Math.max(
-              160,
-              note.width + (event.clientX - down.clientX) / zoom,
-            ),
+            Math.max(160, note.width + (event.clientX - down.clientX) / zoom),
           ),
         ),
       },

@@ -56,7 +56,11 @@ import {
   type SettingsSectionId,
 } from "@/features/settings/settings-routes";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
-import { client, type ContextGraph as GraphData } from "@/lib/api/client";
+import {
+  client,
+  preloadClientLazy,
+  type ContextGraph as GraphData,
+} from "@/lib/api/client";
 import { countsClient, type SidebarCounts } from "@/lib/api/counts";
 import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
 import { LazyTicketPage } from "@/features/tickets/LazyTicketPage";
@@ -227,14 +231,16 @@ const CommandPalette = lazyView(() =>
   import("./CommandPalette").then((module) => module.CommandPalette),
 );
 const ContextGraph = lazyView(() =>
-  import("@/features/documents/ContextGraph").then(
-    (module) => module.ContextGraph,
-  ),
+  Promise.all([
+    import("@/features/documents/ContextGraph"),
+    preloadClientLazy(),
+  ]).then(([module]) => module.ContextGraph),
 );
 const WorkspaceGraph = lazyView(() =>
-  import("@/features/documents/WorkspaceGraph").then(
-    (module) => module.WorkspaceGraph,
-  ),
+  Promise.all([
+    import("@/features/documents/WorkspaceGraph"),
+    preloadClientLazy(),
+  ]).then(([module]) => module.WorkspaceGraph),
 );
 const Documents = lazyView(() =>
   import("@/features/documents/Documents").then((module) => module.Documents),

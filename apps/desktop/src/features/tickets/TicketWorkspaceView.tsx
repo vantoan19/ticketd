@@ -20,7 +20,9 @@ import { createPortal } from "react-dom";
 import { cn } from "cn";
 import { lazyView } from "@/app/lazy-view";
 import { useVisited } from "@/hooks/use-visited";
+import type { PlanOverviewPane } from "@/features/plans/PlanOverview";
 import { usePreferences } from "@/lib/preferences";
+import { preloadPlansLazy } from "@/lib/api/plans";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 import {
   usePaneMotion,
@@ -51,7 +53,9 @@ const ChatDetail = lazy(() =>
 );
 
 export const LazyPlanWorkspaceShell = lazyView(() =>
-  import("./PlanWorkspaceShell").then((module) => module.PlanWorkspaceShell),
+  Promise.all([import("./PlanWorkspaceShell"), preloadPlansLazy()]).then(
+    ([module]) => module.PlanWorkspaceShell,
+  ),
 );
 
 /** Split mode is measured on the content panel; below 880px the ticket replaces its list. */
@@ -64,6 +68,8 @@ const LIST_PANEL_STYLE = {
   display: "flex",
   flexDirection: "column",
 } as const;
+
+const portalSavedFocus = new WeakMap<HTMLElement, HTMLElement>();
 
 /**
  * Attaches a persistent portal host into the active list slot so switching
@@ -78,14 +84,36 @@ function PortalSlot({ host }: { host: HTMLElement }) {
     const scroller = host.querySelector<HTMLElement>(".ticket-scroll");
     const savedTop = scroller?.scrollTop ?? 0;
     const savedLeft = scroller?.scrollLeft ?? 0;
+    const focused =
+      (document.activeElement instanceof HTMLElement &&
+        host.contains(document.activeElement) &&
+        document.activeElement) ||
+      portalSavedFocus.get(host) ||
+      null;
+    portalSavedFocus.delete(host);
     if (host.parentElement !== slot) {
       slot.appendChild(host);
+    }
+    if (
+      focused &&
+      host.contains(focused) &&
+      document.activeElement !== focused
+    ) {
+      focused.focus({ preventScroll: true });
     }
     if (scroller && (savedTop || savedLeft)) {
       scroller.scrollTop = savedTop;
       scroller.scrollLeft = savedLeft;
       markProgrammaticScroll(scroller);
     }
+    return () => {
+      if (
+        document.activeElement instanceof HTMLElement &&
+        host.contains(document.activeElement)
+      ) {
+        portalSavedFocus.set(host, document.activeElement);
+      }
+    };
   }, [host]);
   return <div ref={slotRef} style={{ display: "contents" }} />;
 }
@@ -124,6 +152,9 @@ export type TicketWorkspaceViewProps = {
  * modes between them, including where focus lands when the mode changes.
  */
 export function TicketWorkspaceView(props: TicketWorkspaceViewProps) {
+  const [overviewPanes, setOverviewPanes] = useState<
+    Record<string, PlanOverviewPane>
+  >({});
   const planScope =
     !props.inbox && !props.workspace.trash
       ? props.workspace.navigation.plan
@@ -132,7 +163,14 @@ export function TicketWorkspaceView(props: TicketWorkspaceViewProps) {
     ? props.workspace.plans.find((item) => item.id === planScope)
     : undefined;
   if (scopedPlan) {
-    return <LazyPlanWorkspaceShell {...props} scopedPlan={scopedPlan} />;
+    return (
+      <LazyPlanWorkspaceShell
+        {...props}
+        scopedPlan={scopedPlan}
+        overviewPanes={overviewPanes}
+        setOverviewPanes={setOverviewPanes}
+      />
+    );
   }
   return <TicketOnlyWorkspaceView {...props} />;
 }
@@ -632,6 +670,7 @@ function TicketOnlyWorkspaceView({
   const listContent = inbox ?? (
     <TicketListPane
       visible={!hidden && !expanded && !narrowTicket}
+      navigator={false}
       {...(coldStartSkeleton !== undefined && { coldStartSkeleton })}
       {...(holdColdSkeleton !== undefined && { holdColdSkeleton })}
       {...(onColdStartSkeletonDone && { onColdStartSkeletonDone })}
@@ -756,9 +795,7 @@ function TicketOnlyWorkspaceView({
                   <div id="list" style={LIST_PANEL_STYLE}>
                     <div style={{ display: "contents" }}>{listSlot}</div>
                   </div>
-                  <div id="detail" style={{ display: "none" }}>
-                    {detailContent}
-                  </div>
+                  <div id="detail">{detailContent}</div>
                 </div>
               )}
             </div>

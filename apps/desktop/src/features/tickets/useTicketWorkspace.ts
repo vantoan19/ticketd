@@ -1166,9 +1166,11 @@ export function useTicketWorkspace(
       ? blockedCountRead
       : 0
     : undefined;
+  const sourceCountsNeeded =
+    !trash && (configuredSources.length > 0 || source !== "all");
   const sourceCountsState = useRead(
     sourceCountsRead,
-    trash ? skip : filterArgs,
+    sourceCountsNeeded ? filterArgs : skip,
     { active, keepPreviousData: true },
   );
   const scopeTotalState = useRead(
@@ -1247,7 +1249,9 @@ export function useTicketWorkspace(
     : layout === "board"
       ? boardCounts
       : (statusCountsState.value ?? null);
-  const sourceCounts = trash ? null : (sourceCountsState.value ?? null);
+  const sourceCounts = sourceCountsNeeded
+    ? (sourceCountsState.value ?? null)
+    : null;
   // How many tickets the scope holds without search or filters; null while
   // nothing is narrowing it.
   const scopeTotal =
@@ -1337,7 +1341,7 @@ export function useTicketWorkspace(
         ...(trash
           ? []
           : [
-              sourceCountsState.retry(),
+              ...(sourceCountsNeeded ? [sourceCountsState.retry()] : []),
               ...(!scoped ? [scopeTotalState.retry()] : []),
             ]),
       ]);
@@ -1350,7 +1354,7 @@ export function useTicketWorkspace(
         ? []
         : [
             statusCountsState.retry(),
-            sourceCountsState.retry(),
+            ...(sourceCountsNeeded ? [sourceCountsState.retry()] : []),
             ...(!scoped ? [scopeTotalState.retry()] : []),
           ]),
     ]);
@@ -1362,6 +1366,7 @@ export function useTicketWorkspace(
     retryBoardFailed,
     ticketListState,
     trash,
+    sourceCountsNeeded,
     statusCountsState,
     sourceCountsState,
     scoped,

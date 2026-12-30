@@ -960,9 +960,7 @@ export function PlanFlow({
                   <FlowCard
                     key={item.reference}
                     item={item}
-                    agents={
-                      liveAgentsByRef.get(item.reference) ?? EMPTY_AGENTS
-                    }
+                    agents={liveAgentsByRef.get(item.reference) ?? EMPTY_AGENTS}
                     selected={current === item}
                     adjacent={adjacent.has(item)}
                     tabStop={current === item}
