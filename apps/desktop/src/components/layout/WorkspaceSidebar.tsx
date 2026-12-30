@@ -53,7 +53,7 @@ import {
 import { SidebarAgents } from "@/features/agents/SidebarAgents";
 import type { AgentRoute } from "@/features/agents/route";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
-import { lazyView } from "@/app/lazy-view";
+import { lazyView } from "@/lib/lazy-view";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import type {
   CollapsedGroupEntry,
@@ -80,7 +80,8 @@ const LazySidebarNavRows = lazyView(() =>
   ),
 );
 
-const preloadSidebarNavRows = () => LazySidebarNavRows.preload();
+const preloadSidebarNavRows = () =>
+  LazySidebarNavRows.isLoaded() ? undefined : LazySidebarNavRows.preload();
 
 function CollapsedGroupMenuFallback({
   label,
@@ -554,6 +555,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         data-collapsed={collapsed || undefined}
         data-more-below={moreBelow || undefined}
         closeOnAction
+        mobileSheetDescription="Workspace views, projects, and Plans."
       >
         <SidebarHeader
           className="sidebar-header"

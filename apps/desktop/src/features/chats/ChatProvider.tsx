@@ -47,6 +47,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   } | null>(null);
   const { notifyChats } = usePreferences();
   const [quitting, setQuitting] = useState<Stopping | null>(null);
+  const [lastQuitting, setLastQuitting] = useState<Stopping | null>(null);
 
   useEffect(() => {
     const stopQuit = client.onQuitRequested((stopping) => {
@@ -54,6 +55,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (stopping.chats + stopping.runs === 0) void client.answerQuit(true);
       else {
         void LazyChatQuitDialog.preload().catch(() => {});
+        setLastQuitting(stopping);
         setQuitting(stopping);
       }
     });
@@ -146,8 +148,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             </TicketAgentDigestContext>
             <SelectionAddToChat />
             <SelectionContextMenu />
-            {quitting && (
-              <LazyChatQuitDialog quitting={quitting} onAnswer={answerQuit} />
+            {lastQuitting && (
+              <LazyChatQuitDialog
+                open={quitting !== null}
+                quitting={lastQuitting}
+                onAnswer={answerQuit}
+              />
             )}
           </ChatFeatureContext>
         </ChatRequestsContext>

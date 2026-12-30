@@ -13,7 +13,12 @@ const LazyPlanRowMenuHost = lazyView(() =>
 );
 
 const preloadPlanRowMenu = () =>
-  Promise.all([LazyPlanRowMenuBody.preload(), LazyPlanRowMenuHost.preload()]);
+  LazyPlanRowMenuBody.isLoaded() && LazyPlanRowMenuHost.isLoaded()
+    ? undefined
+    : Promise.all([
+        LazyPlanRowMenuBody.preload(),
+        LazyPlanRowMenuHost.preload(),
+      ]);
 
 /**
  * A Plan card or sidebar item that opens the Plan's shared actions on

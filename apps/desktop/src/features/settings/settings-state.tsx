@@ -266,8 +266,8 @@ export function SettingsStateProvider({
   // Once every step has been ticked, the checklist is finished for good.
   const { setupHidden, setupFinished } = usePreferences();
   useEffect(() => {
-    if (setup?.complete && !setupFinished) setPreference("setupFinished", true);
-  }, [setup?.complete, setupFinished]);
+    if (setup.complete && !setupFinished) setPreference("setupFinished", true);
+  }, [setup.complete, setupFinished]);
   // The row leaves the sidebar when Settings is closed after finishing, not
   // under the person's eyes: whether it was finished or hidden is read as Settings opens.
   const [wasActive, setWasActive] = useState(active);

@@ -295,19 +295,12 @@ struct MetaCache {
     listed_records: HashSet<String>,
     /// Folders whose attachment listing has populated `entries`.
     listed_attachments: HashSet<String>,
-    /// Folders just created by this client (`create_folder` returned 200) and not yet listed,
-    /// so every subfolder is known empty with no delete markers.
+    /// Folders just created by this client (`ensure_folder` returned 200) and not yet listed,
+    /// where no external delete marker can exist for newly created keys.
     fresh_folders: HashSet<String>,
-    /// `(folder, subfolder_name)` pairs whose full `ListObjectVersions` listing has populated
-    /// both `entries` and `deleted_identities` (subfolders absent from `ListObjectsV2` could
-    /// still hold delete markers and are intentionally omitted here).
-    listed_subfolders: HashSet<(String, String)>,
     entries: HashMap<(String, RemoteKey), CachedMeta>,
-    /// Latest delete marker `(version_id, modified)` for keys whose newest entry in the listing
-    /// was a delete marker, so a 1-RTT create assigns the exact file identity S3 holds.
-    deleted_identities: HashMap<(String, RemoteKey), (String, String)>,
     /// Keys whose cached metadata was evicted after an unexpected or failed operation; their
-    /// absence or delete-marker identity cannot be assumed until a fresh listing or write.
+    /// absence cannot be assumed in a fresh folder until a fresh listing or write.
     uncertain: HashSet<(String, RemoteKey)>,
 }
 
@@ -318,13 +311,6 @@ impl MetaCache {
         } else {
             self.listed_records.contains(folder)
         }
-    }
-
-    fn is_subfolder_known(&self, folder: &str, kind: RemoteKind) -> bool {
-        self.fresh_folders.contains(folder)
-            || self
-                .listed_subfolders
-                .contains(&(folder.to_owned(), subfolder(kind).to_owned()))
     }
 }
 
@@ -495,13 +481,7 @@ impl<'a> S3Remote<'a> {
         cache.listed_attachments.remove(folder);
         cache.fresh_folders.remove(folder);
         cache
-            .listed_subfolders
-            .retain(|(cached_folder, _)| cached_folder != folder);
-        cache
             .entries
-            .retain(|(cached_folder, _), _| cached_folder != folder);
-        cache
-            .deleted_identities
             .retain(|(cached_folder, _), _| cached_folder != folder);
         cache
             .uncertain
@@ -512,8 +492,6 @@ impl<'a> S3Remote<'a> {
     fn cache_listing(
         &self,
         folder: &str,
-        base: &str,
-        scanned_subfolders: &[String],
         seen: &BTreeMap<RemoteKey, Seen>,
         include_attachments: bool,
     ) {
@@ -522,17 +500,6 @@ impl<'a> S3Remote<'a> {
         cache.listed_records.insert(folder.to_owned());
         if include_attachments {
             cache.listed_attachments.insert(folder.to_owned());
-        }
-        cache.listed_subfolders.retain(|(cached_folder, sub)| {
-            cached_folder != folder
-                || (!include_attachments && sub == subfolder(RemoteKind::Attachment))
-        });
-        for prefix in scanned_subfolders {
-            if let Some(sub) = prefix.strip_prefix(base).and_then(|s| s.strip_suffix('/')) {
-                cache
-                    .listed_subfolders
-                    .insert((folder.to_owned(), sub.to_owned()));
-            }
         }
         cache.entries.retain(|(cached_folder, key), _| {
             if cached_folder != folder
@@ -543,28 +510,12 @@ impl<'a> S3Remote<'a> {
             seen.get(key)
                 .is_some_and(|entry| entry.newest.content.is_some())
         });
-        cache.deleted_identities.retain(|(cached_folder, key), _| {
-            if cached_folder != folder
-                || (!include_attachments && key.kind == RemoteKind::Attachment)
-            {
-                return true;
-            }
-            seen.get(key)
-                .is_some_and(|entry| entry.newest.content.is_none())
-        });
         cache.uncertain.retain(|(cached_folder, key)| {
             cached_folder != folder || (!include_attachments && key.kind == RemoteKind::Attachment)
         });
         for (key, entry) in seen {
             let cache_key = (folder.to_owned(), key.clone());
             let Some(content) = entry.newest.content.as_ref() else {
-                cache.deleted_identities.insert(
-                    cache_key,
-                    (
-                        entry.newest.version_id.clone(),
-                        entry.newest.modified.clone(),
-                    ),
-                );
                 continue;
             };
             let (file_id, created) = entry.marker.as_ref().map_or_else(
@@ -596,7 +547,6 @@ impl<'a> S3Remote<'a> {
         let mut cache = lock(&self.cached_meta);
         let cache_key = (folder.to_owned(), key.clone());
         cache.entries.remove(&cache_key);
-        cache.deleted_identities.remove(&cache_key);
         cache.uncertain.insert(cache_key);
     }
 
@@ -613,10 +563,9 @@ impl<'a> S3Remote<'a> {
             return;
         }
         let cache_key = (folder.to_owned(), key.clone());
-        cache.deleted_identities.remove(&cache_key);
-        cache.uncertain.remove(&cache_key);
         match etag.filter(|etag| !etag.is_empty()) {
             Some(etag) => {
+                cache.uncertain.remove(&cache_key);
                 cache.entries.insert(
                     cache_key,
                     CachedMeta {
@@ -631,6 +580,7 @@ impl<'a> S3Remote<'a> {
             }
             None => {
                 cache.entries.remove(&cache_key);
+                cache.uncertain.insert(cache_key);
             }
         }
     }
@@ -1169,14 +1119,18 @@ impl<'a> S3Remote<'a> {
                 }
             }
         } else {
-            let known_absent = {
+            // Restrict 1-RTT `If-None-Match: *` creates strictly to folders freshly created by
+            // `ensure_folder` in this session. On a listed shared bucket, another client could
+            // create and delete a key between listing and writing, in which case `If-None-Match: *`
+            // would succeed without revealing the delete marker's `(version_id, modified)` identity.
+            let known_fresh_absent = {
                 let cache = lock(&self.cached_meta);
                 let cache_key = (folder.to_owned(), key.clone());
-                cache.is_subfolder_known(folder, key.kind)
+                cache.fresh_folders.contains(folder)
                     && !cache.entries.contains_key(&cache_key)
                     && !cache.uncertain.contains(&cache_key)
             };
-            if known_absent {
+            if known_fresh_absent {
                 let headers = [
                     ("content-type", content_type(key.kind).to_owned()),
                     (
@@ -1206,22 +1160,19 @@ impl<'a> S3Remote<'a> {
                                 return Err(error);
                             }
                         };
-                        let (file_id, created) = lock(&self.cached_meta)
-                            .deleted_identities
-                            .remove(&(folder.to_owned(), key.clone()))
-                            .unwrap_or_else(|| (FIRST_FILE.to_owned(), FIRST_FILE_TIME.to_owned()));
                         let file = RemoteFile {
                             key: key.clone(),
                             name: file_name(key),
                             version,
                             size,
-                            file_id,
-                            created,
+                            file_id: FIRST_FILE.to_owned(),
+                            created: FIRST_FILE_TIME.to_owned(),
                         };
                         self.update_cached_meta(folder, key, &file, response.header("etag"), hash);
                         return Ok(file);
                     }
                     412 => {
+                        lock(&self.cached_meta).fresh_folders.remove(folder);
                         self.evict_cached_meta(folder, key);
                     }
                     409 => {
@@ -1541,7 +1492,7 @@ impl RemoteStorage for S3Remote<'_> {
         })?;
         let seen = self.list_versions_subfolders(folder, &base, &subfolders)?;
         lock(&self.known).insert(folder.to_owned());
-        self.cache_listing(folder, &base, &subfolders, &seen, true);
+        self.cache_listing(folder, &seen, true);
         Ok(finalize_seen(seen))
     }
 
@@ -1583,7 +1534,7 @@ impl RemoteStorage for S3Remote<'_> {
         })?;
         let seen = self.list_versions_subfolders(folder, &base, &subfolders)?;
         lock(&self.known).insert(folder.to_owned());
-        self.cache_listing(folder, &base, &subfolders, &seen, false);
+        self.cache_listing(folder, &seen, false);
         Ok(finalize_seen(seen))
     }
 

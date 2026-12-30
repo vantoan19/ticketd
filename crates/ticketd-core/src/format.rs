@@ -209,6 +209,7 @@ fn run_migrations(
         ordered,
         selected,
         Some(&mut after_step),
+        false,
     )
 }
 
@@ -439,11 +440,16 @@ fn run_migrations_inner(
     ordered: &[&named::Migration],
     selected: Option<&BTreeSet<String>>,
     mut after_step: Option<AfterStep<'_>>,
+    defer_triggers: bool,
 ) -> Result<(), Error> {
     // Schema51 rebuilds the parent attachment table without cascading into
     // reference/retention rows. Validate all foreign keys before committing.
     connection.pragma_update(None, "foreign_keys", "OFF")?;
-    let defer = from == 0 && target == FORMAT_VERSION && selected.is_none() && after_step.is_none();
+    let defer = defer_triggers
+        && from == 0
+        && target == FORMAT_VERSION
+        && selected.is_none()
+        && after_step.is_none();
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if defer {
         begin_deferred_triggers(&transaction)?;
@@ -502,17 +508,14 @@ fn run_migrations_inner(
         }
         transaction.pragma_update(None, "user_version", FORMAT_VERSION)?;
     }
-    if !defer {
-        let violations: i64 =
-            transaction.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
-                r.get(0)
-            })?;
-        if violations != 0 {
-            return Err(Error::Attachment(
-                "migration would invalidate existing references; preserved pre-migration backup"
-                    .into(),
-            ));
-        }
+    let violations: i64 =
+        transaction.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })?;
+    if violations != 0 {
+        return Err(Error::Attachment(
+            "migration would invalidate existing references; preserved pre-migration backup".into(),
+        ));
     }
     transaction.commit()?;
     connection.pragma_update(None, "foreign_keys", "ON")?;
@@ -545,6 +548,7 @@ impl Schema {
             ordered,
             selected,
             None,
+            true,
         )?;
         Ok(connection)
     }

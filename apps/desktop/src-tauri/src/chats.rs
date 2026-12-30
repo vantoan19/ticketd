@@ -1423,7 +1423,6 @@ struct ChatLocalSurroundings {
     background_restart_notice: Vec<String>,
     editable_message_ids: Vec<String>,
     frozen_workflow_guide: ticketd_core::ChatWorkflowGuideView,
-    automation_ended_without_work: bool,
     queue: Vec<chat_view::Queued>,
 }
 
@@ -1435,9 +1434,27 @@ impl ChatLocalSurroundings {
             background_restart_notice: around.background_restart_notice.clone(),
             editable_message_ids: around.editable_message_ids.clone(),
             frozen_workflow_guide: around.frozen_workflow_guide.clone(),
-            automation_ended_without_work: around.automation_ended_without_work,
             queue: around.queue.clone(),
         }
+    }
+}
+
+struct PostCreateBindings<'a> {
+    first: &'a str,
+    home: Option<AgentHomeStart>,
+    notes: &'a [String],
+    board: Option<&'a str>,
+    follows: Option<participation::Follows>,
+    today: Option<&'a today::TodayDispatch>,
+}
+
+impl PostCreateBindings<'_> {
+    fn is_empty(&self) -> bool {
+        self.home.is_none()
+            && self.notes.is_empty()
+            && self.board.is_none()
+            && self.follows.is_none()
+            && self.today.is_none()
     }
 }
 
@@ -1537,12 +1554,13 @@ impl Chats {
                 }
                 _ => None,
             };
+            let automation_ended_without_work =
+                workspace.automation_chat_ended_without_work(&chat.id)?;
             let (
                 first_line,
                 background_restart_notice,
                 editable_message_ids,
                 frozen_workflow_guide,
-                automation_ended_without_work,
                 queue,
             ) = if let Some(local) = reused_local {
                 (
@@ -1550,7 +1568,6 @@ impl Chats {
                     local.background_restart_notice,
                     local.editable_message_ids,
                     local.frozen_workflow_guide,
-                    local.automation_ended_without_work,
                     local.queue,
                 )
             } else {
@@ -1566,15 +1583,12 @@ impl Chats {
                     .collect();
                 editable_message_ids.sort();
                 let frozen_workflow_guide = workspace.chat_workflow_guide_view(&chat.id)?;
-                let automation_ended_without_work =
-                    workspace.automation_chat_ended_without_work(&chat.id)?;
                 let queue = visible_queue(workspace.chat_queue(&chat.id)?, live);
                 (
                     first_line,
                     background_restart_notice,
                     editable_message_ids,
                     frozen_workflow_guide,
-                    automation_ended_without_work,
                     queue,
                 )
             };
@@ -2461,8 +2475,8 @@ impl Chats {
     }
 
     /// Reads what closing the window needs in a single Workspace checkout:
-    /// `(stopping, automations_on, continues_scheduled)`.
-    pub fn close_check(&self) -> (Stopping, bool, bool) {
+    /// `(stopping, keeps_running_flags)`.
+    pub fn close_check(&self) -> (Stopping, bool) {
         let mut live = self
             .started_host()
             .map(|host| host.stopping_chat_ids())
@@ -2480,8 +2494,7 @@ impl Chats {
                 chats: live.len(),
                 runs: flags.going_runs,
             },
-            flags.automations_on,
-            flags.continues_scheduled,
+            flags.automations_on || flags.continues_scheduled || flags.weekday_planning_enabled,
         )
     }
 
@@ -2503,6 +2516,11 @@ impl Chats {
             },
             flags.automations_on || flags.continues_scheduled || flags.weekday_planning_enabled,
         )
+    }
+
+    /// Clears cached local Codex account display names after account mutations.
+    pub(crate) fn invalidate_codex_account_names(&self) {
+        invalidate_codex_account_names(&self.codex_accounts);
     }
 
     /// The last overview counts built, without touching SQLite.
@@ -2637,14 +2655,15 @@ impl Chats {
 
     fn refresh_projects_in(&self, workspace: &Workspace) -> Outcome<bool> {
         let projects = workspace.list_projects()?;
-        self.projects_loaded.store(true, Ordering::Release);
-        Ok(self.projects.send_if_modified(|previous| {
+        let changed = self.projects.send_if_modified(|previous| {
             if **previous == projects {
                 return false;
             }
             *previous = Arc::new(projects);
             true
-        }))
+        });
+        self.projects_loaded.store(true, Ordering::Release);
+        Ok(changed)
     }
 
     fn publish_agent_answers_in(&self, workspace: &mut Workspace) {
@@ -3520,7 +3539,7 @@ impl Chats {
         live: &HashMap<String, ChatLive>,
         include_rows: bool,
     ) -> Outcome<OverviewDigestResult> {
-        let projects = self.projects.borrow().clone();
+        let projects = self.projects_for(workspace)?;
         // Read first: a write after it is caught by the next call.
         let (generation, sequence) = workspace.chat_change_cursor()?;
         let today = workspace.today_chat_rows()?;
@@ -4348,17 +4367,19 @@ impl Chats {
 
     // Single-checkout helper consolidating all post-create bindings (ticket start,
     // follow links, Today todo link, and first-message preparation).
-    #[allow(clippy::too_many_arguments)]
     fn apply_post_create_bindings(
         workspace: &mut Workspace,
-        first: &str,
         chat_id: &str,
-        home: Option<AgentHomeStart>,
-        notes: &[String],
-        board: Option<&str>,
-        follows: Option<participation::Follows>,
-        today: Option<&today::TodayDispatch>,
+        bindings: PostCreateBindings<'_>,
     ) -> Outcome<()> {
+        let PostCreateBindings {
+            first,
+            home,
+            notes,
+            board,
+            follows,
+            today,
+        } = bindings;
         // Bound before the first send, so the first Turn carries the Agent's defaults.
         if let Some(home) = home {
             workspace.set_agent_home(&home.agent_id, chat_id, home.replaces.as_deref())?;
@@ -4714,27 +4735,21 @@ impl Chats {
         let first_for_create = first.clone();
         let today_for_create = today.clone();
         let (chat, attachments, message, folder_error) = blocking(move || -> Outcome<_> {
+            let bindings = PostCreateBindings {
+                first: &first_for_create,
+                home,
+                notes: &notes,
+                board: board.as_deref(),
+                follows,
+                today: today_for_create.as_ref(),
+            };
             let chat = if let Some(chat) = worktree_replay {
                 // The receipt already binds the checkout and links. Only the first input
                 // still needs to be sent.
                 chats.check_new_chat_generation(generation)?;
-                if home.is_some()
-                    || !notes.is_empty()
-                    || board.is_some()
-                    || follows.is_some()
-                    || today_for_create.is_some()
-                {
+                if !bindings.is_empty() {
                     let mut workspace = chats.workspace()?;
-                    Self::apply_post_create_bindings(
-                        &mut workspace,
-                        &first_for_create,
-                        &chat.id,
-                        home,
-                        &notes,
-                        board.as_deref(),
-                        follows,
-                        today_for_create.as_ref(),
-                    )?;
+                    Self::apply_post_create_bindings(&mut workspace, &chat.id, bindings)?;
                 }
                 chat
             } else if let Some(worktree_id) = worktree_id {
@@ -4782,16 +4797,7 @@ impl Chats {
                         ChatFailure::from(error)
                             .with_worktree(checkout.id, &checkout.path.to_string_lossy())
                     })?;
-                Self::apply_post_create_bindings(
-                    &mut workspace,
-                    &first_for_create,
-                    &chat.id,
-                    home,
-                    &notes,
-                    board.as_deref(),
-                    follows,
-                    today_for_create.as_ref(),
-                )?;
+                Self::apply_post_create_bindings(&mut workspace, &chat.id, bindings)?;
                 chat
             } else {
                 let _worktrees = chats.worktree_creations.blocking_read();
@@ -4810,16 +4816,7 @@ impl Chats {
                     &message,
                     &attachments,
                 )?;
-                Self::apply_post_create_bindings(
-                    &mut workspace,
-                    &first_for_create,
-                    &chat.id,
-                    home,
-                    &notes,
-                    board.as_deref(),
-                    follows,
-                    today_for_create.as_ref(),
-                )?;
+                Self::apply_post_create_bindings(&mut workspace, &chat.id, bindings)?;
                 chat
             };
             let folder_error = if chat.folder_managed {

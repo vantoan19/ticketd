@@ -11,17 +11,19 @@ function quitText({ chats, runs }: Stopping) {
 }
 
 export function ChatQuitDialog({
+  open,
   quitting,
   onAnswer,
 }: {
+  open: boolean;
   quitting: Stopping;
   onAnswer: (quit: boolean) => void;
 }) {
   return (
     <DialogShell
-      open
-      onOpenChange={(open) => {
-        if (!open) onAnswer(false);
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onAnswer(false);
       }}
       size="sm"
       title="Quit ticketd?"

@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/use-sidebar";
 
 const LazyMobileSidebarSheet = React.lazy(() =>
-  import("@/components/MobileSidebarSheet").then((module) => ({
+  import("./sidebar-mobile-sheet").then((module) => ({
     default: module.MobileSidebarSheet,
   })),
 );

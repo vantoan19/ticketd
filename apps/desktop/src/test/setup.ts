@@ -5,13 +5,14 @@ import * as contextMenuModule from "@/components/ui/context-menu";
 import { placeBesideRow } from "@/components/ui/context-menu-anchor";
 import { MenuPartsProvider } from "@/components/ui/menu-parts";
 import { setSyncMotionFeatures } from "@/components/ui/motion-loader";
-import { resetOverlayObserverForTests } from "@/components/ui/tooltip";
+import { resetOverlayObserverForTests } from "@/components/ui/tooltip-overlay-observer";
+import { clearDiagramCache } from "@/features/markdown/mermaid-cache";
 import { clearTrashedDocumentCache } from "@/features/markdown/trashed-document-cache";
 import { clearMainObjectViewMemory } from "@/features/tabs/record-tab-navigation";
 import {
   createContextParts,
   setSyncContextMenuRuntime,
-} from "@/lib/context-menu-runtime";
+} from "@/components/ui/context-menu-runtime";
 import { registerExtendedGlyphs } from "@/lib/desktop-glyph";
 import { extendedDrawings } from "@/lib/desktop-glyph-extended";
 
@@ -30,6 +31,7 @@ afterEach(() => {
   clearMainObjectViewMemory();
   resetOverlayObserverForTests();
   clearTrashedDocumentCache();
+  clearDiagramCache();
 });
 
 // How long `findBy…` and `waitFor` wait is only a guard against a hang. The default one

@@ -164,7 +164,7 @@ fn index_content(
     // `ticketd` cannot be formed by escaping without already appearing literally
     // (or via an HTML entity starting with `&`).
     let want_attachments = markdown.contains("ticketd") || markdown.contains('&');
-    let want_artifacts = markdown.contains("ticketd://artifact/");
+    let want_artifacts = want_attachments;
     let (next, artifact_urls) = scan_links(markdown, want_attachments, want_artifacts);
     crate::artifact_links::index_urls(tx, source_id, &artifact_urls, validate_new)?;
     if previous.is_empty() && next.is_empty() {

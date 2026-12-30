@@ -17,10 +17,12 @@ const LazyProjectSidebarMenuHost = lazyView(() =>
 );
 
 const preloadProjectSidebarMenu = () =>
-  Promise.all([
-    LazyProjectSidebarMenuBody.preload(),
-    LazyProjectSidebarMenuHost.preload(),
-  ]);
+  LazyProjectSidebarMenuBody.isLoaded() && LazyProjectSidebarMenuHost.isLoaded()
+    ? undefined
+    : Promise.all([
+        LazyProjectSidebarMenuBody.preload(),
+        LazyProjectSidebarMenuHost.preload(),
+      ]);
 
 /**
  * A sidebar Project item that opens the Project's shared actions on

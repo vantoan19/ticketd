@@ -855,10 +855,6 @@ fn identity_collision_cause(kind: SyncKind, id: &str) -> String {
     format!("identity-collision:{}:{id}", name(kind))
 }
 
-/// A collision notice holds its file even after someone reads the notice.
-pub(super) const HELD_FILE_IDS: &str = "SELECT id FROM sync_files WHERE newer
-    OR EXISTS (SELECT 1 FROM sync_notices WHERE cause = 'identity-collision:' || sync_files.kind || ':' || sync_files.id)";
-
 fn unreadable_cause(kind: SyncKind, file: &RemoteFile) -> String {
     format!("unreadable:{}:{}:{}", name(kind), file.key.id, file.version)
 }

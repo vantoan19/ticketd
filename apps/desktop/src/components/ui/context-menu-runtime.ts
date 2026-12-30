@@ -1,14 +1,14 @@
-import type { MenuParts } from "@/components/ui/menu-parts";
+import type { MenuParts } from "./menu-parts";
 
-type ContextMenuModule = typeof import("@/components/ui/context-menu");
+type ContextMenuModule = typeof import("./context-menu");
 
 export type ContextMenuRuntime = {
   ContextMenu: ContextMenuModule["ContextMenu"];
   ContextMenuTrigger: ContextMenuModule["ContextMenuTrigger"];
   ContextMenuContent: ContextMenuModule["ContextMenuContent"];
   contextParts: MenuParts;
-  placeBesideRow: typeof import("@/components/ui/context-menu-anchor").placeBesideRow;
-  MenuPartsProvider: typeof import("@/components/ui/menu-parts").MenuPartsProvider;
+  placeBesideRow: typeof import("./context-menu-anchor").placeBesideRow;
+  MenuPartsProvider: typeof import("./menu-parts").MenuPartsProvider;
 };
 
 export function createContextParts(menu: ContextMenuModule): MenuParts {
@@ -44,9 +44,9 @@ export function loadContextMenuRuntime(): Promise<ContextMenuRuntime> {
   if (resolvedRuntime) return Promise.resolve(resolvedRuntime);
   if (!loadingRuntime) {
     loadingRuntime = Promise.all([
-      import("@/components/ui/context-menu"),
-      import("@/components/ui/context-menu-anchor"),
-      import("@/components/ui/menu-parts"),
+      import("./context-menu"),
+      import("./context-menu-anchor"),
+      import("./menu-parts"),
     ])
       .then(([menu, anchor, parts]) => {
         resolvedRuntime = {

@@ -299,6 +299,7 @@ fn source_extension_prepare(
     sources: tauri::State<'_, SourceRegistry>,
     pending: tauri::State<'_, std::sync::Arc<ticketd_core::source::PendingExtensions>>,
 ) -> Result<ticketd_core::source::PendingConsent, SourceFailure> {
+    crate::ensure_bundled_sources_installed();
     pending
         .prepare(&sources, std::path::Path::new(&path))
         .map_err(SourceFailure::from)
@@ -311,6 +312,7 @@ fn source_extension_add(
     sources: tauri::State<'_, SourceRegistry>,
     pending: tauri::State<'_, std::sync::Arc<ticketd_core::source::PendingExtensions>>,
 ) -> Result<ticketd_core::source::RegisteredExtension, SourceFailure> {
+    crate::ensure_bundled_sources_installed();
     let registered = pending
         .approve(&sources, &token)
         .map_err(SourceFailure::from)?;
@@ -333,6 +335,7 @@ fn source_extension_remove(
     id: String,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<(), SourceFailure> {
+    crate::ensure_bundled_sources_installed();
     sources.remove(&id).map_err(SourceFailure::from)?;
     wake::CHANGED.notify();
     Ok(())
@@ -648,6 +651,7 @@ async fn refresh_sources(
                 (None, None) => None,
             };
             if let Some(id) = id {
+                crate::ensure_bundled_sources_installed();
                 registry.retry(&id);
             }
         }

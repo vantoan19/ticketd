@@ -209,7 +209,7 @@ fn inbox_attention_reviews_sql() -> String {
                      UNION ALL
                      SELECT o.ticket_id, -o.rowid AS number, 'status' AS kind,
                             o.from_status AS from_value, o.to_status AS to_value, o.created_at AS timestamp,
-                            NULL AS editing_agent, o.id AS origin_id, NULL AS from_status_id, NULL AS to_status_id
+                            NULL AS editing_agent, o.id AS origin_id, o.from_status_id, o.to_status_id
                        FROM review_tickets t
                        JOIN record_origins o ON o.rowid = (
                             SELECT o2.rowid

@@ -1116,12 +1116,8 @@ impl Supervisor {
                 self.bump_settings_revision();
             }
             // Before the queue can start another turn, so held changes apply to it.
-            if !self.saving() {
-                let was_sending = self.setting_on_its_way();
-                self.send_held_settings();
-                if !was_sending && self.setting_on_its_way() {
-                    self.bump_settings_revision();
-                }
+            if !self.saving() && self.send_held_settings() {
+                self.bump_settings_revision();
             }
             self.pump().await;
             // Dispatch preparation can fail without sending anything that would wake us.

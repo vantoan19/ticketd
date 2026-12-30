@@ -8,7 +8,7 @@ import {
 import { g } from "@/lib/wire-guard";
 import { draftRetention, type DraftRetention } from "./api/attachments";
 import { invoke, isWorkspaceCode, toFailure } from "./api/bridge-failure";
-import { lazyView } from "@/app/lazy-view";
+import { lazyView } from "@/lib/lazy-view";
 import { countsClient } from "./api/counts";
 import {
   isRunning,

@@ -1,4 +1,12 @@
 import type { MermaidConfig } from "mermaid";
+import {
+  diagramCacheKey,
+  diagramInFlight,
+  getCachedDiagramSvg,
+  getLastInitializedDark,
+  setCachedDiagramSvg,
+  setLastInitializedDark,
+} from "./mermaid-cache";
 
 /** One stuck render must not leave every later diagram on its skeleton. */
 const RENDER_TIMEOUT_MS = 10000;
@@ -92,55 +100,8 @@ async function loadMermaid() {
   }
 }
 
-const MAX_CACHE_ENTRIES = 64;
-const svgCache = new Map<string, string>();
-const inFlight = new Map<
-  string,
-  { promise: Promise<string>; actives: Set<() => boolean> }
->();
-
 let queue = Promise.resolve();
 let nextId = 0;
-let lastInitializedDark: boolean | null = null;
-let cachedMermaid: Awaited<ReturnType<typeof loadMermaid>> | null = null;
-let lastMockRenderCalls = 0;
-let lastMockInitCalls = 0;
-
-function cacheKey(source: string, dark: boolean): string {
-  return `${dark ? "1" : "0"}\0${source}`;
-}
-
-function mockCallCount(fn: unknown): number | null {
-  if (typeof fn !== "function" || !("mock" in fn)) return null;
-  const calls = (fn as { mock?: { calls?: unknown[] } }).mock?.calls;
-  return Array.isArray(calls) ? calls.length : null;
-}
-
-function syncCacheWithMock() {
-  if (!cachedMermaid) return;
-  const renderCalls = mockCallCount(cachedMermaid.render);
-  const initCalls = mockCallCount(cachedMermaid.initialize);
-  if (
-    (renderCalls !== null && renderCalls < lastMockRenderCalls) ||
-    (initCalls !== null && initCalls < lastMockInitCalls)
-  ) {
-    svgCache.clear();
-    inFlight.clear();
-    lastInitializedDark = null;
-    lastMockRenderCalls = renderCalls ?? 0;
-    lastMockInitCalls = initCalls ?? 0;
-  }
-}
-
-function setCachedSvg(key: string, svg: string) {
-  if (!svg) return;
-  if (svgCache.has(key)) svgCache.delete(key);
-  svgCache.set(key, svg);
-  if (svgCache.size > MAX_CACHE_ENTRIES) {
-    const oldest = svgCache.keys().next().value;
-    if (oldest !== undefined) svgCache.delete(oldest);
-  }
-}
 
 function validateDiagramSource(source: string) {
   if (source.length > 20000)
@@ -162,13 +123,7 @@ function validateDiagramSource(source: string) {
 
 /** Synchronous LRU lookup for an already-sanitized diagram SVG. */
 export function cachedDiagram(source: string, dark: boolean): string | null {
-  syncCacheWithMock();
-  const key = cacheKey(source, dark);
-  const hit = svgCache.get(key);
-  if (!hit) return null;
-  svgCache.delete(key);
-  svgCache.set(key, hit);
-  return hit;
+  return getCachedDiagramSvg(diagramCacheKey(source, dark));
 }
 
 export function renderDiagram(
@@ -176,7 +131,6 @@ export function renderDiagram(
   dark: boolean,
   active: () => boolean,
 ): Promise<string> {
-  syncCacheWithMock();
   if (!active()) return Promise.resolve("");
   try {
     validateDiagramSource(source);
@@ -185,14 +139,10 @@ export function renderDiagram(
       reason instanceof Error ? reason : new Error("Rendering failed."),
     );
   }
-  const key = cacheKey(source, dark);
-  const cached = svgCache.get(key);
-  if (cached) {
-    svgCache.delete(key);
-    svgCache.set(key, cached);
-    return Promise.resolve(cached);
-  }
-  const existing = inFlight.get(key);
+  const key = diagramCacheKey(source, dark);
+  const cached = getCachedDiagramSvg(key);
+  if (cached) return Promise.resolve(cached);
+  const existing = diagramInFlight.get(key);
   if (existing) {
     existing.actives.add(active);
     return existing.promise;
@@ -212,15 +162,9 @@ export function renderDiagram(
       loadMermaid(),
       import("dompurify"),
     ]);
-    cachedMermaid = mermaid;
-    syncCacheWithMock();
     if (!hasActive()) return "";
-    const hitAfterLoad = svgCache.get(key);
-    if (hitAfterLoad) {
-      svgCache.delete(key);
-      svgCache.set(key, hitAfterLoad);
-      return hitAfterLoad;
-    }
+    const hitAfterLoad = getCachedDiagramSvg(key);
+    if (hitAfterLoad) return hitAfterLoad;
     const id = `ticketd-mermaid-${++nextId}`;
     const scratch = document.createElement("div");
     scratch.setAttribute("aria-hidden", "true");
@@ -228,16 +172,14 @@ export function renderDiagram(
       "position:absolute;left:-10000px;top:0;width:1200px;visibility:hidden;pointer-events:none;";
     document.body.append(scratch);
     try {
-      if (lastInitializedDark !== dark) {
+      if (getLastInitializedDark() !== dark) {
         mermaid.initialize(mermaidConfig(dark));
-        lastInitializedDark = dark;
-        lastMockInitCalls =
-          mockCallCount(mermaid.initialize) ?? lastMockInitCalls;
+        setLastInitializedDark(dark);
       }
-      const renderPromise = mermaid.render(id, source, scratch);
-      lastMockRenderCalls =
-        mockCallCount(mermaid.render) ?? lastMockRenderCalls;
-      const { svg } = await withTimeout(renderPromise, RENDER_TIMEOUT_MS);
+      const { svg } = await withTimeout(
+        mermaid.render(id, source, scratch),
+        RENDER_TIMEOUT_MS,
+      );
       const sanitized = DOMPurify.sanitize(svg, {
         USE_PROFILES: { svg: true, svgFilters: true },
         FORBID_TAGS: [
@@ -278,16 +220,17 @@ export function renderDiagram(
       const width = Number(root.getAttribute("viewBox")?.split(/[ ,]+/)[2]);
       if (Number.isFinite(width) && width > 0) root.style.width = `${width}px`;
       const html = root.outerHTML;
-      if (html && hasActive()) setCachedSvg(key, html);
+      if (html && hasActive()) setCachedDiagramSvg(key, html);
       return html;
     } finally {
       scratch.remove();
     }
   });
   const settled = result.finally(() => {
-    if (inFlight.get(key)?.promise === settled) inFlight.delete(key);
+    if (diagramInFlight.get(key)?.promise === settled)
+      diagramInFlight.delete(key);
   });
-  inFlight.set(key, { promise: settled, actives });
+  diagramInFlight.set(key, { promise: settled, actives });
   // Mermaid configuration is global. Include initialization and rendering in one
   // queue so another document or theme cannot change config during a render.
   queue = settled.then(

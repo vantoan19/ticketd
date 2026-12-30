@@ -497,6 +497,7 @@ async function parseLazy<T>(
   ) => T,
 ): Promise<T> {
   const loading = resolvedLazy ? null : loadLazy();
+  loading?.catch(() => {});
   const reply = await raw;
   const mod = resolvedLazy ?? (await loading!);
   return parse(mod.clientLazyParsers, reply);

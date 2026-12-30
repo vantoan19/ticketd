@@ -19,7 +19,7 @@ use std::collections::VecDeque;
 use serde_json::{Value, json};
 
 use super::{
-    EventKind, HashMap, HashSet, NativeItemId, NativeSubAgentId, Refusal, Reply, Session,
+    EventKind, HashMap, HashSet, Instant, NativeItemId, NativeSubAgentId, Refusal, Reply, Session,
     SubmissionId, ToolProgress, ToolStatus, delta, item_detail, item_output, item_status,
     progress_output, text, tool_title,
 };
@@ -87,6 +87,33 @@ pub(super) struct Child {
 }
 
 impl Child {
+    pub(super) fn next_coalesced_flush(&self, now: Instant) -> Option<Instant> {
+        self.tools
+            .values()
+            .filter_map(|progress| progress.flush_due(now))
+            .min()
+    }
+
+    pub(super) fn flush_coalesced_tools(
+        &mut self,
+        now: Instant,
+        force: bool,
+        events: &mut Vec<EventKind>,
+    ) {
+        for (item_id, progress) in &mut self.tools {
+            if let Some((_, title, output, detail)) = progress.take_coalesced_snapshot(now, force) {
+                events.push(EventKind::SubAgentToolUpdated {
+                    sub_agent: NativeSubAgentId::new(&self.thread),
+                    item: NativeItemId::new(item_id),
+                    title,
+                    status: ToolStatus::Running,
+                    output: Some(output),
+                    detail,
+                });
+            }
+        }
+    }
+
     fn is_other_known_turn(&self, turn: &str) -> bool {
         // Some items name the root turn. Only a recognized child turn can show that
         // this frame belongs to a different run.
@@ -826,6 +853,7 @@ impl Session {
         }
         child.turn = None;
         child.stopping = None;
+        child.flush_coalesced_tools(Instant::now(), true, &mut events);
         child.tools.clear();
         let next = child.overlapping_starts.pop_front();
         // What it still runs is a background task, said before the run ends.
@@ -924,13 +952,11 @@ impl Session {
         if completed {
             child.tools.remove(id);
         } else {
-            let progress = ToolProgress {
-                title: title.clone(),
-                output: String::new(),
-                tail_start: 0,
-                input: (kind == "commandExecution").then(|| detail.clone()),
-                last_emitted: None,
-            };
+            let progress = ToolProgress::new(
+                NativeTurnId::new(turn.unwrap_or_default()),
+                title.clone(),
+                (kind == "commandExecution").then(|| detail.clone()),
+            );
             child.tools.insert(id.to_owned(), progress);
         }
         Some(EventKind::SubAgentToolUpdated {
@@ -955,7 +981,9 @@ impl Session {
         if child.is_other_known_turn(&turn.0) {
             return events;
         }
-        if let Some((title, output, input)) = progress_output(&mut child.tools, &item.0, words) {
+        if let Some((title, output, input)) =
+            progress_output(&mut child.tools, &turn, &item.0, words)
+        {
             events.push(EventKind::SubAgentToolUpdated {
                 sub_agent: NativeSubAgentId::new(thread),
                 item,

@@ -29,6 +29,9 @@ export function ScratchMoveHost() {
   const openTicket = useContext(TicketNavigation);
   const openPlan = useContext(PlanNavigation);
   const [request, setRequest] = useState<ScratchMoveRequest | null>(null);
+  const [lastRequest, setLastRequest] = useState<ScratchMoveRequest | null>(
+    null,
+  );
 
   useEffect(() => {
     let live = true;
@@ -38,6 +41,7 @@ export function ScratchMoveHost() {
         void LazyScratchMoveDialog.preload({ speculative: true }).catch(
           () => {},
         );
+        setLastRequest(next);
         setRequest(next);
         void windowClient.focus();
       })
@@ -97,10 +101,11 @@ export function ScratchMoveHost() {
     void scratch.close(windowLabel).catch(() => {});
   };
 
-  if (!request) return null;
+  if (!lastRequest) return null;
   return (
     <LazyScratchMoveDialog
-      request={request}
+      open={request !== null}
+      request={lastRequest}
       onClose={() => setRequest(null)}
       onPick={move}
     />

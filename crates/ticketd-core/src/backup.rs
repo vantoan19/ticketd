@@ -482,6 +482,7 @@ pub(crate) fn save_snapshot_packed(
     )
 }
 
+// Internal snapshot orchestration passing borrowed handles and options directly.
 #[allow(clippy::too_many_arguments)]
 fn save_snapshot_with_inventory(
     source: &Connection,
@@ -538,6 +539,7 @@ struct SnapshotStats {
     publish_ms: u64,
 }
 
+// Internal staged-backup writer receiving borrowed connection, paths, and packing options directly.
 #[allow(clippy::too_many_arguments)]
 fn save_snapshot_packed_inner(
     source: &Connection,

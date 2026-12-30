@@ -194,13 +194,19 @@ pub struct RequestContext<'a> {
     send_progress: &'a dyn Fn(u32, Option<u32>) -> io::Result<()>,
 }
 
-impl RequestContext<'_> {
+impl<'a> RequestContext<'a> {
     pub fn connection_id(&self) -> &str {
         self.connection_id
     }
 
     pub fn is_canceled(&self) -> bool {
         self.canceled.load(Ordering::Acquire)
+    }
+
+    /// The shared cancellation flag for scoped worker threads that cannot borrow
+    /// the non-`Sync` progress callback.
+    pub fn canceled_flag(&self) -> &'a AtomicBool {
+        self.canceled
     }
 
     /// Report work completed inside this request. Use counts the user can

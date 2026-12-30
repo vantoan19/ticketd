@@ -13,7 +13,7 @@ import {
   getSyncContextMenuRuntime,
   loadContextMenuRuntime,
   type ContextMenuRuntime,
-} from "@/lib/context-menu-runtime";
+} from "./context-menu-runtime";
 
 /** How the Context Ring sits on the right-clicked record. */
 export type ContextRing = "row" | "card" | "chip";
@@ -39,8 +39,8 @@ export type ContextMenuTargetProps = {
   disabled?: boolean;
   /** Mount the Radix menu immediately when already loaded (used by already-lazy hosts). */
   eager?: boolean;
-  /** Optional async preload (e.g. lazy menu chunk) awaited before opening. */
-  preload?: () => Promise<unknown>;
+  /** Optional async preload (e.g. lazy menu chunk) awaited before opening; return void when already loaded. */
+  preload?: () => Promise<unknown> | void;
   onOpenChange?: (open: boolean) => void;
 };
 
@@ -297,13 +297,13 @@ export function ContextMenuTarget({
   const openAt = (clientX: number, clientY: number) => {
     const x = clampMenuX(clientX);
     const seq = ++latestOpenSeq;
-    if (hiddenTrigger.current) {
+    const pendingPreload = preload?.();
+    if (hiddenTrigger.current && !pendingPreload) {
       dispatchToHiddenTrigger(hiddenTrigger.current, x, clientY);
       return;
     }
     const syncRuntime = getSyncContextMenuRuntime();
-    if (syncRuntime) {
-      void preload?.();
+    if (syncRuntime && !pendingPreload) {
       pendingPoint.current = { x, y: clientY, seq };
       flushSync(() => {
         setRuntime(syncRuntime);
@@ -312,16 +312,32 @@ export function ContextMenuTarget({
     }
     const stopTracking = trackPendingLoad();
     pendingPoint.current = { x, y: clientY, seq };
-    void Promise.all([loadContextMenuRuntime(), preload?.()])
+    void Promise.all([
+      syncRuntime ? Promise.resolve(syncRuntime) : loadContextMenuRuntime(),
+      pendingPreload,
+    ])
       .then(([rt]) => {
         if (!alive.current || seq !== latestOpenSeq) {
-          if (pendingPoint.current?.seq === seq) pendingPoint.current = null;
+          if (pendingPoint.current?.seq === seq) {
+            pendingPoint.current = null;
+            openedByKey.current = false;
+            keyAnchor.current = null;
+          }
+          return;
+        }
+        if (hiddenTrigger.current) {
+          pendingPoint.current = null;
+          dispatchToHiddenTrigger(hiddenTrigger.current, x, clientY);
           return;
         }
         setRuntime(rt);
       })
       .catch(() => {
-        if (pendingPoint.current?.seq === seq) pendingPoint.current = null;
+        if (pendingPoint.current?.seq === seq) {
+          pendingPoint.current = null;
+          openedByKey.current = false;
+          keyAnchor.current = null;
+        }
       })
       .finally(stopTracking);
   };

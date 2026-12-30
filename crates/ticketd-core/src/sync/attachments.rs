@@ -955,38 +955,19 @@ impl Workspace {
         }
 
         let initial_manifest = &loaded_manifest.value;
-        let mut held: Vec<(String, Entry)> = Vec::new();
-        for (id, local) in &local_rows {
-            if local.state.as_deref() != Some("downloaded") || !local.is_original_locator {
-                continue;
-            }
-            let (Some(version), Some(size)) = (&local.version, local.size_bytes) else {
-                continue;
-            };
-            // Skip Entry allocations when the manifest already matches a non-uploaded row.
-            if initial_manifest.attachments.contains_key(id) && !uploaded.contains(id) {
-                continue;
-            }
-            held.push((
-                id.clone(),
-                Entry {
-                    name: local.name.clone(),
-                    filename: local.original_filename.clone(),
-                    size,
-                    sha256: local.sha256.clone().unwrap_or_default(),
-                    version: version.clone(),
-                    added_at: local.added_at.clone(),
-                    other: BTreeMap::new(),
-                },
-            ));
-        }
         let needs_manifest_write = histories.iter().any(|(id, history)| {
             (history.index_entry(id).is_some() && !initial_manifest.attachments.contains_key(id))
                 || !history.matches_manifest(id, initial_manifest)
-        }) || held.iter().any(|(id, entry)| {
+        }) || local_rows.iter().any(|(id, local)| {
+            if local.state.as_deref() != Some("downloaded") || !local.is_original_locator {
+                return false;
+            }
+            let (Some(version), Some(_)) = (&local.version, local.size_bytes) else {
+                return false;
+            };
             match initial_manifest.attachments.get(id) {
                 None => true,
-                Some(listed) => uploaded.contains(id) && listed.version != entry.version,
+                Some(listed) => uploaded.contains(id) && listed.version != *version,
             }
         }) || local_merges.iter().any(|(key, merge)| {
             if !merge_is_readable(initial_manifest, merge) {
@@ -1022,18 +1003,42 @@ impl Workspace {
                         }
                         written |= history.publish(id, manifest);
                     }
-                    for (id, entry) in &held {
+                    // Check every downloaded local row against the current manifest so retries
+                    // against a concurrently changed remote manifest still restore missing entries.
+                    for (id, local) in &local_rows {
+                        if local.state.as_deref() != Some("downloaded")
+                            || !local.is_original_locator
+                        {
+                            continue;
+                        }
+                        let (Some(version), Some(size)) = (&local.version, local.size_bytes) else {
+                            continue;
+                        };
                         match manifest.attachments.get_mut(id) {
                             None => {
-                                manifest.attachments.insert(id.clone(), entry.clone());
+                                manifest.attachments.insert(
+                                    id.clone(),
+                                    Entry {
+                                        name: local.name.clone(),
+                                        filename: local.original_filename.clone(),
+                                        size,
+                                        sha256: local.sha256.clone().unwrap_or_default(),
+                                        version: version.clone(),
+                                        added_at: local.added_at.clone(),
+                                        other: BTreeMap::new(),
+                                    },
+                                );
                                 written = true;
                             }
                             Some(listed) => {
                                 // Only the device that just wrote the bytes knows better
                                 // than the manifest where they are.
-                                if uploaded.contains(id) && listed.version != entry.version {
-                                    listed.version.clone_from(&entry.version);
-                                    listed.sha256.clone_from(&entry.sha256);
+                                if uploaded.contains(id) && listed.version != *version {
+                                    listed.version.clone_from(version);
+                                    match &local.sha256 {
+                                        Some(sha256) => listed.sha256.clone_from(sha256),
+                                        None => listed.sha256.clear(),
+                                    }
                                     written = true;
                                 }
                             }
@@ -1624,7 +1629,7 @@ impl Workspace {
                 while let Ok((job_idx, received)) = progress_rx.try_recv() {
                     latest.insert(job_idx, received);
                 }
-                let _ = write_scope::run(&self.connection, |connection| {
+                if let Err(error) = write_scope::run(&self.connection, |connection| {
                     let mut stmt = connection.prepare_cached(
                         "UPDATE sync_attachments SET progress = ?2 WHERE id = ?1 AND state = 'downloading' AND version = ?3",
                     )?;
@@ -1634,7 +1639,9 @@ impl Workspace {
                         }
                     }
                     Ok(())
-                });
+                }) {
+                    tracing::debug!(%error, "could not flush attachment download progress");
+                }
             }
         });
         let mut results = done.into_inner().unwrap_or_default();

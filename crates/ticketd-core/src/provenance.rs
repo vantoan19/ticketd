@@ -248,6 +248,10 @@ fn conn_key(connection: &Connection) -> usize {
 
 /// Lazily caches connection-level creation facts across `RecordOrigin::capture`
 /// calls within one batch transaction.
+///
+/// Callers must not mutate `acting_person`, `origin_command_line`, or
+/// `events::set_actor` while this guard is active, because the cached context
+/// is captured once on first use and reused until the guard is dropped.
 pub(crate) struct OriginContextGuard {
     key: usize,
 }

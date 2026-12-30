@@ -1460,19 +1460,21 @@ fn change_kind(
     if !tickets.is_empty() {
         let has_external = has_external_tickets(scope)?;
         let has_follows = has_ticket_follows(scope)?;
-        let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
         let own_actor = events::actor(scope)?;
         events::set_actor(scope, Some(Acting::StatusSetup))?;
-        for (ticket_id, reference, current_status) in tickets {
-            move_loaded_ticket(
-                scope,
-                (&ticket_id, &reference, current_status.parse()?),
-                (Some(&row.id), row.kind),
-                (Some(&row.id), kind),
-                None,
-                has_external,
-                has_follows,
-            )?;
+        {
+            let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
+            for (ticket_id, reference, current_status) in tickets {
+                move_loaded_ticket(
+                    scope,
+                    (&ticket_id, &reference, current_status.parse()?),
+                    (Some(&row.id), row.kind),
+                    (Some(&row.id), kind),
+                    None,
+                    has_external,
+                    has_follows,
+                )?;
+            }
         }
         events::set_actor(scope, own_actor)?;
     }
@@ -1916,24 +1918,26 @@ impl Workspace {
             if !moving.is_empty() {
                 let has_external = has_external_tickets(scope)?;
                 let has_follows = has_ticket_follows(scope)?;
-                let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
                 let own_actor = events::actor(scope)?;
                 events::set_actor(scope, Some(Acting::StatusSetup))?;
-                let from = (Some(row.id.as_str()), row.kind);
-                for (ticket_id, reference, current_status) in moving {
-                    let history_number = move_loaded_ticket(
-                        scope,
-                        (&ticket_id, &reference, current_status.parse()?),
-                        from,
-                        to,
-                        agent,
-                        has_external,
-                        has_follows,
-                    )?;
-                    tickets.push(RemovedStatusTicket {
-                        reference,
-                        history_number,
-                    });
+                {
+                    let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
+                    let from = (Some(row.id.as_str()), row.kind);
+                    for (ticket_id, reference, current_status) in moving {
+                        let history_number = move_loaded_ticket(
+                            scope,
+                            (&ticket_id, &reference, current_status.parse()?),
+                            from,
+                            to,
+                            agent,
+                            has_external,
+                            has_follows,
+                        )?;
+                        tickets.push(RemovedStatusTicket {
+                            reference,
+                            history_number,
+                        });
+                    }
                 }
                 events::set_actor(scope, own_actor)?;
             }
@@ -2076,38 +2080,40 @@ impl Workspace {
                     .collect::<Result<_, _>>()?;
                 let has_external = has_external_tickets(scope)?;
                 let has_follows = has_ticket_follows(scope)?;
-                let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
                 let own_actor = events::actor(scope)?;
                 events::set_actor(scope, Some(Acting::StatusSetup))?;
-                for ticket in &removal.tickets {
-                    let Some(candidate) = candidates.remove(&ticket.history_number) else {
-                        skipped.push(ticket.reference.clone());
-                        continue;
-                    };
-                    if candidate.latest_history_number != ticket.history_number {
-                        skipped.push(candidate.reference);
-                        continue;
-                    }
-                    let current_kind: Status = candidate.status.parse()?;
-                    match move_loaded_ticket(
-                        scope,
-                        (&candidate.ticket_id, &candidate.reference, current_kind),
-                        (
-                            candidate
-                                .project_status_id
-                                .as_deref()
-                                .or(unnamed.as_deref()),
-                            current_kind,
-                        ),
-                        (Some(id), kind),
-                        None,
-                        has_external,
-                        has_follows,
-                    ) {
-                        Ok(_) => {}
-                        // Its source decides the status now.
-                        Err(Error::ExternalStatus { .. }) => skipped.push(candidate.reference),
-                        Err(error) => return Err(error),
+                {
+                    let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
+                    for ticket in &removal.tickets {
+                        let Some(candidate) = candidates.remove(&ticket.history_number) else {
+                            skipped.push(ticket.reference.clone());
+                            continue;
+                        };
+                        if candidate.latest_history_number != ticket.history_number {
+                            skipped.push(candidate.reference);
+                            continue;
+                        }
+                        let current_kind: Status = candidate.status.parse()?;
+                        match move_loaded_ticket(
+                            scope,
+                            (&candidate.ticket_id, &candidate.reference, current_kind),
+                            (
+                                candidate
+                                    .project_status_id
+                                    .as_deref()
+                                    .or(unnamed.as_deref()),
+                                current_kind,
+                            ),
+                            (Some(id), kind),
+                            None,
+                            has_external,
+                            has_follows,
+                        ) {
+                            Ok(_) => {}
+                            // Its source decides the status now.
+                            Err(Error::ExternalStatus { .. }) => skipped.push(candidate.reference),
+                            Err(error) => return Err(error),
+                        }
                     }
                 }
                 events::set_actor(scope, own_actor)?;

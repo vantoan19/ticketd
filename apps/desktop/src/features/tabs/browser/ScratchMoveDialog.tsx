@@ -3,19 +3,21 @@ import type { ScratchMoveRequest } from "@/lib/api/scratch-browser";
 import { ScratchMovePicker, type ScratchMoveTarget } from "./ScratchMovePicker";
 
 export function ScratchMoveDialog({
+  open,
   request,
   onClose,
   onPick,
 }: {
+  open: boolean;
   request: ScratchMoveRequest;
   onClose: () => void;
   onPick: (target: ScratchMoveTarget) => void;
 }) {
   return (
     <DialogShell
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
       }}
       title="Move to Chat, ticket or Plan"
       size="sm"

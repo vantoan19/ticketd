@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { invoke } from "@/lib/api/bridge-failure";
 import { workspaceClient } from "@/lib/api/workspace";
+import type { BrowserClient } from "@/lib/api/browser";
 
 export interface BrowserSupportClient {
   isSupported: () => Promise<boolean>;
@@ -51,15 +52,14 @@ export const browserSupportClient: BrowserSupportClient = {
 };
 
 /**
- * Shared override context backing `BrowserClientContext` in `browser.ts` so
- * lightweight callers (`WebLinkNavigationProvider`, `useBrowserSupported`) can
- * honor test/runtime overrides without importing the full browser tab schemas.
+ * Shared client override context used by both `useBrowserClient` (in `browser.ts`)
+ * and lightweight callers (`WebLinkNavigationProvider`, `useBrowserSupported`)
+ * without importing the full browser tab schemas at runtime.
  */
-export const BrowserClientOverrideContext =
-  createContext<BrowserSupportClient | null>(null);
+export const BrowserClientContext = createContext<BrowserClient | null>(null);
 
 export function useBrowserSupportClient(): BrowserSupportClient {
-  return useContext(BrowserClientOverrideContext) ?? browserSupportClient;
+  return useContext(BrowserClientContext) ?? browserSupportClient;
 }
 
 /**

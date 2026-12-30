@@ -30,7 +30,10 @@ export const LazyTicketContextMenuBody = lazyView(() =>
   ),
 );
 
-const preloadTicketContextMenu = () => LazyTicketContextMenuBody.preload();
+const preloadTicketContextMenu = () =>
+  LazyTicketContextMenuBody.isLoaded()
+    ? undefined
+    : LazyTicketContextMenuBody.preload();
 
 type Dialog =
   | { kind: "publish"; provider: string }

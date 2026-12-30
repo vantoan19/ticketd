@@ -3,7 +3,10 @@
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -113,15 +116,32 @@ pub(crate) struct Graphql<'a> {
 pub(crate) struct ConcurrentGraphql<'a> {
     client: &'a Client,
     authorization: HeaderValue,
+    canceled: &'a AtomicBool,
+}
+
+fn canceled_error() -> ExtensionError {
+    ExtensionError::new(ErrorCode::NotSent, "the Linear request was canceled")
 }
 
 impl ConcurrentGraphql<'_> {
+    pub(crate) fn is_canceled(&self) -> bool {
+        self.canceled.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn check_canceled(&self) -> Result<(), ExtensionError> {
+        if self.is_canceled() {
+            return Err(canceled_error());
+        }
+        Ok(())
+    }
+
     pub(crate) fn request<T: DeserializeOwned>(
         &self,
         operation: &str,
         variables: Value,
         path: &[&str],
     ) -> Result<(T, Option<SystemTime>), ExtensionError> {
+        self.check_canceled()?;
         self.client
             .send_raw(&self.authorization, operation, variables, path, false)
     }
@@ -132,12 +152,14 @@ impl ConcurrentGraphql<'_> {
         mut variables: Value,
         path: &[&str],
     ) -> Result<(Vec<T>, u32), ExtensionError> {
+        self.check_canceled()?;
         variables["first"] = json!(PAGE_SIZE);
         let (mut page, _) = self.request::<Page<T>>(operation, variables.clone(), path)?;
         let mut count = 1_u32;
         let mut items = Vec::new();
         let mut seen = HashSet::new();
         loop {
+            self.check_canceled()?;
             let cursor = page.next_cursor()?;
             items.append(&mut page.nodes);
             let Some(cursor) = cursor else {
@@ -163,15 +185,13 @@ impl<'a> Graphql<'a> {
         Ok(ConcurrentGraphql {
             client: self.client,
             authorization: self.authorization.clone(),
+            canceled: self.context.canceled_flag(),
         })
     }
 
     pub(crate) fn check_canceled(&self) -> Result<(), ExtensionError> {
         if self.context.is_canceled() {
-            return Err(ExtensionError::new(
-                ErrorCode::NotSent,
-                "the Linear request was canceled",
-            ));
+            return Err(canceled_error());
         }
         Ok(())
     }
@@ -534,8 +554,7 @@ fn build_operation_queries() -> HashMap<&'static str, String> {
         let mut queue: Vec<&'static str> = vec![body];
         while let Some(source) = queue.pop() {
             for (&frag_name, &frag_body) in &fragments {
-                let spread = format!("...{frag_name}");
-                if source.contains(&spread) && included.insert(frag_name) {
+                if contains_fragment_spread(source, frag_name) && included.insert(frag_name) {
                     document.push_str("\n\n");
                     document.push_str(frag_body);
                     queue.push(frag_body);
@@ -545,6 +564,25 @@ fn build_operation_queries() -> HashMap<&'static str, String> {
         sliced.insert(name, document);
     }
     sliced
+}
+
+fn contains_fragment_spread(source: &str, frag_name: &str) -> bool {
+    let bytes = source.as_bytes();
+    let mut offset = 0;
+    while let Some(pos) = source[offset..].find("...") {
+        let after_dots = offset + pos + 3;
+        if source[after_dots..].starts_with(frag_name) {
+            let after_name = after_dots + frag_name.len();
+            let boundary = bytes
+                .get(after_name)
+                .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_');
+            if boundary {
+                return true;
+            }
+        }
+        offset = after_dots;
+    }
+    false
 }
 
 #[derive(Deserialize)]
@@ -586,5 +624,24 @@ mod tests {
             assert_eq!(query.contains("fragment LinearIssue"), needs_issue, "{op}");
             assert_eq!(query.contains("fragment LinearPage"), needs_page, "{op}");
         }
+    }
+
+    #[test]
+    fn fragment_spread_matching_respects_identifier_boundaries() {
+        assert!(!contains_fragment_spread(
+            "{ ...LinearPageV2 }",
+            "LinearPage"
+        ));
+        assert!(!contains_fragment_spread(
+            "{ ...LinearPage_extra }",
+            "LinearPage"
+        ));
+        assert!(contains_fragment_spread("{ ...LinearPage }", "LinearPage"));
+        assert!(contains_fragment_spread("{ ...LinearPage}", "LinearPage"));
+        assert!(contains_fragment_spread("...LinearPage", "LinearPage"));
+        assert!(contains_fragment_spread(
+            "{ ...LinearPageV2 ...LinearPage }",
+            "LinearPage"
+        ));
     }
 }

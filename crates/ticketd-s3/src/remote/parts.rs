@@ -57,11 +57,8 @@ fn plan(
 ) -> Result<Plan, RemoteError> {
     let unreadable = |_| RemoteError::Other("cannot read the content to upload".into());
     let part_size = part_size_for(size, part_size);
-    let known_hash = precomputed
-        .filter(|&(pre_hash, pre_size)| pre_size == size && decode_sha256_hex(pre_hash).is_some())
-        .map(|(pre_hash, _)| pre_hash.to_ascii_lowercase());
     content.seek(SeekFrom::Start(0)).map_err(unreadable)?;
-    let mut whole = known_hash.is_none().then(Sha256::new);
+    let mut whole = Sha256::new();
     let mut parts = Vec::new();
     let mut buffer = vec![0_u8; MIB as usize];
     let mut offset = 0;
@@ -72,9 +69,7 @@ fn plan(
         while left > 0 {
             let chunk = &mut buffer[..left.min(MIB) as usize];
             content.read_exact(chunk).map_err(|_| changed())?;
-            if let Some(whole) = whole.as_mut() {
-                whole.update(&*chunk);
-            }
+            whole.update(&*chunk);
             part.update(&*chunk);
             left -= chunk.len() as u64;
         }
@@ -89,12 +84,17 @@ fn plan(
         offset += len;
     }
     content.seek(SeekFrom::Start(0)).map_err(unreadable)?;
-    let hash = match (known_hash, whole) {
-        (Some(hash), _) => hash,
-        (None, Some(whole)) => hex(&whole.finalize()),
-        (None, None) => return Err(changed()),
-    };
-    Ok(Plan { hash, parts })
+    let whole_hex = hex(&whole.finalize());
+    if let Some((pre_hash, pre_size)) = precomputed
+        && decode_sha256_hex(pre_hash).is_some()
+        && (pre_size != size || !whole_hex.eq_ignore_ascii_case(pre_hash))
+    {
+        return Err(changed());
+    }
+    Ok(Plan {
+        hash: whole_hex,
+        parts,
+    })
 }
 
 /// Where the parts of an upload stand.

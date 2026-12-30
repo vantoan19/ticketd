@@ -97,12 +97,6 @@ import { useHeldArrivals, useNewEntries } from "./inbox-arrivals";
 import { Reference } from "@/components/ui/reference";
 import { lazyView } from "@/app/lazy-view";
 import { ChatStatus } from "@/features/chats/ChatStatus";
-
-const ConflictReview = lazyView(() =>
-  import("@/features/sync-review/ConflictReview").then(
-    (module) => module.ConflictReview,
-  ),
-);
 import {
   fromConflict,
   useSyncEntries,
@@ -128,7 +122,16 @@ import { completeTicketReview } from "./use-ticket-review-decision";
 import { useTicket, useTicketChanged } from "./open-ticket";
 import { useRequestedTicket } from "./ticket-agent-context";
 import { InboxReviewPreview } from "./InboxReviewPreview";
+import { Snooze } from "./Snooze";
 import { Count } from "@/components/ui/count";
+
+export { Snooze } from "./Snooze";
+
+const ConflictReview = lazyView(() =>
+  import("@/features/sync-review/ConflictReview").then(
+    (module) => module.ConflictReview,
+  ),
+);
 const PAGE_SIZE = 50;
 const MARK_BATCH = 100;
 const OLDER_REVIEWS = "Reviews older than seven days";
@@ -240,9 +243,6 @@ function EntryIcon({ entry }: { entry: Entry }) {
     <Circle aria-hidden="true" />
   );
 }
-
-import { Snooze } from "./Snooze";
-export { Snooze } from "./Snooze";
 
 type InboxRowActions = {
   ticketActions?: boolean | undefined;

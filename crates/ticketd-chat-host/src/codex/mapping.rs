@@ -4,9 +4,10 @@
 //! Everything here is synchronous and runs on the protocol reader in arrival order.
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use crate::json_rpc::{Reply, RpcError};
 use crate::runtime::RuntimeState;
@@ -125,11 +126,59 @@ enum RequestKind {
 
 #[derive(Debug)]
 struct ToolProgress {
+    turn: NativeTurnId,
     title: String,
     output: String,
     tail_start: usize,
     input: Option<ProviderDetail>,
     last_emitted: Option<Instant>,
+    dirty: bool,
+}
+
+impl ToolProgress {
+    fn new(turn: NativeTurnId, title: String, input: Option<ProviderDetail>) -> Self {
+        Self {
+            turn,
+            title,
+            output: String::new(),
+            tail_start: 0,
+            input,
+            last_emitted: None,
+            dirty: false,
+        }
+    }
+
+    fn flush_due(&self, now: Instant) -> Option<Instant> {
+        self.dirty.then(|| {
+            self.last_emitted
+                .map_or(now, |last| last + LIVE_TOOL_OUTPUT_COALESCE_INTERVAL)
+        })
+    }
+
+    fn take_coalesced_snapshot(
+        &mut self,
+        now: Instant,
+        force: bool,
+    ) -> Option<(NativeTurnId, String, String, Option<ProviderDetail>)> {
+        if !self.dirty {
+            return None;
+        }
+        if !force
+            && self.last_emitted.is_some_and(|last| {
+                now.saturating_duration_since(last) < LIVE_TOOL_OUTPUT_COALESCE_INTERVAL
+            })
+        {
+            return None;
+        }
+        self.dirty = false;
+        self.last_emitted = Some(now);
+        Some((
+            self.turn.clone(),
+            self.title.clone(),
+            self.output[self.tail_start..].to_owned(),
+            self.input.clone(),
+        ))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -175,6 +224,51 @@ impl Session {
         self.children.clear();
         self.direct_input_threads.clear();
         self.background.clear();
+    }
+
+    /// The earliest moment a coalesced live tool snapshot becomes due, or `None`
+    /// when no tool has pending coalesced output.
+    pub fn next_coalesced_flush(&self) -> Option<Instant> {
+        let now = Instant::now();
+        self.tools
+            .values()
+            .filter_map(|progress| progress.flush_due(now))
+            .chain(
+                self.children
+                    .iter()
+                    .filter_map(|child| child.next_coalesced_flush(now)),
+            )
+            .min()
+    }
+
+    /// Emits `ToolUpdated` / `SubAgentToolUpdated` snapshots for any live tool with
+    /// coalesced output whose throttle interval has elapsed (or all dirty tools when
+    /// `force` is true, such as on disconnect).
+    pub fn flush_coalesced_tools(&mut self, force: bool) -> Vec<EventKind> {
+        let now = Instant::now();
+        let mut events = Vec::new();
+        self.flush_main_tools(now, force, &mut events);
+        for child in &mut self.children {
+            child.flush_coalesced_tools(now, force, &mut events);
+        }
+        events
+    }
+
+    fn flush_main_tools(&mut self, now: Instant, force: bool, events: &mut Vec<EventKind>) {
+        for (item_id, progress) in &mut self.tools {
+            if let Some((turn, title, output, detail)) =
+                progress.take_coalesced_snapshot(now, force)
+            {
+                events.push(EventKind::ToolUpdated {
+                    turn,
+                    item: NativeItemId::new(item_id),
+                    title,
+                    status: ToolStatus::Running,
+                    output: Some(output),
+                    detail,
+                });
+            }
+        }
     }
 
     // -- replies ------------------------------------------------------------------
@@ -482,13 +576,15 @@ impl Session {
             _ => return None,
         };
         self.turn_errors.remove(id);
+        let mut events = Vec::new();
+        self.flush_main_tools(Instant::now(), true, &mut events);
         self.tools.clear();
         self.reports.turn_ended(id);
         // What still runs from this turn is a background task, said before the turn ends.
         let thread = self.thread().unwrap_or_default().to_owned();
         // An interrupt does not end Codex's background terminals, so what still runs is
         // tracked too: ticketd stops it with the other tasks before the harness closes.
-        let mut events = self.promote(&thread, id);
+        events.extend(self.promote(&thread, id));
         self.request_reconcile(false);
         // Codex reports interruption as an outcome. Unattended denials and
         // commands it could not start are additional observations.
@@ -716,13 +812,11 @@ impl Session {
         if completed {
             self.tools.remove(id);
         } else {
-            let progress = ToolProgress {
-                title: title.clone(),
-                output: String::new(),
-                tail_start: 0,
-                input: (kind == "commandExecution").then(|| detail.clone()),
-                last_emitted: None,
-            };
+            let progress = ToolProgress::new(
+                turn.clone(),
+                title.clone(),
+                (kind == "commandExecution").then(|| detail.clone()),
+            );
             self.tools.insert(id.to_owned(), progress);
         }
         EventKind::ToolUpdated {
@@ -741,7 +835,7 @@ impl Session {
         item: NativeItemId,
         delta: &str,
     ) -> Option<EventKind> {
-        let (title, output, input) = progress_output(&mut self.tools, &item.0, delta)?;
+        let (title, output, input) = progress_output(&mut self.tools, &turn, &item.0, delta)?;
         Some(EventKind::ToolUpdated {
             turn,
             item,
@@ -1027,19 +1121,14 @@ fn item_detail(kind: &str, item: &Value) -> ProviderDetail {
 /// [`LIVE_TOOL_OUTPUT_COALESCE_INTERVAL`] are coalesced while the tail still accumulates.
 fn progress_output(
     tools: &mut HashMap<String, ToolProgress>,
+    turn: &NativeTurnId,
     item: &str,
     delta: &str,
 ) -> Option<(String, String, Option<ProviderDetail>)> {
     if !tools.contains_key(item) {
         tools.insert(
             item.to_owned(),
-            ToolProgress {
-                title: "Command".to_owned(),
-                output: String::new(),
-                tail_start: 0,
-                input: None,
-                last_emitted: None,
-            },
+            ToolProgress::new(turn.clone(), "Command".to_owned(), None),
         );
     }
     let progress = tools.get_mut(item)?;
@@ -1068,8 +1157,10 @@ fn progress_output(
             now.saturating_duration_since(last) < LIVE_TOOL_OUTPUT_COALESCE_INTERVAL
         })
     {
+        progress.dirty = true;
         return None;
     }
+    progress.dirty = false;
     progress.last_emitted = Some(now);
     Some((
         progress.title.clone(),

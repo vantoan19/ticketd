@@ -31,14 +31,10 @@ use uuid::Uuid;
 use super::{
     RecordKind, SyncUploadProgress,
     attachments::{AttachmentDownloads, MANIFEST, manifest_pages},
-    engine::{HELD_FILE_IDS, dirty_kind, touch},
+    engine::{dirty_kind, touch},
     remote::{RemoteError, RemoteFile, RemoteFolder, RemoteKey, RemoteKind, RemoteStorage},
     ticket_tags::applicable_conflict,
 };
-
-// Kept referenced so `engine::HELD_FILE_IDS` does not trip `dead_code` while
-// `sync/engine.rs` is outside this change set.
-const _: &str = HELD_FILE_IDS;
 use crate::{
     Error, RestoreOutcome, SettledChatJournalCutoff, SyncKind, Workspace,
     s3::{S3Target, checked_prefix},

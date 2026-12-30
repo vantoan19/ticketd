@@ -662,6 +662,7 @@ fn project_external_content_columns(
 }
 
 fn sqlite_readonly_file_uri(path: &str) -> String {
+    #[cfg(windows)]
     let normalized = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
         format!("//{}", unc.replace('\\', "/"))
     } else if let Some(disk) = path.strip_prefix(r"\\?\") {
@@ -669,15 +670,20 @@ fn sqlite_readonly_file_uri(path: &str) -> String {
     } else {
         path.replace('\\', "/")
     };
+    #[cfg(not(windows))]
+    let normalized = path;
     let mut uri = String::with_capacity("file:".len() + normalized.len() + "?mode=ro".len() + 6);
     uri.push_str("file:");
     #[cfg(windows)]
     if normalized.starts_with("//") {
         uri.push_str("//");
     }
-    let bytes = normalized.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        uri.push('/');
+    #[cfg(windows)]
+    {
+        let bytes = normalized.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            uri.push('/');
+        }
     }
     for ch in normalized.chars() {
         match ch {

@@ -63,7 +63,7 @@ fn run_parallel_queue<T: Send>(
         aborted: false,
     });
     let condvar = Condvar::new();
-    let chunks: Vec<Vec<(PathBuf, Entry)>> = std::thread::scope(|scope| {
+    let (chunks, worker_panicked) = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 let state = &state;
@@ -113,15 +113,26 @@ fn run_parallel_queue<T: Send>(
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .filter_map(|handle| handle.join().ok())
-            .collect()
+        let mut chunks = Vec::with_capacity(handles.len());
+        let mut panicked = false;
+        for handle in handles {
+            match handle.join() {
+                Ok(chunk) => chunks.push(chunk),
+                Err(_) => {
+                    panicked = true;
+                    tracing::warn!("worktree storage walk worker panicked");
+                }
+            }
+        }
+        (chunks, panicked)
     });
     let total: usize = chunks.iter().map(Vec::len).sum();
-    let mut merged = Vec::with_capacity(total);
+    let mut merged = Vec::with_capacity(total + usize::from(worker_panicked));
     for chunk in chunks {
         merged.extend(chunk);
+    }
+    if worker_panicked {
+        merged.push((PathBuf::new(), Entry::Unreadable));
     }
     merged
 }
@@ -501,6 +512,7 @@ mod native {
         }
     }
 
+    // Internal directory-walk helper passing borrowed filters and output buffers directly.
     #[allow(clippy::too_many_arguments)]
     fn scan_open_dir(
         path: &Path,

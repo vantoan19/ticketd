@@ -10,6 +10,29 @@
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
 }
+/* The focus ring is the field's outline: it takes 8px of inset on each side,
+   cancelled by a negative margin, so the text stays on the dialog's edge and
+   the ring sits clear of the first letter. */
+.ui-input[data-variant="document-title"],
+.ui-input[data-variant="capture-title"] {
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  padding: 0 8px;
+  background: transparent;
+  box-shadow: none;
+  font-weight: 500;
+}
+.ui-input[data-variant="document-title"] {
+  height: 32px;
+  font-size: var(--text-title);
+  line-height: var(--text-title-line);
+  letter-spacing: -0.6px;
+}
+.ui-input[data-variant="capture-title"] {
+  height: 26px;
+  font-size: var(--text-reading);
+  line-height: var(--text-reading-line);
+}
 .ui-dialog .seeded-title .ui-input:focus-visible,
 .ui-input[data-variant="ticket-title"]:focus-visible {
   outline: none;

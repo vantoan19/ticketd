@@ -114,13 +114,16 @@ impl Extension for Linear {
             let (conn_result, teams_result) = std::thread::scope(|scope| {
                 let conn_client = concurrent.clone();
                 let conn_handle = scope.spawn(move || {
+                    conn_client.check_canceled()?;
                     conn_client.request::<LinearConnection>("LinearConnection", json!({}), &[])
                 });
-                let teams_result = concurrent.all::<Team>(
-                    "LinearConfiguredTeams",
-                    json!({"teams": &teams}),
-                    &["teams"],
-                );
+                let teams_result = concurrent.check_canceled().and_then(|()| {
+                    concurrent.all::<Team>(
+                        "LinearConfiguredTeams",
+                        json!({"teams": &teams}),
+                        &["teams"],
+                    )
+                });
                 let conn_result = conn_handle.join().unwrap_or_else(|_| {
                     Err(ExtensionError::new(
                         ErrorCode::Protocol,
@@ -295,6 +298,10 @@ impl Extension for Linear {
                     if failed.load(std::sync::atomic::Ordering::Acquire) {
                         break;
                     }
+                    if concurrent.is_canceled() {
+                        failed.store(true, std::sync::atomic::Ordering::Release);
+                        break;
+                    }
                     let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
                     let Some((slot_index, (output_index, issue))) = next else {
                         break;
@@ -326,19 +333,31 @@ impl Extension for Linear {
                 Ok::<_, ExtensionError>(())
             })?;
             let mut total_pages = 0_u32;
+            let mut first_error: Option<ExtensionError> = None;
+            let mut missing = false;
             for slot in results {
-                let entry = slot
-                    .into_inner()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .ok_or_else(|| {
-                        ExtensionError::new(
-                            ErrorCode::Protocol,
-                            "a Linear discovery lookup did not finish",
-                        )
-                    })?;
-                let (output_index, external, pages) = entry?;
-                outputs[output_index] = Some(external);
-                total_pages = total_pages.saturating_add(pages);
+                match slot.into_inner().unwrap_or_else(PoisonError::into_inner) {
+                    Some(Ok((output_index, external, pages))) => {
+                        outputs[output_index] = Some(external);
+                        total_pages = total_pages.saturating_add(pages);
+                    }
+                    Some(Err(error)) => {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                    }
+                    None => missing = true,
+                }
+            }
+            if let Some(error) = first_error {
+                return Err(error);
+            }
+            api.check_canceled()?;
+            if missing {
+                return Err(ExtensionError::new(
+                    ErrorCode::Protocol,
+                    "a Linear discovery lookup did not finish",
+                ));
             }
             api.record_completed(total_pages, None)?;
             outputs.into_iter().flatten().collect()
@@ -387,17 +406,16 @@ impl Extension for Linear {
         let (comments_result, history_result) = std::thread::scope(|scope| {
             let comments_client = concurrent.clone();
             let comments_handle = scope.spawn(move || {
+                comments_client.check_canceled()?;
                 comments_client.all::<Comment>(
                     "LinearComments",
                     json!({"id": id}),
                     &["issue", "comments"],
                 )
             });
-            let history_result = concurrent.all::<History>(
-                "LinearHistory",
-                json!({"id": id}),
-                &["issue", "history"],
-            );
+            let history_result = concurrent.check_canceled().and_then(|()| {
+                concurrent.all::<History>("LinearHistory", json!({"id": id}), &["issue", "history"])
+            });
             let comments_result = comments_handle.join().unwrap_or_else(|_| {
                 Err(ExtensionError::new(
                     ErrorCode::Protocol,
@@ -608,6 +626,10 @@ fn team_choices(
                 if failed.load(std::sync::atomic::Ordering::Acquire) {
                     break;
                 }
+                if concurrent.is_canceled() {
+                    failed.store(true, std::sync::atomic::Ordering::Release);
+                    break;
+                }
                 let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(team) = teams.get(index) else {
                     break;
@@ -657,17 +679,28 @@ fn team_choices(
             Ok::<_, ExtensionError>(())
         })?;
         let mut fetched = Vec::with_capacity(teams.len());
+        let mut first_error: Option<ExtensionError> = None;
+        let mut missing = false;
         for slot in results {
-            let entry = slot
-                .into_inner()
-                .unwrap_or_else(PoisonError::into_inner)
-                .ok_or_else(|| {
-                    ExtensionError::new(
-                        ErrorCode::Protocol,
-                        "a Linear options lookup did not finish",
-                    )
-                })?;
-            fetched.push(entry?);
+            match slot.into_inner().unwrap_or_else(PoisonError::into_inner) {
+                Some(Ok(entry)) => fetched.push(entry),
+                Some(Err(error)) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+                None => missing = true,
+            }
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        api.check_canceled()?;
+        if missing {
+            return Err(ExtensionError::new(
+                ErrorCode::Protocol,
+                "a Linear options lookup did not finish",
+            ));
         }
         let mut total_pages = 0_u32;
         for (team_items, pages) in fetched {
@@ -754,6 +787,7 @@ fn concurrent_all_from<T: DeserializeOwned>(
     path: &[&str],
     first: Option<Page<T>>,
 ) -> Result<(Vec<T>, u32), ExtensionError> {
+    concurrent.check_canceled()?;
     variables["first"] = json!(PAGE_SIZE);
     let mut pages = 0_u32;
     let mut page = match first {
@@ -767,6 +801,7 @@ fn concurrent_all_from<T: DeserializeOwned>(
     let mut items = Vec::new();
     let mut seen = HashSet::new();
     loop {
+        concurrent.check_canceled()?;
         let cursor = page.next_cursor()?;
         items.append(&mut page.nodes);
         let Some(cursor) = cursor else {

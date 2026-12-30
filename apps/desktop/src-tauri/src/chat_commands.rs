@@ -1584,9 +1584,8 @@ pub fn show_window(app: &AppHandle) {
 #[tauri::command]
 pub fn close_keeps_running(app: AppHandle, bridge: State<'_, ChatBridge>) -> bool {
     let prefs = crate::quick_capture_prefs::current(&app);
-    let keeps = page_close_keeps_running(&bridge, &prefs);
+    let (keeps, chat_keeps) = page_close_decision(&bridge, &prefs);
     if keeps {
-        let chat_keeps = cached_chat_close_action(&bridge) == CloseAction::KeepRunning;
         let overview = bridge.chats.cached_overview().unwrap_or(Overview {
             working: bridge.chats.working(),
             ..Overview::default()
@@ -1609,18 +1608,21 @@ pub fn close_keeps_running(app: AppHandle, bridge: State<'_, ChatBridge>) -> boo
 /// The page asks this once per close, after the shell's own close handling. A confirmed
 /// Quit is spent here: from now the page's way out decides, and when it keeps the
 /// window open (sync's "Keep open") later closes and Quits behave as before it.
-fn page_close_keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -> bool {
-    let keeps = keeps_running(bridge, prefs);
-    bridge.quit_confirmed.store(false, Ordering::SeqCst);
-    keeps
+fn page_close_decision(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -> (bool, bool) {
+    let quit_confirmed = bridge.quit_confirmed.swap(false, Ordering::SeqCst);
+    let chat_action = if quit_confirmed {
+        CloseAction::Exit
+    } else {
+        chat_close_action(bridge)
+    };
+    let keeps =
+        tray::close_decision(prefs, chat_action, quit_confirmed) == CloseDecision::HideToTray;
+    (keeps, chat_action == CloseAction::KeepRunning)
 }
 
 fn chat_close_action(bridge: &ChatBridge) -> CloseAction {
-    let (stopping, automations_on, continues_scheduled) = bridge.chats.close_check();
-    close_action(
-        stopping,
-        automations_on || continues_scheduled || bridge.chats.weekday_planning_enabled(),
-    )
+    let (stopping, keeps_running_flags) = bridge.chats.close_check();
+    close_action(stopping, keeps_running_flags)
 }
 
 fn cached_chat_close_action(bridge: &ChatBridge) -> CloseAction {
@@ -1672,14 +1674,6 @@ pub(crate) fn start_continue_timer(app: &AppHandle, startup: crate::StartupGate)
     if let Err(error) = spawned {
         tracing::error!(%error, "could not start the Chat continue timer");
     }
-}
-
-fn keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -> bool {
-    tray::close_decision(
-        prefs,
-        chat_close_action(bridge),
-        bridge.quit_confirmed.load(Ordering::SeqCst),
-    ) == CloseDecision::HideToTray
 }
 
 /// Marks an explicit Quit request so the main window's `CloseRequested` handler
@@ -1977,10 +1971,7 @@ mod tests {
 
         // The confirmed quit's own close goes on to the page's way out even when
         // Quick Capture keeps the window in the tray by default.
-        assert!(!page_close_keeps_running(
-            &bridge,
-            &QuickCaptureSettings::default()
-        ));
+        assert!(!page_close_decision(&bridge, &QuickCaptureSettings::default()).0);
 
         // The page kept the window open (sync's "Keep open"): the next Quit asks again
         // and the next close hides the window while Chats work.

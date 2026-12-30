@@ -1303,7 +1303,7 @@ pub(super) struct RefreshRun {
 struct RefreshWriteCache {
     open_attempt_providers: HashSet<String>,
     projects_by_remote: HashMap<String, Option<String>>,
-    default_statuses: HashMap<(String, u8), Option<String>>,
+    default_statuses: HashMap<(Option<String>, u8), Option<String>>,
 }
 
 impl RefreshWriteCache {
@@ -1348,14 +1348,11 @@ impl RefreshWriteCache {
         project_id: Option<&str>,
         status: Status,
     ) -> Result<Option<String>, Error> {
-        let Some(project_id) = project_id else {
-            return Ok(None);
-        };
-        let key = (project_id.to_owned(), status as u8);
+        let key = (project_id.map(str::to_owned), status as u8);
         if let Some(cached) = self.default_statuses.get(&key) {
             return Ok(cached.clone());
         }
-        let resolved = statuses::default_of(connection, Some(project_id), status)?;
+        let resolved = statuses::default_of(connection, project_id, status)?;
         self.default_statuses.insert(key, resolved.clone());
         Ok(resolved)
     }
@@ -1889,6 +1886,7 @@ fn gather_jobs<T: Send, R: Send>(
     Ok(gathered)
 }
 
+// Internal per-source discovery worker passing borrowed refresh context directly.
 #[allow(clippy::too_many_arguments)]
 fn gather_discovery(
     engine: &Engine,

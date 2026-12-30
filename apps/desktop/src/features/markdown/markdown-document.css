@@ -164,28 +164,23 @@
   box-shadow: var(--shadow-border);
   border-radius: var(--radius);
 }
-:is(.markdown-code-block, .chat-unified-diff)
-  :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
+.markdown-code-block :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
   color: var(--syntax-keyword);
 }
-:is(.markdown-code-block, .chat-unified-diff) :is(.hljs-title, .hljs-function) {
+.markdown-code-block :is(.hljs-title, .hljs-function) {
   color: var(--syntax-title);
 }
-:is(.markdown-code-block, .chat-unified-diff) :is(.hljs-string, .hljs-attr) {
+.markdown-code-block :is(.hljs-string, .hljs-attr) {
   color: var(--syntax-string);
 }
-:is(.markdown-code-block, .chat-unified-diff) .hljs-number {
+.markdown-code-block .hljs-number {
   color: var(--syntax-number);
 }
-:is(.markdown-code-block, .chat-unified-diff) .hljs-comment {
+.markdown-code-block .hljs-comment {
   color: var(--syntax-comment);
 }
-.markdown-code-block .hljs-literal,
-.diff-line-row .diff-line-code :is(.hljs-keyword, .hljs-literal) {
+.markdown-code-block .hljs-literal {
   color: var(--syntax-keyword-diff);
-}
-.diff-line-row .diff-line-code .hljs-comment {
-  color: var(--syntax-comment-diff);
 }
 .markdown-block-toolbar {
   display: flex;

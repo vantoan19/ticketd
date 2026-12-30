@@ -261,6 +261,7 @@ impl Chats {
         paused: bool,
         removed: bool,
     ) {
+        self.invalidate_codex_account_names();
         self.set_target_login_state(
             HarnessTarget {
                 harness_id: "codex",
@@ -272,6 +273,9 @@ impl Chats {
     }
 
     pub(crate) async fn evict_target(&self, target: HarnessTarget) {
+        if target.harness_id == "codex" {
+            self.invalidate_codex_account_names();
+        }
         if let Some(host) = self.started_host() {
             host.monitor().evict_target(target).await;
         }
@@ -288,6 +292,7 @@ impl Chats {
     }
 
     pub(crate) async fn notify_codex_account_added_async(&self) {
+        self.invalidate_codex_account_names();
         self.notify_profiles_changed_async("codex").await;
     }
 

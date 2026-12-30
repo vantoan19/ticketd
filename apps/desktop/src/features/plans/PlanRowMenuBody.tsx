@@ -244,53 +244,51 @@ export function PlanRowMenuHost({
           onSubmit={() => void saveName()}
         />
       )}
-      {linking && (
-        <Popover open={linking} onOpenChange={setLinking}>
-          <PopoverAnchor virtualRef={anchor} />
-          <PopoverContent
-            align="start"
-            variant="list"
-            className="w-80 max-w-(--radix-popover-content-available-width)"
-            aria-label={`Link a Document to ${plan.name}`}
-            onCloseAutoFocus={(event) => {
-              if (preserveNewerFocus(event)) return;
-              const target = focusableRecordTarget(anchor.current);
-              if (target) {
-                event.preventDefault();
-                target.focus({ preventScroll: true });
-              }
+      <Popover open={linking} onOpenChange={setLinking}>
+        <PopoverAnchor virtualRef={anchor} />
+        <PopoverContent
+          align="start"
+          variant="list"
+          className="w-80 max-w-(--radix-popover-content-available-width)"
+          aria-label={`Link a Document to ${plan.name}`}
+          onCloseAutoFocus={(event) => {
+            if (preserveNewerFocus(event)) return;
+            const target = focusableRecordTarget(anchor.current);
+            if (target) {
+              event.preventDefault();
+              target.focus({ preventScroll: true });
+            }
+          }}
+        >
+          <LazyDocumentPicker
+            includeSupport
+            exclude={[]}
+            onPick={(doc) => {
+              setLinking(false);
+              const link = () =>
+                plansClient.setDocument(plan.id, doc.id, true).then(
+                  async () => {
+                    await wrote();
+                    statusLine.show({
+                      message: `Linked ${doc.heading} to ${plan.name}`,
+                      undo: () =>
+                        plansClient
+                          .setDocument(plan.id, doc.id, false)
+                          .then(() => wrote()),
+                    });
+                  },
+                  (reason: unknown) =>
+                    fail(
+                      `link ${doc.heading} to ${plan.name}`,
+                      () => void link(),
+                      reason,
+                    ),
+                );
+              void link();
             }}
-          >
-            <LazyDocumentPicker
-              includeSupport
-              exclude={[]}
-              onPick={(doc) => {
-                setLinking(false);
-                const link = () =>
-                  plansClient.setDocument(plan.id, doc.id, true).then(
-                    async () => {
-                      await wrote();
-                      statusLine.show({
-                        message: `Linked ${doc.heading} to ${plan.name}`,
-                        undo: () =>
-                          plansClient
-                            .setDocument(plan.id, doc.id, false)
-                            .then(() => wrote()),
-                      });
-                    },
-                    (reason: unknown) =>
-                      fail(
-                        `link ${doc.heading} to ${plan.name}`,
-                        () => void link(),
-                        reason,
-                      ),
-                  );
-                void link();
-              }}
-            />
-          </PopoverContent>
-        </Popover>
-      )}
+          />
+        </PopoverContent>
+      </Popover>
       {ownerEnding.dialog}
     </>
   );

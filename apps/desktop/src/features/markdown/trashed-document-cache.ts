@@ -1,13 +1,17 @@
+import { registerReplaceReset } from "@/lib/workspace-reads/replace-hooks";
+
 let trashedCacheRevision: number | undefined;
 const trashedCache = new Map<string, Promise<boolean>>();
 const trashedInFlight = new Map<string, Promise<boolean>>();
 
-/** Resets cached document-trash lookups between tests. */
+/** Resets cached document-trash lookups on Workspace replacement and between tests. */
 export function clearTrashedDocumentCache() {
   trashedCacheRevision = undefined;
   trashedCache.clear();
   trashedInFlight.clear();
 }
+
+registerReplaceReset(clearTrashedDocumentCache);
 
 /** Deduplicates and caches per-revision document-trash checks for Markdown chips. */
 export function lookupDocumentTrashed(

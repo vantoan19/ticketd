@@ -550,7 +550,7 @@ fn parse_artifact_url(dest_url: &str, prefix: &str) -> Option<(String, String)> 
 
 /// Every Artifact link in the Markdown that belongs to this Workspace.
 fn text_links(markdown: &str, prefix: &str) -> BTreeSet<(String, String)> {
-    if !markdown.contains("ticketd://artifact/") {
+    if !markdown.contains("ticketd") && !markdown.contains('&') {
         return BTreeSet::new();
     }
     Parser::new_ext(
@@ -584,8 +584,12 @@ pub(crate) fn index_urls(
         Ok(mut stmt) => stmt
             .query_map([source_id], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<BTreeSet<(String, String)>, _>>()?,
-        Err(rusqlite::Error::SqliteFailure(_, Some(ref message)))
-            if message.contains("no such table") =>
+        Err(
+            rusqlite::Error::SqlInputError {
+                msg: ref message, ..
+            }
+            | rusqlite::Error::SqliteFailure(_, Some(ref message)),
+        ) if message.contains("no such table") =>
         {
             return Ok(());
         }
@@ -699,7 +703,7 @@ pub(crate) fn pinned_by_artifact(
 pub(crate) fn draft_pins(tx: &Connection) -> Result<BTreeSet<(String, String)>, Error> {
     let drafts = tx
         .prepare_cached(
-            "SELECT markdown FROM attachment_drafts WHERE instr(markdown, 'ticketd:') > 0",
+            "SELECT markdown FROM attachment_drafts WHERE instr(markdown, 'ticketd') > 0 OR instr(markdown, '&') > 0",
         )?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;

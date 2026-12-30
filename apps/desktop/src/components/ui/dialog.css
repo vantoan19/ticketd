@@ -64,6 +64,18 @@
     height: calc(100dvh - 24px);
   }
 }
+/* Command palette: centred by its full height, so the field keeps its place
+   while the results change. */
+.ui-dialog[data-size="palette"] {
+  --palette-height: min(612px, calc(100dvh - 32px));
+  --dialog-top: calc((100dvh - var(--palette-height)) / 2);
+  width: min(680px, calc(100vw - 32px));
+  background: var(--popover);
+  overflow: hidden;
+}
+.ui-overlay:has(+ .ui-dialog[data-size="palette"]) {
+  background: var(--scrim-soft);
+}
 
 /* Every dialog shell keeps its header and footer in place: a tall body (an
    alert, a long review, the New ticket editor growing its toolbar) scrolls

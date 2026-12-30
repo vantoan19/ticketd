@@ -1,13 +1,14 @@
-import { useContext, type Context } from "react";
+import { useContext } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
 import {
-  BrowserClientOverrideContext,
+  BrowserClientContext,
   browserSupportClient,
   isBrowserSupportedPlatform,
   isWindowsPlatform,
   useBrowserSupported,
+  type BrowserSupportClient,
 } from "@/lib/api/browser-support";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
@@ -284,8 +285,7 @@ export interface OpenBrowserTabParams {
   visible: boolean;
 }
 
-export interface BrowserClient {
-  isSupported: () => Promise<boolean>;
+export interface BrowserClient extends BrowserSupportClient {
   openTab: (params: OpenBrowserTabParams) => Promise<BrowserTabInfo>;
   navigate: (tabId: string, url: string) => Promise<BrowserTabInfo>;
   goBack: (tabId: string) => Promise<void>;
@@ -299,7 +299,6 @@ export interface BrowserClient {
   closeOwnerTabs: (owner: MainObjectOwner) => Promise<number>;
   openUnsolicitedPopup: (tabId: string) => Promise<string | null>;
   clearBrowsingData: () => Promise<void>;
-  openExternalUrl: (url: string) => Promise<void>;
   /** Answers a `permission-requested` event; the answer is remembered per site. */
   answerPermission: (requestId: string, allow: boolean) => Promise<void>;
   /** Answers an `external-app-requested` event. */
@@ -421,12 +420,8 @@ export const browserClient: BrowserClient = {
   },
 };
 
-export const BrowserClientContext =
-  BrowserClientOverrideContext as unknown as Context<BrowserClient>;
+export { BrowserClientContext };
 
 export function useBrowserClient(): BrowserClient {
-  return (
-    (useContext(BrowserClientOverrideContext) as BrowserClient | null) ??
-    browserClient
-  );
+  return useContext(BrowserClientContext) ?? browserClient;
 }

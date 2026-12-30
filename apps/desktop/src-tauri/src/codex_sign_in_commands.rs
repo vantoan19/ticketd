@@ -107,6 +107,7 @@ struct LoginCheck {
 impl LoginCheck {
     async fn pause(chats: Arc<Chats>, account_id: Option<Uuid>) -> Self {
         let _ = chats.host_async().await;
+        chats.invalidate_codex_account_names();
         chats.invalidate_codex_login(account_id, true, false);
         Self {
             chats,
@@ -118,6 +119,7 @@ impl LoginCheck {
 
 impl Drop for LoginCheck {
     fn drop(&mut self) {
+        self.chats.invalidate_codex_account_names();
         self.chats
             .invalidate_codex_login(self.account_id, false, self.removed);
     }
@@ -178,6 +180,7 @@ pub async fn codex_sign_in(
             .filter(|account| account.id == id)
             .ok_or("This account does not match the saved Chat.")?;
             let _ = chats.host_async().await;
+            chats.invalidate_codex_account_names();
             chats.invalidate_codex_login(Some(id), true, true);
             let mut check = LoginCheck {
                 chats,
@@ -199,8 +202,9 @@ pub async fn codex_sign_in(
             };
             check.removed = !exists;
             if matches!(result, Ok(CodexSignIn::SignedIn)) {
-                bridge
-                    .chats()
+                let chats = bridge.chats();
+                chats.invalidate_codex_account_names();
+                chats
                     .evict_target(ticketd_chat_host::HarnessTarget::profile("codex", id))
                     .await;
                 crate::wake::CHANGED.notify();
@@ -212,8 +216,9 @@ pub async fn codex_sign_in(
             .sign_in_again(adapter, id, cancel, open_browser)
             .await;
         if outcome == CodexSignIn::SignedIn {
-            bridge
-                .chats()
+            let chats = bridge.chats();
+            chats.invalidate_codex_account_names();
+            chats
                 .evict_target(ticketd_chat_host::HarnessTarget::profile("codex", id))
                 .await;
         }
@@ -231,6 +236,7 @@ pub async fn codex_sign_in(
                     "Could not save the Codex account on this computer.".to_owned()
                 }
             })?;
+        bridge.chats().invalidate_codex_account_names();
         if outcome == CodexSignIn::SignedIn {
             bridge.chats().notify_codex_account_added_async().await;
         }
@@ -239,8 +245,9 @@ pub async fn codex_sign_in(
         let _check = LoginCheck::pause(bridge.chats(), None).await;
         let outcome = adapter.sign_in(cancel, open_browser).await;
         if outcome == CodexSignIn::SignedIn {
-            bridge
-                .chats()
+            let chats = bridge.chats();
+            chats.invalidate_codex_account_names();
+            chats
                 .evict_target(ticketd_chat_host::HarnessTarget::system("codex"))
                 .await;
         }
