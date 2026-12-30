@@ -19,6 +19,7 @@ import {
   type PluginConnector,
 } from "@/lib/api/plugins";
 import { Disclosure } from "./ConnectorDialog";
+import { ConnectorConnectionMarks } from "./PluginsPicture";
 
 export function ShareLinearSignInDialog({
   connector,
@@ -126,6 +127,9 @@ export function ShareLinearSignInDialog({
           </Select>
         </div>
       )}
+      <div className="pic-hero plugins-share-picture">
+        <ConnectorConnectionMarks connectorId={connector.id} state="off" />
+      </div>
       <ul
         className="plugins-consent"
         aria-label="Before you connect"

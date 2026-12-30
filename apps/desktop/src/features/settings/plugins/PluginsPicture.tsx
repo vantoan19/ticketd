@@ -1,6 +1,8 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconTile } from "@/components/ui/icon-tile";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
-import { MapLink } from "@/features/settings/pictures";
+import { MapLink, type MapLinkState } from "@/features/settings/pictures";
 import { Plug } from "@/features/settings/icons";
 import "./plugins.css";
 
@@ -74,6 +76,35 @@ export function PluginsPicture() {
           <small>Services</small>
         </span>
       </div>
+    </div>
+  );
+}
+
+export function ConnectorConnectionMarks({
+  connectorId,
+  state,
+}: {
+  connectorId: string;
+  state: MapLinkState;
+}) {
+  return (
+    <div
+      className="plugins-connection-marks"
+      data-testid="connector-connection-marks"
+      aria-hidden="true"
+    >
+      <IconTile>
+        <span className="plugins-picture-mark" />
+      </IconTile>
+      <MapLink
+        state={state}
+        badge={
+          state === "on" ? <DesktopIcon name="Check" size={14} /> : undefined
+        }
+      />
+      <IconTile>
+        <ConnectorMark id={connectorId} />
+      </IconTile>
     </div>
   );
 }

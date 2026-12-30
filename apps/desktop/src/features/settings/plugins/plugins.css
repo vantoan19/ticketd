@@ -163,19 +163,24 @@
   margin-top: 2px;
 }
 
-.plugins-browser-marks {
+.plugins-share-picture {
+  padding-block: 24px;
+  border-radius: var(--radius-panel);
+}
+
+.plugins-connection-marks {
   display: flex;
   align-items: center;
   gap: 8px;
   width: fit-content;
 }
 
-.plugins-browser-marks .map-link {
+.plugins-connection-marks .map-link {
   display: grid;
   place-items: center;
 }
 
-.plugins-browser-marks .map-link > svg {
+.plugins-connection-marks .map-link > svg {
   position: relative;
   background: var(--surface);
 }

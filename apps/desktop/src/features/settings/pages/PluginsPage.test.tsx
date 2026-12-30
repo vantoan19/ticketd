@@ -733,6 +733,51 @@ test("recent connector activity shows the last use and opens the recorded Chat",
   });
 });
 
+test("Linear groups its sign-in choices and illustrates the sharing dialog", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors") {
+      return [
+        {
+          ...linear,
+          linear_sources: [
+            {
+              id: "linear-1",
+              name: "Engineering",
+              account: "Riley",
+              revision: "first",
+            },
+          ],
+        },
+      ];
+    }
+    return [];
+  });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Linear" }));
+  const actions = within(
+    screen.getByRole("group", { name: "Linear sign-in options" }),
+  );
+  expect(
+    actions.getByRole("button", { name: "Use another sign-in" }),
+  ).toBeTruthy();
+  fireEvent.click(actions.getByRole("button", { name: "Let agents use it" }));
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Let agents use Linear" }),
+  );
+  expect(
+    dialog.getByText("Agents will use your sign-in for tickets, Riley."),
+  ).toBeTruthy();
+  expect(
+    dialog
+      .getByTestId("connector-connection-marks")
+      .getAttribute("aria-hidden"),
+  ).toBe("true");
+  expect(invoke).not.toHaveBeenCalledWith(
+    "share_linear_source_sign_in",
+    expect.anything(),
+  );
+});
+
 test("sharing a saved Linear sign-in requires an explicit choice and confirmation", async () => {
   const sources = [
     {

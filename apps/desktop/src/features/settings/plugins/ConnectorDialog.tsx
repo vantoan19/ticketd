@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import { IconTile } from "@/components/ui/icon-tile";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -19,7 +18,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { MapLink } from "@/features/settings/pictures";
 import { Step, Steps } from "@/components/ui/steps";
 import {
   describeFailure,
@@ -31,7 +29,7 @@ import { workspaceClient } from "@/lib/api/workspace";
 import { skip, useRead } from "@/lib/workspace-reads";
 import { programSourceSignInsRead } from "./connector-reads";
 import { PluginProgramWarning } from "./PluginFolderContents";
-import { ConnectorMark } from "./PluginsPicture";
+import { ConnectorConnectionMarks } from "./PluginsPicture";
 
 const LINEAR_KEY_SETTINGS = "https://linear.app/settings/account/security";
 
@@ -661,30 +659,18 @@ export function ConnectorDialog({
       )}
       {connecting && (!folderConnector || showsBrowser) && (
         <>
-          <div className="plugins-browser-marks" aria-hidden="true">
-            <IconTile>
-              <span className="plugins-picture-mark" />
-            </IconTile>
-            <MapLink
-              state={
-                browserConnected
-                  ? "on"
-                  : browserWaiting
-                    ? "out"
-                    : browserStage === "failed" || (showsKey && keyRefused)
-                      ? "broken"
-                      : "off"
-              }
-              badge={
-                browserConnected ? (
-                  <DesktopIcon name="Check" size={14} />
-                ) : undefined
-              }
-            />
-            <IconTile>
-              <ConnectorMark id={connector.id} />
-            </IconTile>
-          </div>
+          <ConnectorConnectionMarks
+            connectorId={connector.id}
+            state={
+              browserConnected
+                ? "on"
+                : browserWaiting
+                  ? "out"
+                  : browserStage === "failed" || (showsKey && keyRefused)
+                    ? "broken"
+                    : "off"
+            }
+          />
           {(browserStage === "preparing" || browserStage === "opening") && (
             <p className="text-sm text-muted-foreground" role="status">
               {browserStage === "preparing"

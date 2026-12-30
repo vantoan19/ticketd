@@ -155,23 +155,39 @@ export function ConnectorDetails({
           >
             {recovery ? "Try again" : "Check again"}
           </Button>
-        ) : (
-          (reconnect || disconnected) && (
+        ) : reconnect || disconnected ? (
+          onShareLinear ? (
+            <div
+              className="settings-actions"
+              role="group"
+              aria-label={`${connector.name} sign-in options`}
+            >
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={(event) => onReconnect(event.currentTarget)}
+              >
+                Use another sign-in
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={(event) => onShareLinear(event.currentTarget)}
+              >
+                Let agents use it
+              </Button>
+            </div>
+          ) : (
             <Button
               type="button"
               size="sm"
-              onClick={(event) =>
-                (onShareLinear ?? onReconnect)(event.currentTarget)
-              }
+              onClick={(event) => onReconnect(event.currentTarget)}
             >
-              {onShareLinear
-                ? "Let agents use it"
-                : reconnect
-                  ? "Sign in again"
-                  : "Connect"}
+              {reconnect ? "Sign in again" : "Connect"}
             </Button>
           )
-        )
+        ) : null
       }
       onBack={onBack}
       scrollTitleIntoView
@@ -184,16 +200,6 @@ export function ConnectorDetails({
         />
       )}
       {shownFailure && <FailureAlert size="compact" failure={shownFailure} />}
-      {onShareLinear && (disconnected || reconnect) && (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={(event) => onReconnect(event.currentTarget)}
-        >
-          Use another sign-in
-        </Button>
-      )}
       {!recovery && !connector.plugin_changes_pending && (
         <ConnectorPermissions connectorId={connector.id} />
       )}
