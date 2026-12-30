@@ -291,7 +291,7 @@ async fn open_hosted(
             )
         })
         .await
-        .map_err(initialize_fault)?;
+        .map_err(|error| initialize_fault(*error))?;
         startup
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

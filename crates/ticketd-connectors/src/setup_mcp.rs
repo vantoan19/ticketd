@@ -35,13 +35,13 @@ impl ClientHandler for SignInClient {
 /// Retry negotiation on a fresh transport only if initialize is unsupported.
 pub(crate) async fn serve_hosted<S, T>(
     new_line: impl Fn() -> (S, T),
-) -> Result<RunningService<RoleClient, S>, ClientInitializeError>
+) -> Result<RunningService<RoleClient, S>, Box<ClientInitializeError>>
 where
     S: Service<RoleClient>,
     T: Transport<RoleClient> + 'static,
 {
     let (client, transport) = new_line();
-    match client.serve(transport).await {
+    let result = match client.serve(transport).await {
         Err(ClientInitializeError::JsonRpcError(error))
             if error.code == ErrorCode::METHOD_NOT_FOUND =>
         {
@@ -56,7 +56,8 @@ where
                 .await
         }
         other => other,
-    }
+    };
+    result.map_err(Box::new)
 }
 
 pub(crate) async fn check_browser<T>(
@@ -186,7 +187,7 @@ async fn inspect_inner<T>(
         )
     })
     .await
-    .map_err(initialize_error)?;
+    .map_err(|error| initialize_error(*error))?;
     let result = async {
         let tools = list_tools(&line, key).await?;
         verify(&line, tools).await.map_err(InspectError::Service)
