@@ -121,6 +121,14 @@ pub(super) fn ignored_addition(path: &Path) -> bool {
 pub(super) const MAX_ENTRIES: usize = 20_000;
 pub(super) const MAX_BYTES: u64 = 500_000_000;
 
+pub(super) fn skip_install_entry(path: &Path, warnings: &mut Vec<String>) -> bool {
+    if path == Path::new("skills") || path == Path::new("hooks.json") {
+        warnings.push(format!("Skipped {path:?}. ticketd does not use it."));
+        return true;
+    }
+    path == Path::new(".git")
+}
+
 pub(super) fn copy_plugin(
     root: &Path,
     destination: &Path,
@@ -181,11 +189,7 @@ pub(super) fn copy_plugin(
             for entry in fs::read_dir(source)? {
                 let entry = entry?;
                 let child = relative.join(entry.file_name());
-                if child == Path::new(".git") {
-                    continue;
-                }
-                if child == Path::new("skills") || child == Path::new("hooks.json") {
-                    warnings.push(format!("Skipped {child:?}. ticketd does not use it."));
+                if skip_install_entry(&child, warnings) {
                     continue;
                 }
                 copy(

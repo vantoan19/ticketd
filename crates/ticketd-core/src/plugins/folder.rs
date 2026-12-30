@@ -113,11 +113,30 @@ pub(super) fn manifest_id(folder: &Path) -> Option<String> {
 
 pub fn read(path: &Path, registry: &ExtensionRegistry) -> Result<Folder, FolderError> {
     if super::bundle::is_bundle(path) && path.is_file() {
-        let extracted = unpack_bundle(path)?;
-        // A downloaded replacement can share the name of an installed plugin.
-        return super::bundle::inspect_folder(extracted.path());
+        return inspect_bundle(path);
     }
     inspect(path, |id| registry.registration_exists(id))
+}
+
+pub(super) fn inspect_bundle(path: &Path) -> Result<Folder, FolderError> {
+    let extracted = unpack_bundle(path)?;
+    // Match the approved copy in private scratch space, without writing a
+    // second copy of the whole bundle or touching the local registry.
+    let mut warnings = Vec::new();
+    for entry in fs::read_dir(extracted.path())? {
+        let entry = entry?;
+        if super::paths::skip_install_entry(Path::new(&entry.file_name()), &mut warnings) {
+            if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(entry.path())?;
+            } else {
+                fs::remove_file(entry.path())?;
+            }
+        }
+    }
+    let mut report = super::bundle::inspect_folder(extracted.path())?;
+    warnings.sort();
+    report.warnings.extend(warnings);
+    Ok(report)
 }
 
 pub(super) fn unpack_bundle(path: &Path) -> Result<tempfile::TempDir, FolderError> {

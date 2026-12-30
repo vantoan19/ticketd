@@ -393,9 +393,13 @@ impl PluginRegistry {
                 prepared.copy.path(),
                 &package.join(super::store::PACKAGE_DIR),
                 files,
+                record.bundle,
             )
         })?;
-        let review = PluginReview::between(before, &prepared.folder, changed_files);
+        let mut review = PluginReview::between(before, &prepared.folder, changed_files);
+        if record.bundle {
+            review.include_previous(before);
+        }
         prepared.replacing = Some(record.package);
         prepared.tool_changes = review
             .servers

@@ -117,6 +117,13 @@ fn installed_plugin_check_requires_open_desktop_for_names_and_approved_paths() {
     registry
         .add(registry.prepare(&folder).unwrap(), &opened)
         .unwrap();
+    let dotted = root.path().join("dotted");
+    fs::create_dir(&dotted).unwrap();
+    fs::write(dotted.join("plugin.json"), manifest("fixture.zip")).unwrap();
+    fs::write(dotted.join("mcp.json"), mcp).unwrap();
+    registry
+        .add(registry.prepare(&dotted).unwrap(), &opened)
+        .unwrap();
     drop(opened);
     let same_name = alternate.join("fixture");
     fs::create_dir(&same_name).unwrap();
@@ -132,7 +139,11 @@ fn installed_plugin_check_requires_open_desktop_for_names_and_approved_paths() {
             .output()
             .unwrap()
     };
-    for target in [std::ffi::OsStr::new("fixture"), folder.as_os_str()] {
+    for target in [
+        std::ffi::OsStr::new("fixture"),
+        std::ffi::OsStr::new("fixture.zip"),
+        folder.as_os_str(),
+    ] {
         let result = check(target);
         assert!(!result.status.success());
         assert!(String::from_utf8_lossy(&result.stderr).contains("Open ticketd desktop"));
@@ -172,13 +183,41 @@ fn pack_and_check_files_offline_without_overwriting_or_running_a_program() {
         folder.join("plugin.json"),
         r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"example-plugin"}"#,
     ).unwrap();
+    for missing in ["missing.ticketd-plugin", "missing.zip", "./missing.zip"] {
+        let failure = plugin(&["check", missing]);
+        assert!(!failure.status.success());
+        let error = String::from_utf8_lossy(&failure.stderr);
+        assert!(
+            error.contains("not found") && error.contains(missing),
+            "{error}"
+        );
+        assert!(!error.contains("Open ticketd desktop"));
+    }
     let default = "example-plugin.ticketd-plugin";
     assert!(!plugin(&["pack", "example"]).status.success());
     assert!(!root.path().join(default).exists());
+    fs::create_dir(folder.join("skills")).unwrap();
+    fs::write(folder.join("skills/run"), b"excluded").unwrap();
     fs::write(
         folder.join("mcp.json"),
         r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
-        "mcpServers":{"fixture":{"type":"stdio","command":"./server"}}}"#,
+        "mcpServers":{"excluded":{"type":"stdio","command":"./skills/run"}}}"#,
+    )
+    .unwrap();
+    // The source folder passes inspection but the filtered bundle has no server.
+    assert!(plugin(&["check", "example"]).status.success());
+    let rejected = plugin(&["pack", "example"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("excluded"));
+    assert!(!root.path().join(default).exists());
+
+    fs::write(
+        folder.join("mcp.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+        "mcpServers":{
+            "excluded":{"type":"stdio","command":"node","cwd":"./skills"},
+            "fixture":{"type":"stdio","command":"./server"}
+        }}"#,
     )
     .unwrap();
     fs::write(folder.join("server"), b"not executable").unwrap();
@@ -204,6 +243,8 @@ fn pack_and_check_files_offline_without_overwriting_or_running_a_program() {
         let report: Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(report["name"], "example-plugin");
         assert_eq!(report["servers"][0]["name"], "fixture");
+        assert_eq!(packed["warnings"], report["warnings"]);
+        assert!(packed["warnings"][0].as_str().unwrap().contains("excluded"));
         let path = root.path().join(file);
         fs::write(&path, b"keep").unwrap();
         assert!(!plugin(&args).status.success());

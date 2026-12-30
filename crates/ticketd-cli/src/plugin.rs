@@ -27,9 +27,9 @@ pub(crate) fn pack(
     folder: &Path,
     file: Option<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let report = bundle::inspect_folder(folder)?;
-    let path = file.unwrap_or_else(|| PathBuf::from(format!("{}.ticketd-plugin", report.name)));
-    bundle::pack(folder, &path)?;
+    let source = bundle::inspect_folder(folder)?;
+    let path = file.unwrap_or_else(|| PathBuf::from(format!("{}.ticketd-plugin", source.name)));
+    let report = bundle::pack(folder, &path)?;
     let result = serde_json::json!({
         "name": report.name,
         "path": path.to_string_lossy(),
@@ -48,16 +48,19 @@ pub(crate) fn check(
     let path = Path::new(&target);
     // A bundle always gets a static check, even if its plugin is installed.
     // A bare name selects an approval before a same-named folder.
-    let archive = bundle::is_bundle(path) && path.is_file();
+    let archive = bundle::is_bundle(path) && !path.is_dir();
     let explicit =
         path.is_absolute() || path.parent().is_some_and(|parent| parent != Path::new(""));
-    let installed = if !archive
-        && !explicit
+    let installed = if !explicit
         && let Some(name) = path.to_str()
-        && (!path.is_dir() || registry.plugins().has_check_name(name)?)
+        && (!archive || !path.is_file())
+        && ((!archive && !path.is_dir()) || registry.plugins().has_check_name(name)?)
     {
         CheckTarget::Name(name.to_owned())
     } else {
+        if archive && !path.try_exists()? {
+            return Err(format!("Plugin bundle not found at {path:?}.").into());
+        }
         let path = std::path::absolute(path)?;
         if archive || !registry.plugins().has_approved_folder(&path)? {
             let report = ticketd_core::plugins::read(&path, &registry)?;

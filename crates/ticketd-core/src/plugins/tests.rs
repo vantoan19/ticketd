@@ -430,6 +430,11 @@ fn replacing_a_bundle_reviews_changes_and_invalidates_old_approvals() {
         r#""docs":{"type":"streamable-http","url":"https://docs.example/mcp",
         "extensions":{"dev.ticketd":{"tools":{"get":{"kind":"read"}}}}}"#,
     );
+    let manifest = original.path().join("plugin.json");
+    let mut metadata: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    metadata["displayName"] = "Original docs".into();
+    fs::write(manifest, metadata.to_string()).unwrap();
     let first = device.path().join("first.zip");
     super::bundle::pack(original.path(), &first).unwrap();
     let (prepared, _) = plugins.prepare_import(&first).unwrap();
@@ -444,7 +449,8 @@ fn replacing_a_bundle_reviews_changes_and_invalidates_old_approvals() {
     super::bundle::pack(replacement.path(), &second).unwrap();
     let (cancelled, review) = plugins.prepare_import(&second).unwrap();
     let review = review.unwrap();
-    assert_eq!(review.changed_files, 1);
+    assert_eq!(review.changed_files, 2);
+    assert_eq!(review.previous.unwrap().display_name, "Original docs");
     assert_eq!(review.servers[0].new_tools, ["search"]);
     assert_eq!(review.servers[0].changed_tools, ["get"]);
     drop(cancelled);
@@ -462,6 +468,37 @@ fn replacing_a_bundle_reviews_changes_and_invalidates_old_approvals() {
         updated.permission_changes_since("docs", approved.permission_generation()),
         (false, vec!["get".to_owned(), "search".to_owned()])
     );
+}
+
+#[test]
+fn bundle_review_counts_shipped_files_even_in_unwatched_directories() {
+    let device = tempfile::tempdir().unwrap();
+    let plugins = ExtensionRegistry::new(device.path().join("extensions")).plugins();
+    let source = folder("acme.docs", r#""local":{"type":"stdio","command":"node"}"#);
+    fs::create_dir(source.path().join("empty")).unwrap();
+    let first = device.path().join("first.zip");
+    super::bundle::pack(source.path(), &first).unwrap();
+    let (prepared, _) = plugins.prepare_import(&first).unwrap();
+    plugins
+        .add(prepared, &approval_workspace(device.path()))
+        .unwrap();
+
+    fs::remove_dir(source.path().join("empty")).unwrap();
+    let additions = [
+        "node_modules/pkg/index.js",
+        "lib/__pycache__/script.pyc",
+        ".config",
+        "empty",
+    ];
+    for name in additions {
+        let file = source.path().join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "shipped").unwrap();
+    }
+    let second = device.path().join("second.zip");
+    super::bundle::pack(source.path(), &second).unwrap();
+    let (_, review) = plugins.prepare_import(&second).unwrap();
+    assert_eq!(review.unwrap().changed_files, additions.len());
 }
 
 #[test]

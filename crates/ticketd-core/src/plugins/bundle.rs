@@ -160,9 +160,9 @@ fn copy_exact(
     Ok(())
 }
 
-/// Write the validated folder as a new file. Inventory before creating our
-/// temporary file so packing from within the folder never includes the output.
-pub fn pack(folder: &Path, output: &Path) -> Result<(), FolderError> {
+/// Write a new bundle and return the report for its contents. Inventory before
+/// creating our temporary file so packing inside the folder excludes the output.
+pub fn pack(folder: &Path, output: &Path) -> Result<Folder, FolderError> {
     if !is_bundle(output) {
         return Err(Bundle(
             "Choose a .ticketd-plugin or .zip output file.".into(),
@@ -194,9 +194,12 @@ pub fn pack(folder: &Path, output: &Path) -> Result<(), FolderError> {
         }
     }
     zip.finish().map_err(zip_error)?.sync_all()?;
+    // An excluded file or directory can invalidate a server's command or cwd.
+    // Check the exact payload before publishing it, just as a recipient would.
+    let report = folder::inspect_bundle(temp.path())?;
     temp.persist_noclobber(output)
         .map_err(|e| Bundle(format!("Cannot create {output:?}. {}", e.error)))?;
-    Ok(())
+    Ok(report)
 }
 
 /// Extract only into an existing, empty, private scratch directory. The caller
@@ -295,7 +298,14 @@ mod tests {
         let root = source.path();
         fs::create_dir(root.join("bin")).unwrap();
         fs::create_dir(root.join("work")).unwrap();
-        fs::write(root.join("plugin.json"), b"manifest").unwrap();
+        let manifest = r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"example"}"#;
+        fs::write(root.join("plugin.json"), manifest).unwrap();
+        fs::write(
+            root.join("mcp.json"),
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+            "mcpServers":{"example":{"type":"stdio","command":"./bin/run","cwd":"./work"}}}"#,
+        )
+        .unwrap();
         fs::write(root.join("bin/run"), b"program").unwrap();
         #[cfg(unix)]
         {
@@ -311,7 +321,7 @@ mod tests {
         unpack(&file, dest.path()).unwrap();
         assert_eq!(
             fs::read(dest.path().join("plugin.json")).unwrap(),
-            b"manifest"
+            manifest.as_bytes()
         );
         let program = dest.path().join("bin/run");
         assert_eq!(fs::read(&program).unwrap(), b"program");
@@ -321,7 +331,46 @@ mod tests {
             assert_ne!(program.metadata().unwrap().permissions().mode() & 0o100, 0);
         }
         assert!(dest.path().join("work").is_dir());
-        assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 3);
+        assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 4);
+    }
+
+    #[test]
+    fn checking_a_manual_zip_and_adding_it_both_omit_unsupported_files() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = crate::source::ExtensionRegistry::new(root.path().join("extensions"));
+        for omitted in ["skills/run", "hooks.json", ".git/run"] {
+            let file = root.path().join("manual.zip");
+            let mut zip = ZipWriter::new(File::create(&file).unwrap());
+            let options = SimpleFileOptions::default();
+            zip.start_file("plugin.json", options).unwrap();
+            zip.write_all(br#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"example"}"#).unwrap();
+            zip.start_file("mcp.json", options).unwrap();
+            serde_json::to_writer(
+                &mut zip,
+                &serde_json::json!({
+                    "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+                    "mcpServers": {"example": {"type": "stdio", "command": format!("./{omitted}")}}
+                }),
+            )
+            .unwrap();
+            zip.start_file(omitted, options).unwrap();
+            zip.write_all(b"program").unwrap();
+            zip.finish().unwrap();
+            assert!(
+                matches!(
+                    folder::read(&file, &registry),
+                    Err(FolderError::NothingToUse(_))
+                ),
+                "{omitted}"
+            );
+            assert!(
+                matches!(
+                    registry.plugins().prepare_import(&file),
+                    Err(FolderError::NothingToUse(_))
+                ),
+                "{omitted}"
+            );
+        }
     }
 
     #[test]
@@ -386,7 +435,10 @@ mod tests {
             .unwrap()
             .set_len(paths::MAX_BYTES + 1)
             .unwrap();
-        assert!(pack(root.path(), &file).is_err());
+        assert!(matches!(
+            pack(root.path(), &file),
+            Err(FolderError::Bundle(_))
+        ));
         assert!(!file.exists());
     }
 
@@ -397,7 +449,10 @@ mod tests {
         fs::write(root.path().join("target"), b"data").unwrap();
         std::os::unix::fs::symlink("target", root.path().join("link")).unwrap();
         let file = root.path().join("plugin.zip");
-        assert!(pack(root.path(), &file).is_err());
+        assert!(matches!(
+            pack(root.path(), &file),
+            Err(FolderError::Bundle(_))
+        ));
         assert!(!file.exists());
     }
 }

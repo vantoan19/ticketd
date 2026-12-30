@@ -129,7 +129,7 @@ pub(super) fn matches(
         }
     }
     let approved = entries.into_iter().map(|entry| entry.relative).collect();
-    count_new(origin, Path::new(""), &approved).map(|count| count == 0)
+    count_new(origin, Path::new(""), &approved, false).map(|count| count == 0)
 }
 
 pub(super) fn changed_files(
@@ -137,6 +137,7 @@ pub(super) fn changed_files(
     candidate: &Path,
     installed: &Path,
     expected: [u8; 32],
+    bundle: bool,
 ) -> io::Result<usize> {
     let mut approved = BTreeSet::new();
     let mut changed = 0;
@@ -147,18 +148,26 @@ pub(super) fn changed_files(
         {
             changed += 1;
         }
-        approved.insert(entry.relative);
+        // In a bundle, a file replacing an empty directory is also a new file.
+        if !bundle || entry.file.is_some() {
+            approved.insert(entry.relative);
+        }
     }
-    Ok(changed + count_new(candidate, Path::new(""), &approved)?)
+    Ok(changed + count_new(candidate, Path::new(""), &approved, bundle)?)
 }
 
-fn count_new(root: &Path, relative: &Path, approved: &BTreeSet<PathBuf>) -> io::Result<usize> {
+fn count_new(
+    root: &Path,
+    relative: &Path,
+    approved: &BTreeSet<PathBuf>,
+    bundle: bool,
+) -> io::Result<usize> {
     let mut count = 0;
     for child in fs::read_dir(root.join(relative))? {
         let child = child?;
         let path = relative.join(child.file_name());
         let known = approved.contains(&path);
-        if !known && super::paths::ignored_addition(&path) {
+        if !bundle && !known && super::paths::ignored_addition(&path) {
             continue;
         }
         let kind = child.file_type();
@@ -167,12 +176,14 @@ fn count_new(root: &Path, relative: &Path, approved: &BTreeSet<PathBuf>) -> io::
         if known && kind.as_ref().is_ok_and(|kind| !kind.is_dir()) {
             continue;
         }
-        let Ok(resolved) = super::paths::inside(root, &path) else {
-            continue;
+        let resolved = match super::paths::inside(root, &path) {
+            Ok(path) => path,
+            Err(error) if bundle => return Err(error),
+            Err(_) => continue,
         };
         let kind = kind?;
         if kind.is_dir() {
-            count += count_new(root, &path, approved)?;
+            count += count_new(root, &path, approved, bundle)?;
         } else if !known && resolved.is_file() {
             count += 1;
         }

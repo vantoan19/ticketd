@@ -6,7 +6,18 @@ use super::{Folder, ProgramPreview, ServerEntry};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Serialize)]
+pub struct PluginIdentity {
+    pub display_name: String,
+    pub publisher: Option<String>,
+    pub version: Option<String>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Serialize)]
 pub struct PluginReview {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub previous: Option<PluginIdentity>,
     pub changed_files: usize,
     pub servers: Vec<ServerChanges>,
 }
@@ -31,6 +42,14 @@ pub struct CommandChange {
 }
 
 impl PluginReview {
+    pub(super) fn include_previous(&mut self, before: &Folder) {
+        self.previous = Some(PluginIdentity {
+            display_name: before.display_name.clone(),
+            publisher: before.publisher.clone(),
+            version: before.version.clone(),
+        });
+    }
+
     pub(super) fn between(before: &Folder, after: &Folder, changed_files: usize) -> Self {
         let servers = before
             .servers
@@ -47,6 +66,7 @@ impl PluginReview {
             })
             .collect();
         Self {
+            previous: None,
             changed_files,
             servers,
         }
