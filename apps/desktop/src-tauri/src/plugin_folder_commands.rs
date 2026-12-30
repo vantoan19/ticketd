@@ -536,6 +536,21 @@ pub(crate) async fn refresh_resumed_connector(
     result
 }
 
+fn program_restart_failure(error: StartError) -> BridgeFailure {
+    let code = match &error {
+        StartError::Crashed => "extension_crash_limit",
+        StartError::Timeout => "sign_in_timeout",
+        StartError::NotStarted(_) => {
+            return BridgeFailure::coded(
+                "program_unavailable",
+                "The plugin program could not start.".into(),
+            );
+        }
+        StartError::NotApproved | StartError::MissingServer => "connector_changed",
+    };
+    BridgeFailure::coded(code, error.to_string())
+}
+
 async fn refresh_connector(
     registry: &PluginRegistry,
     plugin: &ApprovedPlugin,
@@ -564,15 +579,7 @@ async fn refresh_connector(
         let program = registry
             .program_at_approval(&plugin, &entry.name, Purpose::Tools, sign_in.given())
             .await
-            .map_err(|error| {
-                let code = match &error {
-                    StartError::Crashed => "extension_crash_limit",
-                    StartError::Timeout => "sign_in_timeout",
-                    StartError::NotStarted(_) => "unavailable",
-                    StartError::NotApproved | StartError::MissingServer => "connector_changed",
-                };
-                BridgeFailure::coded(code, error.to_string())
-            })?;
+            .map_err(program_restart_failure)?;
         let tools = adapter
             .review_inventory(&program.tools())
             .map_err(|error| {
@@ -661,6 +668,17 @@ command_family![
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn program_restart_failure_reports_local_startup_at_the_bridge() {
+        let reported = serde_json::to_value(program_restart_failure(StartError::NotStarted(
+            "The program did not establish an MCP connection.".into(),
+        )))
+        .unwrap();
+
+        assert_eq!(reported["code"], "program_unavailable");
+        assert_eq!(reported["message"], "The plugin program could not start.");
+    }
 
     #[test]
     fn a_late_refresh_failure_does_not_follow_a_disconnected_or_replaced_binding() {
