@@ -275,45 +275,46 @@ enum SnapshotRead {
 /// supports every stored image type (including `.avif`) without consulting the native-open
 /// allowlist. Drops the item only when the attachment is confirmed missing or purged.
 fn read_local_snapshot(attachment_id: &str) -> SnapshotRead {
-    let workspace = match crate::open_workspace() {
-        Ok(workspace) => workspace,
-        Err(error) => {
-            tracing::warn!(
-                error_kind = error.diagnostic_name(),
-                "could not open workspace to read queued quick capture attachment; will retry"
-            );
-            return SnapshotRead::RetryLater;
-        }
-    };
-    let attachment = match workspace.attachment(attachment_id) {
-        Ok(attachment) => attachment,
-        Err(error) if error.kind() == FailureKind::NotFound => {
-            return SnapshotRead::TerminalMissing;
-        }
-        Err(error) => {
-            tracing::warn!(
-                error_kind = error.diagnostic_name(),
-                "could not inspect queued quick capture attachment; will retry"
-            );
-            return SnapshotRead::RetryLater;
-        }
-    };
-    if attachment.quarantined {
-        return SnapshotRead::TerminalMissing;
-    }
-
     let temp_path =
         std::env::temp_dir().join(format!("ticketd-qc-upload-{}", uuid::Uuid::new_v4()));
     let _cleanup = TempFileGuard(temp_path.clone());
-    if let Err(error) = workspace.export_attachment(attachment_id, &temp_path) {
-        if error.kind() == FailureKind::NotFound {
+    {
+        let workspace = match crate::open_workspace() {
+            Ok(workspace) => workspace,
+            Err(error) => {
+                tracing::warn!(
+                    error_kind = error.diagnostic_name(),
+                    "could not open workspace to read queued quick capture attachment; will retry"
+                );
+                return SnapshotRead::RetryLater;
+            }
+        };
+        let attachment = match workspace.attachment(attachment_id) {
+            Ok(attachment) => attachment,
+            Err(error) if error.kind() == FailureKind::NotFound => {
+                return SnapshotRead::TerminalMissing;
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error_kind = error.diagnostic_name(),
+                    "could not inspect queued quick capture attachment; will retry"
+                );
+                return SnapshotRead::RetryLater;
+            }
+        };
+        if attachment.quarantined {
             return SnapshotRead::TerminalMissing;
         }
-        tracing::warn!(
-            error_kind = error.diagnostic_name(),
-            "could not export local snapshot for queued quick capture upload; will retry"
-        );
-        return SnapshotRead::RetryLater;
+        if let Err(error) = workspace.export_attachment(attachment_id, &temp_path) {
+            if error.kind() == FailureKind::NotFound {
+                return SnapshotRead::TerminalMissing;
+            }
+            tracing::warn!(
+                error_kind = error.diagnostic_name(),
+                "could not export local snapshot for queued quick capture upload; will retry"
+            );
+            return SnapshotRead::RetryLater;
+        }
     }
     match fs::read(&temp_path) {
         Ok(bytes) => SnapshotRead::Bytes(bytes),

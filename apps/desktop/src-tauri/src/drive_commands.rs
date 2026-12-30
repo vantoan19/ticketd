@@ -249,7 +249,7 @@ pub async fn recover_drive_reference(
         active.insert(operation_id.clone(), Arc::clone(&cancelled));
     }
     let result = blocking(move || {
-        let mut workspace = open_workspace().map_err(BridgeFailure::from)?;
+        let workspace = open_workspace().map_err(BridgeFailure::from)?;
         let session = workspace
             .begin_drive_reference_recovery(
                 &id,
@@ -257,6 +257,7 @@ pub async fn recover_drive_reference(
                 Duration::from_secs(180),
             )
             .map_err(BridgeFailure::from)?;
+        drop(workspace);
         app.opener()
             .open_url(session.authorization_url(), None::<&str>)
             .map_err(|_| "could not open the system browser for Drive recovery".to_owned())?;
@@ -269,6 +270,7 @@ pub async fn recover_drive_reference(
             &PlatformCredentialStore,
             transport,
         );
+        let mut workspace = open_workspace().map_err(BridgeFailure::from)?;
         workspace
             .recover_drive_reference(&id, &selection, &provider)
             .map(|reference| ticketd_core::drive::DriveAccess {

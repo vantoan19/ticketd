@@ -3342,7 +3342,8 @@ impl Chats {
         }
         #[cfg(test)]
         self.row_histories_read.fetch_add(1, Ordering::SeqCst);
-        let snapshot = workspace.chat_snapshot(chat_id, SUMMARY_ITEMS)?;
+        let snapshot =
+            self.active_snapshot_with_cursor(workspace, chat_id, generation, sequence)?;
         // The sub-agents too: a row names the one that asks for approval.
         let mut tracker = Tracker::from_snapshot(&snapshot.items, &snapshot.sub_agents)
             .with_background_tasks(&snapshot.background_tasks);
@@ -4083,7 +4084,50 @@ impl Chats {
 
     pub fn list(&self, scope: ChatListFilter) -> Outcome<Vec<Summary>> {
         if scope == ChatListFilter::Active {
-            return Ok(self.list_attention()?.active);
+            self.host()?;
+            let workspace = self.workspace()?;
+            let mut chats = workspace.list_chats(ChatListFilter::Active)?;
+            let active_count = chats.len();
+            let archived_chats = workspace.list_chats(ChatListFilter::Archived)?;
+            let live = self.live_states();
+            if !archived_chats.is_empty() {
+                let (generation, sequence) = workspace.chat_change_cursor()?;
+                let checked_snapshot = lock(&self.checked).clone();
+                let idle = ChatLive::idle();
+                let built = lock(&self.built_rows);
+                let cache_matches =
+                    built.valid && built.workspace == generation && built.sequence == sequence;
+                for chat in archived_chats {
+                    let known_quiet = cache_matches && {
+                        let chat_live = live.get(&chat.id).unwrap_or(&idle);
+                        let checked = checked_snapshot.get(&chat.id).map(String::as_str);
+                        built.rows.get(&chat.id).is_some_and(|row| {
+                            row.live == *chat_live
+                                && row.checked.as_deref() == checked
+                                && !matches!(
+                                    row.summary.status.rank,
+                                    Rank::Approval | Rank::Question
+                                )
+                        })
+                    };
+                    if !known_quiet {
+                        chats.push(chat);
+                    }
+                }
+            }
+            if chats.is_empty() {
+                return Ok(Vec::new());
+            }
+            let projects = self.projects_for(&workspace)?;
+            let mut active = self.summaries_for(&workspace, &chats, &projects, &live)?;
+            let archived = active.split_off(active_count);
+            // An archived Chat that asks the person something shows in Active until answered.
+            active.extend(
+                archived
+                    .into_iter()
+                    .filter(|row| matches!(row.status.rank, Rank::Approval | Rank::Question)),
+            );
+            return Ok(active);
         }
         self.host()?;
         self.summaries(scope)

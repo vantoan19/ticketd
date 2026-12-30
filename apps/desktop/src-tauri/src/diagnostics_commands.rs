@@ -258,7 +258,7 @@ fn os_release_name(path: &Path) -> Option<String> {
 }
 
 command_family![
-    diagnostics_log_level,
+    diagnostics_log_level: blocking,
     diagnostics_start_report: blocking,
     diagnostics_cancel_report: blocking,
     diagnostics_open_logs_folder: blocking,

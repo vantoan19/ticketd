@@ -74,8 +74,7 @@ impl Session {
         }
         let init_started = std::time::Instant::now();
         tracing::info!("workspace session first open started");
-        let opened = initialize()
-            .and_then(|workspace| WorkspaceSession::for_file(workspace.workspace_info()?.path));
+        let opened = initialize().and_then(WorkspaceSession::from_workspace);
         let elapsed_ms = crate::elapsed_ms(init_started);
         let found = match opened {
             Ok(found) => {

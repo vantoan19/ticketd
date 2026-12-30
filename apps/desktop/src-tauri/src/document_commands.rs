@@ -314,32 +314,34 @@ fn document_context_links(
 > {
     open_workspace()
         .and_then(|w| {
-            let offset = offset.unwrap_or(0);
-            let mut backlinks = w.context_backlinks(&id, 100, offset)?;
-            // A Plan the Document is attached to is a connection even though no Markdown
-            // link states it. The designated spec is not `explicit`; a supporting
-            // Document is, because a person attached it.
-            if offset == 0 {
-                for (plan, spec) in w.document_plans(&id)? {
-                    backlinks.push(ticketd_core::ContextLink {
-                        activity_id: None,
-                        source_id: plan.id,
-                        target_id: id.clone(),
-                        source_kind: "plan".into(),
-                        target_kind: "document".into(),
-                        passage: String::new(),
-                        source_label: plan.name,
-                        target_label: String::new(),
-                        source_trashed: false,
-                        target_trashed: false,
-                        explicit: !spec,
-                        origin: None,
-                        link_origin: None,
-                        target_created_at: None,
-                    });
+            w.read(|w| {
+                let offset = offset.unwrap_or(0);
+                let mut backlinks = w.context_backlinks(&id, 100, offset)?;
+                // A Plan the Document is attached to is a connection even though no Markdown
+                // link states it. The designated spec is not `explicit`; a supporting
+                // Document is, because a person attached it.
+                if offset == 0 {
+                    for (plan, spec) in w.document_plans(&id)? {
+                        backlinks.push(ticketd_core::ContextLink {
+                            activity_id: None,
+                            source_id: plan.id,
+                            target_id: id.clone(),
+                            source_kind: "plan".into(),
+                            target_kind: "document".into(),
+                            passage: String::new(),
+                            source_label: plan.name,
+                            target_label: String::new(),
+                            source_trashed: false,
+                            target_trashed: false,
+                            explicit: !spec,
+                            origin: None,
+                            link_origin: None,
+                            target_created_at: None,
+                        });
+                    }
                 }
-            }
-            Ok((w.context_links(&id, 100, 0)?, backlinks))
+                Ok((w.context_links(&id, 100, 0)?, backlinks))
+            })
         })
         .map_err(BridgeFailure::from)
 }

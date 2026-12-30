@@ -3,7 +3,7 @@ use crate::command_dispatch::blocking;
 use std::{
     collections::VecDeque,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -85,23 +85,52 @@ impl DroppedFiles {
     }
 }
 
+struct DropJob {
+    window: tauri::Window,
+    drops: DroppedFiles,
+    paths: Vec<PathBuf>,
+    position: tauri::PhysicalPosition<f64>,
+}
+
+fn drop_queue() -> &'static tokio::sync::mpsc::UnboundedSender<DropJob> {
+    static QUEUE: OnceLock<tokio::sync::mpsc::UnboundedSender<DropJob>> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DropJob>();
+        tauri::async_runtime::spawn(async move {
+            while let Some(job) = rx.recv().await {
+                let drops = job.drops.clone();
+                let paths = job.paths;
+                let notice = match blocking(move || drops.remember(&paths)).await {
+                    Ok(Some(notice)) => notice,
+                    _ => continue,
+                };
+                let (drops, id) = (job.drops, notice.id.clone());
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(DROP_LIFETIME).await;
+                    drops.expire(&id);
+                });
+                let _ =
+                    job.window
+                        .emit_to(job.window.label(), DROP_EVENT, (&notice, &job.position));
+            }
+        });
+        tx
+    })
+}
+
 pub(crate) fn notify(window: &tauri::Window, event: &tauri::WindowEvent) {
     let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) = event else {
         return;
     };
-    if window.label() != "main" {
+    if window.label() != "main" || paths.is_empty() {
         return;
     }
-    let drops = window.state::<DroppedFiles>();
-    let Some(notice) = drops.remember(paths) else {
-        return;
-    };
-    let (drops, id) = (drops.inner().clone(), notice.id.clone());
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(DROP_LIFETIME).await;
-        drops.expire(&id);
+    let _ = drop_queue().send(DropJob {
+        window: window.clone(),
+        drops: window.state::<DroppedFiles>().inner().clone(),
+        paths: paths.clone(),
+        position: *position,
     });
-    let _ = window.emit_to(window.label(), DROP_EVENT, (&notice, position));
 }
 
 fn refused(message: impl Into<String>) -> ChatFailure {

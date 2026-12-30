@@ -290,7 +290,7 @@ impl Chats {
         let chats = Arc::clone(self);
         let question = send.question.clone();
         let request_id = send.request_id.clone();
-        let request = blocking(move || -> Outcome<_> {
+        let (mut request, queue_paused) = blocking(move || -> Outcome<_> {
             let mut workspace = chats.workspace()?;
             let agent = workspace.agent(&send.agent_id)?;
             let harness = agent.runs_with.harness.as_str().to_owned();
@@ -371,22 +371,35 @@ impl Chats {
                 )?,
             };
             let chat = workspace.chat(&request.chat_id)?;
+            drop(workspace);
             if chat.folder_managed {
                 std::fs::create_dir_all(&chat.execution_folder).map_err(|error| {
                     failed(format!("could not create the Chat's folder: {error}"))
                 })?;
             }
-            Ok(request)
+            Ok((request, chat.queue_paused))
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
-        host.send(
-            &request.chat_id,
-            Some(&request_id),
-            &question,
-            SendMode::Auto,
-        )
-        .await?;
+        let message = host
+            .send(
+                &request.chat_id,
+                Some(&request_id),
+                &question,
+                SendMode::Auto,
+            )
+            .await?;
+        if request.answer_entry_id.is_some() || request.state == AgentRequestState::Stopped {
+            return Ok(request);
+        }
+        if request.message_id.is_none()
+            && request.state == AgentRequestState::Waiting
+            && message.queued
+        {
+            request.message_id = Some(message.id);
+            request.paused = queue_paused;
+            return Ok(request);
+        }
         let chats = Arc::clone(self);
         blocking(move || chats.agent_request(&request.discussion_id, &request_id))
             .await

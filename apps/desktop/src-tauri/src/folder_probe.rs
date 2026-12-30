@@ -101,40 +101,49 @@ fn read_icon(root: &Path, path: &Path) -> Option<Favicon> {
     })
 }
 
+fn find_ascii_ignore_case(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle))
+}
+
+fn attribute_value<'a>(tag: &'a str, needle: &[u8]) -> Option<&'a str> {
+    let at = find_ascii_ignore_case(tag.as_bytes(), needle)? + needle.len();
+    let rest = tag.get(at..)?;
+    let quote = rest.chars().next()?;
+    if quote == '"' || quote == '\'' {
+        rest.get(1..)?.split(quote).next()
+    } else {
+        rest.split(|c: char| c.is_whitespace() || c == '>').next()
+    }
+}
+
 /// The `href` of each `<link rel="… icon …">` in an HTML page, in order. A rough scan,
 /// not a parser: a page that hides its icon from it just gets the letter tile.
 fn icon_links(html: &str) -> Vec<String> {
-    let lower = html.to_ascii_lowercase();
-    let attribute = |tag: &str, original: &str, name: &str| -> Option<String> {
-        let at = tag.find(&format!("{name}="))? + name.len() + 1;
-        let rest = original.get(at..)?;
-        let quote = rest.chars().next()?;
-        let value = if quote == '"' || quote == '\'' {
-            rest.get(1..)?.split(quote).next()?
-        } else {
-            rest.split(|c: char| c.is_whitespace() || c == '>').next()?
-        };
-        Some(value.to_owned())
-    };
+    let head_end = find_ascii_ignore_case(html.as_bytes(), b"</head>").unwrap_or(html.len());
+    let head = &html[..head_end];
     let mut found = Vec::new();
     let mut from = 0;
-    while let Some(start) = lower.get(from..).and_then(|rest| rest.find("<link")) {
-        let start = from + start;
-        let end = lower
+    while let Some(offset) = head
+        .get(from..)
+        .and_then(|rest| find_ascii_ignore_case(rest.as_bytes(), b"<link"))
+    {
+        let start = from + offset;
+        let end = head
             .get(start..)
             .and_then(|rest| rest.find('>'))
-            .map_or(lower.len(), |end| start + end);
-        let (Some(tag), Some(original)) = (lower.get(start..end), html.get(start..end)) else {
+            .map_or(head.len(), |end| start + end);
+        let Some(tag) = head.get(start..end) else {
             break;
         };
-        let rel = attribute(tag, original, "rel").unwrap_or_default();
-        if rel
-            .to_ascii_lowercase()
-            .split_whitespace()
-            .any(|word| word == "icon")
-            && let Some(href) = attribute(tag, original, "href")
+        if let Some(rel) = attribute_value(tag, b"rel=")
+            && rel
+                .split_whitespace()
+                .any(|word| word.eq_ignore_ascii_case("icon"))
+            && let Some(href) = attribute_value(tag, b"href=")
         {
-            found.push(href);
+            found.push(href.to_owned());
         }
         from = end;
     }
@@ -160,15 +169,35 @@ fn link_target(href: &str) -> Option<PathBuf> {
 /// then as the icon an `index.html` links to.
 pub fn favicon(folder: &Path) -> Option<Favicon> {
     let root = folder.canonicalize().ok()?;
+    if !root.is_dir() {
+        return None;
+    }
+    let mut existing_dirs: Vec<(&str, PathBuf)> = Vec::with_capacity(ICON_FOLDERS.len());
+    let mut public_dir: Option<PathBuf> = None;
     for dir in ICON_FOLDERS {
+        let path = if dir.is_empty() {
+            folder.to_path_buf()
+        } else {
+            let candidate = folder.join(dir);
+            if !candidate.is_dir() {
+                continue;
+            }
+            if dir == "public" {
+                public_dir = Some(candidate.clone());
+            }
+            candidate
+        };
+        existing_dirs.push((dir, path));
+    }
+    for (_, dir_path) in &existing_dirs {
         for name in ICON_NAMES {
-            if let Some(icon) = read_icon(&root, &folder.join(dir).join(name)) {
+            if let Some(icon) = read_icon(&root, &dir_path.join(name)) {
                 return Some(icon);
             }
         }
     }
-    for dir in ICON_FOLDERS {
-        let page = folder.join(dir).join("index.html");
+    for (dir, dir_path) in &existing_dirs {
+        let page = dir_path.join("index.html");
         let Ok(html) = std::fs::read_to_string(&page) else {
             continue;
         };
@@ -178,11 +207,13 @@ pub fn favicon(folder: &Path) -> Option<Favicon> {
             };
             // "/favicon.svg" is served from the web root, which is the page's folder
             // or a public folder beside it.
-            let candidates = [
-                folder.join(dir).join(&relative),
-                folder.join("public").join(&relative),
-            ];
-            if let Some(icon) = candidates.iter().find_map(|path| read_icon(&root, path)) {
+            if let Some(icon) = read_icon(&root, &dir_path.join(&relative)) {
+                return Some(icon);
+            }
+            if *dir != "public"
+                && let Some(public) = &public_dir
+                && let Some(icon) = read_icon(&root, &public.join(&relative))
+            {
                 return Some(icon);
             }
         }

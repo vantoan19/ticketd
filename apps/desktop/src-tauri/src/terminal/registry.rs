@@ -340,6 +340,13 @@ impl LivePty {
     }
 }
 
+struct CachedPlainScrollback {
+    mutation_seq: u64,
+    start_line: u64,
+    plain: String,
+    line_ranges: Vec<(usize, usize)>,
+}
+
 struct TerminalSessionInner {
     id: String,
     owner: MainObjectOwner,
@@ -351,6 +358,8 @@ struct TerminalSessionInner {
     hidden_from_agents: bool,
     order: u64,
     emulator: TerminalEmulator,
+    mutation_seq: u64,
+    plain_scrollback: Option<CachedPlainScrollback>,
     sink: Option<TerminalEventSink>,
     sink_generation: u64,
     live: Arc<LivePty>,
@@ -368,6 +377,43 @@ impl TerminalSessionInner {
             hidden_from_agents: self.hidden_from_agents,
             order: self.order,
         }
+    }
+
+    fn invalidate_plain_scrollback(&mut self) {
+        self.mutation_seq = self.mutation_seq.wrapping_add(1);
+        self.plain_scrollback = None;
+    }
+
+    fn plain_scrollback_cache(&mut self) -> &CachedPlainScrollback {
+        if self
+            .plain_scrollback
+            .as_ref()
+            .is_some_and(|cached| cached.mutation_seq != self.mutation_seq)
+        {
+            self.plain_scrollback = None;
+        }
+        let mutation_seq = self.mutation_seq;
+        let emulator = &self.emulator;
+        self.plain_scrollback.get_or_insert_with(|| {
+            let (start_line, plain, had_leading_newline) = emulator.plain_scrollback_text();
+            let start_offset = usize::from(had_leading_newline && plain.starts_with('\n'));
+            let end_offset = plain[start_offset..].trim_end_matches('\n').len() + start_offset;
+            let mut line_ranges = Vec::new();
+            if start_offset < end_offset {
+                let mut cursor = start_offset;
+                for part in plain[start_offset..end_offset].split('\n') {
+                    let next = cursor + part.len();
+                    line_ranges.push((cursor, next));
+                    cursor = next + 1;
+                }
+            }
+            CachedPlainScrollback {
+                mutation_seq,
+                start_line,
+                plain,
+                line_ranges,
+            }
+        })
     }
 }
 
@@ -699,29 +745,34 @@ impl TerminalRegistry {
             return Err(BridgeFailure::plain("ticketd is shutting down."));
         }
 
-        let resolved = if let Some(raw_override) = folder_override {
-            tokio::task::spawn_blocking(move || resolve_folder_override(&raw_override))
-                .await
-                .map_err(|error| BridgeFailure::plain(&error.to_string()))??
+        let (resolved, canonical_target) = if let Some(raw_override) = folder_override {
+            tokio::task::spawn_blocking(move || {
+                let resolved = resolve_folder_override(&raw_override)?;
+                let canonical = canonicalize_best_effort(Path::new(&resolved.folder));
+                Ok::<_, BridgeFailure>((resolved, canonical))
+            })
+            .await
+            .map_err(|error| BridgeFailure::plain(&error.to_string()))??
         } else {
             let open_workspace = Arc::clone(&self.open_workspace);
             let default_folder = (self.default_folder)();
             let owner_for_resolve = owner.clone();
             tokio::task::spawn_blocking(move || {
                 let workspace = open_workspace().map_err(BridgeFailure::from)?;
-                resolve_terminal_folder(
+                let resolved = resolve_terminal_folder(
                     &workspace,
                     &owner_for_resolve,
                     None,
                     default_folder.as_deref().and_then(|p| p.to_str()),
                     std::env::home_dir(),
-                )
+                )?;
+                let canonical = canonicalize_best_effort(Path::new(&resolved.folder));
+                Ok::<_, BridgeFailure>((resolved, canonical))
             })
             .await
             .map_err(|error| BridgeFailure::plain(&error.to_string()))??
         };
 
-        let canonical_target = canonicalize_best_effort(Path::new(&resolved.folder));
         self.coordinator
             .wait_for_folder_gate(&spawn_guard, &canonical_target)
             .await?;
@@ -743,7 +794,7 @@ impl TerminalRegistry {
         let order = self.next_order.fetch_add(1, Ordering::Relaxed);
         let shell_name = launched.pty.shell_name().to_owned();
         let folder_str = launched.folder.to_string_lossy().into_owned();
-        let canonical_folder = canonicalize_best_effort(&launched.folder);
+        let canonical_folder = launched.canonical_folder;
 
         let (exit_done, _) = watch::channel(false);
         let live = Arc::new(LivePty {
@@ -764,6 +815,8 @@ impl TerminalRegistry {
                 hidden_from_agents: false,
                 order,
                 emulator: TerminalEmulator::new(cols, rows),
+                mutation_seq: 0,
+                plain_scrollback: None,
                 sink: Some(sink),
                 sink_generation: 0,
                 live: Arc::clone(&live),
@@ -869,6 +922,7 @@ impl TerminalRegistry {
                 .lock()
                 .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
             inner.emulator.resize(cols, rows);
+            inner.invalidate_plain_scrollback();
             if inner.status != TerminalStatus::Running {
                 return Ok(());
             }
@@ -940,7 +994,7 @@ impl TerminalRegistry {
 
         let shell_name = launched.pty.shell_name().to_owned();
         let folder_str = launched.folder.to_string_lossy().into_owned();
-        let canonical = canonicalize_best_effort(&launched.folder);
+        let canonical = launched.canonical_folder;
         let (exit_done, _) = watch::channel(false);
         let live = Arc::new(LivePty {
             pty: Arc::clone(&launched.pty),
@@ -973,6 +1027,7 @@ impl TerminalRegistry {
                         inner.title = shell_name;
                         inner.status = TerminalStatus::Running;
                         inner.emulator = TerminalEmulator::new(cols, rows);
+                        inner.invalidate_plain_scrollback();
                         inner.sink = Some(Arc::clone(&sink));
                         inner.sink_generation = inner.sink_generation.wrapping_add(1);
                         inner.live = Arc::clone(&live);
@@ -1188,11 +1243,11 @@ impl TerminalRegistry {
         limit: Option<u32>,
     ) -> Result<TerminalOutputPage, BridgeFailure> {
         let session = self.get_session(id)?;
-        let inner = session
+        let mut inner = session
             .inner
             .lock()
             .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
-        Ok(page_from_session(&inner, offset, limit))
+        Ok(page_from_session(&mut inner, offset, limit))
     }
 
     /// Agent-scoped paged output reader returning the IPC wire page atomically under the
@@ -1205,7 +1260,7 @@ impl TerminalRegistry {
         limit: Option<u32>,
     ) -> Result<ticketd_core::terminal_ipc::TerminalReadPage, BridgeFailure> {
         let session = self.get_session(id)?;
-        let inner = session
+        let mut inner = session
             .inner
             .lock()
             .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
@@ -1215,7 +1270,7 @@ impl TerminalRegistry {
                 "That terminal could not be found.".into(),
             ));
         }
-        let page = page_from_session(&inner, offset, limit);
+        let page = page_from_session(&mut inner, offset, limit);
         Ok(ticketd_core::terminal_ipc::TerminalReadPage {
             terminal_id: page.terminal_id,
             title: inner.title.clone(),
@@ -1295,22 +1350,15 @@ pub(crate) fn to_ipc_status(
 }
 
 fn page_from_session(
-    inner: &TerminalSessionInner,
+    inner: &mut TerminalSessionInner,
     offset: Option<u64>,
     limit: Option<u32>,
 ) -> TerminalOutputPage {
-    let (start_line, plain, had_leading_newline) = inner.emulator.plain_scrollback_text();
-    let body = if had_leading_newline {
-        plain.strip_prefix('\n').unwrap_or(&plain)
-    } else {
-        &plain
-    };
-    let trimmed = body.trim_end_matches('\n');
-    let line_count = if trimmed.is_empty() {
-        0usize
-    } else {
-        trimmed.bytes().filter(|&b| b == b'\n').count() + 1
-    };
+    let terminal_id = inner.id.clone();
+    let status = inner.status;
+    let cache = inner.plain_scrollback_cache();
+    let start_line = cache.start_line;
+    let line_count = cache.line_ranges.len();
     let total_lines = start_line.saturating_add(line_count as u64);
     let wanted = offset.unwrap_or(0);
     let served_start = wanted.clamp(start_line, total_lines);
@@ -1322,11 +1370,12 @@ fn page_from_session(
     let start_idx = usize::try_from(served_start.saturating_sub(start_line)).unwrap_or(usize::MAX);
     let mut selected = Vec::new();
     let mut bytes_used = 0usize;
-    if start_idx < line_count {
-        for line in trimmed.split('\n').skip(start_idx) {
+    if let Some(ranges) = cache.line_ranges.get(start_idx..) {
+        for &(start, end) in ranges {
             if selected.len() >= max_lines {
                 break;
             }
+            let line = &cache.plain[start..end];
             let added = line.len().saturating_add(1);
             if !selected.is_empty() && bytes_used.saturating_add(added) > MAX_PAGE_BYTES {
                 break;
@@ -1338,14 +1387,14 @@ fn page_from_session(
 
     let next_offset = served_start.saturating_add(selected.len() as u64);
     TerminalOutputPage {
-        terminal_id: inner.id.clone(),
+        terminal_id,
         lines: selected,
         offset: served_start,
         next_offset,
         total_lines,
         truncated: wanted < start_line,
         has_more: next_offset < total_lines,
-        status: inner.status,
+        status,
     }
 }
 
@@ -1353,6 +1402,7 @@ struct LaunchedPty {
     pty: Arc<OwnedPty>,
     reader: Box<dyn Read + Send>,
     folder: PathBuf,
+    canonical_folder: PathBuf,
     worktree_claim: Option<WorktreeClaim>,
 }
 
@@ -1423,10 +1473,13 @@ fn spawn_claimed_pty(
         marker,
     });
 
+    let canonical_folder = canonicalize_best_effort(&admitted_folder);
+
     Ok(LaunchedPty {
         pty,
         reader,
         folder: admitted_folder,
+        canonical_folder,
         worktree_claim,
     })
 }
@@ -1437,24 +1490,6 @@ struct ReaderChunk {
     sink: TerminalEventSink,
     sink_generation: u64,
     id: String,
-}
-
-fn emit_terminal_chunk(
-    session: &TerminalSession,
-    sink: &TerminalEventSink,
-    id: String,
-    bytes: &[u8],
-    title_update: Option<String>,
-) {
-    let data_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-    let _emit = session.emit_lock.blocking_lock();
-    let sent = sink(TerminalStreamEvent::Output {
-        id: id.clone(),
-        data_base64,
-    });
-    if sent && let Some(title) = title_update {
-        let _ = sink(TerminalStreamEvent::Title { id, title });
-    }
 }
 
 fn start_session_tasks(
@@ -1485,6 +1520,7 @@ fn start_session_tasks(
                                 break;
                             }
                             let title_update = inner.emulator.process(chunk);
+                            inner.invalidate_plain_scrollback();
                             if let Some(ref title) = title_update {
                                 inner.title = title.clone();
                             }
@@ -1597,11 +1633,15 @@ fn start_session_tasks(
                 }
             }
 
-            let session_for_emit = Arc::clone(&emitter_session);
-            let _ = tokio::task::spawn_blocking(move || {
-                emit_terminal_chunk(&session_for_emit, &sink, id, &bytes, title_update);
-            })
-            .await;
+            let data_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let _emit = emitter_session.emit_lock.lock().await;
+            let sent = sink(TerminalStreamEvent::Output {
+                id: id.clone(),
+                data_base64,
+            });
+            if sent && let Some(title) = title_update {
+                let _ = sink(TerminalStreamEvent::Title { id, title });
+            }
             last_emit = Some(tokio::time::Instant::now());
         }
         let _ = reader_done_tx.send(());
@@ -1838,6 +1878,7 @@ fn plan_winning_project_folder(
     let project_map: HashMap<String, (usize, Option<PathBuf>)> = projects
         .into_iter()
         .enumerate()
+        .filter(|(_, project)| counts.contains_key(&project.id))
         .map(|(index, project)| {
             let folder = project_local_folder(&project);
             (project.id, (index, folder))

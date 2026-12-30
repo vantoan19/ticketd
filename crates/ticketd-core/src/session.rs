@@ -246,6 +246,11 @@ pub struct WorkspaceSession {
 static SESSIONS: Mutex<BTreeMap<PathBuf, Weak<WorkspaceSession>>> = Mutex::new(BTreeMap::new());
 
 impl WorkspaceSession {
+    /// The path this session was opened for.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// The session of the existing Workspace file at `path`, shared by every caller in
     /// this process. It never creates the file: a missing one fails each use.
     pub fn for_file(path: impl AsRef<Path>) -> Result<Arc<Self>, Error> {
@@ -268,6 +273,66 @@ impl WorkspaceSession {
             changed: Condvar::new(),
         });
         sessions.insert(resolved, Arc::downgrade(&session));
+        Self::watch(Arc::downgrade(&session));
+        Ok(session)
+    }
+
+    /// The session of an already-opened [`Workspace`], shared by every caller in this
+    /// process. Seeds the idle pool with `workspace` so startup avoids opening the
+    /// SQLite file twice.
+    pub fn from_workspace(workspace: Workspace) -> Result<Arc<Self>, Error> {
+        let path = workspace.file_path()?;
+        let resolved = path
+            .canonicalize()
+            .map_err(|source| Error::WorkspaceUnavailable {
+                path: path.clone(),
+                source: Box::new(source.into()),
+            })?;
+        let warm = Self::prepare_warm(&path, workspace)?;
+        let mut sessions = SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+        sessions.retain(|_, session| session.strong_count() > 0);
+        if let Some(session) = sessions.get(&resolved).and_then(Weak::upgrade) {
+            drop(sessions);
+            let dropped = {
+                let mut state = session.lock();
+                if !state.exclusive
+                    && state.idle.len() < IDLE_CONNECTIONS
+                    && warm.path == session.resolved
+                    && warm.workspace.connection.is_autocommit()
+                    && !release_requested(&session.resolved)
+                {
+                    state.idle.push(warm);
+                    None
+                } else {
+                    Some(warm)
+                }
+            };
+            drop(dropped);
+            return Ok(session);
+        }
+        let mut idle = Vec::new();
+        let dropped = if warm.path == resolved
+            && warm.workspace.connection.is_autocommit()
+            && !release_requested(&resolved)
+        {
+            idle.push(warm);
+            None
+        } else {
+            Some(warm)
+        };
+        let session = Arc::new(Self {
+            path,
+            resolved: resolved.clone(),
+            state: Mutex::new(State {
+                idle,
+                in_use: 0,
+                exclusive: false,
+            }),
+            changed: Condvar::new(),
+        });
+        sessions.insert(resolved, Arc::downgrade(&session));
+        drop(sessions);
+        drop(dropped);
         Self::watch(Arc::downgrade(&session));
         Ok(session)
     }
@@ -380,9 +445,13 @@ impl WorkspaceSession {
 
     fn open(&self) -> Result<Warm, Error> {
         let workspace = Workspace::open_existing(&self.path)?;
+        Self::prepare_warm(&self.path, workspace)
+    }
+
+    fn prepare_warm(path_for_error: &Path, workspace: Workspace) -> Result<Warm, Error> {
         let connection = &workspace.connection;
         let moved = || Error::WorkspaceUnavailable {
-            path: self.path.clone(),
+            path: path_for_error.to_path_buf(),
             source: Box::new(
                 std::io::Error::new(
                     std::io::ErrorKind::NotFound,

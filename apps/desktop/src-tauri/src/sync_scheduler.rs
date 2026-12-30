@@ -183,8 +183,8 @@ impl Scheduler {
         *lock(&self.active_pass)
     }
 
-    pub fn binding(&self) -> Result<Option<Binding>, Error> {
-        (self.binding)(&mut *(self.open)()?)
+    pub fn binding_in(&self, workspace: &mut Workspace) -> Result<Option<Binding>, Error> {
+        (self.binding)(workspace)
     }
 
     /// Keeps sync away from the Workspace while the caller replaces its file:
@@ -378,16 +378,17 @@ impl Scheduler {
         now: Duration,
         limit: Duration,
     ) -> Result<(Vec<SyncItem>, u64), Error> {
-        let Some(binding) = self.binding()? else {
-            return Ok((Vec::new(), 0));
+        let binding = {
+            let mut workspace = (self.open)()?;
+            let Some(binding) = (self.binding)(&mut workspace)? else {
+                return Ok((Vec::new(), 0));
+            };
+            let status = workspace.sync_status()?;
+            if status.recovery == Some(SyncRecovery::AuthorizationExpired) {
+                return Ok((status.pending_uploads, status.pending_total));
+            }
+            binding
         };
-        let pending = || {
-            let status = (self.open)()?.sync_status()?;
-            Ok((status.pending_uploads, status.pending_total))
-        };
-        if (self.open)()?.sync_status()?.recovery == Some(SyncRecovery::AuthorizationExpired) {
-            return pending();
-        }
         let (done, finished) = mpsc::channel();
         let scheduler = Arc::clone(self);
         let spawned = std::thread::Builder::new()
@@ -405,7 +406,8 @@ impl Scheduler {
         if spawned.is_ok() {
             let _ = finished.recv_timeout(limit);
         }
-        pending()
+        let status = (self.open)()?.sync_status()?;
+        Ok((status.pending_uploads, status.pending_total))
     }
 
     /// Starts sync for as long as the app runs: `at_launch` once, then a tick
