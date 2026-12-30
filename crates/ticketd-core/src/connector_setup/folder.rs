@@ -522,7 +522,7 @@ impl Workspace {
                         )?;
                         let previous = current.into_verified();
                         if previous.is_none() {
-                            policy::forget(tx, pending.id.as_str())?;
+                            policy::require_account_review(tx, pending.id.as_str())?;
                         } else if browser || previous.as_ref().is_some_and(|saved| saved.browser) {
                             policy::forget_account_grants(tx, pending.id.as_str())?;
                         }

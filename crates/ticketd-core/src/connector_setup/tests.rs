@@ -2012,12 +2012,75 @@ async fn a_damaged_sign_in_can_be_replaced_only_if_its_rows_have_not_changed() {
     ));
     assert!(keychain.entries.lock().unwrap().is_empty());
 
-    let checked = checked(begin(&workspace, PLANTED), "Riley").await;
+    use crate::connector_calls::{ReviewedConnectorTool, ToolChoice};
+
+    let mut sign_in = sign_in("Riley");
+    sign_in.tools = ["list_issues", "get_issue", "list_teams", "list_projects"]
+        .map(|name| ToolShape {
+            name: name.into(),
+            kind: ToolKind::Read,
+            input: serde_json::json!({"type": "object"}),
+            output: None,
+        })
+        .to_vec();
+    let reviews: Vec<_> = sign_in
+        .tools
+        .iter()
+        .map(|tool| ReviewedConnectorTool::new("linear", &tool.name, "", tool.kind, &tool.input))
+        .collect();
+    let settings = workspace
+        .review_connector_tools("linear", &reviews)
+        .unwrap();
+    for (setting, choice) in
+        settings
+            .iter()
+            .zip([ToolChoice::Block, ToolChoice::Ask, ToolChoice::Allow])
+    {
+        workspace
+            .choose_connector_tools(std::slice::from_ref(&setting.key), true, choice)
+            .unwrap();
+    }
+    assert_eq!(settings[3].choice, ToolChoice::Allow);
+    let agent = workspace
+        .create_automation_agent(crate::AutomationAgentSettings::default())
+        .unwrap();
+    workspace
+        .set_automation_connector(&agent.id, "linear", true)
+        .unwrap();
+
+    let checked = begin(&workspace, PLANTED)
+        .check(ADDRESS, &sign_in, |result, _| {
+            Box::pin(async { Ok(result.clone()) })
+        })
+        .await
+        .unwrap();
     let linear = workspace
         .complete_plugin_connector_sign_in(checked)
         .unwrap();
     assert_eq!(linear.status, PluginConnectorStatus::Connected);
     assert_eq!(linear.account.unwrap().name, "Riley");
+    let recovered: Vec<_> = reviews
+        .iter()
+        .map(|review| workspace.connector_tool_setting(review).unwrap().unwrap())
+        .collect();
+    assert_eq!(recovered[0].choice, ToolChoice::Block);
+    assert_eq!(recovered[1].choice, ToolChoice::Ask);
+    assert!(
+        recovered[..2]
+            .iter()
+            .all(|setting| setting.review.is_none())
+    );
+    assert!(
+        recovered[2..]
+            .iter()
+            .all(|setting| setting.choice == ToolChoice::Block && setting.review.is_some())
+    );
+    assert!(
+        workspace
+            .automation_connector_choices(&agent.id)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

@@ -219,11 +219,27 @@ pub(crate) fn forget(db: &Connection, connector: &str) -> Result<(), Error> {
 /// A fresh hosted browser grant proves access to the server, but provides no
 /// account identity that can carry explicit allows or device-local Automation approvals.
 pub(crate) fn forget_account_grants(db: &Connection, connector: &str) -> Result<(), Error> {
+    clear_account_grants(db, connector, false)
+}
+
+/// Recovery cannot confirm the old account. Keep restrictions and pending reviews.
+pub(crate) fn require_account_review(db: &Connection, connector: &str) -> Result<(), Error> {
+    clear_account_grants(db, connector, true)
+}
+
+fn clear_account_grants(
+    db: &Connection,
+    connector: &str,
+    require_review: bool,
+) -> Result<(), Error> {
     crate::dispatch::before_authority_change(db)?;
     db.execute(
-        "UPDATE connector_tool_settings SET choice = NULL, always_at = NULL
-         WHERE connector = ?1 AND choice = 'allow'",
-        [connector],
+        "UPDATE connector_tool_settings
+         SET choice = NULL, always_at = NULL,
+             review = CASE WHEN ?2 THEN COALESCE(review, 'changed') ELSE review END
+         WHERE connector = ?1 AND (choice = 'allow'
+             OR (?2 AND kind = 'read' AND choice IS NULL AND review IS NULL))",
+        params![connector, require_review],
     )?;
     db.execute(
         "DELETE FROM automation_connector_choices WHERE connector = ?1",

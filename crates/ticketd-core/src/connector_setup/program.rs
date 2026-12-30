@@ -366,7 +366,10 @@ impl Workspace {
                         )?;
                         let previous = current.into_verified();
                         if previous.is_none() {
-                            crate::connector_calls::policy::forget(tx, pending.id.as_str())?;
+                            crate::connector_calls::policy::require_account_review(
+                                tx,
+                                pending.id.as_str(),
+                            )?;
                         }
                         let previous = previous.unwrap_or_default();
                         super::folder::review_folder_permissions(

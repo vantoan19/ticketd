@@ -306,11 +306,18 @@ fn a_damaged_plugin_sign_in_keeps_its_neighbor_available_and_can_be_recovered() 
                 .unwrap()
         };
         let id = |name| ConnectorId::from_plugin(&plugin.folder, name).unwrap();
+        let read = FolderTool {
+            shape: ToolShape {
+                kind: ToolKind::Read,
+                ..tool("find").shape
+            },
+            description: "Find".into(),
+        };
         let checked = |workspace: &Workspace, name| {
             workspace
                 .begin_folder_connector_sign_in(plugin.clone(), entry(name), BTreeMap::new())
                 .unwrap()
-                .check(vec![tool("edit")])
+                .check(vec![read.clone()])
                 .unwrap()
         };
         let healthy = checked(&workspace, "healthy");
@@ -385,7 +392,26 @@ fn a_damaged_plugin_sign_in_keeps_its_neighbor_available_and_can_be_recovered() 
             Err(Error::ConnectorSignIn(ConnectorFailure::Changed))
         ));
 
-        for name in ["broken", "program"] {
+        let reviews = ["broken", "program"].map(|name| {
+            ReviewedConnectorTool::new(
+                id(name).as_str(),
+                &read.shape.name,
+                &read.description,
+                ToolKind::Read,
+                &json!({"input": read.shape.input, "output": read.shape.output}),
+            )
+        });
+        for (name, review) in ["broken", "program"].into_iter().zip(&reviews) {
+            let tools = workspace
+                .review_connector_tools(id(name).as_str(), std::slice::from_ref(review))
+                .unwrap();
+            workspace
+                .choose_connector_tools(
+                    std::slice::from_ref(&tools[0].key),
+                    true,
+                    ToolChoice::Block,
+                )
+                .unwrap();
             workspace
                 .connection
                 .execute(
@@ -408,11 +434,17 @@ fn a_damaged_plugin_sign_in_keeps_its_neighbor_available_and_can_be_recovered() 
             .unwrap();
         assert_eq!(
             workspace
-                .complete_program_connector_sign_in(program, &registry, vec![tool("edit")], None)
+                .complete_program_connector_sign_in(program, &registry, vec![read], None)
                 .unwrap()
                 .status,
             PluginConnectorStatus::Connected
         );
+
+        for review in reviews {
+            let setting = workspace.connector_tool_setting(&review).unwrap().unwrap();
+            assert_eq!(setting.choice, ToolChoice::Block);
+            assert!(setting.review.is_none());
+        }
 
         let unverified = Uuid::new_v4();
         keychain.put(unverified, b"").unwrap();

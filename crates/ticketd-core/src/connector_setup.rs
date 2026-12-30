@@ -859,8 +859,7 @@ fn commit_builtin_sign_in(
 ) -> Result<Vec<Uuid>, Error> {
     let id: ConnectorId = connector.into();
     if current.verified().is_none() {
-        // With no verified account, neither tool choices nor Automation grants can carry over.
-        crate::connector_calls::policy::forget(db, id.as_str())?;
+        crate::connector_calls::policy::require_account_review(db, id.as_str())?;
     }
     storage::replace(db, &id, address, binding, Some(reference))?;
     seed_connector_tools(db, connector, binding, true)?;
