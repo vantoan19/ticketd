@@ -28,6 +28,8 @@ import {
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
 import type { PluginSignInChoice } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
+import { skip, useRead } from "@/lib/workspace-reads";
+import { programSourceSignInsRead } from "./connector-reads";
 import { PluginProgramWarning } from "./PluginFolderContents";
 import { ConnectorMark } from "./PluginsPicture";
 
@@ -79,36 +81,21 @@ export function ConnectorDialog({
   const browserRun = useRef<BrowserRun | null>(null);
   const connecting = action === "connect";
   const folderConnector = Boolean(connector.plugin_name);
-  const [sourceChoices, setSourceChoices] = useState<PluginSignInChoice[]>([]);
-  const [sourceFailure, setSourceFailure] = useState<FailureDescription | null>(
-    null,
-  );
-  const [sourceAttempt, setSourceAttempt] = useState(0);
-  const [selectedSource, setSelectedSource] = useState("");
-  const sharedSource = sourceChoices.find(
-    (source) => source.id === selectedSource,
-  );
   const canShareSource = Boolean(connector.program) && connecting && open;
-  useEffect(() => {
-    if (!canShareSource) return;
-    let current = true;
-    void pluginsClient.programSourceSignIns(connector.id).then(
-      (choices) => {
-        if (!current) return;
-        setSourceChoices(choices);
-        setSourceFailure(null);
-      },
-      (reason: unknown) => {
-        if (current)
-          setSourceFailure(
-            describeFailure(reason, "load saved ticket source sign-ins"),
-          );
-      },
+  const {
+    value: sourceChoices = [],
+    failure: sourceFailure,
+    retry: retrySources,
+  } = useRead(programSourceSignInsRead, canShareSource ? connector.id : skip);
+  const [selectedSource, setSelectedSource] = useState<PluginSignInChoice>();
+  const sharedSource =
+    selectedSource &&
+    sourceChoices.find(
+      (source) =>
+        source.id === selectedSource.id &&
+        source.revision === selectedSource.revision &&
+        source.approval === selectedSource.approval,
     );
-    return () => {
-      current = false;
-    };
-  }, [canShareSource, connector.id, sourceAttempt]);
   const fields = connector.sign_in_fields ?? [];
   const needsValues = folderConnector ? fields.length > 0 : true;
   const noSecret = folderConnector && !fields.some((field) => field.secret);
@@ -565,7 +552,7 @@ export function ConnectorDialog({
             <FailureAlert
               size="compact"
               failure={sourceFailure}
-              onRetry={() => setSourceAttempt((previous) => previous + 1)}
+              onRetry={retrySources}
             />
           )}
           {sourceChoices.length > 0 && (
@@ -577,10 +564,12 @@ export function ConnectorDialog({
                 Sign-in
               </label>
               <Select
-                value={selectedSource || "new"}
+                value={sharedSource?.id ?? "new"}
                 disabled={busy}
                 onValueChange={(id) => {
-                  setSelectedSource(id === "new" ? "" : id);
+                  setSelectedSource(
+                    sourceChoices.find((source) => source.id === id),
+                  );
                   setFailure(null);
                 }}
               >
@@ -687,6 +676,7 @@ export function ConnectorDialog({
           <ConnectionDisclosure
             connector={connector}
             consentRef={consent}
+            browser={showsBrowser}
             opens={
               showsKey && !folderConnector
                 ? "What your key opens"
@@ -752,16 +742,31 @@ export function ConnectorDialog({
 function ConnectionDisclosure({
   connector,
   consentRef,
+  browser = false,
   opens,
   storageHeading,
   storage,
 }: {
   connector: PluginConnector;
   consentRef?: RefObject<HTMLUListElement | null>;
+  browser?: boolean;
   opens: string;
   storageHeading: string;
   storage: string;
 }) {
+  const hosted = connector.plugin_name && !connector.program;
+  let asks = connector.asks;
+  if (connector.status === "sign_in_again") {
+    if (hosted && (connector.uses_browser || browser)) {
+      asks +=
+        " Signing in again clears tool approvals and Automation approvals on this computer.";
+    } else if (hosted) {
+      asks +=
+        " If the service asks you to sign in through your browser, signing in clears tool approvals and Automation approvals on this computer.";
+    } else {
+      asks += " Signing in again keeps your tool choices.";
+    }
+  }
   return (
     <ul
       ref={consentRef}
@@ -777,9 +782,7 @@ function ConnectionDisclosure({
         {connector.reads}
       </Disclosure>
       <Disclosure icon="CircleDot" heading="Agents ask first">
-        {connector.status === "sign_in_again"
-          ? `${connector.asks} Signing in again keeps your tool choices.`
-          : connector.asks}
+        {asks}
       </Disclosure>
       <Disclosure icon="Lock" heading={storageHeading}>
         {storage}

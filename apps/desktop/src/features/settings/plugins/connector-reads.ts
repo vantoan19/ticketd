@@ -19,6 +19,12 @@ export const connectorActivityRead = read({
   failure: "load recent activity",
 });
 
+export const programSourceSignInsRead = read({
+  key: "program-source-sign-ins",
+  call: pluginsClient.programSourceSignIns,
+  failure: "load saved ticket source sign-ins",
+});
+
 export function updateConnectorDirectory(updated: PluginConnector) {
   return updateRead(connectorDirectoryRead, null, (current) =>
     current.map((connector) =>

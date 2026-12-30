@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Switch } from "@/components/ui/switch";
-import { useWorkspaceChange } from "@/lib/workspace-change";
+import { read, updateRead, useRead, useWrote } from "@/lib/workspace-reads";
 import {
   Select,
   SelectContent,
@@ -48,40 +48,23 @@ function statusText(connector: AutomationConnector): string {
   }
 }
 
+const agentConnectorsRead = read({
+  key: "automation-agent-connectors",
+  call: automationsClient.agentConnectors,
+  failure: "load the agent’s connectors",
+});
+
 export function AgentConnectors({ agentId }: { agentId: string }) {
-  const [connectors, setConnectors] = useState<AutomationConnector[]>();
-  const [loadFailure, setLoadFailure] = useState<FailureDescription | null>(
-    null,
-  );
+  const {
+    value: connectors,
+    failure: loadFailure,
+    retry,
+  } = useRead(agentConnectorsRead, agentId);
+  const wrote = useWrote();
   const [saveFailure, setSaveFailure] = useState<FailureDescription | null>(
     null,
   );
   const [busy, setBusy] = useState(false);
-  const [reload, setReload] = useState(0);
-  const workspaceChange = useWorkspaceChange();
-  const generation = useRef(0);
-  useEffect(() => {
-    const read = ++generation.current;
-    let current = true;
-    void automationsClient.agentConnectors(agentId).then(
-      (next) => {
-        if (current && read === generation.current) {
-          setConnectors(next);
-          setLoadFailure(null);
-        }
-      },
-      (reason: unknown) => {
-        if (current && read === generation.current) {
-          setLoadFailure(
-            describeFailure(reason, "load the agent’s connectors"),
-          );
-        }
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [agentId, reload, workspaceChange]);
 
   async function choose(
     connector: string,
@@ -99,9 +82,14 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
         tool,
         hereOnly,
       );
-      generation.current++;
-      setConnectors(next);
-      setLoadFailure(null);
+      await wrote({
+        fills: [
+          // Keep an answer already refreshed while the write was in flight.
+          updateRead(agentConnectorsRead, agentId, (current) =>
+            current === connectors ? next : current,
+          ),
+        ],
+      });
     } catch (reason) {
       setSaveFailure(describeFailure(reason, "save the connector choice"));
     } finally {
@@ -132,11 +120,7 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
     <section className="auto-agent-field" aria-label="Connectors">
       <span className="auto-agent-label">Connectors</span>
       {loadFailure && (
-        <FailureAlert
-          size="compact"
-          failure={loadFailure}
-          onRetry={() => setReload((version) => version + 1)}
-        />
+        <FailureAlert size="compact" failure={loadFailure} onRetry={retry} />
       )}
       {saveFailure && <FailureAlert size="compact" failure={saveFailure} />}
       <p className="auto-agent-hint">

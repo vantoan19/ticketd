@@ -87,6 +87,19 @@ fn hosted_browser_sign_in_fences_replacements_and_preserves_compatible_updates()
     assert!(view.uses_browser);
     assert_eq!(view.status, PluginConnectorStatus::Connected);
     assert!(view.account.is_none());
+    let original_binding = view.binding_revision.unwrap();
+    assert_eq!(
+        workspace
+            .folder_connector_binding_revision(&approved, entry)
+            .unwrap(),
+        Some(original_binding)
+    );
+    assert!(
+        serde_json::to_value(&view)
+            .unwrap()
+            .get("binding_revision")
+            .is_none()
+    );
     assert!(!serde_json::to_string(&view).unwrap().contains("planted-"));
 
     let reviewed = |name| {
@@ -135,9 +148,10 @@ fn hosted_browser_sign_in_fences_replacements_and_preserves_compatible_updates()
     assert_eq!(keychain.entries.lock().unwrap().len(), 1);
 
     let checked = replacement(&workspace);
-    workspace
+    let view = workspace
         .complete_folder_connector_sign_in(checked, &registry)
         .unwrap();
+    assert_ne!(view.binding_revision.unwrap(), original_binding);
     assert!(
         !original_credentials
             .record_folder_sign_in_refusal(Some(&original_token))
@@ -235,6 +249,7 @@ fn hosted_browser_sign_in_fences_replacements_and_preserves_compatible_updates()
         .disconnect_folder_connector_with_grant(&updated, entry)
         .unwrap();
     assert!(!view.uses_browser);
+    assert_eq!(view.binding_revision, None);
     assert_eq!(view.status, PluginConnectorStatus::Disconnected);
     assert!(revocation.is_some());
     assert!(

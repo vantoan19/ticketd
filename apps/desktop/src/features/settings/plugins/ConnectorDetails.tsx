@@ -117,7 +117,7 @@ export function ConnectorDetails({
     }
   }
 
-  const shownFailure = failure ?? recovery?.failure;
+  const shownFailure = disconnected ? null : (failure ?? recovery?.failure);
   return (
     <SettingsDrillIn
       parent="plugins"

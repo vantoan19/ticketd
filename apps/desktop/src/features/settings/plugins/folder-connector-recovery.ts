@@ -3,7 +3,11 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import type { PluginConnector } from "@/lib/api/plugins";
 
 export function folderConnectorRecovery(connector: PluginConnector) {
-  if (connector.plugin_changes_pending || connector.status === "sign_in_again")
+  if (
+    connector.plugin_changes_pending ||
+    connector.status === "disconnected" ||
+    connector.status === "sign_in_again"
+  )
     return null;
 
   const {

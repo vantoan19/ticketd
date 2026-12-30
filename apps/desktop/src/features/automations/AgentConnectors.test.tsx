@@ -6,9 +6,12 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { AgentConnectors } from "./AgentConnectors";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -50,27 +53,41 @@ const missing = {
   unavailable_tools: ["create_ticket"],
   tools: [],
 };
-const editor = (revision: number) => (
-  <WorkspaceChangeProvider value={revision}>
-    <AgentConnectors agentId="agent-id" />
-  </WorkspaceChangeProvider>
-);
+function renderEditor() {
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <AgentConnectors agentId="agent-id" />
+    </TestReads>,
+  );
+  return signal;
+}
+
+function connectorBridge(initial: unknown, ...writes: unknown[]) {
+  let current = initial;
+  vi.mocked(invoke).mockImplementation((command) => {
+    if (command === "automation_agent_connectors")
+      return Promise.resolve(current);
+    if (command === "automation_agent_choose_connector") {
+      current = writes.shift();
+      return Promise.resolve(current);
+    }
+    throw new Error(`Unexpected command: ${command}`);
+  });
+  return (next: unknown) => {
+    current = next;
+  };
+}
 
 test("synced choices ask here before reading or making a change", async () => {
   const withReads = { ...linear, allowed_here: true };
-  vi.mocked(invoke)
-    .mockResolvedValueOnce([linear, missing])
-    .mockResolvedValueOnce([withReads, missing])
-    .mockResolvedValueOnce([
-      { ...withReads, tools: [{ ...tool, enabled: true }] },
-      missing,
-    ])
-    .mockResolvedValueOnce([
-      { ...withReads, tools: [{ ...tool, requested: false }] },
-      missing,
-    ]);
+  const change = connectorBridge(
+    [linear, missing],
+    [withReads, missing],
+    [{ ...withReads, tools: [{ ...tool, enabled: true }] }, missing],
+  );
 
-  const view = render(editor(0));
+  const signal = renderEditor();
   expect(await screen.findByText("Not allowed on this computer")).toBeTruthy();
   expect(screen.getByText("custom-tickets")).toBeTruthy();
   expect(screen.getByText("create_ticket")).toBeTruthy();
@@ -90,7 +107,7 @@ test("synced choices ask here before reading or making a change", async () => {
   );
   expect(await screen.findByText("Reading is on")).toBeTruthy();
   expect(allowComment().disabled).toBe(false);
-  expect(invoke).toHaveBeenLastCalledWith("automation_agent_choose_connector", {
+  expect(invoke).toHaveBeenCalledWith("automation_agent_choose_connector", {
     id: "agent-id",
     connector: "linear",
     enabled: true,
@@ -99,7 +116,7 @@ test("synced choices ask here before reading or making a change", async () => {
 
   fireEvent.click(allowComment());
   expect(await screen.findByText("Runs without asking.")).toBeTruthy();
-  expect(invoke).toHaveBeenLastCalledWith("automation_agent_choose_connector", {
+  expect(invoke).toHaveBeenCalledWith("automation_agent_choose_connector", {
     id: "agent-id",
     connector: "linear",
     enabled: true,
@@ -107,7 +124,8 @@ test("synced choices ask here before reading or making a change", async () => {
     tool: key,
   });
 
-  view.rerender(editor(1));
+  change([{ ...withReads, tools: [{ ...tool, requested: false }] }, missing]);
+  await act(async () => signal.change());
   expect(await screen.findByText("Blocked.")).toBeTruthy();
   expect(
     screen
@@ -123,20 +141,30 @@ test("a save supersedes a read that started before it", async () => {
     tools: [{ ...tool, enabled: true }],
   };
   let resolveRead: (result: unknown) => void = () => {};
-  vi.mocked(invoke)
-    .mockResolvedValueOnce([enabled])
-    .mockReturnValueOnce(
-      new Promise((resolve) => {
+  let readStarted = false;
+  let late = false;
+  let saved = [enabled];
+  vi.mocked(invoke).mockImplementation((command) => {
+    if (command === "automation_agent_connectors") {
+      if (!late) return Promise.resolve(saved);
+      late = false;
+      readStarted = true;
+      return new Promise((resolve) => {
         resolveRead = resolve;
-      }),
-    )
-    .mockResolvedValueOnce([
-      { ...enabled, tools: [{ ...tool, requested: false }] },
-    ]);
+      });
+    }
+    if (command === "automation_agent_choose_connector") {
+      saved = [{ ...enabled, tools: [{ ...tool, requested: false }] }];
+      return Promise.resolve(saved);
+    }
+    throw new Error(`Unexpected command: ${command}`);
+  });
 
-  const view = render(editor(0));
+  const signal = renderEditor();
   await screen.findByText("Runs without asking.");
-  view.rerender(editor(1));
+  late = true;
+  await act(async () => signal.change());
+  expect(readStarted).toBe(true);
   fireEvent.click(screen.getByRole("switch", { name: "Add a comment" }));
   await screen.findByText("Blocked.");
   await act(async () => resolveRead([enabled]));
@@ -152,34 +180,26 @@ test("a successful refresh clears a load failure", async () => {
   vi.mocked(invoke)
     .mockRejectedValueOnce({ code: "workspace_locked", message: "fixture" })
     .mockResolvedValueOnce([linear]);
-  const view = render(editor(0));
+  const signal = renderEditor();
   await screen.findByText(/another ticketd operation/i);
-  view.rerender(editor(1));
+  await act(async () => signal.change());
   await screen.findByText("Linear");
   expect(screen.queryByText(/another ticketd operation/i)).toBeNull();
 });
 
 test("turning off a blocked tool keeps it off when the block is lifted", async () => {
   const ready = { ...linear, allowed_here: true };
-  vi.mocked(invoke)
-    .mockResolvedValueOnce([
-      { ...ready, tools: [{ ...tool, enabled: true, blocked: true }] },
-      missing,
-    ])
-    .mockResolvedValueOnce([
+  const disabled = { ...ready, tools: [{ ...tool, requested: false }] };
+  const change = connectorBridge(
+    [{ ...ready, tools: [{ ...tool, enabled: true, blocked: true }] }, missing],
+    [
       { ...ready, tools: [{ ...tool, requested: false, blocked: true }] },
       missing,
-    ])
-    .mockResolvedValueOnce([
-      { ...ready, tools: [{ ...tool, requested: false }] },
-      missing,
-    ])
-    .mockResolvedValueOnce([
-      { ...ready, tools: [{ ...tool, requested: false }] },
-      { ...missing, unavailable_tools: [] },
-    ]);
+    ],
+    [disabled, { ...missing, unavailable_tools: [] }],
+  );
 
-  const view = render(editor(0));
+  const signal = renderEditor();
   const toggle = await screen.findByRole("switch", { name: "Add a comment" });
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(toggle);
@@ -192,7 +212,8 @@ test("turning off a blocked tool keeps it off when the block is lifted", async (
     tool: key,
   });
 
-  view.rerender(editor(1));
+  change([disabled, missing]);
+  await act(async () => signal.change());
   await screen.findByText("Blocked.");
   expect(
     screen
@@ -203,8 +224,7 @@ test("turning off a blocked tool keeps it off when the block is lifted", async (
   fireEvent.click(
     screen.getByRole("button", { name: "Turn off create_ticket" }),
   );
-  await act(async () => {});
-  expect(screen.queryByText("create_ticket")).toBeNull();
+  await waitFor(() => expect(screen.queryByText("create_ticket")).toBeNull());
   expect(invoke).toHaveBeenCalledWith("automation_agent_choose_connector", {
     id: "agent-id",
     connector: "custom-tickets",
@@ -212,4 +232,61 @@ test("turning off a blocked tool keeps it off when the block is lifted", async (
     hereOnly: false,
     removeTool: "create_ticket",
   });
+});
+
+test("local-only approval refreshes both editors even when an older save response arrives last", async () => {
+  const withReads = { ...linear, allowed_here: true };
+  const withComment = {
+    ...withReads,
+    tools: [{ ...tool, enabled: true }],
+  };
+  const signal = fakeChangeSignal();
+  let saved = linear;
+  let failRead = false;
+  let respond: (value: unknown) => void = () => {};
+  vi.mocked(invoke).mockImplementation((command) => {
+    if (command === "automation_agent_connectors") {
+      if (failRead)
+        return Promise.reject({ code: "workspace_locked", message: "fixture" });
+      return Promise.resolve([saved]);
+    }
+    if (command === "automation_agent_choose_connector") {
+      saved = withReads;
+      return new Promise((resolve) => {
+        respond = resolve;
+      });
+    }
+    throw new Error(`Unexpected command: ${command}`);
+  });
+  render(
+    <TestReads signal={signal}>
+      <div role="group" aria-label="First editor">
+        <AgentConnectors agentId="agent-id" />
+      </div>
+      <div role="group" aria-label="Second editor">
+        <AgentConnectors agentId="agent-id" />
+      </div>
+    </TestReads>,
+  );
+  const first = within(screen.getByRole("group", { name: "First editor" }));
+  const second = within(screen.getByRole("group", { name: "Second editor" }));
+  const allow = await first.findByRole("button", {
+    name: "Allow here for Linear reads",
+  });
+  fireEvent.click(allow);
+  await act(async () => respond([withReads]));
+  expect(await second.findByText("Reading is on")).toBeTruthy();
+
+  fireEvent.click(
+    first.getByRole("button", { name: "Allow here for Add a comment" }),
+  );
+  saved = withComment;
+  await act(async () => signal.change());
+  expect(await second.findByText("Runs without asking.")).toBeTruthy();
+  failRead = true;
+  await act(async () => respond([withReads]));
+  await first.findByText(/another ticketd operation/i);
+  expect(first.getByText("Runs without asking.")).toBeTruthy();
+  expect(await second.findByText("Runs without asking.")).toBeTruthy();
+  expect(signal.catchUps).toBe(2);
 });

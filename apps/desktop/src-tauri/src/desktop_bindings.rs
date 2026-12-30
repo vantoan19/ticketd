@@ -470,6 +470,7 @@ fn plugin_wire_fixtures() -> Result<serde_json::Value, serde_json::Error> {
                 }),
                 program_stopped: false,
                 refresh_pending: false,
+                binding_revision: None,
                 plugin_changes_pending: false,
                 uses_browser: false,
                 status: PluginConnectorStatus::Connected,

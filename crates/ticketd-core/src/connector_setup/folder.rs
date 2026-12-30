@@ -96,6 +96,9 @@ pub struct FolderConnectorView {
     pub program: Option<ProgramPreview>,
     pub program_stopped: bool,
     pub refresh_pending: bool,
+    /// Device-local binding identity for matching a background refresh outcome.
+    #[serde(skip)]
+    pub binding_revision: Option<Uuid>,
     pub plugin_changes_pending: bool,
     pub uses_browser: bool,
     pub status: PluginConnectorStatus,
@@ -197,6 +200,13 @@ impl PendingFolderSignIn {
     }
 }
 
+impl Snapshot {
+    fn folder_binding_revision(&self, plugin: &ApprovedPlugin) -> Option<Uuid> {
+        let binding = self.binding.as_ref()?;
+        self.matches_folder(plugin).then_some(binding.revision)
+    }
+}
+
 impl Workspace {
     pub fn folder_connector_view(
         &self,
@@ -281,6 +291,7 @@ impl Workspace {
             program: server.program.clone(),
             program_stopped: false,
             refresh_pending,
+            binding_revision: saved.folder_binding_revision(plugin),
             plugin_changes_pending: false,
             uses_browser,
             status,
@@ -300,6 +311,16 @@ impl Workspace {
                 }),
             last_used_at,
         })
+    }
+
+    pub fn folder_connector_binding_revision(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &ServerEntry,
+    ) -> Result<Option<Uuid>, Error> {
+        let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
+            .ok_or(ConnectorFailure::Damaged)?;
+        Ok(storage::read(&self.connection, &id)?.folder_binding_revision(plugin))
     }
 
     pub fn folder_connector_tools(

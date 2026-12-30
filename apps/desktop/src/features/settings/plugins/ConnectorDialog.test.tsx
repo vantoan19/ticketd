@@ -11,6 +11,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { PluginConnector } from "@/lib/api/plugins";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ConnectorDetails } from "./ConnectorDetails";
 import { ConnectorDialog } from "./ConnectorDialog";
@@ -60,6 +61,7 @@ test.each([false, true])(
         onExitComplete={vi.fn()}
         onSaved={vi.fn()}
       />,
+      { wrapper: TestReads },
     );
     const dialog = within(screen.getByRole("dialog"));
     const account = dialog.getByRole<HTMLInputElement>("textbox", {
@@ -80,7 +82,11 @@ test.each([false, true])(
     expect(dialog.getByText(connector.reads)).toBeTruthy();
     expect(dialog.getByText(connector.asks, { exact: false })).toBeTruthy();
     if (hasSecret)
-      expect(dialog.getByText(/keeps your tool choices/)).toBeTruthy();
+      expect(
+        dialog.getByText(
+          /If the service asks you to sign in through your browser/,
+        ),
+      ).toBeTruthy();
   },
 );
 
@@ -132,6 +138,7 @@ function renderHosted(connector: PluginConnector = hostedConnector) {
       onExitComplete={vi.fn()}
       onSaved={onSaved}
     />,
+    { wrapper: TestReads },
   );
   return { ...result, onSaved, onClose };
 }
@@ -150,10 +157,13 @@ test("hosted sign-in opens and reopens the same attempt only after consent", asy
         throw new Error(`Unexpected command: ${command}`);
     }
   });
+  const calls = (operation: string) =>
+    vi.mocked(invoke).mock.calls.filter(([command]) => command === operation);
   const { onSaved } = renderHosted();
   expect(screen.getByText("Comes with Acme Tools")).toBeTruthy();
   expect(screen.queryByText("No sign-in is required.")).toBeNull();
-  expect(invoke).not.toHaveBeenCalled();
+  expect(calls("connect_folder_connector")).toHaveLength(0);
+  expect(calls("open_plugin_connector_browser")).toHaveLength(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   const continueButton = await screen.findByRole("button", {
@@ -161,20 +171,28 @@ test("hosted sign-in opens and reopens the same attempt only after consent", asy
   });
   expect(screen.getByText(hostedPrompt.host)).toBeTruthy();
   expect(screen.getByText("Where the sign-in stays")).toBeTruthy();
-  expect(invoke).toHaveBeenCalledExactlyOnceWith("connect_folder_connector", {
-    connectorId: hostedConnector.id,
-    values: {},
-  });
+  expect(calls("connect_folder_connector")).toEqual([
+    [
+      "connect_folder_connector",
+      { connectorId: hostedConnector.id, values: {} },
+    ],
+  ]);
+  expect(calls("open_plugin_connector_browser")).toHaveLength(0);
 
   fireEvent.click(continueButton);
   const reopen = await screen.findByRole("button", { name: "Open again" });
   fireEvent.click(reopen);
-  await waitFor(() => expect(invoke).toHaveBeenCalledTimes(4));
-  expect(vi.mocked(invoke).mock.calls.slice(1)).toEqual([
-    ["open_plugin_connector_browser", { attemptId: hostedPrompt.attempt_id }],
-    ["finish_plugin_connector_browser", { attemptId: hostedPrompt.attempt_id }],
-    ["open_plugin_connector_browser", { attemptId: hostedPrompt.attempt_id }],
-  ]);
+  const callsForAttempt = (operation: string) =>
+    calls(operation).filter(
+      ([, args]) =>
+        args &&
+        "attemptId" in args &&
+        args.attemptId === hostedPrompt.attempt_id,
+    );
+  await waitFor(() =>
+    expect(callsForAttempt("open_plugin_connector_browser")).toHaveLength(2),
+  );
+  expect(callsForAttempt("finish_plugin_connector_browser")).toHaveLength(1);
   expect(onSaved).not.toHaveBeenCalled();
 
   await act(() => exchange.resolve(hostedConnected));
@@ -202,10 +220,13 @@ test("a denied hosted reconnect retries through the folder and can be cancelled"
     sign_in: "browser",
     status: "sign_in_again",
   });
+  expect(screen.getByText(/clears tool approvals/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Continue in browser" }),
-  );
+  const continueInBrowser = await screen.findByRole("button", {
+    name: "Continue in browser",
+  });
+  expect(screen.getByText(/clears tool approvals/)).toBeTruthy();
+  fireEvent.click(continueInBrowser);
   await screen.findByRole("alert");
   expect(screen.queryByRole("button", { name: "Use an API key" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -275,4 +296,114 @@ test("hosted browser details show the saved sign-in without a fabricated account
   expect(screen.queryByText("Account", { exact: true })).toBeNull();
   expect(screen.queryByText("No sign-in required")).toBeNull();
   await act(async () => {});
+});
+
+test("a disconnected folder connector offers fresh Connect despite an old refresh error", async () => {
+  const onReconnect = vi.fn();
+  vi.mocked(invoke).mockResolvedValue([]);
+  const props = {
+    directoryFailure: null,
+    onBack: vi.fn(),
+    onRefresh: vi.fn().mockResolvedValue(undefined),
+    onReconnect,
+    onDisconnect: vi.fn(),
+  };
+  const failed = {
+    ...hostedConnected,
+    refresh_failure: { code: "unavailable", message: "Could not reconnect" },
+  };
+  const { rerender } = render(
+    <ConnectorDetails {...props} connector={failed} />,
+    { wrapper: TestReads },
+  );
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+
+  rerender(
+    <ConnectorDetails
+      {...props}
+      connector={{ ...failed, status: "disconnected", uses_browser: false }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  expect(onReconnect).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("an open program dialog refreshes saved source sign-ins and asks again if the selected account changes", async () => {
+  const signal = fakeChangeSignal();
+  const source = {
+    id: "acme-source",
+    name: "Acme tickets",
+    account: "Old account",
+    revision: "18fe9199-5b23-4af1-bcff-b5e13d8db290",
+    approval: "approved-source",
+    settings: {},
+    secret_fields: ["key"],
+  };
+  const replacement = {
+    ...source,
+    account: "New account",
+    revision: "9f8ebdee-6455-443e-ab16-63478c02edd8",
+  };
+  let saved = source;
+  const programConnector = {
+    ...hostedConnector,
+    sign_in: "api_key",
+    sign_in_fields: [
+      { key: "key", title: "Acme key", secret: true, help: null },
+    ],
+    program: {
+      command: "./acme-mcp",
+      args: [],
+      cwd: null,
+      downloads_code: false,
+    },
+  } satisfies PluginConnector;
+  const onSaved = vi.fn();
+  vi.mocked(invoke).mockImplementation((command) => {
+    if (command === "list_program_source_sign_ins")
+      return Promise.resolve([saved]);
+    if (command === "share_program_source_sign_in")
+      return Promise.resolve({ ...programConnector, status: "connected" });
+    throw new Error(`Unexpected command: ${command}`);
+  });
+  render(
+    <TestReads signal={signal}>
+      <ConnectorDialog
+        action="connect"
+        connector={programConnector}
+        open
+        returnFocus={{ current: null }}
+        onClose={vi.fn()}
+        onExitComplete={vi.fn()}
+        onSaved={onSaved}
+      />
+    </TestReads>,
+  );
+
+  const select = await screen.findByRole("combobox", { name: "Sign-in" });
+  fireEvent.keyDown(select, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("option", { name: /Old account/ }));
+  expect(screen.getByText(/will use.*Old account/)).toBeTruthy();
+
+  saved = replacement;
+  await act(async () => signal.change());
+  await waitFor(() =>
+    expect(screen.queryByText(/will use.*Old account/)).toBeNull(),
+  );
+  const connect = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Connect",
+  });
+  expect(connect.disabled).toBe(true);
+
+  fireEvent.keyDown(select, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("option", { name: /New account/ }));
+  fireEvent.click(connect);
+  await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  expect(invoke).toHaveBeenCalledWith("share_program_source_sign_in", {
+    connectorId: programConnector.id,
+    sourceId: replacement.id,
+    revision: replacement.revision,
+    approval: replacement.approval,
+  });
 });
