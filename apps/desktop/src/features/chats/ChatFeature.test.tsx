@@ -19,6 +19,7 @@ import { LinkPicker } from "@/features/chats/LinkPicker";
 import {
   chatState,
   createMockChatClient,
+  type MockChat,
   type MockChatClient,
 } from "@/features/chats/mock-client";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -100,7 +101,7 @@ test("the Chat Link picker offers no archived Project and tells how to reactivat
   expect(onPick).not.toHaveBeenCalled();
 });
 
-const waitingChat = () => ({
+const waitingChat = (): MockChat => ({
   chat: chatState({ id: "c1", title: "Limiter", activity: "waiting" }),
   items: [
     {
@@ -110,7 +111,9 @@ const waitingChat = () => ({
       request: "approval" as const,
       title: "Codex wants to run",
       subject: "npm test",
-      options: [{ id: "once", label: "Allow once" }],
+      options: [
+        { id: "once", label: "Allow once", approval_scope: "allow_once" },
+      ],
       free_text: false,
       state: "pending" as const,
     },

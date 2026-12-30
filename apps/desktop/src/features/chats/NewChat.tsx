@@ -690,8 +690,8 @@ export function NewChat({
   const restored =
     restoredPick?.targetKey === targetKey ? restoredPick?.pick : undefined;
   const defaultPick = (id: string, account: string | null | undefined): Pick =>
-    home
-      ? { ...NO_PICK, model: id === home.harness ? home.model : null }
+    home?.model && id === home.harness
+      ? { ...NO_PICK, model: home.model }
       : rememberedPick(id, account);
   const { offered, optionsReady, stale, pick } = resolveNewChatSelection({
     catalog,

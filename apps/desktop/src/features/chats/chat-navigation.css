@@ -20,12 +20,6 @@
   padding: 10px 8px 0;
 }
 
-@media (hover: hover) {
-  .chat-list-pane:not(:hover, :has(:focus-visible)) [data-chat-list-collapse] {
-    opacity: 0;
-  }
-}
-
 .chat-list-pane.ticket-list.chat-pane .chat-rows {
   --chat-list-scrollbar: 0px;
   padding-block: 8px 12px;
@@ -133,6 +127,13 @@
   min-height: 28px;
   gap: 6px;
   padding: 4px 8px;
+}
+
+@media (pointer: coarse) {
+  .chat-pane [data-header-ticket].chat-chip > button:first-child {
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
+  }
 }
 
 .chat-pane [data-header-ticket].chat-chip svg {

@@ -11,6 +11,10 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ChevronDown } from "@/lib/icons";
+import {
+  requestChoiceIndex,
+  requestModifierHeld,
+} from "@/features/chats/dock-focus";
 import type { PendingRequest } from "@/features/chats/model";
 
 type PickOption = (id: string, origin?: Element | null) => void;
@@ -96,18 +100,10 @@ function MoreGrants({
         aria-label="More ways to allow"
         align="end"
         onKeyDown={(event) => {
-          if (
-            event.altKey ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.nativeEvent.isComposing ||
-            event.repeat ||
-            !/^[1-9]$/.test(event.key)
-          )
-            return;
-          const matching = options.find(
-            ({ index }) => shortcut(index) === event.key,
-          );
+          if (event.repeat || requestModifierHeld(event)) return;
+          const choice = requestChoiceIndex(event.key);
+          if (choice === undefined) return;
+          const matching = options.find(({ index }) => index === choice);
           if (!matching) return;
           event.preventDefault();
           setOpen(false);
@@ -137,42 +133,38 @@ function MoreGrants({
 
 export function ApprovalActions({
   deny,
-  grants,
+  once,
+  more,
   selected,
   onPick,
 }: {
   deny: IndexedOption | undefined;
-  grants: readonly IndexedOption[];
+  once: IndexedOption;
+  more: readonly IndexedOption[];
   selected: string | null;
   onPick: PickOption;
 }) {
-  const [primary, ...more] = grants;
-  const denyButton = deny ? (
-    <span className="chat-approval-deny">
-      <ApprovalButton item={deny} selected={selected} onPick={onPick} />
-    </span>
-  ) : null;
-  const denyFirst = deny && (!primary || deny.index < primary.index);
   return (
     <div className="chat-request-footer" data-slot="approval-footer">
-      {denyFirst && denyButton}
-      {primary && (
-        <div
-          className="chat-approval-grants"
-          data-split={more.length ? "" : undefined}
-        >
-          <ApprovalButton
-            item={primary}
-            primary
-            selected={selected}
-            onPick={onPick}
-          />
-          {more.length > 0 && (
-            <MoreGrants options={more} selected={selected} onPick={onPick} />
-          )}
-        </div>
+      {deny && (
+        <span className="chat-approval-deny">
+          <ApprovalButton item={deny} selected={selected} onPick={onPick} />
+        </span>
       )}
-      {!denyFirst && denyButton}
+      <div
+        className="chat-approval-grants"
+        data-split={more.length ? "" : undefined}
+      >
+        <ApprovalButton
+          item={once}
+          primary
+          selected={selected}
+          onPick={onPick}
+        />
+        {more.length > 0 && (
+          <MoreGrants options={more} selected={selected} onPick={onPick} />
+        )}
+      </div>
     </div>
   );
 }

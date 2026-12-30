@@ -266,6 +266,13 @@ pub struct RequestOption {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[cfg_attr(
+        test,
+        ts(type = "\"allow_once\" | \"allow_for_session\" | \"deny_once\"")
+    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_scope: Option<&'static str>,
 }
 
 /// One part of a question that has several, or that allows several answers.
@@ -2131,16 +2138,21 @@ impl Tracker {
 }
 
 fn approval_option(decision: ApprovalDecision) -> RequestOption {
-    let (id, label) = match decision {
-        ApprovalDecision::Allow => ("allow", "Allow once"),
-        ApprovalDecision::AllowForSession => ("allow_for_session", "Allow for this session"),
-        ApprovalDecision::Deny => ("deny", "Deny"),
+    let (id, label, scope) = match decision {
+        ApprovalDecision::Allow => ("allow", "Allow once", "allow_once"),
+        ApprovalDecision::AllowForSession => (
+            "allow_for_session",
+            "Allow for this session",
+            "allow_for_session",
+        ),
+        ApprovalDecision::Deny => ("deny", "Deny", "deny_once"),
     };
     RequestOption {
         id: id.to_owned(),
         label: label.to_owned(),
         description: None,
         warning: None,
+        approval_scope: Some(scope),
     }
 }
 
@@ -2151,6 +2163,7 @@ fn written_option(option: &QuestionOption) -> RequestOption {
         label: option.label.clone(),
         description: option.description.clone(),
         warning: None,
+        approval_scope: None,
     }
 }
 
@@ -2336,6 +2349,8 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
                     label: option.label.clone(),
                     description: None,
                     warning: option.warning.clone(),
+                    // Provider IDs and labels are opaque to the desktop.
+                    approval_scope: None,
                 })
                 .collect(),
             false,
@@ -5194,7 +5209,7 @@ mod tests {
     }
 
     #[test]
-    fn a_live_native_approval_serializes_each_choices_warning() {
+    fn a_live_native_approval_serializes_warnings_without_assuming_scope() {
         use super::item;
         use ticketd_chat_host::{ApprovalOption, InteractionKind, LiveInteraction};
 

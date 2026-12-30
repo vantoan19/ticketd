@@ -2056,8 +2056,12 @@ test.for([
         title: "wants to run",
         command: "npm test -- board",
         options: [
-          { id: "allow", label: "Allow once" },
-          { id: "session", label: "Allow for this session" },
+          { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+          {
+            id: "session",
+            label: "Allow for this session",
+            approval_scope: "allow_for_session",
+          },
           { id: "deny", label: "Decline" },
         ],
         state: "pending",
@@ -2226,9 +2230,13 @@ test.for([
     }
     const option =
       choice === "1"
-        ? { id: "allow", label: "Allow once" }
+        ? { id: "allow", label: "Allow once", approval_scope: "allow_once" }
         : choice === "2"
-          ? { id: "session", label: "Allow for this session" }
+          ? {
+              id: "session",
+              label: "Allow for this session",
+              approval_scope: "allow_for_session",
+            }
           : { id: "deny", label: "Decline" };
     const decision = [
       "triage-chat",
@@ -2789,7 +2797,9 @@ test("Inbox opens an unlinked Chat directly and mark all read sends only real In
       request: "approval",
       title: "wants to run",
       command: "npm test",
-      options: [{ id: "allow", label: "Allow once" }],
+      options: [
+        { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+      ],
       state: "pending",
       free_text: false,
     }),
@@ -2952,7 +2962,13 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
             request: "approval",
             title: "wants to run",
             command: "npm test",
-            options: [{ id: "allow", label: "Allow once" }],
+            options: [
+              {
+                id: "allow",
+                label: "Allow once",
+                approval_scope: "allow_once",
+              },
+            ],
             state: "pending",
             free_text: false,
           },

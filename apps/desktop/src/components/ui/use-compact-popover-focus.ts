@@ -1,12 +1,23 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 
-export const compactPopoverRowControl =
+const compactPopoverRowControl =
   "[data-slot='compact-popover-primary'], [data-slot='disclosure'][data-variant='compact-list'] > button";
 
 export function compactPopoverRows(content: HTMLElement | null) {
   return [
     ...(content?.querySelectorAll<HTMLElement>(compactPopoverRowControl) ?? []),
   ].filter((row) => !row.closest("[inert]"));
+}
+
+export function compactPopoverLocation(element: Element | null) {
+  const row = element?.closest("[data-slot='compact-popover-row']");
+  const control =
+    element?.closest<HTMLElement>(compactPopoverRowControl) ??
+    row?.querySelector<HTMLElement>(compactPopoverRowControl) ??
+    null;
+  const content =
+    element?.closest<HTMLElement>('[data-slot="popover-content"]') ?? null;
+  return { control, content };
 }
 
 export type CompactPopoverFocus = number | null;
@@ -23,16 +34,11 @@ export function useCompactPopoverFocus(
       if (!element) return;
       return () => {
         if (!element.contains(document.activeElement)) return;
-        const primary = element.querySelector<HTMLElement>(
-          compactPopoverRowControl,
+        const { control, content } = compactPopoverLocation(
+          document.activeElement,
         );
-        const index = primary
-          ? Math.max(
-              0,
-              compactPopoverRows(
-                element.closest('[data-slot="popover-content"]'),
-              ).indexOf(primary),
-            )
+        const index = control
+          ? Math.max(0, compactPopoverRows(content).indexOf(control))
           : 0;
         if (heldRef) heldRef.current = index;
         else localRef.current = index;

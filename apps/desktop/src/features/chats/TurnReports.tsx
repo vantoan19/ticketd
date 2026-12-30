@@ -461,6 +461,7 @@ export function FilesSummary({
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
   const id = useId();
+  const reading = useReading();
   if (item.state === "running" || item.files.length === 0) return null;
   const [onlyFile] = item.files;
   if (item.files.length === 1 && onlyFile && onPreview && !commandEdits) {
@@ -488,7 +489,10 @@ export function FilesSummary({
         className="chat-steps chat-report-row chat-files-summary"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
+        onClick={(event) => {
+          reading.keep(event.currentTarget, open ? undefined : id);
+          setOpen(!open);
+        }}
       >
         <span className="chat-row-icon" aria-hidden="true">
           <FileDiff size={14} />

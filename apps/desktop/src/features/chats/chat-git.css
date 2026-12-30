@@ -104,10 +104,6 @@
   flex-direction: column;
 }
 
-.git-commit-card + .git-commit-card {
-  border-top: 1px solid var(--hairline);
-}
-
 .git-commit-toggle {
   display: flex;
   align-items: center;
@@ -118,12 +114,14 @@
   text-align: start;
 }
 
-.git-commit-toggle > svg {
-  flex: none;
+@media (pointer: coarse) {
+  .git-commit-toggle {
+    min-height: var(--target-coarse);
+  }
 }
 
-.git-commit-toggle:focus-visible {
-  outline-offset: -2px;
+.git-commit-toggle > svg {
+  flex: none;
 }
 
 .git-commit-title {

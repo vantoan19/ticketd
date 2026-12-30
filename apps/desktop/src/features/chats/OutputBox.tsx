@@ -1,3 +1,4 @@
+import { attachQuietScroll } from "@/features/tickets/detail-scroll";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, PanelTopOpen, TextWrap } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
@@ -60,6 +61,9 @@ export function OutputBox({
   const [clipped, setClipped] = useState({ width: false, height: false });
   const { copied, error, copy } = useCopy();
   useLayoutEffect(() => {
+    if (view.current) return attachQuietScroll(view.current);
+  }, []);
+  useLayoutEffect(() => {
     const box = view.current;
     if (!box) return;
     const measure = () => {
@@ -104,7 +108,7 @@ export function OutputBox({
       <div className="chat-output-block">
         <div
           ref={view}
-          className="chat-output-view"
+          className="chat-output-view q-scroll"
           data-wrap={wrap ? "" : undefined}
           role="region"
           aria-label={

@@ -18,7 +18,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { setTooltipAutoFocusIntent } from "./tooltip-focus-intent";
 import {
   compactPopoverRows,
-  compactPopoverRowControl,
+  compactPopoverLocation,
 } from "./use-compact-popover-focus";
 import "./compact-popover.css";
 
@@ -60,12 +60,8 @@ function moveBetweenRows(event: KeyboardEvent<HTMLDivElement>) {
     event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
   if (!direction) return;
   const rows = compactPopoverRows(event.currentTarget);
-  const active = document.activeElement;
-  const current =
-    active
-      ?.closest("[data-slot='compact-popover-row']")
-      ?.querySelector(compactPopoverRowControl) ?? active;
-  const at = rows.indexOf(current as HTMLElement);
+  const { control } = compactPopoverLocation(document.activeElement);
+  const at = control ? rows.indexOf(control) : -1;
   const next = rows[at + direction];
   if (!next || at < 0) return;
   event.preventDefault();
@@ -127,7 +123,7 @@ export function CompactPopoverGroup({
 }
 
 function rowFocus(anchor: HTMLElement) {
-  return anchor.closest<HTMLElement>("[data-slot='compact-popover-primary']");
+  return compactPopoverLocation(anchor).control;
 }
 
 /** The primary button and an optional trailing control are siblings with independent actions. */

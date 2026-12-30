@@ -66,10 +66,14 @@ const noteChanges: RequestPart = {
 };
 type AnswerMode = "immediate" | "pending" | "fail once";
 const approvalOptions = [
-  { id: "once", label: "Allow once" },
-  { id: "session", label: "Allow for this session" },
-  { id: "deny", label: "Deny" },
-];
+  { id: "once", label: "Allow once", approval_scope: "allow_once" },
+  {
+    id: "session",
+    label: "Allow for this session",
+    approval_scope: "allow_for_session",
+  },
+  { id: "deny", label: "Deny", approval_scope: "deny_once" },
+] satisfies PendingRequest["options"];
 const approvalTopic: Topic = {
   id: "lint",
   title: "Check the release notes",

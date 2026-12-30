@@ -9,52 +9,9 @@ import { goneWords } from "@/features/chats/model";
 import { Tooltip } from "@/components/ui/tooltip";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { NoteSentence, RestoreNotes } from "./note-receipt";
-import {
-  WorkspaceEntityCard,
-  type WorkspaceEntityCardProps,
-} from "./WorkspaceEntityCard";
+import { WorkspaceEntityCard } from "./WorkspaceEntityCard";
+import { receiptLayout } from "./receipt-results";
 import "./rich-blocks.css";
-
-type TicketCardEntry = {
-  reference: string;
-  title?: string | undefined;
-  status?: string | undefined;
-  projectStatus?: WorkspaceEntityCardProps["projectStatus"];
-  summary?: string | undefined;
-};
-
-function ticketCardsFromChanges(changes: RecordChange[]): TicketCardEntry[] {
-  const byRef = new Map<string, TicketCardEntry>();
-  for (const change of changes) {
-    if (change.kind !== "status" && change.kind !== "update") continue;
-    if (change.gone) continue;
-    const existing = byRef.get(change.reference);
-    if (change.kind === "status") {
-      const to = change.to_project_status?.name ?? change.to;
-      const from = change.from_project_status?.name ?? change.from;
-      const transition = from ? `${from} \u2192 ${to}` : to;
-      byRef.set(change.reference, {
-        reference: change.reference,
-        title: change.title,
-        status: change.to,
-        projectStatus: change.to_project_status,
-        summary: existing?.summary ?? transition,
-      });
-    } else {
-      byRef.set(change.reference, {
-        reference: change.reference,
-        ...(existing?.title !== undefined && { title: existing.title }),
-        ...(existing?.status !== undefined && { status: existing.status }),
-        projectStatus: existing?.projectStatus,
-        summary: change.excerpt,
-      });
-    }
-  }
-  return [...byRef.values()];
-}
-
-/** Whole sentences shown on the row before the rest folds under `N more`. */
-const SHOWN = 2;
 
 /** A status change shows its new status's icon, as ticket history does. */
 function ChangeIcon({ change }: { change: RecordChange }) {
@@ -132,6 +89,7 @@ function DocumentRow({
   return (
     <div className="chat-result-document" data-chat-search={search}>
       <RecordLink
+        variant="result"
         gone={Boolean(change.gone) || !open}
         aria-label={`Open ${name}`}
         onClick={() => open?.(change.document_id)}
@@ -139,7 +97,7 @@ function DocumentRow({
         <FileText size={16} aria-hidden />
         <Tooltip content={name} overflowOnly>
           {title}
-        </Tooltip>
+        </Tooltip>{" "}
         <span className="chat-result-meta">Created</span>
       </RecordLink>
     </div>
@@ -168,31 +126,16 @@ export function ReceiptRow({
   onMore: () => void;
 }) {
   if (changes.length === 0) return null;
-  const named = changes.map((change, index) => ({
-    change,
-    search:
-      turnKey !== undefined && index < SHOWN
-        ? `receipt-change:${turnKey}:${index}`
-        : undefined,
-  }));
-  const shown = named
-    .slice(0, SHOWN)
-    .filter(({ change }) => change.kind !== "document");
+  const { documents, shown, rest, ticketCards, ticketRowsReplaceReceipt } =
+    receiptLayout(changes, turnKey);
   const first = shown[0]?.change;
-  const rest = named
-    .slice(SHOWN)
-    .filter(({ change }) => change.kind !== "document").length;
-  const rewrites = changes.filter((c) => c.kind === "notes_rewritten");
+  const rewrites = changes.filter(
+    (change) => change.kind === "notes_rewritten",
+  );
   const boards = new Set(rewrites.map((change) => change.board_id)).size;
-  const ticketCards = ticketCardsFromChanges(changes);
-  const cardsSayIt =
-    rest === 0 &&
-    shown.length > 0 &&
-    shown.length === ticketCards.length &&
-    shown.every(({ change }) => change.kind === "status" && !change.gone);
   return (
     <div className="chat-records-group">
-      {!cardsSayIt && (first || rest > 0) && (
+      {!ticketRowsReplaceReceipt && (first || rest > 0) && (
         <div className="chat-records">
           {first && <ChangeIcon change={first} />}
           <span className="chat-records-items">
@@ -228,31 +171,19 @@ export function ReceiptRow({
           )}
         </div>
       )}
-      {named.map(({ change, search }) =>
-        change.kind === "document" ? (
-          <DocumentRow
-            key={change.document_id}
-            change={change}
-            search={search}
-          />
-        ) : null,
-      )}
+      {documents.map(({ change, search }) => (
+        <DocumentRow key={change.document_id} change={change} search={search} />
+      ))}
       {ticketCards.length > 0 && (
         <div className="rich-entity-list">
           {ticketCards.map((card) => (
-            <div className="chat-result-ticket" key={card.reference}>
-              {cardsSayIt &&
-                shown.map(({ change, search }) =>
-                  search &&
-                  (change.kind === "status" || change.kind === "update") &&
-                  change.reference === card.reference ? (
-                    <span
-                      key={search}
-                      className="sr-only"
-                      data-chat-search={search}
-                    />
-                  ) : null,
-                )}
+            <div
+              className="chat-result-ticket"
+              key={card.reference}
+              data-chat-search={
+                ticketRowsReplaceReceipt ? card.search : undefined
+              }
+            >
               <WorkspaceEntityCard
                 row
                 reference={card.reference}

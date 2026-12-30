@@ -23,6 +23,7 @@ import {
   changeLine,
 } from "./model";
 import { isContextInjectionStep } from "./stretch";
+import { receiptLayout } from "./receipt-results";
 import type { TranscriptDetail } from "./transcript-detail";
 
 export type ChatSearchMatch = {
@@ -96,8 +97,6 @@ export type FindChatMatchesOptions = {
   density?: TranscriptDetail | undefined;
   inSubAgent?: boolean | undefined;
 };
-
-const SHOWN_RECEIPT_CHANGES = 2;
 
 /** Loaded transcript order, including Steps and progress currently behind folds. */
 export function findChatMatches(
@@ -200,12 +199,14 @@ export function findChatMatches(
       }
     } else if (part.kind === "turn") {
       const { turn } = part;
-      const shownChanges =
-        !turn.live && turn.changes.length > 0
-          ? turn.changes.slice(0, SHOWN_RECEIPT_CHANGES)
-          : [];
+      const results = !turn.live
+        ? receiptLayout(turn.changes, turn.key)
+        : undefined;
       const shownReceiptCounts = new Map<string, number>();
-      for (const change of shownChanges) {
+      for (const { change } of [
+        ...(results?.shown ?? []),
+        ...(results?.documents ?? []),
+      ]) {
         const key = recordText(change, true);
         shownReceiptCounts.set(key, (shownReceiptCounts.get(key) ?? 0) + 1);
       }
@@ -227,11 +228,37 @@ export function findChatMatches(
           { anchor: turn.marker.id },
         );
       }
-      shownChanges.forEach((change, index) => {
-        add(recordText(change, false), {
-          anchor: `receipt-change:${turn.key}:${index}`,
-        });
-      });
+      if (results) {
+        if (!results.ticketRowsReplaceReceipt) {
+          for (const { change, search } of results.shown) {
+            if (search) add(recordText(change, false), { anchor: search });
+          }
+        }
+        for (const { change, search } of results.documents) {
+          if (search)
+            add(`${change.title}${goneWords(change.gone)} Created`, {
+              anchor: search,
+            });
+        }
+        if (results.ticketRowsReplaceReceipt) {
+          for (const {
+            title,
+            reference,
+            summary,
+            search,
+          } of results.ticketCards) {
+            const linked = links.find(
+              (record) =>
+                record.kind === "ticket" && record.reference === reference,
+            );
+            const heading = (title ?? linked?.title)?.trim() || reference;
+            if (search)
+              add(`${heading} ${reference} ${summary ?? ""}`, {
+                anchor: search,
+              });
+          }
+        }
+      }
     }
   }
   return matches;

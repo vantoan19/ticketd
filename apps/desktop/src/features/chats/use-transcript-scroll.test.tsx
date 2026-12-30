@@ -150,6 +150,37 @@ test.each([60, 270])(
   },
 );
 
+test("a short disclosure remains fully visible after its layout settles", () => {
+  vi.useFakeTimers();
+  try {
+    const { box, column, view } = setup();
+    size(box, 400, 1000);
+    resized(column);
+    const trigger = view.getByRole("button", { name: "Expand Step" });
+    const detail = document.getElementById("step-body")!;
+    let shifted = 0;
+    const rect = (top: number, height: number) =>
+      ({ top, height, bottom: top + height }) as DOMRect;
+    trigger.getBoundingClientRect = () =>
+      rect(960 + shifted - box.scrollTop, 20);
+    detail.getBoundingClientRect = () =>
+      rect(980 + shifted - box.scrollTop, 74);
+
+    fireEvent.click(trigger);
+    size(box, 360, 1130);
+    resized(box);
+    expect(detail.getBoundingClientRect().bottom).toBe(360);
+
+    // Responsive layout can move the detail after the first resize without
+    // changing the scroller or column size a second time.
+    shifted = 19;
+    act(() => vi.advanceTimersToNextFrame());
+    expect(detail.getBoundingClientRect().bottom).toBe(360);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test.each([
   { height: 200, content: 100, expected: "following" },
   { height: 200, content: 1000, expected: "stopped" },

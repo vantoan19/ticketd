@@ -60,8 +60,8 @@ function WorkspaceEntityCardView({
         />
         <Tooltip content={resolvedTitle} overflowOnly>
           <span className="chat-result-title">{resolvedTitle}</span>
-        </Tooltip>
-        <span className="chat-result-meta">{reference}</span>
+        </Tooltip>{" "}
+        <span className="chat-result-meta">{reference}</span>{" "}
         {(summary ?? projectStatus?.name ?? status ?? goneSuffix) && (
           <span className="chat-result-meta chat-result-status">
             {goneSuffix || summary || projectStatus?.name || status}

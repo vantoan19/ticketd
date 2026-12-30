@@ -9,7 +9,13 @@ import {
   partDraft,
   partValues,
 } from "@/features/chats/question-parts";
-import { requestChoices } from "@/features/chats/dock-focus";
+import { attachQuietScroll } from "@/features/tickets/detail-scroll";
+import {
+  moveRequestChoice,
+  requestChoiceIndex,
+  requestChoices,
+  requestModifierHeld,
+} from "@/features/chats/dock-focus";
 import "@/features/chats/question-parts.css";
 
 type Answers = { question_id: string; values: string[] }[];
@@ -38,6 +44,9 @@ export function QuestionParts({
     if (!moved.current) return;
     moved.current = false;
     rows.current?.querySelector<HTMLElement>("[data-choice]")?.focus();
+  }, [openId]);
+  useEffect(() => {
+    if (rows.current) return attachQuietScroll(rows.current);
   }, [openId]);
   if (!open) return null;
 
@@ -99,14 +108,7 @@ export function QuestionParts({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (
-      event.altKey ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.nativeEvent.isComposing
-    )
-      return;
+    if (event.shiftKey || requestModifierHeld(event)) return;
     const target = event.target as HTMLElement;
     if (!target.hasAttribute("data-choice")) return;
     const writing = target instanceof HTMLTextAreaElement;
@@ -126,11 +128,10 @@ export function QuestionParts({
       if (writing && target.selectionStart !== (down ? target.value.length : 0))
         return;
       event.preventDefault();
-      const to = at + (down ? 1 : -1);
-      if (to >= list.length) onLeave();
-      else list[Math.max(0, to)]?.focus();
-    } else if (!writing && /^[1-9]$/.test(event.key)) {
-      const choiceIndex = Number(event.key) - 1;
+      moveRequestChoice(list, at, down ? 1 : -1, onLeave);
+    } else if (!writing) {
+      const choiceIndex = requestChoiceIndex(event.key);
+      if (choiceIndex === undefined) return;
       const choice = list[choiceIndex];
       if (!choice) return;
       event.preventDefault();
@@ -144,7 +145,7 @@ export function QuestionParts({
   return (
     <>
       <div
-        className="chat-question-part"
+        className="chat-question-part q-scroll"
         key={open.id}
         ref={rows}
         onKeyDown={onKeyDown}

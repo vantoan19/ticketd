@@ -8,8 +8,6 @@
   width: 100%;
   max-width: none;
   margin: 0;
-  border: 0;
-  border-radius: 0;
 }
 
 /* Interim results precede the fold and the current step. */
@@ -102,8 +100,13 @@
   padding-inline-start: 14px;
 }
 
-[data-chat-results] .chat-files .chat-file-main:focus-visible {
-  outline-offset: -2px;
+@media (pointer: coarse) {
+  [data-chat-results] .chat-files-summary.chat-steps,
+  [data-chat-results] .chat-files[data-single] .chat-file-main,
+  button[data-chat-result-row],
+  .chat-result-document > button[data-variant="result"] {
+    min-height: var(--target-coarse);
+  }
 }
 
 [data-chat-results] .chat-files-summary .chat-chevron {

@@ -95,9 +95,13 @@ const approval: TranscriptItem = {
   title: "Codex wants to run",
   subject: "npm install @pagerduty/pdjs",
   options: [
-    { id: "once", label: "Allow once" },
-    { id: "session", label: "Allow for this session" },
-    { id: "deny", label: "Deny" },
+    { id: "once", label: "Allow once", approval_scope: "allow_once" },
+    {
+      id: "session",
+      label: "Allow for this session",
+      approval_scope: "allow_for_session",
+    },
+    { id: "deny", label: "Deny", approval_scope: "deny_once" },
   ],
   free_text: false,
   state: "pending",
@@ -2060,8 +2064,8 @@ test("Antigravity approval warnings stay with their choices when an answer needs
   const reason = "Review the command before approving.";
   const allowWarning = "Adds a rule to always allow this command.";
   const denyWarning = "Adds a rule to always deny this command.";
-  const options = [
-    { id: "once", label: "Allow once" },
+  const options: typeof approval.options = [
+    { id: "once", label: "Allow once", approval_scope: "allow_once" },
     { id: "provider-option-7", label: "Allow always", warning: allowWarning },
     { id: "provider-option-9", label: "Deny always", warning: denyWarning },
   ];
@@ -2129,6 +2133,100 @@ test("Antigravity approval warnings stay with their choices when an answer needs
   ]);
 });
 
+test("the approval split uses supplied scope even when a wider grant is first", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        ...approval,
+        options: [
+          {
+            id: "allow_for_session",
+            label: "Allow for this session",
+            approval_scope: "allow_for_session",
+          },
+          {
+            id: "allow",
+            label: "Allow once",
+            approval_scope: "allow_once",
+          },
+          { id: "deny", label: "Deny", approval_scope: "deny_once" },
+        ],
+      },
+    ]),
+  );
+  const answer = vi.spyOn(client, "answer");
+  const user = userEvent.setup();
+  const deny = button("Deny");
+  const allowOnce = button("Allow once");
+  const more = button("More ways to allow");
+
+  noButton("Allow for this session");
+  expect(deny.getAttribute("aria-keyshortcuts")).toBe("3");
+  expect(allowOnce.getAttribute("aria-keyshortcuts")).toBe("2");
+  deny.focus();
+  await user.tab();
+  expect(document.activeElement).toBe(allowOnce);
+  await user.tab();
+  expect(document.activeElement).toBe(more);
+  await user.keyboard("2");
+  expect(answer.mock.calls).toEqual([["c1", "req-1", { option_id: "allow" }]]);
+});
+
+test("an approval with unknown scope keeps every choice in supplied order", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        ...approval,
+        options: [
+          { id: "allow", label: "Allow always" },
+          { id: "once", label: "Allow once" },
+          { id: "deny", label: "Deny" },
+        ],
+      },
+    ]),
+  );
+  const answer = vi.spyOn(client, "answer");
+  const user = userEvent.setup();
+  const choices = within(
+    screen.getByRole("group", {
+      name: "Codex wants to run npm install @pagerduty/pdjs",
+    }),
+  ).getAllByRole("button");
+  expect(choices).toEqual([
+    button("Allow always"),
+    button("Allow once"),
+    button("Deny"),
+  ]);
+  expect(
+    choices.map((choice) => choice.getAttribute("aria-keyshortcuts")),
+  ).toEqual(["1", "2", "3"]);
+  button("Allow always").focus();
+  await user.keyboard("2");
+  expect(answer.mock.calls).toEqual([["c1", "req-1", { option_id: "once" }]]);
+});
+
+test("a typed denial between grants keeps approval choices in supplied row order", async () => {
+  const [once, session, deny] = approval.options;
+  await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      { ...approval, options: [once!, deny!, session!] },
+    ]),
+  );
+  const choices = within(
+    screen.getByRole("group", {
+      name: "Codex wants to run npm install @pagerduty/pdjs",
+    }),
+  ).getAllByRole("button");
+  expect(choices).toEqual([
+    button("Allow once"),
+    button("Deny"),
+    button("Allow for this session"),
+  ]);
+  expect(
+    choices.map((choice) => choice.getAttribute("aria-keyshortcuts")),
+  ).toEqual(["1", "2", "3"]);
+});
+
 test("an approval preserves option focus order, numbered shortcuts, and retry", async () => {
   const client = await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
@@ -2155,8 +2253,8 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
   expect(deny.getAttribute("aria-keyshortcuts")).toBe("3");
 
   const user = userEvent.setup();
-  once.focus();
-  for (const choice of [more, deny]) {
+  deny.focus();
+  for (const choice of [once, more]) {
     await user.tab();
     expect(document.activeElement).toBe(choice);
   }
@@ -2220,9 +2318,13 @@ test("arrow keys visit both visible approval choices when Deny is supplied first
       {
         ...approval,
         options: [
-          { id: "deny", label: "Deny" },
-          { id: "once", label: "Allow once" },
-          { id: "session", label: "Allow for this session" },
+          { id: "deny", label: "Deny", approval_scope: "deny_once" },
+          { id: "once", label: "Allow once", approval_scope: "allow_once" },
+          {
+            id: "session",
+            label: "Allow for this session",
+            approval_scope: "allow_for_session",
+          },
         ],
       },
     ]),
@@ -2432,7 +2534,9 @@ test("the message box leaves a question alone while another card shows", async (
         kind: "request",
         request: "approval",
         title: "Codex wants to run a command",
-        options: [{ id: "allow", label: "Allow once" }],
+        options: [
+          { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+        ],
         free_text: false,
         state: "pending",
       },
@@ -4729,7 +4833,7 @@ test("while a turn runs its steps show as they start, and the working line only 
 });
 
 test("shows interim commits and a folded stretch before the current Step", async () => {
-  await open(
+  const client = await open(
     one({ id: "live-commit", title: "Limiter", activity: "working" }, [
       youSaid,
       turnTiming("active"),
@@ -4787,6 +4891,19 @@ test("shows interim commits and a folded stretch before the current Step", async
     log.getByRole("button", { name: "Open src/auth/limiter.ts" }),
   ).toBeTruthy();
   expect(log.getByRole("button", { name: "Running npm test" })).toBe(current);
+  act(() =>
+    client.push(
+      "live-commit",
+      inTurn(reply("later-progress", "The tests are still running.")),
+    ),
+  );
+  expect(log.getByText("The tests are still running.")).toBeTruthy();
+  expect(log.getByRole("button", { name: "Running npm test" })).toBe(current);
+  expect(
+    log
+      .getByRole("article", { name: "Commit b12c34d" })
+      .compareDocumentPosition(current) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 test("an answered approval folds into its step row, which says the decision", async () => {
@@ -8154,6 +8271,68 @@ test("new running work keeps the earlier Step output open and focused", async ()
   expect(document.activeElement).toBe(output());
 });
 
+test("the inspected running Step keeps its output mounted when it finishes and the successor starts", async () => {
+  const chatId = "active-inspection";
+  const running: Step = {
+    kind: "run",
+    target: "npm run check:review",
+    command: "npm run check:review",
+    output: "Review output the person is reading",
+  };
+  const client = await open(
+    one({ id: chatId, title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem("commit", {
+        kind: "run",
+        target: 'git commit -m "Add limiter"',
+        output: "[fix/limiter b12c34d] Add limiter",
+      }),
+      stepItem("build", {
+        ...npmTest,
+        target: "npm run build",
+        command: "npm run build",
+      }),
+      stepItem("lint", {
+        ...npmTest,
+        target: "npm run lint",
+        command: "npm run lint",
+      }),
+      stepItem("review", running, "running"),
+    ]),
+  );
+  const row = button("Running npm run check:review");
+  row.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  const output = screen.getByRole("region", {
+    name: "Output of npm run check:review",
+  });
+  output.scrollTop = 150;
+  output.focus();
+  const resultsStayAbove = () => {
+    const commit = conversation().getByRole("article", {
+      name: "Commit b12c34d",
+    });
+    expect(
+      commit.compareDocumentPosition(output) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  };
+  resultsStayAbove();
+
+  act(() => client.push(chatId, stepItem("review", running)));
+  resultsStayAbove();
+  expect(button("Ran npm run check:review")).toBe(row);
+  expect(document.activeElement).toBe(output);
+
+  act(() => client.push(chatId, stepItem("next", npmTest, "running")));
+  expect(button("Running npm test")).toBeTruthy();
+  expect(
+    screen.getByRole("region", { name: "Output of npm run check:review" }),
+  ).toBe(output);
+  expect(document.activeElement).toBe(output);
+  expect(output.scrollTop).toBe(150);
+});
+
 /** What the transcript's reader sees: the scroller is 600px tall, `place` is where a stretch sits. */
 function watching() {
   const place = { top: 100, bottom: 200 };
@@ -8702,6 +8881,49 @@ test("keeps Find and linked records keyboard accessible in the compact header", 
       name: /Open the Document Login hardening spec/,
     }),
   ).toBeTruthy();
+});
+
+test("Find matches visible ticket result text instead of the replaced receipt sentence", async () => {
+  await open(
+    one({ id: "ticket-receipt-find", title: "Review the limiter" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:00:30Z"),
+      inTurn({
+        id: "receipt",
+        at,
+        kind: "records",
+        changes: [
+          {
+            kind: "status",
+            reference: "T-QA406",
+            title: "Review the pending limiter",
+            from: "In progress",
+            to: "In review",
+          },
+        ],
+      }),
+    ]),
+  );
+
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const search = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  for (const text of [
+    "T-QA406",
+    "Review the pending limiter",
+    "In progress → In review",
+  ]) {
+    fireEvent.change(search, { target: { value: text } });
+    expect(screen.getByText("1 of 1")).toBeTruthy();
+    expect(
+      conversation().getByText(text).closest("[data-chat-active-match]"),
+    ).toBeTruthy();
+  }
+
+  fireEvent.change(search, { target: { value: "Moved T-QA406 to In review" } });
+  expect(screen.getByText("No matches")).toBeTruthy();
 });
 
 test("finds folded Steps and messages, wraps with Enter and restores focus on Escape", async () => {
