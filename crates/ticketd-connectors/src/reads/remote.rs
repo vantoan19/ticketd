@@ -247,7 +247,15 @@ async fn open_hosted(
     permit: &ReadPermit,
 ) -> Result<RemoteLine, Fault> {
     let inventory_changed = Arc::new(AtomicBool::new(false));
-    let mut config = StreamableHttpClientTransportConfig::with_uri(adapter.address().to_owned())
+    let endpoint = adapter.address();
+    // Keep the approved HTTPS resource checks intact while unit tests send MCP
+    // to a synthetic loopback listener.
+    #[cfg(test)]
+    let endpoint = adapter
+        .folder()
+        .and_then(|folder| folder.test_transport_endpoint.as_deref())
+        .unwrap_or(endpoint);
+    let mut config = StreamableHttpClientTransportConfig::with_uri(endpoint.to_owned())
         .max_json_response_size(RESPONSE_LIMIT)
         .max_sse_event_size(RESPONSE_LIMIT)
         .max_error_response_size(0)

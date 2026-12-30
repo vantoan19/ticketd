@@ -38,6 +38,8 @@ pub struct FolderRemote {
     entry: ServerEntry,
     tools: Vec<FolderTool>,
     endpoint: Option<String>,
+    #[cfg(test)]
+    pub(crate) test_transport_endpoint: Option<String>,
     alias: String,
 }
 
@@ -66,6 +68,8 @@ impl FolderRemote {
             entry,
             tools,
             endpoint,
+            #[cfg(test)]
+            test_transport_endpoint: None,
             alias,
         })
     }
@@ -167,14 +171,8 @@ impl FolderRemote {
             .iter()
             .find(|approved| approved.name == self.entry.name)?
             .browser_resource()?;
-        let matches_transport = self.address() == resource;
-        #[cfg(test)]
-        let matches_transport = matches_transport
-            || resource
-                .strip_prefix("https://127.0.0.1:")
-                .zip(self.address().strip_prefix("http://127.0.0.1:"))
-                .is_some_and(|(approved, fixture)| approved == fixture);
-        (self.entry.browser_resource() == Some(resource) && matches_transport).then_some(resource)
+        (self.entry.browser_resource() == Some(resource) && self.address() == resource)
+            .then_some(resource)
     }
 
     async fn prepare_browser(
@@ -1325,7 +1323,7 @@ mod tests {
             let mut adapter =
                 FolderRemote::new(registry.clone(), plugin.clone(), entry.clone(), Vec::new())
                     .unwrap();
-            adapter.endpoint = Some(format!("http://{address}/mcp"));
+            adapter.test_transport_endpoint = Some(format!("http://{address}/mcp"));
             let inventory = json!({
                 "name": "fixture_read",
                 "annotations": {"readOnlyHint": true},
