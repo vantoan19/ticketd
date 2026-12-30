@@ -91,6 +91,7 @@ const PAGE_CHANGES: usize = 29;
 const LINEAR_LISTS: usize = 30;
 const NOTION_LEGACY_INVENTORY: usize = 31;
 const NOTION_MIXED_INVENTORY: usize = 32;
+const NOTION_COMPARISON_WRITES: usize = 33;
 const PAGE_ID: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
 const SITE: &str = "https://mori.atlassian.net";
 
@@ -995,11 +996,17 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
             service.called.fetch_add(1, Ordering::SeqCst);
             panic!("the check should list tools without calling the provider");
         }
-        "tools/list" if mode == PAGE_CHANGES => {
+        "tools/list" if matches!(mode, PAGE_CHANGES | NOTION_COMPARISON_WRITES) => {
             let tools: Vec<_> = [PluginConnectorId::Notion, PluginConnectorId::Atlassian]
                 .into_iter()
                 .flat_map(page_tools)
-                .map(|tool| json!({"name":tool.name, "inputSchema":tool.input}))
+                .map(|tool| {
+                    let mut declaration = json!({"name":tool.name, "inputSchema":tool.input});
+                    if mode == NOTION_COMPARISON_WRITES && tool.name == "notion-fetch" {
+                        declaration["annotations"] = json!({"readOnlyHint":false});
+                    }
+                    declaration
+                })
                 .collect();
             ("200 OK", "", rpc(json!({"tools": tools})))
         }
@@ -1917,6 +1924,9 @@ impl RemoteConnector for PageFixture {
     fn can_read_back(&self, tool: &str) -> bool {
         self.adapter.can_read_back(tool)
     }
+    fn required_comparison_read(&self, tool: &str) -> Option<&str> {
+        self.adapter.required_comparison_read(tool)
+    }
     fn read_tools(&self) -> Vec<crate::reads::ReadTool> {
         self.adapter.read_tools()
     }
@@ -2158,6 +2168,83 @@ async fn notion_checks_saved_inventories_for_usable_public_tools() {
             usize::from(verified)
         );
     }
+}
+
+#[tokio::test]
+async fn notion_page_updates_require_the_reviewed_fetch_to_remain_compatible() {
+    let fixture = Fixture::new().await;
+    fixture.broker.register_remote_connector(
+        Arc::new(PageFixture {
+            address: fixture.address,
+            adapter: Arc::new(crate::Notion),
+        }),
+        true,
+    );
+    let listing = || {
+        ConnectorAction::Tools {
+            words: "notion".into(),
+        }
+        .command()
+        .unwrap()
+    };
+
+    let mut old_tools = page_tools(PluginConnectorId::Notion);
+    old_tools.retain(|tool| tool.name != "notion-fetch");
+    fixture.service.mode.store(PAGE_CHANGES, Ordering::SeqCst);
+    fixture.save_notion_sign_in(crate::Notion::ADDRESS, notion_sign_in(old_tools));
+    let settings = fixture.broker.tool_settings("notion").unwrap();
+    assert_eq!(
+        settings
+            .iter()
+            .map(|tool| tool.key.tool.as_str())
+            .collect::<Vec<_>>(),
+        ["notion-create-pages"]
+    );
+    let discovered = fixture.answer(listing()).await;
+    assert_eq!(discovered.as_array().unwrap().len(), 1);
+    assert_eq!(discovered[0]["tool"], "notion-create-pages");
+    let findings = fixture.broker.check_connection("notion", None, None).await;
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.state == CheckState::Fix),
+        "{findings:?}"
+    );
+
+    fixture.save_notion_sign_in(
+        crate::Notion::ADDRESS,
+        notion_sign_in(page_tools(PluginConnectorId::Notion)),
+    );
+    for (mode, update_available) in [(NOTION_COMPARISON_WRITES, false), (PAGE_CHANGES, true)] {
+        fixture.service.mode.store(mode, Ordering::SeqCst);
+        let discovered = fixture.answer(listing()).await;
+        assert_eq!(
+            discovered
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["tool"] == "notion-update-page"),
+            update_available,
+            "{discovered}"
+        );
+        assert!(
+            discovered
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["tool"] == "notion-create-pages"),
+            "{discovered}"
+        );
+        let findings = fixture.broker.check_connection("notion", None, None).await;
+        assert_eq!(
+            findings
+                .iter()
+                .all(|finding| finding.state == CheckState::Passed),
+            update_available,
+            "{findings:?}"
+        );
+    }
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

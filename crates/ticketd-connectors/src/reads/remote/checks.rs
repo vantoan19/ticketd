@@ -46,15 +46,13 @@ impl RemoteRead {
             });
         if has_added_tools
             || binding.tools().iter().any(|shape| {
-                !verified_tool(&shape.name, shape, inventory)
-                    || inventory
-                        .iter()
-                        .find(|tool| tool.name == shape.name.as_str())
-                        .is_some_and(|tool| {
-                            self.adapter
-                                .classify_live(tool)
-                                .is_some_and(|kind| kind != shape.kind)
-                        })
+                !self.current_shape(shape, inventory)
+                    || !comparison_read_available(
+                        self.adapter.as_ref(),
+                        &shape.name,
+                        binding.tools(),
+                        |read| self.current_shape(read, inventory),
+                    )
             })
         {
             return vec![check.finding(None, CheckState::Fix,

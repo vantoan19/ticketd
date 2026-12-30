@@ -15,7 +15,8 @@ use ticketd_core::connector_setup::{
 };
 
 use crate::{
-    Account, BrowserSignIn, SignIn, SignInError, ToolKind, reads::remote::RemoteConnector,
+    Account, BrowserSignIn, SignIn, SignInError, ToolKind,
+    reads::remote::{RemoteConnector, comparison_read_available},
     setup_mcp,
 };
 
@@ -66,18 +67,19 @@ pub(super) async fn verify(address: &str, token: &str) -> Result<SignIn, SignInE
         let inventory = inventory
             .into_iter()
             .filter(|tool| {
-                reviewed_kind(&tool.name)
-                    .is_some_and(|kind| setup_mcp::compatible_read_hint(tool, kind))
-                    && Notion.supports(&tool.name, &Value::Object((*tool.input_schema).clone()))
+                Notion.supports(&tool.name, &Value::Object((*tool.input_schema).clone()))
             })
-            .collect::<Vec<_>>();
-        if !inventory
+            .collect();
+        let checked = setup_mcp::checked_shapes(inventory, reviewed_kind)
+            .map_err(|_| SignInError::NoCompatibleTools)?;
+        let tools: Vec<_> = checked
             .iter()
-            .any(|tool| notion_tool(&tool.name).is_some())
-        {
+            .filter(|tool| comparison_read_available(&Notion, &tool.name, &checked, |_| true))
+            .cloned()
+            .collect();
+        if !tools.iter().any(|tool| notion_tool(&tool.name).is_some()) {
             return Err(SignInError::NoCompatibleTools);
         }
-        let tools = setup_mcp::checked_shapes(inventory, reviewed_kind)?;
         let account = account(line, token).await?;
         Ok(SignIn { account, tools })
     })

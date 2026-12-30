@@ -89,6 +89,10 @@ impl RemoteConnector for Notion {
         comparison_tool(tool).is_some()
     }
 
+    fn required_comparison_read(&self, tool: &str) -> Option<&str> {
+        comparison_tool(tool)
+    }
+
     fn no_public_tools_message(&self) -> Option<&'static str> {
         Some(
             "Notion has no usable reviewed tools. Reconnect in Settings → Plugins to review the available tools.",

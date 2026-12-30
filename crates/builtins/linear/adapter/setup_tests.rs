@@ -185,3 +185,50 @@ async fn a_cursor_after_the_hundredth_page_stops_discovery() {
     );
     assert_eq!(result, Err(SignInError::UnexpectedReply));
 }
+
+#[tokio::test]
+async fn checks_the_live_read_hint_before_reviewing_a_known_linear_read() {
+    for (read_only, other_tool, expected) in [
+        (false, false, &[][..]),
+        (false, true, &[("new_tool", ToolKind::Change)][..]),
+        (
+            true,
+            true,
+            &[
+                ("get_issue", ToolKind::Read),
+                ("new_tool", ToolKind::Change),
+            ][..],
+        ),
+    ] {
+        let mut tools = vec![json!({"name":"get_issue", "inputSchema":{"type":"object"},
+            "annotations":{"readOnlyHint":read_only}})];
+        if other_tool {
+            tools.push(json!({"name":"new_tool", "inputSchema":{"type":"object"},
+                "annotations":{"readOnlyHint":true}}));
+        }
+        let mut responses = vec![
+            Response::Initialize,
+            Response::Initialized,
+            Response::LinearLists(json!(tools)),
+        ];
+        if !expected.is_empty() {
+            responses.push(Response::Viewer);
+        }
+        let (result, requests) = fixture(&responses).await;
+        if expected.is_empty() {
+            assert_eq!(result, Err(SignInError::NoCompatibleTools));
+            assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
+        } else {
+            let sign_in = result.unwrap();
+            assert_eq!(
+                sign_in
+                    .tools
+                    .iter()
+                    .map(|tool| (tool.name.as_str(), tool.kind))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(requests, [INITIALIZE, NOTIFY, LIST, ACCOUNT]);
+        }
+    }
+}

@@ -82,6 +82,11 @@ pub trait RemoteConnector: Send + Sync {
         false
     }
 
+    /// A change that depends on a particular reviewed comparison read.
+    fn required_comparison_read(&self, _tool: &str) -> Option<&str> {
+        None
+    }
+
     /// Require provider-specific fields in the reviewed and live wire schema.
     fn supports(&self, _tool: &str, _input_schema: &Value) -> bool {
         true
@@ -354,8 +359,29 @@ async fn open_line(
     .map_err(|_| discovery_timeout())?
 }
 
+pub(crate) fn comparison_read_available(
+    adapter: &dyn RemoteConnector,
+    tool: &str,
+    checked: &[ToolShape],
+    available: impl Fn(&ToolShape) -> bool,
+) -> bool {
+    adapter.required_comparison_read(tool).is_none_or(|name| {
+        checked.iter().any(|shape| {
+            shape.name == name
+                && shape.kind == ToolKind::Read
+                && adapter.supports(name, &shape.input)
+                && available(shape)
+        })
+    })
+}
+
 impl RemoteRead {
-    fn selected(&self, tools: Vec<ReadTool>, checked: &[ToolShape]) -> Vec<(ReadTool, ToolShape)> {
+    fn selected(
+        &self,
+        tools: Vec<ReadTool>,
+        checked: &[ToolShape],
+        available: impl Fn(&ToolShape) -> bool,
+    ) -> Vec<(ReadTool, ToolShape)> {
         let id = self.adapter.id();
         tools
             .into_iter()
@@ -368,9 +394,15 @@ impl RemoteRead {
                 let schema = checked
                     .iter()
                     .find(|saved| saved.name == wire && saved.kind == kind)?;
-                self.adapter
-                    .supports(&tool.tool, &schema.input)
-                    .then(|| (tool, schema.clone()))
+                (self.adapter.supports(&tool.tool, &schema.input)
+                    && available(schema)
+                    && comparison_read_available(
+                        self.adapter.as_ref(),
+                        &tool.tool,
+                        checked,
+                        &available,
+                    ))
+                .then(|| (tool, schema.clone()))
             })
             .collect()
     }
@@ -386,7 +418,7 @@ impl RemoteRead {
             return Ok(Vec::new());
         };
         Ok(self
-            .selected(tools, &checked)
+            .selected(tools, &checked, |_| true)
             .into_iter()
             .map(|(tool, schema)| {
                 ReviewedConnectorTool::new(
@@ -457,21 +489,21 @@ impl RemoteRead {
         binding: &ConnectorCredentials,
         inventory: &[Tool],
     ) -> Vec<(ReadTool, ToolShape)> {
-        self.selected(tools, binding.tools())
-            .into_iter()
-            .filter(|(tool, saved)| {
-                let name = self.adapter.wire_tool(&tool.tool);
-                verified_tool(name, saved, inventory)
-                    && inventory
-                        .iter()
-                        .find(|actual| actual.name == name)
-                        .is_some_and(|actual| {
-                            self.adapter
-                                .classify_live(actual)
-                                .is_none_or(|kind| kind == saved.kind)
-                        })
-            })
-            .collect()
+        self.selected(tools, binding.tools(), |shape| {
+            self.current_shape(shape, inventory)
+        })
+    }
+
+    fn current_shape(&self, saved: &ToolShape, inventory: &[Tool]) -> bool {
+        verified_tool(&saved.name, saved, inventory)
+            && inventory
+                .iter()
+                .find(|actual| actual.name == saved.name.as_str())
+                .is_some_and(|actual| {
+                    self.adapter
+                        .classify_live(actual)
+                        .is_none_or(|kind| kind == saved.kind)
+                })
     }
 
     async fn probe(
@@ -583,7 +615,7 @@ impl RemoteRead {
             }
         }
         let schema = self
-            .selected(self.change_tools(), binding.tools())
+            .selected(self.change_tools(), binding.tools(), |_| true)
             .into_iter()
             .find(|(entry, _)| entry.tool == tool.tool)
             .ok_or_else(changed_tool)?

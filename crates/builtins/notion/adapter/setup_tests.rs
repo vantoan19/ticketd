@@ -164,3 +164,63 @@ async fn notion_rejects_search_that_excludes_internal_queries() {
     assert_eq!(result, Err(SignInError::NoCompatibleTools));
     assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
 }
+
+#[tokio::test]
+async fn notion_requires_a_compatible_comparison_read_before_reviewing_page_updates() {
+    let fetch = json!({"name":"notion-fetch", "inputSchema":{
+        "type":"object","properties":{"id":{"type":"string"}},"required":["id"]
+    }});
+    let mut writes = fetch.clone();
+    writes["annotations"] = json!({"readOnlyHint":false});
+    let mut invalid = fetch.clone();
+    invalid["inputSchema"]["required"] = json!(["id", "unrecognized"]);
+    for (comparison, other_tool, expected) in [
+        (None, false, &[][..]),
+        (Some(invalid), true, &["notion-get-comments"][..]),
+        (Some(writes), true, &["notion-get-comments"][..]),
+        (
+            Some(fetch),
+            false,
+            &["notion-fetch", "notion-update-page"][..],
+        ),
+    ] {
+        let mut tools = vec![
+            json!({"name":"notion-get-self","inputSchema":{"type":"object"}}),
+            json!({"name":"notion-update-page","inputSchema":{"type":"object","properties":{
+                "page_id":{"type":"string"}, "command":{"type":"string"},
+                "content_updates":{"type":"array"},"allow_deleting_content":{"type":"boolean"}
+            }}}),
+        ];
+        tools.extend(comparison);
+        if other_tool {
+            tools.push(json!({"name":"notion-get-comments","inputSchema":{
+                "type":"object","properties":{"page_id":{"type":"string"}}
+            }}));
+        }
+        let mut responses = vec![
+            Response::Initialize,
+            Response::Initialized,
+            Response::NotionTools(json!(tools)),
+        ];
+        if !expected.is_empty() {
+            responses.push(Response::NotionAccount);
+        }
+        let (result, requests) =
+            fixture_with(&responses, async |mcp, _, key| verify(mcp, key).await).await;
+        if expected.is_empty() {
+            assert_eq!(result, Err(SignInError::NoCompatibleTools));
+            assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
+        } else {
+            let sign_in = result.unwrap();
+            assert_eq!(
+                sign_in
+                    .tools
+                    .iter()
+                    .map(|tool| tool.name.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(requests, [INITIALIZE, NOTIFY, LIST, "tools/call"]);
+        }
+    }
+}

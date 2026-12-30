@@ -214,10 +214,15 @@ pub(crate) fn checked_shapes(
     classify: impl Fn(&str) -> Option<ToolKind>,
 ) -> Result<Vec<ToolShape>, SignInError> {
     let mut tools = Vec::new();
+    let mut incompatible_read = false;
     for tool in inventory {
         let Some(kind) = classify(&tool.name) else {
             continue;
         };
+        if !compatible_read_hint(&tool, kind) {
+            incompatible_read = true;
+            continue;
+        }
         tools.push(ToolShape {
             name: tool.name.into_owned(),
             kind,
@@ -228,7 +233,11 @@ pub(crate) fn checked_shapes(
         });
     }
     if tools.is_empty() {
-        return Err(SignInError::UnexpectedReply);
+        return Err(if incompatible_read {
+            SignInError::NoCompatibleTools
+        } else {
+            SignInError::UnexpectedReply
+        });
     }
     tools.sort_unstable_by(|first, second| first.name.cmp(&second.name));
     Ok(tools)
