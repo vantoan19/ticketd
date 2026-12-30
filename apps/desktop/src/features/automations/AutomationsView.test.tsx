@@ -3,7 +3,7 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderView,
   screen,
   waitFor,
   within,
@@ -11,6 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import type { ReactElement } from "react";
 import { AutomationsView } from "@/features/automations/AutomationsView";
 import type {
   Automation,
@@ -25,6 +26,7 @@ import {
 import { createMockChatClient } from "@/features/chats/mock-client";
 import type { ProjectStatusColumn } from "@/lib/api/client";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { selectAutomationView } from "@/test/automation-navigation";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -157,6 +159,10 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+
+function render(view: ReactElement) {
+  return renderView(view, { wrapper: TestReads });
+}
 
 const TRIAGE: Automation = {
   id: "automation-1",

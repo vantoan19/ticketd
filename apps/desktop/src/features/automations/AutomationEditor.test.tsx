@@ -3,13 +3,14 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderEditor,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import type { ReactElement } from "react";
 import { AutomationsView } from "@/features/automations/AutomationsView";
 import type {
   Automation,
@@ -21,6 +22,7 @@ import type {
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import type { Project } from "@/lib/api/client";
 import { selectAutomationView } from "@/test/automation-navigation";
 
@@ -111,6 +113,8 @@ beforeEach(() => {
         return allRuns;
       case "automation_agent_list":
         return agents;
+      case "automation_agent_connectors":
+        return [];
       case "list_projects":
         return projects;
       case "automation_run_list":
@@ -155,6 +159,10 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+
+function render(editor: ReactElement) {
+  return renderEditor(editor, { wrapper: TestReads });
+}
 
 const chat = createMockChatClient();
 const open = async (stored: Automation[] = []) => {
