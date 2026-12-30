@@ -8066,6 +8066,7 @@ test("a stretch that left the view keeps a focused step until focus moves on", a
         stepItem("s1", npmTest, "running"),
       ]),
     );
+    await screen.findByRole("button", { name: "Running npm test" });
     act(() => {
       client.push("stretch-focused", stepItem("s1", npmTest));
       client.push("stretch-focused", inTurn(reply("n1", "The tests ran.")));
