@@ -400,8 +400,9 @@ function splitCommandSegments(command: string): string[] {
   return segments;
 }
 
-function findGitCommitSegment(command: string): string[] | null {
-  for (const raw of splitCommandSegments(command)) {
+function findGitCommitSegment(command: string) {
+  const segments = splitCommandSegments(command);
+  for (const [segmentIndex, raw] of segments.entries()) {
     const tokens = tokenizeShellArgs(raw);
     let idx = 0;
     while (idx < tokens.length) {
@@ -428,7 +429,17 @@ function findGitCommitSegment(command: string): string[] | null {
         continue;
       }
       if (tok.startsWith("-")) continue;
-      if (tok === "commit") return rest.slice(i + 1);
+      if (tok === "commit") {
+        // These are the only prefixes whose working tree we can tie to the Step folder.
+        const inStepFolder =
+          idx === 0 &&
+          i === 0 &&
+          segmentIndex === segments.length - 1 &&
+          segments
+            .slice(0, segmentIndex)
+            .every((part) => /^\s*git (?:add|diff|status)\b/.test(part));
+        return { args: rest.slice(i + 1), inStepFolder };
+      }
       break;
     }
   }
@@ -467,39 +478,77 @@ function extractBodyFromCommitArgs(args: string[]): string | null {
 }
 
 const CHECK_NAME = /^(?:test|lint|typecheck|type-check|build)(?:[:-][\w:-]+)?$/;
-const CHECK_TOOLS = new Set([
-  "eslint",
-  "jest",
-  "nextest",
-  "pytest",
-  "tsc",
-  "vitest",
+const CHECK_TOOLS = new Set(["eslint", "jest", "pytest", "tsc"]);
+const REPOSITORY_CHECK_MODES = new Set([
+  "all",
+  "fast",
+  "slow",
+  "clippy",
+  "rust",
+  "ui",
+]);
+const NON_CHECK_ARGUMENTS = new Set([
+  "-h",
+  "--help",
+  "-v",
+  "--version",
+  "--if-present",
+  "--dry-run",
+  "--showConfig",
+  "--show-config",
+  "--print-config",
+  "--listTests",
+  "--list-tests",
+  "--list",
+  "--collect-only",
+  "--co",
+  "--no-run",
+  "--passWithNoTests",
+  "--pass-with-no-tests",
+]);
+const DIRECTORY_ARGUMENTS = new Set([
+  "-C",
+  "--cwd",
+  "--dir",
+  "--prefix",
+  "--root",
+  "--rootdir",
+  "--root-dir",
+  "--rootDir",
+  "--manifest-path",
+  "--project",
+  "-p",
 ]);
 
-/** Only attribute a result when the command's exit status describes the check. */
+/** Attribute direct checks whose status and working folder are known. */
 function checkCommandLabel(command: string): string | null {
-  // A pipeline or fallback can give the check an unrelated exit status.
-  if (/[|;&\r\n`]/.test(command.replaceAll("&&", "")) || /\$\(/.test(command))
-    return null;
-  const segments = splitCommandSegments(command);
-  const last = segments.pop();
-  if (!last || segments.some((part) => !/^\s*(?:cd|export)\s/.test(part)))
-    return null;
-
-  const tokens = tokenizeShellArgs(last);
-  const start = tokens.findIndex(
-    (token) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token),
-  );
-  if (start < 0) return null;
-  const args = tokens.slice(start);
-  if (args.some((arg) => ["--help", "--version", "--if-present"].includes(arg)))
+  if (/[|;&\r\n`$<>]/.test(command)) return null;
+  const args = tokenizeShellArgs(command);
+  if (
+    args.some((arg) => {
+      const flag = arg.split("=", 1)[0] ?? "";
+      return (
+        NON_CHECK_ARGUMENTS.has(flag) ||
+        (DIRECTORY_ARGUMENTS.has(flag) &&
+          !(flag === "-p" && args[0] === "cargo")) ||
+        /^-C.+/.test(flag)
+      );
+    })
+  )
     return null;
   const [program, action, script] = args;
-  const tool = program?.split(/[/\\]/).at(-1);
+  const tool = program?.replace(/^\.\/node_modules\/\.bin\//, "");
   if (!tool) return null;
-  if (program === "./scripts/check" || program?.endsWith("/scripts/check"))
-    return action ? `check ${action}` : "check";
+  if (tool === "./scripts/check" || tool === "scripts/check") {
+    if (args.includes("plan")) return null;
+    const mode = args.find(
+      (arg, index) => index > 0 && REPOSITORY_CHECK_MODES.has(arg),
+    );
+    return mode ? `check ${mode}` : "check";
+  }
   if (CHECK_TOOLS.has(tool)) return tool;
+  if (tool === "vitest" && action === "run") return "vitest";
+  if (tool === "nextest" && action === "run") return "nextest run";
   if (tool === "cargo" && action === "nextest" && script === "run")
     return "cargo nextest run";
   if (tool === "cargo" && action === "check") return "cargo check";
@@ -507,6 +556,41 @@ function checkCommandLabel(command: string): string | null {
   if (action === "run" && script && CHECK_NAME.test(script))
     return `${tool} run ${script}`;
   return action && CHECK_NAME.test(action) ? `${tool} ${action}` : null;
+}
+
+function checkForCommit(rows: Turn["rows"], folder: string | null | undefined) {
+  const checks = new Map<string, TurnGitCommitCheck>();
+  for (const row of rows) {
+    if (row.kind !== "step" || row.step.kind !== "run") continue;
+    const { step } = row;
+    const command = (step.command ?? step.target).trim();
+    if (findGitCommitSegment(command)) break;
+    if ((step.folder ?? null) !== (folder ?? null)) continue;
+    const label = checkCommandLabel(command);
+    if (!label) continue;
+    const { state, exit_code: exitCode } = step;
+    const status =
+      state === "running"
+        ? "running"
+        : state === "failed" || (exitCode != null && exitCode !== 0)
+          ? "failed"
+          : state === "done" || exitCode === 0
+            ? "passed"
+            : null;
+    if (!status) continue;
+    checks.delete(command);
+    checks.set(command, {
+      status,
+      label: `${label} · ${step.result?.trim() || status}`,
+    });
+  }
+  const newestFirst = [...checks.values()].reverse();
+  return (
+    newestFirst.find((check) => check.status === "failed") ??
+    newestFirst.find((check) => check.status === "running") ??
+    newestFirst[0] ??
+    null
+  );
 }
 
 function findTurnDiffTarget(turn: Turn) {
@@ -559,36 +643,17 @@ export function extractTurnGitCommits(turn: Turn): TurnGitCommit[] {
     }
 
     const command = step.command ?? step.target;
-    const commitArgs = findGitCommitSegment(command);
-    if (!commitArgs) continue;
+    const commit = findGitCommitSegment(command);
+    if (!commit) continue;
 
     const output = step.output ?? "";
     const headers = [...output.matchAll(COMMIT_HEADER_RE)];
     if (headers.length === 0) continue;
 
-    let check: TurnGitCommitCheck | null = null;
-    for (const later of turn.rows.slice(rowIndex + 1)) {
-      if (later.kind !== "step" || later.step.kind !== "run") continue;
-      const laterCmd = later.step.command ?? later.step.target;
-      if (findGitCommitSegment(laterCmd)) break;
-      const cmdLabel = checkCommandLabel(laterCmd);
-      if (!cmdLabel) continue;
-      const { state: laterState, exit_code: exitCode } = later.step;
-      if (laterState === "running") {
-        check = { status: "running", label: `${cmdLabel} · running` };
-      } else if (
-        laterState === "failed" ||
-        (exitCode != null && exitCode !== 0)
-      ) {
-        const resultText = later.step.result?.trim() || "failed";
-        check = { status: "failed", label: `${cmdLabel} · ${resultText}` };
-      } else if (laterState === "done" || exitCode === 0) {
-        const resultText = later.step.result?.trim() || "passed";
-        check = { status: "passed", label: `${cmdLabel} · ${resultText}` };
-      }
-    }
-
-    const body = extractBodyFromCommitArgs(commitArgs);
+    const check = commit.inStepFolder
+      ? checkForCommit(turn.rows.slice(rowIndex + 1), step.folder)
+      : null;
+    const body = extractBodyFromCommitArgs(commit.args);
 
     for (let h = 0; h < headers.length; h += 1) {
       const match = headers[h];

@@ -112,7 +112,7 @@ export function ChatGitCommitCard({
         aria-controls={open ? detailId : undefined}
         aria-expanded={open}
         onClick={(event) => {
-          reading.keep(event.currentTarget);
+          reading.keep(event.currentTarget, open ? undefined : detailId);
           setOpen(!open);
         }}
       >
