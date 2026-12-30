@@ -547,6 +547,7 @@ test.each([
     const linked = source === "linked folder";
     const changingFields = change === "sign-in fields";
     const [crm] = directory.folder.servers;
+    if (!crm) throw new Error("Expected the CRM server fixture");
     const address = changingFields
       ? crm.address
       : "https://mcp.harbor.test/new-team";
