@@ -851,6 +851,112 @@ async fn decline_and_a_lost_waiter_never_dispatch_a_change_without_approval() {
 }
 
 #[tokio::test]
+async fn removing_a_plugin_releases_its_approval_and_preserves_another_question() {
+    use ticketd_core::{connector_setup::ConnectorId, source::ExtensionRegistry};
+
+    let fixture = Fixture::new();
+    let folder = fixture.path.parent().unwrap().join("plugin");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join("plugin.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"removal-fixture"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("mcp.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json","mcpServers":{"fixture":{"type":"streamable-http","url":"https://fixture.example/mcp"}}}"#,
+    )
+    .unwrap();
+    let registry = ExtensionRegistry::new(folder.with_file_name("extensions")).plugins();
+    let mut workspace = fixture.workspace();
+    let plugin = registry
+        .add(registry.prepare(&folder).unwrap(), &workspace)
+        .unwrap();
+    let entry = plugin.folder.servers[0].clone();
+    let connector = ConnectorId::from_plugin(&plugin.folder, &entry.name).unwrap();
+    let adapter =
+        crate::FolderRemote::new(registry.clone(), plugin.clone(), entry.clone(), Vec::new())
+            .unwrap();
+    let tools = adapter
+        .review_inventory(
+            &serde_json::from_value::<Vec<_>>(json!([{
+                "name": "post_update",
+                "inputSchema": {"type": "object"},
+                "annotations": {"readOnlyHint": false},
+            }]))
+            .unwrap(),
+        )
+        .unwrap();
+    let checked = workspace
+        .begin_folder_connector_sign_in(plugin.clone(), &entry, Default::default())
+        .unwrap()
+        .check(tools.clone())
+        .unwrap();
+    workspace
+        .complete_folder_connector_sign_in(checked, &registry)
+        .unwrap();
+    let preview = workspace
+        .preview_plugin_removal(&registry, &plugin.folder.name)
+        .unwrap();
+    drop(workspace);
+
+    let broker = fixture.broker();
+    let adapter = crate::FolderRemote::new(registry.clone(), plugin, entry, tools).unwrap();
+    broker.register_remote_connector(Arc::new(adapter), true);
+    let mut caller = fixture.caller(&fixture.chat);
+    let (shown, mut questions) = tokio::sync::mpsc::unbounded_channel();
+    caller.change_approval.as_mut().unwrap().ask = Arc::new(move |approval| {
+        let (answer, wait) = tokio::sync::oneshot::channel();
+        shown.send((approval, answer)).unwrap();
+        Box::pin(async move { Ok(wait.await.ok()) })
+    });
+    let plugin_call = ConnectorAction::Call {
+        connector: connector.as_str().into(),
+        tool: "post_update".into(),
+        input: Map::new(),
+        set: Vec::new(),
+        again: false,
+    }
+    .command()
+    .unwrap();
+    let waiting = tokio::spawn(broker.clone().answers(caller.clone(), plugin_call));
+    let (_, mut plugin_answer) = tokio::time::timeout(Duration::from_secs(5), questions.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let unrelated = request(DEVELOPMENT_CONNECTOR, "other", "Keep this question", false);
+    let unaffected = tokio::spawn(broker.clone().answers(caller, unrelated));
+    let (other_approval, other_answer) =
+        tokio::time::timeout(Duration::from_secs(5), questions.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+    fixture
+        .workspace()
+        .remove_plugin(&registry, &preview)
+        .unwrap();
+    broker.unregister_plugin_connectors(&preview.name, &preview.approval);
+    tokio::time::timeout(Duration::from_secs(5), plugin_answer.closed())
+        .await
+        .unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(page(reply).state, CallState::NotMade);
+
+    approve(&mut fixture.workspace(), &fixture.chat, &other_approval);
+    other_answer.send(true).unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(5), unaffected)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(page(reply).state, CallState::Made);
+    assert_eq!(fixture.sends(), 1);
+}
+
+#[tokio::test]
 async fn a_service_read_cannot_approve_a_waiting_change_or_change_its_choice() {
     let fixture = Fixture::new();
     let (broker, service) = fixture.comparing_broker();
