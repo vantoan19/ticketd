@@ -562,7 +562,13 @@ export function useTranscriptScroll(
           heightBeforeJumpStrip: follows.current ? box.clientHeight : undefined,
         }
       : null;
-    if (openedId) setFollows(false);
+    if (openedId) {
+      // Focus or a closing Jump strip may have already moved the transcript.
+      // Its queued scroll event belongs to the position before this inspection.
+      lastTop.current = box.scrollTop;
+      input.current = -Infinity;
+      setFollows(false);
+    }
     if (follows.current) return;
     // A settled summary can enter above the disclosure without moving the first visible row.
     // Keep the inspected row until the reader moves the transcript or jumps to another place.

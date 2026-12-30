@@ -278,7 +278,11 @@ test("keeps a focused result in view when the window shrinks", async () => {
 
     await user.tab();
     expect(document.activeElement).toBe(trigger);
+    // A browser adjustment can occur before Enter, with its scroll event
+    // delivered after the disclosure has opened.
+    box.scrollTop = 360;
     await user.keyboard("{Enter}");
+    fireEvent.scroll(box);
     size(box, 580, 1150);
     resized(box);
     await frame();
