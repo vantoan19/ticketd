@@ -252,6 +252,8 @@ test("the step that runs shimmers; a finished step is still", async () => {
       { id: "s1", at, kind: "steps", turn_id: "t1", steps: [done] },
     ],
   );
+  // The heading can be present before the initial transcript loads.
+  await screen.findByText("npm test");
   expect(
     document.querySelectorAll(".chat-step-verb [data-slot=shimmer]"),
   ).toHaveLength(0);
