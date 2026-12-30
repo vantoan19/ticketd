@@ -2715,7 +2715,9 @@ button.chat-steps:hover .chat-step-command {
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
 }
-.chat-pane [data-step-group] > :is([data-step-row], .chat-report-row) {
+.chat-pane
+  [data-step-group]
+  > :is([data-step-row], .chat-report-row, .chat-record-step) {
   border-radius: var(--radius-card);
   color: var(--muted-foreground);
   font-size: var(--text-conversation);
@@ -2723,14 +2725,31 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-pane
   [data-step-group]
-  > :is([data-step-row], .chat-report-row):not(:first-child) {
+  > :is([data-step-row], .chat-report-row, .chat-record-step):not(
+    :first-child
+  ) {
   border-block-start: 1px solid var(--group-hairline);
   border-start-start-radius: 0;
   border-start-end-radius: 0;
 }
+.chat-pane [data-step-group] > :is([data-step-detail], .chat-reasoning) {
+  border-block-end: 1px solid var(--group-hairline);
+}
+/* The group shadow draws the outside edge. */
 .chat-pane
   [data-step-group]
-  > :is([data-step-row], .chat-report-row):not(:last-child) {
+  > :is([data-step-detail], .chat-reasoning):last-child {
+  border-block-end-color: transparent;
+}
+.chat-pane
+  [data-step-group]
+  > :is([data-step-detail], .chat-reasoning)
+  + :is([data-step-row], .chat-report-row, .chat-record-step) {
+  border-block-start-width: 0;
+}
+.chat-pane
+  [data-step-group]
+  > :is([data-step-row], .chat-report-row, .chat-record-step):not(:last-child) {
   border-end-start-radius: 0;
   border-end-end-radius: 0;
 }
@@ -2753,6 +2772,10 @@ button.chat-steps:hover .chat-step-command {
 .chat-pane [data-step-detail] ul {
   font-size: var(--text-row);
   line-height: var(--text-row-line);
+}
+.chat-pane [data-step-group] > [data-step-detail] > .chat-fine {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-pane [data-step-group] .chat-reasoning .markdown-document {
   font-size: var(--text-conversation);

@@ -1283,6 +1283,11 @@
   margin-block-start: -4px;
 }
 @media (pointer: fine) {
+  /* Give back the work line's focus overhang above its first Steps card. */
+  .chat-turn-rows[data-folded]
+    > .chat-stretch:first-child:has(> [data-step-group]) {
+    margin-block-start: -4px;
+  }
   .chat-stretch
     > .chat-turn-rows:not([data-step-group])
     > [data-step-row]:not([aria-expanded="true"]) {
@@ -3570,6 +3575,11 @@ button.web-source-pill {
   padding: 0 5px;
   white-space: nowrap;
 }
+@container sub-agent-card (width > 600px) {
+  .chat-subagent-refs > .chat-quiet-ref {
+    min-block-size: 24px;
+  }
+}
 .chat-subagent-overflow {
   display: flex;
   flex-direction: column;
@@ -5394,6 +5404,11 @@ button.web-source-pill {
   .chats-workspace .chat-pane .chat-new {
     padding-top: 36px;
   }
+  .chats-workspace .chat-pane:not([data-width~="max-580"]) .chat-dock {
+    padding-block: 6px 10px;
+  }
+}
+@media (max-height: 520px) {
   .chats-workspace .chat-pane .chat-dock {
     padding-block: 6px 10px;
   }
@@ -5429,7 +5444,9 @@ button.web-source-pill {
 .chat-pane .chat-turn-rows[data-step-group] {
   padding: 0;
 }
-.chat-pane [data-step-group] > :is([data-step-row], .chat-report-row) {
+.chat-pane
+  [data-step-group]
+  > :is([data-step-row], .chat-report-row, .chat-record-step) {
   align-items: center;
   width: 100%;
   min-height: 38px;
@@ -5453,6 +5470,12 @@ button.web-source-pill {
   gap: 8px;
   margin: 0;
   padding: 0 16px 14px;
+}
+.chat-pane [data-step-group] > [data-step-detail]:has(> .chat-output) {
+  gap: 6px;
+}
+.chat-pane [data-step-group] .chat-output-details:not(:empty) {
+  padding-block: 2px;
 }
 .chat-pane [data-step-group] > [data-step-detail] ul {
   gap: 4px;

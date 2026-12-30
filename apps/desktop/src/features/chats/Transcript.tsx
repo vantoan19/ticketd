@@ -1529,7 +1529,11 @@ function RecordStep({
       break;
   }
   return (
-    <div className="chat-steps" data-anchor={anchor} data-chat-search={anchor}>
+    <div
+      className="chat-steps chat-record-step"
+      data-anchor={anchor}
+      data-chat-search={anchor}
+    >
       <RowLine icon={icon}>{words}</RowLine>
     </div>
   );
