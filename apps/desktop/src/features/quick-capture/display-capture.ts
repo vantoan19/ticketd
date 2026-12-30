@@ -4,6 +4,13 @@
  * not choose there.
  */
 
+declare global {
+  /** In the MediaRecorder standard, and not yet in TypeScript's DOM types. */
+  interface MediaRecorderOptions {
+    videoKeyFrameIntervalDuration?: number;
+  }
+}
+
 export type DisplayRecording = {
   stop: () => void;
   /** Settles once recording has stopped, for whatever reason. */
@@ -13,8 +20,13 @@ export type DisplayRecording = {
 /** A recording is kept in memory until it is saved, so it never grows past this. */
 const MAX_RECORDING_BYTES = 100 * 1024 * 1024;
 const BITS_PER_SECOND = 2_500_000;
-/** Room for the seconds the encoder still writes before it stops. */
-const HEADROOM_BYTES = 1024 * 1024;
+/**
+ * WebView2 hands over MP4 data only at a key frame, by default up to ten seconds
+ * and several megabytes apart, which is too late to stop at a limit.
+ */
+const KEY_FRAME_MS = 1000;
+/** Room for what a busy screen writes between two key frames. */
+const HEADROOM_BYTES = 4 * 1024 * 1024;
 /** MP4 plays everywhere ticketd runs; WebM is what older engines can write. */
 const RECORDING_TYPES = ["video/mp4;codecs=avc1", "video/mp4", "video/webm"];
 /** Lets the picker leave the screen before the picture is taken. */
@@ -75,6 +87,7 @@ export async function startDisplayRecording(
     const recorder = new MediaRecorder(stream, {
       ...(mimeType && { mimeType }),
       videoBitsPerSecond: BITS_PER_SECOND,
+      videoKeyFrameIntervalDuration: KEY_FRAME_MS,
     });
     const limit = Math.min(uploadLimit, MAX_RECORDING_BYTES);
     const most = Math.max(limit - HEADROOM_BYTES, limit / 2);

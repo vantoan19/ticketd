@@ -12,7 +12,13 @@ class FakeRecorder {
   ondataavailable: (event: { data: Blob }) => void = () => {};
   onstop: () => void = () => {};
   onerror: () => void = () => {};
-  constructor(_: MediaStream, options: { mimeType?: string }) {
+  constructor(
+    _: MediaStream,
+    readonly options: {
+      mimeType?: string;
+      videoKeyFrameIntervalDuration?: number;
+    },
+  ) {
     this.mimeType = options.mimeType ?? "";
     FakeRecorder.last = this;
   }
@@ -74,11 +80,13 @@ test.each([
 });
 
 test("a recording stops by itself while it still fits the upload limit", async () => {
-  const recording = await startDisplayRecording(10 * MB);
-  FakeRecorder.last.write(8.9 * MB);
+  const recording = await startDisplayRecording(20 * MB);
+  // Pieces of MP4 come only as often as key frames do.
+  expect(FakeRecorder.last.options.videoKeyFrameIntervalDuration).toBe(1000);
+  FakeRecorder.last.write(15.9 * MB);
   expect(FakeRecorder.last.state).toBe("recording");
   FakeRecorder.last.write(0.3 * MB);
   const { file, reachedLimit } = await recording!.finished;
   expect(reachedLimit).toBe(true);
-  expect(file.size).toBeLessThanOrEqual(10 * MB);
+  expect(file.size).toBeLessThanOrEqual(20 * MB);
 });
