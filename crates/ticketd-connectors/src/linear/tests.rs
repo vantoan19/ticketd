@@ -146,7 +146,9 @@ async fn notion_projects_its_verified_workspace_and_only_offers_reviewed_tools()
         &[
             Response::Initialize,
             Response::Initialized,
-            Response::NotionTools,
+            Response::NotionTools(
+                json!({"type":"object", "properties":{"skill":{"type":"string"}}}),
+            ),
             Response::NotionAccount,
         ],
         async |mcp, _, key| crate::notion::verify(mcp, key).await,
@@ -188,12 +190,33 @@ async fn notion_projects_its_verified_workspace_and_only_offers_reviewed_tools()
 }
 
 #[tokio::test]
+async fn notion_does_not_call_an_identity_tool_that_rejects_empty_input() {
+    for schema in [
+        json!({"type":"object","required":["workspace"]}),
+        json!({"type":"object","minProperties":1}),
+        json!({"type":"object","properties":{"skill":"malformed"}}),
+    ] {
+        let (result, requests) = fixture_with(
+            &[
+                Response::Initialize,
+                Response::Initialized,
+                Response::NotionTools(schema),
+            ],
+            async |mcp, _, key| crate::notion::verify(mcp, key).await,
+        )
+        .await;
+        assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
+        assert_eq!(result, Err(SignInError::UnexpectedReply));
+    }
+}
+
+#[tokio::test]
 async fn notion_does_not_repeat_an_identity_call_that_requests_input() {
     let (result, requests) = fixture_with(
         &[
             Response::Initialize,
             Response::Initialized,
-            Response::NotionTools,
+            Response::NotionTools(json!({"type":"object"})),
             Response::NotionIdentityInput,
         ],
         async |mcp, _, key| crate::notion::verify(mcp, key).await,
@@ -258,7 +281,7 @@ async fn atlassian_organization_denial_fails_sign_in_before_requesting_identity(
     assert_eq!(result, Err(SignInError::AdministratorApproval));
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Response {
     Initialize,
     Initialized,
@@ -271,7 +294,7 @@ enum Response {
     InterruptedStream,
     Viewer,
     ViewerRefused,
-    NotionTools,
+    NotionTools(Value),
     NotionAccount,
     NotionIdentityInput,
     AtlassianTools,
@@ -341,7 +364,7 @@ async fn fixture_with(
                     String::new(),
                     String::new(),
                 ),
-                Response::NotionTools => {
+                Response::NotionTools(identity_schema) => {
                     let names = ["notion-search", "notion-create-comment", "notion-get-self",
                         "notion-delete-pages", "notion-get-async-task", "notion-connector-search"];
                     (
@@ -350,7 +373,11 @@ async fn fixture_with(
                         String::new(),
                         rpc(json!({
                             "tools": names.into_iter().map(|name| json!({
-                                "name": name, "inputSchema": {"type": "object"}
+                                "name": name, "inputSchema": if name == "notion-get-self" {
+                                    identity_schema.clone()
+                                } else {
+                                    json!({"type": "object"})
+                                }
                             })).collect::<Vec<_>>()
                         })),
                     )

@@ -72,46 +72,68 @@ pub struct BrowserSignIn {
     grant: BrowserGrant,
 }
 
+#[derive(Default)]
+struct SignInOptions<'a> {
+    client_metadata_url: Option<&'a str>,
+    expected_issuer: Option<&'a str>,
+    exact_resource: bool,
+    challenge: Option<&'a str>,
+    requested_scopes: &'a [&'a str],
+}
+
 impl BrowserSignIn {
     pub async fn prepare(
         address: &str,
         client_metadata_url: Option<&str>,
     ) -> Result<Self, BrowserSignInError> {
-        Self::prepare_with_issuer(address, client_metadata_url, None).await
+        Self::prepare_bounded(
+            address,
+            SignInOptions {
+                client_metadata_url,
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     pub(crate) async fn prepare_with_issuer(
         address: &str,
-        client_metadata_url: Option<&str>,
-        expected_issuer: Option<&str>,
+        issuer: &str,
+        scopes: &[&str],
     ) -> Result<Self, BrowserSignInError> {
-        Self::prepare_bounded(address, client_metadata_url, expected_issuer, false, None).await
+        Self::prepare_bounded(
+            address,
+            SignInOptions {
+                expected_issuer: Some(issuer),
+                requested_scopes: scopes,
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     pub(crate) async fn prepare_folder(
         address: &str,
         challenge: Option<&str>,
     ) -> Result<Self, BrowserSignInError> {
-        Self::prepare_bounded(address, None, None, true, challenge).await
+        Self::prepare_bounded(
+            address,
+            SignInOptions {
+                challenge,
+                exact_resource: true,
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     async fn prepare_bounded(
         address: &str,
-        client_metadata_url: Option<&str>,
-        expected_issuer: Option<&str>,
-        exact_resource: bool,
-        challenge: Option<&str>,
+        options: SignInOptions<'_>,
     ) -> Result<Self, BrowserSignInError> {
         tokio::time::timeout(
             PREPARE_TIMEOUT,
-            Self::prepare_inner(
-                address,
-                client_metadata_url,
-                expected_issuer,
-                exact_resource,
-                challenge,
-            )
-            .with_subscriber(NoSubscriber::default()),
+            Self::prepare_inner(address, options).with_subscriber(NoSubscriber::default()),
         )
         .await
         .map_err(|_| BrowserSignInError::Timeout)?
@@ -119,11 +141,15 @@ impl BrowserSignIn {
 
     async fn prepare_inner(
         address: &str,
-        client_metadata_url: Option<&str>,
-        expected_issuer: Option<&str>,
-        exact_resource: bool,
-        challenge: Option<&str>,
+        options: SignInOptions<'_>,
     ) -> Result<Self, BrowserSignInError> {
+        let SignInOptions {
+            client_metadata_url,
+            expected_issuer,
+            exact_resource,
+            challenge,
+            requested_scopes,
+        } = options;
         let secure_url = |endpoint: &str| {
             secure_browser_endpoint(address, endpoint).ok_or(BrowserSignInError::InsecurePage)
         };
@@ -177,7 +203,14 @@ impl BrowserSignIn {
                     && !methods.iter().any(|value| value == "client_secret_basic")
             });
         manager.set_metadata(metadata);
-        let scopes = manager.select_initial_scopes(&[]).await;
+        let scopes = if requested_scopes.is_empty() {
+            manager.select_initial_scopes(&[]).await
+        } else {
+            requested_scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect()
+        };
         let mut request = AuthorizationRequest::new(redirect)
             .with_scopes(scopes.iter())
             .with_application_type("native");
@@ -281,7 +314,7 @@ impl BrowserSignIn {
                 | "consent_required"
                 | "interaction_required"
                 | "unauthorized_client" => BrowserSignInError::Denied,
-                "organization_policy_denied" if grant.resource == crate::Atlassian::ADDRESS => {
+                "organization_policy_denied" if grant.resource == crate::Atlassian::RESOURCE => {
                     BrowserSignInError::AdministratorApproval
                 }
                 _ => BrowserSignInError::UnexpectedReply,

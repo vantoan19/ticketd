@@ -9,15 +9,27 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use ticketd_core::connector_setup::{
-    ATLASSIAN_ADDRESS, BrowserGrant, BrowserSignInError, CheckedConnectorSignIn,
-    PendingBrowserSignIn, PluginConnectorId, atlassian_tool,
+    ATLASSIAN_ADDRESS, ATLASSIAN_RESOURCE, BrowserGrant, BrowserSignInError,
+    CheckedConnectorSignIn, PendingBrowserSignIn, PluginConnectorId, atlassian_tool,
 };
 use url::Url;
 use uuid::Uuid;
 
 use crate::{Account, BrowserSignIn, SignIn, SignInError, ToolKind, setup_mcp};
 
-const ISSUER: &str = "https://mcp.atlassian.com";
+const ISSUER: &str = "https://auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3";
+// The v2 catalog also advertises other products and Jira administration.
+pub(crate) const SCOPES: &[&str] = &[
+    "read:me",
+    "read:account",
+    "offline_access",
+    "read:jira:agent-interface",
+    "write:jira:agent-interface",
+    "search:jira:agent-interface",
+    "read:confluence:agent-interface",
+    "write:confluence:agent-interface",
+    "search:confluence:agent-interface",
+];
 pub(crate) const RESOURCES: &str = "getAccessibleAtlassianResources";
 const IDENTITY: &str = "atlassianUserInfo";
 const MAX_SITES: usize = 100;
@@ -27,9 +39,10 @@ pub struct Atlassian;
 
 impl Atlassian {
     pub const ADDRESS: &str = ATLASSIAN_ADDRESS;
+    pub(crate) const RESOURCE: &str = ATLASSIAN_RESOURCE;
 
     pub async fn prepare_browser(&self) -> Result<BrowserSignIn, BrowserSignInError> {
-        BrowserSignIn::prepare_with_issuer(Self::ADDRESS, None, Some(ISSUER))
+        BrowserSignIn::prepare_with_issuer(Self::RESOURCE, ISSUER, SCOPES)
             .await
             .map_err(|error| match error {
                 BrowserSignInError::RequiresKey => BrowserSignInError::Unavailable,
@@ -42,7 +55,7 @@ impl Atlassian {
         pending: PendingBrowserSignIn,
         grant: BrowserGrant,
     ) -> Result<CheckedConnectorSignIn, ticketd_core::Error> {
-        if pending.connector() != PluginConnectorId::Atlassian || grant.resource != Self::ADDRESS {
+        if pending.connector() != PluginConnectorId::Atlassian || grant.resource != Self::RESOURCE {
             return Err(BrowserSignInError::UnexpectedReply.into());
         }
         let SignIn { account, tools } =

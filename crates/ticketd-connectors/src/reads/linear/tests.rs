@@ -2031,11 +2031,16 @@ async fn valid_built_in_page_changes_send_the_provider_arguments() {
         } else {
             "sample-workspace".into()
         };
+        let resource = if provider == PluginConnectorId::Atlassian {
+            crate::Atlassian::RESOURCE
+        } else {
+            adapter.binding_address()
+        };
         let checked = pending
             .check_with_account(
                 adapter.binding_address(),
                 BrowserGrant {
-                    resource: adapter.binding_address().into(),
+                    resource: resource.into(),
                     token_endpoint: fixture.address.replace("/mcp", "/token"),
                     revocation_endpoint: None,
                     client_id: "sample-client".into(),

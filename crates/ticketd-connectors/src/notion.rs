@@ -22,7 +22,7 @@ impl Notion {
     pub const ASYNC_TASK_TOOL: &str = "notion-get-async-task";
 
     pub async fn prepare_browser(&self) -> Result<BrowserSignIn, BrowserSignInError> {
-        BrowserSignIn::prepare_with_issuer(Self::ADDRESS, None, Some(ISSUER))
+        BrowserSignIn::prepare_with_issuer(Self::ADDRESS, ISSUER, &[])
             .await
             .map_err(|error| match error {
                 BrowserSignInError::RequiresKey => BrowserSignInError::Unavailable,

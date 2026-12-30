@@ -35,6 +35,7 @@ async fn service(
                         serde_json::json!({
                             "resource": format!("{base}/mcp"),
                             "authorization_servers": [base],
+                            "scopes_supported": ["read:me", "manage:jira:agent-interface"],
                         })
                         .to_string(),
                     ),
@@ -274,4 +275,32 @@ async fn callback(redirect: &Url, query: &str) -> String {
     let mut response = String::new();
     socket.read_to_string(&mut response).await.unwrap();
     response
+}
+
+#[tokio::test]
+async fn built_in_sign_in_requests_only_the_selected_scopes() {
+    let (resource, _, server) = service(Some("https://auth.example.test/authorize")).await;
+    let issuer = Url::parse(&resource)
+        .unwrap()
+        .origin()
+        .ascii_serialization();
+    assert!(matches!(
+        BrowserSignIn::prepare_with_issuer(
+            &resource,
+            "https://other.example.test",
+            crate::atlassian::SCOPES
+        )
+        .await,
+        Err(BrowserSignInError::UnexpectedReply)
+    ));
+    let attempt = BrowserSignIn::prepare_with_issuer(&resource, &issuer, crate::atlassian::SCOPES)
+        .await
+        .unwrap();
+    assert_eq!(attempt.host(), "auth.example.test");
+    let scope = single_query_parameter(&attempt.authorization_url, "scope").unwrap();
+    assert_eq!(
+        scope,
+        "read:me read:account offline_access read:jira:agent-interface write:jira:agent-interface search:jira:agent-interface read:confluence:agent-interface write:confluence:agent-interface search:confluence:agent-interface"
+    );
+    server.abort();
 }

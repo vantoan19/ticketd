@@ -313,14 +313,8 @@ pub(crate) fn no_arguments(tool: &Tool, name: &str) -> bool {
             .and_then(|hint| hint.read_only_hint)
             != Some(false)
         && tool.input_schema.get("type").and_then(Value::as_str) == Some("object")
-        && ["required", "properties"].into_iter().all(|field| {
-            tool.input_schema
-                .get(field)
-                .is_none_or(|value| match field {
-                    "required" => value.as_array().is_some_and(Vec::is_empty),
-                    _ => value.as_object().is_some_and(serde_json::Map::is_empty),
-                })
-        })
+        && jsonschema::validator_for(&Value::Object((*tool.input_schema).clone()))
+            .is_ok_and(|schema| schema.is_valid(&Value::Object(serde_json::Map::new())))
 }
 
 #[cfg(test)]

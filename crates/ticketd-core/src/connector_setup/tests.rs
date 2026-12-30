@@ -1017,6 +1017,53 @@ async fn replacing_or_disconnecting_notion_preserves_the_linear_sign_in() {
     );
 }
 
+#[test]
+fn atlassian_accepts_only_its_oauth_resource_with_the_reviewed_transport_address() {
+    const RESOURCE: &str = "https://mcp.atlassian.com/v2/mcp";
+    const TRANSPORT: &str = "https://mcp.atlassian.com/v2/mcp?tools=all";
+    let directory = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&directory.path().join("workspace.ticketd"), &keychain);
+    let check = |workspace: &Workspace, address: &str, resource: &str| {
+        let mut grant = browser_grant();
+        grant.resource = resource.into();
+        grant.token_endpoint = "https://auth.atlassian.com/token".into();
+        let mut verified = sign_in("Riley");
+        verified.tools[0].name = "getAccessibleAtlassianResources".into();
+        workspace
+            .begin_plugin_connector_browser_sign_in(PluginConnectorId::Atlassian)
+            .unwrap()
+            .check_with_account(address, grant, verified.account, verified.tools)
+    };
+
+    let checked = check(&workspace, TRANSPORT, RESOURCE).unwrap();
+    let connected = workspace
+        .complete_plugin_connector_sign_in(checked)
+        .unwrap();
+    assert_eq!(connected.account.unwrap().name, "Riley");
+    assert!(
+        workspace
+            .connector_credentials(PluginConnectorId::Atlassian, TRANSPORT)
+            .is_ok()
+    );
+    assert!(matches!(
+        workspace.connector_credentials(PluginConnectorId::Atlassian, RESOURCE),
+        Err(ConnectorCredentialError::SignInAgain)
+    ));
+
+    for (address, resource) in [
+        (RESOURCE, RESOURCE),
+        (TRANSPORT, TRANSPORT),
+        (TRANSPORT, "https://mcp.atlassian.com/mcp"),
+        (TRANSPORT, "https://other.example/v2/mcp"),
+    ] {
+        let Err(error) = check(&workspace, address, resource) else {
+            panic!("accepted Atlassian grant for {resource} at {address}");
+        };
+        assert_eq!(error.bridge_code(), "browser_unexpected_reply");
+    }
+}
+
 fn browser_grant() -> BrowserGrant {
     BrowserGrant {
         resource: ADDRESS.into(),

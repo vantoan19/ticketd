@@ -1,7 +1,9 @@
 //! Workspace workflows for inspecting, connecting and disconnecting connectors.
 
 mod atlassian;
-pub use atlassian::{ATLASSIAN_ADDRESS, ATLASSIAN_TOOLS, AtlassianTool, atlassian_tool};
+pub use atlassian::{
+    ATLASSIAN_ADDRESS, ATLASSIAN_RESOURCE, ATLASSIAN_TOOLS, AtlassianTool, atlassian_tool,
+};
 mod credentials;
 pub(crate) use credentials::BINDING_UNAVAILABLE;
 mod folder;
@@ -630,12 +632,19 @@ impl PendingBrowserSignIn {
         account: Option<Account>,
         tools: Vec<ToolShape>,
     ) -> Result<CheckedConnectorSignIn, Error> {
+        let service_matches = match self.0.connector {
+            PluginConnectorId::Notion => account.is_some() && grant.resource == address,
+            PluginConnectorId::Atlassian => {
+                account.is_some()
+                    && address == ATLASSIAN_ADDRESS
+                    && grant.resource == ATLASSIAN_RESOURCE
+            }
+            PluginConnectorId::Linear
+            | PluginConnectorId::Github
+            | PluginConnectorId::Development => true,
+        };
         if tools.is_empty()
-            || matches!(
-                self.0.connector,
-                PluginConnectorId::Notion | PluginConnectorId::Atlassian
-            ) && (account.is_none() || grant.resource != address)
-            || self.0.connector == PluginConnectorId::Atlassian && address != ATLASSIAN_ADDRESS
+            || !service_matches
             || account.as_ref().is_some_and(|account| !account.valid())
         {
             return Err(BrowserSignInError::UnexpectedReply.into());

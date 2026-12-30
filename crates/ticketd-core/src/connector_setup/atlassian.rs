@@ -2,6 +2,7 @@ use super::{PluginConnectorId, ToolKind, ToolShape};
 use crate::connector_calls::ReviewedConnectorTool;
 
 pub const ATLASSIAN_ADDRESS: &str = "https://mcp.atlassian.com/v2/mcp?tools=all";
+pub const ATLASSIAN_RESOURCE: &str = "https://mcp.atlassian.com/v2/mcp";
 
 pub struct AtlassianTool {
     pub name: &'static str,
