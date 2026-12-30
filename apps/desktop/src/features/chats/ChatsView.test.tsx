@@ -2172,6 +2172,105 @@ test("the approval split uses supplied scope even when a wider grant is first", 
   expect(answer.mock.calls).toEqual([["c1", "req-1", { option_id: "allow" }]]);
 });
 
+test("native approval choices split by kind and send the opaque denial ID", async () => {
+  const client = await open(
+    one(
+      {
+        id: "c1",
+        title: "Fixture Chat",
+        activity: "waiting",
+        harness: { id: "antigravity", name: "Antigravity" },
+      },
+      [
+        {
+          ...approval,
+          title: "Antigravity wants to run",
+          options: [
+            {
+              id: "option-31",
+              label: "Always permit",
+              approval_scope: "allow_always",
+            },
+            {
+              id: "option-46",
+              label: "Run this time",
+              approval_scope: "allow_once",
+            },
+            {
+              id: "option-11",
+              label: "Skip execution",
+              approval_scope: "deny_once",
+            },
+          ],
+        },
+      ],
+    ),
+  );
+  const answer = vi.spyOn(client, "answer");
+  noButton("Always permit");
+  const decline = button("Skip execution");
+  expect(decline.getAttribute("aria-keyshortcuts")).toBe("3");
+  expect(button("Run this time").getAttribute("aria-keyshortcuts")).toBe("2");
+  expect(button("More ways to allow")).toBeTruthy();
+  decline.focus();
+  fireEvent.keyDown(decline, { key: "3" });
+  expect(answer.mock.calls).toEqual([
+    ["c1", "req-1", { option_id: "option-11" }],
+  ]);
+  expect(
+    await screen.findByLabelText("Tell Antigravity what to do instead"),
+  ).toBeTruthy();
+});
+
+test("a persistent native denial stays in the provider's ordered choice list", async () => {
+  const client = await open(
+    one(
+      {
+        id: "c1",
+        title: "Fixture Chat",
+        activity: "waiting",
+        harness: { id: "antigravity", name: "Antigravity" },
+      },
+      [
+        {
+          ...approval,
+          title: "Antigravity wants to run",
+          options: [
+            {
+              id: "option-14",
+              label: "Never run",
+              approval_scope: "deny_always",
+            },
+            {
+              id: "option-65",
+              label: "Run this time",
+              approval_scope: "allow_once",
+            },
+          ],
+        },
+      ],
+    ),
+  );
+  const answer = vi.spyOn(client, "answer");
+  const request = within(
+    screen.getByRole("group", { name: /^Antigravity wants to run/ }),
+  );
+  expect(request.getAllByRole("button")).toEqual([
+    button("Never run"),
+    button("Run this time"),
+  ]);
+  noButton("More ways to allow");
+  const decline = button("Never run");
+  decline.focus();
+  fireEvent.keyDown(decline, { key: "1" });
+  expect(answer.mock.calls).toEqual([
+    ["c1", "req-1", { option_id: "option-14" }],
+  ]);
+  expect(
+    await screen.findByLabelText("Tell Antigravity what to do instead"),
+  ).toBeTruthy();
+});
+
 test("an approval with unknown scope keeps every choice in supplied order", async () => {
   const client = await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [

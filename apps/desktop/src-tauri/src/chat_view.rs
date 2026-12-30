@@ -28,7 +28,7 @@ use crate::background_task_output;
 use crate::chat_reports::{self, ContextView, FileView, PlanStepView, Report, SettingsView};
 use crate::chat_ticketd::{self, Call};
 use crate::folder_probe::Branch;
-use ticketd_chat_host::step_kind;
+use ticketd_chat_host::{ApprovalOptionKind, step_kind};
 
 pub fn harness_name(id: &str) -> &str {
     ticketd_core::harnesses::descriptor(id).map_or(id, |descriptor| descriptor.name)
@@ -267,12 +267,31 @@ pub struct RequestOption {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
     #[cfg_attr(test, ts(optional))]
-    #[cfg_attr(
-        test,
-        ts(type = "\"allow_once\" | \"allow_for_session\" | \"deny_once\"")
-    )]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub approval_scope: Option<&'static str>,
+    pub approval_scope: Option<ApprovalScope>,
+}
+
+/// Presentation scope for a known choice, independent of the option ID.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalScope {
+    AllowOnce,
+    AllowForSession,
+    AllowAlways,
+    DenyOnce,
+    DenyAlways,
+}
+
+impl From<ApprovalOptionKind> for ApprovalScope {
+    fn from(kind: ApprovalOptionKind) -> Self {
+        match kind {
+            ApprovalOptionKind::AllowOnce => Self::AllowOnce,
+            ApprovalOptionKind::AllowAlways => Self::AllowAlways,
+            ApprovalOptionKind::RejectOnce => Self::DenyOnce,
+            ApprovalOptionKind::RejectAlways => Self::DenyAlways,
+        }
+    }
 }
 
 /// One part of a question that has several, or that allows several answers.
@@ -2139,13 +2158,13 @@ impl Tracker {
 
 fn approval_option(decision: ApprovalDecision) -> RequestOption {
     let (id, label, scope) = match decision {
-        ApprovalDecision::Allow => ("allow", "Allow once", "allow_once"),
+        ApprovalDecision::Allow => ("allow", "Allow once", ApprovalScope::AllowOnce),
         ApprovalDecision::AllowForSession => (
             "allow_for_session",
             "Allow for this session",
-            "allow_for_session",
+            ApprovalScope::AllowForSession,
         ),
-        ApprovalDecision::Deny => ("deny", "Deny", "deny_once"),
+        ApprovalDecision::Deny => ("deny", "Deny", ApprovalScope::DenyOnce),
     };
     RequestOption {
         id: id.to_owned(),
@@ -2349,8 +2368,7 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
                     label: option.label.clone(),
                     description: None,
                     warning: option.warning.clone(),
-                    // Provider IDs and labels are opaque to the desktop.
-                    approval_scope: None,
+                    approval_scope: option.kind.map(ApprovalScope::from),
                 })
                 .collect(),
             false,
@@ -5209,9 +5227,11 @@ mod tests {
     }
 
     #[test]
-    fn a_live_native_approval_serializes_warnings_without_assuming_scope() {
+    fn a_live_native_approval_serializes_only_provider_supplied_scopes_and_warnings() {
         use super::item;
-        use ticketd_chat_host::{ApprovalOption, InteractionKind, LiveInteraction};
+        use ticketd_chat_host::{
+            ApprovalOption, ApprovalOptionKind, InteractionKind, LiveInteraction,
+        };
 
         let reason = "Review the command.";
         let approval = ChatItem::Interaction(
@@ -5241,11 +5261,31 @@ mod tests {
                         id: "allow".to_owned(),
                         label: "Allow once".to_owned(),
                         warning: None,
+                        kind: None,
                     },
                     ApprovalOption {
                         id: "provider-option-7".to_owned(),
                         label: "Allow always".to_owned(),
                         warning: Some("Adds a persistent rule.".to_owned()),
+                        kind: Some(ApprovalOptionKind::AllowAlways),
+                    },
+                    ApprovalOption {
+                        id: "option-37".to_owned(),
+                        label: "Run it this time".to_owned(),
+                        warning: None,
+                        kind: Some(ApprovalOptionKind::AllowOnce),
+                    },
+                    ApprovalOption {
+                        id: "option-67".to_owned(),
+                        label: "Skip".to_owned(),
+                        warning: None,
+                        kind: Some(ApprovalOptionKind::RejectOnce),
+                    },
+                    ApprovalOption {
+                        id: "option-93".to_owned(),
+                        label: "Skip every time".to_owned(),
+                        warning: None,
+                        kind: Some(ApprovalOptionKind::RejectAlways),
                     },
                 ],
             },
@@ -5258,7 +5298,10 @@ mod tests {
             json["options"],
             json!([
                 {"id": "allow", "label": "Allow once"},
-                {"id": "provider-option-7", "label": "Allow always", "warning": "Adds a persistent rule."},
+                {"id": "provider-option-7", "label": "Allow always", "warning": "Adds a persistent rule.", "approval_scope": "allow_always"},
+                {"id": "option-37", "label": "Run it this time", "approval_scope": "allow_once"},
+                {"id": "option-67", "label": "Skip", "approval_scope": "deny_once"},
+                {"id": "option-93", "label": "Skip every time", "approval_scope": "deny_always"},
             ])
         );
     }

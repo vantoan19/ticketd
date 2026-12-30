@@ -1394,6 +1394,16 @@ pub struct ApprovalOption {
     pub id: String,
     pub label: String,
     pub warning: Option<String>,
+    /// The provider's own presentation kind, when understood. Selection still uses the ID.
+    pub kind: Option<ApprovalOptionKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalOptionKind {
+    AllowOnce,
+    AllowAlways,
+    RejectOnce,
+    RejectAlways,
 }
 
 impl InteractionKind {
