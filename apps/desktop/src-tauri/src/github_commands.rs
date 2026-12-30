@@ -199,7 +199,8 @@ pub(crate) async fn preview_github_repository(
     rule: GithubRepositoryRule,
 ) -> Result<DiscoveryPreview, SourceFailure> {
     source_task(sources, move |registry| {
-        Ok(open_workspace()?.preview_github_repository(&cached_engine(registry)?, rule)?)
+        let engine = cached_engine(registry)?;
+        Ok(open_workspace()?.preview_github_repository(&engine, rule)?)
     })
     .await
 }
@@ -210,7 +211,8 @@ pub(crate) async fn save_github_repository(
     rule: GithubRepositoryRule,
 ) -> Result<GithubRepository, SourceFailure> {
     source_task(sources, move |registry| {
-        Ok(open_workspace()?.save_github_repository(&cached_engine(registry)?, rule)?)
+        let engine = cached_engine(registry)?;
+        Ok(open_workspace()?.save_github_repository(&engine, rule)?)
     })
     .await
 }
@@ -234,8 +236,9 @@ pub(crate) async fn set_github_project_login(
     login: Option<String>,
 ) -> Result<(), SourceFailure> {
     source_task(sources, move |registry| {
+        let engine = cached_engine(registry)?;
         Ok(open_workspace()?.set_github_project_login(
-            &cached_engine(registry)?,
+            &engine,
             &project_id,
             &host,
             login.as_deref(),

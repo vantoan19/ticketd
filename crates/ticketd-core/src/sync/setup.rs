@@ -2008,12 +2008,18 @@ impl Workspace {
             _ => None,
         };
         let watermark_before = if outcome.is_ok() {
-            super::engine::matching_clean_upload_watermark(&self.connection)
+            super::engine::matching_clean_upload_watermark(
+                &self.connection,
+                &mut self.clean_upload_watermark,
+            )
         } else {
             None
         };
         let attachment_sync_before = if outcome.is_ok() {
-            super::attachments::matching_clean_attachment_sync(&self.connection)
+            super::attachments::matching_clean_attachment_sync(
+                &self.connection,
+                &mut self.clean_attachment_sync,
+            )
         } else {
             None
         };
@@ -2021,8 +2027,16 @@ impl Workspace {
             Ok(()) => (None, None),
             // Nothing ran, so there is nothing to recover from.
             Err(error) if before.folder.is_none() => {
-                super::engine::advance_clean_upload_watermark(&self.connection, None);
-                super::attachments::advance_clean_attachment_sync(&self.connection, None);
+                super::engine::advance_clean_upload_watermark(
+                    &self.connection,
+                    &mut self.clean_upload_watermark,
+                    None,
+                );
+                super::attachments::advance_clean_attachment_sync(
+                    &self.connection,
+                    &mut self.clean_attachment_sync,
+                    None,
+                );
                 return Err(error);
             }
             Err(error) => match &error {
@@ -2055,8 +2069,16 @@ impl Workspace {
         if shown {
             touch(&self.connection)?;
         }
-        super::engine::advance_clean_upload_watermark(&self.connection, watermark_before);
-        super::attachments::advance_clean_attachment_sync(&self.connection, attachment_sync_before);
+        super::engine::advance_clean_upload_watermark(
+            &self.connection,
+            &mut self.clean_upload_watermark,
+            watermark_before,
+        );
+        super::attachments::advance_clean_attachment_sync(
+            &self.connection,
+            &mut self.clean_attachment_sync,
+            attachment_sync_before,
+        );
         Ok(SyncStatus {
             retry_after,
             ..self.sync_status()?

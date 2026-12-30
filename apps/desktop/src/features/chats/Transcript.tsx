@@ -149,6 +149,7 @@ import {
   isLive,
   turnRuns,
   lastOf,
+  partsDeltaRoot,
   textDeltaRoot,
   recordNamer,
   type RecordName,
@@ -238,7 +239,6 @@ const noop = () => {};
 const EMPTY_TRANSCRIPT_REQUESTS: readonly TranscriptItem[] = [];
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const EMPTY_QUEUE: ChatState["queue"] = [];
-const EMPTY_ARRIVAL_KEYS: readonly string[] = [];
 
 const DELIVERY_CAPTION = {
   // Saved here is not the same as received there.
@@ -3061,23 +3061,10 @@ export const Transcript = memo(function Transcript({
     [linksKey],
   );
   const visible = useContext(ChatPresentationVisible);
-  const lastPart = parts.at(-1);
-  const lastPartKey =
-    lastPart?.kind === "turn"
-      ? `${lastPart.turn.key}:${lastPart.turn.rows.length}:${lastPart.turn.rows.at(-1)?.key ?? ""}:${lastPart.turn.final?.id ?? ""}`
-      : lastPart?.kind === "item"
-        ? lastPart.item.id
-        : (lastPart?.key ?? "");
-  const arrivalsSignature = `${chat.id}|${items.length}|${items[0]?.id ?? ""}|${items.at(-1)?.id ?? ""}|${parts.length}|${lastPartKey}`;
-  const [seenArrivalsSignature, setSeenArrivalsSignature] = useState<
-    string | null
-  >(null);
-  const arrivalsChanged = seenArrivalsSignature !== arrivalsSignature;
-  if (arrivalsChanged) {
-    setSeenArrivalsSignature(arrivalsSignature);
-  }
-  const arrivalKeys = arrivalsChanged
-    ? parts.flatMap((part) =>
+  const structuralParts = partsDeltaRoot(parts);
+  const arrivalKeys = useMemo(
+    () =>
+      structuralParts.flatMap((part) =>
         part.kind === "turn"
           ? [
               ...part.turn.rows.map((row) => row.key),
@@ -3086,8 +3073,9 @@ export const Transcript = memo(function Transcript({
           : part.kind === "item"
             ? [part.item.id]
             : [],
-      )
-    : EMPTY_ARRIVAL_KEYS;
+      ),
+    [structuralParts],
+  );
   const arrivals = useArrivals(
     chat.id,
     arrivalKeys,

@@ -10,6 +10,7 @@ pub(crate) struct ErrorBody {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Variants mirror exact S3 XML element names (including *Result and Next*Marker tags).
 #[allow(clippy::enum_variant_names)]
 enum Tag {
     None,

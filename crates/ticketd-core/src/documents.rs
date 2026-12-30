@@ -258,7 +258,7 @@ pub(crate) fn migrate_summary(tx: &rusqlite::Transaction<'_>) -> Result<(), Erro
 }
 
 pub(crate) fn migrate_search(tx: &rusqlite::Transaction<'_>) -> Result<(), Error> {
-    let rebuild = if crate::format::defer_fresh_triggers_active() {
+    let rebuild = if crate::format::defer_fresh_triggers_active_on(tx)? {
         ""
     } else {
         "INSERT INTO document_fts(document_fts) VALUES ('rebuild');\n        "
@@ -992,86 +992,88 @@ impl Workspace {
             .join(" ");
         values.push(expression.into());
         let expression = values.len();
-        // Run branch 1 (`source = 0`, FTS5) first so full pages never scan support-document headings.
-        let fts_sql = format!(
-            "WITH page AS (
-                SELECT d.id AS doc_id, rank AS score
-                FROM document_fts
-                JOIN documents d ON d.rowid = document_fts.rowid
-                WHERE d.trashed = 0
-                  AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1)
-                  AND document_fts MATCH ?{expression}{tags}
-                ORDER BY score, doc_id
-                LIMIT ?1 OFFSET ?2
-             )
-             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
-             LEFT JOIN projects doc_project ON doc_project.id = d.project_id
-             ORDER BY page.score, page.doc_id"
-        );
-        let mut results: Vec<DocumentSearchResult> = self
-            .connection
-            .prepare_cached(&fts_sql)?
-            .query_map(params_from_iter(values.iter()), |row| {
-                summary_from_row(row, Some(query)).map(Into::into)
-            })?
-            .collect::<Result<_, _>>()?;
-        if results.len() == limit as usize {
-            return Ok(results);
-        }
-        // Only fall back to support-document heading search when candidate support docs exist.
-        let has_support_docs: bool = self
-            .connection
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM documents WHERE trashed = 0 AND COALESCE(originating_activity_id, originating_plan_update_id) IS NOT NULL AND (?1 OR kept = 1))",
-            )?
-            .query_row([include_support], |row| row.get(0))?;
-        if !has_support_docs {
-            return Ok(results);
-        }
-        let remaining_limit = limit - results.len() as u32;
-        let branch2_offset = if !results.is_empty() || offset == 0 {
-            0
-        } else {
-            let count_sql = format!(
-                "SELECT COUNT(*) FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1) AND document_fts MATCH ?{expression}{tags}"
+        self.read(|_| {
+            // Run branch 1 (`source = 0`, FTS5) first so full pages never scan support-document headings.
+            let fts_sql = format!(
+                "WITH page AS (
+                    SELECT d.id AS doc_id, rank AS score
+                    FROM document_fts
+                    JOIN documents d ON d.rowid = document_fts.rowid
+                    WHERE d.trashed = 0
+                      AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1)
+                      AND document_fts MATCH ?{expression}{tags}
+                    ORDER BY score, doc_id
+                    LIMIT ?1 OFFSET ?2
+                 )
+                 SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+                 LEFT JOIN projects doc_project ON doc_project.id = d.project_id
+                 ORDER BY page.score, page.doc_id"
             );
-            let fts_total: u32 = self
+            let mut results: Vec<DocumentSearchResult> = self
                 .connection
-                .prepare_cached(&count_sql)?
-                .query_row(params_from_iter(values.iter()), |row| row.get(0))?;
-            offset.saturating_sub(fts_total)
-        };
-        values[0] = remaining_limit.into();
-        values[1] = branch2_offset.into();
-        // An Activity-details Document is shown under its originating Activity's brief, which is
-        // not in the full-text index; match every word against that displayed heading too.
-        // Compute `lower({HEADING})` once per candidate inside a non-flattened derived table so
-        // multi-word queries evaluate the heading expression once instead of once per word.
-        let mut heading_match = String::new();
-        for (index, word) in query.split_whitespace().enumerate() {
-            use std::fmt::Write as _;
-            values.push(word.to_lowercase().into());
-            let prefix = if index == 0 { "" } else { " AND " };
-            let _ = write!(heading_match, "{prefix}instr(h, ?{})", values.len());
-        }
-        let fallback_sql = format!(
-            "WITH page AS (
-                SELECT doc_id FROM (
-                    SELECT d.id AS doc_id, lower({HEADING}) AS h FROM documents d WHERE d.trashed = 0 AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND (?3 OR d.kept = 1) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags} LIMIT -1
-                ) WHERE {heading_match}
-                ORDER BY doc_id LIMIT ?1 OFFSET ?2
-             )
-             SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
-             LEFT JOIN projects doc_project ON doc_project.id = d.project_id
-             ORDER BY page.doc_id"
-        );
-        let mut statement = self.connection.prepare_cached(&fallback_sql)?;
-        for row in statement.query_map(params_from_iter(values), |row| {
-            summary_from_row(row, Some(query)).map(Into::into)
-        })? {
-            results.push(row?);
-        }
-        Ok(results)
+                .prepare_cached(&fts_sql)?
+                .query_map(params_from_iter(values.iter()), |row| {
+                    summary_from_row(row, Some(query)).map(Into::into)
+                })?
+                .collect::<Result<_, _>>()?;
+            if results.len() == limit as usize {
+                return Ok(results);
+            }
+            // Only fall back to support-document heading search when candidate support docs exist.
+            let has_support_docs: bool = self
+                .connection
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM documents WHERE trashed = 0 AND COALESCE(originating_activity_id, originating_plan_update_id) IS NOT NULL AND (?1 OR kept = 1))",
+                )?
+                .query_row([include_support], |row| row.get(0))?;
+            if !has_support_docs {
+                return Ok(results);
+            }
+            let remaining_limit = limit - results.len() as u32;
+            let branch2_offset = if !results.is_empty() || offset == 0 {
+                0
+            } else {
+                let count_sql = format!(
+                    "SELECT COUNT(*) FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1) AND document_fts MATCH ?{expression}{tags}"
+                );
+                let fts_total: u32 = self
+                    .connection
+                    .prepare_cached(&count_sql)?
+                    .query_row(params_from_iter(values.iter()), |row| row.get(0))?;
+                offset.saturating_sub(fts_total)
+            };
+            values[0] = remaining_limit.into();
+            values[1] = branch2_offset.into();
+            // An Activity-details Document is shown under its originating Activity's brief, which is
+            // not in the full-text index; match every word against that displayed heading too.
+            // Compute `lower({HEADING})` once per candidate inside a non-flattened derived table so
+            // multi-word queries evaluate the heading expression once instead of once per word.
+            let mut heading_match = String::new();
+            for (index, word) in query.split_whitespace().enumerate() {
+                use std::fmt::Write as _;
+                values.push(word.to_lowercase().into());
+                let prefix = if index == 0 { "" } else { " AND " };
+                let _ = write!(heading_match, "{prefix}instr(h, ?{})", values.len());
+            }
+            let fallback_sql = format!(
+                "WITH page AS (
+                    SELECT doc_id FROM (
+                        SELECT d.id AS doc_id, lower({HEADING}) AS h FROM documents d WHERE d.trashed = 0 AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND (?3 OR d.kept = 1) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags} LIMIT -1
+                    ) WHERE {heading_match}
+                    ORDER BY doc_id LIMIT ?1 OFFSET ?2
+                 )
+                 SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
+                 LEFT JOIN projects doc_project ON doc_project.id = d.project_id
+                 ORDER BY page.doc_id"
+            );
+            let mut statement = self.connection.prepare_cached(&fallback_sql)?;
+            for row in statement.query_map(params_from_iter(values), |row| {
+                summary_from_row(row, Some(query)).map(Into::into)
+            })? {
+                results.push(row?);
+            }
+            Ok(results)
+        })
     }
 
     pub fn keep_document(&mut self, id: &str) -> Result<Document, Error> {

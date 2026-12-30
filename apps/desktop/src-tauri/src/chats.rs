@@ -59,7 +59,8 @@ pub(crate) const SUMMARY_ITEMS: usize = 50;
 const SEEN_RETRY_INTERVAL: Duration = Duration::from_millis(250);
 const WORKSPACE_WAKE_COALESCE: Duration = Duration::from_millis(150);
 const FEED_FOLDER_CHECK_TTL: Duration = Duration::from_secs(5);
-const MAX_INCREMENTAL_CHAT_PATCH: usize = 8;
+const ACTIVE_SNAPSHOTS_MAX: usize = 16;
+const ACTIVE_SNAPSHOTS_TTL: Duration = Duration::from_secs(10);
 
 /// The requests the host still holds that a history window of `SUMMARY_ITEMS` left out: an
 /// older request stays answerable while other agents add history, so its asker is read
@@ -1157,124 +1158,11 @@ fn slice_contains_ascii_icase(haystack: &[u8], needle_lower: &[u8]) -> bool {
     false
 }
 
-/// Checks whether a match for `needle_lower` crosses the `'/'` boundary between
-/// ASCII `prefix` and ASCII `name`.
-#[cfg(test)]
-fn joined_boundary_contains_ascii_icase(prefix: &[u8], name: &[u8], needle_lower: &[u8]) -> bool {
-    let n = needle_lower.len();
-    let total = prefix.len() + 1 + name.len();
-    if n == 0 || n > total {
-        return n == 0;
-    }
-    let start_min = prefix.len().saturating_sub(n - 1);
-    let start_max = prefix.len().min(total - n);
-    let first = needle_lower[0];
-    let byte_at = |idx: usize| -> u8 {
-        if idx < prefix.len() {
-            prefix[idx]
-        } else if idx == prefix.len() {
-            b'/'
-        } else {
-            name[idx - prefix.len() - 1]
-        }
-    };
-    for start in start_min..=start_max {
-        if byte_at(start).to_ascii_lowercase() == first
-            && (1..n)
-                .all(|offset| byte_at(start + offset).to_ascii_lowercase() == needle_lower[offset])
-        {
-            return true;
-        }
-    }
-    false
-}
-
 /// Files and folders under `root` whose path contains `query` (case-insensitive),
 /// shallowest first, then by path. Hidden entries and `SKIPPED_FOLDERS` are left out.
 #[cfg(test)]
 pub fn folder_files(root: &Path, query: &str) -> Vec<FolderFile> {
-    let needle = query.trim().to_lowercase();
-    let ascii_needle = needle.is_ascii().then_some(needle.as_bytes());
-    let mut found = Vec::new();
-    let mut visited = 0;
-    let mut level = vec![(root.to_path_buf(), String::new())];
-    while !level.is_empty() && visited < FILES_VISITED {
-        let mut next = Vec::new();
-        let mut matches = Vec::new();
-        for (dir_path, relative) in level {
-            let Ok(entries) = std::fs::read_dir(&dir_path) else {
-                continue;
-            };
-            let relative_is_ascii = relative.is_ascii();
-            let prefix_matches = match ascii_needle {
-                Some(needle_bytes) if relative_is_ascii => {
-                    needle_bytes.is_empty()
-                        || (!relative.is_empty()
-                            && slice_contains_ascii_icase(relative.as_bytes(), needle_bytes))
-                }
-                _ => needle.is_empty(),
-            };
-            for entry in entries.flatten() {
-                visited += 1;
-                let file_name = entry.file_name();
-                let name = file_name.to_string_lossy();
-                if name.starts_with('.') {
-                    continue;
-                }
-                let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-                if folder && SKIPPED_FOLDERS.contains(&name.as_ref()) {
-                    continue;
-                }
-                let mut shown_buf: Option<String> = None;
-                let matched = if prefix_matches {
-                    true
-                } else if let Some(needle_bytes) = ascii_needle
-                    && relative_is_ascii
-                    && name.is_ascii()
-                {
-                    let name_bytes = name.as_bytes();
-                    slice_contains_ascii_icase(name_bytes, needle_bytes)
-                        || (!relative.is_empty()
-                            && joined_boundary_contains_ascii_icase(
-                                relative.as_bytes(),
-                                name_bytes,
-                                needle_bytes,
-                            ))
-                } else {
-                    let shown = join_relative(&relative, &name);
-                    let is_match = shown.to_lowercase().contains(&needle);
-                    shown_buf = Some(shown);
-                    is_match
-                };
-                if matched || folder {
-                    let shown = shown_buf.unwrap_or_else(|| join_relative(&relative, &name));
-                    if matched && folder {
-                        matches.push(FolderFile {
-                            path: shown.clone(),
-                            folder: true,
-                        });
-                        next.push((entry.path(), shown));
-                    } else if matched {
-                        matches.push(FolderFile {
-                            path: shown,
-                            folder: false,
-                        });
-                    } else {
-                        next.push((entry.path(), shown));
-                    }
-                }
-            }
-        }
-        matches.sort_by(|a, b| a.path.cmp(&b.path));
-        found.extend(matches);
-        if found.len() >= FILES_FOUND {
-            break;
-        }
-        next.sort_by(|a, b| a.1.cmp(&b.1));
-        level = next;
-    }
-    found.truncate(FILES_FOUND);
-    found
+    filter_folder_files(&collect_folder_files(root), query)
 }
 
 /// Captures a shallowest-first, per-level-sorted snapshot of visible files and folders
@@ -1534,168 +1422,179 @@ impl ChatLocalSurroundings {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn surroundings(
-    workspace: &Workspace,
-    chat: &Chat,
-    projects: Option<&[Project]>,
+struct SurroundingsHints<'a> {
+    projects: Option<&'a [Project]>,
     checked_turn: Option<String>,
-    live: &ChatLive,
-    chats: &Chats,
     reuse: Option<ChatLocalSurroundings>,
     cached_folder_missing: Option<bool>,
-) -> Result<(Surroundings, (String, i64)), ticketd_core::Error> {
-    let (mut around, cursor) = workspace.read(|workspace| {
-        let cursor = workspace.chat_change_cursor()?;
-        let reused_local = match reuse {
-            Some(local) if local.cursor.0 == cursor.0 => {
-                let unchanged = cursor.1 == local.cursor.1
-                    || (cursor.1 > local.cursor.1
-                        && !workspace
-                            .chats_changed_since(local.cursor.1)?
-                            .iter()
-                            .any(|(changed_id, _)| changed_id == &chat.id));
-                unchanged.then_some(local)
-            }
-            _ => None,
-        };
-        let loaded;
-        let projects = match projects {
-            Some(projects) => projects,
-            None => {
-                loaded = workspace.list_projects()?;
-                &loaded
-            }
-        };
-        let folder_missing = match cached_folder_missing {
+}
+
+impl Chats {
+    fn surroundings(
+        &self,
+        workspace: &Workspace,
+        chat: &Chat,
+        live: &ChatLive,
+        hints: SurroundingsHints<'_>,
+    ) -> Result<(Surroundings, (String, i64)), ticketd_core::Error> {
+        let SurroundingsHints {
+            projects,
+            checked_turn,
+            reuse,
+            cached_folder_missing,
+        } = hints;
+        let (mut around, cursor) = workspace.read(|workspace| {
+            let cursor = workspace.chat_change_cursor()?;
+            let reused_local = match reuse {
+                Some(local) if local.cursor.0 == cursor.0 => {
+                    let unchanged = cursor.1 == local.cursor.1
+                        || (cursor.1 > local.cursor.1
+                            && !workspace
+                                .chats_changed_since(local.cursor.1)?
+                                .iter()
+                                .any(|(changed_id, _)| changed_id == &chat.id));
+                    unchanged.then_some(local)
+                }
+                _ => None,
+            };
+            let loaded;
+            let projects = match projects {
+                Some(projects) => projects,
+                None => {
+                    loaded = workspace.list_projects()?;
+                    &loaded
+                }
+            };
+            let project = chat_project(chat, projects);
+            let shared_with = workspace
+                .chat_folder_peers(chat)?
+                .into_iter()
+                .map(|other| chat_view::SharedChat {
+                    id: other.id,
+                    title: other.title.unwrap_or_else(|| "Untitled Chat".to_owned()),
+                    retention: if other.archived { "archived" } else { "active" },
+                })
+                .collect();
+            let linked_records = workspace.chat_linked_records(&chat.id)?;
+            let chat_links = links_from_records(workspace, chat, projects, &linked_records)?;
+            let trashed_links = linked_records
+                .into_iter()
+                .filter(|record| record.trashed)
+                .map(|record| record.id)
+                .collect();
+            let sub_agent_links = workspace.sub_agent_linked_tickets(&chat.id)?;
+            let continued_from = match (
+                chat.continued_from_chat_id.as_deref(),
+                chat.continued_from_message_id.as_deref(),
+            ) {
+                (Some(source_id), Some(message_id)) => {
+                    let (title, retention, available) = match workspace.chat(source_id) {
+                        Ok(source) => {
+                            let source_records = workspace
+                                .chat_linked_records_for(&source)
+                                .unwrap_or_default();
+                            let source_links =
+                                links_from_records(workspace, &source, projects, &source_records)
+                                    .unwrap_or_default();
+                            let source_around = Surroundings {
+                                links: source_links,
+                                ..Surroundings::default()
+                            };
+                            (
+                                chat_view::display_title(&source, &source_around),
+                                chat_view::retention(&source),
+                                !source.trashed,
+                            )
+                        }
+                        Err(_) => ("an earlier Chat".to_owned(), "active", false),
+                    };
+                    Some(chat_view::ContinuedFromView {
+                        chat_id: source_id.to_owned(),
+                        title,
+                        message_id: message_id.to_owned(),
+                        retention,
+                        available,
+                    })
+                }
+                _ => None,
+            };
+            let (
+                first_line,
+                background_restart_notice,
+                editable_message_ids,
+                frozen_workflow_guide,
+                automation_ended_without_work,
+                queue,
+            ) = if let Some(local) = reused_local {
+                (
+                    local.first_line,
+                    local.background_restart_notice,
+                    local.editable_message_ids,
+                    local.frozen_workflow_guide,
+                    local.automation_ended_without_work,
+                    local.queue,
+                )
+            } else {
+                let first_line = first_line_if_cut(workspace, chat)?;
+                let background_restart_notice = workspace
+                    .chat_background_restart_notice(&chat.id)?
+                    .into_iter()
+                    .map(|task| task.id)
+                    .collect();
+                let mut editable_message_ids: Vec<String> = workspace
+                    .chat_branch_targets(&chat.id)?
+                    .into_keys()
+                    .collect();
+                editable_message_ids.sort();
+                let frozen_workflow_guide = workspace.chat_workflow_guide_view(&chat.id)?;
+                let automation_ended_without_work =
+                    workspace.automation_chat_ended_without_work(&chat.id)?;
+                let queue = visible_queue(workspace.chat_queue(&chat.id)?, live);
+                (
+                    first_line,
+                    background_restart_notice,
+                    editable_message_ids,
+                    frozen_workflow_guide,
+                    automation_ended_without_work,
+                    queue,
+                )
+            };
+            Ok((
+                Surroundings {
+                    local_codex_name: None,
+                    background_restart_notice,
+                    trashed_links,
+                    sub_agent_links,
+                    continued_from,
+                    editable_message_ids,
+                    frozen_workflow_guide,
+                    checked_turn,
+                    folder_missing: false,
+                    automation_ended_without_work,
+                    shared_with,
+                    first_line,
+                    project,
+                    branch: None,
+                    links: chat_links,
+                    queue,
+                },
+                cursor,
+            ))
+        })?;
+        around.folder_missing = match cached_folder_missing {
             Some(missing) => missing,
             None => {
                 let missing = !workspace.chat_execution_folder_available(chat)?;
-                note_folder(&chats.missing_folders, &chat.id, missing);
+                note_folder(&self.missing_folders, &chat.id, missing);
                 missing
             }
         };
-        let project = chat_project(chat, projects);
-        let shared_with = workspace
-            .chat_folder_peers(chat)?
-            .into_iter()
-            .map(|other| chat_view::SharedChat {
-                id: other.id,
-                title: other.title.unwrap_or_else(|| "Untitled Chat".to_owned()),
-                retention: if other.archived { "archived" } else { "active" },
-            })
-            .collect();
-        let linked_records = workspace.chat_linked_records(&chat.id)?;
-        let chat_links = links_from_records(workspace, chat, projects, &linked_records)?;
-        let trashed_links = linked_records
-            .into_iter()
-            .filter(|record| record.trashed)
-            .map(|record| record.id)
-            .collect();
-        let sub_agent_links = workspace.sub_agent_linked_tickets(&chat.id)?;
-        let continued_from = match (
-            chat.continued_from_chat_id.as_deref(),
-            chat.continued_from_message_id.as_deref(),
-        ) {
-            (Some(source_id), Some(message_id)) => {
-                let (title, retention, available) = match workspace.chat(source_id) {
-                    Ok(source) => {
-                        let source_records = workspace
-                            .chat_linked_records_for(&source)
-                            .unwrap_or_default();
-                        let source_links =
-                            links_from_records(workspace, &source, projects, &source_records)
-                                .unwrap_or_default();
-                        let source_around = Surroundings {
-                            links: source_links,
-                            ..Surroundings::default()
-                        };
-                        (
-                            chat_view::display_title(&source, &source_around),
-                            chat_view::retention(&source),
-                            !source.trashed,
-                        )
-                    }
-                    Err(_) => ("an earlier Chat".to_owned(), "active", false),
-                };
-                Some(chat_view::ContinuedFromView {
-                    chat_id: source_id.to_owned(),
-                    title,
-                    message_id: message_id.to_owned(),
-                    retention,
-                    available,
-                })
-            }
-            _ => None,
-        };
-        let (
-            first_line,
-            background_restart_notice,
-            editable_message_ids,
-            frozen_workflow_guide,
-            automation_ended_without_work,
-            queue,
-        ) = if let Some(local) = reused_local {
-            (
-                local.first_line,
-                local.background_restart_notice,
-                local.editable_message_ids,
-                local.frozen_workflow_guide,
-                local.automation_ended_without_work,
-                local.queue,
-            )
-        } else {
-            let first_line = first_line_if_cut(workspace, chat)?;
-            let background_restart_notice = workspace
-                .chat_background_restart_notice(&chat.id)?
-                .into_iter()
-                .map(|task| task.id)
-                .collect();
-            let mut editable_message_ids: Vec<String> = workspace
-                .chat_branch_targets(&chat.id)?
-                .into_keys()
-                .collect();
-            editable_message_ids.sort();
-            let frozen_workflow_guide = workspace.chat_workflow_guide_view(&chat.id)?;
-            let automation_ended_without_work =
-                workspace.automation_chat_ended_without_work(&chat.id)?;
-            let queue = visible_queue(workspace.chat_queue(&chat.id)?, live);
-            (
-                first_line,
-                background_restart_notice,
-                editable_message_ids,
-                frozen_workflow_guide,
-                automation_ended_without_work,
-                queue,
-            )
-        };
-        Ok((
-            Surroundings {
-                local_codex_name: None,
-                background_restart_notice,
-                trashed_links,
-                sub_agent_links,
-                continued_from,
-                editable_message_ids,
-                frozen_workflow_guide,
-                checked_turn,
-                folder_missing,
-                automation_ended_without_work,
-                shared_with,
-                first_line,
-                project,
-                branch: None,
-                links: chat_links,
-                queue,
-            },
-            cursor,
-        ))
-    })?;
-    around.local_codex_name = chat
-        .codex_account
-        .as_ref()
-        .and_then(|account| cached_local_codex_name(&chats.codex_accounts, account.id));
-    Ok((around, cursor))
+        around.local_codex_name = chat
+            .codex_account
+            .as_ref()
+            .and_then(|account| cached_local_codex_name(&self.codex_accounts, account.id));
+        Ok((around, cursor))
+    }
 }
 
 fn recorded_start_settings(recorded: Option<&str>) -> StartSettings {
@@ -1899,12 +1798,14 @@ fn join_response_text(first: &str, next: &str) -> String {
     format!("{first}{gap}{next}")
 }
 
-struct DualHasher {
+/// Streams serialized JSON bytes directly into two independently seeded 64-bit hashers
+/// without allocating an intermediate `String` or `serde_json::Value` tree.
+struct DualHashWriter {
     a: std::collections::hash_map::DefaultHasher,
     b: std::collections::hash_map::DefaultHasher,
 }
 
-impl DualHasher {
+impl DualHashWriter {
     fn new() -> Self {
         use std::collections::hash_map::RandomState;
         use std::hash::BuildHasher;
@@ -1921,459 +1822,25 @@ impl DualHasher {
         use std::hash::Hasher;
         (self.a.finish(), self.b.finish())
     }
+}
 
-    fn tag(&mut self, tag: u8) {
+impl std::io::Write for DualHashWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         use std::hash::Hasher;
-        self.a.write_u8(tag);
-        self.b.write_u8(tag);
+        self.a.write(buf);
+        self.b.write(buf);
+        Ok(buf.len())
     }
 
-    fn write_bytes(&mut self, bytes: &[u8]) {
-        use std::hash::Hasher;
-        self.a.write_usize(bytes.len());
-        self.a.write(bytes);
-        self.b.write_usize(bytes.len());
-        self.b.write(bytes);
-    }
-
-    fn write_str(&mut self, s: &str) {
-        self.write_bytes(s.as_bytes());
-    }
-
-    fn write_usize(&mut self, v: usize) {
-        use std::hash::Hasher;
-        self.a.write_usize(v);
-        self.b.write_usize(v);
-    }
-
-    fn write_u64(&mut self, v: u64) {
-        use std::hash::Hasher;
-        self.a.write_u64(v);
-        self.b.write_u64(v);
-    }
-
-    fn write_i64(&mut self, v: i64) {
-        use std::hash::Hasher;
-        self.a.write_i64(v);
-        self.b.write_i64(v);
-    }
-
-    fn write_u128(&mut self, v: u128) {
-        use std::hash::Hasher;
-        self.a.write_u128(v);
-        self.b.write_u128(v);
-    }
-
-    fn write_i128(&mut self, v: i128) {
-        use std::hash::Hasher;
-        self.a.write_i128(v);
-        self.b.write_i128(v);
-    }
-}
-
-#[derive(Debug)]
-struct HashSerializeError;
-
-impl std::fmt::Display for HashSerializeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("hash serialization failed")
-    }
-}
-
-impl std::error::Error for HashSerializeError {}
-
-impl serde::ser::Error for HashSerializeError {
-    fn custom<T: std::fmt::Display>(_msg: T) -> Self {
-        Self
-    }
-}
-
-impl serde::Serializer for &mut DualHasher {
-    type Ok = ();
-    type Error = HashSerializeError;
-    type SerializeSeq = Self;
-    type SerializeTuple = Self;
-    type SerializeTupleStruct = Self;
-    type SerializeTupleVariant = Self;
-    type SerializeMap = Self;
-    type SerializeStruct = Self;
-    type SerializeStructVariant = Self;
-
-    fn serialize_bool(self, v: bool) -> Result<Self::Ok, Self::Error> {
-        self.tag(1);
-        self.tag(u8::from(v));
-        Ok(())
-    }
-
-    fn serialize_i8(self, v: i8) -> Result<Self::Ok, Self::Error> {
-        self.tag(2);
-        self.write_i64(i64::from(v));
-        Ok(())
-    }
-
-    fn serialize_i16(self, v: i16) -> Result<Self::Ok, Self::Error> {
-        self.tag(3);
-        self.write_i64(i64::from(v));
-        Ok(())
-    }
-
-    fn serialize_i32(self, v: i32) -> Result<Self::Ok, Self::Error> {
-        self.tag(4);
-        self.write_i64(i64::from(v));
-        Ok(())
-    }
-
-    fn serialize_i64(self, v: i64) -> Result<Self::Ok, Self::Error> {
-        self.tag(5);
-        self.write_i64(v);
-        Ok(())
-    }
-
-    fn serialize_i128(self, v: i128) -> Result<Self::Ok, Self::Error> {
-        self.tag(6);
-        self.write_i128(v);
-        Ok(())
-    }
-
-    fn serialize_u8(self, v: u8) -> Result<Self::Ok, Self::Error> {
-        self.tag(7);
-        self.write_u64(u64::from(v));
-        Ok(())
-    }
-
-    fn serialize_u16(self, v: u16) -> Result<Self::Ok, Self::Error> {
-        self.tag(8);
-        self.write_u64(u64::from(v));
-        Ok(())
-    }
-
-    fn serialize_u32(self, v: u32) -> Result<Self::Ok, Self::Error> {
-        self.tag(9);
-        self.write_u64(u64::from(v));
-        Ok(())
-    }
-
-    fn serialize_u64(self, v: u64) -> Result<Self::Ok, Self::Error> {
-        self.tag(10);
-        self.write_u64(v);
-        Ok(())
-    }
-
-    fn serialize_u128(self, v: u128) -> Result<Self::Ok, Self::Error> {
-        self.tag(11);
-        self.write_u128(v);
-        Ok(())
-    }
-
-    fn serialize_f32(self, v: f32) -> Result<Self::Ok, Self::Error> {
-        self.tag(12);
-        self.write_u64(u64::from(v.to_bits()));
-        Ok(())
-    }
-
-    fn serialize_f64(self, v: f64) -> Result<Self::Ok, Self::Error> {
-        self.tag(13);
-        self.write_u64(v.to_bits());
-        Ok(())
-    }
-
-    fn serialize_char(self, v: char) -> Result<Self::Ok, Self::Error> {
-        self.tag(14);
-        self.write_u64(u64::from(v as u32));
-        Ok(())
-    }
-
-    fn serialize_str(self, v: &str) -> Result<Self::Ok, Self::Error> {
-        self.tag(15);
-        self.write_str(v);
-        Ok(())
-    }
-
-    fn serialize_bytes(self, v: &[u8]) -> Result<Self::Ok, Self::Error> {
-        self.tag(16);
-        self.write_bytes(v);
-        Ok(())
-    }
-
-    fn serialize_none(self) -> Result<Self::Ok, Self::Error> {
-        self.tag(17);
-        Ok(())
-    }
-
-    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<Self::Ok, Self::Error> {
-        self.tag(18);
-        value.serialize(self)
-    }
-
-    fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
-        self.tag(19);
-        Ok(())
-    }
-
-    fn serialize_unit_struct(self, name: &'static str) -> Result<Self::Ok, Self::Error> {
-        self.tag(20);
-        self.write_str(name);
-        Ok(())
-    }
-
-    fn serialize_unit_variant(
-        self,
-        name: &'static str,
-        variant_index: u32,
-        variant: &'static str,
-    ) -> Result<Self::Ok, Self::Error> {
-        self.tag(21);
-        self.write_str(name);
-        self.write_u64(u64::from(variant_index));
-        self.write_str(variant);
-        Ok(())
-    }
-
-    fn serialize_newtype_struct<T: ?Sized + Serialize>(
-        self,
-        name: &'static str,
-        value: &T,
-    ) -> Result<Self::Ok, Self::Error> {
-        self.tag(22);
-        self.write_str(name);
-        value.serialize(self)
-    }
-
-    fn serialize_newtype_variant<T: ?Sized + Serialize>(
-        self,
-        name: &'static str,
-        variant_index: u32,
-        variant: &'static str,
-        value: &T,
-    ) -> Result<Self::Ok, Self::Error> {
-        self.tag(23);
-        self.write_str(name);
-        self.write_u64(u64::from(variant_index));
-        self.write_str(variant);
-        value.serialize(self)
-    }
-
-    fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
-        self.tag(24);
-        Ok(self)
-    }
-
-    fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, Self::Error> {
-        self.tag(25);
-        self.write_usize(len);
-        Ok(self)
-    }
-
-    fn serialize_tuple_struct(
-        self,
-        name: &'static str,
-        len: usize,
-    ) -> Result<Self::SerializeTupleStruct, Self::Error> {
-        self.tag(26);
-        self.write_str(name);
-        self.write_usize(len);
-        Ok(self)
-    }
-
-    fn serialize_tuple_variant(
-        self,
-        name: &'static str,
-        variant_index: u32,
-        variant: &'static str,
-        len: usize,
-    ) -> Result<Self::SerializeTupleVariant, Self::Error> {
-        self.tag(27);
-        self.write_str(name);
-        self.write_u64(u64::from(variant_index));
-        self.write_str(variant);
-        self.write_usize(len);
-        Ok(self)
-    }
-
-    fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
-        self.tag(28);
-        Ok(self)
-    }
-
-    fn serialize_struct(
-        self,
-        name: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeStruct, Self::Error> {
-        self.tag(29);
-        self.write_str(name);
-        Ok(self)
-    }
-
-    fn serialize_struct_variant(
-        self,
-        name: &'static str,
-        variant_index: u32,
-        variant: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeStructVariant, Self::Error> {
-        self.tag(30);
-        self.write_str(name);
-        self.write_u64(u64::from(variant_index));
-        self.write_str(variant);
-        Ok(self)
-    }
-
-    fn collect_str<T: ?Sized + std::fmt::Display>(
-        self,
-        value: &T,
-    ) -> Result<Self::Ok, Self::Error> {
-        use std::fmt::Write as _;
-        struct HashFmt<'a> {
-            hasher: &'a mut DualHasher,
-            len: usize,
-        }
-        impl std::fmt::Write for HashFmt<'_> {
-            fn write_str(&mut self, s: &str) -> std::fmt::Result {
-                use std::hash::Hasher;
-                self.len = self.len.saturating_add(s.len());
-                self.hasher.a.write(s.as_bytes());
-                self.hasher.b.write(s.as_bytes());
-                Ok(())
-            }
-        }
-        self.tag(31);
-        let mut fmt = HashFmt {
-            hasher: self,
-            len: 0,
-        };
-        write!(fmt, "{value}").map_err(|_| HashSerializeError)?;
-        let len = fmt.len;
-        self.write_usize(len);
-        self.tag(0xfe);
-        Ok(())
-    }
-}
-
-impl serde::ser::SerializeSeq for &mut DualHasher {
-    type Ok = ();
-    type Error = HashSerializeError;
-
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        self.tag(0x80);
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.tag(0x81);
-        Ok(())
-    }
-}
-
-impl serde::ser::SerializeTuple for &mut DualHasher {
-    type Ok = ();
-    type Error = HashSerializeError;
-
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        self.tag(0x82);
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.tag(0x83);
-        Ok(())
-    }
-}
-
-impl serde::ser::SerializeTupleStruct for &mut DualHasher {
-    type Ok = ();
-    type Error = HashSerializeError;
-
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        self.tag(0x84);
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.tag(0x85);
-        Ok(())
-    }
-}
-
-impl serde::ser::SerializeTupleVariant for &mut DualHasher {
-    type Ok = ();
-    type Error = HashSerializeError;
-
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        self.tag(0x86);
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.tag(0x87);
-        Ok(())
-    }
-}
-
-impl serde::ser::SerializeMap for &mut DualHasher {
-    type Ok = ();
-    type Error = HashSerializeError;
-
-    fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), Self::Error> {
-        self.tag(0x88);
-        key.serialize(&mut **self)
-    }
-
-    fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        self.tag(0x89);
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.tag(0x8a);
-        Ok(())
-    }
-}
-
-impl serde::ser::SerializeStruct for &mut DualHasher {
-    type Ok = ();
-    type Error = HashSerializeError;
-
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), Self::Error> {
-        self.tag(0x8b);
-        self.write_str(key);
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.tag(0x8c);
-        Ok(())
-    }
-}
-
-impl serde::ser::SerializeStructVariant for &mut DualHasher {
-    type Ok = ();
-    type Error = HashSerializeError;
-
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), Self::Error> {
-        self.tag(0x8d);
-        self.write_str(key);
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<Self::Ok, Self::Error> {
-        self.tag(0x8e);
+    fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
 }
 
 fn item_digest(item: &Item) -> Option<(u64, u64)> {
-    let mut hasher = DualHasher::new();
-    item.serialize(&mut hasher).ok()?;
-    Some(hasher.finish())
+    let mut writer = DualHashWriter::new();
+    serde_json::to_writer(&mut writer, item).ok()?;
+    Some(writer.finish())
 }
 
 /// What a view's feed remembers between updates.
@@ -2392,7 +1859,7 @@ struct View {
     state: ChatState,
     sequence: u64,
     /// 128-bit digest of the item last sent under each item id, so unchanged items are skipped
-    /// without retaining cloned `serde_json::Value` trees or formatting JSON.
+    /// without retaining cloned `serde_json::Value` trees or allocating JSON buffers.
     sent: HashMap<String, (u64, u64)>,
     /// Last known Workspace data, also used to project live state during contention.
     around: Surroundings,
@@ -2494,12 +1961,17 @@ struct CachedSubAgentLinks {
     pairs: SubAgentLinkDigest,
 }
 
+struct CachedSnapshotEntry {
+    snapshot: Arc<ticketd_core::ChatSnapshot>,
+    captured_at: std::time::Instant,
+}
+
 /// Cached bounded `ChatSnapshot`s for active Chats keyed by `(workspace generation, sequence)`.
 #[derive(Default)]
 struct CachedSnapshots {
     workspace: String,
     sequence: i64,
-    by_chat: HashMap<String, Arc<ticketd_core::ChatSnapshot>>,
+    by_chat: HashMap<String, CachedSnapshotEntry>,
 }
 
 /// What each Chat's latest history says for its row, kept until the Chat is written again.
@@ -3033,9 +2505,12 @@ impl Chats {
         // Views read a new snapshot: their cursors belong to the replaced records.
         lock(&self.feeds).clear();
         lock(&self.checked).clear();
+        *lock(&self.built_rows) = BuiltRows::default();
+        *lock(&self.row_histories) = RowHistories::default();
         *lock(&self.sub_agent_links) = CachedSubAgentLinks::default();
         *lock(&self.active_snapshots) = CachedSnapshots::default();
         *lock(&self.close_flags) = CloseFlags::default();
+        self.projects_loaded.store(false, Ordering::Release);
         invalidate_codex_account_names(&self.codex_accounts);
         reconciled
     }
@@ -3653,16 +3128,20 @@ impl Chats {
         generation: &str,
         sequence: i64,
     ) -> Outcome<Arc<ticketd_core::ChatSnapshot>> {
+        let now = std::time::Instant::now();
         {
-            let cached = lock(&self.active_snapshots);
-            if cached.workspace == generation
-                && cached.sequence == sequence
-                && let Some(snapshot) = cached.by_chat.get(chat_id)
-            {
-                return Ok(Arc::clone(snapshot));
+            let mut cached = lock(&self.active_snapshots);
+            if cached.workspace == generation && cached.sequence == sequence {
+                cached.by_chat.retain(|_, entry| {
+                    now.saturating_duration_since(entry.captured_at) < ACTIVE_SNAPSHOTS_TTL
+                });
+                if let Some(entry) = cached.by_chat.get(chat_id) {
+                    return Ok(Arc::clone(&entry.snapshot));
+                }
             }
         }
         let snapshot = Arc::new(workspace.chat_snapshot(chat_id, SUMMARY_ITEMS)?);
+        let captured_at = std::time::Instant::now();
         let mut cached = lock(&self.active_snapshots);
         if cached.workspace != generation || sequence > cached.sequence {
             cached.workspace = generation.to_owned();
@@ -3670,11 +3149,64 @@ impl Chats {
             cached.by_chat.clear();
         }
         if cached.workspace == generation && cached.sequence == sequence {
-            cached
-                .by_chat
-                .insert(chat_id.to_owned(), Arc::clone(&snapshot));
+            cached.by_chat.retain(|_, entry| {
+                captured_at.saturating_duration_since(entry.captured_at) < ACTIVE_SNAPSHOTS_TTL
+            });
+            if !cached.by_chat.contains_key(chat_id)
+                && cached.by_chat.len() >= ACTIVE_SNAPSHOTS_MAX
+                && let Some(oldest_id) = cached
+                    .by_chat
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.captured_at)
+                    .map(|(id, _)| id.clone())
+            {
+                cached.by_chat.remove(&oldest_id);
+            }
+            cached.by_chat.insert(
+                chat_id.to_owned(),
+                CachedSnapshotEntry {
+                    snapshot: Arc::clone(&snapshot),
+                    captured_at,
+                },
+            );
         }
         Ok(snapshot)
+    }
+
+    fn evict_expired_active_snapshots(&self, generation: &str, sequence: i64) {
+        let now = std::time::Instant::now();
+        let mut cached = lock(&self.active_snapshots);
+        if cached.by_chat.is_empty() {
+            return;
+        }
+        if cached.workspace != generation || sequence > cached.sequence {
+            cached.workspace = generation.to_owned();
+            cached.sequence = sequence;
+            cached.by_chat.clear();
+            return;
+        }
+        cached.by_chat.retain(|_, entry| {
+            now.saturating_duration_since(entry.captured_at) < ACTIVE_SNAPSHOTS_TTL
+        });
+    }
+
+    fn prune_active_snapshots(&self, generation: &str, sequence: i64, active_ids: &[String]) {
+        let now = std::time::Instant::now();
+        let mut cached = lock(&self.active_snapshots);
+        if cached.by_chat.is_empty() {
+            return;
+        }
+        if cached.workspace != generation || sequence > cached.sequence {
+            cached.workspace = generation.to_owned();
+            cached.sequence = sequence;
+            cached.by_chat.clear();
+            return;
+        }
+        let active_set: HashSet<&str> = active_ids.iter().map(String::as_str).collect();
+        cached.by_chat.retain(|chat_id, entry| {
+            active_set.contains(chat_id.as_str())
+                && now.saturating_duration_since(entry.captured_at) < ACTIVE_SNAPSHOTS_TTL
+        });
     }
 
     fn ticket_references_for_cursor(
@@ -3950,13 +3482,16 @@ impl Chats {
                 } else {
                     (Vec::new(), Vec::new())
                 };
-                return Ok(OverviewDigestResult {
+                let result = OverviewDigestResult {
                     overview: built.overview.clone(),
                     rows,
                     trashed,
                     users: Arc::clone(&built.users),
                     cursor: (generation, built.sequence),
-                });
+                };
+                drop(built);
+                self.evict_expired_active_snapshots(&result.cursor.0, result.cursor.1);
+                return Ok(result);
             }
             let same_workspace = built.valid && built.workspace == generation;
             let prev_rows = if same_workspace {
@@ -3978,24 +3513,19 @@ impl Chats {
         };
         // With no row kept for this workspace, or when the sequence did not advance,
         // skip `chats_changed_since`.
-        let changed_with_seq: Vec<(String, i64)> = if !same_workspace || sequence == prev_sequence {
-            Vec::new()
+        let changed: HashSet<String> = if !same_workspace || sequence == prev_sequence {
+            HashSet::new()
         } else {
-            workspace.chats_changed_since(prev_sequence)?
+            workspace
+                .chats_changed_since(prev_sequence)?
+                .into_iter()
+                .map(|(chat_id, _)| chat_id)
+                .collect()
         };
-        let changed: HashSet<String> = changed_with_seq
-            .iter()
-            .map(|(chat_id, _)| chat_id.clone())
-            .collect();
         let (users, trashed_chats) = if changed.is_empty()
             && let (Some(users), Some(trashed)) = (&cached_users, &cached_trashed)
         {
             (Arc::clone(users), Arc::clone(trashed))
-        } else if let (Some(cached_users), Some(cached_trashed)) = (&cached_users, &cached_trashed)
-            && let Some(patched) =
-                patch_changed_chats(workspace, cached_users, cached_trashed, &changed_with_seq)
-        {
-            patched
         } else {
             let users = Arc::new(folder_users(workspace)?);
             let trashed = Arc::new(workspace.list_chats(ChatListFilter::Trashed)?);
@@ -4036,13 +3566,16 @@ impl Chats {
                 } else {
                     (Vec::new(), Vec::new())
                 };
-                return Ok(OverviewDigestResult {
+                let result = OverviewDigestResult {
                     overview: built.overview.clone(),
                     rows,
                     trashed,
                     users: Arc::clone(&built.users),
                     cursor: (generation, built.sequence),
-                });
+                };
+                drop(built);
+                self.evict_expired_active_snapshots(&result.cursor.0, result.cursor.1);
+                return Ok(result);
             }
         }
         let mut stale_tickets: HashMap<String, Vec<ChatListTicket>> = if stale_chats.is_empty() {
@@ -4183,6 +3716,7 @@ impl Chats {
         } else {
             workspace.change_token()?
         };
+        self.prune_active_snapshots(&generation, sequence, &active_ids);
         let mut built = lock(&self.built_rows);
         if built.workspace != generation || sequence >= built.sequence {
             *built = BuiltRows {
@@ -5468,15 +5002,16 @@ impl Chats {
                 .filter(|_| attached.snapshot.earlier && !attached.snapshot.sub_agents.is_empty());
             let (mut around, around_cursor) = if let Some(workspace) = stored {
                 let cached_projects = chats.cached_projects();
-                let (around, cursor) = surroundings(
+                let (around, cursor) = chats.surroundings(
                     workspace,
                     &chat,
-                    cached_projects.as_deref().map(Vec::as_slice),
-                    chats.checked(&chat_id_owned),
                     &attached.live,
-                    &chats,
-                    None,
-                    None,
+                    SurroundingsHints {
+                        projects: cached_projects.as_deref().map(Vec::as_slice),
+                        checked_turn: chats.checked(&chat_id_owned),
+                        reuse: None,
+                        cached_folder_missing: None,
+                    },
                 )?;
                 (around, Some(cursor))
             } else {
@@ -5752,17 +5287,19 @@ impl Chats {
                         (chat_snapshot, live_snapshot)
                     {
                         let cached_projects = chats.cached_projects();
-                        let around = surroundings(
-                            &workspace,
-                            &chat_snapshot,
-                            cached_projects.as_deref().map(Vec::as_slice),
-                            chats.checked(&chat_snapshot.id),
-                            &live_snapshot,
-                            &chats,
-                            reuse_local,
-                            cached_folder_missing,
-                        )
-                        .ok();
+                        let around = chats
+                            .surroundings(
+                                &workspace,
+                                &chat_snapshot,
+                                &live_snapshot,
+                                SurroundingsHints {
+                                    projects: cached_projects.as_deref().map(Vec::as_slice),
+                                    checked_turn: chats.checked(&chat_snapshot.id),
+                                    reuse: reuse_local,
+                                    cached_folder_missing,
+                                },
+                            )
+                            .ok();
                         drop(workspace);
                         around.map(|(mut around, cursor)| {
                             if probe_branch {
@@ -6347,17 +5884,19 @@ impl Chats {
                             (chat_snapshot, live_snapshot)
                         {
                             let cached_projects = chats.cached_projects();
-                            let around = surroundings(
-                                &workspace,
-                                &chat_snapshot,
-                                cached_projects.as_deref().map(Vec::as_slice),
-                                chats.checked(&chat_snapshot.id),
-                                &live_snapshot,
-                                &chats,
-                                reuse_local,
-                                cached_folder_missing,
-                            )
-                            .ok();
+                            let around = chats
+                                .surroundings(
+                                    &workspace,
+                                    &chat_snapshot,
+                                    &live_snapshot,
+                                    SurroundingsHints {
+                                        projects: cached_projects.as_deref().map(Vec::as_slice),
+                                        checked_turn: chats.checked(&chat_snapshot.id),
+                                        reuse: reuse_local,
+                                        cached_folder_missing,
+                                    },
+                                )
+                                .ok();
                             drop(workspace);
                             around.map(|(mut around, cursor)| {
                                 if probe_branch {
@@ -8091,116 +7630,6 @@ fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
         return Err(outside());
     }
     Err(gone())
-}
-
-/// The counts the sidebar and the app icon show, from the rows outside the trash.
-/// Incrementally reloads `1..=MAX_INCREMENTAL_CHAT_PATCH` changed Chats via point
-/// queries and re-sorts them within their existing buckets (`pinned DESC, MAX(sequence) DESC, id`),
-/// falling back to a full `folder_users` + `list_chats(Trashed)` reload if any Chat was
-/// created, deleted, or changed retention/pinning.
-type PatchedChatLists = (Arc<Vec<Chat>>, Arc<Vec<Chat>>);
-
-fn patch_changed_chats(
-    workspace: &Workspace,
-    cached_users: &Arc<Vec<Chat>>,
-    cached_trashed: &Arc<Vec<Chat>>,
-    changed: &[(String, i64)],
-) -> Option<PatchedChatLists> {
-    if changed.is_empty() || changed.len() > MAX_INCREMENTAL_CHAT_PATCH {
-        return None;
-    }
-    let mut seq_by_id: HashMap<&str, i64> = HashMap::with_capacity(changed.len());
-    let mut existing_meta: HashMap<&str, (bool, bool, bool)> =
-        HashMap::with_capacity(changed.len());
-    for (id, seq) in changed {
-        seq_by_id.insert(id.as_str(), *seq);
-    }
-    for chat in cached_users.iter() {
-        if seq_by_id.contains_key(chat.id.as_str()) {
-            existing_meta.insert(chat.id.as_str(), (chat.trashed, chat.archived, chat.pinned));
-        }
-    }
-    for chat in cached_trashed.iter() {
-        if seq_by_id.contains_key(chat.id.as_str()) {
-            existing_meta.insert(chat.id.as_str(), (chat.trashed, chat.archived, chat.pinned));
-        }
-    }
-    if existing_meta.len() != seq_by_id.len() {
-        return None;
-    }
-    let mut active_pinned_changed: Vec<(i64, Chat)> = Vec::new();
-    let mut active_unpinned_changed: Vec<(i64, Chat)> = Vec::new();
-    let mut archived_changed: Vec<(i64, Chat)> = Vec::new();
-    let mut trashed_changed: Vec<(i64, Chat)> = Vec::new();
-    for (id, seq) in changed {
-        let reloaded = workspace.chat(id).ok()?;
-        let &(was_trashed, was_archived, was_pinned) = existing_meta.get(id.as_str())?;
-        if reloaded.trashed != was_trashed
-            || reloaded.archived != was_archived
-            || reloaded.pinned != was_pinned
-        {
-            return None;
-        }
-        if reloaded.trashed {
-            trashed_changed.push((*seq, reloaded));
-        } else if reloaded.archived {
-            archived_changed.push((*seq, reloaded));
-        } else if reloaded.pinned {
-            active_pinned_changed.push((*seq, reloaded));
-        } else {
-            active_unpinned_changed.push((*seq, reloaded));
-        }
-    }
-    let sort_bucket = |bucket: &mut Vec<(i64, Chat)>| {
-        bucket.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
-    };
-    sort_bucket(&mut active_pinned_changed);
-    sort_bucket(&mut active_unpinned_changed);
-    sort_bucket(&mut archived_changed);
-    sort_bucket(&mut trashed_changed);
-
-    let users = if active_pinned_changed.is_empty()
-        && active_unpinned_changed.is_empty()
-        && archived_changed.is_empty()
-    {
-        Arc::clone(cached_users)
-    } else {
-        let mut rebuilt = Vec::with_capacity(cached_users.len());
-        rebuilt.extend(active_pinned_changed.into_iter().map(|(_, chat)| chat));
-        for chat in cached_users.iter() {
-            if !chat.archived && chat.pinned && !seq_by_id.contains_key(chat.id.as_str()) {
-                rebuilt.push(chat.clone());
-            }
-        }
-        rebuilt.extend(active_unpinned_changed.into_iter().map(|(_, chat)| chat));
-        for chat in cached_users.iter() {
-            if !chat.archived && !chat.pinned && !seq_by_id.contains_key(chat.id.as_str()) {
-                rebuilt.push(chat.clone());
-            }
-        }
-        rebuilt.extend(archived_changed.into_iter().map(|(_, chat)| chat));
-        for chat in cached_users.iter() {
-            if chat.archived && !seq_by_id.contains_key(chat.id.as_str()) {
-                rebuilt.push(chat.clone());
-            }
-        }
-        Arc::new(rebuilt)
-    };
-
-    let trashed = if trashed_changed.is_empty() {
-        Arc::clone(cached_trashed)
-    } else {
-        let mut rebuilt = Vec::with_capacity(cached_trashed.len());
-        rebuilt.extend(trashed_changed.into_iter().map(|(_, chat)| chat));
-        for chat in cached_trashed.iter() {
-            if !seq_by_id.contains_key(chat.id.as_str()) {
-                rebuilt.push(chat.clone());
-            }
-        }
-        Arc::new(rebuilt)
-    };
-
-    Some((users, trashed))
 }
 
 fn accumulate_overview(overview: &mut Overview, row: &Summary) {

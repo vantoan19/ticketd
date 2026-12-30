@@ -166,7 +166,7 @@ const CAPTURED: [(&str, RecordKind, &str); 36] = [
 
 /// Safe to run again after a later migration rebuilds a captured table.
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
-    if let Some(already_ready) = crate::format::defer_sync_capture_tables_ready() {
+    if let Some(already_ready) = crate::format::defer_sync_capture_tables_ready(connection)? {
         if !already_ready {
             connection.execute_batch(
                 "CREATE TABLE IF NOT EXISTS sync_dirty (kind TEXT NOT NULL, id TEXT NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY(kind, id));
@@ -174,7 +174,7 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
                  INSERT OR IGNORE INTO sync_capture (id, applying, marks) VALUES (1, 0, 0);",
             )?;
         }
-        crate::format::defer_sync_capture_migrate();
+        crate::format::defer_sync_capture_migrate(connection)?;
         return Ok(());
     }
     connection.execute_batch(
@@ -270,8 +270,8 @@ pub(crate) fn capture_table(
 ) -> Result<(), Error> {
     let mut sql = String::new();
     append_capture_table_sql(&mut sql, table, kind, owner);
-    if crate::format::defer_fresh_triggers_active() {
-        crate::format::defer_sync_capture_ddl(table, sql);
+    if crate::format::defer_fresh_triggers_active_on(connection)? {
+        crate::format::defer_sync_capture_ddl(connection, table, &sql)?;
         return Ok(());
     }
     connection.execute_batch(&sql)?;
@@ -292,8 +292,8 @@ pub(crate) fn capture_artifact_acceptances(connection: &Connection) -> Result<()
            ON CONFLICT(kind, id) DO UPDATE SET mark = excluded.mark;
          END;"
     );
-    if crate::format::defer_fresh_triggers_active() {
-        crate::format::defer_sync_capture_ddl("artifact_acceptances", sql);
+    if crate::format::defer_fresh_triggers_active_on(connection)? {
+        crate::format::defer_sync_capture_ddl(connection, "artifact_acceptances", &sql)?;
         return Ok(());
     }
     connection.execute_batch(&sql)?;
@@ -319,8 +319,8 @@ pub(crate) fn migrate_agent_memory_capture(connection: &Connection) -> Result<()
          CREATE TRIGGER IF NOT EXISTS sync_capture_agent_memories_update AFTER UPDATE ON agent_memories
          WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old}{new} END;"
     );
-    if crate::format::defer_fresh_triggers_active() {
-        crate::format::defer_sync_capture_ddl("agent_memories", sql);
+    if crate::format::defer_fresh_triggers_active_on(connection)? {
+        crate::format::defer_sync_capture_ddl(connection, "agent_memories", &sql)?;
         return Ok(());
     }
     connection.execute_batch(&sql)?;
@@ -337,8 +337,8 @@ pub(crate) fn migrate_project_status_capture(connection: &Connection) -> Result<
          CREATE TRIGGER IF NOT EXISTS sync_capture_project_statuses_update AFTER UPDATE ON project_statuses
          WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old}{new} END;"
     );
-    if crate::format::defer_fresh_triggers_active() {
-        crate::format::defer_sync_capture_ddl("project_statuses", sql);
+    if crate::format::defer_fresh_triggers_active_on(connection)? {
+        crate::format::defer_sync_capture_ddl(connection, "project_statuses", &sql)?;
         return Ok(());
     }
     connection.execute_batch(&sql)?;
@@ -367,7 +367,7 @@ fn capture_tables(
     connection: &Connection,
     tables: &[(&str, RecordKind, &str)],
 ) -> Result<(), Error> {
-    let defer = crate::format::defer_fresh_triggers_active();
+    let defer = crate::format::defer_fresh_triggers_active_on(connection)?;
     for &(table, record, column) in tables {
         let kind = record.as_str();
         let (old, new) = (mark(kind, "OLD", column), mark(kind, "NEW", column));
@@ -380,7 +380,7 @@ fn capture_tables(
              WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old} END;"
         );
         if defer {
-            crate::format::defer_sync_capture_ddl(table, sql);
+            crate::format::defer_sync_capture_ddl(connection, table, &sql)?;
         } else {
             connection.execute_batch(&sql)?;
         }
@@ -396,8 +396,8 @@ pub(crate) fn migrate_record_origin_capture(connection: &Connection) -> Result<(
           AND EXISTS (SELECT 1 FROM portable_record_origins WHERE id = NEW.id)
          BEGIN {mark} END;"
     );
-    if crate::format::defer_fresh_triggers_active() {
-        crate::format::defer_sync_capture_ddl("record_origins", sql);
+    if crate::format::defer_fresh_triggers_active_on(connection)? {
+        crate::format::defer_sync_capture_ddl(connection, "record_origins", &sql)?;
         return Ok(());
     }
     connection.execute_batch(&sql)?;
@@ -412,7 +412,7 @@ pub(crate) fn migrate_record_origin_capture(connection: &Connection) -> Result<(
 /// `tickets` makes this trigger again, or a change to that column alone is not uploaded;
 /// a test checks it.
 pub(crate) fn migrate_unchanged_tickets(connection: &Connection) -> Result<(), Error> {
-    if crate::format::defer_sync_unchanged_tickets() {
+    if crate::format::defer_sync_unchanged_tickets(connection)? {
         return Ok(());
     }
     let mut statement = connection.prepare("SELECT name FROM pragma_table_info('tickets')")?;
@@ -442,8 +442,8 @@ pub(crate) fn migrate_source_observation_capture(connection: &Connection) -> Res
              OR OLD.external_updated_at IS NOT NEW.external_updated_at
          ) BEGIN {marks} END;"
     );
-    if crate::format::defer_fresh_triggers_active() {
-        crate::format::defer_sync_capture_ddl("source_observation", sql);
+    if crate::format::defer_fresh_triggers_active_on(connection)? {
+        crate::format::defer_sync_capture_ddl(connection, "source_observation", &sql)?;
         return Ok(());
     }
     connection.execute_batch(&sql)?;

@@ -126,7 +126,7 @@ pub(super) fn apply(
     ordered: &[&Migration],
     target: Option<&BTreeSet<String>>,
 ) -> Result<(), Error> {
-    let defer = super::defer_fresh_triggers_active();
+    let defer = super::defer_fresh_triggers_active_on(transaction)?;
     let applied = if defer {
         BTreeSet::new()
     } else {

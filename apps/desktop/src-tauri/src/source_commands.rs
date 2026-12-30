@@ -189,171 +189,18 @@ pub(super) struct SourceEntry {
 
 pub(super) type SourceRegistry = std::sync::Arc<ExtensionRegistry>;
 
-const REGISTRY_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
-
-#[derive(PartialEq, Eq)]
-struct ExtensionsDirStamp {
-    folder: std::path::PathBuf,
-    exists: bool,
-    dir_modified: Option<std::time::SystemTime>,
-    manifests: Vec<(std::ffi::OsString, u64, Option<std::time::SystemTime>)>,
-}
-
-struct CachedEngine {
-    registry_ptr: usize,
-    stamp: ExtensionsDirStamp,
-    engine: ticketd_core::source::Engine,
-    checked_at: std::time::Instant,
-}
-
-struct CachedStates {
-    registry_ptr: usize,
-    stamp: ExtensionsDirStamp,
-    states: Vec<ticketd_core::source::ExtensionState>,
-    checked_at: std::time::Instant,
-}
-
-#[derive(Default)]
-struct RegistryMetadataCache {
-    engine: Option<CachedEngine>,
-    states: Option<CachedStates>,
-}
-
-static REGISTRY_CACHE: std::sync::OnceLock<std::sync::Mutex<RegistryMetadataCache>> =
-    std::sync::OnceLock::new();
-
-fn registry_cache() -> &'static std::sync::Mutex<RegistryMetadataCache> {
-    REGISTRY_CACHE.get_or_init(|| std::sync::Mutex::new(RegistryMetadataCache::default()))
-}
-
-fn extensions_folder() -> Option<std::path::PathBuf> {
-    let workspace = ticketd_core::default_workspace_path().ok()?;
-    let folder = workspace
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."));
-    #[cfg(debug_assertions)]
-    {
-        Some(
-            std::env::var_os("TICKETD_SOURCE_EXTENSIONS_DIR")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| folder.join("extensions")),
-        )
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        Some(folder.join("extensions"))
-    }
-}
-
-fn read_extensions_stamp() -> Option<ExtensionsDirStamp> {
-    let folder = extensions_folder()?;
-    let metadata = match std::fs::metadata(&folder) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Some(ExtensionsDirStamp {
-                folder,
-                exists: false,
-                dir_modified: None,
-                manifests: Vec::new(),
-            });
-        }
-        Err(_) => return None,
-    };
-    let dir_modified = metadata.modified().ok();
-    let entries = std::fs::read_dir(&folder).ok()?;
-    let mut manifests = Vec::new();
-    for entry in entries {
-        let entry = entry.ok()?;
-        let name = entry.file_name();
-        if std::path::Path::new(&name)
-            .extension()
-            .is_some_and(|ext| ext == "json")
-        {
-            let file_meta = entry.metadata().ok()?;
-            manifests.push((name, file_meta.len(), file_meta.modified().ok()));
-        }
-    }
-    manifests.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    Some(ExtensionsDirStamp {
-        folder,
-        exists: true,
-        dir_modified,
-        manifests,
-    })
-}
-
-fn invalidate_registry_cache() {
-    let mut cache = registry_cache()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    cache.engine = None;
-    cache.states = None;
-}
-
 pub(crate) fn cached_engine(
     registry: &ExtensionRegistry,
 ) -> Result<ticketd_core::source::Engine, ticketd_core::source::SourceError> {
     crate::ensure_bundled_sources_installed();
-    let registry_ptr = std::ptr::from_ref(registry) as usize;
-    let stamp = read_extensions_stamp();
-    if let Some(stamp) = &stamp {
-        let cache = registry_cache()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some(entry) = &cache.engine
-            && entry.registry_ptr == registry_ptr
-            && entry.checked_at.elapsed() < REGISTRY_CACHE_TTL
-            && entry.stamp == *stamp
-        {
-            return Ok(entry.engine.clone());
-        }
-    }
-    let engine = registry.engine()?;
-    if let Some(stamp) = stamp {
-        let mut cache = registry_cache()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        cache.engine = Some(CachedEngine {
-            registry_ptr,
-            stamp,
-            engine: engine.clone(),
-            checked_at: std::time::Instant::now(),
-        });
-    }
-    Ok(engine)
+    registry.cached_engine()
 }
 
 fn cached_states(
     registry: &ExtensionRegistry,
 ) -> Result<Vec<ticketd_core::source::ExtensionState>, ticketd_core::source::SourceError> {
     crate::ensure_bundled_sources_installed();
-    let registry_ptr = std::ptr::from_ref(registry) as usize;
-    let stamp = read_extensions_stamp();
-    if let Some(stamp) = &stamp {
-        let cache = registry_cache()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some(entry) = &cache.states
-            && entry.registry_ptr == registry_ptr
-            && entry.checked_at.elapsed() < REGISTRY_CACHE_TTL
-            && entry.stamp == *stamp
-        {
-            return Ok(entry.states.clone());
-        }
-    }
-    let states = registry.states()?;
-    if let Some(stamp) = stamp {
-        let mut cache = registry_cache()
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        cache.states = Some(CachedStates {
-            registry_ptr,
-            stamp,
-            states: states.clone(),
-            checked_at: std::time::Instant::now(),
-        });
-    }
-    Ok(states)
+    registry.cached_states()
 }
 
 pub(super) async fn source_task<T: Send + 'static>(
@@ -375,10 +222,10 @@ pub(super) async fn source_task<T: Send + 'static>(
 fn list_sources(
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<Vec<SourceEntry>, SourceFailure> {
-    let workspace = open_workspace()?;
     let engine = cached_engine(&sources)?;
-    let saved = workspace.source_connections_with_presentation(&engine)?;
     let extensions = cached_states(&sources)?;
+    let workspace = open_workspace()?;
+    let saved = workspace.source_connections_with_presentation(&engine)?;
     let mut entries = Vec::new();
     for connector in engine.descriptions() {
         let provider = &connector.descriptor.provider;
@@ -467,7 +314,6 @@ fn source_extension_add(
     let registered = pending
         .approve(&sources, &token)
         .map_err(SourceFailure::from)?;
-    invalidate_registry_cache();
     wake::CHANGED.notify();
     Ok(registered)
 }
@@ -488,7 +334,6 @@ fn source_extension_remove(
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<(), SourceFailure> {
     sources.remove(&id).map_err(SourceFailure::from)?;
-    invalidate_registry_cache();
     wake::CHANGED.notify();
     Ok(())
 }
@@ -624,8 +469,8 @@ async fn save_source(
         );
     }
     source_task(sources, move |registry| {
-        let mut workspace = open_workspace()?;
         let engine = cached_engine(registry)?;
+        let mut workspace = open_workspace()?;
         let outcome = match connection {
             Some(id) => {
                 workspace.update_source_connection_for_provider(&engine, &provider, &id, &config)?
@@ -657,8 +502,9 @@ async fn add_source_connection(
         );
     }
     source_task(sources, move |registry| {
+        let engine = cached_engine(registry)?;
         let outcome = open_workspace()?.add_source_connection(
-            &cached_engine(registry)?,
+            &engine,
             &provider,
             Some(&connection),
             Some(&name),
@@ -677,11 +523,9 @@ async fn update_source_credentials(
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::SavedSource, SourceFailure> {
     source_task(sources, move |registry| {
-        let saved = open_workspace()?.update_source_credentials(
-            &cached_engine(registry)?,
-            &connection,
-            &credentials,
-        )?;
+        let engine = cached_engine(registry)?;
+        let saved =
+            open_workspace()?.update_source_credentials(&engine, &connection, &credentials)?;
         wake::CHANGED.notify();
         Ok(saved)
     })
@@ -806,7 +650,6 @@ async fn refresh_sources(
             if let Some(id) = id {
                 registry.retry(&id);
             }
-            invalidate_registry_cache();
         }
         let engine = cached_engine(registry)?;
         let engine = if let Some(control) = control {
@@ -861,13 +704,9 @@ fn preview_publication(
     destination: Option<String>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::PublicationPreview, SourceFailure> {
+    let engine = cached_engine(&sources)?;
     let workspace = open_workspace()?;
-    Ok(workspace.preview_publication(
-        &cached_engine(&sources)?,
-        &reference,
-        &provider,
-        destination.as_deref(),
-    )?)
+    Ok(workspace.preview_publication(&engine, &reference, &provider, destination.as_deref())?)
 }
 
 /// Publishes a local ticket once. The attempt is saved before the provider is called and
@@ -882,9 +721,10 @@ async fn publish_ticket(
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::PublishOutcome, SourceFailure> {
     source_task(sources, move |registry| {
+        let engine = cached_engine(registry)?;
         let mut workspace = open_workspace()?;
         Ok(workspace.publish_ticket(
-            &cached_engine(registry)?,
+            &engine,
             &reference,
             &ticketd_core::source::PublishOptions {
                 connection: Some(provider),
@@ -908,8 +748,9 @@ async fn review_publication(
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::PublicationReview, SourceFailure> {
     source_task(sources, move |registry| {
+        let engine = cached_engine(registry)?;
         let workspace = open_workspace()?;
-        Ok(workspace.review_publication(&cached_engine(registry)?, &reference, search)?)
+        Ok(workspace.review_publication(&engine, &reference, search)?)
     })
     .await
 }
@@ -924,9 +765,10 @@ async fn resolve_publication(
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::PublishOutcome, SourceFailure> {
     source_task(sources, move |registry| {
+        let engine = cached_engine(registry)?;
         let mut workspace = open_workspace()?;
         Ok(workspace.resolve_publication(
-            &cached_engine(registry)?,
+            &engine,
             &reference,
             &ticketd_core::source::ResolveOptions {
                 resolution,

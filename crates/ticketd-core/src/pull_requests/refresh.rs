@@ -1,9 +1,10 @@
 use std::{
     borrow::Borrow,
     collections::{BTreeMap, HashMap},
+    ffi::OsString,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError, Weak},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -27,9 +28,32 @@ use crate::{
 const REQUEST_SPACING: Duration = Duration::from_secs(3);
 const BURST: u32 = 4;
 const VERIFICATION_RETRY_INTERVAL: TimeDelta = TimeDelta::minutes(1);
+// Cap how long an idle PR schedule can short-circuit sidecar reads even when all
+// PRs are settled, so external CLI updates are always re-checked promptly.
+const MAX_IDLE_SCHEDULE_AGE: Duration = Duration::from_secs(30);
 
 type Fingerprint = [u8; 32];
 type SelectedCredentials = BTreeMap<Option<String>, Fingerprint>;
+
+#[derive(Clone, PartialEq, Eq)]
+struct SidecarStamp {
+    main: Option<(u64, Option<SystemTime>)>,
+    wal: Option<(u64, Option<SystemTime>)>,
+}
+
+fn sidecar_stamp(path: &Path) -> SidecarStamp {
+    let metadata = |candidate: &Path| {
+        std::fs::metadata(candidate)
+            .ok()
+            .map(|meta| (meta.len(), meta.modified().ok()))
+    };
+    let mut wal = OsString::from(path);
+    wal.push("-wal");
+    SidecarStamp {
+        main: metadata(path),
+        wal: metadata(Path::new(&wal)),
+    }
+}
 
 #[derive(Default)]
 struct Controls {
@@ -47,6 +71,8 @@ struct ScheduledPresentation {
 
 struct IdleSchedule {
     signature: Candidates,
+    selected: SelectedCredentials,
+    sidecar_stamp: SidecarStamp,
     observed_at: DateTime<Utc>,
     earliest_next_due_at: Option<DateTime<Utc>>,
 }
@@ -191,6 +217,7 @@ impl GithubPullRequestRefresher {
         )
     }
 
+    // Passes the pre-fetched snapshot, cache handle factory, and progress hook across the detached refresh path.
     #[allow(clippy::too_many_arguments)]
     fn tick_snapshot(
         &self,
@@ -207,23 +234,6 @@ impl GithubPullRequestRefresher {
             return Ok(false);
         }
         let now = self.now();
-        if foreground.is_none() {
-            let controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(presented) = controls.presented.get(&workspace_id)
-                && let Some(idle) = &presented.idle_schedule
-                && idle.signature == groups
-                && now >= idle.observed_at
-                && idle.earliest_next_due_at.is_none_or(|due| now < due)
-                && github.pull_request_shared_retry_until().is_none()
-                && presented.selected.as_ref().is_none_or(|selected| {
-                    selected.values().all(|fingerprint| {
-                        github.pull_request_retry_until(Some(fingerprint)).is_none()
-                    })
-                })
-            {
-                return Ok(false);
-            }
-        }
         let idle_signature = foreground.is_none().then(|| groups.clone());
         let mut changed = false;
         let mut selected = SelectedCredentials::new();
@@ -283,6 +293,47 @@ impl GithubPullRequestRefresher {
                 .filter_map(|slot| slot.into_inner().unwrap_or_else(PoisonError::into_inner))
                 .collect()
         };
+
+        // Only short-circuit sidecar SQLite reads after verifying current credentials,
+        // sidecar file metadata, and the bounded idle TTL.
+        if let Some(signature) = &idle_signature {
+            let mut current_selected = SelectedCredentials::new();
+            let mut resolved_all = true;
+            for group in &resolved {
+                if let Some((_, fingerprint)) = &group.credential {
+                    current_selected.insert(group.login.clone(), *fingerprint);
+                } else {
+                    resolved_all = false;
+                    break;
+                }
+            }
+            if resolved_all {
+                let max_idle_age = TimeDelta::from_std(MAX_IDLE_SCHEDULE_AGE)
+                    .unwrap_or_else(|_| TimeDelta::seconds(30));
+                let expected_stamp = {
+                    let controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
+                    controls
+                        .presented
+                        .get(&workspace_id)
+                        .and_then(|presented| presented.idle_schedule.as_ref())
+                        .filter(|idle| {
+                            idle.signature == *signature
+                                && idle.selected == current_selected
+                                && now >= idle.observed_at
+                                && now.signed_duration_since(idle.observed_at) < max_idle_age
+                                && idle.earliest_next_due_at.is_none_or(|due| now < due)
+                                && github.pull_request_shared_retry_until().is_none()
+                                && current_selected.values().all(|fingerprint| {
+                                    github.pull_request_retry_until(Some(fingerprint)).is_none()
+                                })
+                        })
+                        .map(|idle| idle.sidecar_stamp.clone())
+                };
+                if expected_stamp.is_some_and(|expected| expected == sidecar_stamp(&cache_path)) {
+                    return Ok(false);
+                }
+            }
+        }
 
         struct PinRefreshJob {
             login: Option<String>,
@@ -455,6 +506,9 @@ impl GithubPullRequestRefresher {
                 }
             }
         }
+        let current_sidecar_stamp =
+            (foreground.is_none() && all_credentials_resolved && !any_due && !changed)
+                .then(|| sidecar_stamp(&cache_path));
         // Compare the deadlines themselves so the same pause only wakes Evidence once.
         let mut controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
         let shared_retry_until = github.pull_request_shared_retry_until();
@@ -489,9 +543,13 @@ impl GithubPullRequestRefresher {
             && shared_retry_until.is_none()
             && presented.credential_retry_until.is_empty()
             && let Some(signature) = idle_signature
+            && let Some(selected) = presented.selected.clone()
+            && let Some(sidecar_stamp) = current_sidecar_stamp
         {
             presented.idle_schedule = Some(IdleSchedule {
                 signature,
+                selected,
+                sidecar_stamp,
                 observed_at: now,
                 earliest_next_due_at,
             });

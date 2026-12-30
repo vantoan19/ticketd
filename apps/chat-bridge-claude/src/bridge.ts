@@ -2218,6 +2218,7 @@ export function createBridge(deps: BridgeDeps) {
     }
     let out = "";
     let truncated = false;
+    const seen = new Set<object>();
 
     const append = (chunk: string) => {
       if (truncated) return;
@@ -2271,48 +2272,57 @@ export function createBridge(deps: BridgeDeps) {
           append(current ? "true" : "false");
           return;
         case "object": {
-          if (Array.isArray(current)) {
-            append("[");
-            for (let i = 0; i < current.length && !truncated; i += 1) {
-              if (i > 0) append(",");
-              const item: unknown = current[i];
-              if (
-                item === undefined ||
-                typeof item === "function" ||
-                typeof item === "symbol"
-              ) {
-                append("null");
-              } else {
-                write(item);
-              }
-            }
-            append("]");
+          if (seen.has(current)) {
+            appendString("[Circular]");
             return;
           }
-          if (isObject(current)) {
-            append("{");
-            let first = true;
-            for (const key of Object.keys(current)) {
-              if (truncated) break;
-              const entry = current[key];
-              if (
-                entry === undefined ||
-                typeof entry === "function" ||
-                typeof entry === "symbol"
-              ) {
-                continue;
+          seen.add(current);
+          try {
+            if (Array.isArray(current)) {
+              append("[");
+              for (let i = 0; i < current.length && !truncated; i += 1) {
+                if (i > 0) append(",");
+                const item: unknown = current[i];
+                if (
+                  item === undefined ||
+                  typeof item === "function" ||
+                  typeof item === "symbol"
+                ) {
+                  append("null");
+                } else {
+                  write(item);
+                }
               }
-              if (!first) append(",");
-              first = false;
-              appendString(key);
-              append(":");
-              write(entry);
+              append("]");
+              return;
             }
-            append("}");
+            if (isObject(current)) {
+              append("{");
+              let first = true;
+              for (const key of Object.keys(current)) {
+                if (truncated) break;
+                const entry = current[key];
+                if (
+                  entry === undefined ||
+                  typeof entry === "function" ||
+                  typeof entry === "symbol"
+                ) {
+                  continue;
+                }
+                if (!first) append(",");
+                first = false;
+                appendString(key);
+                append(":");
+                write(entry);
+              }
+              append("}");
+              return;
+            }
+            append("null");
             return;
+          } finally {
+            seen.delete(current);
           }
-          append("null");
-          return;
         }
         default:
           append("null");

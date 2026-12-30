@@ -153,6 +153,7 @@ fn completion_body(plan: &Plan, etags: &[String]) -> String {
 }
 
 impl S3Remote<'_> {
+    // Mirrors RemoteStorage::write_with_digest's parameters plus the already-measured payload size.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn write_in_parts(
         &self,

@@ -49,6 +49,9 @@ type BoardBoundsCache = {
   container: HTMLDivElement;
   scrollLeft: number;
   clientWidth: number;
+  clientHeight: number;
+  scrollWidth: number;
+  childElementCount: number;
   bounds: DOMRect;
   columns: CachedColumn[];
 };
@@ -94,11 +97,21 @@ export function useBoardDrag(workspace: TicketWorkspace) {
     }
 
     function readBoundsCache(container: HTMLDivElement): BoardBoundsCache {
+      const {
+        scrollLeft,
+        clientWidth,
+        clientHeight,
+        scrollWidth,
+        childElementCount,
+      } = container;
       if (
         boundsCache &&
         boundsCache.container === container &&
-        boundsCache.scrollLeft === container.scrollLeft &&
-        boundsCache.clientWidth === container.clientWidth
+        boundsCache.scrollLeft === scrollLeft &&
+        boundsCache.clientWidth === clientWidth &&
+        boundsCache.clientHeight === clientHeight &&
+        boundsCache.scrollWidth === scrollWidth &&
+        boundsCache.childElementCount === childElementCount
       ) {
         return boundsCache;
       }
@@ -124,8 +137,11 @@ export function useBoardDrag(workspace: TicketWorkspace) {
       }
       boundsCache = {
         container,
-        scrollLeft: container.scrollLeft,
-        clientWidth: container.clientWidth,
+        scrollLeft,
+        clientWidth,
+        clientHeight,
+        scrollWidth,
+        childElementCount,
         bounds,
         columns: cachedColumns,
       };

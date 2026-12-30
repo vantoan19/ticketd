@@ -1018,21 +1018,9 @@ impl Persistence {
                 return;
             }
             let initial = std::mem::take(&mut next_entries);
-            let span = initial.first().map_or_else(
-                || tracing::debug_span!(parent: None, "apply_chat_observations"),
-                |entry| {
-                    tracing::debug_span!(
-                        parent: None,
-                        "apply_chat_observations",
-                        chat_id = %entry.batch().chat_id,
-                        position = entry.position()
-                    )
-                },
-            );
             let persistence = self.clone();
-            let step = tokio::task::spawn_blocking(move || persistence.drain_batch(initial, epoch))
-                .instrument(span.clone())
-                .await;
+            let step =
+                tokio::task::spawn_blocking(move || persistence.drain_batch(initial, epoch)).await;
             let step = match step {
                 Ok(step) => step,
                 Err(error) => {
@@ -1044,19 +1032,28 @@ impl Persistence {
                 }
             };
             match step {
-                DrainStep::Done { confirmed } => {
+                DrainStep::Done { confirmed, span } => {
                     if confirmed && let Some(started) = waiting.take() {
-                        span.in_scope(|| {
+                        let log_resumed = || {
                             tracing::info!(
                                 wait_ms = started.elapsed().as_millis(),
                                 pending_batches = 0u64,
                                 "chat save resumed"
-                            )
-                        });
+                            );
+                        };
+                        if let Some(span) = span {
+                            span.in_scope(log_resumed);
+                        } else {
+                            log_resumed();
+                        }
                     }
                     return;
                 }
-                DrainStep::Continue { next, remaining } => {
+                DrainStep::Continue {
+                    next,
+                    remaining,
+                    span,
+                } => {
                     if let Some(started) = waiting.take() {
                         span.in_scope(|| {
                             tracing::info!(
@@ -1071,7 +1068,11 @@ impl Persistence {
                 DrainStep::PollLocked => {
                     sleep(WORKSPACE_RETRY).await;
                 }
-                DrainStep::ApplyLocked { entries, operation } => {
+                DrainStep::ApplyLocked {
+                    entries,
+                    operation,
+                    span,
+                } => {
                     {
                         let state = self.state();
                         if state.epoch != epoch {
@@ -1083,7 +1084,7 @@ impl Persistence {
                     next_entries = entries;
                     sleep(WORKSPACE_RETRY).await;
                 }
-                DrainStep::ConfirmLocked { entries } => {
+                DrainStep::ConfirmLocked { entries, span } => {
                     {
                         let state = self.state();
                         if state.epoch != epoch {
@@ -1104,8 +1105,12 @@ impl Persistence {
                         ApplyNext::Done => return,
                     }
                 }
-                DrainStep::Failed { operation, error } => {
-                    span.in_scope(|| match operation {
+                DrainStep::Failed {
+                    operation,
+                    error,
+                    span,
+                } => {
+                    let log_failure = || match operation {
                         "poll" => tracing::error!(
                             error_kind = error.diagnostic_name(),
                             "chat backlog could not be read"
@@ -1119,7 +1124,12 @@ impl Persistence {
                             error_kind = error.diagnostic_name(),
                             "chat save failed"
                         ),
-                    });
+                    };
+                    if let Some(span) = span {
+                        span.in_scope(log_failure);
+                    } else {
+                        log_failure();
+                    }
                     let mut state = self.state();
                     if state.epoch == epoch {
                         self.fail(&mut state, error.to_string());
@@ -1136,7 +1146,10 @@ impl Persistence {
         } else {
             let store = self.store();
             if !self.continue_drain(epoch) {
-                return DrainStep::Done { confirmed: false };
+                return DrainStep::Done {
+                    confirmed: false,
+                    span: None,
+                };
             }
             match store.peek_batch(MAX_DRAIN_BATCH_ENTRIES, MAX_DRAIN_BATCH_BYTES) {
                 Ok(entries) if !entries.is_empty() => entries,
@@ -1144,7 +1157,10 @@ impl Persistence {
                     // Serialize the idle transition with acceptance, so a newly
                     // accepted batch always sees a drain running or starts one.
                     self.state().draining = false;
-                    return DrainStep::Done { confirmed: false };
+                    return DrainStep::Done {
+                        confirmed: false,
+                        span: None,
+                    };
                 }
                 Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
                     return DrainStep::PollLocked;
@@ -1153,103 +1169,142 @@ impl Persistence {
                     return DrainStep::Failed {
                         operation: "poll",
                         error,
+                        span: None,
                     };
                 }
             }
         };
-        let mut workspace = match (self.open)() {
-            Ok(workspace) => workspace,
-            Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
-                return DrainStep::ApplyLocked {
-                    entries,
-                    operation: "checkout",
-                };
-            }
-            Err(error) => {
-                return DrainStep::Failed {
-                    operation: "checkout",
-                    error,
-                };
-            }
+        let Some(first) = entries.first() else {
+            return DrainStep::Done {
+                confirmed: false,
+                span: None,
+            };
         };
-        if !self.continue_drain(epoch) {
-            return DrainStep::Done { confirmed: false };
-        }
-        let replies =
-            match PendingObservation::apply_batch(&entries, &mut workspace, &self.lifecycle) {
-                Ok(replies) => replies,
+        let span = tracing::debug_span!(
+            parent: None,
+            "apply_chat_observations",
+            chat_id = %first.batch().chat_id,
+            position = first.position()
+        );
+        span.clone().in_scope(|| {
+            let mut workspace = match (self.open)() {
+                Ok(workspace) => workspace,
                 Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
                     return DrainStep::ApplyLocked {
                         entries,
-                        operation: "apply",
+                        operation: "checkout",
+                        span,
                     };
                 }
                 Err(error) => {
                     return DrainStep::Failed {
-                        operation: "apply",
+                        operation: "checkout",
                         error,
+                        span: Some(span),
                     };
                 }
             };
-        drop(workspace);
-        {
-            let mut state = self.state();
-            if state.epoch != epoch {
-                return DrainStep::Done { confirmed: false };
-            }
-            for (id, accepted) in replies {
-                if let Some(pending) = state.sub_agent_replies.remove(&id) {
-                    let _ = pending.reply.send(Ok(accepted));
-                }
-            }
-        }
-        let last_position = entries.last().map_or(0, PendingObservation::position);
-        let (more, remaining, next) = {
-            let mut store = self.store();
             if !self.continue_drain(epoch) {
-                return DrainStep::Done { confirmed: false };
-            }
-            if let Err(error) = store.committed_batch(&entries) {
-                if error.kind() == FailureKind::WorkspaceLocked {
-                    return DrainStep::ConfirmLocked { entries };
-                }
-                return DrainStep::Failed {
-                    operation: "confirm",
-                    error,
+                return DrainStep::Done {
+                    confirmed: false,
+                    span: Some(span),
                 };
             }
-            // An append updates accepted and starts the drain under `state`.
-            // Holding `store` serializes the idle transition, and releasing
-            // `state` before peeking keeps SQLite calls off the state lock.
-            let (more, remaining) = {
+            let replies =
+                match PendingObservation::apply_batch(&entries, &mut workspace, &self.lifecycle) {
+                    Ok(replies) => replies,
+                    Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
+                        return DrainStep::ApplyLocked {
+                            entries,
+                            operation: "apply",
+                            span,
+                        };
+                    }
+                    Err(error) => {
+                        return DrainStep::Failed {
+                            operation: "apply",
+                            error,
+                            span: Some(span),
+                        };
+                    }
+                };
+            drop(workspace);
+            {
                 let mut state = self.state();
                 if state.epoch != epoch {
-                    return DrainStep::Done { confirmed: true };
+                    return DrainStep::Done {
+                        confirmed: false,
+                        span: Some(span),
+                    };
                 }
-                let more = state.accepted > last_position && !state.drain_paused;
-                let remaining = state.accepted.saturating_sub(last_position);
-                state.draining = more;
-                self.confirmation.send_modify(|report| {
-                    report.committed = last_position;
-                    report.waiting_for_workspace = false;
-                    report.failure = None;
-                });
-                (more, remaining)
+                for (id, accepted) in replies {
+                    if let Some(pending) = state.sub_agent_replies.remove(&id) {
+                        let _ = pending.reply.send(Ok(accepted));
+                    }
+                }
+            }
+            let last_position = entries.last().map_or(0, PendingObservation::position);
+            let (more, remaining, next) = {
+                let mut store = self.store();
+                if !self.continue_drain(epoch) {
+                    return DrainStep::Done {
+                        confirmed: false,
+                        span: Some(span),
+                    };
+                }
+                if let Err(error) = store.committed_batch(&entries) {
+                    if error.kind() == FailureKind::WorkspaceLocked {
+                        return DrainStep::ConfirmLocked { entries, span };
+                    }
+                    return DrainStep::Failed {
+                        operation: "confirm",
+                        error,
+                        span: Some(span),
+                    };
+                }
+                // An append updates accepted and starts the drain under `state`.
+                // Holding `store` serializes the idle transition, and releasing
+                // `state` before peeking keeps SQLite calls off the state lock.
+                let (more, remaining) = {
+                    let mut state = self.state();
+                    if state.epoch != epoch {
+                        return DrainStep::Done {
+                            confirmed: true,
+                            span: Some(span),
+                        };
+                    }
+                    let more = state.accepted > last_position && !state.drain_paused;
+                    let remaining = state.accepted.saturating_sub(last_position);
+                    state.draining = more;
+                    self.confirmation.send_modify(|report| {
+                        report.committed = last_position;
+                        report.waiting_for_workspace = false;
+                        report.failure = None;
+                    });
+                    (more, remaining)
+                };
+                let next = if more {
+                    store
+                        .peek_batch(MAX_DRAIN_BATCH_ENTRIES, MAX_DRAIN_BATCH_BYTES)
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                (more, remaining, next)
             };
-            let next = if more {
-                store
-                    .peek_batch(MAX_DRAIN_BATCH_ENTRIES, MAX_DRAIN_BATCH_BYTES)
-                    .unwrap_or_default()
+            if !more {
+                DrainStep::Done {
+                    confirmed: true,
+                    span: Some(span),
+                }
             } else {
-                Vec::new()
-            };
-            (more, remaining, next)
-        };
-        if !more {
-            DrainStep::Done { confirmed: true }
-        } else {
-            DrainStep::Continue { next, remaining }
-        }
+                DrainStep::Continue {
+                    next,
+                    remaining,
+                    span,
+                }
+            }
+        })
     }
 
     pub(crate) fn needs_rebind(&self) -> Result<bool, Error> {
@@ -1459,22 +1514,27 @@ impl Persistence {
 enum DrainStep {
     Done {
         confirmed: bool,
+        span: Option<tracing::Span>,
     },
     Continue {
         next: Vec<PendingObservation>,
         remaining: u64,
+        span: tracing::Span,
     },
     PollLocked,
     ApplyLocked {
         entries: Vec<PendingObservation>,
         operation: &'static str,
+        span: tracing::Span,
     },
     ConfirmLocked {
         entries: Vec<PendingObservation>,
+        span: tracing::Span,
     },
     Failed {
         operation: &'static str,
         error: Error,
+        span: Option<tracing::Span>,
     },
 }
 

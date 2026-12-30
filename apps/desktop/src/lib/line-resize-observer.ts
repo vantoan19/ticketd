@@ -6,19 +6,35 @@ type RefitEntry =
 
 // A single observer serves the measured lines of a list or board.
 let lines: ResizeObserver | null = null;
-const refits = new Map<Element, RefitEntry>();
+let observerCtor: typeof ResizeObserver | null = null;
+const refits = new Map<Element, Set<RefitEntry>>();
+
+function disconnectObserver() {
+  if (typeof lines?.disconnect === "function") {
+    lines.disconnect();
+  }
+  lines = null;
+  observerCtor = null;
+}
 
 function ensureObserver() {
-  lines ??= new ResizeObserver((entries) => {
+  if (lines && observerCtor === globalThis.ResizeObserver) {
+    return lines;
+  }
+  disconnectObserver();
+  observerCtor = globalThis.ResizeObserver;
+  lines = new ResizeObserver((entries) => {
     const twoPhaseDue = new Set<() => (() => void) | void>();
     const syncDue = new Set<() => void>();
     // A line hidden with its page keeps its fit for the next visit.
     for (const { target } of entries) {
       if (isContentVisibilityHidden(target)) continue;
-      const entry = refits.get(target);
-      if (!entry) continue;
-      if (entry.twoPhase) twoPhaseDue.add(entry.run);
-      else syncDue.add(entry.run);
+      const set = refits.get(target);
+      if (!set) continue;
+      for (const entry of set) {
+        if (entry.twoPhase) twoPhaseDue.add(entry.run);
+        else syncDue.add(entry.run);
+      }
     }
     if (twoPhaseDue.size === 0 && syncDue.size === 0) return;
 
@@ -36,17 +52,37 @@ function ensureObserver() {
       for (const run of syncDue) run();
     });
   });
+  for (const element of refits.keys()) {
+    lines.observe(element);
+  }
   return lines;
 }
 
-export function observeMeasuredLine(line: Element, fit: () => void) {
+function subscribeLine(line: Element, entry: RefitEntry) {
   const observer = ensureObserver();
-  refits.set(line, { twoPhase: false, run: fit });
-  observer.observe(line);
+  let set = refits.get(line);
+  if (!set) {
+    set = new Set();
+    refits.set(line, set);
+    observer.observe(line);
+  }
+  set.add(entry);
   return () => {
-    refits.delete(line);
-    lines?.unobserve(line);
+    const current = refits.get(line);
+    if (!current) return;
+    current.delete(entry);
+    if (current.size === 0) {
+      refits.delete(line);
+      lines?.unobserve(line);
+      if (refits.size === 0) {
+        disconnectObserver();
+      }
+    }
   };
+}
+
+export function observeMeasuredLine(line: Element, fit: () => void) {
+  return subscribeLine(line, { twoPhase: false, run: fit });
 }
 
 /**
@@ -58,13 +94,7 @@ export function observeMeasuredLineTwoPhase(
   line: Element,
   measure: () => (() => void) | void,
 ) {
-  const observer = ensureObserver();
-  refits.set(line, { twoPhase: true, run: measure });
-  observer.observe(line);
-  return () => {
-    refits.delete(line);
-    lines?.unobserve(line);
-  };
+  return subscribeLine(line, { twoPhase: true, run: measure });
 }
 
 /** Whether the browser skips this row (`content-visibility: auto`). Measuring one lays it

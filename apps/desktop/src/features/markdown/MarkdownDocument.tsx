@@ -685,6 +685,13 @@ let trashedCacheRevision: number | undefined;
 const trashedCache = new Map<string, Promise<boolean>>();
 const trashedInFlight = new Map<string, Promise<boolean>>();
 
+// eslint-disable-next-line react-refresh/only-export-components
+export function clearTrashedDocumentCache() {
+  trashedCacheRevision = undefined;
+  trashedCache.clear();
+  trashedInFlight.clear();
+}
+
 function documentTrashed(
   id: string,
   revision: number | undefined,
@@ -697,20 +704,20 @@ function documentTrashed(
     const cached = trashedCache.get(id);
     if (cached) return cached;
     if (trashedCache.size >= 256) trashedCache.clear();
-    const request = Promise.resolve(documents.show(id)).then(
-      (document) => document?.trashed === true,
-      () => false,
-    );
+    const request = Promise.resolve(documents.show(id))
+      .then((document) => document?.trashed === true)
+      .catch(() => {
+        if (trashedCache.get(id) === request) trashedCache.delete(id);
+        return false;
+      });
     trashedCache.set(id, request);
     return request;
   }
   const pending = trashedInFlight.get(id);
   if (pending) return pending;
   const request = Promise.resolve(documents.show(id))
-    .then(
-      (document) => document?.trashed === true,
-      () => false,
-    )
+    .then((document) => document?.trashed === true)
+    .catch(() => false)
     .finally(() => {
       if (trashedInFlight.get(id) === request) trashedInFlight.delete(id);
     });

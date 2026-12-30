@@ -230,11 +230,29 @@ const bootHarnessInfoSchema = g.object({
   ),
 });
 
+type RequiredChatClient = Required<ChatClient>;
+
+type SyncSubscriptionKey = {
+  [K in keyof ChatClient]-?: NonNullable<ChatClient[K]> extends (
+    ...args: never[]
+  ) => () => void
+    ? K
+    : never;
+}[keyof ChatClient];
+
+type AsyncChatMethodKey = {
+  [K in keyof ChatClient]-?: NonNullable<ChatClient[K]> extends (
+    ...args: never[]
+  ) => Promise<unknown>
+    ? K
+    : never;
+}[keyof ChatClient];
+
 const LAZY_SYNC_SUBSCRIPTIONS = [
   "onHarnessSnapshot",
   "onHarnessReadiness",
   "onDroppedFiles",
-] as const;
+] as const satisfies readonly SyncSubscriptionKey[];
 
 const LAZY_ASYNC_METHODS = [
   "listChats",
@@ -320,7 +338,70 @@ const LAZY_ASYNC_METHODS = [
   "readThrough",
   "setMuted",
   "setPinned",
-] as const;
+] as const satisfies readonly AsyncChatMethodKey[];
+
+type LazySyncSubscriptionKey = (typeof LAZY_SYNC_SUBSCRIPTIONS)[number];
+type LazyAsyncMethodKey = (typeof LAZY_ASYNC_METHODS)[number];
+type EagerChatMethodKey = Exclude<
+  keyof ChatClient,
+  LazySyncSubscriptionKey | LazyAsyncMethodKey
+>;
+
+function buildLazySyncSubscriptions(
+  getFullSync: () => ChatClient | null,
+  loadFull: () => Promise<ChatClient>,
+): Pick<RequiredChatClient, LazySyncSubscriptionKey> {
+  const subs = {} as Pick<RequiredChatClient, LazySyncSubscriptionKey>;
+  for (const prop of LAZY_SYNC_SUBSCRIPTIONS) {
+    subs[prop] = ((...args: unknown[]) => {
+      const sync = getFullSync();
+      if (sync) {
+        const fn = sync[prop] as
+          ((...callArgs: unknown[]) => () => void) | undefined;
+        return fn ? fn(...args) : () => {};
+      }
+      let cancelled = false;
+      let unsubscribe: (() => void) | undefined;
+      void loadFull().then(
+        (full) => {
+          if (cancelled) return;
+          const fn = full[prop] as
+            ((...callArgs: unknown[]) => () => void) | undefined;
+          unsubscribe = fn?.(...args);
+        },
+        (error: unknown) => {
+          console.error(`Failed to load chat client for ${prop}:`, error);
+        },
+      );
+      return () => {
+        cancelled = true;
+        unsubscribe?.();
+      };
+    }) as never;
+  }
+  return subs;
+}
+
+function buildLazyAsyncMethods(
+  getFullSync: () => ChatClient | null,
+  loadFull: () => Promise<ChatClient>,
+): Pick<RequiredChatClient, LazyAsyncMethodKey> {
+  const methods = {} as Pick<RequiredChatClient, LazyAsyncMethodKey>;
+  for (const prop of LAZY_ASYNC_METHODS) {
+    methods[prop] = ((...args: unknown[]) => {
+      const sync = getFullSync();
+      if (sync) {
+        const fn = sync[prop] as (...callArgs: unknown[]) => unknown;
+        return fn(...args);
+      }
+      return loadFull().then((full) => {
+        const fn = full[prop] as (...callArgs: unknown[]) => unknown;
+        return fn(...args);
+      });
+    }) as never;
+  }
+  return methods;
+}
 
 let fullHostModule: typeof import("./host-client-full") | null = null;
 let loadingFullHostModule: Promise<typeof import("./host-client-full")> | null =
@@ -420,34 +501,28 @@ export function createHostChatClient(
     return loadingFull;
   }
 
-  const client: Record<string, unknown> = {
+  const eager: Pick<RequiredChatClient, EagerChatMethodKey> = {
     overview: async () => chatOverviewSchema.parse(await call("chat_overview")),
-    subscribeOverview: (
-      listener: Parameters<ChatClient["subscribeOverview"]>[0],
-    ) => subscribeTo("chat-overview", chatOverviewSchema, listener),
+    subscribeOverview: (listener) =>
+      subscribeTo("chat-overview", chatOverviewSchema, listener),
     listAttentionChats: async (): Promise<AttentionChats> =>
       bootAttentionChatsSchema.parse(await call("chat_list_attention")),
     harnessCatalog: async (): Promise<HarnessInfo[]> =>
       g.array(bootHarnessInfoSchema).parse(await call("chat_harness_catalog")),
-    linkedTo: async (link: Parameters<ChatClient["linkedTo"]>[0]) =>
+    linkedTo: async (link) =>
       g
         .array(bootChatSummarySchema)
         .parse(await call("chat_linked_to", { link })),
-    ticketAgents: async (ticketId: string) =>
+    ticketAgents: async (ticketId) =>
       ticketAgentsSchema.parse(await call("chat_ticket_agents", { ticketId })),
-    dismissTicketWork: (id: string) => run("chat_dismiss_ticket_work", { id }),
-    onOpenRequested: (listener: Parameters<ChatClient["onOpenRequested"]>[0]) =>
+    dismissTicketWork: (id) => run("chat_dismiss_ticket_work", { id }),
+    onOpenRequested: (listener) =>
       subscribeTo("chat-open-requested", openRequestSchema, listener),
-    onQuitRequested: (listener: Parameters<ChatClient["onQuitRequested"]>[0]) =>
+    onQuitRequested: (listener) =>
       subscribeTo("chat-quit-requested", stoppingSchema, listener),
-    answerQuit: (quit: boolean) => run("chat_answer_quit", { quit }),
-    setNotify: (enabled: boolean) => run("chat_set_notify", { enabled }),
-    subscribe: (
-      id: string,
-      cursor: number,
-      listener: Parameters<ChatClient["subscribe"]>[2],
-      signal?: AbortSignal,
-    ) => {
+    answerQuit: (quit) => run("chat_answer_quit", { quit }),
+    setNotify: (enabled) => run("chat_set_notify", { enabled }),
+    subscribe: (id, cursor, listener, signal) => {
       const sync = getFullSync();
       if (sync) {
         return sync.subscribe(id, cursor, listener, signal);
@@ -459,7 +534,9 @@ export function createHostChatClient(
           if (cancelled) return;
           unsubscribe = full.subscribe(id, cursor, listener, signal);
         },
-        () => {},
+        (error: unknown) => {
+          console.error("Failed to load chat client for subscribe:", error);
+        },
       );
       return () => {
         cancelled = true;
@@ -468,43 +545,11 @@ export function createHostChatClient(
     },
   };
 
-  for (const prop of LAZY_SYNC_SUBSCRIPTIONS) {
-    client[prop] = (...args: unknown[]) => {
-      const sync = getFullSync();
-      if (sync) {
-        const fn = sync[prop] as (...callArgs: unknown[]) => () => void;
-        return fn(...args);
-      }
-      let cancelled = false;
-      let unsubscribe: (() => void) | undefined;
-      void loadFull().then(
-        (full) => {
-          if (cancelled) return;
-          const fn = full[prop] as (...callArgs: unknown[]) => () => void;
-          unsubscribe = fn(...args);
-        },
-        () => {},
-      );
-      return () => {
-        cancelled = true;
-        unsubscribe?.();
-      };
-    };
-  }
+  const client: RequiredChatClient = {
+    ...buildLazySyncSubscriptions(getFullSync, loadFull),
+    ...buildLazyAsyncMethods(getFullSync, loadFull),
+    ...eager,
+  };
 
-  for (const prop of LAZY_ASYNC_METHODS) {
-    client[prop] = (...args: unknown[]) => {
-      const sync = getFullSync();
-      if (sync) {
-        const fn = sync[prop] as (...callArgs: unknown[]) => unknown;
-        return fn(...args);
-      }
-      return loadFull().then((full) => {
-        const fn = full[prop] as (...callArgs: unknown[]) => unknown;
-        return fn(...args);
-      });
-    };
-  }
-
-  return client as unknown as ChatClient;
+  return client;
 }

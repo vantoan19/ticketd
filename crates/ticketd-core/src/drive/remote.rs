@@ -688,6 +688,7 @@ impl<'a> DriveRemote<'a> {
     /// request, anything else through a resumable session. An update always takes a
     /// session: repeated in one request it could store a second revision, and
     /// `replaced_revision` would then miss what another device wrote before the first.
+    // Internal multipart/resumable upload helper forwarding Drive request parameters plus optional preloaded bytes.
     #[allow(clippy::too_many_arguments)]
     fn upload(
         &self,
@@ -776,6 +777,7 @@ impl<'a> DriveRemote<'a> {
         self.entry(&stored.id)?.ok_or_else(unreadable)
     }
 
+    // Mirrors RemoteStorage::write_with_digest's parameters for Drive's shared create/update write path.
     #[allow(clippy::too_many_arguments)]
     fn write_inner(
         &self,
@@ -1210,6 +1212,7 @@ impl RemoteStorage for DriveRemote<'_> {
         self.write_inner(folder, key, name, expected, content, None, None)
     }
 
+    // Signature fixed by the RemoteStorage::write_with_digest trait method.
     #[allow(clippy::too_many_arguments)]
     fn write_with_digest(
         &self,

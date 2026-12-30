@@ -93,7 +93,8 @@ fn git_command(folder: &Path) -> Command {
     command
         .current_dir(folder)
         .stdin(Stdio::null())
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C");
     for name in INHERITED_GIT_ENV {
         command.env_remove(name);
     }
@@ -124,6 +125,11 @@ fn command_error(prefix: &str, output: &Output) -> String {
     } else {
         format!("{prefix}: {detail}")
     }
+}
+
+fn stderr_indicates_non_worktree(stderr: &[u8]) -> bool {
+    let lower = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    lower.contains("not a git repository") || lower.contains("must be run in a work tree")
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -328,8 +334,7 @@ pub fn git_status_in_dir(folder: &Path) -> Result<ChatGitStatus, ChatFailure> {
     };
     let status_out = run_git(folder, &["status", "--porcelain=v2", "--branch", "-z"])?;
     if !status_out.status.success() {
-        let stderr = String::from_utf8_lossy(&status_out.stderr);
-        if stderr.to_ascii_lowercase().contains("not a git repository") {
+        if stderr_indicates_non_worktree(&status_out.stderr) {
             return Ok(ChatGitStatus::non_git());
         }
         return Err(git_failure(command_error(
@@ -410,8 +415,7 @@ pub fn git_commit_in_dir(folder: &Path, message: &str) -> Result<ChatGitCommitRe
     }
     let pre_status = run_git(folder, &["status", "--porcelain=v2", "-z"])?;
     if !pre_status.status.success() {
-        let stderr = String::from_utf8_lossy(&pre_status.stderr);
-        if stderr.to_ascii_lowercase().contains("not a git repository") {
+        if stderr_indicates_non_worktree(&pre_status.stderr) {
             return Err(git_failure("This folder is not a Git repository."));
         }
         return Err(git_failure(command_error(
@@ -508,8 +512,7 @@ pub fn resolve_pr_url_in_dir(
             Branch::Unreadable => {
                 let sym = run_git(folder, &["symbolic-ref", "--short", "-q", "HEAD"])?;
                 if !sym.status.success() {
-                    let stderr = String::from_utf8_lossy(&sym.stderr);
-                    if stderr.to_ascii_lowercase().contains("not a git repository") {
+                    if stderr_indicates_non_worktree(&sym.stderr) {
                         return Err(git_failure("This folder is not a Git repository."));
                     }
                     return Err(git_failure(
@@ -527,8 +530,7 @@ pub fn resolve_pr_url_in_dir(
 
     let remote_out = run_git(folder, &["remote", "get-url", "origin"])?;
     if !remote_out.status.success() {
-        let stderr = String::from_utf8_lossy(&remote_out.stderr);
-        if stderr.to_ascii_lowercase().contains("not a git repository") {
+        if stderr_indicates_non_worktree(&remote_out.stderr) {
             return Err(git_failure("This folder is not a Git repository."));
         }
         return Err(git_failure(

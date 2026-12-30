@@ -24,13 +24,9 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io::Cursor,
-    sync::{
-        Mutex, OnceLock, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
 };
 
-use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -84,49 +80,12 @@ const RESTORE_PAIR: [&str; 2] = ["duplicate_restore", DUPLICATE_RESTORE_PROJECT_
 const STATUS_CHOICE: &str = "Status ";
 const PROJECT_STATUS_CHOICE: &str = "Project status ";
 
-const CLEAN_UPLOAD_WATERMARK_LIMIT: usize = 64;
-
 #[derive(Clone, PartialEq, Eq)]
-struct CleanUploadWatermark {
+pub(crate) struct CleanUploadWatermark {
     folder: String,
     data_version: i64,
     schema_version: i64,
     total_changes: i64,
-}
-
-pub(super) struct CleanUploadToken {
-    conn_id: u64,
-    watermark: CleanUploadWatermark,
-}
-
-static NEXT_CONNECTION_WATERMARK_ID: AtomicU64 = AtomicU64::new(1);
-static CLEAN_UPLOAD_WATERMARKS: OnceLock<Mutex<HashMap<u64, CleanUploadWatermark>>> =
-    OnceLock::new();
-
-fn clean_upload_watermarks() -> &'static Mutex<HashMap<u64, CleanUploadWatermark>> {
-    CLEAN_UPLOAD_WATERMARKS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn connection_watermark_id(connection: &Connection, create: bool) -> Option<u64> {
-    if let Ok(id) = connection.query_row("SELECT ticketd_sync_conn_id()", [], |row| {
-        row.get::<_, i64>(0)
-    }) {
-        return u64::try_from(id).ok();
-    }
-    if !create {
-        return None;
-    }
-    let id = NEXT_CONNECTION_WATERMARK_ID.fetch_add(1, Ordering::Relaxed);
-    let id_i64 = i64::try_from(id).ok()?;
-    connection
-        .create_scalar_function(
-            "ticketd_sync_conn_id",
-            0,
-            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-            move |_| Ok(id_i64),
-        )
-        .ok()?;
-    Some(id)
 }
 
 fn connection_db_stamp(connection: &Connection) -> Result<(i64, i64, i64), Error> {
@@ -139,119 +98,70 @@ fn connection_db_stamp(connection: &Connection) -> Result<(i64, i64, i64), Error
     Ok((data_version, schema_version, total_changes))
 }
 
-fn clean_upload_watermark_matches(connection: &Connection, folder: &str) -> Result<bool, Error> {
-    if clean_upload_watermarks()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_empty()
-    {
-        return Ok(false);
-    }
-    let Some(conn_id) = connection_watermark_id(connection, false) else {
+fn clean_upload_watermark_matches(
+    connection: &Connection,
+    slot: &Option<CleanUploadWatermark>,
+    folder: &str,
+) -> Result<bool, Error> {
+    let Some(entry) = slot.as_ref() else {
         return Ok(false);
     };
+    if entry.folder != folder {
+        return Ok(false);
+    }
     let (data_version, schema_version, total_changes) = connection_db_stamp(connection)?;
-    let watermarks = clean_upload_watermarks()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    Ok(watermarks.get(&conn_id).is_some_and(|entry| {
-        entry.folder == folder
-            && entry.data_version == data_version
-            && entry.schema_version == schema_version
-            && entry.total_changes == total_changes
-    }))
+    Ok(entry.data_version == data_version
+        && entry.schema_version == schema_version
+        && entry.total_changes == total_changes)
 }
 
-fn record_clean_upload_watermark(connection: &Connection, folder: &str) -> Result<(), Error> {
-    let Some(conn_id) = connection_watermark_id(connection, true) else {
-        return Ok(());
-    };
+fn record_clean_upload_watermark(
+    connection: &Connection,
+    slot: &mut Option<CleanUploadWatermark>,
+    folder: &str,
+) -> Result<(), Error> {
     let (data_version, schema_version, total_changes) = connection_db_stamp(connection)?;
-    let mut watermarks = clean_upload_watermarks()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    if watermarks.len() >= CLEAN_UPLOAD_WATERMARK_LIMIT && !watermarks.contains_key(&conn_id) {
-        watermarks.clear();
-    }
-    watermarks.insert(
-        conn_id,
-        CleanUploadWatermark {
-            folder: folder.to_owned(),
-            data_version,
-            schema_version,
-            total_changes,
-        },
-    );
+    *slot = Some(CleanUploadWatermark {
+        folder: folder.to_owned(),
+        data_version,
+        schema_version,
+        total_changes,
+    });
     Ok(())
 }
 
-pub(super) fn matching_clean_upload_watermark(connection: &Connection) -> Option<CleanUploadToken> {
-    if clean_upload_watermarks()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_empty()
-    {
-        return None;
-    }
-    let conn_id = connection_watermark_id(connection, false)?;
-    let (data_version, schema_version, total_changes) = connection_db_stamp(connection).ok()?;
-    let mut watermarks = clean_upload_watermarks()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    if let Some(existing) = watermarks.get(&conn_id)
+pub(super) fn matching_clean_upload_watermark(
+    connection: &Connection,
+    slot: &mut Option<CleanUploadWatermark>,
+) -> Option<CleanUploadWatermark> {
+    let existing = slot.as_ref()?;
+    if let Ok((data_version, schema_version, total_changes)) = connection_db_stamp(connection)
         && existing.data_version == data_version
         && existing.schema_version == schema_version
         && existing.total_changes == total_changes
     {
-        return Some(CleanUploadToken {
-            conn_id,
-            watermark: existing.clone(),
-        });
+        return slot.clone();
     }
-    watermarks.remove(&conn_id);
+    *slot = None;
     None
 }
 
 pub(super) fn advance_clean_upload_watermark(
     connection: &Connection,
-    token: Option<CleanUploadToken>,
+    slot: &mut Option<CleanUploadWatermark>,
+    token: Option<CleanUploadWatermark>,
 ) {
-    if let Some(token) = token {
-        if let Ok((data_version, schema_version, total_changes)) = connection_db_stamp(connection)
-            && data_version == token.watermark.data_version
-            && schema_version == token.watermark.schema_version
-        {
-            let mut watermarks = clean_upload_watermarks()
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if watermarks.len() >= CLEAN_UPLOAD_WATERMARK_LIMIT
-                && !watermarks.contains_key(&token.conn_id)
-            {
-                watermarks.clear();
-            }
-            watermarks.insert(
-                token.conn_id,
-                CleanUploadWatermark {
-                    total_changes,
-                    ..token.watermark
-                },
-            );
-            return;
-        }
-        clean_upload_watermarks()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&token.conn_id);
-    } else if !clean_upload_watermarks()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_empty()
-        && let Some(conn_id) = connection_watermark_id(connection, false)
+    if let Some(watermark) = token
+        && let Ok((data_version, schema_version, total_changes)) = connection_db_stamp(connection)
+        && data_version == watermark.data_version
+        && schema_version == watermark.schema_version
     {
-        clean_upload_watermarks()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&conn_id);
+        *slot = Some(CleanUploadWatermark {
+            total_changes,
+            ..watermark
+        });
+    } else {
+        *slot = None;
     }
 }
 
@@ -3165,6 +3075,7 @@ impl Workspace {
     }
 
     /// Fetch the files of a batch at once, then merge them in their order.
+    // Borrows disjoint per-run batch accumulators alongside the remote handle without bundling transient mutable state.
     #[allow(clippy::too_many_arguments)]
     fn download_batch(
         &mut self,
@@ -3644,6 +3555,7 @@ impl Workspace {
 
     /// Merge one downloaded file into the Workspace and remember it as the
     /// last-synced copy. Returns how many fields newly need review.
+    // Passes disjoint incoming record data and mutable merge accumulators across the applying_incoming boundary.
     #[allow(clippy::too_many_arguments)]
     fn merge_incoming(
         &mut self,
@@ -4438,7 +4350,7 @@ impl Workspace {
         held: &BTreeSet<RemoteKey>,
         observe: &mut dyn FnMut(Option<SyncUploadProgress>),
     ) -> Result<usize, Error> {
-        if clean_upload_watermark_matches(&self.connection, folder)? {
+        if clean_upload_watermark_matches(&self.connection, &self.clean_upload_watermark, folder)? {
             return Ok(0);
         }
         // What arrived may have deleted an Agent, or been taught to a deleted one.
@@ -4568,7 +4480,11 @@ impl Workspace {
         let total = cohort.len();
         if total == 0 {
             if !has_deleted_agent_memory && unsynced_items.is_empty() && held.is_empty() {
-                record_clean_upload_watermark(&self.connection, folder)?;
+                record_clean_upload_watermark(
+                    &self.connection,
+                    &mut self.clean_upload_watermark,
+                    folder,
+                )?;
             }
             return Ok(0);
         }
@@ -4732,6 +4648,7 @@ impl Workspace {
         Ok(())
     }
 
+    // Shares disjoint per-run upload context (remote, folder, vocabulary, collision set, tracker) across the worker wave.
     #[allow(clippy::too_many_arguments)]
     fn upload_parallel_batch(
         &mut self,
@@ -4882,6 +4799,7 @@ impl Workspace {
         Ok(uploaded)
     }
 
+    // Passes disjoint per-run upload context alongside the single dirty record being uploaded.
     #[allow(clippy::too_many_arguments)]
     fn upload_record(
         &mut self,
@@ -4910,6 +4828,7 @@ impl Workspace {
         self.commit_remote_upload(remote, folder, dirty, payload, outcome, held_membership)
     }
 
+    // Passes disjoint per-run upload context plus the optional batch label cache before network I/O.
     #[allow(clippy::too_many_arguments)]
     fn prepare_upload(
         &mut self,

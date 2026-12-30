@@ -16,6 +16,12 @@ const LazyProjectSidebarMenuHost = lazyView(() =>
   ),
 );
 
+const preloadProjectSidebarMenu = () =>
+  Promise.all([
+    LazyProjectSidebarMenuBody.preload(),
+    LazyProjectSidebarMenuHost.preload(),
+  ]);
+
 /**
  * A sidebar Project item that opens the Project's shared actions on
  * right-click or Shift+F10. Edit uses the Projects page's own dialog, and
@@ -51,12 +57,9 @@ export function ProjectSidebarMenu({
       <ContextMenuTarget
         label={`${project.name} actions`}
         selected={active}
+        preload={preloadProjectSidebarMenu}
         onOpenChange={(next) => {
-          if (next) {
-            void LazyProjectSidebarMenuBody.preload().catch(() => {});
-            void LazyProjectSidebarMenuHost.preload().catch(() => {});
-            setActivated(true);
-          }
+          if (next) setActivated(true);
         }}
         menu={() => (
           <LazyProjectSidebarMenuBody

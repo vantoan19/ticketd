@@ -5,6 +5,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useVisited } from "@/hooks/use-visited";
 import {
   useSyncStatusSummary,
   type SyncStatusSummary,
@@ -19,6 +20,7 @@ const LazySyncStatusPopoverContent = lazyView(() =>
 
 export function SidebarSyncStatus() {
   const [open, setOpen] = useState(false);
+  const opened = useVisited(open);
   const [openSummary, setOpenSummary] = useState<SyncStatusSummary | null>(
     null,
   );
@@ -65,7 +67,7 @@ export function SidebarSyncStatus() {
           <StatusDot tone={summary.tone} size={6} />
         </IconButton>
       </PopoverTrigger>
-      {open && (
+      {opened && (
         <LazySyncStatusPopoverContent
           narrow={narrow}
           onClose={close}

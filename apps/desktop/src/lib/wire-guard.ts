@@ -158,9 +158,46 @@ function makeGuard<Out, In = Out>(
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ISO_DATETIME_Z_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+const ISO_DATETIME_Z_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/;
 const ISO_DATETIME_OFFSET_RE =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/;
+
+function daysInMonth(year: number, month: number): number {
+  switch (month) {
+    case 2:
+      return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
+    case 4:
+    case 6:
+    case 9:
+    case 11:
+      return 30;
+    default:
+      return 31;
+  }
+}
+
+function isValidIsoDatetime(value: string, allowOffset: boolean): boolean {
+  const match = (allowOffset ? ISO_DATETIME_OFFSET_RE : ISO_DATETIME_Z_RE).exec(
+    value,
+  );
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (month < 1 || month > 12) return false;
+  if (day < 1 || day > daysInMonth(year, month)) return false;
+  if (hour > 23 || minute > 59 || second > 59) return false;
+  if (match[8] !== undefined && match[9] !== undefined) {
+    const offsetHour = Number(match[8]);
+    const offsetMinute = Number(match[9]);
+    if (offsetHour > 23 || offsetMinute > 59) return false;
+  }
+  return !Number.isNaN(Date.parse(value));
+}
 
 export interface StringGuard extends Guard<string, string> {
   min(n: number): StringGuard;
@@ -172,67 +209,54 @@ export interface StringGuard extends Guard<string, string> {
   url(): StringGuard;
 }
 
-function makeStringGuard(
-  checks: readonly ((value: string) => string | null)[],
-  shouldTrim = false,
-): StringGuard {
+type StringStep =
+  | { readonly kind: "trim" }
+  | {
+      readonly kind: "check";
+      readonly run: (value: string) => string | null;
+    };
+
+function makeStringGuard(steps: readonly StringStep[]): StringGuard {
   const base = makeGuard<string, string>((value, path, issues) => {
     if (typeof value !== "string") {
       return fail(issues, path, "Expected string");
     }
-    const current = shouldTrim ? value.trim() : value;
-    for (const check of checks) {
-      const error = check(current);
-      if (error !== null) return fail(issues, path, error);
+    let current = value;
+    for (const step of steps) {
+      if (step.kind === "trim") {
+        current = current.trim();
+      } else {
+        const error = step.run(current);
+        if (error !== null) return fail(issues, path, error);
+      }
     }
     return current;
   });
+  const addCheck = (run: (value: string) => string | null) =>
+    makeStringGuard([...steps, { kind: "check", run }]);
   return {
     ...base,
     min: (n) =>
-      makeStringGuard(
-        [...checks, (v) => (v.length >= n ? null : `Expected length >= ${n}`)],
-        shouldTrim,
-      ),
+      addCheck((v) => (v.length >= n ? null : `Expected length >= ${n}`)),
     max: (n) =>
-      makeStringGuard(
-        [...checks, (v) => (v.length <= n ? null : `Expected length <= ${n}`)],
-        shouldTrim,
-      ),
-    trim: () => makeStringGuard(checks, true),
+      addCheck((v) => (v.length <= n ? null : `Expected length <= ${n}`)),
+    trim: () => makeStringGuard([...steps, { kind: "trim" }]),
     regex: (pattern) =>
-      makeStringGuard(
-        [...checks, (v) => (pattern.test(v) ? null : "Invalid format")],
-        shouldTrim,
-      ),
+      addCheck((v) => (pattern.test(v) ? null : "Invalid format")),
     startsWith: (prefix) =>
-      makeStringGuard(
-        [
-          ...checks,
-          (v) => (v.startsWith(prefix) ? null : `Expected prefix "${prefix}"`),
-        ],
-        shouldTrim,
+      addCheck((v) =>
+        v.startsWith(prefix) ? null : `Expected prefix "${prefix}"`,
       ),
-    uuid: () =>
-      makeStringGuard(
-        [...checks, (v) => (UUID_RE.test(v) ? null : "Invalid UUID")],
-        shouldTrim,
-      ),
+    uuid: () => addCheck((v) => (UUID_RE.test(v) ? null : "Invalid UUID")),
     url: () =>
-      makeStringGuard(
-        [
-          ...checks,
-          (v) => {
-            try {
-              new URL(v);
-              return null;
-            } catch {
-              return "Invalid URL";
-            }
-          },
-        ],
-        shouldTrim,
-      ),
+      addCheck((v) => {
+        try {
+          new URL(v);
+          return null;
+        } catch {
+          return "Invalid URL";
+        }
+      }),
   };
 }
 
@@ -249,7 +273,7 @@ function makeNumberGuard(
   checks: readonly ((value: number) => string | null)[],
 ): NumberGuard {
   const base = makeGuard<number, number>((value, path, issues) => {
-    if (typeof value !== "number" || Number.isNaN(value)) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
       return fail(issues, path, "Expected number");
     }
     for (const check of checks) {
@@ -461,12 +485,13 @@ export const g = {
   url: (): StringGuard => makeStringGuard([]).url(),
   iso: {
     datetime(options?: { offset?: boolean }): StringGuard {
-      const re = options?.offset ? ISO_DATETIME_OFFSET_RE : ISO_DATETIME_Z_RE;
+      const allowOffset = Boolean(options?.offset);
       return makeStringGuard([
-        (v) =>
-          re.test(v) && !Number.isNaN(Date.parse(v))
-            ? null
-            : "Invalid ISO datetime",
+        {
+          kind: "check",
+          run: (v) =>
+            isValidIsoDatetime(v, allowOffset) ? null : "Invalid ISO datetime",
+        },
       ]);
     },
   },
@@ -612,7 +637,10 @@ export const g = {
       if (isPlainRecord(a) && isPlainRecord(b)) {
         return { ...a, ...b } as AOut & BOut;
       }
-      return b as AOut & BOut;
+      if (!Object.is(a, b)) {
+        return fail(issues, path, "Intersection results could not be merged");
+      }
+      return a as AOut & BOut;
     });
   },
 };

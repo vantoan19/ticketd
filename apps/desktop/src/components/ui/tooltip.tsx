@@ -134,9 +134,27 @@ function inDialog(node: Element) {
 // on every mouse movement.
 let overlayObserver: MutationObserver | null = null;
 let observedBody: HTMLElement | null = null;
+let observerCtor: typeof MutationObserver | null = null;
 let overlayCacheValid = false;
 let cachedOverlays: Element[] = [];
+let mountedTooltips = 0;
 const openTooltipListeners = new Set<() => void>();
+
+function disconnectOverlayObserver() {
+  overlayObserver?.disconnect();
+  overlayObserver = null;
+  observedBody = null;
+  observerCtor = null;
+  overlayCacheValid = false;
+  cachedOverlays = [];
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function resetOverlayObserverForTests() {
+  disconnectOverlayObserver();
+  openTooltipListeners.clear();
+  mountedTooltips = 0;
+}
 
 function ensureOverlayObserver(): MutationObserver | null {
   if (
@@ -146,12 +164,19 @@ function ensureOverlayObserver(): MutationObserver | null {
   ) {
     return null;
   }
-  if (overlayObserver && observedBody === document.body) {
+  if (mountedTooltips === 0 && openTooltipListeners.size === 0) {
+    return null;
+  }
+  if (
+    overlayObserver &&
+    observedBody === document.body &&
+    observerCtor === globalThis.MutationObserver
+  ) {
     return overlayObserver;
   }
-  overlayObserver?.disconnect();
-  overlayCacheValid = false;
+  disconnectOverlayObserver();
   observedBody = document.body;
+  observerCtor = globalThis.MutationObserver;
   overlayObserver = new MutationObserver(() => {
     overlayCacheValid = false;
     if (openTooltipListeners.size > 0) {
@@ -308,6 +333,16 @@ function Tooltip({
     };
   }, [disabled, empty, focusTarget, measure]);
   React.useEffect(() => {
+    if (empty) return;
+    mountedTooltips += 1;
+    return () => {
+      mountedTooltips = Math.max(0, mountedTooltips - 1);
+      if (mountedTooltips === 0 && openTooltipListeners.size === 0) {
+        disconnectOverlayObserver();
+      }
+    };
+  }, [empty]);
+  React.useEffect(() => {
     if (!open) return;
     ensureOverlayObserver();
     const check = () => {
@@ -318,6 +353,9 @@ function Tooltip({
     openTooltipListeners.add(check);
     return () => {
       openTooltipListeners.delete(check);
+      if (mountedTooltips === 0 && openTooltipListeners.size === 0) {
+        disconnectOverlayObserver();
+      }
     };
   }, [open]);
 

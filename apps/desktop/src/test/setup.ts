@@ -5,6 +5,8 @@ import * as contextMenuModule from "@/components/ui/context-menu";
 import { placeBesideRow } from "@/components/ui/context-menu-anchor";
 import { MenuPartsProvider } from "@/components/ui/menu-parts";
 import { setSyncMotionFeatures } from "@/components/ui/motion-loader";
+import { resetOverlayObserverForTests } from "@/components/ui/tooltip";
+import { clearTrashedDocumentCache } from "@/features/markdown/MarkdownDocument";
 import { clearMainObjectViewMemory } from "@/features/tabs/record-tab-navigation";
 import {
   createContextParts,
@@ -26,6 +28,8 @@ registerExtendedGlyphs(extendedDrawings);
 
 afterEach(() => {
   clearMainObjectViewMemory();
+  resetOverlayObserverForTests();
+  clearTrashedDocumentCache();
 });
 
 // How long `findBy…` and `waitFor` wait is only a guard against a hang. The default one

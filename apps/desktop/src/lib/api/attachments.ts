@@ -137,6 +137,14 @@ export const draftRetention = {
 
 type AttachmentsApi = typeof attachmentsLazy;
 
+type AsyncAttachmentMethodKey = {
+  [K in keyof AttachmentsApi]: AttachmentsApi[K] extends (
+    ...args: never[]
+  ) => Promise<unknown>
+    ? K
+    : never;
+}[keyof AttachmentsApi];
+
 let loadingLazy: Promise<typeof import("./attachments-lazy")> | null = null;
 function loadLazy() {
   return (loadingLazy ??= import("./attachments-lazy").catch((err: unknown) => {
@@ -194,19 +202,27 @@ const LAZY_METHODS = [
   "forTicket",
   "recent",
   "upload",
-] as const;
+] as const satisfies readonly AsyncAttachmentMethodKey[];
 
-const lazyForwarders: Record<string, (...args: unknown[]) => Promise<unknown>> =
-  {};
-for (const method of LAZY_METHODS) {
-  lazyForwarders[method] = async (...args: unknown[]) => {
-    const { attachmentsLazy } = await loadLazy();
-    const fn = attachmentsLazy[method] as (...callArgs: unknown[]) => unknown;
-    return fn(...args);
-  };
+type LazyAttachmentMethodKey = (typeof LAZY_METHODS)[number];
+type EagerAttachmentMethodKey = Exclude<
+  keyof AttachmentsApi,
+  LazyAttachmentMethodKey
+>;
+
+function buildLazyForwarders(): Pick<AttachmentsApi, LazyAttachmentMethodKey> {
+  const forwarders = {} as Pick<AttachmentsApi, LazyAttachmentMethodKey>;
+  for (const method of LAZY_METHODS) {
+    forwarders[method] = (async (...args: unknown[]) => {
+      const { attachmentsLazy } = await loadLazy();
+      const fn = attachmentsLazy[method] as (...callArgs: unknown[]) => unknown;
+      return fn(...args);
+    }) as never;
+  }
+  return forwarders;
 }
 
-export const attachments: AttachmentsApi = Object.assign(lazyForwarders, {
+const eagerAttachments: Pick<AttachmentsApi, EagerAttachmentMethodKey> = {
   async workspaceId() {
     return g
       .string()
@@ -277,9 +293,9 @@ export const attachments: AttachmentsApi = Object.assign(lazyForwarders, {
       .string()
       .parse(await invoke("record_attachment_open", { workspace, id }));
   },
-  async rename(id: string, displayName: string) {
+  async rename(id: string, displayName: string, requestId: string) {
     return attachmentSchema.parse(
-      await invoke("rename_attachment", { id, displayName }),
+      await invoke("rename_attachment", { id, displayName, requestId }),
     );
   },
   async resolve(uri: string) {
@@ -338,4 +354,9 @@ export const attachments: AttachmentsApi = Object.assign(lazyForwarders, {
     if (destination)
       await invoke("export_attachment", { id: file.id, destination });
   },
-}) as unknown as AttachmentsApi;
+};
+
+export const attachments: AttachmentsApi = {
+  ...buildLazyForwarders(),
+  ...eagerAttachments,
+};

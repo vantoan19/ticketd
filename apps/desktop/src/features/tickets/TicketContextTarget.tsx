@@ -30,6 +30,8 @@ export const LazyTicketContextMenuBody = lazyView(() =>
   ),
 );
 
+const preloadTicketContextMenu = () => LazyTicketContextMenuBody.preload();
+
 type Dialog =
   | { kind: "publish"; provider: string }
   | { kind: "duplicate" }
@@ -186,9 +188,9 @@ export function TicketContextTarget({
         ring={ring}
         selected={open || checked}
         indicators={Boolean(showBulk || smartBulk) || !ticket.trashed}
+        preload={preloadTicketContextMenu}
         onOpenChange={(next) => {
           if (next) {
-            void LazyTicketContextMenuBody.preload().catch(() => {});
             setActivated(true);
             setBulkMenu(smartBulk);
           }

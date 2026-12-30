@@ -31,11 +31,12 @@ export function RowTags(props: RowTagsProps) {
     iconSurface = "list",
   } = props;
   if (tags.length === 0) return null;
-  if (tags.length === 1 && !beside && iconSurface !== "navigator") {
+  const single = tags.length === 1 ? tags[0] : undefined;
+  if (single?.icon && !beside && iconSurface !== "navigator") {
     return (
       <span className="ticket-row-tags">
         <TicketTagPill
-          tag={tags[0]!}
+          tag={single}
           disclosure={interactive ? "focus" : "none"}
           keyboard={keyboard}
           iconSurface={iconSurface}

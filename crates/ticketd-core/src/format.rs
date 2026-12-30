@@ -11,12 +11,11 @@
 //! the code that shipped it stops validating. `format-ledger.txt` and the fixtures in
 //! `tests/fixtures/format` exist to make such an edit show up in review.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
 use crate::Error;
 
@@ -215,139 +214,193 @@ fn run_migrations(
 
 type AfterStep<'a> = &'a mut dyn FnMut(i64, &Connection) -> Result<(), Error>;
 
-#[derive(Default)]
 struct DeferredTriggers {
-    workspace_changes_ready: bool,
     tracked_tables: BTreeMap<String, i64>,
-    sync_capture_tables_ready: bool,
     sync_capture_migrate: bool,
     sync_unchanged_tickets: bool,
     sync_capture_extra_ddl: BTreeMap<String, String>,
 }
 
-thread_local! {
-    static DEFERRED_TRIGGERS: RefCell<Option<DeferredTriggers>> = const { RefCell::new(None) };
+fn begin_deferred_triggers(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.execute_batch(
+        "CREATE TEMP TABLE _ticketd_defer_flags (
+             name TEXT PRIMARY KEY,
+             value INTEGER NOT NULL
+         );
+         CREATE TEMP TABLE _ticketd_defer_tracked_tables (
+             name TEXT PRIMARY KEY,
+             rowid_val INTEGER NOT NULL
+         );
+         CREATE TEMP TABLE _ticketd_defer_sync_ddl (
+             key TEXT PRIMARY KEY,
+             sql TEXT NOT NULL
+         );",
+    )?;
+    Ok(())
 }
 
-struct DeferGuard {
-    previous: Option<DeferredTriggers>,
-    active: bool,
-}
-
-impl DeferGuard {
-    fn enter() -> Self {
-        let previous =
-            DEFERRED_TRIGGERS.with(|cell| cell.replace(Some(DeferredTriggers::default())));
-        Self {
-            previous,
-            active: true,
+fn finish_deferred_triggers(tx: &Transaction<'_>) -> Result<(), Error> {
+    let mut tracked_tables = BTreeMap::new();
+    {
+        let mut statement = tx.prepare(
+            "SELECT name, rowid_val FROM temp._ticketd_defer_tracked_tables ORDER BY name",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            tracked_tables.insert(row.get(0)?, row.get(1)?);
         }
     }
-
-    fn finish(mut self) -> Option<DeferredTriggers> {
-        self.active = false;
-        DEFERRED_TRIGGERS.with(|cell| cell.replace(self.previous.take()))
-    }
-}
-
-impl Drop for DeferGuard {
-    fn drop(&mut self) {
-        if self.active {
-            DEFERRED_TRIGGERS.with(|cell| {
-                let _ = cell.replace(self.previous.take());
-            });
+    let sync_capture_migrate: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM temp._ticketd_defer_flags WHERE name = 'sync_capture_migrate')",
+        [],
+        |row| row.get(0),
+    )?;
+    let sync_unchanged_tickets: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM temp._ticketd_defer_flags WHERE name = 'sync_unchanged_tickets')",
+        [],
+        |row| row.get(0),
+    )?;
+    let mut sync_capture_extra_ddl = BTreeMap::new();
+    {
+        let mut statement =
+            tx.prepare("SELECT key, sql FROM temp._ticketd_defer_sync_ddl ORDER BY key")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            sync_capture_extra_ddl.insert(row.get(0)?, row.get(1)?);
         }
     }
+    tx.execute_batch(
+        "DROP TABLE temp._ticketd_defer_flags;
+         DROP TABLE temp._ticketd_defer_tracked_tables;
+         DROP TABLE temp._ticketd_defer_sync_ddl;",
+    )?;
+    install_deferred_triggers(
+        tx,
+        DeferredTriggers {
+            tracked_tables,
+            sync_capture_migrate,
+            sync_unchanged_tickets,
+            sync_capture_extra_ddl,
+        },
+    )
 }
 
-pub(crate) fn defer_fresh_triggers_active() -> bool {
-    DEFERRED_TRIGGERS.with(|cell| cell.borrow().is_some())
+/// Returns `true` when `connection` itself has an active fresh-migration deferral session.
+pub(crate) fn defer_fresh_triggers_active_on(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type = 'table' AND name = '_ticketd_defer_flags')",
+        )?
+        .query_row([], |row| row.get(0))?)
 }
 
-pub(crate) fn defer_workspace_changes_ready() -> Option<bool> {
-    DEFERRED_TRIGGERS.with(|cell| {
-        cell.borrow_mut().as_mut().map(|state| {
-            let ready = state.workspace_changes_ready;
-            state.workspace_changes_ready = true;
-            ready
-        })
-    })
+fn check_and_set_defer_flag(connection: &Connection, flag: &str) -> Result<Option<bool>, Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(None);
+    }
+    let ready: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM temp._ticketd_defer_flags WHERE name = ?1)",
+        [flag],
+        |row| row.get(0),
+    )?;
+    if !ready {
+        connection.execute(
+            "INSERT OR REPLACE INTO temp._ticketd_defer_flags (name, value) VALUES (?1, 1)",
+            [flag],
+        )?;
+    }
+    Ok(Some(ready))
 }
 
-pub(crate) fn defer_track_table(table: &str, rowid: i64) -> bool {
-    DEFERRED_TRIGGERS.with(|cell| {
-        if let Some(state) = cell.borrow_mut().as_mut() {
-            state.tracked_tables.insert(table.to_owned(), rowid);
-            true
-        } else {
-            false
-        }
-    })
+pub(crate) fn defer_workspace_changes_ready(
+    connection: &Connection,
+) -> Result<Option<bool>, Error> {
+    check_and_set_defer_flag(connection, "workspace_changes_ready")
 }
 
-pub(crate) fn defer_track_tables(tables: impl IntoIterator<Item = (String, i64)>) -> bool {
-    DEFERRED_TRIGGERS.with(|cell| {
-        if let Some(state) = cell.borrow_mut().as_mut() {
-            state.tracked_tables.extend(tables);
-            true
-        } else {
-            false
-        }
-    })
+pub(crate) fn defer_track_table(
+    connection: &Connection,
+    table: &str,
+    rowid: i64,
+) -> Result<(), Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(());
+    }
+    connection.execute(
+        "INSERT OR REPLACE INTO temp._ticketd_defer_tracked_tables (name, rowid_val) VALUES (?1, ?2)",
+        params![table, rowid],
+    )?;
+    Ok(())
 }
 
-pub(crate) fn defer_untrack_table(table: &str) -> bool {
-    DEFERRED_TRIGGERS.with(|cell| {
-        if let Some(state) = cell.borrow_mut().as_mut() {
-            state.tracked_tables.remove(table);
-            true
-        } else {
-            false
-        }
-    })
+pub(crate) fn defer_track_tables(
+    connection: &Connection,
+    tables: impl IntoIterator<Item = (String, i64)>,
+) -> Result<(), Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(());
+    }
+    let mut statement = connection.prepare(
+        "INSERT OR REPLACE INTO temp._ticketd_defer_tracked_tables (name, rowid_val) VALUES (?1, ?2)",
+    )?;
+    for (table, rowid) in tables {
+        statement.execute(params![table, rowid])?;
+    }
+    Ok(())
 }
 
-pub(crate) fn defer_sync_capture_tables_ready() -> Option<bool> {
-    DEFERRED_TRIGGERS.with(|cell| {
-        cell.borrow_mut().as_mut().map(|state| {
-            let ready = state.sync_capture_tables_ready;
-            state.sync_capture_tables_ready = true;
-            ready
-        })
-    })
+pub(crate) fn defer_untrack_table(connection: &Connection, table: &str) -> Result<(), Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(());
+    }
+    connection.execute(
+        "DELETE FROM temp._ticketd_defer_tracked_tables WHERE name = ?1",
+        [table],
+    )?;
+    Ok(())
 }
 
-pub(crate) fn defer_sync_capture_migrate() -> bool {
-    DEFERRED_TRIGGERS.with(|cell| {
-        if let Some(state) = cell.borrow_mut().as_mut() {
-            state.sync_capture_migrate = true;
-            true
-        } else {
-            false
-        }
-    })
+pub(crate) fn defer_sync_capture_tables_ready(
+    connection: &Connection,
+) -> Result<Option<bool>, Error> {
+    check_and_set_defer_flag(connection, "sync_capture_tables_ready")
 }
 
-pub(crate) fn defer_sync_unchanged_tickets() -> bool {
-    DEFERRED_TRIGGERS.with(|cell| {
-        if let Some(state) = cell.borrow_mut().as_mut() {
-            state.sync_unchanged_tickets = true;
-            true
-        } else {
-            false
-        }
-    })
+pub(crate) fn defer_sync_capture_migrate(connection: &Connection) -> Result<(), Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(());
+    }
+    connection.execute(
+        "INSERT OR REPLACE INTO temp._ticketd_defer_flags (name, value) VALUES ('sync_capture_migrate', 1)",
+        [],
+    )?;
+    Ok(())
 }
 
-pub(crate) fn defer_sync_capture_ddl(key: &str, sql: String) -> bool {
-    DEFERRED_TRIGGERS.with(|cell| {
-        if let Some(state) = cell.borrow_mut().as_mut() {
-            state.sync_capture_extra_ddl.insert(key.to_owned(), sql);
-            true
-        } else {
-            false
-        }
-    })
+pub(crate) fn defer_sync_unchanged_tickets(connection: &Connection) -> Result<bool, Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(false);
+    }
+    connection.execute(
+        "INSERT OR REPLACE INTO temp._ticketd_defer_flags (name, value) VALUES ('sync_unchanged_tickets', 1)",
+        [],
+    )?;
+    Ok(true)
+}
+
+pub(crate) fn defer_sync_capture_ddl(
+    connection: &Connection,
+    key: &str,
+    sql: &str,
+) -> Result<(), Error> {
+    if !defer_fresh_triggers_active_on(connection)? {
+        return Ok(());
+    }
+    connection.execute(
+        "INSERT OR REPLACE INTO temp._ticketd_defer_sync_ddl (key, sql) VALUES (?1, ?2)",
+        [key, sql],
+    )?;
+    Ok(())
 }
 
 fn install_deferred_triggers(
@@ -391,8 +444,10 @@ fn run_migrations_inner(
     // reference/retention rows. Validate all foreign keys before committing.
     connection.pragma_update(None, "foreign_keys", "OFF")?;
     let defer = from == 0 && target == FORMAT_VERSION && selected.is_none() && after_step.is_none();
-    let mut defer_guard = defer.then(DeferGuard::enter);
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if defer {
+        begin_deferred_triggers(&transaction)?;
+    }
     if from == 0 && after_step.is_none() {
         let mut last_version = None;
         for (version, step) in ladder
@@ -442,10 +497,8 @@ fn run_migrations_inner(
             }
         }
         named::apply(&transaction, ordered, selected)?;
-        if let Some(guard) = defer_guard.take()
-            && let Some(deferred) = guard.finish()
-        {
-            install_deferred_triggers(&transaction, deferred)?;
+        if defer {
+            finish_deferred_triggers(&transaction)?;
         }
         transaction.pragma_update(None, "user_version", FORMAT_VERSION)?;
     }

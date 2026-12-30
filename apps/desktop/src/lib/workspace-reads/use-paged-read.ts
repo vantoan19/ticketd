@@ -1,7 +1,7 @@
 import {
   useCallback,
   useEffect,
-  useInsertionEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -265,7 +265,7 @@ export function usePagedReads<A, V, P>(
   });
 
   const latestRendered = useRef(rendered);
-  useInsertionEffect(() => {
+  useLayoutEffect(() => {
     latestRendered.current = rendered;
   });
 

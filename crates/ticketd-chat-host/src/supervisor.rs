@@ -1265,19 +1265,38 @@ impl Supervisor {
     async fn on_command(&mut self, command: Command) {
         // A command may follow a write made outside this task (links, folder, retention).
         self.views.history_changed();
-        if !matches!(
-            command,
+        let needs_queue_probe = match &command {
             Command::Attach { .. }
-                | Command::Stop(_)
-                | Command::StopOrdinary(_)
-                | Command::StopSubAgent { .. }
-                | Command::StopBackgroundTask { .. }
-                | Command::SendSubAgent { .. }
-                | Command::PrepareQueueEdit { .. }
-                | Command::Trash(_)
-                | Command::ChangeSetting { .. }
-                | Command::Shutdown(..)
-        ) {
+            | Command::Stop(_)
+            | Command::StopOrdinary(_)
+            | Command::StopSubAgent { .. }
+            | Command::StopBackgroundTask { .. }
+            | Command::SendSubAgent { .. }
+            | Command::PrepareQueueEdit { .. }
+            | Command::Trash(_)
+            | Command::ChangeSetting { .. }
+            | Command::Shutdown(..) => false,
+            Command::Send { .. }
+            | Command::ScheduleSaved { .. }
+            | Command::SendUnattended { .. }
+            | Command::RecoverStorage(_)
+            | Command::ResumeQueue(_)
+            | Command::ScheduleReviewHandoff(_)
+            | Command::SendQueuedNow { .. }
+            | Command::ReorderQueued { .. }
+            | Command::ConfirmQueueEdit { .. }
+            | Command::Respond { .. }
+            | Command::Resume { .. }
+            | Command::ContinueAfterLimit(_)
+            | Command::Resend { .. }
+            | Command::StartWith(_)
+            | Command::PrepareFirstSend { .. }
+            | Command::Changed
+            | Command::LinksChanged => true,
+            #[cfg(test)]
+            Command::StallNextClaimedWrite(_) | Command::BeforeNextNoteWrite(_) => true,
+        };
+        if needs_queue_probe {
             self.queue_probe_needed = true;
         }
         match command {
@@ -4469,13 +4488,18 @@ impl Supervisor {
     // ------------------------------------------------------------------
 
     fn on_done(&mut self, done: Done) {
-        if !matches!(
-            done,
+        let needs_queue_probe = match &done {
             Done::HistoryRead { .. }
-                | Done::Interrupted { .. }
-                | Done::TaskStopsRefused { .. }
-                | Done::SubAgentDispatched { .. }
-        ) {
+            | Done::Interrupted { .. }
+            | Done::TaskStopsRefused { .. }
+            | Done::SubAgentDispatched { .. } => false,
+            Done::OpenCleanupComplete
+            | Done::Dispatched { .. }
+            | Done::Context { .. }
+            | Done::Responded { .. }
+            | Done::SettingChanged { .. } => true,
+        };
+        if needs_queue_probe {
             self.queue_probe_needed = true;
         }
         match done {

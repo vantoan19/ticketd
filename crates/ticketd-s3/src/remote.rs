@@ -1025,6 +1025,7 @@ impl<'a> S3Remote<'a> {
         Ok(())
     }
 
+    // Mirrors RemoteStorage::write_with_digest's parameters for the shared single/multipart write path.
     #[allow(clippy::too_many_arguments)]
     fn write_inner(
         &self,
@@ -1610,6 +1611,7 @@ impl RemoteStorage for S3Remote<'_> {
         self.write_inner(folder, key, name, expected, content, None, None)
     }
 
+    // Signature fixed by the RemoteStorage::write_with_digest trait method.
     #[allow(clippy::too_many_arguments)]
     fn write_with_digest(
         &self,

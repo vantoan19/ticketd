@@ -1502,9 +1502,10 @@ pub fn show_window(app: &AppHandle) {
     }
 }
 
-/// Whether closing the window now hides it to the tray (either because Quick Capture's
-/// keep-in-tray preference is on or because Chats/Automations are active), instead of quitting.
-/// The page asks before it starts its own way out.
+/// Checks whether closing the window should keep the app running in the tray (either because
+/// Quick Capture's keep-in-tray preference is on or because Chats/Automations are active)
+/// instead of quitting, and hides the main window to the tray on the main thread when
+/// returning `true`. The page asks before it starts its own way out.
 #[tauri::command]
 pub fn close_keeps_running(app: AppHandle, bridge: State<'_, ChatBridge>) -> bool {
     let prefs = crate::quick_capture_prefs::current(&app);

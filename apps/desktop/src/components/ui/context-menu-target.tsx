@@ -1,5 +1,5 @@
 import * as React from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   dropPressSelection,
   hasSelectionMenuHandler,
@@ -39,8 +39,37 @@ export type ContextMenuTargetProps = {
   disabled?: boolean;
   /** Mount the Radix menu immediately when already loaded (used by already-lazy hosts). */
   eager?: boolean;
+  /** Optional async preload (e.g. lazy menu chunk) awaited before opening. */
+  preload?: () => Promise<unknown>;
   onOpenChange?: (open: boolean) => void;
 };
+
+/** Monotonic open sequence so stale async opens abort if superseded or dismissed. */
+let latestOpenSeq = 0;
+let pendingLoads = 0;
+
+function cancelPendingOpen() {
+  latestOpenSeq += 1;
+}
+
+function trackPendingLoad(): () => void {
+  if (typeof document === "undefined") return () => {};
+  if (pendingLoads === 0) {
+    document.addEventListener("pointerdown", cancelPendingOpen, true);
+    document.addEventListener("keydown", cancelPendingOpen, true);
+  }
+  pendingLoads += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    pendingLoads = Math.max(0, pendingLoads - 1);
+    if (pendingLoads === 0) {
+      document.removeEventListener("pointerdown", cancelPendingOpen, true);
+      document.removeEventListener("keydown", cancelPendingOpen, true);
+    }
+  };
+}
 
 /** The synthetic contextmenu events the keyboard path dispatches (they skip the pointer policy). */
 const fromKeyboard = new WeakSet<Event>();
@@ -192,6 +221,7 @@ export function ContextMenuTarget({
   indicators = false,
   disabled = false,
   eager = false,
+  preload,
   onOpenChange,
 }: ContextMenuTargetProps) {
   const [open, setOpen] = React.useState(false);
@@ -199,7 +229,11 @@ export function ContextMenuTarget({
     eager ? getSyncContextMenuRuntime() : null,
   );
   const hiddenTrigger = React.useRef<HTMLSpanElement | null>(null);
-  const pendingPoint = React.useRef<{ x: number; y: number } | null>(null);
+  const pendingPoint = React.useRef<{
+    x: number;
+    y: number;
+    seq: number;
+  } | null>(null);
   const alive = React.useRef(true);
   const openedByKey = React.useRef(false);
   const keyOpenedAt = React.useRef(-Infinity);
@@ -221,6 +255,7 @@ export function ContextMenuTarget({
     if (!runtime || !pendingPoint.current || !hiddenTrigger.current) return;
     const point = pendingPoint.current;
     pendingPoint.current = null;
+    if (point.seq !== latestOpenSeq) return;
     dispatchToHiddenTrigger(hiddenTrigger.current, point.x, point.y);
   }, [runtime]);
 
@@ -261,31 +296,34 @@ export function ContextMenuTarget({
 
   const openAt = (clientX: number, clientY: number) => {
     const x = clampMenuX(clientX);
+    const seq = ++latestOpenSeq;
     if (hiddenTrigger.current) {
       dispatchToHiddenTrigger(hiddenTrigger.current, x, clientY);
       return;
     }
     const syncRuntime = getSyncContextMenuRuntime();
     if (syncRuntime) {
-      pendingPoint.current = { x, y: clientY };
+      void preload?.();
+      pendingPoint.current = { x, y: clientY, seq };
       flushSync(() => {
         setRuntime(syncRuntime);
       });
-      if (hiddenTrigger.current && pendingPoint.current) {
-        const point = pendingPoint.current;
-        pendingPoint.current = null;
-        dispatchToHiddenTrigger(hiddenTrigger.current, point.x, point.y);
-      }
       return;
     }
-    pendingPoint.current = { x, y: clientY };
-    void loadContextMenuRuntime()
-      .then((rt) => {
-        if (alive.current) setRuntime(rt);
+    const stopTracking = trackPendingLoad();
+    pendingPoint.current = { x, y: clientY, seq };
+    void Promise.all([loadContextMenuRuntime(), preload?.()])
+      .then(([rt]) => {
+        if (!alive.current || seq !== latestOpenSeq) {
+          if (pendingPoint.current?.seq === seq) pendingPoint.current = null;
+          return;
+        }
+        setRuntime(rt);
       })
       .catch(() => {
-        pendingPoint.current = null;
-      });
+        if (pendingPoint.current?.seq === seq) pendingPoint.current = null;
+      })
+      .finally(stopTracking);
   };
 
   const child = children as React.ReactElement<TargetChildProps>;
@@ -294,7 +332,7 @@ export function ContextMenuTarget({
   const targetElement = React.cloneElement(child, {
     ...(!disabled && { [RECORD_ATTRIBUTE]: "" }),
     "data-ctx-target": open && !selected ? ring : undefined,
-    "data-state": open ? "open" : undefined,
+    "data-state": open ? "open" : "closed",
     onContextMenuCapture: (event) => {
       if (internalTriggerEvents.has(event.nativeEvent)) return;
       childProps.onContextMenuCapture?.(event);
@@ -362,18 +400,21 @@ export function ContextMenuTarget({
   return (
     <>
       {targetElement}
-      {runtime && (
-        <MountedContextMenu
-          runtime={runtime}
-          triggerRef={hiddenTrigger}
-          placeMenu={placeMenu}
-          label={label}
-          indicators={indicators}
-          menu={menu}
-          openedByKey={openedByKey}
-          onOpenChange={handleOpenChange}
-        />
-      )}
+      {runtime &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <MountedContextMenu
+            runtime={runtime}
+            triggerRef={hiddenTrigger}
+            placeMenu={placeMenu}
+            label={label}
+            indicators={indicators}
+            menu={menu}
+            openedByKey={openedByKey}
+            onOpenChange={handleOpenChange}
+          />,
+          document.body,
+        )}
     </>
   );
 }

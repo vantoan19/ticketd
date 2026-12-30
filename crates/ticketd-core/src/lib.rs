@@ -1401,6 +1401,8 @@ pub struct Workspace {
     connection: Connection,
     chat_write_budget: Option<write_scope::ChatWriteBudget>,
     acting_local_person: bool,
+    clean_upload_watermark: Option<sync::engine::CleanUploadWatermark>,
+    clean_attachment_sync: Option<sync::attachments::CleanAttachmentSyncEntry>,
     _lock: std::fs::File,
 }
 
@@ -1765,6 +1767,8 @@ impl Workspace {
                         connection,
                         chat_write_budget: None,
                         acting_local_person: false,
+                        clean_upload_watermark: None,
+                        clean_attachment_sync: None,
                         _lock: lock,
                     });
                 }
@@ -1809,26 +1813,8 @@ impl Workspace {
             if brand_new {
                 trace.initialized = true;
                 session::remove_wal_files(path)?;
-                #[cfg(unix)]
-                {
-                    let connection =
-                        crate::workspace_storage::clone_and_open_empty_workspace(path, flags)?;
-                    FileExt::lock_shared(&lock)?;
-                    if last.get().is_some() {
-                        tell(UpgradeState::Done);
-                    }
-                    return Ok(Self {
-                        connection,
-                        chat_write_budget: None,
-                        acting_local_person: false,
-                        _lock: lock,
-                    });
-                }
-                #[cfg(not(unix))]
-                {
-                    let _ = crate::workspace_storage::clone_empty_workspace(path, flags)?;
-                    continue;
-                }
+                crate::workspace_storage::clone_empty_workspace(path, flags)?;
+                continue;
             }
             let mut connection = Connection::open_with_flags(path, flags)?;
             crate::workspace_storage::configure(&connection)?;
@@ -1849,25 +1835,8 @@ impl Workspace {
                 trace.initialized = true;
                 drop(connection);
                 session::remove_wal_files(path)?;
-                #[cfg(unix)]
-                {
-                    let connection =
-                        crate::workspace_storage::clone_and_open_empty_workspace(path, flags)?;
-                    FileExt::lock_shared(&lock)?;
-                    if last.get().is_some() {
-                        tell(UpgradeState::Done);
-                    }
-                    return Ok(Self {
-                        connection,
-                        chat_write_budget: None,
-                        acting_local_person: false,
-                        _lock: lock,
-                    });
-                }
-                #[cfg(not(unix))]
-                {
-                    let _ = crate::workspace_storage::clone_empty_workspace(path, flags)?;
-                }
+                crate::workspace_storage::clone_empty_workspace(path, flags)?;
+                continue;
             } else if needs_upgrade {
                 if version > 0 {
                     migration_guard.check(path, version)?;

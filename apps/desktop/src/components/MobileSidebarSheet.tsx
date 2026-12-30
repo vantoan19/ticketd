@@ -15,6 +15,8 @@ export function MobileSidebarSheet({
   setOpenMobile,
   side,
   closeOnAction,
+  mobileSheetTitle = "Navigation",
+  mobileSheetDescription = "Workspace views, projects, and Plans.",
   className,
   children,
   ...props
@@ -23,6 +25,8 @@ export function MobileSidebarSheet({
   setOpenMobile: (open: boolean) => void;
   side: "left" | "right";
   closeOnAction: boolean;
+  mobileSheetTitle?: string | undefined;
+  mobileSheetDescription?: string | undefined;
 }) {
   return (
     <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
@@ -52,10 +56,8 @@ export function MobileSidebarSheet({
         side={side}
       >
         <SheetHeader className="sr-only">
-          <SheetTitle>Navigation</SheetTitle>
-          <SheetDescription>
-            Workspace views, projects, and Plans.
-          </SheetDescription>
+          <SheetTitle>{mobileSheetTitle}</SheetTitle>
+          <SheetDescription>{mobileSheetDescription}</SheetDescription>
         </SheetHeader>
         <div className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
           {children}

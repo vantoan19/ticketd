@@ -5,6 +5,7 @@ use std::{
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime},
 };
 
 use fs2::FileExt;
@@ -28,6 +29,7 @@ const PACKAGE_PREFIX: &str = ".source-package-";
 const STAGING_PREFIX: &str = ".source-stage-";
 const PACKAGE_DIR: &str = "package";
 const OWNERSHIP_MARKER: &str = ".ticketd-source-install";
+const METADATA_CACHE_TTL: Duration = Duration::from_secs(5);
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A device-local extension registration. Connections keep their own settings.
@@ -361,10 +363,31 @@ struct Record {
     hello: Description,
 }
 
+#[derive(PartialEq, Eq)]
+struct FolderStamp {
+    exists: bool,
+    dir_modified: Option<SystemTime>,
+    manifests: Vec<(OsString, u64, Option<SystemTime>)>,
+}
+
+struct StampCheck {
+    stamp: FolderStamp,
+    checked_at: Instant,
+}
+
+struct CachedStates {
+    stamp: FolderStamp,
+    states: Vec<ExtensionState>,
+    checked_at: Instant,
+}
+
 struct Cache {
     files: BTreeMap<PathBuf, Vec<u8>>,
     engine: Engine,
     development: BTreeSet<String>,
+    generation: u64,
+    engine_stamp: Option<StampCheck>,
+    states_cache: Option<CachedStates>,
 }
 
 /// Holds connector registrations and subprocess sessions for one ticketd
@@ -427,8 +450,23 @@ impl ExtensionRegistry {
                 files: BTreeMap::new(),
                 engine: Engine::builtin(),
                 development: BTreeSet::new(),
+                generation: 0,
+                engine_stamp: None,
+                states_cache: None,
             }),
         }
+    }
+
+    /// The directory where this registry stores extension manifests and packages.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    fn invalidate_metadata_cache(&self) {
+        let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+        cache.generation = cache.generation.wrapping_add(1);
+        cache.engine_stamp = None;
+        cache.states_cache = None;
     }
 
     /// Lists cached metadata without asking subprocesses to start. A link made
@@ -457,13 +495,72 @@ impl ExtensionRegistry {
                     }
                 }
             }
-            *cache = Cache {
-                files,
-                engine,
-                development,
-            };
+            cache.files = files;
+            cache.engine = engine;
+            cache.development = development;
         }
         Ok(cache.engine.clone())
+    }
+
+    /// Cached [`Self::engine`] keyed on the registry folder's manifest stamp
+    /// with a short TTL so repeated queries avoid re-reading `*.json` files.
+    pub fn cached_engine(&self) -> Result<Engine, SourceError> {
+        let stamp = read_folder_stamp(&self.folder);
+        let generation = {
+            let cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some(stamp) = &stamp
+                && let Some(entry) = &cache.engine_stamp
+                && entry.checked_at.elapsed() < METADATA_CACHE_TTL
+                && entry.stamp == *stamp
+            {
+                return Ok(cache.engine.clone());
+            }
+            cache.generation
+        };
+        let engine = self.engine()?;
+        let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+        if cache.generation == generation {
+            cache.engine_stamp = stamp.map(|stamp| StampCheck {
+                stamp,
+                checked_at: Instant::now(),
+            });
+        }
+        Ok(engine)
+    }
+
+    /// Cached [`Self::states`] keyed on the registry folder's manifest stamp
+    /// with a short TTL. Bypasses caching whenever any non-bundled installed
+    /// extension is present so package-directory trust verification is never stale.
+    pub fn cached_states(&self) -> Result<Vec<ExtensionState>, SourceError> {
+        let stamp = read_folder_stamp(&self.folder);
+        let generation = {
+            let cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some(stamp) = &stamp
+                && let Some(entry) = &cache.states_cache
+                && entry.checked_at.elapsed() < METADATA_CACHE_TTL
+                && entry.stamp == *stamp
+            {
+                return Ok(entry.states.clone());
+            }
+            cache.generation
+        };
+        let states = self.states()?;
+        let has_non_bundled_installed = states
+            .iter()
+            .any(|state| !state.bundled && !state.extension.development);
+        let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+        if cache.generation == generation {
+            cache.states_cache =
+                (!has_non_bundled_installed)
+                    .then_some(stamp)
+                    .flatten()
+                    .map(|stamp| CachedStates {
+                        stamp,
+                        states: states.clone(),
+                        checked_at: Instant::now(),
+                    });
+        }
+        Ok(states)
     }
 
     pub fn is_development(&self, provider: &str) -> bool {
@@ -741,6 +838,7 @@ impl ExtensionRegistry {
         // The atomic record update is authoritative. Deleting its package first
         // would let an interrupted removal strand a registered extension.
         fs::remove_file(self.folder.join(format!("{id}.json"))).map_err(storage_error)?;
+        self.invalidate_metadata_cache();
         self.remove_legacy_package(&record);
         self.reap_packages();
         Ok(())
@@ -850,6 +948,7 @@ impl ExtensionRegistry {
         file.as_file().sync_all().map_err(storage_error)?;
         file.persist(&record_path)
             .map_err(|error| storage_error(error.error))?;
+        self.invalidate_metadata_cache();
         Ok(())
     }
 
@@ -919,6 +1018,39 @@ pub(super) fn read_limited(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
         ));
     }
     Ok(bytes)
+}
+
+fn read_folder_stamp(folder: &Path) -> Option<FolderStamp> {
+    let metadata = match fs::metadata(folder) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Some(FolderStamp {
+                exists: false,
+                dir_modified: None,
+                manifests: Vec::new(),
+            });
+        }
+        Err(_) => return None,
+    };
+    let dir_modified = metadata.modified().ok();
+    let entries = fs::read_dir(folder).ok()?;
+    let mut manifests = Vec::new();
+    for entry in entries {
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        if Path::new(&name).extension() == Some(OsStr::new("json")) {
+            let file_meta = entry.metadata().ok()?;
+            if file_meta.is_file() {
+                manifests.push((name, file_meta.len(), file_meta.modified().ok()));
+            }
+        }
+    }
+    manifests.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    Some(FolderStamp {
+        exists: true,
+        dir_modified,
+        manifests,
+    })
 }
 
 fn registry_files(folder: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, SourceError> {

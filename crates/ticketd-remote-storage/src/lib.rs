@@ -268,6 +268,7 @@ pub trait RemoteStorage: Send + Sync {
     ///
     /// Populates `computed` before returning `Ok` or
     /// [`RemoteError::PreconditionFailed`].
+    // Mirrors RemoteStorage::write's five parameters plus optional precomputed/output digest hooks.
     #[allow(clippy::too_many_arguments)]
     fn write_with_digest(
         &self,

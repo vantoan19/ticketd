@@ -12,6 +12,9 @@ const LazyPlanRowMenuHost = lazyView(() =>
   import("./PlanRowMenuBody").then((module) => module.PlanRowMenuHost),
 );
 
+const preloadPlanRowMenu = () =>
+  Promise.all([LazyPlanRowMenuBody.preload(), LazyPlanRowMenuHost.preload()]);
+
 /**
  * A Plan card or sidebar item that opens the Plan's shared actions on
  * right-click or Shift+F10, without opening the Plan. Rename opens a small
@@ -42,12 +45,9 @@ export function PlanRowMenu({
         label={`${plan.name} actions`}
         ring={ring}
         selected={selected}
+        preload={preloadPlanRowMenu}
         onOpenChange={(next) => {
-          if (next) {
-            void LazyPlanRowMenuBody.preload().catch(() => {});
-            void LazyPlanRowMenuHost.preload().catch(() => {});
-            setActivated(true);
-          }
+          if (next) setActivated(true);
         }}
         menu={() => (
           <LazyPlanRowMenuBody

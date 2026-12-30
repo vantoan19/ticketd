@@ -81,6 +81,8 @@ const LazySidebarNavRows = lazyView(() =>
   ),
 );
 
+const preloadSidebarNavRows = () => LazySidebarNavRows.preload();
+
 function CollapsedGroupMenuFallback({
   label,
   icon,
@@ -137,9 +139,7 @@ function SidebarNavMenu({
     <ContextMenuTarget
       label={`${label} actions`}
       selected={selected}
-      onOpenChange={(next) => {
-        if (next) void LazySidebarNavRows.preload().catch(() => {});
-      }}
+      preload={preloadSidebarNavRows}
       menu={() => <LazySidebarNavRows onOpen={onOpen} action={action} />}
     >
       {children}

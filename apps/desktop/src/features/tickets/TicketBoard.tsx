@@ -1994,47 +1994,43 @@ const BoardCard = memo(function BoardCard({
                   <StatusIcon status={ticket.status} size={14} decorative />
                 </IconButton>
               </DropdownMenuTrigger>
-              {statusMenuOpen && (
-                <DropdownMenuContent
-                  align="end"
-                  data-board-status-menu=""
-                  data-menu-inset="tight"
-                  aria-label={`Change status of ${ticket.reference}`}
+              <DropdownMenuContent
+                align="end"
+                data-board-status-menu=""
+                data-menu-inset="tight"
+                aria-label={`Change status of ${ticket.reference}`}
+              >
+                <DropdownMenuLabel>Status</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={ticket.project_status?.id ?? ticket.status}
+                  onValueChange={(id) => {
+                    const choice = cardChoices().find((item) => item.id === id);
+                    if (choice) actions.choose(ticket, choice);
+                  }}
                 >
-                  <DropdownMenuLabel>Status</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={ticket.project_status?.id ?? ticket.status}
-                    onValueChange={(id) => {
-                      const choice = cardChoices().find(
-                        (item) => item.id === id,
-                      );
-                      if (choice) actions.choose(ticket, choice);
-                    }}
-                  >
-                    {cardChoices().map((choice) => (
-                      <DropdownMenuRadioItem
-                        key={choice.id}
-                        value={choice.id}
-                        disabled={
-                          choice.kind !== ticket.status &&
-                          !ticketStatusChoices(ticket).includes(choice.kind)
-                        }
-                      >
-                        <StatusIcon status={choice.kind} decorative />
-                        {choice.name}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                  {source && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <p className="status-menu-caption">
-                        Status choices follow {source.provider_name}.
-                      </p>
-                    </>
-                  )}
-                </DropdownMenuContent>
-              )}
+                  {cardChoices().map((choice) => (
+                    <DropdownMenuRadioItem
+                      key={choice.id}
+                      value={choice.id}
+                      disabled={
+                        choice.kind !== ticket.status &&
+                        !ticketStatusChoices(ticket).includes(choice.kind)
+                      }
+                    >
+                      <StatusIcon status={choice.kind} decorative />
+                      {choice.name}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+                {source && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <p className="status-menu-caption">
+                      Status choices follow {source.provider_name}.
+                    </p>
+                  </>
+                )}
+              </DropdownMenuContent>
             </DropdownMenu>
           ) : (
             <IconButton

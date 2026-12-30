@@ -175,7 +175,10 @@ enum CompactExecuteProbe {
     Command(String),
     WithFacts(
         Option<String>,
+        // Trailing tuple slots validate the 3-element compact execute payload shape during
+        // untagged serde deserialization; only the leading command slot is inspected.
         #[allow(dead_code)] Option<String>,
+        // Validates the third slot type (`Option<i64>`) of the compact execute tuple payload.
         #[allow(dead_code)] Option<i64>,
     ),
 }
@@ -270,6 +273,8 @@ where
 struct AntigravityExecuteProbe<'a> {
     #[serde(borrow)]
     tool_call_id: Cow<'a, str>,
+    // Required by serde deserialization to enforce that the payload object carries a `title`
+    // key (matching the Antigravity execute schema) without allocating its value.
     #[allow(dead_code)]
     title: serde::de::IgnoredAny,
     #[serde(default, borrow, deserialize_with = "deserialize_opt_cow_str")]

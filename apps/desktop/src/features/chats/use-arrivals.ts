@@ -20,6 +20,7 @@ type Tracker = {
   known: Set<string>;
   fresh: Set<string>;
   initialized: boolean;
+  lastKeys: readonly string[] | null;
 };
 
 const TRACKERS = new WeakMap<Arrivals, Tracker>();
@@ -27,7 +28,12 @@ const TRACKERS = new WeakMap<Arrivals, Tracker>();
 function createArrivals(): Arrivals {
   const fresh = new Set<string>();
   const arrivals: Arrivals = { fresh, drawn: new Set() };
-  TRACKERS.set(arrivals, { known: new Set(), fresh, initialized: false });
+  TRACKERS.set(arrivals, {
+    known: new Set(),
+    fresh,
+    initialized: false,
+    lastKeys: null,
+  });
   return arrivals;
 }
 
@@ -46,7 +52,8 @@ export function useArrivals(
     return createArrivals();
   }, [chatId]);
   const tracker = TRACKERS.get(arrivals);
-  if (tracker) {
+  if (tracker && tracker.lastKeys !== keys) {
+    tracker.lastKeys = keys;
     if (!tracker.initialized) {
       for (const key of keys) tracker.known.add(key);
       tracker.initialized = true;

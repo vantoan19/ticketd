@@ -35,7 +35,7 @@ fn is_untracked(table: &str) -> bool {
 /// One counter, bumped by a trigger after every insert, update or delete of the
 /// tables views show. Pollers compare it instead of refetching their data.
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
-    if let Some(already_ready) = crate::format::defer_workspace_changes_ready() {
+    if let Some(already_ready) = crate::format::defer_workspace_changes_ready(connection)? {
         if !already_ready {
             connection.execute_batch(
                 "CREATE TABLE IF NOT EXISTS workspace_changes (id INTEGER PRIMARY KEY CHECK (id = 1), token INTEGER NOT NULL);
@@ -49,9 +49,11 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
                 Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
             })?
             .collect::<Result<Vec<_>, _>>()?;
+        drop(statement);
         crate::format::defer_track_tables(
+            connection,
             tables.into_iter().filter(|(table, _)| !is_untracked(table)),
-        );
+        )?;
         return Ok(());
     }
     connection.execute_batch(
@@ -92,11 +94,11 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
 /// Installs the trigger for one table. Reuse this from the numbered migrations
 /// that shipped before named steps acquired their own tracking policy.
 pub(crate) fn track(connection: &Connection, table: &str) -> Result<(), Error> {
-    if crate::format::defer_fresh_triggers_active() {
+    if crate::format::defer_fresh_triggers_active_on(connection)? {
         let rowid: i64 = connection
             .prepare_cached("SELECT rowid FROM sqlite_master WHERE type = 'table' AND name = ?1")?
             .query_row([table], |row| row.get(0))?;
-        crate::format::defer_track_table(table, rowid);
+        crate::format::defer_track_table(connection, table, rowid)?;
         return Ok(());
     }
     connection.execute_batch(&format!(
@@ -108,16 +110,16 @@ pub(crate) fn track(connection: &Connection, table: &str) -> Result<(), Error> {
 }
 
 pub(crate) fn set_tracking(connection: &Connection, table: &Table) -> Result<(), Error> {
-    if crate::format::defer_fresh_triggers_active() {
+    if crate::format::defer_fresh_triggers_active_on(connection)? {
         if table.change_token == ChangeToken::Moves {
             let rowid: i64 = connection
                 .prepare_cached(
                     "SELECT rowid FROM sqlite_master WHERE type = 'table' AND name = ?1",
                 )?
                 .query_row([table.name], |row| row.get(0))?;
-            crate::format::defer_track_table(table.name, rowid);
+            crate::format::defer_track_table(connection, table.name, rowid)?;
         } else {
-            crate::format::defer_untrack_table(table.name);
+            crate::format::defer_untrack_table(connection, table.name)?;
         }
         return Ok(());
     }

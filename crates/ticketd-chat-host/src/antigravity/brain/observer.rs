@@ -495,6 +495,24 @@ pub(crate) struct BrainObserver {
     deferred_message_ends: HashSet<(String, String)>,
 }
 
+#[derive(Clone, Copy)]
+enum ParentLog<'a> {
+    Root(&'a str),
+    Child(&'a str),
+}
+
+impl<'a> ParentLog<'a> {
+    fn conv_id(self) -> &'a str {
+        match self {
+            Self::Root(id) | Self::Child(id) => id,
+        }
+    }
+
+    fn is_root(self) -> bool {
+        matches!(self, Self::Root(_))
+    }
+}
+
 impl BrainObserver {
     /// Creates a new observer rooted at `brain_root` for `root_session_id`.
     ///
@@ -920,21 +938,27 @@ impl BrainObserver {
             let Some(entry) = parse_transcript_line(&line) else {
                 continue;
             };
-            self.apply_parent_entry(root, &root_id, true, &entry, budgets, max_deltas, deltas);
+            self.apply_parent_entry(
+                root,
+                ParentLog::Root(&root_id),
+                &entry,
+                budgets,
+                max_deltas,
+                deltas,
+            );
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn apply_parent_entry(
         &mut self,
         root: Option<&CanonicalRoot>,
-        parent_conv_id: &str,
-        parent_is_root: bool,
+        parent: ParentLog<'_>,
         entry: &TranscriptEntry,
         budgets: &mut HashMap<String, usize>,
         max_deltas: usize,
         deltas: &mut Vec<BrainDelta>,
     ) {
+        let (parent_conv_id, parent_is_root) = (parent.conv_id(), parent.is_root());
         let mut reactivations = VecDeque::new();
         match entry {
             TranscriptEntry::PlannerResponse {
@@ -1790,7 +1814,12 @@ impl BrainObserver {
 
                     // Also inspect tool calls made by this child in case it launched grandchildren.
                     self.apply_parent_entry(
-                        root, child_id, false, &entry, budgets, max_deltas, deltas,
+                        root,
+                        ParentLog::Child(child_id),
+                        &entry,
+                        budgets,
+                        max_deltas,
+                        deltas,
                     );
                 }
                 TranscriptEntry::Generic {
@@ -1823,7 +1852,12 @@ impl BrainObserver {
                         }
                     }
                     self.apply_parent_entry(
-                        root, child_id, false, &entry, budgets, max_deltas, deltas,
+                        root,
+                        ParentLog::Child(child_id),
+                        &entry,
+                        budgets,
+                        max_deltas,
+                        deltas,
                     );
                 }
                 TranscriptEntry::SystemMessage {
@@ -1843,7 +1877,12 @@ impl BrainObserver {
                         }
                     }
                     self.apply_parent_entry(
-                        root, child_id, false, &entry, budgets, max_deltas, deltas,
+                        root,
+                        ParentLog::Child(child_id),
+                        &entry,
+                        budgets,
+                        max_deltas,
+                        deltas,
                     );
                 }
             }

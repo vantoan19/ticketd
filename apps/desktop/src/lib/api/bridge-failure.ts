@@ -187,7 +187,7 @@ export function toFailure(reason: unknown): BridgeFailure {
     const index =
       record.index === undefined || record.index === null
         ? null
-        : typeof record.index === "number"
+        : typeof record.index === "number" && Number.isFinite(record.index)
           ? record.index
           : undefined;
     const safetyBackup =

@@ -58,6 +58,32 @@ function loadSettingsLazy(): Promise<SettingsStateLazy> {
   return loadingSettingsLazy;
 }
 
+/** Defers startup work until after Frame 1 paints, cancelling cleanly on unmount. */
+function deferAfterFirstFrame(task: () => void): () => void {
+  let frame: number | undefined;
+  let timer: number | undefined;
+  let cancelled = false;
+  const run = () => {
+    timer = undefined;
+    if (!cancelled) task();
+  };
+  if (typeof window.requestAnimationFrame === "function") {
+    frame = window.requestAnimationFrame(() => {
+      frame = undefined;
+      if (!cancelled) {
+        timer = window.setTimeout(run, 0);
+      }
+    });
+  } else {
+    timer = window.setTimeout(run, 0);
+  }
+  return () => {
+    cancelled = true;
+    if (frame !== undefined) window.cancelAnimationFrame(frame);
+    if (timer !== undefined) window.clearTimeout(timer);
+  };
+}
+
 /** Holds what the nav and the pages share while Settings is open. */
 export function SettingsStateProvider({
   active = true,
@@ -116,16 +142,16 @@ export function SettingsStateProvider({
         })
         .catch(() => {});
     };
-    if (active || import.meta.env.MODE === "test") {
+    if (active) {
       load();
       return () => {
         current = false;
       };
     }
-    const timer = window.setTimeout(load, 1500);
+    const cancelDeferred = deferAfterFirstFrame(load);
     return () => {
       current = false;
-      window.clearTimeout(timer);
+      cancelDeferred();
     };
   }, [active, lazy]);
 
@@ -223,17 +249,16 @@ export function SettingsStateProvider({
   const read = useRef(false);
   useEffect(() => {
     if (!active && read.current) return;
-    if (active || import.meta.env.MODE === "test") {
+    if (active) {
       read.current = true;
       refreshIndicators();
       return;
     }
-    const timer = window.setTimeout(() => {
+    return deferAfterFirstFrame(() => {
       if (read.current) return;
       read.current = true;
       refreshIndicators();
-    }, 1500);
-    return () => window.clearTimeout(timer);
+    });
   }, [active, refreshIndicators]);
   // An agent that writes an update changes the Workspace: look again for the
   // first one until it is found. A person who runs one in a terminal and comes

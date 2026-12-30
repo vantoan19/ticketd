@@ -4,7 +4,6 @@ import { cn } from "cn";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Slot } from "radix-ui";
 
-import { lazyView } from "@/app/lazy-view";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Button } from "@/components/ui/button";
 import { Glide } from "@/components/ui/motion";
@@ -15,10 +14,10 @@ import {
   type SidebarContextProps,
 } from "@/components/ui/use-sidebar";
 
-const LazyMobileSidebarSheet = lazyView(() =>
-  import("@/components/MobileSidebarSheet").then(
-    (module) => module.MobileSidebarSheet,
-  ),
+const LazyMobileSidebarSheet = React.lazy(() =>
+  import("@/components/MobileSidebarSheet").then((module) => ({
+    default: module.MobileSidebarSheet,
+  })),
 );
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
@@ -105,11 +104,15 @@ function Sidebar({
   className,
   children,
   closeOnAction = false,
+  mobileSheetTitle,
+  mobileSheetDescription,
   ...props
 }: React.ComponentProps<"div"> & {
   closeOnAction?: boolean;
   side?: "left" | "right";
   collapsible?: "offcanvas" | "icon" | "none";
+  mobileSheetTitle?: string;
+  mobileSheetDescription?: string;
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
   // Labels in the sidebar and the rail open to the right, beside the row.
@@ -132,16 +135,20 @@ function Sidebar({
 
   if (isMobile) {
     return (
-      <LazyMobileSidebarSheet
-        openMobile={openMobile}
-        setOpenMobile={setOpenMobile}
-        side={side}
-        closeOnAction={closeOnAction}
-        className={className}
-        {...props}
-      >
-        {body}
-      </LazyMobileSidebarSheet>
+      <React.Suspense fallback={null}>
+        <LazyMobileSidebarSheet
+          openMobile={openMobile}
+          setOpenMobile={setOpenMobile}
+          side={side}
+          closeOnAction={closeOnAction}
+          mobileSheetTitle={mobileSheetTitle}
+          mobileSheetDescription={mobileSheetDescription}
+          className={className}
+          {...props}
+        >
+          {body}
+        </LazyMobileSidebarSheet>
+      </React.Suspense>
     );
   }
 
