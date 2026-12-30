@@ -19,7 +19,10 @@ use ticketd_core::connector_setup::{
 use url::Url;
 use uuid::Uuid;
 
-use crate::{Account, BrowserSignIn, SignIn, SignInError, ToolKind, setup_mcp};
+use crate::{
+    Account, BrowserSignIn, SignIn, SignInError, ToolKind,
+    reads::remote::comparison_read_available, setup_mcp,
+};
 
 const ISSUER: &str = "https://auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3";
 // The v2 catalog also advertises other products and Jira administration.
@@ -90,10 +93,15 @@ async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
                         })
             })
             .collect();
-        let tools = setup_mcp::checked_shapes(inventory, |name| match name {
+        let checked = setup_mcp::checked_shapes(inventory, |name| match name {
             RESOURCES => Some(ToolKind::Read),
             _ => atlassian_tool(name).map(|tool| tool.kind),
         })?;
+        let tools: Vec<_> = checked
+            .iter()
+            .filter(|tool| comparison_read_available(&Atlassian, &tool.name, &checked, |_| true))
+            .cloned()
+            .collect();
         if tools.len() < 2 {
             return Err(SignInError::UnexpectedReply);
         }

@@ -11,6 +11,7 @@ pub struct LinearChangeTool {
     pub description: &'static str,
     pub kind: ToolKind,
     fields: &'static [&'static str],
+    pub comparison_read: Option<&'static str>,
 }
 
 impl LinearChangeTool {
@@ -27,6 +28,20 @@ impl LinearChangeTool {
                 .and_then(|property| property.get("type"))
                 .and_then(serde_json::Value::as_str)
                 == Some("string")
+        })
+    }
+
+    /// The reviewed wire shape for this public action and its required read.
+    pub fn checked_shape<'a>(&self, tools: &'a [ToolShape]) -> Option<&'a ToolShape> {
+        if let Some(read) = self.comparison_read
+            && !tools
+                .iter()
+                .any(|shape| shape.name == read && shape.kind == ToolKind::Read)
+        {
+            return None;
+        }
+        tools.iter().find(|shape| {
+            shape.name == self.wire && shape.kind == self.kind && self.supports(&shape.input)
         })
     }
 
@@ -50,6 +65,7 @@ pub const LINEAR_CHANGES: &[LinearChangeTool] = &[
         description: "Create an issue",
         kind: ToolKind::Change,
         fields: &["team", "title", "description"],
+        comparison_read: None,
     },
     LinearChangeTool {
         name: "update_issue",
@@ -57,6 +73,7 @@ pub const LINEAR_CHANGES: &[LinearChangeTool] = &[
         description: "Change an issue",
         kind: ToolKind::Change,
         fields: &["id", "title", "description"],
+        comparison_read: Some("get_issue"),
     },
     LinearChangeTool {
         name: "create_comment",
@@ -64,6 +81,7 @@ pub const LINEAR_CHANGES: &[LinearChangeTool] = &[
         description: "Add a comment",
         kind: ToolKind::Send,
         fields: &["issueId", "body"],
+        comparison_read: None,
     },
 ];
 

@@ -59,7 +59,11 @@ impl RemoteConnector for Atlassian {
     }
 
     fn can_read_back(&self, tool: &str) -> bool {
-        matches!(tool, JIRA_EDIT | JIRA_STATUS | CONFLUENCE_EDIT)
+        comparison_read(tool).is_some()
+    }
+
+    fn required_comparison_read(&self, tool: &str) -> Option<&str> {
+        comparison_read(tool).map(|(read, _)| read)
     }
 
     fn supports(&self, tool: &str, input_schema: &Value) -> bool {
@@ -135,11 +139,7 @@ impl RemoteConnector for Atlassian {
         validate(tool, &input)?;
         let mut input = input;
         let site = canonical_site(&mut input)?;
-        let related_read = match tool {
-            JIRA_EDIT | JIRA_STATUS => Some((JIRA_ISSUE, "issueIdOrKey")),
-            CONFLUENCE_EDIT => Some((CONFLUENCE_PAGE, "pageId")),
-            _ => None,
-        };
+        let related_read = comparison_read(tool);
         let target = match tool {
             JIRA_EDIT | JIRA_STATUS | JIRA_COMMENT => issue_link(&site, required_issue(&input)?),
             CONFLUENCE_EDIT | CONFLUENCE_COMMENT => {
@@ -299,6 +299,14 @@ fn add<'a>(fields: &mut Input, keys: &'a [&'a str]) -> Vec<&'a str> {
     let mut required = vec!["cloudId"];
     required.extend(keys.iter().copied());
     required
+}
+
+fn comparison_read(tool: &str) -> Option<(&'static str, &'static str)> {
+    match tool {
+        JIRA_EDIT | JIRA_STATUS => Some((JIRA_ISSUE, "issueIdOrKey")),
+        CONFLUENCE_EDIT => Some((CONFLUENCE_PAGE, "pageId")),
+        _ => None,
+    }
 }
 
 pub(super) fn supports(tool: &str, schema: &Value) -> bool {

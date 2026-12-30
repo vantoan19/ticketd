@@ -80,7 +80,7 @@ async fn discover(
     key: &str,
 ) -> Result<Vec<ToolShape>, SignInError> {
     setup_mcp::inspect(client, endpoint, key, async |_, tools| {
-        setup_mcp::checked_shapes(tools, |name| {
+        let checked = setup_mcp::checked_shapes(tools, |name| {
             // New and unfamiliar Linear tools are treated as changes.
             Some(if calls::is_reviewed_tool(name) {
                 ToolKind::Read
@@ -90,7 +90,23 @@ async fn discover(
                     .find(|tool| tool.wire == name)
                     .map_or(ToolKind::Change, |tool| tool.kind)
             })
-        })
+        })?;
+        let tools: Vec<_> = checked
+            .iter()
+            .filter(|shape| {
+                let mut actions = LINEAR_CHANGES
+                    .iter()
+                    .filter(|action| action.wire == shape.name)
+                    .peekable();
+                actions.peek().is_none()
+                    || actions.any(|action| action.checked_shape(&checked).is_some())
+            })
+            .cloned()
+            .collect();
+        if tools.is_empty() {
+            return Err(SignInError::NoCompatibleTools);
+        }
+        Ok(tools)
     })
     .await
 }

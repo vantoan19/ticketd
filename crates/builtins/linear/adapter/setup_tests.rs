@@ -232,3 +232,47 @@ async fn checks_the_live_read_hint_before_reviewing_a_known_linear_read() {
         }
     }
 }
+
+#[tokio::test]
+async fn linear_keeps_creation_when_the_shared_save_tool_cannot_compare_an_edit() {
+    for (can_read, can_create) in [(false, false), (false, true), (true, true)] {
+        let mut properties = json!({
+            "id":{"type":"string"}, "title":{"type":"string"}, "description":{"type":"string"}
+        });
+        if can_create {
+            properties["team"] = json!({"type":"string"});
+        }
+        let mut responses = vec![
+            Response::Initialize,
+            Response::Initialized,
+            Response::LinearLists(json!([
+                {"name":"get_issue","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":can_read}},
+                {"name":"save_issue","inputSchema":{"type":"object","properties":properties}}
+            ])),
+        ];
+        if can_create || can_read {
+            responses.push(Response::Viewer);
+        }
+        let (result, requests) = fixture(&responses).await;
+        if !can_create && !can_read {
+            assert_eq!(result, Err(SignInError::NoCompatibleTools));
+            assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
+            continue;
+        }
+        let sign_in = result.unwrap();
+        let supported: Vec<_> = LINEAR_CHANGES
+            .iter()
+            .filter(|tool| tool.checked_shape(&sign_in.tools).is_some())
+            .map(|tool| tool.name)
+            .collect();
+        assert_eq!(
+            supported,
+            if can_read {
+                &["create_issue", "update_issue"][..]
+            } else {
+                &["create_issue"][..]
+            }
+        );
+        assert_eq!(requests, [INITIALIZE, NOTIFY, LIST, ACCOUNT]);
+    }
+}

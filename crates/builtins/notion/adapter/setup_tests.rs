@@ -145,24 +145,30 @@ async fn notion_refuses_sign_in_when_no_public_tool_has_a_usable_schema() {
 }
 
 #[tokio::test]
-async fn notion_rejects_search_that_excludes_internal_queries() {
-    let (result, requests) = fixture_with(
-        &[
-            Response::Initialize,
-            Response::Initialized,
-            Response::NotionTools(json!([
-                {"name":"notion-get-self","inputSchema":{"type":"object"}},
-                {"name":"notion-search","inputSchema":{"type":"object","properties":{
-                    "query":{"type":"string"},
-                    "query_type":{"type":"string","enum":["external"]}
-                }}}
-            ])),
-        ],
-        async |mcp, _, key| verify(mcp, key).await,
-    )
-    .await;
-    assert_eq!(result, Err(SignInError::NoCompatibleTools));
-    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
+async fn notion_rejects_search_schemas_that_cannot_take_the_complete_internal_query() {
+    let search = json!({"name":"notion-search","inputSchema":{"type":"object","properties":{
+        "query":{"type":"string"}, "query_type":{"type":"string"}
+    }}});
+    let mut external_only = search.clone();
+    external_only["inputSchema"]["properties"]["query_type"]["enum"] = json!(["external"]);
+    let mut one_argument = search;
+    one_argument["inputSchema"]["maxProperties"] = json!(1);
+    for search in [external_only, one_argument] {
+        let (result, requests) = fixture_with(
+            &[
+                Response::Initialize,
+                Response::Initialized,
+                Response::NotionTools(json!([
+                    {"name":"notion-get-self","inputSchema":{"type":"object"}},
+                    search
+                ])),
+            ],
+            async |mcp, _, key| verify(mcp, key).await,
+        )
+        .await;
+        assert_eq!(result, Err(SignInError::NoCompatibleTools));
+        assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
+    }
 }
 
 #[tokio::test]
@@ -174,9 +180,12 @@ async fn notion_requires_a_compatible_comparison_read_before_reviewing_page_upda
     writes["annotations"] = json!({"readOnlyHint":false});
     let mut invalid = fetch.clone();
     invalid["inputSchema"]["required"] = json!(["id", "unrecognized"]);
+    let mut compact_only = fetch.clone();
+    compact_only["inputSchema"]["properties"]["id"]["maxLength"] = json!(32);
     for (comparison, other_tool, expected) in [
         (None, false, &[][..]),
         (Some(invalid), true, &["notion-get-comments"][..]),
+        (Some(compact_only), false, &[][..]),
         (Some(writes), true, &["notion-get-comments"][..]),
         (
             Some(fetch),

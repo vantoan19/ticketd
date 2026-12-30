@@ -254,9 +254,39 @@ fn notion_fetch_requires_a_schema_that_can_accept_the_page_id() {
             false,
         ),
         (schema(json!({"id":{"type":"number"}}), &["id"]), false),
+        (
+            schema(json!({"id":{"type":"string","maxLength":32}}), &["id"]),
+            false,
+        ),
+        (
+            schema(
+                json!({"id":{"type":"string","minLength":36,"maxLength":36}}),
+                &["id"],
+            ),
+            true,
+        ),
     ] {
         assert_eq!(connector.supports(FETCH, &shape), supported, "{shape}");
     }
+}
+
+#[test]
+fn notion_creation_keeps_supported_parent_and_private_draft_variants() {
+    let mut shape = schema(
+        json!({
+            "pages":{"type":"array","minItems":1},
+            "parent":{"type":"object", "properties":{
+                "page_id":{"type":"string","minLength":36}
+            },"required":["page_id"],"additionalProperties":false},
+            "creation_mode":{"type":"string","enum":["draft"]}
+        }),
+        &["pages", "parent"],
+    );
+    assert!(Notion.supports(CREATE, &shape));
+    shape["required"] = json!(["pages", "creation_mode"]);
+    assert!(Notion.supports(CREATE, &shape));
+    shape["maxProperties"] = json!(1);
+    assert!(!Notion.supports(CREATE, &shape));
 }
 
 #[test]
@@ -607,6 +637,10 @@ fn database_reads_accept_checked_direct_and_nested_schemas() {
     extra_variant_field["properties"]["data"]["anyOf"][2]["required"] =
         json!(["mode", "data_source_url", "workspace"]);
     assert!(!Notion.supports(DATABASE, &extra_variant_field));
+
+    let mut only_one_inner_field = nested.clone();
+    only_one_inner_field["properties"]["data"]["anyOf"][1]["maxProperties"] = json!(1);
+    assert!(!Notion.supports(DATABASE, &only_one_inner_field));
 
     let mut unsupported = nested;
     unsupported["properties"]["data"]["anyOf"][2]["properties"]["data_source_url"]["type"] =

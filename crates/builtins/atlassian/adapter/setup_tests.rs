@@ -79,3 +79,59 @@ async fn atlassian_organization_denial_fails_sign_in_before_requesting_identity(
     assert_eq!(requests, [INITIALIZE, NOTIFY, LIST, "tools/call"]);
     assert_eq!(result, Err(SignInError::AdministratorApproval));
 }
+
+#[tokio::test]
+async fn atlassian_withholds_edits_when_the_comparison_reads_are_unavailable() {
+    use serde_json::json;
+
+    for (jira_reads, confluence_reads) in [(false, false), (true, false), (true, true)] {
+        let string = json!({"type":"string"});
+        let mut tools = vec![
+            json!({"name":RESOURCES,"inputSchema":{"type":"object"}}),
+            json!({"name":IDENTITY,"inputSchema":{"type":"object"}}),
+            json!({"name":"getJiraIssue","inputSchema":{"type":"object","properties":{
+                "cloudId":string,"issueIdOrKey":string
+            }},"annotations":{"readOnlyHint":jira_reads}}),
+            json!({"name":"createJiraIssue","inputSchema":{"type":"object","properties":{
+                "cloudId":string,"projectKey":string,"issueTypeName":string,"summary":string,"description":string
+            }}}),
+            json!({"name":"editJiraIssue","inputSchema":{"type":"object","properties":{
+                "cloudId":string,"issueIdOrKey":string,"fields":{"type":"object"}
+            }}}),
+            json!({"name":"transitionJiraIssue","inputSchema":{"type":"object","properties":{
+                "cloudId":string,"issueIdOrKey":string,"transition":{"type":"object"}
+            }}}),
+            json!({"name":"updateConfluenceContent","inputSchema":{"type":"object","properties":{
+                "cloudId":string,"pageId":string,"version":{"type":"integer"},
+                "contentUpdates":{"type":"array","items":{"type":"object","properties":{"old":string,"new":string}}}
+            }}}),
+        ];
+        if confluence_reads {
+            tools.push(
+                json!({"name":"getConfluenceContent","inputSchema":{"type":"object","properties":{
+                    "cloudId":string,"pageId":string
+                }}}),
+            );
+        }
+        let (result, requests) = fixture_with(
+            &[
+                Response::Initialize,
+                Response::Initialized,
+                Response::LinearLists(json!(tools)),
+                Response::AtlassianRead(RESOURCES, r#"[{"id":"2a962466-22df-4b8d-a96e-cc6b91d74cde","url":"https://mori.atlassian.net"}]"#),
+                Response::AtlassianRead(IDENTITY, r#"{"account_id":"sample-id","name":"Sample Person"}"#),
+            ],
+            async |mcp, _, key| verify(mcp, key).await,
+        ).await;
+        assert_eq!(
+            requests,
+            [INITIALIZE, NOTIFY, LIST, "tools/call", "tools/call"]
+        );
+        let sign_in = result.unwrap();
+        let recorded = |name| sign_in.tools.iter().any(|tool| tool.name == name);
+        assert!(recorded("createJiraIssue"));
+        assert_eq!(recorded("editJiraIssue"), jira_reads);
+        assert_eq!(recorded("transitionJiraIssue"), jira_reads);
+        assert_eq!(recorded("updateConfluenceContent"), confluence_reads);
+    }
+}

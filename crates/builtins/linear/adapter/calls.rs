@@ -221,7 +221,11 @@ impl RemoteConnector for LinearTools {
     }
 
     fn can_read_back(&self, tool: &str) -> bool {
-        tool == UPDATE
+        self.required_comparison_read(tool).is_some()
+    }
+
+    fn required_comparison_read(&self, tool: &str) -> Option<&str> {
+        linear_change_tool(tool)?.comparison_read
     }
 
     fn prepare_read(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError> {
@@ -284,7 +288,7 @@ impl RemoteConnector for LinearTools {
                     id.into(),
                     Some(ComparisonSource {
                         snapshot_fields: Vec::new(),
-                        tool: ISSUE.into(),
+                        tool: tool.comparison_read.ok_or_else(changed)?.into(),
                         input: Input::from_iter([("id".into(), Value::String(id.into()))]),
                     }),
                     None,

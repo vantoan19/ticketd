@@ -102,12 +102,13 @@ impl RemoteConnector for Notion {
     fn supports(&self, tool: &str, input_schema: &Value) -> bool {
         // A permissive schema accepting unknown keys does not establish that Notion
         // implements them. Require explicit support, especially for privacy and deletion.
-        if tool == DATABASE && requires_field(input_schema, "data") {
-            return supports_database_data(input_schema);
-        }
         let fields: &[(&str, &str)] = match tool {
             SEARCH => &[("query", "string"), ("query_type", "string")],
             FETCH => &[("id", "string")],
+            DATABASE if requires_field(input_schema, "data") => {
+                return supports_database_data(input_schema)
+                    && self.accepts_normalized_arguments(tool, input_schema);
+            }
             DATABASE => &[
                 ("mode", "string"),
                 ("data_source_url", "string"),
@@ -130,29 +131,12 @@ impl RemoteConnector for Notion {
             _ => return false,
         };
         supports_fields(input_schema, fields)
-            && match tool {
-                SEARCH => accepts_literal(input_schema, "query_type", json!("internal")),
-                DATABASE => {
-                    (!requires_field(input_schema, "view_url")
-                        && accepts_literal(input_schema, "mode", json!("rows")))
-                        || (!requires_field(input_schema, "data_source_url")
-                            && accepts_literal(input_schema, "mode", json!("view")))
-                }
-                CREATE => {
-                    !requires_field(input_schema, "creation_mode")
-                        || (!requires_field(input_schema, "parent")
-                            && accepts_literal(input_schema, "creation_mode", json!("draft")))
-                }
-                UPDATE => {
-                    input_schema
-                        .pointer("/properties/allow_deleting_content/type")
-                        .and_then(Value::as_str)
-                        == Some("boolean")
-                        && accepts_literal(input_schema, "command", json!("update_content"))
-                        && accepts_literal(input_schema, "allow_deleting_content", json!(false))
-                }
-                _ => true,
-            }
+            && (tool != UPDATE
+                || input_schema
+                    .pointer("/properties/allow_deleting_content/type")
+                    .and_then(Value::as_str)
+                    == Some("boolean"))
+            && self.accepts_normalized_arguments(tool, input_schema)
     }
 
     fn prepare_read(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError> {
@@ -444,6 +428,52 @@ impl RemoteConnector for Notion {
             why,
             next: "Wait until Notion's allowance resets, or query a saved view.",
         })
+    }
+}
+
+impl Notion {
+    fn accepts_normalized_arguments(&self, tool: &str, schema: &Value) -> bool {
+        let Ok(validator) = jsonschema::validator_for(schema) else {
+            return false;
+        };
+        // Use the same builders that normalize actual calls. Validating a whole
+        // request catches constraints on the combination of fields, too.
+        const PAGE: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
+        let collection = format!("collection://{PAGE}");
+        let read = |input| {
+            self.prepare_read(tool, object(input))
+                .and_then(|call| self.read_arguments(tool, schema, call.input))
+                .is_ok_and(|input| validator.is_valid(&Value::Object(input)))
+        };
+        let change = |input| {
+            self.prepare_change(tool, object(input))
+                .is_ok_and(|call| validator.is_valid(&Value::Object(call.input)))
+        };
+        match tool {
+            SEARCH => read(json!({"query":"Quarterly plan"})),
+            FETCH => read(json!({"id":PAGE})),
+            COMMENTS => read(json!({"page_id":PAGE})),
+            DATABASE => {
+                let rows = read(json!({"data_source":collection}));
+                let view = read(json!({"view":format!("view://{PAGE}")}));
+                if requires_field(schema, "data") {
+                    rows && view
+                } else {
+                    rows || view
+                }
+            }
+            CREATE => [
+                json!({"title":"Quarterly plan","markdown":"Planning notes"}),
+                json!({"title":"Quarterly plan","markdown":"Planning notes","parent_page":PAGE}),
+                json!({"title":"Quarterly plan","markdown":"Planning notes","data_source":collection,"title_property":"Name"}),
+            ].into_iter().any(change),
+            UPDATE => change(json!({"page_id":PAGE, "passages":[{
+                "old":"Previous plan", "new":"Updated plan"
+            }]})),
+            COMMENT => change(json!({"page_id":PAGE,"markdown":"Planning notes"})),
+            Self::ASYNC_TASK_TOOL => validator.is_valid(&json!({"task_id":"task_example"})),
+            _ => false,
+        }
     }
 }
 

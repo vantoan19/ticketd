@@ -911,16 +911,11 @@ fn seed_connector_tools(
         })
         .collect();
     if connector == PluginConnectorId::Linear {
-        inventory.extend(LINEAR_CHANGES.iter().filter_map(|tool| {
-            tools
+        inventory.extend(
+            LINEAR_CHANGES
                 .iter()
-                .find(|shape| {
-                    shape.name == tool.wire
-                        && shape.kind == tool.kind
-                        && tool.supports(&shape.input)
-                })
-                .map(|shape| tool.reviewed(shape))
-        }));
+                .filter_map(|tool| tool.checked_shape(tools).map(|shape| tool.reviewed(shape))),
+        );
     }
     crate::connector_calls::policy::review(db, connector.as_str(), &inventory, rotate_revision)?;
     Ok(())
