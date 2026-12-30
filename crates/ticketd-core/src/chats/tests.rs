@@ -5,6 +5,17 @@ use std::sync::{
 
 use super::*;
 
+// Retention takes the SQLite writer before ordering deletion with Connector dispatch.
+fn delete_chats_for_retention(
+    workspace: &Workspace,
+    filter: &str,
+    params: &[&dyn rusqlite::ToSql],
+) {
+    let transaction = crate::write_scope::begin_immediate(&workspace.connection).unwrap();
+    delete_where(&transaction, filter, params).unwrap();
+    transaction.commit().unwrap();
+}
+
 #[test]
 fn a_chat_write_retries_after_a_competing_writer_releases_its_lock() {
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization, TransactionOperation};
@@ -542,7 +553,7 @@ fn deleting_a_chat_deletes_the_shell_windows_that_credit_its_writes() {
     };
     assert_eq!(windows(&workspace), 1);
 
-    delete_where(&workspace.connection, "1 = 1", &[]).unwrap();
+    delete_chats_for_retention(&workspace, "1 = 1", &[]);
 
     assert_eq!(windows(&workspace), 0);
 }
@@ -652,7 +663,7 @@ fn the_background_task_step_may_run_again_and_retention_deletes_the_tasks() {
             .unwrap()
     };
     assert_eq!(count(&workspace), 1);
-    delete_where(&workspace.connection, "1 = 1", &[]).unwrap();
+    delete_chats_for_retention(&workspace, "1 = 1", &[]);
     assert_eq!(count(&workspace), 0);
 }
 
@@ -736,7 +747,7 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
         assert_eq!(count, 1, "{table}.{column}");
     }
 
-    delete_where(&workspace.connection, "id = ?1", &[&chat.id]).unwrap();
+    delete_chats_for_retention(&workspace, "id = ?1", &[&chat.id]);
 
     for table in [
         "chat_sub_agent_links",
@@ -952,7 +963,7 @@ fn a_deleted_chat_lets_go_of_the_pictures_its_messages_shared() {
     };
     assert!(kept(&workspace));
 
-    delete_where(&workspace.connection, "id = ?1", &[&chat.id]).unwrap();
+    delete_chats_for_retention(&workspace, "id = ?1", &[&chat.id]);
 
     assert!(!kept(&workspace));
 }
