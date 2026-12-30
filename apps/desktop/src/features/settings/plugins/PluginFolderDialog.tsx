@@ -230,22 +230,10 @@ export function PluginFolderDialog({
         if (!pending) return;
         staged.current = null;
         try {
-          approved.current = await pluginFoldersClient.approve(pending.id);
+          approved.current = await pluginFoldersClient.approve(pending);
         } catch (reason) {
-          const installed = await pluginFoldersClient.list().catch(() => []);
-          approved.current =
-            installed.find(
-              (plugin) =>
-                plugin.folder.name === pending.folder.name &&
-                plugin.origin === pending.origin &&
-                plugin.revision === pending.revision &&
-                !plugin.changes_pending,
-            ) ?? null;
-          if (!approved.current) {
-            void pluginFoldersClient.cancel(pending.id).catch(() => undefined);
-            if (mounted.current) setReviewAgain(true);
-            throw reason;
-          }
+          if (mounted.current) setReviewAgain(true);
+          throw reason;
         }
         if (mounted.current) setOpen(false);
       },

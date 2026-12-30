@@ -59,6 +59,8 @@ export type Reads = {
   gate<T>(call: () => Promise<T>, abort?: AbortSignal): Promise<T>;
   /** The Workspace changed behind our back: make every visible read stale. */
   changed(): void;
+  /** A native signal changed only this read, which may be in flight or hidden. */
+  changedRead(queryKey: QueryKey): void;
   /** A delayed baseline token arrived: reconcile active reads without retrying failed ones. */
   reconcile(): void;
   /** A stable Workspace token can still advance a visible download. */
@@ -358,6 +360,15 @@ export function createReads(
       supersede();
       void makeStale(true).catch(() => {});
       moved();
+    },
+    changedRead(queryKey) {
+      const query = lookup(queryKey);
+      if (!query) return;
+      const failure = failures.get(query.queryHash);
+      if (failure)
+        failures.set(query.queryHash, { ...failure, epoch: epoch - 1 });
+      void query.cancel({ revert: true, silent: true });
+      void invalidate(true, (entry) => entry === query).catch(() => {});
     },
     reconcile,
     unchanged() {

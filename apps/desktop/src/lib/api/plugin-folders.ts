@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { z } from "zod";
-import type { ApprovedPlugin } from "@/lib/api/bindings/ApprovedPlugin";
+import type { InstalledPluginView } from "@/lib/api/bindings/InstalledPluginView";
 import type { PluginFolder as WirePluginFolder } from "@/lib/api/bindings/PluginFolder";
 import type { PluginFolderReview } from "@/lib/api/bindings/PluginFolderReview";
 import type { PluginRemoval as WirePluginRemoval } from "@/lib/api/bindings/PluginRemoval";
@@ -79,6 +79,7 @@ const installedSchema = lazySchema(() =>
       .optional(),
     origin: z.string(),
     revision: z.string(),
+    approval_id: z.string().min(1),
     bundle: z.boolean().optional(),
     development: z.boolean().default(false),
     changes_pending: z.boolean().default(false),
@@ -118,6 +119,7 @@ const previewSchema = lazySchema(() =>
     update: changesSchema.optional(),
     id: z.string(),
     revision: z.string().optional(),
+    approval_id: z.string().min(1),
   }),
 );
 
@@ -125,6 +127,7 @@ const updateSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     revision: z.string().optional(),
+    approval_id: z.string().min(1),
     changes: changesSchema,
     folder: folderSchema,
   }),
@@ -138,7 +141,7 @@ export type PluginFolder = ValidatedWire<typeof folderSchema, WirePluginFolder>;
 export type PluginFolderServer = PluginFolder["servers"][number];
 export type InstalledPlugin = ValidatedWire<
   typeof installedSchema,
-  ApprovedPlugin
+  InstalledPluginView
 >;
 export type PluginFolderPreview = ValidatedWire<
   typeof previewSchema,
@@ -194,8 +197,29 @@ export const pluginFoldersClient = {
       await invoke("plugin_folder_develop", { name, enabled }),
     );
   },
-  async approve(id: string): Promise<InstalledPlugin> {
-    return installedSchema.parse(await invoke("plugin_folder_approve", { id }));
+  async approve({
+    id,
+    approval_id,
+  }: Pick<
+    PluginFolderPreview,
+    "id" | "approval_id"
+  >): Promise<InstalledPlugin> {
+    try {
+      return installedSchema.parse(
+        await invoke("plugin_folder_approve", { id }),
+      );
+    } catch (reason) {
+      // Identical content can share a revision across approvals. Native approval
+      // can succeed with changes pending, but never with removal pending.
+      const installed = await pluginFoldersClient.list().catch(() => []);
+      const applied = installed.find(
+        (plugin) =>
+          plugin.approval_id === approval_id && !plugin.removal_pending,
+      );
+      if (applied) return applied;
+      void pluginFoldersClient.cancel(id).catch(() => undefined);
+      throw reason;
+    }
   },
   async previewRemoval(name: string): Promise<PluginRemoval> {
     return removalSchema.parse(

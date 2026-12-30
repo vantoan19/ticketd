@@ -228,7 +228,7 @@ function ServerContents({
           <div className="grid gap-1">
             <span>Connector</span>
             {tools.length === 0 ? (
-              <span>Its tools show up when you connect it.</span>
+              <span>The connector provides its own list of tools.</span>
             ) : (
               <ul
                 role="list"

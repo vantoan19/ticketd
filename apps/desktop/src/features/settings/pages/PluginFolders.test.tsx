@@ -21,7 +21,7 @@ import { PluginsPage } from "./PluginsPage";
 
 import type { ReactElement } from "react";
 import type { SourceEntry } from "@/lib/api/sources";
-import { WorkspaceReads } from "@/lib/workspace-reads";
+import { read, useRead, WorkspaceReads } from "@/lib/workspace-reads";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
@@ -70,6 +70,7 @@ const directory = {
   },
   origin,
   revision: "revision-one",
+  approval_id: "revision-one@approved-generation",
 };
 test("canceling a pointer review returns to the development switch even when the click did not focus it", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
@@ -464,6 +465,7 @@ test.each(["Add plugin", "Open Harbor"])(
       origin: "/downloads/harbor-v2.zip",
       folder: { ...directory.folder, version: "2.0" },
       revision: "revision-two",
+      approval_id: "revision-two@next-generation",
     };
     vi.mocked(open).mockResolvedValue(replacement.origin);
     vi.mocked(invoke).mockImplementation(async (command) => {
@@ -620,10 +622,16 @@ test.each([
         case "list_plugin_folders":
           return [installed];
         case "plugin_folder_prepare_update":
-          return { id: "reconnect-review", folder: candidate, changes };
+          return {
+            id: "reconnect-review",
+            approval_id: "revision-two@next-generation",
+            folder: candidate,
+            changes,
+          };
         case "plugin_folder_prepare":
           return {
             id: "reconnect-review",
+            approval_id: "revision-two@next-generation",
             folder: candidate,
             update: changes,
             origin,
@@ -705,6 +713,7 @@ test("a new service in a linked update shows its destination and sign-in fields"
       case "plugin_folder_prepare_update":
         return {
           id: "new-service-review",
+          approval_id: "revision-two@next-generation",
           folder: { ...directory.folder, servers: [crm, reports] },
           changes: {
             changed_files: 1,
@@ -1210,10 +1219,16 @@ test("a queued CLI request shows program facts and cancels without approving", a
           (args as { folder: string }).folder === "/fixtures/archive"
           ? {
               id: "archive-preview",
+              approval_id: "archive-revision@staged-generation",
               origin: "/fixtures/archive",
               folder: { ...folder, display_name: "Archive" },
             }
-          : { id: "cli-preview", origin: "/fixtures/postbox", folder };
+          : {
+              id: "cli-preview",
+              approval_id: "postbox-revision@staged-generation",
+              origin: "/fixtures/postbox",
+              folder,
+            };
       case "plugin_folder_cancel":
         return null;
       default:
@@ -1431,10 +1446,16 @@ test("a stopped plugin starts review on Cancel and displays only the changes", a
         return folder;
       }
       case "plugin_folder_prepare":
-        return { id: "cli-review", origin, folder: directory.folder };
+        return {
+          id: "cli-review",
+          approval_id: "revision-two@staged-from-command",
+          origin,
+          folder: directory.folder,
+        };
       case "plugin_folder_prepare_update":
         return {
           id: "review-update",
+          approval_id: "revision-two@next-generation",
           folder: directory.folder,
           changes: {
             changed_files: 1,
@@ -1674,6 +1695,7 @@ test("an update that changes only the working folder shows both folders", async 
       case "plugin_folder_prepare_update":
         return {
           id: "working-folder-review",
+          approval_id: "revision-two@next-generation",
           folder: directory.folder,
           changes: {
             changed_files: 1,
@@ -1738,6 +1760,7 @@ test.each(["add", "update", "bundle"])(
     const result = {
       ...(fromBundle ? bundle : directory),
       revision: "new-revision",
+      approval_id: "initial-revision@previous-generation",
     };
     vi.mocked(open)
       .mockResolvedValueOnce(result.origin)
@@ -1754,6 +1777,7 @@ test.each(["add", "update", "bundle"])(
           return {
             ...result,
             id: available,
+            approval_id: `new-revision@${available}`,
             changes: { changed_files: reviewCount, servers: [] },
           };
         case "plugin_folder_approve": {
@@ -1764,7 +1788,10 @@ test.each(["add", "update", "bundle"])(
             throw { code: "disk_full", message: "The disk is full." };
           installed = true;
           changed = false;
-          return result;
+          return {
+            ...result,
+            approval_id: `new-revision@fresh-review-${reviewCount}`,
+          };
         }
         case "plugin_folder_cancel":
           return;
@@ -1812,6 +1839,87 @@ test.each(["add", "update", "bundle"])(
   },
 );
 
+test.each([
+  { origin: "bundle", state: "previous approval" },
+  { origin: "bundle", state: "matching approval" },
+  { origin: "bundle", state: "removal pending" },
+  { origin: "linked folder", state: "changes pending" },
+])(
+  "a $origin approval error with $state only recovers an active approval for its staged copy",
+  async ({ origin: kind, state }) => {
+    const fromBundle = kind === "bundle";
+    const previous = fromBundle ? bundle : directory;
+    const staged = {
+      ...previous,
+      approval_id: `${previous.revision}@staged-generation`,
+      id: "same-files-review",
+    };
+    const changes = { changed_files: 0, servers: [] };
+    let finished = false;
+    vi.mocked(open).mockResolvedValue(previous.origin);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      switch (command) {
+        case "list_plugin_connectors":
+          return [];
+        case "list_plugin_folders":
+          return [
+            finished && state !== "previous approval"
+              ? {
+                  ...staged,
+                  changes_pending: state === "changes pending",
+                  removal_pending: state === "removal pending",
+                }
+              : { ...previous, changes_pending: !fromBundle },
+          ];
+        case "plugin_folder_prepare":
+          expect(fromBundle).toBe(true);
+          return { ...staged, update: changes };
+        case "plugin_folder_prepare_update":
+          expect(fromBundle).toBe(false);
+          return { ...staged, changes };
+        case "plugin_folder_approve":
+          finished = true;
+          throw { code: "disk_full", message: "The disk is full." };
+        case "plugin_folder_cancel":
+          return;
+        default:
+          throw new Error(command);
+      }
+    });
+
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: fromBundle ? "Choose bundle…" : "Review changes…",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Approve changes to Harbor?",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Approve changes" }),
+    );
+
+    if (state === "matching approval" || state === "changes pending") {
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(invoke).not.toHaveBeenCalledWith("plugin_folder_cancel", {
+        id: staged.id,
+      });
+    } else {
+      expect(
+        await within(dialog).findByRole("button", { name: "Review again" }),
+      ).toBeTruthy();
+      expect(within(dialog).getByRole("alert").textContent).toContain(
+        "The disk is full, so nothing changed.",
+      );
+      expect(invoke).toHaveBeenCalledWith("plugin_folder_cancel", {
+        id: staged.id,
+      });
+    }
+  },
+);
+
 test("an approved plugin update shows restart failure and can retry without approval", async () => {
   const program = {
     command: "node",
@@ -1841,6 +1949,10 @@ test("an approved plugin update shows restart failure and can retry without appr
           {
             ...installed,
             revision: phase === "review" ? "revision-one" : "revision-two",
+            approval_id:
+              phase === "review"
+                ? installed.approval_id
+                : "revision-two@next-generation",
             changes_pending: phase === "review",
           },
         ];
@@ -1862,13 +1974,18 @@ test("an approved plugin update shows restart failure and can retry without appr
       case "plugin_folder_prepare_update":
         return {
           id: "review-update",
+          approval_id: "revision-two@next-generation",
           revision: "revision-two",
           folder: installed.folder,
           changes: { changed_files: 1, servers: [] },
         };
       case "plugin_folder_approve":
         phase = "failed";
-        return { ...installed, revision: "revision-two" };
+        return {
+          ...installed,
+          revision: "revision-two",
+          approval_id: "revision-two@next-generation",
+        };
       case "retry_program_connector":
         if (!canStart) throw startupFailure;
         phase = "recovered";
@@ -1915,6 +2032,89 @@ test("an approved plugin update shows restart failure and can retry without appr
       .mock.calls.filter(([name]) => name === "plugin_folder_approve"),
   ).toHaveLength(1);
 });
+
+test.each(["connected", "failed"] as const)(
+  "an open Plugins page updates when a startup connector check finishes (%s)",
+  async (finished) => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    vi.mocked(listen).mockResolvedValue(() => {});
+    let phase: "checking" | typeof finished = "checking";
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      switch (command) {
+        case "list_plugin_folders":
+          return [directory];
+        case "list_plugin_connectors":
+          return [
+            {
+              ...connector,
+              status: phase === "connected" ? "connected" : "unavailable",
+              refresh_pending: phase !== "connected",
+              refresh_checking: phase === "checking",
+              refresh_failure:
+                phase === "failed"
+                  ? { code: "unavailable", message: "Could not reconnect." }
+                  : null,
+            },
+          ];
+        case "list_connector_tool_settings":
+        case "list_recent_connector_calls":
+          return [];
+        default:
+          throw new Error(command);
+      }
+    });
+    const unrelatedCall = vi.fn(async () => "ready");
+    const unrelatedRead = read({
+      key: "startup-check-unrelated",
+      call: unrelatedCall,
+      failure: "load unrelated data",
+    });
+    function Unrelated() {
+      return <p>{useRead(unrelatedRead, null).value}</p>;
+    }
+    render(
+      <>
+        <PluginsPage onOpenSourceControl={vi.fn()} />
+        <Unrelated />
+      </>,
+    );
+    expect(await screen.findByText("Checking · From Harbor")).toBeTruthy();
+    expect(await screen.findByText("ready")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open Harbor" }));
+    expect(screen.getAllByText("Checking").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Plugins" }));
+    fireEvent.click(screen.getByRole("button", { name: "Harbor CRM" }));
+    expect(screen.getAllByText("Checking").length).toBeGreaterThan(0);
+    expect(
+      screen.getByText("ticketd is checking the plugin’s tools."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+    const change = vi
+      .mocked(listen)
+      .mock.calls.find(([event]) => event === "workspace-read-changed")?.[1];
+    expect(change).toBeDefined();
+    phase = finished;
+    act(() => {
+      change?.({
+        event: "workspace-read-changed",
+        id: 1,
+        payload: "connector-directory",
+      });
+    });
+
+    if (finished === "connected") {
+      expect(await screen.findAllByText("Connected")).not.toHaveLength(0);
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    } else {
+      expect(await screen.findAllByText("Needs a check")).not.toHaveLength(0);
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    }
+    expect(screen.queryAllByText("Checking")).toHaveLength(0);
+    expect(unrelatedCall).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("a saved hosted connector can retry an incomplete refresh after relaunch", async () => {
   let pending = true;

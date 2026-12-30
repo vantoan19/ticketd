@@ -54,6 +54,7 @@ pub(crate) struct FolderConnectorStatus {
     #[serde(flatten)]
     view: FolderConnectorView,
     refresh_failure: Option<BridgeFailure>,
+    refresh_checking: bool,
 }
 
 impl From<FolderConnectorView> for FolderConnectorStatus {
@@ -61,6 +62,7 @@ impl From<FolderConnectorView> for FolderConnectorStatus {
         Self {
             view,
             refresh_failure: None,
+            refresh_checking: false,
         }
     }
 }
@@ -79,13 +81,14 @@ pub(crate) fn connector_views(
         for entry in &plugin.folder.servers {
             let mut view = workspace.folder_connector_view(&plugin, entry)?;
             view.plugin_changes_pending = plugin.changes_pending;
-            let refresh_failure = if plugin.changes_pending {
-                None
+            let (refresh_checking, refresh_failure) = if plugin.changes_pending {
+                (false, None)
             } else {
-                operations.refresh_failure(
+                operations.refresh_status(
                     &view.id,
                     &plugin.approval_id(),
                     view.binding_revision,
+                    view.refresh_pending,
                 )?
             };
             view.program_stopped = entry.program.is_some()
@@ -98,6 +101,7 @@ pub(crate) fn connector_views(
             views.push(FolderConnectorStatus {
                 view,
                 refresh_failure,
+                refresh_checking,
             });
         }
     }
@@ -180,40 +184,78 @@ pub(crate) fn register_approved(
     Ok(())
 }
 
-async fn refresh_approved_connectors(
+fn refresh_approved_connectors(
     app: AppHandle,
     broker: Arc<ReadBroker>,
     registry: PluginRegistry,
     changes_recovered: bool,
     pending: Vec<(ApprovedPlugin, ServerEntry, Uuid)>,
-) {
-    run_refresh_jobs(pending.into_iter().map(|(plugin, entry, binding)| {
-        let app = app.clone();
-        let broker = broker.clone();
-        let registry = registry.clone();
-        async move {
-            let operations = app.state::<PluginFolderOperations>();
-            if let Err(error) = refresh_resumed_connector(
-                &registry,
-                &plugin,
-                &entry,
-                &operations,
-                &broker,
-                changes_recovered,
-                Some(binding),
-            )
-            .await
-            {
-                tracing::warn!(
-                    error_kind = error.code,
-                    plugin_id = %plugin.folder.name,
-                    server = %entry.name,
-                    "could not resume an approved plugin connector"
-                );
+) -> impl Future<Output = ()> {
+    // Reserve every connector before the Workspace can list it, including
+    // jobs waiting for one of the background refresh slots.
+    let operations = app.state::<PluginFolderOperations>();
+    let jobs: Vec<_> = pending
+        .into_iter()
+        .filter_map(|(plugin, entry, binding)| {
+            let id = ConnectorId::from_plugin(&plugin.folder, &entry.name)?;
+            match operations.begin_refresh(id.as_str(), plugin.approval_id(), binding) {
+                Ok(attempt) => Some((plugin, entry, RefreshReservation { binding, attempt })),
+                Err(error) => {
+                    tracing::warn!(
+                        error_kind = error.code,
+                        plugin_id = %plugin.folder.name,
+                        server = %entry.name,
+                        "could not queue an approved plugin connector"
+                    );
+                    None
+                }
             }
-        }
-    }))
-    .await;
+        })
+        .collect();
+    if !jobs.is_empty() {
+        notify_connector_directory(&app);
+    }
+    async move {
+        run_refresh_jobs(jobs.into_iter().map(|(plugin, entry, reservation)| {
+            let app = app.clone();
+            let broker = broker.clone();
+            let registry = registry.clone();
+            async move {
+                let operations = app.state::<PluginFolderOperations>();
+                if let Err(error) = refresh_resumed_connector(
+                    &registry,
+                    &plugin,
+                    &entry,
+                    &operations,
+                    &broker,
+                    changes_recovered,
+                    Some(reservation),
+                )
+                .await
+                {
+                    tracing::warn!(
+                        error_kind = error.code,
+                        plugin_id = %plugin.folder.name,
+                        server = %entry.name,
+                        "could not resume an approved plugin connector"
+                    );
+                }
+                // Failed checks can update only in-memory status. Notify the
+                // directory after completion even when SQLite did not change.
+                notify_connector_directory(&app);
+            }
+        }))
+        .await;
+    }
+}
+
+fn notify_connector_directory(app: &AppHandle) {
+    if app
+        .emit_to("main", "workspace-read-changed", "connector-directory")
+        .is_err()
+    {
+        tracing::warn!("could not notify the desktop of a plugin connector check");
+    }
 }
 
 const MAX_CONCURRENT_REFRESHES: usize = 8;
@@ -257,6 +299,7 @@ pub(crate) struct PluginFolderReview {
     folder: Folder,
     origin: PathBuf,
     revision: String,
+    approval_id: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, ts(optional, as = "Option<_>"))]
     bundle: bool,
@@ -275,18 +318,45 @@ impl PluginFolderOperations {
         }
     }
 
-    fn refresh_failure(
+    fn begin_refresh(
+        &self,
+        connector_id: &str,
+        approval: String,
+        binding: Uuid,
+    ) -> Result<Uuid, BridgeFailure> {
+        let attempt = Uuid::new_v4();
+        self.refreshes.lock()?.insert(
+            connector_id.into(),
+            ConnectorRefresh {
+                attempt,
+                approval,
+                binding,
+                failure: None,
+            },
+        );
+        Ok(attempt)
+    }
+
+    fn refresh_status(
         &self,
         connector_id: &str,
         approval: &str,
         binding: Option<Uuid>,
-    ) -> Result<Option<BridgeFailure>, BridgeFailure> {
-        Ok(self
-            .refreshes
-            .lock()?
+        pending: bool,
+    ) -> Result<(bool, Option<BridgeFailure>), BridgeFailure> {
+        let refreshes = self.refreshes.lock()?;
+        let Some(refresh) = refreshes
             .get(connector_id)
-            .filter(|refresh| binding == Some(refresh.binding) && approval == refresh.approval)
-            .and_then(|refresh| refresh.failure.clone()))
+            .filter(|refresh| binding.is_some() && approval == refresh.approval)
+        else {
+            return Ok((false, None));
+        };
+        let matches_binding = binding == Some(refresh.binding);
+        // Rebinding changes the revision before the tool check finishes, while
+        // the replacement binding still marks its inventory as pending.
+        let checking = refresh.failure.is_none() && (matches_binding || pending);
+        let failure = matches_binding.then(|| refresh.failure.clone()).flatten();
+        Ok((checking, failure))
     }
 
     fn finish_refresh(
@@ -391,13 +461,16 @@ fn take_plugin_folder_request(
     operations.take_request()
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
-struct InstalledPluginView {
+pub(crate) struct InstalledPluginView {
     #[serde(flatten)]
     plugin: ApprovedPlugin,
+    approval_id: String,
     connectors: BTreeMap<String, PluginConnectorName>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 struct PluginConnectorName {
     id: String,
@@ -421,7 +494,11 @@ impl From<ApprovedPlugin> for InstalledPluginView {
                 ))
             })
             .collect();
-        Self { plugin, connectors }
+        Self {
+            approval_id: plugin.approval_id(),
+            plugin,
+            connectors,
+        }
     }
 }
 
@@ -446,6 +523,7 @@ fn plugin_folder_prepare(
         folder: prepared.folder().clone(),
         origin: prepared.origin().to_owned(),
         revision: prepared.revision().to_owned(),
+        approval_id: prepared.approval_id().map_err(failure)?,
         bundle: prepared.is_bundle(),
         update,
     };
@@ -459,6 +537,7 @@ pub(crate) struct PluginUpdateReview {
     id: Uuid,
     changes: PluginReview,
     revision: String,
+    approval_id: String,
     folder: Folder,
 }
 
@@ -474,6 +553,7 @@ fn plugin_folder_prepare_update(
         id,
         changes,
         revision: prepared.revision().to_owned(),
+        approval_id: prepared.approval_id().map_err(failure)?,
         folder: prepared.folder().clone(),
     };
     operations.prepared.lock()?.insert(id, prepared);
@@ -577,6 +657,23 @@ async fn plugin_folder_approve(
     Ok(approved.into())
 }
 
+pub(crate) struct RefreshReservation {
+    binding: Uuid,
+    attempt: Uuid,
+}
+
+async fn connector_binding(
+    plugin: &ApprovedPlugin,
+    entry: &ServerEntry,
+) -> Result<Option<Uuid>, BridgeFailure> {
+    let approved = plugin.clone();
+    let server = entry.clone();
+    blocking(move || {
+        Ok(crate::open_workspace()?.folder_connector_binding_revision(&approved, &server)?)
+    })
+    .await?
+}
+
 pub(crate) async fn refresh_resumed_connector(
     registry: &PluginRegistry,
     plugin: &ApprovedPlugin,
@@ -584,31 +681,30 @@ pub(crate) async fn refresh_resumed_connector(
     operations: &PluginFolderOperations,
     broker: &Arc<ReadBroker>,
     changes_recovered: bool,
-    expected: Option<Uuid>,
+    reserved: Option<RefreshReservation>,
 ) -> Result<(), BridgeFailure> {
     let id = ConnectorId::from_plugin(&plugin.folder, &entry.name)
         .ok_or("The plugin connector is unavailable.")?;
-    let approved = plugin.clone();
-    let server = entry.clone();
-    let mut binding = blocking(move || {
-        Ok::<_, BridgeFailure>(
-            crate::open_workspace()?.folder_connector_binding_revision(&approved, &server)?,
-        )
-    })
-    .await??
-    .filter(|binding| expected.is_none_or(|expected| *binding == expected))
-    .ok_or_else(|| BridgeFailure::rejected("The plugin connector sign-in changed."))?;
-    let attempt = Uuid::new_v4();
-    operations.refreshes.lock()?.insert(
-        id.as_str().into(),
-        ConnectorRefresh {
-            attempt,
-            approval: plugin.approval_id(),
-            binding,
-            failure: None,
-        },
-    );
+    let validate = reserved.is_some();
+    let RefreshReservation {
+        mut binding,
+        attempt,
+    } = match reserved {
+        Some(reservation) => reservation,
+        None => {
+            let binding = connector_binding(plugin, entry)
+                .await?
+                .ok_or_else(|| BridgeFailure::rejected("The plugin connector sign-in changed."))?;
+            let attempt = operations.begin_refresh(id.as_str(), plugin.approval_id(), binding)?;
+            RefreshReservation { binding, attempt }
+        }
+    };
     let result = async {
+        if validate && connector_binding(plugin, entry).await? != Some(binding) {
+            return Err(BridgeFailure::rejected(
+                "The plugin connector sign-in changed.",
+            ));
+        }
         let current = registry.clone();
         let approved = plugin.clone();
         let server = entry.clone();
@@ -846,16 +942,19 @@ mod tests {
         let connector_id = "plugin:acme:issues";
         let before_refresh = Uuid::new_v4();
         let after_refresh = Uuid::new_v4();
-        let attempt = Uuid::new_v4();
-        operations.refreshes.lock().unwrap().insert(
-            connector_id.into(),
-            ConnectorRefresh {
-                attempt,
-                approval: "approved".into(),
-                binding: before_refresh,
-                failure: None,
-            },
-        );
+        let attempt = operations
+            .begin_refresh(connector_id, "approved".into(), before_refresh)
+            .unwrap();
+        let (checking, failure) = operations
+            .refresh_status(connector_id, "approved", Some(before_refresh), true)
+            .unwrap();
+        assert!(checking);
+        assert!(failure.is_none());
+        let (checking, failure) = operations
+            .refresh_status(connector_id, "approved", Some(after_refresh), true)
+            .unwrap();
+        assert!(checking);
+        assert!(failure.is_none());
         operations
             .finish_refresh(
                 connector_id,
@@ -869,28 +968,32 @@ mod tests {
             .unwrap();
         assert_eq!(
             operations
-                .refresh_failure(connector_id, "approved", Some(after_refresh))
+                .refresh_status(connector_id, "approved", Some(after_refresh), false)
                 .unwrap()
+                .1
                 .unwrap()
                 .code,
             "unavailable"
         );
         assert!(
             operations
-                .refresh_failure(connector_id, "approved", Some(before_refresh))
+                .refresh_status(connector_id, "approved", Some(before_refresh), false)
                 .unwrap()
+                .1
                 .is_none()
         );
         assert!(
             operations
-                .refresh_failure(connector_id, "approved", None)
+                .refresh_status(connector_id, "approved", None, false)
                 .unwrap()
+                .1
                 .is_none()
         );
         assert!(
             operations
-                .refresh_failure(connector_id, "approved", Some(Uuid::new_v4()))
+                .refresh_status(connector_id, "approved", Some(Uuid::new_v4()), false)
                 .unwrap()
+                .1
                 .is_none()
         );
     }

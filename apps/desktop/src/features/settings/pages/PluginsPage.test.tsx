@@ -151,6 +151,7 @@ test("a command addition reveals the new package even behind a connector search"
       folder: harborFolder,
       origin: "/fixtures/harbor",
       revision: "harbor-added",
+      approval_id: "harbor-added@approved-generation",
       development: false,
       changes_pending: false,
       removal_pending: false,
@@ -183,6 +184,7 @@ test("the Plugins filter searches the connector and ticket source labels shown i
       connectors: { crm: { id: "plugin:harbor:crm", name: "Harbor Inbox" } },
       origin: "/fixtures/harbor",
       revision: "harbor-added",
+      approval_id: "harbor-added@approved-generation",
       development: false,
       changes_pending: false,
       removal_pending: false,
@@ -226,6 +228,7 @@ test("a stopped connector offers recovery when its package could not load", asyn
         folder: harborFolder,
         origin: "/fixtures/harbor",
         revision: "harbor-review",
+        approval_id: "harbor-review@approved-generation",
         development: false,
         changes_pending: true,
         removal_pending: false,
@@ -260,6 +263,7 @@ test("pending plugin changes take precedence over an expired sign-in", async () 
       folder: harborFolder,
       origin: "/fixtures/harbor",
       revision: "harbor-review",
+      approval_id: "harbor-review@approved-generation",
       development: false,
       changes_pending: true,
       removal_pending: false,
@@ -291,6 +295,7 @@ test("leaving a plugin preserves focus on a connector reached before the next fr
       folder: harborFolder,
       origin: "/fixtures/harbor",
       revision: "harbor-review",
+      approval_id: "harbor-review@approved-generation",
       development: false,
       changes_pending: false,
       removal_pending: false,
@@ -358,6 +363,7 @@ test.each([
         folder: harborFolder,
         origin: "/fixtures/harbor",
         revision: "harbor-review",
+        approval_id: "harbor-review@approved-generation",
         development: false,
         changes_pending: false,
         removal_pending: false,
@@ -421,7 +427,12 @@ test("a CLI add request waits until the connector sign-in dialog finishes leavin
         return folder;
       }
       case "plugin_folder_prepare":
-        return { id: "harbor-preview", folder: harborFolder, origin };
+        return {
+          id: "harbor-preview",
+          approval_id: "harbor-preview@staged-generation",
+          folder: harborFolder,
+          origin,
+        };
       case "plugin_folder_cancel":
         return null;
       default:

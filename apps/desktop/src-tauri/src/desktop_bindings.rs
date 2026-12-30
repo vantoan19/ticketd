@@ -240,6 +240,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         plugin_connector_commands::ConnectorView,
         plugin_connector_commands::FolderConnectResult,
         plugin_connector_commands::BrowserConnectorPrompt,
+        plugin_folder_commands::InstalledPluginView,
         plugin_folder_commands::PluginFolderReview,
         plugin_folder_commands::PluginUpdateReview,
         core::connector_calls::ConnectorToolKey,

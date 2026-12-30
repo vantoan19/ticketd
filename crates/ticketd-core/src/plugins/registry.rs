@@ -72,6 +72,11 @@ impl PreparedPlugin {
         &self.revision
     }
 
+    /// Identifies the approval this staged copy would publish.
+    pub fn approval_id(&self) -> Result<String, FolderError> {
+        Ok(approval_id(&self.revision, self.copy.plugin_generation()?))
+    }
+
     pub fn origin(&self) -> &Path {
         self.bundle_origin
             .as_deref()
@@ -146,8 +151,12 @@ impl ApprovedPlugin {
 
     /// Identifies the exact approved install, including an identical folder added again.
     pub fn approval_id(&self) -> String {
-        format!("{}@{}", self.revision, self.generation)
+        approval_id(&self.revision, self.generation)
     }
+}
+
+fn approval_id(revision: &str, generation: Uuid) -> String {
+    format!("{revision}@{generation}")
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

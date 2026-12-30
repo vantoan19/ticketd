@@ -158,7 +158,8 @@
         "status": "connected",
         "account": null,
         "last_used_at": null,
-        "refresh_failure": null
+        "refresh_failure": null,
+        "refresh_checking": false
       }
     ],
     "signIns": [

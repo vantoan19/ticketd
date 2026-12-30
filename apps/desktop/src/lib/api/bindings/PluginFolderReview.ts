@@ -2,4 +2,4 @@
 import type { PluginFolder } from "./PluginFolder";
 import type { PluginReview } from "./PluginReview";
 
-export type PluginFolderReview = { id: string, folder: PluginFolder, origin: string, revision: string, bundle?: boolean, update?: PluginReview, };
+export type PluginFolderReview = { id: string, folder: PluginFolder, origin: string, revision: string, approval_id: string, bundle?: boolean, update?: PluginReview, };

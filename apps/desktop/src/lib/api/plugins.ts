@@ -48,6 +48,7 @@ export const connectorSchema = lazySchema(() =>
       program_stopped: z.boolean().optional(),
       server_name: z.string().optional(),
       refresh_pending: z.boolean().optional(),
+      refresh_checking: z.boolean().optional(),
       refresh_failure: z
         .object({ code: z.string(), message: z.string() })
         .nullish(),

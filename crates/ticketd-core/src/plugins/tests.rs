@@ -438,7 +438,14 @@ fn replacing_a_bundle_reviews_changes_and_invalidates_old_approvals() {
     let first = device.path().join("first.zip");
     super::bundle::pack(original.path(), &first).unwrap();
     let (prepared, _) = plugins.prepare_import(&first).unwrap();
+    let approval_id = prepared.approval_id().unwrap();
     let approved = plugins.add(prepared, &workspace).unwrap();
+    assert_eq!(approved.approval_id(), approval_id);
+
+    let (identical, _) = plugins.prepare_import(&first).unwrap();
+    assert_eq!(identical.revision(), approved.revision);
+    assert_ne!(identical.approval_id().unwrap(), approval_id);
+    drop(identical);
 
     let replacement = folder(
         "acme.docs",

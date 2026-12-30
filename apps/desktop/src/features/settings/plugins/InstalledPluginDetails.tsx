@@ -145,25 +145,12 @@ export function InstalledPluginDetails({
     void run("save the plugin approval", async () => {
       let updated: InstalledPlugin;
       if ("update" in review) {
-        const { id, revision } = review.update;
         stagedUpdate.current = null;
         try {
-          updated = await pluginFoldersClient.approve(id);
+          updated = await pluginFoldersClient.approve(review.update);
         } catch (reason) {
-          const installed = await pluginFoldersClient.list().catch(() => []);
-          const applied = installed.find(
-            (entry) =>
-              entry.folder.name === plugin.folder.name &&
-              entry.origin === plugin.origin &&
-              entry.revision === revision &&
-              !entry.changes_pending,
-          );
-          if (!applied) {
-            void pluginFoldersClient.cancel(id).catch(() => undefined);
-            setReviewAgain(true);
-            throw reason;
-          }
-          updated = applied;
+          setReviewAgain(true);
+          throw reason;
         }
       } else {
         updated = await pluginFoldersClient.develop(
@@ -208,7 +195,7 @@ export function InstalledPluginDetails({
       Choose bundle…
     </Button>
   );
-  const canRetry = firstStopped && !plugin.changes_pending;
+  const canRetry = firstStopped?.recovery.retry && !plugin.changes_pending;
   return (
     <SettingsDrillIn
       parent="plugins"
@@ -330,15 +317,21 @@ export function InstalledPluginDetails({
                 title={connector.name}
                 description={recovery.message}
                 trailing={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => tryAgain(connector, recovery.action)}
-                  >
-                    Try again
-                  </Button>
+                  recovery.retry ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => tryAgain(connector, recovery.action)}
+                    >
+                      Try again
+                    </Button>
+                  ) : (
+                    <StatusLabel tone="attention">
+                      {recovery.status}
+                    </StatusLabel>
+                  )
                 }
               />
             ))}

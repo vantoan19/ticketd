@@ -189,7 +189,9 @@ export function ConnectorDetails({
     }
   }
 
-  const shownFailure = disconnected ? null : (failure ?? recovery?.failure);
+  const checking = recovery?.retry === false;
+  const shownFailure =
+    disconnected || checking ? null : (failure ?? recovery?.failure);
   const openTicketSource = ticketSource?.open ?? onOpenTicketSources;
   return (
     <SettingsDrillIn
@@ -220,7 +222,8 @@ export function ConnectorDetails({
         </StatusLabel>
       }
       headerAction={
-        connector.plugin_changes_pending ? null : recovery || canRefresh ? (
+        connector.plugin_changes_pending || checking ? null : recovery ||
+          canRefresh ? (
           <Button
             type="button"
             size="sm"
