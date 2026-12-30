@@ -454,34 +454,10 @@ function findGitCommitSegment(command: string) {
   return null;
 }
 
-const CHECKOUT_CHANGING_ACTIONS = new Set([
-  "am",
-  "cherry-pick",
-  "merge",
-  "pull",
-  "rebase",
-  "reset",
-  "revert",
-  "switch",
-  "update-ref",
-]);
-
-function couldChangeCheckout(command: string, inStepFolder: boolean) {
-  const segments = splitCommandSegments(command);
-  return segments.some((segment, index) => {
-    const git = parseGitCommand(segment);
-    // A prefix or earlier shell segment can change the effective working tree.
-    if (!git || (!inStepFolder && git.direct && index === 0)) return false;
-    if (git.action === "checkout") {
-      const separator = git.args.indexOf("--");
-      return separator < 0 || separator === git.args.length - 1;
-    }
-    if (git.action === "stash") return git.args[0] === "branch";
-    if (git.action === "symbolic-ref")
-      return git.args.includes("HEAD") && git.args.length > 1;
-    return CHECKOUT_CHANGING_ACTIONS.has(git.action);
-  });
-}
+// Keep attribution through common, direct read-only queries. Even a Git
+// command that leaves HEAD alone can replace the files used by the next check.
+const READ_ONLY_GIT_QUERY =
+  /^git\s+(?:status(?:\s+(?:-sb?|-bs|--short|--branch|--porcelain(?:=v[12])?))*|diff\s+--(?:stat|name-only)|rev-parse\s+HEAD)$/;
 
 function extractBodyFromCommitArgs(args: string[]): string | null {
   const messages: string[] = [];
@@ -532,6 +508,11 @@ const NON_CHECK_ARGUMENTS = new Set([
   "--if-present",
   "--dry-run",
   "--dry",
+  "--fix",
+  "--write",
+  "--updateSnapshot",
+  "--update-snapshots",
+  "-u",
   "--clean",
   "--showConfig",
   "--show-config",
@@ -607,18 +588,19 @@ function checkCommandLabel(command: string): string | null {
 function checkForCommit(rows: Turn["rows"], folder: string | null | undefined) {
   const checks = new Map<string, TurnGitCommitCheck>();
   for (const row of rows) {
-    if (row.kind !== "step" || row.step.kind !== "run") continue;
+    if (row.kind !== "step") continue;
     const { step } = row;
+    if (step.state === "declined") continue;
+    if (step.kind === "read" || step.kind === "search" || step.kind === "web")
+      continue;
+    if (step.kind !== "run") break;
     const command = (step.command ?? step.target).trim();
-    const inStepFolder = (step.folder ?? null) === (folder ?? null);
-    if (
-      findGitCommitSegment(command) ||
-      couldChangeCheckout(command, inStepFolder)
-    )
-      break;
-    if (!inStepFolder) continue;
+    if (READ_ONLY_GIT_QUERY.test(command)) continue;
     const label = checkCommandLabel(command);
-    if (!label) continue;
+    // An unrecognized action leaves us with no evidence that the next check
+    // would still run against the committed files. Keep checks seen before it.
+    if (!label) break;
+    if ((step.folder ?? null) !== (folder ?? null)) continue;
     const { state, exit_code: exitCode } = step;
     const status =
       state === "running"

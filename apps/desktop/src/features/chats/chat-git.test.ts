@@ -327,9 +327,22 @@ test.each([
   ["git pull --ff-only", "/work/chat", null],
   ["git rebase main", "/work/chat", null],
   ["git cherry-pick 89abcde", "/work/chat", null],
-  ["git switch unrelated", "/work/unrelated", "npm test · passed"],
+  ["git switch unrelated", "/work/unrelated", null],
+  ["git status", "/work/unrelated", "npm test · passed"],
   ["git status", "/work/chat", "npm test · passed"],
-  ["git checkout -- fixture.txt", "/work/chat", "npm test · passed"],
+  ["git status --short", "/work/chat", "npm test · passed"],
+  ["git diff --stat", "/work/chat", "npm test · passed"],
+  ["git bisect start HEAD HEAD~5", "/work/chat", null],
+  ["git checkout alternate -- .", "/work/chat", null],
+  ["git checkout -- fixture.txt", "/work/chat", null],
+  ["git restore --source alternate -- .", "/work/chat", null],
+  ["git stash pop", "/work/chat", null],
+  ["git apply patch.diff", "/work/chat", null],
+  ["git custom-alias", "/work/chat", null],
+  ["cp alternate.ts src/limiter.ts", "/work/chat", null],
+  ["git status > src/limiter.ts", "/work/chat", null],
+  ["git status && git apply patch.diff", "/work/chat", null],
+  ["eslint --fix src", "/work/chat", null],
 ])(
   "attributes later checks only while their checkout is known (%s in %s)",
   (command, folder, expected) => {
@@ -366,6 +379,43 @@ test.each([
     });
 
     expect(extractTurnGitCommits(turn)[0]?.check?.label ?? null).toBe(expected);
+  },
+);
+
+test.each(["edit", "create", "delete"] as const)(
+  "a later test cannot credit an earlier commit after a %s Step",
+  (kind) => {
+    const turn = baseTurn({
+      rows: [
+        {
+          kind: "step",
+          key: "commit",
+          step: {
+            kind: "run",
+            target: 'git commit -m "Finish migration"',
+            output: "[main 012abcd] Finish migration",
+            state: "done",
+          },
+        },
+        {
+          kind: "step",
+          key: "mutation",
+          step: { kind, target: "src/limiter.ts", state: "done" },
+        },
+        {
+          kind: "step",
+          key: "check",
+          step: {
+            kind: "run",
+            target: "npm test",
+            state: "done",
+            exit_code: 0,
+          },
+        },
+      ],
+    });
+
+    expect(extractTurnGitCommits(turn)[0]?.check).toBeNull();
   },
 );
 
