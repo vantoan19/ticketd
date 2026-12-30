@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     Error, SyncKind, Workspace,
+    connector_setup::{Account, PluginConnectorId, PluginConnectorStatus, SignIn},
     keys::{Key, Keychain, KeychainError, Keys},
     source::{PublicationError, PublishOptions, RefreshOptions, SourceError},
 };
@@ -422,17 +423,35 @@ fn interrupted_sign_in_keeps_the_working_key_and_reclaims_unused_entries() {
     }
 }
 
-#[test]
-fn restoring_a_safety_copy_keeps_the_current_key_and_pending_cleanup() {
+#[tokio::test]
+async fn restoring_a_safety_copy_keeps_the_current_key_and_pending_cleanup() {
     let fixture = Fixture::new();
     let mut workspace = fixture.open();
     let id = fixture.connect(&mut workspace);
-    let old_reference = fixture.vault.references()[0].to_string();
+    let old_reference = fixture.vault.references()[0];
+    let connector_sign_in = SignIn {
+        account: Account {
+            id: "fixture-account".into(),
+            name: "Riley Hart".into(),
+            workspace_id: "fixture-workspace".into(),
+            workspace: "Fixture Workspace".into(),
+        },
+        tools: Vec::new(),
+    };
+    let checked = workspace
+        .begin_plugin_connector_sign_in(PluginConnectorId::Linear, "fixture-key".into())
+        .unwrap()
+        .check(
+            "https://connector.example.invalid/mcp",
+            &connector_sign_in,
+            |sign_in, _| Box::pin(async { Ok(sign_in.clone()) }),
+        )
+        .await
+        .unwrap();
+    let connector = workspace
+        .complete_plugin_connector_sign_in(checked)
+        .unwrap();
     let pending = Uuid::new_v4().to_string();
-    workspace.connection.execute(
-        "INSERT INTO connector_sign_ins (connector, address, field, plain) VALUES ('scripted', 'fixture', 'account', 'octo')",
-        [],
-    ).unwrap();
     workspace
         .connection
         .execute("INSERT INTO keychain_leftovers VALUES (?1)", [&pending])
@@ -468,13 +487,16 @@ fn restoring_a_safety_copy_keeps_the_current_key_and_pending_cleanup() {
                 |row| row.get::<_, String>(0),
             )
             .unwrap();
-        assert_eq!(saved, old_reference);
+        assert_eq!(saved, old_reference.to_string());
         let account = copy
-            .query_row("SELECT plain FROM connector_sign_ins", [], |row| {
-                row.get::<_, String>(0)
-            })
+            .query_row(
+                "SELECT json_extract(plain, '$.sign_in.account.name')
+                 FROM connector_sign_ins WHERE field = 'binding'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
             .unwrap();
-        assert_eq!(account, "octo");
+        assert_eq!(account, "Riley Hart");
         let saved = copy
             .query_row("SELECT reference FROM keychain_leftovers", [], |row| {
                 row.get::<_, String>(0)
@@ -483,14 +505,18 @@ fn restoring_a_safety_copy_keeps_the_current_key_and_pending_cleanup() {
         assert_eq!(saved, pending);
     }
     let mut workspace = fixture.open();
+    assert_eq!(workspace.linear_connector().unwrap(), connector);
     let engine = fixture.engine();
     workspace
         .update_source_credentials(&engine, &id, &secrets())
         .unwrap();
-    assert_eq!(fixture.vault.references().len(), 1);
+    let references = fixture.vault.references();
+    assert_eq!(references.len(), 2);
+    assert!(!references.contains(&old_reference));
     drop(workspace);
     Workspace::restore(fixture.path(), &safety).unwrap();
     let mut workspace = fixture.open();
+    assert_eq!(workspace.linear_connector().unwrap(), connector);
     assert_eq!(
         workspace
             .test_source_connection(&engine, &id)
@@ -502,21 +528,17 @@ fn restoring_a_safety_copy_keeps_the_current_key_and_pending_cleanup() {
     fixture.vault.set_fault(Fault::Locked);
     workspace.remove_source_connection(&id).unwrap();
     workspace
-        .connection
-        .execute("DELETE FROM connector_sign_ins", [])
+        .disconnect_plugin_connector(PluginConnectorId::Linear)
         .unwrap();
     drop(workspace);
     Workspace::restore(fixture.path(), &safety).unwrap();
     fixture.vault.set_fault(Fault::None);
     let restored = fixture.open();
     assert!(restored.saved_sources().unwrap().is_empty());
-    let connector_rows = restored
-        .connection
-        .query_row("SELECT count(*) FROM connector_sign_ins", [], |row| {
-            row.get::<_, i64>(0)
-        })
-        .unwrap();
-    assert_eq!(connector_rows, 0);
+    assert_eq!(
+        restored.linear_connector().unwrap().status,
+        PluginConnectorStatus::Disconnected
+    );
     assert!(fixture.vault.references().is_empty());
 }
 
