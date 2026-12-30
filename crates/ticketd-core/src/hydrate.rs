@@ -138,30 +138,52 @@ fn prerequisites(
     ids: &Ids,
     has_project_statuses: bool,
 ) -> Result<HashMap<String, Vec<Prerequisite>>, Error> {
-    let status_ref = if has_project_statuses {
-        crate::statuses::ref_sql("t")
+    let (project_col, status_col) = if has_project_statuses {
+        ("t.project_id", "t.project_status_id")
     } else {
-        "NULL".to_owned()
+        ("NULL", "NULL")
     };
-    grouped(
-        connection,
-        &format!(
-            "SELECT d.dependent_id, t.reference, t.title, t.status, t.trashed, {status_ref} FROM dependencies d JOIN tickets t ON t.id = d.blocker_id
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT d.dependent_id, t.reference, t.title, t.status, t.trashed, {project_col}, {status_col} \
+           FROM dependencies d JOIN tickets t ON t.id = d.blocker_id \
           WHERE d.dependent_id IN (SELECT value FROM json_each(?1)) ORDER BY t.number"
-        ),
-        ids,
-        |row| {
+    ))?;
+    let mut raw: Vec<(String, Prerequisite, Option<String>, Option<String>)> = statement
+        .query_map([&ids.0], |row| {
             let status = status_at(row, 3)?;
-            Ok(Prerequisite {
-                reference: row.get(1)?,
-                title: row.get(2)?,
-                trashed: row.get(4)?,
-                unresolved: crate::readiness::unresolved(status),
-                status,
-                project_status: row.get(5)?,
+            Ok((
+                row.get(0)?,
+                Prerequisite {
+                    reference: row.get(1)?,
+                    title: row.get(2)?,
+                    trashed: row.get(4)?,
+                    unresolved: crate::readiness::unresolved(status),
+                    status,
+                    project_status: None,
+                },
+                row.get(5)?,
+                row.get(6)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    drop(statement);
+    if has_project_statuses && !raw.is_empty() {
+        let keys: Vec<_> = raw
+            .iter()
+            .map(|(_, blocker, project_id, stored)| {
+                (project_id.as_deref(), blocker.status, stored.as_deref())
             })
-        },
-    )
+            .collect();
+        let refs = crate::statuses::hydrate_refs(connection, &keys)?;
+        for ((_, blocker, _, _), status_ref) in raw.iter_mut().zip(refs) {
+            blocker.project_status = status_ref;
+        }
+    }
+    let mut grouped: HashMap<String, Vec<Prerequisite>> = HashMap::new();
+    for (dependent_id, blocker, _, _) in raw {
+        grouped.entry(dependent_id).or_default().push(blocker);
+    }
+    Ok(grouped)
 }
 
 fn related(row: &rusqlite::Row<'_>) -> rusqlite::Result<RelatedTicket> {
@@ -337,11 +359,12 @@ fn all<T>(map: &mut HashMap<String, Vec<T>>, id: &str) -> Vec<T> {
 }
 
 /// Flags read alongside a ticket row so [`hydrate_inlined_with_presence`] can skip
-/// the second `tickets` join and fetch source/publication details only when present.
-#[derive(Debug, Clone, Copy, Default)]
+/// the second `tickets` join and batch-resolve Project statuses and source/publication details.
+#[derive(Debug, Clone, Default)]
 pub(crate) struct RowMetaFlags {
     pub(crate) sourced: bool,
     pub(crate) publishing: bool,
+    pub(crate) project_status_id: Option<String>,
 }
 
 /// Additional `SELECT` columns and optional `LEFT JOIN` clause that project `LatestMeta`
@@ -357,8 +380,8 @@ pub(crate) fn inlined_meta_sql(alias: &str, presence: TablePresence) -> (String,
     } else {
         ("NULL, NULL, NULL", String::new())
     };
-    let status_ref = if presence.project_statuses {
-        crate::statuses::ref_sql(alias)
+    let status_col = if presence.project_statuses {
+        format!("{alias}.project_status_id")
     } else {
         "NULL".to_owned()
     };
@@ -377,7 +400,7 @@ pub(crate) fn inlined_meta_sql(alias: &str, presence: TablePresence) -> (String,
     let cols = format!(
         "{alias}.updated_at, {activity_cols}, \
          (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = {alias}.id AND h.kind = 'status'), \
-         {status_ref}, {}, {sourced_sql}, {publishing_sql}",
+         {status_col}, {}, {sourced_sql}, {publishing_sql}",
         crate::assigned_agent::ref_sql(alias),
     );
     (cols, activity_join)
@@ -399,11 +422,13 @@ pub(crate) fn apply_inlined_meta(
         None => None,
     };
     ticket.status_history_number = row.get(start_col + 4)?;
-    ticket.project_status = row.get(start_col + 5)?;
+    ticket.project_status = None;
+    let project_status_id = row.get(start_col + 5)?;
     ticket.assigned_agent = row.get(start_col + 6)?;
     Ok(RowMetaFlags {
         sourced: row.get(start_col + 7)?,
         publishing: row.get(start_col + 8)?,
+        project_status_id,
     })
 }
 
@@ -422,7 +447,7 @@ struct LatestMeta {
     updated_at: Option<String>,
     latest_update: Option<ReportedUpdate>,
     status_history_number: Option<i64>,
-    project_status: Option<crate::ProjectStatusRef>,
+    project_status_id: Option<String>,
     assigned_agent: Option<crate::AssignedAgent>,
     sourced: bool,
     publishing: bool,
@@ -520,6 +545,23 @@ pub(crate) fn hydrate_inlined_with_presence(
             ticket.duplicate_redirect = None;
         }
     }
+    if presence.project_statuses {
+        let keys: Vec<_> = tickets
+            .iter()
+            .zip(flags)
+            .map(|(ticket, flag)| {
+                (
+                    ticket.project_id.as_deref(),
+                    ticket.status,
+                    flag.project_status_id.as_deref(),
+                )
+            })
+            .collect();
+        let refs = crate::statuses::hydrate_refs(connection, &keys)?;
+        for (ticket, status_ref) in tickets.iter_mut().zip(refs) {
+            ticket.project_status = status_ref;
+        }
+    }
     let mut sourced_indices = Vec::new();
     let mut publishing_indices = Vec::new();
     for (index, (ticket, flag)) in tickets.iter_mut().zip(flags).enumerate() {
@@ -593,7 +635,7 @@ pub(crate) fn hydrate_with_presence(
                 updated_at: row.get(1)?,
                 latest_update: update,
                 status_history_number: row.get(5)?,
-                project_status: row.get(6)?,
+                project_status_id: row.get(6)?,
                 assigned_agent: row.get(7)?,
                 sourced: row.get(8)?,
                 publishing: row.get(9)?,
@@ -602,13 +644,21 @@ pub(crate) fn hydrate_with_presence(
     )?;
     let mut sourced_indices = Vec::new();
     let mut publishing_indices = Vec::new();
+    let mut stored_status_ids = if presence.project_statuses {
+        Vec::with_capacity(tickets.len())
+    } else {
+        Vec::new()
+    };
     for (index, ticket) in tickets.iter_mut().enumerate() {
         let id = ticket.id.as_str();
         let meta = first(&mut latest, id).unwrap_or_default();
         ticket.updated_at = meta.updated_at;
         ticket.latest_update = meta.latest_update;
         ticket.status_history_number = meta.status_history_number;
-        ticket.project_status = meta.project_status;
+        ticket.project_status = None;
+        if presence.project_statuses {
+            stored_status_ids.push(meta.project_status_id);
+        }
         ticket.assigned_agent = meta.assigned_agent;
         ticket.source = None;
         if meta.sourced {
@@ -617,6 +667,23 @@ pub(crate) fn hydrate_with_presence(
         ticket.publication = None;
         if meta.publishing {
             publishing_indices.push(index);
+        }
+    }
+    if presence.project_statuses {
+        let keys: Vec<_> = tickets
+            .iter()
+            .zip(&stored_status_ids)
+            .map(|(ticket, stored)| {
+                (
+                    ticket.project_id.as_deref(),
+                    ticket.status,
+                    stored.as_deref(),
+                )
+            })
+            .collect();
+        let refs = crate::statuses::hydrate_refs(connection, &keys)?;
+        for (ticket, status_ref) in tickets.iter_mut().zip(refs) {
+            ticket.project_status = status_ref;
         }
     }
     // Few tickets have a source or a publication under way: only those read theirs.

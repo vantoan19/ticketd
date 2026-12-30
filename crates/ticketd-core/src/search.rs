@@ -463,49 +463,66 @@ fn simple_order_clauses(
 /// Builds the `WITH page AS MATERIALIZED (...)` prefix and the outer `ORDER BY ...` suffix,
 /// appending any workflow-order bind parameters to `values` (before `LIMIT ? OFFSET ?`).
 fn page_cte_sql(
+    connection: &Connection,
     filter: &TicketFilter,
     sorted: &crate::field_views::Sorted,
-    presence: crate::hydrate::TablePresence,
+    workflow_layout: Option<&crate::status_columns::BoardStatusLayout>,
     conditions: &str,
     include_sort_value: bool,
     values: &mut Vec<Value>,
-) -> (String, String) {
-    let order = effective_order(filter, presence.project_statuses);
+) -> Result<(String, String), Error> {
+    let order = effective_order(filter, workflow_layout.is_some());
     let trashed = trashed_column_for(filter, order);
-    let sort_value_inner = if include_sort_value {
-        format!(", {} AS _sort_value", sorted.value)
-    } else {
-        String::new()
-    };
-    if order == TicketOrder::Workflow && presence.project_statuses {
-        let sort_value_outer = if include_sort_value {
-            ", _sort_value"
+    if order == TicketOrder::Workflow
+        && let Some(layout) = workflow_layout
+    {
+        let forward = if include_sort_value {
+            sorted.value_keys
         } else {
             ""
         };
-        let order_sql = crate::status_columns::workflow_order_sql(filter, &sorted.order, values);
+        let order_sql = crate::status_columns::workflow_order_sql(
+            connection,
+            filter,
+            layout,
+            &sorted.order,
+            values,
+        )?;
         let cte = format!(
             "WITH page AS MATERIALIZED ( \
-                 SELECT _rowid{sort_value_outer}, ROW_NUMBER() OVER () AS _pos FROM ( \
-                     SELECT t.rowid AS _rowid{sort_value_inner}{} \
+                 SELECT _rowid{forward}, ROW_NUMBER() OVER () AS _pos FROM ( \
+                     SELECT t.rowid AS _rowid{} \
                        FROM tickets t{} \
                       WHERE {trashed} = 0{conditions}{order_sql} LIMIT ? OFFSET ? \
                  ) \
              )",
             sorted.key_columns, sorted.join,
         );
-        (cte, " ORDER BY p._pos".to_owned())
+        Ok((cte, " ORDER BY p._pos".to_owned()))
     } else {
         let (order_sql, outer_order) = simple_order_clauses(order, sorted);
         let cte = format!(
             "WITH page AS MATERIALIZED ( \
-                 SELECT t.rowid AS _rowid{sort_value_inner}{} \
+                 SELECT t.rowid AS _rowid{} \
                    FROM tickets t{} \
                   WHERE {trashed} = 0{conditions}{order_sql} LIMIT ? OFFSET ? \
              )",
             sorted.key_columns, sorted.join,
         );
-        (cte, outer_order)
+        Ok((cte, outer_order))
+    }
+}
+
+fn resolve_workflow_layout(
+    connection: &Connection,
+    filter: &TicketFilter,
+    presence: crate::hydrate::TablePresence,
+) -> Result<Option<crate::status_columns::BoardStatusLayout>, Error> {
+    if filter.order == TicketOrder::Workflow && presence.project_statuses {
+        let layout = crate::status_columns::board_layout(connection, filter)?;
+        Ok((!layout.columns.is_empty()).then_some(layout))
+    } else {
+        Ok(None)
     }
 }
 
@@ -669,19 +686,48 @@ pub(crate) fn metadata_columns() -> &'static str {
 }
 
 fn metadata_columns_with(presence: crate::hydrate::TablePresence) -> String {
-    let status_ref = if presence.project_statuses {
-        crate::statuses::ref_sql("t")
+    let status_col = if presence.project_statuses {
+        "t.project_status_id"
     } else {
-        "NULL".to_owned()
+        "NULL"
     };
     format!(
-        "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, {status_ref}",
+        "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, {status_col}",
         crate::readiness::indicator_sql_with(
             "t",
             presence.external_ownership,
             presence.dependencies,
         ),
     )
+}
+
+fn ticket_metadata_raw_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(TicketMetadata, Option<String>)> {
+    let status: String = row.get(3)?;
+    Ok((
+        TicketMetadata {
+            id: row.get(0)?,
+            reference: row.get(1)?,
+            title: row.get(2)?,
+            status: status.parse().map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    3,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?,
+            trashed: row.get(4)?,
+            project_id: row.get(5)?,
+            plan_id: row.get(6)?,
+            availability: row.get(8)?,
+            updated_at: row.get(7)?,
+            project_status: None,
+            source: None,
+            prerequisites: None,
+        },
+        row.get(9)?,
+    ))
 }
 
 pub(crate) fn ticket_metadata_from_row(
@@ -758,16 +804,17 @@ fn hydrate_metadata_details_with(
     if presence.dependencies
         && let Some(ids_json) = ids_json.as_deref()
     {
-        let status_ref = if presence.project_statuses {
-            crate::statuses::ref_sql("t")
+        let (project_col, status_col) = if presence.project_statuses {
+            ("t.project_id", "t.project_status_id")
         } else {
-            "NULL".to_owned()
+            ("NULL", "NULL")
         };
         let mut prereq_stmt = tx.prepare_cached(&format!(
-            "SELECT dependent_id, reference, title, status, trashed, project_status
+            "SELECT dependent_id, reference, title, status, trashed, project_id, project_status_id
              FROM (
                  SELECT d.dependent_id, t.reference, t.title, t.status, t.trashed, t.number,
-                        {status_ref} AS project_status,
+                        {project_col} AS project_id,
+                        {status_col} AS project_status_id,
                         ROW_NUMBER() OVER (PARTITION BY d.dependent_id ORDER BY d.blocker_id) AS rn
                  FROM dependencies d
                  JOIN tickets t ON t.id = d.blocker_id
@@ -776,28 +823,50 @@ fn hydrate_metadata_details_with(
              WHERE rn <= 51
              ORDER BY dependent_id, number",
         ))?;
-        for row in prereq_stmt.query_map([ids_json], |row| {
-            let status: String = row.get(3)?;
-            let status: Status = status.parse().map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    3,
-                    rusqlite::types::Type::Text,
-                    Box::new(error),
-                )
-            })?;
-            Ok((
-                row.get::<_, String>(0)?,
-                crate::relationships::Prerequisite {
-                    reference: row.get(1)?,
-                    title: row.get(2)?,
-                    trashed: row.get(4)?,
-                    project_status: row.get(5)?,
-                    unresolved: crate::readiness::unresolved(status),
-                    status,
-                },
-            ))
-        })? {
-            let (ticket_id, blocker) = row?;
+        let mut raw: Vec<(
+            String,
+            crate::relationships::Prerequisite,
+            Option<String>,
+            Option<String>,
+        )> = prereq_stmt
+            .query_map([ids_json], |row| {
+                let status: String = row.get(3)?;
+                let status: Status = status.parse().map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        3,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?;
+                Ok((
+                    row.get::<_, String>(0)?,
+                    crate::relationships::Prerequisite {
+                        reference: row.get(1)?,
+                        title: row.get(2)?,
+                        trashed: row.get(4)?,
+                        project_status: None,
+                        unresolved: crate::readiness::unresolved(status),
+                        status,
+                    },
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            })?
+            .collect::<Result<_, _>>()?;
+        drop(prereq_stmt);
+        if presence.project_statuses && !raw.is_empty() {
+            let keys: Vec<_> = raw
+                .iter()
+                .map(|(_, blocker, project_id, stored)| {
+                    (project_id.as_deref(), blocker.status, stored.as_deref())
+                })
+                .collect();
+            let refs = crate::statuses::hydrate_refs(tx, &keys)?;
+            for ((_, blocker, _, _), status_ref) in raw.iter_mut().zip(refs) {
+                blocker.project_status = status_ref;
+            }
+        }
+        for (ticket_id, blocker, _, _) in raw {
             by_ticket.entry(ticket_id).or_default().push(blocker);
         }
     }
@@ -1090,12 +1159,14 @@ impl Workspace {
             "t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, \
              {indicator}, t.number AS local_number, {meta_cols}"
         );
+        let workflow_layout = resolve_workflow_layout(connection, filter, presence)?;
+        let has_workflow_columns = workflow_layout.is_some();
         let limit = i64::from(filter.limit.clamp(1, 100));
         let offset = i64::from(filter.offset);
         let (sql, values): (String, Vec<Value>) = if filter.order == TicketOrder::Workflow
             && filter.status.is_none()
             && !has_non_status_filters(filter)
-            && !presence.project_statuses
+            && !has_workflow_columns
         {
             (
                 workflow_bucketed_inlined_sql(&outer_columns, &activity_join),
@@ -1103,7 +1174,7 @@ impl Workspace {
             )
         } else if let Some(status) = filter.status
             && !has_non_status_filters(filter)
-            && (filter.order == TicketOrder::Newest || !presence.project_statuses)
+            && (filter.order == TicketOrder::Newest || !has_workflow_columns)
         {
             (
                 fixed_status_inlined_sql(&outer_columns, &activity_join),
@@ -1113,8 +1184,15 @@ impl Workspace {
             let (conditions, mut values) =
                 self.filter_conditions_with(filter, Some(presence.into()))?;
             let sorted = crate::field_views::sorted(connection, filter)?;
-            let (page_cte, outer_order) =
-                page_cte_sql(filter, &sorted, presence, &conditions, false, &mut values);
+            let (page_cte, outer_order) = page_cte_sql(
+                connection,
+                filter,
+                &sorted,
+                workflow_layout.as_ref(),
+                &conditions,
+                false,
+                &mut values,
+            )?;
             let sql = format!(
                 "{page_cte} \
                  SELECT {outer_columns} \
@@ -1178,13 +1256,15 @@ impl Workspace {
         let offset = i64::from(filter.offset);
         read_scope::run(&self.connection, |connection| {
             let presence = crate::hydrate::TablePresence::probe(connection)?;
-            let status_ref = if presence.project_statuses {
-                crate::statuses::ref_sql("t")
+            let workflow_layout = resolve_workflow_layout(connection, filter, presence)?;
+            let has_workflow_columns = workflow_layout.is_some();
+            let status_col = if presence.project_statuses {
+                "t.project_status_id"
             } else {
-                "NULL".to_owned()
+                "NULL"
             };
             let base_columns = format!(
-                "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {status_ref}, {}",
+                "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {status_col}, {}",
                 crate::readiness::indicator_sql_with(
                     "t",
                     presence.external_ownership,
@@ -1195,7 +1275,7 @@ impl Workspace {
             let (sql, values): (String, Vec<Value>) = if filter.order == TicketOrder::Workflow
                 && filter.status.is_none()
                 && !has_non_status_filters(filter)
-                && !presence.project_statuses
+                && !has_workflow_columns
             {
                 let columns = format!("{base_columns}, NULL");
                 (
@@ -1204,7 +1284,7 @@ impl Workspace {
                 )
             } else if let Some(status) = filter.status
                 && !has_non_status_filters(filter)
-                && (filter.order == TicketOrder::Newest || !presence.project_statuses)
+                && (filter.order == TicketOrder::Newest || !has_workflow_columns)
             {
                 let columns = format!("{base_columns}, NULL");
                 (
@@ -1215,59 +1295,94 @@ impl Workspace {
                 let (conditions, mut values) =
                     self.filter_conditions_with(filter, Some(presence.into()))?;
                 let sorted = crate::field_views::sorted(connection, filter)?;
-                let (page_cte, outer_order) =
-                    page_cte_sql(filter, &sorted, presence, &conditions, true, &mut values);
+                let (page_cte, outer_order) = page_cte_sql(
+                    connection,
+                    filter,
+                    &sorted,
+                    workflow_layout.as_ref(),
+                    &conditions,
+                    true,
+                    &mut values,
+                )?;
                 let sql = format!(
                     "{page_cte} \
-                     SELECT {base_columns}, p._sort_value \
+                     SELECT {base_columns}, {} \
                        FROM page p \
-                       JOIN tickets t ON t.rowid = p._rowid{outer_order}"
+                       JOIN tickets t ON t.rowid = p._rowid{outer_order}",
+                    sorted.value,
                 );
                 values.splice(0..0, sorted.join_values);
                 values.push(fetch_limit.into());
                 values.push(offset.into());
+                values.extend(sorted.value_values);
                 (sql, values)
             };
             let mut statement = connection.prepare_cached(&sql)?;
-            let mut rows = statement
+            let pairs = statement
                 .query_map(params_from_iter(values), |row| {
-                    Ok(TicketRow {
-                        id: row.get(0)?,
-                        reference: row.get(1)?,
-                        title: row.get(2)?,
-                        status: row.get::<_, String>(3)?.parse().map_err(|error| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                3,
-                                rusqlite::types::Type::Text,
-                                Box::new(error),
-                            )
-                        })?,
-                        trashed: row.get(4)?,
-                        project_id: row.get(5)?,
-                        plan_id: row.get(6)?,
-                        updated_at: row.get(7)?,
-                        availability: row.get(8)?,
-                        local_number: row.get(9)?,
-                        project_status: row.get(10)?,
-                        assigned_agent: row.get(11)?,
-                        fields: Vec::new(),
-                        tags: Vec::new(),
-                        latest_update: None,
-                        source: None,
-                        parent: None,
-                        duplicate_of: None,
-                        prerequisites: PrerequisiteCounts::default(),
-                        first_unresolved: None,
-                        publication_pending: false,
-                        cover_image: None,
-                        sort_value: row.get(12)?,
-                    })
+                    Ok((
+                        TicketRow {
+                            id: row.get(0)?,
+                            reference: row.get(1)?,
+                            title: row.get(2)?,
+                            status: row.get::<_, String>(3)?.parse().map_err(|error| {
+                                rusqlite::Error::FromSqlConversionFailure(
+                                    3,
+                                    rusqlite::types::Type::Text,
+                                    Box::new(error),
+                                )
+                            })?,
+                            trashed: row.get(4)?,
+                            project_id: row.get(5)?,
+                            plan_id: row.get(6)?,
+                            updated_at: row.get(7)?,
+                            availability: row.get(8)?,
+                            local_number: row.get(9)?,
+                            project_status: None,
+                            assigned_agent: row.get(11)?,
+                            fields: Vec::new(),
+                            tags: Vec::new(),
+                            latest_update: None,
+                            source: None,
+                            parent: None,
+                            duplicate_of: None,
+                            prerequisites: PrerequisiteCounts::default(),
+                            first_unresolved: None,
+                            publication_pending: false,
+                            cover_image: None,
+                            sort_value: row.get(12)?,
+                        },
+                        row.get::<_, Option<String>>(10)?,
+                    ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
             let next_offset =
-                (rows.len() > limit as usize).then(|| filter.offset.saturating_add(limit));
-            rows.truncate(limit as usize);
+                (pairs.len() > limit as usize).then(|| filter.offset.saturating_add(limit));
+            let take = pairs.len().min(limit as usize);
+            let mut rows = Vec::with_capacity(take);
+            let mut stored_status_ids = if presence.project_statuses {
+                Vec::with_capacity(take)
+            } else {
+                Vec::new()
+            };
+            for (row, stored_status_id) in pairs.into_iter().take(take) {
+                rows.push(row);
+                if presence.project_statuses {
+                    stored_status_ids.push(stored_status_id);
+                }
+            }
+            if !rows.is_empty() && presence.project_statuses {
+                let keys: Vec<_> = rows
+                    .iter()
+                    .zip(&stored_status_ids)
+                    .map(|(row, stored)| (row.project_id.as_deref(), row.status, stored.as_deref()))
+                    .collect();
+                let refs = crate::statuses::hydrate_refs(connection, &keys)?;
+                for (row, status_ref) in rows.iter_mut().zip(refs) {
+                    row.project_status = status_ref;
+                }
+            }
             if !rows.is_empty() && presence.ticket_field_values {
                 let ids = serde_json::to_string(
                     &rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
@@ -1296,6 +1411,8 @@ impl Workspace {
     ) -> Result<TicketMetadataPage, Error> {
         read_scope::run(&self.connection, |tx| {
             let presence = crate::hydrate::TablePresence::probe(tx)?;
+            let workflow_layout = resolve_workflow_layout(tx, filter, presence)?;
+            let has_workflow_columns = workflow_layout.is_some();
             let columns = metadata_columns_with(presence);
             let limit = i64::from(filter.limit.clamp(1, 100));
             let offset = i64::from(filter.offset);
@@ -1303,7 +1420,7 @@ impl Workspace {
                 && filter.order == TicketOrder::Workflow
                 && filter.status.is_none()
                 && !has_non_status_filters(filter)
-                && !presence.project_statuses
+                && !has_workflow_columns
             {
                 (
                     workflow_bucketed_inlined_sql(&columns, ""),
@@ -1312,7 +1429,7 @@ impl Workspace {
             } else if selection.is_none()
                 && let Some(status) = filter.status
                 && !has_non_status_filters(filter)
-                && (filter.order == TicketOrder::Newest || !presence.project_statuses)
+                && (filter.order == TicketOrder::Newest || !has_workflow_columns)
             {
                 (
                     fixed_status_inlined_sql(&columns, ""),
@@ -1337,8 +1454,15 @@ impl Workspace {
                     ));
                 }
                 let sorted = crate::field_views::sorted(tx, filter)?;
-                let (page_cte, outer_order) =
-                    page_cte_sql(filter, &sorted, presence, &conditions, false, &mut values);
+                let (page_cte, outer_order) = page_cte_sql(
+                    tx,
+                    filter,
+                    &sorted,
+                    workflow_layout.as_ref(),
+                    &conditions,
+                    false,
+                    &mut values,
+                )?;
                 let sql = format!(
                     "{page_cte} \
                      SELECT {columns} \
@@ -1351,10 +1475,35 @@ impl Workspace {
                 (sql, values)
             };
             let mut statement = tx.prepare_cached(&sql)?;
-            let mut items = statement
-                .query_map(params_from_iter(values), ticket_metadata_from_row)?
+            let pairs = statement
+                .query_map(params_from_iter(values), ticket_metadata_raw_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
+            let mut items = Vec::with_capacity(pairs.len());
+            let mut stored_status_ids = if presence.project_statuses {
+                Vec::with_capacity(pairs.len())
+            } else {
+                Vec::new()
+            };
+            for (item, stored_status_id) in pairs {
+                items.push(item);
+                if presence.project_statuses {
+                    stored_status_ids.push(stored_status_id);
+                }
+            }
+            if !items.is_empty() && presence.project_statuses {
+                let keys: Vec<_> = items
+                    .iter()
+                    .zip(&stored_status_ids)
+                    .map(|(item, stored)| {
+                        (item.project_id.as_deref(), item.status, stored.as_deref())
+                    })
+                    .collect();
+                let refs = crate::statuses::hydrate_refs(tx, &keys)?;
+                for (item, status_ref) in items.iter_mut().zip(refs) {
+                    item.project_status = status_ref;
+                }
+            }
             let omitted = if prerequisites {
                 hydrate_metadata_details_with(tx, &mut items, presence)?
             } else {

@@ -272,6 +272,99 @@ pub(crate) fn record_at(
     Ok(())
 }
 
+/// Record a `'status'` history entry with its Project status IDs written directly
+/// in the initial `ticket_history` and `record_origins` inserts, returning the new
+/// `ticket_history.number`.
+pub(crate) fn record_status_at(
+    transaction: &Connection,
+    ticket_id: &str,
+    from: &str,
+    to: &str,
+    agent: Option<&str>,
+    timestamp: Option<&str>,
+    status_ids: (Option<&str>, Option<&str>),
+) -> Result<i64, Error> {
+    let agent = clean_agent(agent);
+    let (from_status_id, to_status_id) = status_ids;
+    // A move within a kind keeps the two kinds equal. It is history, and syncs like
+    // any status change, but the Inbox is not told.
+    let moved_within = from == to;
+    let number = if !matches!(
+        crate::events::actor(transaction)?,
+        Some(crate::events::Acting::Sync | crate::events::Acting::Silent)
+    ) {
+        let time = match timestamp {
+            Some(timestamp) => timestamp.to_owned(),
+            None => crate::provenance::now(transaction)?,
+        };
+        let origin = crate::RecordOrigin::capture(transaction, time, agent, None)?;
+        transaction
+            .prepare_cached(
+                "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id, from_status_id, to_status_id)
+                 VALUES (?1, 'status', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?
+            .execute(params![
+                ticket_id,
+                from,
+                to,
+                origin.created_at,
+                agent,
+                origin.id,
+                from_status_id,
+                to_status_id,
+            ])?;
+        let number = transaction.last_insert_rowid();
+        let channel = origin.channel.map(|channel| match channel {
+            crate::OriginChannel::CommandLine => "command_line",
+            crate::OriginChannel::Desktop => "desktop",
+            crate::OriginChannel::Automation => "automation",
+        });
+        transaction
+            .prepare_cached(
+                "INSERT OR IGNORE INTO record_origins(
+                    id, kind, record_id, ticket_id, created_at, actor, device_label,
+                    checkout_label, channel, source_label, from_status, to_status, work_action,
+                    from_status_id, to_status_id
+                 ) VALUES (?1, 'status', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, ?12, ?13)",
+            )?
+            .execute(params![
+                origin.id,
+                origin.id,
+                ticket_id,
+                origin.created_at,
+                origin.actor,
+                origin.device_label,
+                origin.checkout_label,
+                channel,
+                origin.source_label,
+                from,
+                to,
+                from_status_id,
+                to_status_id,
+            ])?;
+        number
+    } else {
+        transaction
+            .prepare_cached(
+                "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, editing_agent, from_status_id, to_status_id)
+                 VALUES (?1, 'status', ?2, ?3, ?4, ?5, ?6)",
+            )?
+            .execute(params![
+                ticket_id,
+                from,
+                to,
+                agent,
+                from_status_id,
+                to_status_id,
+            ])?;
+        transaction.last_insert_rowid()
+    };
+    if !moved_within {
+        crate::inbox::record(transaction, ticket_id, "status", from, to, agent)?;
+    }
+    Ok(number)
+}
+
 /// Name the Project statuses on the ticket's latest status change, and on the record
 /// of its origin that other desktops receive.
 pub(crate) fn set_status_ids(

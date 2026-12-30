@@ -678,29 +678,26 @@ fn edit_returning_id(
             document_links::index_body(scope, &ticket.id, body)?;
         }
     }
+    let status_ids = status_write.as_ref().map_or((None, None), |write| {
+        (write.before.as_deref(), write.after.as_deref())
+    });
     if let Some(notification) = review_notification {
         notification.record(
             scope,
             &ticket.id,
             &ticket.status.to_string(),
             patch.editing_agent.as_deref(),
+            status_ids,
         )?;
     } else if moved {
-        history::record(
+        history::record_status_at(
             scope,
             &ticket.id,
-            "status",
             &ticket.status.to_string(),
             &status.to_string(),
             patch.editing_agent.as_deref(),
-        )?;
-    }
-    if moved && let Some(write) = status_write {
-        history::set_status_ids(
-            scope,
-            &ticket.id,
-            write.before.as_deref(),
-            write.after.as_deref(),
+            None,
+            status_ids,
         )?;
     }
     Ok((ticket.id, delta))

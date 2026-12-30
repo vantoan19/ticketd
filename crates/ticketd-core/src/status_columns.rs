@@ -97,7 +97,7 @@ fn board_scope(connection: &Connection, filter: &TicketFilter) -> Result<BoardSt
     })
 }
 
-fn board_layout(
+pub(crate) fn board_layout(
     connection: &Connection,
     filter: &TicketFilter,
 ) -> Result<BoardStatusLayout, Error> {
@@ -118,11 +118,62 @@ fn board_layout(
     Ok(BoardStatusLayout { scope, columns })
 }
 
-fn outside_workspace_projects_sql() -> String {
-    format!(
-        "SELECT p.id FROM projects p WHERE {} IS NOT NULL",
-        owner_sql("p.id")
-    )
+fn outside_workspace_projects_sql() -> &'static str {
+    "SELECT p.id FROM projects p \
+      WHERE (p.status_source IN ('private', 'built_in') \
+         OR (p.status_source IS NULL AND EXISTS (SELECT 1 FROM project_statuses ps_owner \
+              WHERE ps_owner.project_id = p.id AND ps_owner.trashed = 0)))"
+}
+
+pub(crate) fn outside_workspace_project_ids(connection: &Connection) -> Result<Vec<String>, Error> {
+    let mut statement = connection.prepare_cached(outside_workspace_projects_sql())?;
+    Ok(statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+/// Snapshot-scoped predicate equivalent to `owner_sql("{alias}.project_id") IS {owner_project_id}`.
+pub(crate) fn owner_filter_sql(
+    connection: &Connection,
+    owner_project_id: Option<&str>,
+    alias: &str,
+    values: &mut Vec<Value>,
+) -> Result<String, Error> {
+    if connection.is_autocommit() {
+        values.push(owner_project_id.map_or(Value::Null, |id| Value::from(id.to_owned())));
+        return Ok(format!(
+            "{} IS ?",
+            owner_sql(&format!("{alias}.project_id"))
+        ));
+    }
+    match owner_project_id {
+        Some(pid) => {
+            if owner_of(connection, Some(pid))?.as_deref() == Some(pid) {
+                values.push(pid.to_owned().into());
+                Ok(format!("{alias}.project_id = ?"))
+            } else {
+                Ok("0".to_owned())
+            }
+        }
+        None => {
+            let outside = outside_workspace_project_ids(connection)?;
+            match outside.as_slice() {
+                [] => Ok("1".to_owned()),
+                [only] => {
+                    values.push(only.clone().into());
+                    Ok(format!(
+                        "({alias}.project_id IS NULL OR {alias}.project_id <> ?)"
+                    ))
+                }
+                _ => {
+                    values.push(serde_json::to_string(&outside)?.into());
+                    Ok(format!(
+                        "({alias}.project_id IS NULL OR {alias}.project_id NOT IN (SELECT value FROM json_each(?)))"
+                    ))
+                }
+            }
+        }
+    }
 }
 
 fn plan_outside_workspace_projects_sql() -> String {
@@ -191,53 +242,53 @@ fn unmapped_condition(
     })
 }
 
-/// Resolve and rank the view's columns once inside the page read.
+/// Rank tickets by their view's pre-resolved workflow columns using an inline `CASE`.
 pub(crate) fn workflow_order_sql(
+    connection: &Connection,
     filter: &TicketFilter,
+    layout: &BoardStatusLayout,
     inside_kind: &str,
     values: &mut Vec<Value>,
-) -> String {
-    let owner = if filter.unlinked || filter.workspace_status_scope {
-        "SELECT NULL".to_owned()
-    } else if let Some(project) = &filter.project {
-        values.push(project.clone().into());
-        format!("SELECT {} FROM (SELECT ? AS project)", owner_sql("project"))
-    } else if let Some(plan) = &filter.plan {
-        values.push(plan.clone().into());
-        format!(
-            "SELECT CASE WHEN EXISTS ({}) THEN char(0) END",
-            plan_outside_workspace_projects_sql()
-        )
-    } else {
-        format!(
-            "SELECT CASE WHEN EXISTS ({} AND p.archived = 0) THEN char(0) END",
-            outside_workspace_projects_sql()
-        )
-    };
+) -> Result<String, Error> {
     let kind_order = Status::workflow_order_sql("t.status");
-    let default = default_sql("s.project_id", "s.kind");
-    let eligible = if filter.project.is_none() && !filter.unlinked && filter.plan.is_none() {
-        format!(" WHEN {} THEN NULL", outside_workspace_sql())
+    let mut explicit_arms = String::new();
+    let mut default_arms = String::new();
+    for (index, column) in layout.columns.iter().enumerate() {
+        let rank = index + 1;
+        explicit_arms.push_str(&format!(" WHEN ? THEN {rank}"));
+        values.push(column.id.clone().into());
+        if column.default {
+            default_arms.push_str(&format!(" WHEN '{}' THEN {rank}", column.kind));
+        }
+    }
+    let eligible = if filter.project.is_none()
+        && !filter.unlinked
+        && filter.plan.is_none()
+        && !filter.workspace_status_scope
+    {
+        let outside = outside_workspace_project_ids(connection)?;
+        match outside.as_slice() {
+            [] => String::new(),
+            [only] => {
+                values.push(only.clone().into());
+                " WHEN t.project_id = ? THEN NULL".to_owned()
+            }
+            _ => {
+                values.push(serde_json::to_string(&outside)?.into());
+                " WHEN t.project_id IN (SELECT value FROM json_each(?)) THEN NULL".to_owned()
+            }
+        }
     } else {
         String::new()
     };
-    // The uncorrelated guard skips the column lookups entirely when the view uses kinds.
-    format!(
-        " ORDER BY {kind_order}, (
-            WITH workflow_columns AS MATERIALIZED (
-                SELECT s.id, s.kind, s.id IS {default} AS is_default,
-                       ROW_NUMBER() OVER (ORDER BY s.position, s.id) AS rank
-                  FROM project_statuses s WHERE s.trashed = 0 AND s.project_id IS ({owner})
-            )
-            SELECT CASE WHEN EXISTS (SELECT 1 FROM workflow_columns) THEN
-                CASE WHEN t.project_status_id IS NOT NULL THEN (
-                    SELECT rank FROM workflow_columns WHERE id = t.project_status_id
-                ){eligible} ELSE (
-                    SELECT rank FROM workflow_columns WHERE is_default AND kind = t.status
-                ) END
-            END
-        ) NULLS LAST, {inside_kind}"
-    )
+    let default_case = if default_arms.is_empty() {
+        "NULL".to_owned()
+    } else {
+        format!("CASE t.status{default_arms} END")
+    };
+    Ok(format!(
+        " ORDER BY {kind_order}, (CASE WHEN t.project_status_id IS NOT NULL THEN (CASE t.project_status_id{explicit_arms} END){eligible} ELSE ({default_case}) END) NULLS LAST, {inside_kind}"
+    ))
 }
 
 /// The condition "has this kind, or shows one of these statuses", over `tickets t`. Each
@@ -276,18 +327,15 @@ pub(crate) fn condition(
             continue;
         };
         // A ticket that names only its kind shows the kind's default.
-        let scope = owner_sql("t.project_id");
+        values.push(kind.into());
+        let scope = owner_filter_sql(connection, project.as_deref(), "t", &mut values)?;
+        values.push(id.clone().into());
         let stored = if default {
             "(t.project_status_id = ? OR t.project_status_id IS NULL)"
         } else {
             "t.project_status_id = ?"
         };
-        any.push(format!("(t.status = ? AND {scope} IS ? AND {stored})"));
-        values.extend([
-            kind.into(),
-            project.map_or(Value::Null, Value::from),
-            id.clone().into(),
-        ]);
+        any.push(format!("(t.status = ? AND {scope} AND {stored})"));
     }
     Ok(match any.as_slice() {
         [] => (" AND 0".into(), values),
@@ -458,24 +506,39 @@ impl Workspace {
             }
             let mut counts = StatusCounts::default();
             let mut unmapped_statuses = StatusCounts::default();
-            let (conditions, values) = workspace.filter_conditions(filter)?;
-            let no_default = if layout.scope == BoardStatusScope::Workspace
+            let (conditions, mut values) = workspace.filter_conditions(filter)?;
+            let outside = if layout.scope == BoardStatusScope::Workspace
                 && filter.project.is_none()
                 && !filter.unlinked
                 && filter.plan.is_none()
+                && !filter.workspace_status_scope
             {
-                format!(
-                    "t.project_status_id IS NULL AND {}",
-                    outside_workspace_sql()
-                )
+                outside_workspace_project_ids(&workspace.connection)?
             } else {
-                "0".to_owned()
+                Vec::new()
+            };
+            let (no_default, group_by) = match outside.as_slice() {
+                [] => ("0".to_owned(), "t.status, t.project_status_id"),
+                [only] => {
+                    values.insert(0, only.clone().into());
+                    (
+                        "t.project_status_id IS NULL AND COALESCE(t.project_id = ?, 0)".to_owned(),
+                        "t.status, t.project_status_id, no_default",
+                    )
+                }
+                _ => {
+                    values.insert(0, serde_json::to_string(&outside)?.into());
+                    (
+                        "t.project_status_id IS NULL AND COALESCE(t.project_id IN (SELECT value FROM json_each(?)), 0)".to_owned(),
+                        "t.status, t.project_status_id, no_default",
+                    )
+                }
             };
             // Group stored pairs before turning implicit statuses into their defaults.
             let mut statement = workspace.connection.prepare_cached(&format!(
                 "SELECT t.project_status_id, t.status, COUNT(*), ({no_default}) AS no_default
                    FROM tickets t WHERE t.trashed = 0{conditions}
-                   GROUP BY t.status, t.project_status_id, no_default"
+                   GROUP BY {group_by}"
             ))?;
             let rows = statement.query_map(params_from_iter(values), |row| {
                 Ok((

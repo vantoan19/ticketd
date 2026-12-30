@@ -151,7 +151,51 @@ struct Transition {
     preview: ProjectStatusSourcePreview,
     previous_mode: Option<String>,
     copy: Option<Vec<Row>>,
+    target_rows: Vec<Row>,
     tickets: Vec<(TransitionTicket, Option<String>, Option<String>)>,
+}
+
+struct RowIndex<'a> {
+    by_id: HashMap<&'a str, &'a Row>,
+    by_kind_name: HashMap<(u8, String), &'a Row>,
+    defaults: [Option<&'a Row>; 6],
+}
+
+impl<'a> RowIndex<'a> {
+    fn new(rows: &'a [Row]) -> Self {
+        let mut by_id = HashMap::with_capacity(rows.len());
+        let mut by_kind_name = HashMap::with_capacity(rows.len());
+        let mut defaults: [Option<&'a Row>; 6] = [None; 6];
+        for row in rows {
+            by_id.entry(row.id.as_str()).or_insert(row);
+            by_kind_name
+                .entry((row.kind.workflow_rank(), row.name.to_lowercase()))
+                .or_insert(row);
+            let slot = &mut defaults[row.kind.workflow_rank() as usize];
+            if slot.is_none() || (row.default && slot.is_some_and(|existing| !existing.default)) {
+                *slot = Some(row);
+            }
+        }
+        Self {
+            by_id,
+            by_kind_name,
+            defaults,
+        }
+    }
+
+    fn default_for(&self, kind: Status) -> Option<&'a Row> {
+        self.defaults[kind.workflow_rank() as usize]
+    }
+
+    fn carried(&self, from: Option<&str>, lower_name: String, kind: Status) -> Option<&'a Row> {
+        from.and_then(|id| self.by_id.get(id).copied().filter(|row| row.kind == kind))
+            .or_else(|| {
+                self.by_kind_name
+                    .get(&(kind.workflow_rank(), lower_name))
+                    .copied()
+            })
+            .or_else(|| self.default_for(kind))
+    }
 }
 
 fn copy_id(project: &str, source: &str) -> String {
@@ -222,31 +266,50 @@ fn scope_rows(
     }
 }
 
-fn tickets(connection: &Connection, project: &str) -> Result<Vec<TransitionTicket>, Error> {
-    let sql = shown_sql("t");
-    connection
-        .prepare(&format!(
-            "SELECT t.id, t.reference, t.status, t.trashed, t.project_status_id, {sql},
-                 COALESCE((SELECT name FROM project_statuses WHERE id = {sql}), t.status)
-               FROM tickets t WHERE t.project_id = ?1 ORDER BY t.number"
-        ))?
+fn tickets(
+    connection: &Connection,
+    project: &str,
+    source_rows: &[Row],
+) -> Result<Vec<TransitionTicket>, Error> {
+    let source_index = RowIndex::new(source_rows);
+    let mut statement = connection.prepare_cached(
+        "SELECT t.id, t.reference, t.status, t.trashed, t.project_status_id
+           FROM tickets t WHERE t.project_id = ?1 ORDER BY t.number",
+    )?;
+    let raw = statement
         .query_map([project], |row| {
             Ok((
-                row.get(0)?,
-                row.get(1)?,
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
+                row.get::<_, bool>(3)?,
+                row.get::<_, Option<String>>(4)?,
             ))
         })?
-        .map(|result| {
-            let (id, reference, kind, trashed, stored, shown, name) = result?;
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(statement);
+    raw.into_iter()
+        .map(|(id, reference, kind_str, trashed, stored)| {
+            let kind: Status = kind_str.parse()?;
+            let (shown, name) = match &stored {
+                Some(stored_id) => {
+                    let name = source_index
+                        .by_id
+                        .get(stored_id.as_str())
+                        .map(|row| row.name.clone())
+                        .or_else(|| name_of(connection, stored_id))
+                        .unwrap_or(kind_str);
+                    (Some(stored_id.clone()), name)
+                }
+                None => match source_index.default_for(kind) {
+                    Some(row) => (Some(row.id.clone()), row.name.clone()),
+                    None => (None, kind_str),
+                },
+            };
             Ok(TransitionTicket {
                 id,
                 reference,
-                kind: kind.parse()?,
+                kind,
                 trashed,
                 stored,
                 shown,
@@ -258,13 +321,14 @@ fn tickets(connection: &Connection, project: &str) -> Result<Vec<TransitionTicke
 
 fn destination(
     ticket: &TransitionTicket,
-    rows: &[Row],
+    targets: &RowIndex<'_>,
     id: Option<&str>,
 ) -> (Option<String>, Option<String>) {
-    let row = carried_row(rows, id, &ticket.name.to_lowercase(), ticket.kind);
+    let row = targets.carried(id, ticket.name.to_lowercase(), ticket.kind);
     let shown = row.map(|row| row.id.clone());
     let implicit = ticket.stored.is_none()
-        && row.map(|row| &row.id) == default_row(rows, ticket.kind).map(|row| &row.id);
+        && row.map(|row| row.id.as_str())
+            == targets.default_for(ticket.kind).map(|row| row.id.as_str());
     let stored = if implicit { None } else { shown.clone() };
     (stored, shown)
 }
@@ -299,34 +363,29 @@ fn transition(
     let automations: Vec<_> = if from == to {
         Vec::new()
     } else {
-        automations::load(connection, None)?
+        automations::load_definitions(connection, true, None)?
             .into_iter()
-            .filter(|automation| {
-                automation.enabled
-                    && automation
-                        .definition
-                        .conditions
-                        .iter()
-                        .all(|condition| match condition {
-                            Condition::Project { any_of } => any_of.iter().any(|id| id == project),
-                            _ => true,
-                        })
-                    && automation
-                        .definition
-                        .trigger
-                        .as_ref()
-                        .is_some_and(|trigger| {
-                            source_rows.iter().any(|row| trigger.names_status(&row.id))
-                        })
+            .filter(|(_, definition)| {
+                definition
+                    .conditions
+                    .iter()
+                    .all(|condition| match condition {
+                        Condition::Project { any_of } => any_of.iter().any(|id| id == project),
+                        _ => true,
+                    })
+                    && definition.trigger.as_ref().is_some_and(|trigger| {
+                        source_rows.iter().any(|row| trigger.names_status(&row.id))
+                    })
             })
-            .map(|automation| (automation.id, automation.definition.name))
+            .map(|(id, definition)| (id, definition.name))
             .collect()
     };
+    let target_index = RowIndex::new(&target_rows);
     let mut affected_tickets = 0;
     let mut affected_trashed_tickets = 0;
     let mut remapped_tickets = 0;
     let mut samples = Vec::new();
-    let tickets = tickets(connection, project)?
+    let tickets = tickets(connection, project, &source_rows)?
         .into_iter()
         .map(|ticket| {
             if from == to {
@@ -336,10 +395,10 @@ fn transition(
             let copied = (from == ProjectStatusSource::Workspace && copy.is_some())
                 .then(|| ticket.shown.as_deref().map(|id| copy_id(project, id)))
                 .flatten();
-            let (stored, shown) = destination(&ticket, &target_rows, copied.as_deref());
+            let (stored, shown) = destination(&ticket, &target_index, copied.as_deref());
             let name = shown
                 .as_deref()
-                .and_then(|id| target_rows.iter().find(|row| row.id == id))
+                .and_then(|id| target_index.by_id.get(id))
                 .map_or_else(|| ticket.kind.to_string(), |row| row.name.clone());
             if ticket.name != name {
                 affected_tickets += 1;
@@ -356,6 +415,7 @@ fn transition(
             (ticket, stored, shown)
         })
         .collect::<Vec<_>>();
+    drop(target_index);
     let (previous_mode, change_id) = mode(connection, project)?;
     let fingerprint = fingerprint((
         project,
@@ -383,6 +443,7 @@ fn transition(
         },
         previous_mode,
         copy,
+        target_rows,
         tickets,
     })
 }
@@ -451,12 +512,19 @@ fn record_move(
     ticket: &TransitionTicket,
     stored: Option<&str>,
     shown: Option<&str>,
+    targets: &RowIndex<'_>,
 ) -> Result<Option<i64>, Error> {
     if ticket.stored.as_deref() == stored {
         let same_implicit_name = stored.is_none()
             && ticket.name
                 == shown
-                    .and_then(|id| name_of(connection, id))
+                    .and_then(|id| {
+                        targets
+                            .by_id
+                            .get(id)
+                            .map(|row| row.name.clone())
+                            .or_else(|| name_of(connection, id))
+                    })
                     .unwrap_or_else(|| ticket.kind.to_string());
         if ticket.shown.as_deref() == shown || same_implicit_name {
             return Ok(None);
@@ -464,41 +532,64 @@ fn record_move(
     }
     let original = ticket.shown.as_deref();
     // The trigger may see the new default already. Keep the Version's prior displayed value.
-    let version: i64 = connection.query_row(
-        "SELECT COALESCE(MAX(id), 0) FROM record_versions WHERE kind = 'ticket' AND record_id = ?1",
-        [&ticket.id],
-        |row| row.get(0),
-    )?;
+    let version: i64 = connection
+        .prepare_cached(
+            "SELECT COALESCE(MAX(id), 0) FROM record_versions WHERE kind = 'ticket' AND record_id = ?1",
+        )?
+        .query_row([&ticket.id], |row| row.get(0))?;
     write(connection, &ticket.id, ticket.kind, stored, None, None)?;
     if original != shown {
-        let changed = connection.execute(
-            "UPDATE record_versions SET project_status_id = ?1
-              WHERE kind = 'ticket' AND record_id = ?2 AND id > ?3",
-            params![original, ticket.id, version],
-        )?;
+        let changed = connection
+            .prepare_cached(
+                "UPDATE record_versions SET project_status_id = ?1
+                  WHERE kind = 'ticket' AND record_id = ?2 AND id > ?3",
+            )?
+            .execute(params![original, ticket.id, version])?;
         if changed == 0 {
-            connection.execute(
-                "INSERT INTO record_versions (kind, record_id, changed, title, body, status, project_status_id, trashed, device)
-                   SELECT 'ticket', id, 'status', title, body, status, ?1, trashed, (SELECT origin FROM sync_capture)
-                     FROM tickets WHERE id = ?2",
-                params![original, ticket.id],
-            )?;
+            connection
+                .prepare_cached(
+                    "INSERT INTO record_versions (kind, record_id, changed, title, body, status, project_status_id, trashed, device)
+                       SELECT 'ticket', id, 'status', title, body, status, ?1, trashed, (SELECT origin FROM sync_capture)
+                         FROM tickets WHERE id = ?2",
+                )?
+                .execute(params![original, ticket.id])?;
         }
     }
     let kind = ticket.kind.to_string();
-    history::record(connection, &ticket.id, "status", &kind, &kind, None)?;
-    history::set_status_ids(connection, &ticket.id, original, shown)?;
-    Ok(Some(last_status_change(connection, &ticket.id)?))
+    let history_number = history::record_status_at(
+        connection,
+        &ticket.id,
+        &kind,
+        &kind,
+        None,
+        None,
+        (original, shown),
+    )?;
+    Ok(Some(history_number))
 }
 
-fn latest_status_history(connection: &Connection, ticket: &str) -> Result<Option<i64>, Error> {
-    Ok(connection
-        .prepare_cached(
-            "SELECT number FROM visible_ticket_history WHERE ticket_id = ?1 AND kind = 'status'
-            ORDER BY timestamp DESC, number DESC LIMIT 1",
-        )?
-        .query_row([ticket], |row| row.get(0))
-        .optional()?)
+fn latest_status_history_batch(
+    connection: &Connection,
+    ticket_ids: &[&str],
+) -> Result<HashMap<String, i64>, Error> {
+    if ticket_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids_json = serde_json::to_string(ticket_ids)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT ticket_id, number FROM (
+             SELECT h.ticket_id, h.number,
+                    ROW_NUMBER() OVER (PARTITION BY h.ticket_id ORDER BY h.timestamp DESC, h.number DESC) AS rn
+               FROM json_each(?1) j
+               JOIN visible_ticket_history h ON h.ticket_id = j.value AND h.kind = 'status'
+         ) WHERE rn = 1",
+    )?;
+    let mut map = HashMap::with_capacity(ticket_ids.len());
+    let mut rows = statement.query([ids_json])?;
+    while let Some(row) = rows.next()? {
+        map.insert(row.get(0)?, row.get(1)?);
+    }
+    Ok(map)
 }
 
 fn set_mode(
@@ -546,19 +637,28 @@ fn apply(
     let previous_actor = events::actor(connection)?;
     events::set_actor(connection, Some(Acting::StatusSetup))?;
     let mut moved = BTreeMap::new();
-    for (ticket, stored, shown) in &transition.tickets {
-        if let Some(history) = record_move(connection, ticket, stored.as_deref(), shown.as_deref())?
-            && keep_receipt
-        {
-            moved.insert(
-                ticket.id.clone(),
-                UndoTicket {
-                    history,
-                    previous_stored: ticket.stored.clone(),
-                    written_stored: stored.clone(),
-                    written_shown: shown.clone(),
-                },
-            );
+    {
+        let _origin_cache = crate::provenance::OriginContextGuard::enter(connection);
+        let target_index = RowIndex::new(&transition.target_rows);
+        for (ticket, stored, shown) in &transition.tickets {
+            if let Some(history) = record_move(
+                connection,
+                ticket,
+                stored.as_deref(),
+                shown.as_deref(),
+                &target_index,
+            )? && keep_receipt
+            {
+                moved.insert(
+                    ticket.id.clone(),
+                    UndoTicket {
+                        history,
+                        previous_stored: ticket.stored.clone(),
+                        written_stored: stored.clone(),
+                        written_shown: shown.clone(),
+                    },
+                );
+            }
         }
     }
     events::set_actor(connection, previous_actor)?;
@@ -667,7 +767,8 @@ impl Workspace {
                         .into(),
                 ));
             }
-            let tickets = tickets(scope, project)?;
+            let current_rows = scope_rows(scope, project, change.preview.to)?;
+            let tickets = tickets(scope, project, &current_rows)?;
             if let Some(before_copy) = &receipt.before_copy {
                 replace_definitions(
                     scope,
@@ -677,28 +778,51 @@ impl Workspace {
             }
             set_mode(scope, project, receipt.previous_mode.as_deref(), None)?;
             let restored = scope_rows(scope, project, project_source(scope, project)?)?;
+            let restored_index = RowIndex::new(&restored);
+            let candidate_ids: Vec<&str> = tickets
+                .iter()
+                .filter(|ticket| {
+                    receipt.tickets.get(&ticket.id).is_some_and(|moved| {
+                        moved.written_stored == ticket.stored && moved.written_shown == ticket.shown
+                    })
+                })
+                .map(|ticket| ticket.id.as_str())
+                .collect();
+            let latest_history = latest_status_history_batch(scope, &candidate_ids)?;
             let previous_actor = events::actor(scope)?;
             events::set_actor(scope, Some(Acting::StatusSetup))?;
-            for ticket in tickets {
-                let (stored, shown) = match receipt.tickets.get(&ticket.id) {
-                    Some(moved)
-                        if moved.written_stored == ticket.stored
-                            && moved.written_shown == ticket.shown
-                            && Some(moved.history) == latest_status_history(scope, &ticket.id)? =>
-                    {
-                        let prior = moved.previous_stored.as_deref().and_then(|id| {
-                            restored
-                                .iter()
-                                .find(|row| row.id == id && row.kind == ticket.kind)
-                        });
-                        let shown = prior
-                            .or_else(|| default_row(&restored, ticket.kind))
-                            .map(|row| row.id.clone());
-                        (prior.map(|row| row.id.clone()), shown)
-                    }
-                    _ => destination(&ticket, &restored, ticket.shown.as_deref()),
-                };
-                record_move(scope, &ticket, stored.as_deref(), shown.as_deref())?;
+            {
+                let _origin_cache = crate::provenance::OriginContextGuard::enter(scope);
+                for ticket in tickets {
+                    let (stored, shown) = match receipt.tickets.get(&ticket.id) {
+                        Some(moved)
+                            if moved.written_stored == ticket.stored
+                                && moved.written_shown == ticket.shown
+                                && Some(moved.history)
+                                    == latest_history.get(&ticket.id).copied() =>
+                        {
+                            let prior = moved.previous_stored.as_deref().and_then(|id| {
+                                restored_index
+                                    .by_id
+                                    .get(id)
+                                    .copied()
+                                    .filter(|row| row.kind == ticket.kind)
+                            });
+                            let shown = prior
+                                .or_else(|| restored_index.default_for(ticket.kind))
+                                .map(|row| row.id.clone());
+                            (prior.map(|row| row.id.clone()), shown)
+                        }
+                        _ => destination(&ticket, &restored_index, ticket.shown.as_deref()),
+                    };
+                    record_move(
+                        scope,
+                        &ticket,
+                        stored.as_deref(),
+                        shown.as_deref(),
+                        &restored_index,
+                    )?;
+                }
             }
             events::set_actor(scope, previous_actor)
         })

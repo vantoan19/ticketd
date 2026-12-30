@@ -309,14 +309,17 @@ pub(crate) fn conditions(
 }
 
 /// How a filter's order reads: an optional `LEFT JOIN` over `tickets t`, the `ORDER BY`
-/// terms, the materialized key columns for outer ordering, and the column a row shows of them.
+/// terms, the materialized key columns for outer ordering, and the outer `SELECT` expression
+/// over `page p` / `tickets t` that produces `TicketRow::sort_value`.
 pub(crate) struct Sorted {
     pub join: String,
     pub join_values: Vec<Value>,
     pub order: String,
     pub key_columns: String,
     pub outer_order: String,
+    pub value_keys: &'static str,
     pub value: String,
+    pub value_values: Vec<Value>,
 }
 
 impl Default for Sorted {
@@ -327,7 +330,9 @@ impl Default for Sorted {
             order: "t.number DESC".into(),
             key_columns: String::new(),
             outer_order: "t.number DESC".into(),
+            value_keys: "",
             value: "NULL".into(),
+            value_values: Vec::new(),
         }
     }
 }
@@ -362,18 +367,19 @@ pub(crate) fn sorted(connection: &Connection, filter: &TicketFilter) -> Result<S
                     outer_order: format!(
                         "t._sk0 {direction} NULLS LAST, t._sk1 {direction} NULLS LAST, t.number DESC"
                     ),
-                    value: name.into(),
+                    value_keys: ", _sk1",
+                    value: "p._sk1".into(),
+                    value_values: Vec::new(),
                 })
             }
             Some(Target::Field { id, kind }) => {
                 let join = " LEFT JOIN ticket_field_values sfv ON sfv.ticket_id = t.id AND sfv.field_id = ?";
-                let join_values = vec![Value::from(id)];
                 match kind {
                     FieldType::Text | FieldType::Link => {
                         let text = "sfv.value ->> '$.text'";
                         Ok(Sorted {
                             join: join.into(),
-                            join_values,
+                            join_values: vec![Value::from(id)],
                             key_columns: format!(", ticketd_fold({text}) AS _sk0, {text} AS _sk1"),
                             order: format!(
                                 "_sk0 {direction} NULLS LAST, _sk1 {direction} NULLS LAST, t.number DESC"
@@ -381,40 +387,52 @@ pub(crate) fn sorted(connection: &Connection, filter: &TicketFilter) -> Result<S
                             outer_order: format!(
                                 "t._sk0 {direction} NULLS LAST, t._sk1 {direction} NULLS LAST, t.number DESC"
                             ),
-                            value: text.into(),
+                            value_keys: ", _sk1",
+                            value: "p._sk1".into(),
+                            value_values: Vec::new(),
                         })
                     }
                     FieldType::Number => {
                         let number = "sfv.value ->> '$.number'";
+                        let outer_id = Value::from(id.clone());
                         Ok(Sorted {
                             join: join.into(),
-                            join_values,
+                            join_values: vec![Value::from(id)],
                             key_columns: format!(", CAST({number} AS REAL) AS _sk0"),
                             order: format!("_sk0 {direction} NULLS LAST, t.number DESC"),
                             outer_order: format!("t._sk0 {direction} NULLS LAST, t.number DESC"),
-                            value: number.into(),
+                            value_keys: ", _sk0",
+                            value: "CASE WHEN p._sk0 IS NOT NULL THEN \
+                                    (SELECT ov.value ->> '$.number' FROM ticket_field_values ov \
+                                     WHERE ov.ticket_id = t.id AND ov.field_id = ?) END"
+                                .into(),
+                            value_values: vec![outer_id],
                         })
                     }
                     FieldType::Date => {
                         let text = "sfv.value ->> '$.text'";
                         Ok(Sorted {
                             join: join.into(),
-                            join_values,
+                            join_values: vec![Value::from(id)],
                             key_columns: format!(", {text} AS _sk0"),
                             order: format!("_sk0 {direction} NULLS LAST, t.number DESC"),
                             outer_order: format!("t._sk0 {direction} NULLS LAST, t.number DESC"),
-                            value: text.into(),
+                            value_keys: ", _sk0",
+                            value: "p._sk0".into(),
+                            value_values: Vec::new(),
                         })
                     }
                     FieldType::Checkbox => {
                         let ticked = "CASE WHEN sfv.ticket_id IS NOT NULL THEN 'true' END";
                         Ok(Sorted {
                             join: join.into(),
-                            join_values,
+                            join_values: vec![Value::from(id)],
                             key_columns: format!(", {ticked} AS _sk0"),
                             order: format!("_sk0 {direction} NULLS LAST, t.number DESC"),
                             outer_order: format!("t._sk0 {direction} NULLS LAST, t.number DESC"),
-                            value: ticked.into(),
+                            value_keys: ", _sk0",
+                            value: "p._sk0".into(),
+                            value_values: Vec::new(),
                         })
                     }
                     FieldType::Single => Ok(Sorted {
@@ -424,7 +442,7 @@ pub(crate) fn sorted(connection: &Connection, filter: &TicketFilter) -> Result<S
                                          THEN sfv.value ->> '$.text' END \
                              AND sfo.field_id = sfv.field_id AND sfo.trashed = 0"
                         ),
-                        join_values,
+                        join_values: vec![Value::from(id)],
                         key_columns: ", sfo.position AS _sk0, sfo.id AS _sk1".into(),
                         order: format!(
                             "_sk0 {direction} NULLS LAST, _sk1 {direction} NULLS LAST, t.number DESC"
@@ -432,39 +450,44 @@ pub(crate) fn sorted(connection: &Connection, filter: &TicketFilter) -> Result<S
                         outer_order: format!(
                             "t._sk0 {direction} NULLS LAST, t._sk1 {direction} NULLS LAST, t.number DESC"
                         ),
-                        value: "sfo.name".into(),
+                        value_keys: ", _sk1",
+                        value: "CASE WHEN p._sk1 IS NOT NULL THEN \
+                                (SELECT o.name FROM ticket_field_options o WHERE o.id = p._sk1) END"
+                            .into(),
+                        value_values: Vec::new(),
                     }),
                     FieldType::Multiple => {
-                        let first = |column: &str| {
-                            format!(
-                                "CASE WHEN sfv.value IS NOT NULL THEN \
-                                 (SELECT o.{column} FROM json_tree(sfv.value) j \
-                                  JOIN ticket_field_options o ON o.id = j.value \
-                                   AND o.field_id = sfv.field_id AND o.trashed = 0 \
-                                  ORDER BY o.position, o.id LIMIT 1) END"
-                            )
-                        };
+                        // Pack signed 64-bit `o.position` into a fixed 20-byte order-preserving
+                        // ASCII prefix followed by `o.id`, halving `json_tree` calls per row.
+                        let packed = "CASE WHEN sfv.value IS NOT NULL THEN \
+                            (SELECT CASE \
+                                WHEN o.position >= 0 THEN '1' || printf('%019d', o.position) \
+                                WHEN o.position = -9223372036854775808 THEN '00000000000000000000' \
+                                ELSE '0' || printf('%019d', (o.position + 9223372036854775807) + 1) \
+                             END || o.id \
+                             FROM json_tree(sfv.value) j \
+                             JOIN ticket_field_options o ON o.id = j.value \
+                              AND o.field_id = sfv.field_id AND o.trashed = 0 \
+                             ORDER BY o.position, o.id LIMIT 1) END";
+                        let outer_id = Value::from(id.clone());
                         Ok(Sorted {
                             join: join.into(),
-                            join_values,
-                            key_columns: format!(
-                                ", {} AS _sk0, {} AS _sk1",
-                                first("position"),
-                                first("id")
-                            ),
-                            order: format!(
-                                "_sk0 {direction} NULLS LAST, _sk1 {direction} NULLS LAST, t.number DESC"
-                            ),
-                            outer_order: format!(
-                                "t._sk0 {direction} NULLS LAST, t._sk1 {direction} NULLS LAST, t.number DESC"
-                            ),
-                            value: "CASE WHEN sfv.value IS NOT NULL THEN \
+                            join_values: vec![Value::from(id)],
+                            key_columns: format!(", {packed} AS _sk0"),
+                            order: format!("_sk0 {direction} NULLS LAST, t.number DESC"),
+                            outer_order: format!("t._sk0 {direction} NULLS LAST, t.number DESC"),
+                            value_keys: ", _sk0",
+                            value: "CASE WHEN p._sk0 IS NOT NULL THEN \
                                     (SELECT group_concat(name, ', ') FROM \
-                                     (SELECT o.name AS name FROM json_tree(sfv.value) j \
+                                     (SELECT o.name AS name \
+                                      FROM ticket_field_values ov \
+                                      JOIN json_tree(ov.value) j \
                                       JOIN ticket_field_options o ON o.id = j.value \
-                                       AND o.field_id = sfv.field_id AND o.trashed = 0 \
+                                       AND o.field_id = ov.field_id AND o.trashed = 0 \
+                                      WHERE ov.ticket_id = t.id AND ov.field_id = ? \
                                       ORDER BY o.position, o.id)) END"
                                 .into(),
+                            value_values: vec![outer_id],
                         })
                     }
                     FieldType::Agent => Ok(Sorted::default()),

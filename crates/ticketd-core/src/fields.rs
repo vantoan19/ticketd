@@ -429,16 +429,6 @@ struct Choice {
     trashed: u8,
 }
 
-impl Choice {
-    fn shown(&self) -> FieldOption {
-        FieldOption {
-            id: self.id.clone(),
-            name: self.name.clone(),
-            color: self.color,
-        }
-    }
-}
-
 /// The options of the field `field`, an SQL expression, as JSON for [`def_at`].
 pub(crate) fn options_sql(field: &str) -> String {
     format!(
@@ -667,28 +657,88 @@ impl Def {
     }
 
     fn shown_with_options(&self, options: &[Choice], stored: &SyncValue) -> Option<Value> {
-        if self.is_choice() {
-            let ids: BTreeSet<&str> = members(stored).into_iter().collect();
-            let mut chosen = options
-                .iter()
-                .filter(|option| option.trashed == 0 && ids.contains(option.id.as_str()))
-                .map(|option| {
-                    serde_json::json!({
-                        "id": option.id, "name": option.name, "color": option.color
-                    })
-                });
-            return match self.kind {
-                FieldType::Single => chosen.next(),
-                _ => Some(chosen.collect::<Vec<_>>())
-                    .filter(|list| !list.is_empty())
-                    .map(Value::Array),
-            };
-        }
-        match self.normalize(&input_of(stored)).ok().flatten()? {
-            SyncValue::Text(text) => Some(Value::String(text)),
-            SyncValue::Number(number) => serde_json::from_str(&number).ok(),
-            SyncValue::Flag(flag) => Some(Value::Bool(flag)),
-            SyncValue::Set(_) => None,
+        match self.kind {
+            FieldType::Single => {
+                let option = match stored {
+                    SyncValue::Text(id) => options
+                        .iter()
+                        .find(|option| option.trashed == 0 && option.id == *id),
+                    SyncValue::Set(ids) => options
+                        .iter()
+                        .find(|option| option.trashed == 0 && ids.contains(&option.id)),
+                    _ => None,
+                }?;
+                Some(serde_json::json!({
+                    "id": option.id, "name": option.name, "color": option.color
+                }))
+            }
+            FieldType::Multiple => {
+                let list: Vec<Value> = match stored {
+                    SyncValue::Set(ids) => options
+                        .iter()
+                        .filter(|option| option.trashed == 0 && ids.contains(&option.id))
+                        .map(|option| {
+                            serde_json::json!({
+                                "id": option.id, "name": option.name, "color": option.color
+                            })
+                        })
+                        .collect(),
+                    SyncValue::Text(id) => options
+                        .iter()
+                        .filter(|option| option.trashed == 0 && option.id == *id)
+                        .map(|option| {
+                            serde_json::json!({
+                                "id": option.id, "name": option.name, "color": option.color
+                            })
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                (!list.is_empty()).then_some(Value::Array(list))
+            }
+            FieldType::Text => match stored {
+                SyncValue::Text(text) => {
+                    let trimmed = text.trim();
+                    (!trimmed.is_empty() && !trimmed.contains(['\n', '\r']))
+                        .then(|| Value::String(trimmed.to_owned()))
+                }
+                _ => None,
+            },
+            FieldType::Number => match stored {
+                SyncValue::Number(text) => number(text).and_then(|n| serde_json::from_str(&n).ok()),
+                SyncValue::Text(text) => {
+                    let trimmed = text.trim();
+                    (!trimmed.is_empty())
+                        .then(|| number(trimmed).and_then(|n| serde_json::from_str(&n).ok()))
+                        .flatten()
+                }
+                _ => None,
+            },
+            FieldType::Date => match stored {
+                SyncValue::Text(text) => {
+                    let trimmed = text.trim();
+                    is_day(trimmed).then(|| Value::String(trimmed.to_owned()))
+                }
+                _ => None,
+            },
+            FieldType::Link => match stored {
+                SyncValue::Text(text) => {
+                    let trimmed = text.trim();
+                    (!trimmed.is_empty() && is_link(trimmed))
+                        .then(|| Value::String(trimmed.to_owned()))
+                }
+                _ => None,
+            },
+            FieldType::Checkbox => match stored {
+                SyncValue::Flag(true) => Some(Value::Bool(true)),
+                SyncValue::Text(text) => {
+                    let trimmed = text.trim();
+                    (trimmed.eq_ignore_ascii_case("true") || trimmed.eq_ignore_ascii_case("yes"))
+                        .then_some(Value::Bool(true))
+                }
+                _ => None,
+            },
+            FieldType::Agent => None,
         }
     }
 }
@@ -785,10 +835,25 @@ pub(crate) fn defs(
 
 /// Whether `text` is a calendar day, as a field stores it.
 pub(crate) fn is_day(text: &str) -> bool {
-    // Ten characters: chrono also reads a signed, longer year.
-    text.len() == 10
-        && chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
-            .is_ok_and(|day| day.format("%Y-%m-%d").to_string() == text)
+    let bytes = text.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let digit = |i: usize| -> Option<u32> {
+        let b = bytes[i];
+        b.is_ascii_digit().then(|| u32::from(b - b'0'))
+    };
+    let Some(year) = (|| Some(digit(0)? * 1000 + digit(1)? * 100 + digit(2)? * 10 + digit(3)?))()
+    else {
+        return false;
+    };
+    let Some(month) = (|| Some(digit(5)? * 10 + digit(6)?))() else {
+        return false;
+    };
+    let Some(day) = (|| Some(digit(8)? * 10 + digit(9)?))() else {
+        return false;
+    };
+    chrono::NaiveDate::from_ymd_opt(year as i32, month, day).is_some()
 }
 
 /// Whether some Project uses the field whose ID is the SQL expression `field`. It is
@@ -1175,6 +1240,14 @@ pub(crate) fn apply_file_value(
     store(connection, ticket_id, field_id, value.as_ref())
 }
 
+/// Short-circuited `used_sql("f.id")` when `w` (`workspace = 1`) and `p`
+/// (`project_id = ticket.project_id`) are already left-joined on `field_id = f.id`.
+const USED_JOINED_SQL: &str = "((w.id IS NOT NULL AND w.trashed = 0) \
+    OR (w.id IS NULL AND ((p.id IS NOT NULL AND p.trashed = 0 AND p.inherited = 0) \
+        OR EXISTS (SELECT 1 FROM project_fields used \
+                    WHERE used.field_id = f.id AND used.trashed = 0 \
+                      AND used.project_id IS NOT NULL AND used.inherited = 0))))";
+
 /// The values the ticket row `row` shows, read as [`RowFields`] with the row's own query.
 /// Excluded Workspace fields and values carried from other Projects are kept without a placement.
 /// A deleted private placement is omitted, as before.
@@ -1186,15 +1259,15 @@ pub(crate) fn row_sql(row: &str) -> String {
                   WHEN p.id IS NOT NULL THEN COALESCE(p.position_override, {}) END,
               'options', json({}), 'value', v.value))
             FROM ticket_field_values v
-            JOIN ticket_fields f ON f.id = v.field_id AND {}
+            JOIN ticket_fields f ON f.id = v.field_id
             LEFT JOIN project_fields p ON p.project_id = {row}.project_id AND p.field_id = f.id
             LEFT JOIN project_fields w ON w.workspace = 1 AND w.field_id = f.id
-           WHERE v.ticket_id = {row}.id AND (COALESCE(p.trashed, 0) = 0 OR w.id IS NOT NULL))",
+           WHERE v.ticket_id = {row}.id AND (COALESCE(p.trashed, 0) = 0 OR w.id IS NOT NULL)
+             AND {USED_JOINED_SQL})",
         local_setting_sql("p", "position_override", &default_rank_sql("p")),
         default_rank_sql("w"),
         default_rank_sql("p"),
         options_sql("f.id"),
-        used_sql("f.id")
     )
 }
 
@@ -1275,14 +1348,14 @@ pub(crate) fn of_tickets(
            FROM json_each(?1) j
            JOIN tickets t ON t.id = j.value
            JOIN ticket_field_values v ON v.ticket_id = t.id
-           JOIN ticket_fields f ON f.id = v.field_id AND {}
+           JOIN ticket_fields f ON f.id = v.field_id
            LEFT JOIN project_fields p ON p.project_id = t.project_id AND p.field_id = f.id
            LEFT JOIN project_fields w ON w.workspace = 1 AND w.field_id = f.id
-          WHERE COALESCE(p.trashed, 0) = 0 OR w.id IS NOT NULL",
+          WHERE (COALESCE(p.trashed, 0) = 0 OR w.id IS NOT NULL)
+            AND {USED_JOINED_SQL}",
         local_setting_sql("p", "position_override", &default_rank_sql("p")),
         default_rank_sql("w"),
         default_rank_sql("p"),
-        used_sql("f.id")
     ))?;
     let mut rows = statement.query([ids])?;
     let mut held: Vec<HeldRow> = Vec::new();
@@ -1381,6 +1454,34 @@ pub(crate) fn of_tickets(
     Ok(result)
 }
 
+fn load_live_options(
+    connection: &Connection,
+    field_ids: &[&str],
+) -> Result<HashMap<String, Vec<FieldOption>>, Error> {
+    if field_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids_json = serde_json::to_string(field_ids)?;
+    let mut stmt = connection.prepare_cached(
+        "SELECT field_id, id, name, color
+           FROM ticket_field_options
+          WHERE trashed = 0 AND field_id IN (SELECT value FROM json_each(?1))
+          ORDER BY field_id, position, id",
+    )?;
+    let mut by_field: HashMap<String, Vec<FieldOption>> = HashMap::new();
+    let mut rows = stmt.query([ids_json])?;
+    while let Some(row) = rows.next()? {
+        let color_text: String = row.get(3)?;
+        let color: TicketTagColor = serde_json::from_value(color_text.into())?;
+        by_field.entry(row.get(0)?).or_default().push(FieldOption {
+            id: row.get(1)?,
+            name: row.get(2)?,
+            color,
+        });
+    }
+    Ok(by_field)
+}
+
 /// The fields of every Project that has any, without their counts of tickets.
 fn columns(
     connection: &Connection,
@@ -1395,34 +1496,50 @@ fn columns(
         )
     };
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT p.project_id, f.id, f.name, f.type, {}, p.on_cards, p.types, {}
+        "SELECT p.project_id, f.id, f.name, f.type, p.on_cards, p.types, {}
            FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
-          WHERE {owner} AND p.trashed = 0 AND {}
+          WHERE {owner} AND p.trashed = 0
           ORDER BY p.project_id, p.position, f.id",
-        options_sql("f.id"),
         default_rank_sql("p"),
-        used_sql("f.id"),
     ))?;
     let mut rows = statement.query([])?;
-    let mut projects: BTreeMap<Option<String>, Vec<_>> = BTreeMap::new();
+    let mut projects: BTreeMap<Option<String>, Vec<ProjectFieldColumn>> = BTreeMap::new();
+    let mut choice_field_ids: BTreeSet<String> = BTreeSet::new();
     while let Some(row) = rows.next()? {
-        let Some(def) = def_at(row, 1)? else {
+        let kind_text: String = row.get(3)?;
+        let Some(kind) = FieldType::parse(&kind_text) else {
             continue;
         };
-        let options = def.live().map(Choice::shown).collect();
-        let types: String = row.get(6)?;
+        let id: String = row.get(1)?;
+        if matches!(kind, FieldType::Single | FieldType::Multiple) {
+            choice_field_ids.insert(id.clone());
+        }
+        let types: String = row.get(5)?;
         let owner: Option<String> = row.get(0)?;
         let workspace = owner.is_none();
         projects.entry(owner).or_default().push(ProjectFieldColumn {
-            options,
-            id: def.id,
-            name: def.name,
-            kind: def.kind,
+            options: Vec::new(),
+            id,
+            name: row.get(2)?,
+            kind,
             workspace,
-            position: row.get(7)?,
-            on_cards: row.get(5)?,
+            position: row.get(6)?,
+            on_cards: row.get(4)?,
             types: serde_json::from_str(&types)?,
         });
+    }
+    drop(rows);
+    drop(statement);
+    if !choice_field_ids.is_empty() {
+        let ids: Vec<&str> = choice_field_ids.iter().map(String::as_str).collect();
+        let options_by_field = load_live_options(connection, &ids)?;
+        for columns in projects.values_mut() {
+            for column in columns {
+                if let Some(options) = options_by_field.get(&column.id) {
+                    column.options = options.clone();
+                }
+            }
+        }
     }
     Ok(projects)
 }
@@ -1461,6 +1578,152 @@ fn list_counting(
     )
 }
 
+fn populate_field_details(
+    connection: &Connection,
+    fields: &mut [ProjectField],
+    count_project: Option<&str>,
+) -> Result<(), Error> {
+    if fields.is_empty() {
+        return Ok(());
+    }
+    let targets: Vec<(&str, &str, String)> = fields
+        .iter()
+        .map(|field| {
+            let types = if field.types.is_empty() {
+                "[]".to_owned()
+            } else {
+                serde_json::to_string(&field.types)?
+            };
+            Ok((field.id.as_str(), field.kind.as_str(), types))
+        })
+        .collect::<Result<_, Error>>()?;
+    let targets_json = serde_json::to_string(&targets)?;
+    let mut count_rows: HashMap<String, (u64, u64)> = HashMap::new();
+    let mut stmt = if count_project.is_some() {
+        connection.prepare_cached(
+            "WITH target_fields AS MATERIALIZED (
+                 SELECT json_extract(value, '$[0]') AS id,
+                        json_extract(value, '$[1]') AS type,
+                        json_extract(value, '$[2]') AS types
+                   FROM json_each(?1)
+             ),
+             scoped_tickets AS MATERIALIZED (
+                 SELECT id, assigned_agent_id FROM tickets
+                  WHERE project_id = ?2 AND trashed = 0
+             )
+             SELECT f.id,
+                    COUNT(*),
+                    CASE WHEN f.types = '[]' THEN 0 ELSE SUM(
+                        CASE WHEN NOT EXISTS (
+                            SELECT 1 FROM ticket_tags g JOIN json_each(f.types) y
+                              ON y.value = g.tag_name WHERE g.ticket_id = t.id
+                        ) THEN 1 ELSE 0 END
+                    ) END
+               FROM scoped_tickets t
+               JOIN ticket_field_values v ON v.ticket_id = t.id
+               JOIN target_fields f ON f.id = v.field_id AND f.type <> 'agent'
+              WHERE f.type NOT IN ('single', 'multiple')
+                 OR (f.type = 'single'
+                     AND json_type(v.value, '$.text') = 'text'
+                     AND EXISTS (
+                         SELECT 1 FROM ticket_field_options o
+                          WHERE o.id = v.value ->> '$.text' AND o.field_id = f.id AND o.trashed = 0
+                     ))
+                 OR (f.type = 'multiple'
+                     AND EXISTS (
+                         SELECT 1 FROM json_tree(v.value) j JOIN ticket_field_options o
+                           ON o.id = j.value AND o.field_id = f.id AND o.trashed = 0
+                     ))
+              GROUP BY f.id, f.types
+             UNION ALL
+             SELECT f.id,
+                    COUNT(*),
+                    CASE WHEN f.types = '[]' THEN 0 ELSE SUM(
+                        CASE WHEN NOT EXISTS (
+                            SELECT 1 FROM ticket_tags g JOIN json_each(f.types) y
+                              ON y.value = g.tag_name WHERE g.ticket_id = t.id
+                        ) THEN 1 ELSE 0 END
+                    ) END
+               FROM target_fields f
+               JOIN scoped_tickets t ON t.assigned_agent_id IS NOT NULL
+              WHERE f.type = 'agent'
+              GROUP BY f.id, f.types",
+        )?
+    } else {
+        connection.prepare_cached(
+            "WITH target_fields AS MATERIALIZED (
+                 SELECT json_extract(value, '$[0]') AS id,
+                        json_extract(value, '$[1]') AS type,
+                        json_extract(value, '$[2]') AS types
+                   FROM json_each(?1)
+             )
+             SELECT f.id,
+                    COUNT(*),
+                    CASE WHEN f.types = '[]' THEN 0 ELSE SUM(
+                        CASE WHEN NOT EXISTS (
+                            SELECT 1 FROM ticket_tags g JOIN json_each(f.types) y
+                              ON y.value = g.tag_name WHERE g.ticket_id = t.id
+                        ) THEN 1 ELSE 0 END
+                    ) END
+               FROM ticket_field_values v
+               JOIN target_fields f ON f.id = v.field_id AND f.type <> 'agent'
+               JOIN tickets t ON t.id = v.ticket_id AND t.trashed = 0
+              WHERE f.type NOT IN ('single', 'multiple')
+                 OR (f.type = 'single'
+                     AND json_type(v.value, '$.text') = 'text'
+                     AND EXISTS (
+                         SELECT 1 FROM ticket_field_options o
+                          WHERE o.id = v.value ->> '$.text' AND o.field_id = f.id AND o.trashed = 0
+                     ))
+                 OR (f.type = 'multiple'
+                     AND EXISTS (
+                         SELECT 1 FROM json_tree(v.value) j JOIN ticket_field_options o
+                           ON o.id = j.value AND o.field_id = f.id AND o.trashed = 0
+                     ))
+              GROUP BY f.id, f.types
+             UNION ALL
+             SELECT f.id,
+                    COUNT(*),
+                    CASE WHEN f.types = '[]' THEN 0 ELSE SUM(
+                        CASE WHEN NOT EXISTS (
+                            SELECT 1 FROM ticket_tags g JOIN json_each(f.types) y
+                              ON y.value = g.tag_name WHERE g.ticket_id = t.id
+                        ) THEN 1 ELSE 0 END
+                    ) END
+               FROM target_fields f
+               JOIN tickets t ON t.trashed = 0 AND t.assigned_agent_id IS NOT NULL
+              WHERE f.type = 'agent'
+              GROUP BY f.id, f.types",
+        )?
+    };
+    let mut counts = if let Some(count_project) = count_project {
+        stmt.query(params![targets_json, count_project])?
+    } else {
+        stmt.query(params![targets_json])?
+    };
+    while let Some(row) = counts.next()? {
+        count_rows.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
+    }
+    drop(counts);
+    drop(stmt);
+    let choice_ids: Vec<&str> = fields
+        .iter()
+        .filter(|field| matches!(field.kind, FieldType::Single | FieldType::Multiple))
+        .map(|field| field.id.as_str())
+        .collect();
+    let mut options_by_field = load_live_options(connection, &choice_ids)?;
+    for field in fields.iter_mut() {
+        if let Some((tickets, kept)) = count_rows.remove(&field.id) {
+            field.tickets = tickets;
+            field.kept = kept;
+        }
+        if let Some(options) = options_by_field.remove(&field.id) {
+            field.options = options;
+        }
+    }
+    Ok(())
+}
+
 fn list_fields(
     connection: &Connection,
     project_id: Option<&str>,
@@ -1476,14 +1739,9 @@ fn list_fields(
     let local_types = local_setting_sql("local", "types_override", "local.types");
     let local_rank = local_setting_sql("local", "position_override", &default_rank_sql("local"));
     let types = format!("COALESCE({local_types}, p.types)");
-    let options = if with_details {
-        options_sql("f.id")
-    } else {
-        "'[]'".to_owned()
-    };
     let rows = connection
         .prepare_cached(&format!(
-            "SELECT f.id, f.name, f.type, COALESCE({local_cards}, p.on_cards), {types}, {options},
+            "SELECT f.id, f.name, f.type, COALESCE({local_cards}, p.on_cards), {types},
                     COALESCE({local_rank}, p.position_override, {}) AS effective_rank,
                     {local_rank} IS NOT NULL OR p.position_override IS NOT NULL,
                     {local_cards} IS NOT NULL, {local_types} IS NOT NULL
@@ -1507,123 +1765,16 @@ fn list_fields(
                     row.get::<_, String>(2)?,
                     row.get::<_, bool>(3)?,
                     row.get::<_, String>(4)?,
-                    if with_details {
-                        options_at(row, 5)?
-                    } else {
-                        Vec::new()
-                    },
-                    row.get::<_, i64>(6)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, bool>(6)?,
                     row.get::<_, bool>(7)?,
                     row.get::<_, bool>(8)?,
-                    row.get::<_, bool>(9)?,
                 ))
             },
         )?
         .collect::<Result<Vec<_>, _>>()?;
     if rows.is_empty() {
         return Ok(Vec::new());
-    }
-    let mut count_rows: HashMap<String, (u64, u64)> = HashMap::new();
-    if with_details {
-        let targets: Vec<(&str, &str, &str)> = rows
-            .iter()
-            .filter_map(|(id, _, kind, _, types, ..)| {
-                let kind = FieldType::parse(kind)?;
-                Some((id.as_str(), kind.as_str(), types.as_str()))
-            })
-            .collect();
-        if !targets.is_empty() {
-            let targets_json = serde_json::to_string(&targets)?;
-            let mut stmt = if count_project.is_some() {
-                connection.prepare_cached(
-                    "WITH target_fields AS MATERIALIZED (
-                         SELECT json_extract(value, '$[0]') AS id,
-                                json_extract(value, '$[1]') AS type,
-                                json_extract(value, '$[2]') AS types
-                           FROM json_each(?1)
-                     ),
-                     scoped_tickets AS MATERIALIZED (
-                         SELECT id, assigned_agent_id FROM tickets
-                          WHERE project_id = ?2 AND trashed = 0
-                     )
-                     SELECT f.id,
-                            COUNT(*),
-                            CASE WHEN f.types = '[]' THEN 0 ELSE SUM(
-                                CASE WHEN NOT EXISTS (
-                                    SELECT 1 FROM ticket_tags g JOIN json_each(f.types) y
-                                      ON y.value = g.tag_name WHERE g.ticket_id = t.id
-                                ) THEN 1 ELSE 0 END
-                            ) END
-                       FROM scoped_tickets t
-                       JOIN ticket_field_values v ON v.ticket_id = t.id
-                       JOIN target_fields f ON f.id = v.field_id AND f.type <> 'agent'
-                      WHERE f.type NOT IN ('single', 'multiple') OR EXISTS (
-                            SELECT 1 FROM json_tree(v.value) j JOIN ticket_field_options o
-                              ON o.id = j.value AND o.field_id = f.id AND o.trashed = 0
-                        )
-                      GROUP BY f.id, f.types
-                     UNION ALL
-                     SELECT f.id,
-                            COUNT(*),
-                            CASE WHEN f.types = '[]' THEN 0 ELSE SUM(
-                                CASE WHEN NOT EXISTS (
-                                    SELECT 1 FROM ticket_tags g JOIN json_each(f.types) y
-                                      ON y.value = g.tag_name WHERE g.ticket_id = t.id
-                                ) THEN 1 ELSE 0 END
-                            ) END
-                       FROM target_fields f
-                       JOIN scoped_tickets t ON t.assigned_agent_id IS NOT NULL
-                      WHERE f.type = 'agent'
-                      GROUP BY f.id, f.types",
-                )?
-            } else {
-                connection.prepare_cached(
-                    "WITH target_fields AS MATERIALIZED (
-                         SELECT json_extract(value, '$[0]') AS id,
-                                json_extract(value, '$[1]') AS type,
-                                json_extract(value, '$[2]') AS types
-                           FROM json_each(?1)
-                     )
-                     SELECT f.id,
-                            COUNT(*),
-                            CASE WHEN f.types = '[]' THEN 0 ELSE SUM(
-                                CASE WHEN NOT EXISTS (
-                                    SELECT 1 FROM ticket_tags g JOIN json_each(f.types) y
-                                      ON y.value = g.tag_name WHERE g.ticket_id = t.id
-                                ) THEN 1 ELSE 0 END
-                            ) END
-                       FROM ticket_field_values v
-                       JOIN target_fields f ON f.id = v.field_id AND f.type <> 'agent'
-                       JOIN tickets t ON t.id = v.ticket_id AND t.trashed = 0
-                      WHERE f.type NOT IN ('single', 'multiple') OR EXISTS (
-                            SELECT 1 FROM json_tree(v.value) j JOIN ticket_field_options o
-                              ON o.id = j.value AND o.field_id = f.id AND o.trashed = 0
-                        )
-                      GROUP BY f.id, f.types
-                     UNION ALL
-                     SELECT f.id,
-                            COUNT(*),
-                            CASE WHEN f.types = '[]' THEN 0 ELSE SUM(
-                                CASE WHEN NOT EXISTS (
-                                    SELECT 1 FROM ticket_tags g JOIN json_each(f.types) y
-                                      ON y.value = g.tag_name WHERE g.ticket_id = t.id
-                                ) THEN 1 ELSE 0 END
-                            ) END
-                       FROM target_fields f
-                       JOIN tickets t ON t.trashed = 0 AND t.assigned_agent_id IS NOT NULL
-                      WHERE f.type = 'agent'
-                      GROUP BY f.id, f.types",
-                )?
-            };
-            let mut counts = if let Some(count_project) = count_project {
-                stmt.query(params![targets_json, count_project])?
-            } else {
-                stmt.query(params![targets_json])?
-            };
-            while let Some(row) = counts.next()? {
-                count_rows.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
-            }
-        }
     }
     let mut fields = Vec::with_capacity(rows.len());
     for (
@@ -1632,7 +1783,6 @@ fn list_fields(
         kind,
         on_cards,
         types,
-        options,
         position,
         position_overridden,
         cards_overridden,
@@ -1642,10 +1792,9 @@ fn list_fields(
         let Some(kind) = FieldType::parse(&kind) else {
             continue;
         };
-        let (tickets, kept) = count_rows.remove(&id).unwrap_or((0, 0));
         fields.push(ProjectField {
-            tickets,
-            kept,
+            tickets: 0,
+            kept: 0,
             types: serde_json::from_str(&types)?,
             id,
             name,
@@ -1656,12 +1805,11 @@ fn list_fields(
             cards_overridden,
             types_overridden,
             on_cards,
-            options: options
-                .iter()
-                .filter(|option| option.trashed == 0)
-                .map(Choice::shown)
-                .collect(),
+            options: Vec::new(),
         });
+    }
+    if with_details {
+        populate_field_details(connection, &mut fields, count_project)?;
     }
     Ok(fields)
 }
@@ -1674,7 +1822,7 @@ fn effective_fields(
     if let Some(project_id) = project_id {
         projects::exists(connection, project_id)?;
     }
-    let mut fields = list_fields(connection, None, false, project_id, false, with_details)?;
+    let mut fields = list_fields(connection, None, false, project_id, false, false)?;
     if let Some(project_id) = project_id {
         let private = list_fields(
             connection,
@@ -1682,7 +1830,7 @@ fn effective_fields(
             false,
             Some(project_id),
             false,
-            with_details,
+            false,
         )?;
         fields.retain(|shared| {
             !private.iter().any(|field| {
@@ -1692,6 +1840,9 @@ fn effective_fields(
         });
         fields.extend(private);
         fields.sort_by(|left, right| (left.position, &left.id).cmp(&(right.position, &right.id)));
+    }
+    if with_details {
+        populate_field_details(connection, &mut fields, project_id)?;
     }
     Ok(fields)
 }
@@ -2331,7 +2482,17 @@ fn removal(
                       WHERE project_id = ?1 AND trashed = 0 AND assigned_agent_id IS NOT NULL",
                 )?
                 .query_row([project_id], |row| row.get(0))?,
-            FieldType::Single | FieldType::Multiple => connection
+            FieldType::Single => connection
+                .prepare_cached(
+                    "SELECT COUNT(*) FROM ticket_field_values v
+                       JOIN tickets t ON t.id = v.ticket_id
+                      WHERE v.field_id = ?1 AND t.project_id = ?2 AND t.trashed = 0
+                        AND json_type(v.value, '$.text') = 'text'
+                        AND EXISTS (SELECT 1 FROM ticket_field_options o
+                            WHERE o.id = v.value ->> '$.text' AND o.field_id = ?1 AND o.trashed = 0)",
+                )?
+                .query_row([field.id.as_str(), project_id], |row| row.get(0))?,
+            FieldType::Multiple => connection
                 .prepare_cached(
                     "SELECT COUNT(*) FROM ticket_field_values v
                        JOIN tickets t ON t.id = v.ticket_id
@@ -2664,11 +2825,38 @@ impl Workspace {
                 } else {
                     check_workspace_name(scope, &field.id, &name)?;
                 }
-                for other in shared_with {
-                    if Some(other.as_str()) == project_id {
-                        continue;
+                let other_projects: Vec<String> = shared_with
+                    .into_iter()
+                    .filter(|other| Some(other.as_str()) != project_id)
+                    .collect();
+                if !other_projects.is_empty() {
+                    let projects_json = serde_json::to_string(&other_projects)?;
+                    let lower = name.to_lowercase();
+                    let mut stmt = scope.prepare_cached(&format!(
+                        "SELECT f.name, f.type
+                           FROM project_fields p
+                           JOIN ticket_fields f ON f.id = p.field_id
+                          WHERE p.project_id IN (SELECT value FROM json_each(?1))
+                            AND p.trashed = 0
+                            AND p.inherited = 0
+                            AND f.id <> ?2
+                            AND NOT {}
+                            AND {}",
+                        workspace_owns_sql("p.field_id"),
+                        used_sql("f.id"),
+                    ))?;
+                    let mut rows = stmt.query(params![projects_json, field.id])?;
+                    while let Some(row) = rows.next()? {
+                        let other_name: String = row.get(0)?;
+                        let other_type: String = row.get(1)?;
+                        if FieldType::parse(&other_type).is_some()
+                            && other_name.to_lowercase() == lower
+                        {
+                            return Err(Error::TicketField(format!(
+                                "this Project already has a field named '{name}'"
+                            )));
+                        }
                     }
-                    valid_name(&list_meta(scope, Some(&other), false)?, &field.id, &name)?;
                 }
                 scope.execute(
                     "UPDATE ticket_fields SET name = ?2 WHERE id = ?1",
@@ -3009,13 +3197,25 @@ impl Workspace {
         write_scope::run(&self.connection, |scope| {
             let def = choice_field(scope, project_id, field)?;
             let option = pick(&def.name, def.live(), option)?;
-            let tickets = scope.query_row(
-                "SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
-                  WHERE v.field_id = ?1 AND t.trashed = 0
-                    AND EXISTS (SELECT 1 FROM json_tree(v.value) j WHERE j.value = ?2)",
-                [&def.id, &option.id],
-                |row| row.get(0),
-            )?;
+            let tickets = if def.kind == FieldType::Single {
+                scope
+                    .prepare_cached(
+                        "SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
+                          WHERE v.field_id = ?1 AND t.trashed = 0
+                            AND json_type(v.value, '$.text') = 'text'
+                            AND v.value ->> '$.text' = ?2",
+                    )?
+                    .query_row([&def.id, &option.id], |row| row.get(0))?
+            } else {
+                scope
+                    .prepare_cached(
+                        "SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
+                          WHERE v.field_id = ?1 AND t.trashed = 0
+                            AND instr(v.value, ?2) > 0
+                            AND EXISTS (SELECT 1 FROM json_tree(v.value) j WHERE j.value = ?2)",
+                    )?
+                    .query_row([&def.id, &option.id], |row| row.get(0))?
+            };
             scope.execute(
                 "UPDATE ticket_field_options SET trashed = 1 WHERE id = ?1",
                 [&option.id],

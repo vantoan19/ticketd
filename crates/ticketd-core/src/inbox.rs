@@ -459,7 +459,8 @@ impl ReviewNotificationBoundary {
         ticket: &str,
         from: &str,
         agent: Option<&str>,
-    ) -> Result<(), Error> {
+        status_ids: (Option<&str>, Option<&str>),
+    ) -> Result<i64, Error> {
         let event: Option<(i64, String)> = connection
             .prepare_cached(
                 "SELECT id, at FROM workspace_events
@@ -471,24 +472,23 @@ impl ReviewNotificationBoundary {
             .optional()?;
         // The status history and event describe the same instant. The indexed
         // timestamp finds candidates; the two stored numbers prove the match.
-        crate::history::record_at(
+        let history_number = crate::history::record_status_at(
             connection,
             ticket,
-            "status",
             from,
             "In review",
             agent,
             event.as_ref().map(|(_, at)| at.as_str()),
+            status_ids,
         )?;
         if let Some((event, _)) = event {
             connection.prepare_cached(&format!(
-                "UPDATE workspace_events SET current = json_set(current, '$._inbox_review', json_array(
-                    (SELECT MAX(number) FROM ticket_history WHERE ticket_id = ?3 AND kind = 'status'), i.id))
+                "UPDATE workspace_events SET current = json_set(current, '$._inbox_review', json_array(?5, i.id))
                  FROM inbox_entries i WHERE workspace_events.id = ?1
                    AND i.id > ?2 AND i.ticket_id = ?3 AND i.person = ?4 AND {REVIEW_ENTRY}",
-            ))?.execute(params![event, self.entry_id, ticket, LOCAL_PERSON])?;
+            ))?.execute(params![event, self.entry_id, ticket, LOCAL_PERSON, history_number])?;
         }
-        Ok(())
+        Ok(history_number)
     }
 }
 
