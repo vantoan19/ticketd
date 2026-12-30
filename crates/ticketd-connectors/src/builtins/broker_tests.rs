@@ -14,8 +14,8 @@ use ticketd_core::{
     Workspace, WorkspaceSession,
     app_channel::{AppCommand, AppReply},
     connector_calls::{
-        CHANGE_STEP_RECORD, CallPage, CallState, CallStep, ConnectorAction, ConnectorChangePassage,
-        ReadRecovery, STEP_RECORD, ToolChoice,
+        CHANGE_STEP_RECORD, CallPage, CallState, CallStep, ConnectorAction,
+        ConnectorApprovalPreview, ConnectorChangePassage, ReadRecovery, STEP_RECORD, ToolChoice,
     },
     connector_setup::{
         BrowserClientAuth, BrowserGrant, ConnectorId, LINEAR_CREATE_ISSUE, PluginConnectorId,
