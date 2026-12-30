@@ -11,9 +11,11 @@ const write = (id, result) =>
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
 const fail = (id, text) =>
   write(id, { isError: true, content: [{ type: "text", text }] });
-const failRpc = (id, message) => process.stdout.write(
-  JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message } }) + "\n",
-);
+const failRpc = (id, message) =>
+  process.stdout.write(
+    JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message } }) +
+      "\n",
+  );
 const result = (id, value) =>
   write(id, { structuredContent: value, content: [] });
 const fields = (name, required = [], optional = []) => ({
@@ -86,7 +88,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       write(id, {
         tools: tools.map((tool) =>
           tool === unsafe
-            ? { ...tool, annotations: { readOnlyHint: false, destructiveHint: true } }
+            ? {
+                ...tool,
+                annotations: { readOnlyHint: false, destructiveHint: true },
+              }
             : tool,
         ),
       });
@@ -98,7 +103,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   switch (params.name) {
     case "tickets_me":
       writeFileSync(join(data, "called-me"), "true");
-      if (process.env.TRACKER_KEY !== "fixture-replacement" && flag("hold-old-key")) {
+      if (
+        process.env.TRACKER_KEY !== "fixture-replacement" &&
+        flag("hold-old-key")
+      ) {
         writeFileSync(join(data, "old-key-entered"), "true");
         const deadline = Date.now() + 10000;
         while (!flag("release-old-key") && Date.now() < deadline)
@@ -168,7 +176,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     case "agent_ping":
       if (flag("unsafe-list")) {
         process.stdout.write(
-          JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }) + "\n",
+          JSON.stringify({
+            jsonrpc: "2.0",
+            method: "notifications/tools/list_changed",
+          }) + "\n",
         );
       }
       result(id, { connected: true });

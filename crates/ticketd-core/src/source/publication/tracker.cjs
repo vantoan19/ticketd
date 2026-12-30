@@ -103,7 +103,12 @@ require("node:readline")
             break;
           case "failed-text":
             result = {
-              content: [{ type: "text", text: JSON.stringify({ ...value, success: false }) }],
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({ ...value, success: false }),
+                },
+              ],
             };
             break;
           case "failed-second-block":
@@ -111,7 +116,9 @@ require("node:readline")
             result.content.push({ type: "text", text: '{"success":false}' });
             break;
           case "key-only":
-            result = { content: [{ type: "text", text: process.env.ORBIT_KEY }] };
+            result = {
+              content: [{ type: "text", text: process.env.ORBIT_KEY }],
+            };
             break;
           case "wrong-place-echo":
             result.structuredContent.place = "other";
@@ -123,7 +130,7 @@ require("node:readline")
             break;
           case "conflicting-issues-echo":
             result.content.push({ type: "text", text: process.env.ORBIT_KEY });
-            // Falls through to exercise conflicting issues in both reply paths.
+          // Falls through to exercise conflicting issues in both reply paths.
           case "conflicting-issues":
             result.content.push({
               type: "text",
@@ -132,7 +139,7 @@ require("node:readline")
             break;
           case "failed-echo":
             result.structuredContent.success = false;
-            // Falls through to exercise the same reply when the result is withheld.
+          // Falls through to exercise the same reply when the result is withheld.
           case "echo":
             result.content.push({ type: "text", text: process.env.ORBIT_KEY });
             break;
