@@ -142,6 +142,26 @@ fn an_atlassian_probe_checks_the_same_sites_and_identifies_silent_expiry() {
             .check_session_probe(&reordered, Some(&input), Some(&saved))
             .is_ok()
     );
+    let current = json!({"url":SITE, "cloudId":first["id"], "scopes":first["scopes"]});
+    let nested = mcp(json!({"data":{"resources":[second, current]}}));
+    assert!(
+        connector
+            .check_session_probe(&nested, Some(&input), Some(&saved))
+            .is_ok()
+    );
+    for invalid in [
+        json!({"resources":[first, second], "data":{"resources":[]}}),
+        json!({"data":{"resources":[first, current]}}),
+        json!({"data":{"resources":[second, current],"partial":true}}),
+        json!({"data":{"resources":[second, {"url":SITE,"cloudId":first["id"],"id":first["id"], "scopes":first["scopes"]}]}}),
+        json!({"data":{"resources":[first, second]}, "error":{"code":"invalid_token"}}),
+    ] {
+        assert!(
+            connector
+                .check_session_probe(&mcp(invalid), Some(&input), Some(&saved))
+                .is_err()
+        );
+    }
     let outside = args(json!({"cloudId":"https://other.atlassian.net"}));
     assert!(
         matches!(connector.check_session_probe(&response, Some(&outside), Some(&saved)), Err(SessionProbeError::Refused(error)) if error.code == "blocked")
@@ -268,4 +288,39 @@ fn jira_comparisons_distinguish_no_description_from_the_word_empty() {
         connector.compare(&change, before).unwrap()
     };
     assert_ne!(compare(Value::Null), compare(json!("Empty")));
+}
+
+#[test]
+fn atlassian_rechecks_product_access_without_depending_on_product_order() {
+    let connector = Atlassian;
+    let site = |products: Value| {
+        mcp(json!({"data":{"resources":[{
+            "url":SITE, "cloudId":"2a962466-22df-4b8d-a96e-cc6b91d74cde", "products":products
+        }]}}))
+    };
+    let jira = json!({"id":"jira","access":["read","search"]});
+    let pages = json!({"id":"confluence","access":["read"]});
+    let active = site_binding(&sites(&site(json!([jira, pages]))).unwrap());
+    let input = args(json!({"cloudId":SITE}));
+    let check =
+        |products| connector.check_session_probe(&site(products), Some(&input), Some(&active));
+    assert!(check(json!([pages, jira])).is_ok());
+    assert!(check(json!([pages, {"access":["search","read"],"id":"jira"}])).is_ok());
+    assert!(matches!(
+        check(json!([jira])),
+        Err(SessionProbeError::Reconnect)
+    ));
+    assert!(matches!(
+        check(json!([jira,{"id":"confluence","access":["write"]}])),
+        Err(SessionProbeError::Reconnect)
+    ));
+    for invalid in [
+        json!([jira, jira]),
+        json!([{"id":"jira"}]),
+        json!([{"id":"jira","access":null}]),
+        json!(["jira"]),
+        json!([]),
+    ] {
+        assert!(matches!(check(invalid), Err(SessionProbeError::Refused(_))));
+    }
 }

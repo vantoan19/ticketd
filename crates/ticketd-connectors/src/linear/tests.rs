@@ -319,6 +319,28 @@ async fn atlassian_checks_sites_before_identity_and_excludes_unreviewed_tools() 
 }
 
 #[tokio::test]
+async fn atlassian_accepts_the_current_site_and_account_responses_without_a_display_name() {
+    let (result, requests) = fixture_with(
+        &[
+            Response::Initialize,
+            Response::Initialized,
+            Response::AtlassianTools,
+            Response::AtlassianRead("getAccessibleAtlassianResources", r#"{"data":{"resources":[{"cloudId":"2a962466-22df-4b8d-a96e-cc6b91d74cde","url":"https://mori.atlassian.net","products":[{"id":"jira","access":["read","search"]},{"id":"confluence","access":["read"]}]}]}}"#),
+            Response::AtlassianRead("atlassianUserInfo", r#"{"data":{"accountId":"sample-id"}}"#),
+        ],
+        async |mcp, _, key| crate::atlassian::verify(mcp, key).await,
+    ).await;
+    assert_eq!(
+        requests,
+        [INITIALIZE, NOTIFY, LIST, "tools/call", "tools/call"]
+    );
+    let account = result.unwrap().account;
+    assert_eq!(account.id, "sample-id");
+    assert_eq!(account.name, "Atlassian account");
+    assert_eq!(account.workspace, "mori.atlassian.net");
+}
+
+#[tokio::test]
 async fn atlassian_organization_denial_fails_sign_in_before_requesting_identity() {
     let (result, requests) = fixture_with(
         &[

@@ -107,9 +107,7 @@ pub(crate) async fn verify(address: &str, token: &str) -> Result<SignIn, SignInE
             return Err(SignInError::Refused);
         }
         let identity = hidden_read(line, IDENTITY, token).await?;
-        let identity: Identity =
-            serde_json::from_value(mcp_payload(&identity).ok_or(SignInError::UnexpectedReply)?)
-                .map_err(|_| SignInError::UnexpectedReply)?;
+        let identity = identity_from_reply(&identity).ok_or(SignInError::UnexpectedReply)?;
         let mut names = sites.keys().map(String::as_str);
         let first = names.next().ok_or(SignInError::UnexpectedReply)?;
         let mut workspace = first.trim_start_matches("https://").to_owned();
@@ -140,6 +138,34 @@ pub(crate) async fn verify(address: &str, token: &str) -> Result<SignIn, SignInE
 struct Identity {
     account_id: String,
     name: String,
+}
+
+// Only the setup and session probes opt into this envelope. A change receipt
+// must still be checked in full, including any errors outside its data.
+fn setup_payload(result: &Value) -> Option<Value> {
+    let mut payload = mcp_payload(result)?;
+    if payload.get("data").is_some() {
+        let fields = payload.as_object_mut()?;
+        if fields.len() != 1 {
+            return None;
+        }
+        payload = fields.remove("data")?;
+    }
+    (!crate::reads::remote::mcp::contradictory_change(&payload)).then_some(payload)
+}
+
+fn identity_from_reply(result: &Value) -> Option<Identity> {
+    let payload = setup_payload(result)?;
+    if let Some(id) = payload.get("accountId") {
+        if payload.as_object()?.len() != 1 {
+            return None;
+        }
+        return Some(Identity {
+            account_id: id.as_str()?.to_owned(),
+            name: "Atlassian account".into(),
+        });
+    }
+    serde_json::from_value(payload).ok()
 }
 
 async fn hidden_read(
@@ -189,13 +215,41 @@ pub(crate) fn site_origin(input: &str) -> Option<String> {
 
 #[derive(Deserialize, serde::Serialize)]
 pub(crate) struct Site {
+    #[serde(alias = "cloudId")]
     id: Uuid,
     #[serde(default)]
     scopes: BTreeSet<String>,
+    #[serde(default)]
+    products: Vec<Value>,
+}
+
+// Product order and the order of named permissions do not change a grant.
+// Retain every other provider field in the binding, including nested access.
+fn normalize_products(products: &mut [Value]) -> Option<()> {
+    if products.is_empty() {
+        return None;
+    }
+    let mut ids = BTreeSet::new();
+    for product in products.iter_mut() {
+        product.sort_all_objects();
+        let id = product.get("id")?.as_str()?;
+        if id.trim().is_empty() || !ids.insert(id.to_owned()) {
+            return None;
+        }
+        match product.get_mut("access")? {
+            Value::Null => return None,
+            Value::Array(items) if items.iter().all(Value::is_string) => {
+                items.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+            }
+            _ => {}
+        }
+    }
+    products.sort_by_cached_key(Value::to_string);
+    Some(())
 }
 
 pub(crate) fn sites(result: &Value) -> Option<BTreeMap<String, Site>> {
-    let payload = mcp_payload(result)?;
+    let payload = setup_payload(result)?;
     let entries = payload
         .as_array()
         .or_else(|| payload.get("resources")?.as_array())?;
@@ -206,13 +260,15 @@ pub(crate) fn sites(result: &Value) -> Option<BTreeMap<String, Site>> {
     let mut sites = BTreeMap::new();
     for entry in entries {
         let origin = site_origin(entry.get("url")?.as_str()?)?;
-        let site: Site = serde_json::from_value(entry.clone()).ok()?;
+        let mut site: Site = serde_json::from_value(entry.clone()).ok()?;
+        if entry.get("products").is_some() {
+            normalize_products(&mut site.products)?;
+        }
         if site.id.is_nil()
             || !ids.insert(site.id)
-            || site
-                .scopes
-                .iter()
-                .any(|scope| scope.len() > 128 || scope.chars().any(char::is_control))
+            || site.scopes.iter().any(|scope| {
+                scope.trim().is_empty() || scope.len() > 128 || scope.chars().any(char::is_control)
+            })
             || sites.insert(origin, site).is_some()
         {
             return None;
@@ -232,6 +288,12 @@ pub(crate) fn site_binding(sites: &BTreeMap<String, Site>) -> String {
         for scope in &site.scopes {
             digest.update(scope.as_bytes());
             digest.update([0]);
+        }
+        // Bind the complete product grants, including any permissions carried
+        // by individual products. Keep legacy bindings when products are absent.
+        for product in &site.products {
+            digest.update([0xff]);
+            digest.update(product.to_string().as_bytes());
         }
         digest.update([0]);
     }
