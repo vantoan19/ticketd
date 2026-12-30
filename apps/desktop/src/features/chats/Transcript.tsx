@@ -1761,11 +1761,22 @@ function StretchView({
 }) {
   const prefix = `${chatId}:stretch:`;
   const stretchKey = prefix + stretch.key;
-  const current = stretch.ongoing
+  const running = stretch.ongoing
     ? stretch.rows.findIndex(
         (row) => row.kind === "step" && row.step.state === "running",
       )
     : -1;
+  const [inspectedCurrent, setInspectedCurrent] = useState<string>();
+  const inspectedIndex = stretch.rows.findIndex(
+    (row) => row.key === inspectedCurrent,
+  );
+  // Keep the partition that mounts an inspected Step in place through settlement.
+  // The open output can keep its focus and internal scroll when later Steps arrive.
+  const current =
+    inspectedIndex >= 0 && (running < 0 || inspectedIndex < running)
+      ? inspectedIndex
+      : running;
+  const currentKey = stretch.rows[current]?.key;
   const foldingLive = current > 1 && !always;
   const previous = foldingLive ? stretch.rows.slice(0, current) : stretch.rows;
   const label = foldingLive ? stretchWords(previous) : stretch.label;
@@ -1792,6 +1803,17 @@ function StretchView({
       },
     }),
     [reading],
+  );
+  const currentReading = useMemo<Reading>(
+    () => ({
+      ...reading,
+      keep(element, openedId) {
+        if (openedId && currentKey)
+          setInspectedCurrent((key) => key ?? currentKey);
+        reading.keep(element, openedId);
+      },
+    }),
+    [reading, currentKey],
   );
   const part = useRef<HTMLDivElement>(null);
   const rowButton = useRef<HTMLButtonElement>(null);
@@ -1891,7 +1913,9 @@ function StretchView({
         ))}
       {foldingLive && (
         <div className="chat-turn-rows chat-current-steps">
-          {stretch.rows.slice(current).map(renderRow)}
+          <ReadingContext value={currentReading}>
+            {stretch.rows.slice(current).map(renderRow)}
+          </ReadingContext>
         </div>
       )}
     </div>
@@ -2153,14 +2177,17 @@ const TurnView = memo(function TurnView({
       response={turn.final?.text}
     />
   );
-  const activeStretch = turn.blocks.at(-1);
-  const liveResultsBeforeWork =
-    turn.live &&
-    activeStretch?.kind === "stretch" &&
-    activeStretch.ongoing &&
-    activeStretch.rows.some(
-      (row) => row.kind === "step" && row.step.state === "running",
-    );
+  const activeStretch = turn.live
+    ? turn.blocks.find(
+        (block) =>
+          block.kind === "stretch" &&
+          block.ongoing &&
+          block.rows.some(
+            (row) => row.kind === "step" && row.step.state === "running",
+          ),
+      )
+    : undefined;
+  const liveResultsBeforeWork = activeStretch !== undefined;
   const liveResults = liveResultsBeforeWork ? (
     <Card data-chat-results="" role="group" aria-label="Turn results">
       {artifactCards}

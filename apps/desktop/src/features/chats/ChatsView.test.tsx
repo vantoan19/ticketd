@@ -4811,7 +4811,7 @@ test("while a turn runs its steps show as they start, and the working line only 
 });
 
 test("shows interim commits and a folded stretch before the current Step", async () => {
-  await open(
+  const client = await open(
     one({ id: "live-commit", title: "Limiter", activity: "working" }, [
       youSaid,
       turnTiming("active"),
@@ -4869,6 +4869,19 @@ test("shows interim commits and a folded stretch before the current Step", async
     log.getByRole("button", { name: "Open src/auth/limiter.ts" }),
   ).toBeTruthy();
   expect(log.getByRole("button", { name: "Running npm test" })).toBe(current);
+  act(() =>
+    client.push(
+      "live-commit",
+      inTurn(reply("later-progress", "The tests are still running.")),
+    ),
+  );
+  expect(log.getByText("The tests are still running.")).toBeTruthy();
+  expect(log.getByRole("button", { name: "Running npm test" })).toBe(current);
+  expect(
+    log
+      .getByRole("article", { name: "Commit b12c34d" })
+      .compareDocumentPosition(current) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 test("an answered approval folds into its step row, which says the decision", async () => {
@@ -8234,6 +8247,53 @@ test("new running work keeps the earlier Step output open and focused", async ()
   expect(button("Running npm test")).toBeTruthy();
   expect(output().textContent).toContain("FAIL limiter.test.ts");
   expect(document.activeElement).toBe(output());
+});
+
+test("the inspected running Step keeps its output mounted when it finishes and the successor starts", async () => {
+  const chatId = "active-inspection";
+  const running: Step = {
+    kind: "run",
+    target: "npm run check:review",
+    command: "npm run check:review",
+    output: "Review output the person is reading",
+  };
+  const client = await open(
+    one({ id: chatId, title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem("build", {
+        ...npmTest,
+        target: "npm run build",
+        command: "npm run build",
+      }),
+      stepItem("lint", {
+        ...npmTest,
+        target: "npm run lint",
+        command: "npm run lint",
+      }),
+      stepItem("review", running, "running"),
+    ]),
+  );
+  const row = button("Running npm run check:review");
+  row.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  const output = screen.getByRole("region", {
+    name: "Output of npm run check:review",
+  });
+  output.scrollTop = 150;
+  output.focus();
+
+  act(() => client.push(chatId, stepItem("review", running)));
+  expect(button("Ran npm run check:review")).toBe(row);
+  expect(document.activeElement).toBe(output);
+
+  act(() => client.push(chatId, stepItem("next", npmTest, "running")));
+  expect(button("Running npm test")).toBeTruthy();
+  expect(
+    screen.getByRole("region", { name: "Output of npm run check:review" }),
+  ).toBe(output);
+  expect(document.activeElement).toBe(output);
+  expect(output.scrollTop).toBe(150);
 });
 
 /** What the transcript's reader sees: the scroller is 600px tall, `place` is where a stretch sits. */
