@@ -1384,12 +1384,16 @@ function AppContent() {
       readSourceHealth,
     ],
   );
-  const sourceRevision = JSON.stringify(
-    sourceEntries.map(({ saved, integration_revision }) => [
-      saved?.id,
-      saved?.saved_at,
-      integration_revision,
-    ]),
+  const sourceRevision = useMemo(
+    () =>
+      JSON.stringify(
+        sourceEntries.map(({ saved, integration_revision }) => [
+          saved?.id,
+          saved?.saved_at,
+          integration_revision,
+        ]),
+      ),
+    [sourceEntries],
   );
   function finishProjectSourceSetup(connection: string) {
     if (!pendingSourceSetup) return;
@@ -1462,16 +1466,11 @@ function AppContent() {
     nav.goTo("automations");
   };
   const hasWorkspaceBand = Boolean(workspaceProblem || recoveryNotices);
+  const bandNavigationKey = `${shownView}\0${workspace.selected ?? ""}\0${settingsSection}\0${shownGraphOrigin ?? ""}\0${ticketsKey}`;
   const bandReserved = useBandContinuity(
     hasWorkspaceBand,
     contentPanel,
-    JSON.stringify([
-      shownView,
-      workspace.selected,
-      settingsSection,
-      shownGraphOrigin,
-      navigation,
-    ]),
+    bandNavigationKey,
   );
   const workspaceRetry = useRef<Promise<void> | null>(null);
   const retryWorkspace = () => {
@@ -1492,10 +1491,15 @@ function AppContent() {
       .catch(() => {});
     return attempt;
   };
-  const workspaceBand = workspaceProblem ? (
-    <WorkspaceBand onRetry={retryWorkspace} />
-  ) : (
-    recoveryNotices
+  const steadyRetryWorkspace = useSteady(retryWorkspace);
+  const workspaceBand = useMemo(
+    () =>
+      workspaceProblem ? (
+        <WorkspaceBand onRetry={steadyRetryWorkspace} />
+      ) : (
+        recoveryNotices
+      ),
+    [workspaceProblem, steadyRetryWorkspace, recoveryNotices],
   );
   const deferredWorkspaceLabel =
     !bandReserved && hasWorkspaceBand
@@ -1503,6 +1507,78 @@ function AppContent() {
         ? workspaceMessages[workspaceProblem.problem]
         : "Legacy drafts need review. Files stay protected."
       : null;
+  const steadyOpenNarrowPalette = useSteady((origin?: HTMLElement) =>
+    openPalette(null, origin),
+  );
+  const steadyReturnToGraph = useSteady(() =>
+    nav.showGraph(shownLocalGraphOrigin ?? WORKSPACE_GRAPH),
+  );
+  const steadyReturnBack = useSteady(() => nav.back());
+  const shellNotice = useMemo(
+    () =>
+      deferredWorkspaceLabel ? (
+        <WorkspaceNotice label={deferredWorkspaceLabel}>
+          {workspaceBand}
+        </WorkspaceNotice>
+      ) : null,
+    [deferredWorkspaceLabel, workspaceBand],
+  );
+  const narrowWaitingRuns = counts?.runs_needing_you ?? 0;
+  const narrowUnreadInbox = counts?.unread_inbox ?? 0;
+  const shellNav = useMemo(
+    () =>
+      isMobile && shownView !== "settings" ? (
+        <NarrowNav
+          onOpenPalette={steadyOpenNarrowPalette}
+          waitingRuns={narrowWaitingRuns}
+          unreadInbox={narrowUnreadInbox}
+        />
+      ) : (
+        false
+      ),
+    [
+      isMobile,
+      shownView,
+      steadyOpenNarrowPalette,
+      narrowWaitingRuns,
+      narrowUnreadInbox,
+    ],
+  );
+  const wayBackName = shownWayBack?.name;
+  const hasWayBack = Boolean(shownWayBack);
+  const shellCrumb = useMemo(
+    () =>
+      (shownWorkspaceGraphOpen || shownLocalGraphOrigin) &&
+      shownGraphOrigin === null ? (
+        <ReturnCrumb
+          origin={shownLocalGraphOrigin ? "Graph" : "Workspace graph"}
+          label={
+            shownLocalGraphOrigin ? "Back to graph" : "Back to workspace graph"
+          }
+          onReturn={steadyReturnToGraph}
+        />
+      ) : shownView === "tickets" && hasWayBack && wayBackName !== undefined ? (
+        // A jump or link replaced a place: the
+        // list header names it, and does what Back does.
+        <ReturnCrumb
+          origin={wayBackName}
+          separator={false}
+          onReturn={steadyReturnBack}
+        />
+      ) : (
+        false
+      ),
+    [
+      shownWorkspaceGraphOpen,
+      shownLocalGraphOrigin,
+      shownGraphOrigin,
+      steadyReturnToGraph,
+      shownView,
+      hasWayBack,
+      wayBackName,
+      steadyReturnBack,
+    ],
+  );
   const showWorkspaceNotice = () => {
     const triggers = [
       ...document.querySelectorAll<HTMLButtonElement>(
@@ -2162,66 +2238,9 @@ function AppContent() {
                                       {/* Views without a pane of their own post here. */}
                                       <StatusLineRegion>
                                         <ShellSlotProvider
-                                          notice={
-                                            deferredWorkspaceLabel ? (
-                                              <WorkspaceNotice
-                                                label={deferredWorkspaceLabel}
-                                              >
-                                                {workspaceBand}
-                                              </WorkspaceNotice>
-                                            ) : null
-                                          }
-                                          nav={
-                                            isMobile &&
-                                            shownView !== "settings" && (
-                                              <NarrowNav
-                                                onOpenPalette={(origin) =>
-                                                  openPalette(null, origin)
-                                                }
-                                                waitingRuns={
-                                                  counts?.runs_needing_you ?? 0
-                                                }
-                                                unreadInbox={
-                                                  counts?.unread_inbox ?? 0
-                                                }
-                                              />
-                                            )
-                                          }
-                                          crumb={
-                                            (shownWorkspaceGraphOpen ||
-                                              shownLocalGraphOrigin) &&
-                                            shownGraphOrigin === null ? (
-                                              <ReturnCrumb
-                                                origin={
-                                                  shownLocalGraphOrigin
-                                                    ? "Graph"
-                                                    : "Workspace graph"
-                                                }
-                                                label={
-                                                  shownLocalGraphOrigin
-                                                    ? "Back to graph"
-                                                    : "Back to workspace graph"
-                                                }
-                                                onReturn={() =>
-                                                  nav.showGraph(
-                                                    shownLocalGraphOrigin ??
-                                                      WORKSPACE_GRAPH,
-                                                  )
-                                                }
-                                              />
-                                            ) : (
-                                              shownView === "tickets" &&
-                                              shownWayBack && (
-                                                // A jump or link replaced a place: the
-                                                // list header names it, and does what Back does.
-                                                <ReturnCrumb
-                                                  origin={shownWayBack.name}
-                                                  separator={false}
-                                                  onReturn={nav.back}
-                                                />
-                                              )
-                                            )
-                                          }
+                                          notice={shellNotice}
+                                          nav={shellNav}
+                                          crumb={shellCrumb}
                                         >
                                           {error && (
                                             // A local preference could not be saved: a failure

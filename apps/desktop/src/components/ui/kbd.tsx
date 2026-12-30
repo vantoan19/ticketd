@@ -1,6 +1,6 @@
 import * as React from "react";
 import { cn } from "cn";
-import { keyGlyph, spokenKeys, type Shortcut } from "@/lib/shortcuts";
+import { keyGlyph, spokenKeys, type ShortcutBinding } from "@/lib/shortcuts";
 import "./patterns.css";
 
 /**
@@ -46,7 +46,7 @@ function KeyChords({
   keys: readonly (readonly string[])[];
   /** What is read aloud when it lists more alternatives than `keys` shows. */
   spoken?: readonly (readonly string[])[];
-  sequences?: Shortcut["sequences"];
+  sequences?: ShortcutBinding["sequences"];
   sequenceStyle?: "words" | "compact";
   tone?: "default" | "inverted";
   className?: string;

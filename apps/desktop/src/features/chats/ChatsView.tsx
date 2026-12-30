@@ -4,7 +4,7 @@ import "@/features/chats/ticket-chats.css";
 import "@/features/chats/chats.css";
 import { Item } from "@/components/ui/item";
 import { EmptyState } from "@/components/ui/empty-state";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import {
   Fragment,
   memo,

@@ -12,31 +12,32 @@ import { g, type Infer } from "@/lib/wire-guard";
  * for the next poll.
  */
 
+const SYNC_RECORD_KINDS = [
+  "ticket",
+  "document",
+  "board",
+  "note",
+  "workspace_instructions",
+  "plan",
+  "project",
+  "project_status",
+  "automation_agent",
+  "agent_memory",
+  "ticket_field",
+  "ticket_field_option",
+  "project_field",
+  "automation",
+  "ticket_tag_layout",
+  "ticket_tag_appearance",
+  "attachment_tags",
+  "artifact",
+  "record_origin",
+  "discussion",
+] as const;
+
 /** One record or file that has not reached Drive yet. */
 const pendingItemSchema = g.object({
-  kind: g.enum([
-    "ticket",
-    "document",
-    "board",
-    "note",
-    "workspace_instructions",
-    "plan",
-    "project",
-    "project_status",
-    "automation_agent",
-    "agent_memory",
-    "ticket_field",
-    "ticket_field_option",
-    "project_field",
-    "automation",
-    "ticket_tag_layout",
-    "ticket_tag_appearance",
-    "attachment_tags",
-    "artifact",
-    "record_origin",
-    "discussion",
-    "attachment",
-  ]),
+  kind: g.enum([...SYNC_RECORD_KINDS, "attachment"]),
   /** The record's or Attachment's GUID. */
   id: g.string(),
   /** The Ticket reference, for a ticket. */
@@ -50,28 +51,7 @@ export type SyncPendingItem = Infer<typeof pendingItemSchema>;
 
 /** A record changed on two desktops in the same field, waiting for the person's choice. */
 const reviewItemSchema = g.object({
-  kind: g.enum([
-    "ticket",
-    "document",
-    "board",
-    "note",
-    "workspace_instructions",
-    "plan",
-    "project",
-    "project_status",
-    "automation_agent",
-    "agent_memory",
-    "ticket_field",
-    "ticket_field_option",
-    "project_field",
-    "automation",
-    "ticket_tag_layout",
-    "ticket_tag_appearance",
-    "attachment_tags",
-    "artifact",
-    "record_origin",
-    "discussion",
-  ]),
+  kind: g.enum(SYNC_RECORD_KINDS),
   id: g.string(),
   reference: g.string().nullable(),
   title: g.string(),

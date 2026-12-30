@@ -1,0 +1,66 @@
+/* PathText: name on line 1, folder on line 2 (middle-truncated); never wraps
+   mid-word. `inline` is one line inside a sentence, `folder` one muted
+   caption line. */
+.ui-path-text {
+  display: inline-flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  user-select: text;
+}
+.ui-path-name {
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: var(--text-code);
+  font-weight: 500;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-path-folder,
+.ui-path-text[data-layout="inline"],
+.ui-path-text[data-layout="folder"] {
+  display: flex;
+  flex-direction: row;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.ui-path-folder,
+.ui-path-text[data-layout="folder"] {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: var(--text-caption-line);
+}
+.ui-path-text[data-layout="inline"] {
+  display: inline-flex;
+  vertical-align: bottom;
+  font-size: var(--text-code);
+  font-weight: 500;
+  line-height: inherit;
+}
+.ui-path-lead {
+  flex: none;
+}
+/* The part between the root and the last folders gives way first, keeping room
+   for its ellipsis; only then do the last folders shorten, at their end. Only
+   one part flexes at a time: weighted shrinking would still take a fraction of
+   a pixel from the end, and its ellipsis would then eat two characters. So the
+   middle grows into the room the end leaves, up to its text, and never shrinks;
+   once it is down to 2ch the end alone shrinks. */
+.ui-path-middle {
+  flex: 1 0 0;
+  min-width: 2ch;
+  max-width: max-content;
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+}
+.ui-path-tail {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

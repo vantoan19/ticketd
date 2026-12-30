@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { g } from "@/lib/wire-guard";
 import { invoke, structured } from "./bridge-failure";
 
@@ -16,4 +17,11 @@ export async function readTicketPullRequestAttention(references: string[]) {
   return attentionSchema.parse(
     await structured(invoke("ticket_pull_request_attention", { references })),
   );
+}
+
+export async function listenForPullRequestObservations(
+  onChanged: () => void,
+): Promise<() => void> {
+  if (!("__TAURI_INTERNALS__" in window)) return () => {};
+  return listen("pull-request-observations-changed", onChanged);
 }

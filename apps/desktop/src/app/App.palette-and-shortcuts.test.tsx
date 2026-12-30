@@ -24,7 +24,7 @@ vi.mock(
 );
 
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
-import * as pullRequestApi from "@/lib/api/github-pull-requests";
+import * as pullRequestApi from "@/lib/api/github-pull-request-attention";
 import { reportWorkspaceFailure } from "@/lib/workspace-state";
 import { setPreference } from "@/lib/preferences";
 import {

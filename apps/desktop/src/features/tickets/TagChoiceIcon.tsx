@@ -1,5 +1,5 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { tagGlyph } from "@/features/settings/tags/tag-glyphs";
+import { tagGlyphIcon } from "@/features/settings/tags/tag-glyph-icon";
 import type {
   TicketTagColor,
   TicketTagIcon,
@@ -28,7 +28,7 @@ export function TagChoiceIcon({
       </span>
     );
   }
-  const glyph = icon?.kind === "builtin" ? tagGlyph(icon.glyph)?.icon : null;
+  const glyph = icon?.kind === "builtin" ? tagGlyphIcon(icon.glyph) : null;
   return (
     <span
       aria-hidden

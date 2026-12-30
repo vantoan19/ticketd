@@ -9,7 +9,7 @@ import {
   planWorkspaceGraph,
   type PlanIslandGraph,
 } from "@/features/plans/plan-workspace-graph";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
   GraphNodeMenuRows,

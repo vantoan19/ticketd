@@ -46,7 +46,7 @@ import {
 import type { AttachmentPreviewCommands } from "./AttachmentPreview";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { useVisible, useWrote, Visibility } from "@/lib/workspace-reads";

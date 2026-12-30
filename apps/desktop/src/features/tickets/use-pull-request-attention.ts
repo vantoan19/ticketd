@@ -6,8 +6,10 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { Ticket } from "@/lib/api/client";
-import { listenForPullRequestObservations } from "@/lib/api/github-pull-requests";
-import { readTicketPullRequestAttention } from "@/lib/api/github-pull-request-attention";
+import {
+  listenForPullRequestObservations,
+  readTicketPullRequestAttention,
+} from "@/lib/api/github-pull-request-attention";
 import { read, skip, useRead, useVisible } from "@/lib/workspace-reads";
 
 export type PullRequestAttention = {

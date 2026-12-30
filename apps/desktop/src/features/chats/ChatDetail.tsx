@@ -253,6 +253,8 @@ import {
   requestLabel,
   turns,
   turnStatus,
+  textDeltaRoot,
+  partsDeltaRoot,
   visibleChatProblem,
   prioritizeRequest,
   shownRequestIndex,
@@ -1809,12 +1811,14 @@ function Conversation({
   }, [messageTarget]);
   const readingPane = useRef<HTMLDivElement>(null);
   const narrowOutline = useNarrowPane(readingPane, 580);
+  const itemsRoot = textDeltaRoot(items);
+  const partsRoot = partsDeltaRoot(parts);
   const rawOutline = useMemo(
     () =>
       picked || narrowOutline
         ? EMPTY_OUTLINE
-        : turnOutline(parts, items, chat.sub_agents),
-    [chat.sub_agents, items, narrowOutline, parts, picked],
+        : turnOutline(partsRoot, itemsRoot, chat.sub_agents),
+    [chat.sub_agents, itemsRoot, narrowOutline, partsRoot, picked],
   );
   const [stableOutline, setStableOutline] =
     useState<OutlineTurn[]>(EMPTY_OUTLINE);
@@ -2297,7 +2301,10 @@ function Conversation({
     },
     [composerBridge],
   );
-  const messageCount = items.filter(isMessage).length;
+  const messageCount = useMemo(
+    () => itemsRoot.filter(isMessage).length,
+    [itemsRoot],
+  );
   const pickableMessageCount = picked
     ? items.filter(canPickHistoryMessage).length
     : 0;
@@ -2351,33 +2358,82 @@ function Conversation({
     </DropdownMenu>
   );
   const continued = chat.continued_from;
-  const transcriptLead =
-    quote || historyControl || continued ? (
-      <>
-        {quote}
-        {historyControl}
-        {continued &&
-          (continued.available ? (
-            <button
-              type="button"
-              className="chat-continued-from"
-              onClick={() =>
-                onOpenChat?.(
-                  continued.chat_id,
-                  continued.message_id,
-                  continued.retention,
-                )
-              }
-            >
-              Continues from {continued.title}
-            </button>
-          ) : (
-            <p className="chat-continued-from chat-fine">
-              Continues from {continued.title}
-            </p>
-          ))}
-      </>
-    ) : undefined;
+  const steadyOpenContinued = useSteady(
+    (
+      chatId: string,
+      messageId?: string,
+      retention?: "active" | "archived" | "trashed",
+    ) => onOpenChat?.(chatId, messageId, retention),
+  );
+  const transcriptLead = useMemo(
+    () =>
+      quote || historyControl || continued ? (
+        <>
+          {quote}
+          {historyControl}
+          {continued &&
+            (continued.available ? (
+              <button
+                type="button"
+                className="chat-continued-from"
+                onClick={() =>
+                  steadyOpenContinued(
+                    continued.chat_id,
+                    continued.message_id,
+                    continued.retention,
+                  )
+                }
+              >
+                Continues from {continued.title}
+              </button>
+            ) : (
+              <p className="chat-continued-from chat-fine">
+                Continues from {continued.title}
+              </p>
+            ))}
+        </>
+      ) : undefined,
+    [quote, historyControl, continued, steadyOpenContinued],
+  );
+  const followedBy = chatAgents?.followed_by;
+  const agentTrail = agentParts.trail;
+  const issueCard = issue.card;
+  const transcriptTrail = useMemo(
+    () =>
+      followedBy?.length ? (
+        <>
+          {agentTrail}
+          {issueCard}
+          <div className="agent-followed">
+            {followedBy.map((next) => (
+              <ContinuedLink key={next.chat_id} chat={next} />
+            ))}
+          </div>
+        </>
+      ) : discussion ? (
+        <>
+          {agentTrail}
+          {issueCard}
+        </>
+      ) : (
+        agentTrail
+      ),
+    [followedBy, agentTrail, issueCard, discussion],
+  );
+  const steadyPickMessage = useSteady((itemId: string, include: boolean) => {
+    if (pickInFlight.current) return;
+    setPicked((current) => {
+      if (!current) return current;
+      const next = new Set(current);
+      if (include) next.add(itemId);
+      else next.delete(itemId);
+      return next;
+    });
+  });
+  const steadyJumpToLatest = useSteady((fromKeyboard: boolean) => {
+    follow();
+    if (fromKeyboard) messageBox.current?.focus();
+  });
   // Let styles read the composer mode without matching :has() across the
   // transcript whenever the textarea changes.
   const showComposer = !picked && !trashed && chat.has_composer && !paused;
@@ -2771,26 +2827,7 @@ function Conversation({
                       contentRef={content}
                       lead={transcriptLead}
                       workingName={agentParts.running}
-                      trail={
-                        chatAgents?.followed_by?.length ? (
-                          <>
-                            {agentParts.trail}
-                            {issue.card}
-                            <div className="agent-followed">
-                              {chatAgents.followed_by.map((next) => (
-                                <ContinuedLink key={next.chat_id} chat={next} />
-                              ))}
-                            </div>
-                          </>
-                        ) : discussion ? (
-                          <>
-                            {agentParts.trail}
-                            {issue.card}
-                          </>
-                        ) : (
-                          agentParts.trail
-                        )
-                      }
+                      trail={transcriptTrail}
                       picked={picked ?? undefined}
                       pickDisabled={submittingPick}
                       {...(!picked &&
@@ -2798,16 +2835,7 @@ function Conversation({
                         client.branchFromMessage && {
                           onEditMessage: startBranchEdit,
                         })}
-                      onPick={(itemId, include) => {
-                        if (pickInFlight.current) return;
-                        setPicked((current) => {
-                          if (!current) return current;
-                          const next = new Set(current);
-                          if (include) next.add(itemId);
-                          else next.delete(itemId);
-                          return next;
-                        });
-                      }}
+                      onPick={steadyPickMessage}
                     />
                   </div>
                 </ReadingContext>
@@ -2821,10 +2849,7 @@ function Conversation({
                 <JumpToLatest
                   shown={!following}
                   items={items}
-                  onJump={(fromKeyboard) => {
-                    follow();
-                    if (fromKeyboard) messageBox.current?.focus();
-                  }}
+                  onJump={steadyJumpToLatest}
                 />
               </div>
               <div className="chat-dock">
@@ -2852,7 +2877,7 @@ function Conversation({
                           )
                       : chat.stopping
                         ? "Stopping…"
-                        : turnStatus(chat, items)}
+                        : turnStatus(chat, items, parts)}
                 </div>
                 {changeLine && (
                   <p className="chat-fine" role="alert">

@@ -47,7 +47,7 @@ const sites = [
   },
   {
     name: "the command list",
-    file: ["styles.css"],
+    file: ["components", "ui", "command.css"],
     container: '[data-slot="command-list"]',
     row: /command-item|\[cmdk-item\]/,
   },

@@ -68,6 +68,8 @@ type Entry<A, V, P> = {
   observer?: Observer<P>;
   lastReady: { current: string | null };
   kept: Kept | null;
+  argsSpec?: PagedReadSpec<A, V, P> | undefined;
+  argsPrimitive?: A | Skip | undefined;
   identity?: string;
   queryKey?: unknown[];
   placeholderFor?: string;
@@ -173,10 +175,30 @@ export function usePagedReads<A, V, P>(
     const skipped = args === skip;
     const enabled = !skipped && visible && active;
     // The key as text that changes only when the read's identity does.
-    const identity = JSON.stringify(readKey(spec, args));
-    if (entry.identity !== identity) {
-      entry.identity = identity;
-      entry.queryKey = JSON.parse(identity) as unknown[];
+    const isPrimitive =
+      args === undefined ||
+      args === null ||
+      args === skip ||
+      typeof args !== "object";
+    let identity: string;
+    if (
+      isPrimitive &&
+      entry.argsSpec === spec &&
+      Object.is(entry.argsPrimitive, args) &&
+      entry.identity !== undefined
+    ) {
+      identity = entry.identity;
+    } else {
+      const rawKey = readKey(spec, args);
+      identity = JSON.stringify(rawKey);
+      if (entry.identity !== identity) {
+        entry.identity = identity;
+        entry.queryKey = isPrimitive
+          ? (rawKey as unknown[])
+          : (JSON.parse(identity) as unknown[]);
+      }
+      entry.argsSpec = isPrimitive ? spec : undefined;
+      entry.argsPrimitive = isPrimitive ? args : undefined;
     }
     const queryKey = entry.queryKey!;
     const placeholderFor = `${identity}${skipped}${keepPreviousData}`;

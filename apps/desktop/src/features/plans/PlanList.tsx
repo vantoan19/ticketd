@@ -27,7 +27,7 @@ import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
 import { WaitingGate } from "@/components/ui/waiting";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { plansClient, type Plan } from "@/lib/api/plans";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
 import { useWaitingDelay } from "@/lib/waiting";
 import { Tooltip } from "@/components/ui/tooltip";

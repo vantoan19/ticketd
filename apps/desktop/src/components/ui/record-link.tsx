@@ -1,6 +1,7 @@
 import * as React from "react";
 import { cn } from "cn";
 import { Reference } from "@/components/ui/reference";
+import "./record-link.css";
 import "./patterns.css";
 
 /**

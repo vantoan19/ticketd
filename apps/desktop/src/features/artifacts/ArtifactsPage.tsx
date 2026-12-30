@@ -11,7 +11,10 @@ import { flushSync } from "react-dom";
 import type { Places } from "@/app/navigation";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { useContainerWidth } from "@/features/tabs/use-container-width";
-import type { ArtifactLibraryAttempt } from "@/lib/api/artifact-attempts";
+import type {
+  ArtifactAttempt,
+  ArtifactLibraryAttempt,
+} from "@/lib/api/artifact-attempts";
 import { artifacts, type ArtifactSource } from "@/lib/api/artifacts";
 import { useSteady } from "@/lib/steady";
 import { skip, usePagedRead, useRead } from "@/lib/workspace-reads";
@@ -52,6 +55,7 @@ const ONE_PANE = 810;
 const DISCUSSION_BESIDE = 744;
 const PANEL_BESIDE = 670;
 const EMPTY_ATTEMPTS: ArtifactLibraryAttempt[] = [];
+const EMPTY_WRITING_ATTEMPTS: ArtifactAttempt[] = [];
 
 export interface ArtifactsStore {
   recall: (
@@ -159,11 +163,14 @@ export function ArtifactsPage({
       await Promise.all([libraryAttempts.retry(), attempts.retry()]);
     },
   );
-  const view = useRead(
-    artifactRead,
-    openId ? { id: openId, version: place.open?.version ?? null } : skip,
-    { keepPreviousData: true },
+  const openVersion = place.open?.version ?? null;
+  const artifactReadArgs = useMemo(
+    () => (openId ? { id: openId, version: openVersion } : skip),
+    [openId, openVersion],
   );
+  const view = useRead(artifactRead, artifactReadArgs, {
+    keepPreviousData: true,
+  });
   // The shown version stays until another one of the same Artifact is read, so
   // choosing one from the history keeps the history, and the focus in it.
   const opened = view.value?.id === openId ? view.value : undefined;
@@ -243,17 +250,60 @@ export function ArtifactsPage({
         }
       : null;
 
-  const attemptActions: AttemptActions = {
-    onOpenCurrent: () => {
-      if (opened) show(opened.id, opened.current_version_id);
-    },
-    onKeep: () => {
-      if (writing) show(openId!, null, writing.id);
-    },
-    onSaved: (artifactId, versionId) => show(artifactId, versionId),
-    onDiscarded: () => show(openId || null),
-    onOpenChat,
-  };
+  const handleOpenCurrentAttempt = useSteady(() => {
+    if (opened) show(opened.id, opened.current_version_id);
+  });
+  const handleKeepAttempt = useSteady(() => {
+    if (writing) show(openId!, null, writing.id);
+  });
+  const handleSavedAttempt = useSteady(
+    (artifactId: string, versionId: string) => show(artifactId, versionId),
+  );
+  const handleDiscardedAttempt = useSteady(() => show(openId || null));
+  const handleOpenChatSteady = useSteady(onOpenChat);
+  const attemptActions = useMemo<AttemptActions>(
+    () => ({
+      onOpenCurrent: handleOpenCurrentAttempt,
+      onKeep: handleKeepAttempt,
+      onSaved: handleSavedAttempt,
+      onDiscarded: handleDiscardedAttempt,
+      onOpenChat: handleOpenChatSteady,
+    }),
+    [
+      handleOpenCurrentAttempt,
+      handleKeepAttempt,
+      handleSavedAttempt,
+      handleDiscardedAttempt,
+      handleOpenChatSteady,
+    ],
+  );
+  const viewerAttempt = useMemo(
+    () =>
+      writing && opened
+        ? {
+            // While it is written or waits, the header names current.
+            number:
+              writing.state === "unfinished" && writing.reason !== "save_failed"
+                ? writing.number
+                : undefined,
+            stage: (
+              <AttemptStage
+                attempt={writing}
+                view={opened}
+                outline={false}
+                {...attemptActions}
+              >
+                <ArtifactStage
+                  view={opened}
+                  expanded={place.expanded}
+                  entry={at}
+                />
+              </AttemptStage>
+            ),
+          }
+        : undefined,
+    [writing, opened, attemptActions, place.expanded, at],
+  );
 
   async function add() {
     const path = await chooseFile({ multiple: false, directory: false });
@@ -329,30 +379,7 @@ export function ArtifactsPage({
                 <ArtifactViewer
                   discussionButton={discussion.button}
                   onCompare={discussion.hide}
-                  attempt={
-                    writing && {
-                      // While it is written or waits, the header names current.
-                      number:
-                        writing.state === "unfinished" &&
-                        writing.reason !== "save_failed"
-                          ? writing.number
-                          : undefined,
-                      stage: (
-                        <AttemptStage
-                          attempt={writing}
-                          view={opened}
-                          outline={false}
-                          {...attemptActions}
-                        >
-                          <ArtifactStage
-                            view={opened}
-                            expanded={place.expanded}
-                            entry={at}
-                          />
-                        </AttemptStage>
-                      ),
-                    }
-                  }
+                  attempt={viewerAttempt}
                   view={opened}
                   member={member}
                   entry={at}
@@ -440,7 +467,7 @@ export function ArtifactsPage({
       {place.history && opened && showViewer && (
         <VersionHistory
           view={opened}
-          attempts={attempts.value ?? []}
+          attempts={attempts.value ?? EMPTY_WRITING_ATTEMPTS}
           shownAttempt={writing?.id ?? null}
           onAttempt={(id) => show(opened.id, null, id)}
           missingFiles={missingFiles}
@@ -462,10 +489,7 @@ export function ArtifactsPage({
         <HistoryDialogs
           dialog={shownDialog}
           view={opened}
-          cover={
-            list.value?.entries.find((entry) => entry.id === opened?.id)
-              ?.thumbnail ?? null
-          }
+          cover={openedCover}
           onVersion={(version) => show(opened.id, version)}
           onOpenArtifact={(id) => show(id)}
           onClose={() => {

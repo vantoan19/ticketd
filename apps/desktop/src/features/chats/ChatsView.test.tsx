@@ -3762,7 +3762,7 @@ test("a reconnect keeps the first prompt of a Chat that opened empty", async () 
 });
 
 test("typing into a Chat draft leaves the loaded transcript alone", async () => {
-  const renderTranscript = vi.spyOn(transcript, "Transcript");
+  const renderTranscript = vi.spyOn(transcript.Transcript, "type");
   const client = await open(
     one({ id: "c1", title: "Long Chat" }, [
       youSaid,

@@ -6,7 +6,6 @@ import {
   type ReactElement,
 } from "react";
 import { lazyView } from "@/app/lazy-view";
-import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Popover,
   PopoverAnchor,
@@ -14,8 +13,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { AgentFace } from "@/features/agents/AgentFace";
-import { client, type AssignedAgent, type Ticket } from "@/lib/api/client";
+import { client, type Ticket } from "@/lib/api/client";
 import { failureText } from "@/lib/api/describe-failure";
 import {
   askForNewAgent,
@@ -30,23 +28,6 @@ import "./agent-picker.css";
 const LazyAgentPickerChoices = lazyView(() =>
   import("./AgentPickerChoices").then((module) => module.AgentPickerChoices),
 );
-
-/** The face of an assigned Agent; an outlined gray robot once it is unavailable. */
-export function AssignedFace({
-  agent,
-  size = 18,
-}: {
-  agent: AssignedAgent;
-  size?: 18 | 20;
-}) {
-  return agent.available ? (
-    <AgentFace agent={agent} size={size} />
-  ) : (
-    <span className="agent-gone" data-size={size} aria-hidden="true">
-      <DesktopIcon name="Bot" size="inherit" />
-    </span>
-  );
-}
 
 /** The picker under a ticket's Agent property. */
 export function AgentPicker({

@@ -1,7 +1,7 @@
 import { isMacPlatform } from "@/lib/platform";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { SourceIcon } from "../sources/SourceIcon";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import {
   Fragment,
   useEffect,

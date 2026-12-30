@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import "@/components/ui/disclosure.css";
 
 /** Two rows of four stay open; the rest wait behind one row. */
 const OPEN_PICTURES = 8;

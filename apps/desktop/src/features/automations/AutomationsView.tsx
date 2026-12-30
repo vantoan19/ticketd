@@ -92,7 +92,7 @@ import {
 } from "@/components/ui/desktop-icon";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 import { useOnWorkspaceChange } from "@/lib/workspace-change";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import "@/features/chats/chats.css";
 import "@/features/automations/automations.css";
 

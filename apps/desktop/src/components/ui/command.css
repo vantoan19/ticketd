@@ -1,0 +1,100 @@
+/* Command list, search input, items, and palette variant styling. */
+[data-slot="command-list"] {
+  isolation: isolate;
+}
+[data-slot="command-list"]
+  [data-slot="glide"]:not(:where([data-slot="segmented-control"] *)) {
+  background: var(--accent);
+}
+[data-slot="command-input-wrapper"] {
+  flex-shrink: 0;
+  height: 36px;
+  padding-inline: 8px;
+  border: 0;
+  box-shadow: 0 1px var(--group-hairline);
+}
+[data-slot="command-input"] {
+  height: 36px;
+  background: transparent;
+  box-shadow: none;
+}
+[data-slot="command-item"] {
+  min-height: 32px;
+  font-size: var(--text-ui);
+  border-radius: var(--radius);
+}
+[data-slot="command-item"][data-size="tall"] {
+  min-height: 36px;
+}
+/* A cell in a glyph grid: a 32px square holding one icon. */
+[data-slot="command-item"][data-size="icon"] {
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+}
+/* The glyph the choice already holds: a recessed cell with a control-boundary ring. */
+[data-slot="command-item"][data-size="icon"][aria-checked="true"] {
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+[data-variant="palette"] [data-slot="command-input-wrapper"] {
+  flex: none;
+  height: 52px;
+  padding: 0 12px 0 16px;
+  gap: 8px;
+  border-bottom: 1px solid var(--group-hairline);
+  box-shadow: none;
+}
+.ui-command-match {
+  color: var(--foreground);
+  background: transparent;
+  font-weight: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--control-boundary);
+  text-underline-offset: 2px;
+}
+.ui-palette-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 40px;
+  padding: 0 16px;
+  background: transparent;
+  border-top: 1px solid var(--group-hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+[data-variant="palette"] [data-slot="command-shortcut"] {
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+}
+.ui-popover[data-choices] [data-slot="command"] {
+  gap: 4px;
+}
+.ui-popover[data-choices] [data-slot="command-group"] {
+  padding: 0;
+}
+/* A constrained choice list keeps search visible and scrolls its results. */
+.ui-popover[data-pin-search] > [data-slot="command"] {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.ui-popover[data-pin-search]
+  > [data-slot="command"]
+  > [data-slot="command-input-wrapper"] {
+  flex: none;
+}
+@media (pointer: coarse) {
+  [data-slot="command"] {
+    --choice-row-height: 44px;
+  }
+  [data-slot="command-input-wrapper"] {
+    height: auto;
+    min-height: 44px;
+  }
+}

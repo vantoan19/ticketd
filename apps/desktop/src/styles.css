@@ -1111,8 +1111,7 @@
 .ui-select > svg:last-child {
   opacity: 0.5;
 }
-.ui-input:focus-visible,
-.ui-card-composer:focus-within {
+.ui-input:focus-visible {
   box-shadow: none;
   outline: var(--focus-field-outline-width) solid var(--input-focus);
   outline-offset: 0;
@@ -1211,28 +1210,6 @@
   justify-content: flex-start;
   padding-inline: 0;
   font-size: var(--text-ui);
-}
-[data-slot="command-block"] {
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-[data-slot="command-block"] code {
-  scrollbar-width: none;
-}
-/* The line joining a step's number to the next one. */
-[data-slot="steps"][data-variant="default"]
-  > [data-slot="step"]:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  top: 30px;
-  bottom: 6px;
-  left: 11.5px;
-  width: 1px;
-  background: var(--border);
-}
-[data-slot="steps"][data-variant="default"]
-  > [data-slot="step"]:not([data-state])
-  > [data-slot="step-number"] {
-  box-shadow: inset 0 0 0 1px var(--border);
 }
 .ui-select:focus-visible {
   outline: var(--focus-outline-width) solid var(--ring);
@@ -1500,13 +1477,9 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
   letter-spacing: var(--text-doc-title-tracking);
   text-wrap: balance;
 }
-/* A choice list's search row (P3): 36px, a hairline under it. */
 /* The row highlight's Glide sits under the rows, inside the list, and fills
    with the highlight colour (row-highlight.tsx). */
-[data-slot="command-list"] {
-  isolation: isolate;
-}
-:is(.ui-menu, .ui-popover, [data-slot="command-list"])
+:is(.ui-menu, .ui-popover)
   [data-slot="glide"]:not(:where([data-slot="segmented-control"] *)) {
   background: var(--accent);
 }
@@ -1565,32 +1538,6 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
   > [data-slot="dropdown-menu-check"] {
   margin-top: 3px;
 }
-[data-slot="command-input-wrapper"] {
-  flex-shrink: 0;
-  height: 36px;
-  padding-inline: 8px;
-  border: 0;
-  box-shadow: 0 1px var(--group-hairline);
-}
-[data-slot="command-input"] {
-  height: 36px;
-  background: transparent;
-  box-shadow: none;
-}
-[data-slot="command-item"][data-size="tall"] {
-  min-height: 36px;
-}
-/* A cell in a glyph grid: a 32px square holding one icon. */
-[data-slot="command-item"][data-size="icon"] {
-  justify-content: center;
-  width: 32px;
-  padding: 0;
-}
-/* The glyph the choice already holds: a recessed cell with a control-boundary ring. */
-[data-slot="command-item"][data-size="icon"][aria-checked="true"] {
-  background: var(--recessed);
-  box-shadow: inset 0 0 0 1px var(--control-boundary);
-}
 /* A disabled menu row's reason: a readable line under the label, aligned
    with the label when the row has an icon (14px icon + 8px gap = 22px). */
 [data-slot="dropdown-menu-item"][data-reason] {
@@ -1626,7 +1573,6 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
 [data-slot="dropdown-menu-content"] {
   max-height: min(320px, var(--radix-dropdown-menu-content-available-height));
 }
-[data-slot="command-item"],
 [data-slot="select-item"],
 [data-slot="dropdown-menu-item"],
 [data-slot="dropdown-menu-checkbox-item"],
@@ -1903,96 +1849,6 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
   line-height: var(--text-caption-line);
 }
 
-/* Card: surface, header band, body and transparent hairline footer. */
-.ui-card {
-  overflow: hidden;
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-}
-.ui-card-summary {
-  border-radius: var(--radius-card);
-  background: var(--card);
-  box-shadow: var(--shadow-card);
-}
-.ui-card-composer {
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  box-shadow: var(--shadow-border-base);
-}
-.ui-card-composer .markdown-editor {
-  box-shadow: none;
-  background: transparent;
-}
-.ui-card-composer .markdown-editor:has(.rich-document:focus-visible) {
-  outline: none;
-}
-.ui-card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 40px;
-  padding: 4px 4px 4px 16px;
-  /* A band inside an elevated surface is recessed, never the canvas. */
-  background: var(--recessed);
-  box-shadow: inset 0 -1px 0 0 var(--border);
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.ui-card-header strong {
-  color: var(--foreground);
-  font-weight: 500;
-}
-.ui-card-header :is(h2, h3) {
-  margin: 0;
-  color: var(--foreground);
-  font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: var(--text-ui-line);
-  letter-spacing: -0.28px;
-}
-.ui-card-body {
-  padding: 12px 16px;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.ui-card-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  padding: 10px 16px;
-  background: transparent;
-  box-shadow: inset 0 1px 0 var(--group-hairline);
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-.ui-card-footer[data-size="wide"] {
-  padding: 11px 20px;
-}
-.ui-card-footer[data-size="tray"] {
-  gap: 6px 8px;
-  padding: 6px 8px 4px;
-  box-shadow: none;
-}
-.ui-card-footer[data-size="tray"]
-  > :is(.ui-footer-leading, .ui-footer-trailing) {
-  gap: 4px;
-  min-width: 0;
-}
-.ui-card-footer[data-size="tray"]
-  :is(
-    .ui-footer-leading > [data-slot="button"],
-    .ui-footer-trailing [data-slot="button"]
-  ) {
-  padding-inline: 7px;
-  gap: 5px;
-}
-
 /* Shared F2 Edge-to-Edge Hairline footer slot layout for CardFooter and PopoverFooter. */
 .ui-footer-leading {
   display: flex;
@@ -2102,137 +1958,11 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
   line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
 }
-.ui-section-header {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  min-height: 28px;
-}
-.ui-section-header [data-slot="count"] {
-  margin-inline-start: 12px;
-  font-weight: 400;
-  letter-spacing: normal;
-}
-.ui-section-header > :is(h1, h2, h3, h4) {
-  font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: 20px;
-  letter-spacing: -0.28px;
-}
-.ui-section-header[data-variant="compact"]
-  > :is(h1, h2, h3, h4)
-  > [data-slot="count"] {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 6px;
-  margin-inline-start: 8px;
-  border-radius: var(--radius);
-  background: var(--well-tray);
-  box-shadow: inset 0 0 0 1px var(--well-ring);
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: normal;
-}
-.ui-section-header > h1 {
-  font-size: var(--text-doc-title);
-  font-weight: 500;
-  line-height: var(--text-doc-title-line);
-  letter-spacing: var(--text-doc-title-tracking);
-  text-wrap: balance;
-}
-.ui-section-header[data-variant="compact"] {
-  column-gap: 10px;
-  min-height: 26px;
-}
-.ui-section-header[data-variant="compact"] > :is(h1, h2, h3, h4) {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: var(--text-ui-line);
-  letter-spacing: -0.015em;
-}
-.ui-section-header[data-variant="compact"]
-  > :is(h1, h2, h3, h4)
-  > [data-slot="count"] {
-  margin-inline-start: 0;
-}
-.ui-section-header[data-variant="compact"]
-  > [data-slot="section-header-actions"] {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 5px;
-}
-@media (pointer: coarse) {
-  .ui-section-header[data-variant="compact"]
-    > [data-slot="section-header-actions"]
-    :is(.ui-button, button) {
-    min-width: var(--target-coarse);
-    min-height: var(--target-coarse);
-  }
-  .ui-section-header[data-variant="compact"]
-    > [data-slot="section-header-actions"]
-    > [data-slot="segmented-control"] {
-    height: auto;
-  }
-}
-/* bar: the panel header, 44px with a hairline under it. */
-.ui-section-header[data-bar] {
-  flex: none;
-  flex-wrap: nowrap;
-  height: 44px;
-  padding: 0 8px 0 16px;
-  box-shadow: 0 1px 0 0 var(--group-hairline);
-}
-[data-slot="section-header-actions"] {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-inline-start: auto;
-}
 [data-slot="section-header-caption"] {
   flex-basis: 100%;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: 16px;
-}
-.ui-progress {
-  display: block;
-  position: relative;
-  flex: none;
-  width: 64px;
-  height: 4px;
-  overflow: hidden;
-  border-radius: var(--radius-pill);
-  background: var(--track);
-}
-.ui-progress-indicator {
-  display: block;
-  height: 100%;
-  background: var(--foreground);
-}
-.ui-progress[data-size="full"] {
-  width: 100%;
-}
-.ui-progress[data-tone="attention"] > .ui-progress-indicator {
-  background: var(--icon-caution);
-}
-.ui-progress[data-variant="rounded"] > .ui-progress-indicator {
-  border-radius: var(--radius-pill);
-}
-/* Forced colours drop backgrounds: the track gets an edge and the fill a system colour. */
-@media (forced-colors: active) {
-  .ui-progress {
-    border: 1px solid CanvasText;
-  }
-  .ui-progress-indicator {
-    background: Highlight;
-  }
 }
 
 /* Scrollbars: a slim rounded thumb on no track and no arrows, tinted from the
@@ -3547,42 +3277,6 @@ kbd,
     opacity: 1;
   }
 }
-[data-variant="palette"] [data-slot="command-input-wrapper"] {
-  flex: none;
-  height: 52px;
-  padding: 0 12px 0 16px;
-  gap: 8px;
-  border-bottom: 1px solid var(--group-hairline);
-  box-shadow: none;
-}
-.ui-command-match {
-  color: var(--foreground);
-  background: transparent;
-  font-weight: inherit;
-  text-decoration: underline;
-  text-decoration-color: var(--control-boundary);
-  text-underline-offset: 2px;
-}
-.ui-palette-footer {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  height: 40px;
-  padding: 0 16px;
-  background: transparent;
-  border-top: 1px solid var(--group-hairline);
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-[data-variant="palette"] [data-slot="command-shortcut"] {
-  font-family: inherit;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  letter-spacing: normal;
-  font-variant-numeric: tabular-nums;
-}
 
 /* Shared harness mark and caption line used by TicketList and Settings before
    any lazy Chat surface loads. */
@@ -3653,32 +3347,6 @@ kbd,
   background: var(--accent);
 }
 
-.ui-progress-key {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  white-space: nowrap;
-}
-.ui-progress-key i {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-segment);
-  background: var(--track);
-}
-.ui-progress-key [data-segment="done"] {
-  background: var(--seg-done);
-}
-.ui-progress-key [data-segment="review"] {
-  background: var(--seg-review);
-}
-.ui-progress-key [data-segment="progress"] {
-  background: var(--seg-progress);
-}
-
 .ui-popover[data-variant="constrained-list"] {
   max-height: var(--radix-popover-content-available-height);
   overflow-y: auto;
@@ -3688,27 +3356,12 @@ kbd,
 .ui-popover[data-variant="constrained-list"][data-choices] {
   width: min(250px, calc(100vw - 24px));
 }
-.ui-popover[data-choices] [data-slot="command"] {
-  gap: 4px;
-}
-.ui-popover[data-choices] [data-slot="command-group"] {
-  padding: 0;
-}
 
 /* A constrained choice list keeps search visible and scrolls its results. */
 .ui-popover[data-pin-search] {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-.ui-popover[data-pin-search] > [data-slot="command"] {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.ui-popover[data-pin-search]
-  > [data-slot="command"]
-  > [data-slot="command-input-wrapper"] {
-  flex: none;
 }
 
 .ticket-tag-marker[data-marker-size="picker"] > :is(svg, img) {

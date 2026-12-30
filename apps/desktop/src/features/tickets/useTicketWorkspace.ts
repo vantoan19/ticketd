@@ -1144,18 +1144,25 @@ export function useTicketWorkspace(
     : filterArgs.status;
   const todoAvailabilityPossible =
     showAvailabilityCounts && (statusKind === null || statusKind === "Todo");
-  const readyCountRead = useRead(
-    statusCountsRead,
-    todoAvailabilityPossible ? { ...filterArgs, availability: "Ready" } : skip,
-    { active },
-  ).value?.total;
-  const blockedCountRead = useRead(
-    statusCountsRead,
-    todoAvailabilityPossible
-      ? { ...filterArgs, availability: "Blocked" }
-      : skip,
-    { active },
-  ).value?.total;
+  const readyFilterArgs = useMemo(
+    () =>
+      todoAvailabilityPossible
+        ? { ...filterArgs, availability: "Ready" }
+        : skip,
+    [todoAvailabilityPossible, filterArgs],
+  );
+  const blockedFilterArgs = useMemo(
+    () =>
+      todoAvailabilityPossible
+        ? { ...filterArgs, availability: "Blocked" }
+        : skip,
+    [todoAvailabilityPossible, filterArgs],
+  );
+  const readyCountRead = useRead(statusCountsRead, readyFilterArgs, { active })
+    .value?.total;
+  const blockedCountRead = useRead(statusCountsRead, blockedFilterArgs, {
+    active,
+  }).value?.total;
   const readyCount = showAvailabilityCounts
     ? todoAvailabilityPossible
       ? readyCountRead

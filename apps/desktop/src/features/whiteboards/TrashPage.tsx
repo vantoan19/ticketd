@@ -4,7 +4,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureState } from "@/components/ui/failure-alert";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { compactAgo } from "@/lib/format";
 import { useRead } from "@/lib/workspace-reads";
 import { trashRead, type Trashed } from "./api";

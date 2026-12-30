@@ -18,7 +18,7 @@ import { StepPanel } from "@/features/automations/StepPanel";
 import "@/features/automations/automations.css";
 import { agentsRead } from "@/features/agents/reads";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
-import { AssignedFace } from "@/features/tickets/AgentPicker";
+import { AssignedFace } from "@/features/tickets/AssignedFace";
 import { CardValue } from "@/features/tickets/CardFields";
 import { FIELD_ICONS } from "@/features/tickets/field-look";
 import { StatusIcon } from "@/features/tickets/StatusIcon";

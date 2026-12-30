@@ -51,7 +51,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { plural } from "@/lib/format";
 import { allowRemoval } from "@/lib/removal-guard";
 import { fileManagerName } from "@/lib/platform";

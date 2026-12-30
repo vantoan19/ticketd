@@ -149,6 +149,7 @@ import {
   isLive,
   turnRuns,
   lastOf,
+  textDeltaRoot,
   recordNamer,
   type RecordName,
   type TranscriptPart,
@@ -2890,7 +2891,7 @@ export function EarlierMessages({
  * It counts the replies that arrived since then. From the keyboard it also moves
  * focus to the message box.
  */
-export function JumpToLatest({
+export const JumpToLatest = memo(function JumpToLatest({
   shown,
   items,
   onJump,
@@ -2901,13 +2902,19 @@ export function JumpToLatest({
 }) {
   // The last reply read is the one that was last while the reader followed.
   // Earlier history loads above it, so it does not count.
-  const replies = items.filter((item) => item.kind === "response");
-  const last = replies.at(-1)?.id;
+  const itemsRoot = textDeltaRoot(items);
+  const last = useMemo(
+    () => lastOf(itemsRoot, (item) => item.kind === "response")?.id,
+    [itemsRoot],
+  );
   const [read, setRead] = useState(last);
   if (!shown && read !== last) setRead(last);
-  const index = replies.findIndex((item) => item.id === read);
-  const unread =
-    index < 0 && read !== undefined ? 0 : replies.length - 1 - index;
+  const unread = useMemo(() => {
+    if (!shown) return 0;
+    const replies = itemsRoot.filter((item) => item.kind === "response");
+    const index = replies.findIndex((item) => item.id === read);
+    return index < 0 && read !== undefined ? 0 : replies.length - 1 - index;
+  }, [shown, itemsRoot, read]);
   return (
     <div
       className="chat-jump"
@@ -2937,7 +2944,7 @@ export function JumpToLatest({
       </Presence>
     </div>
   );
-}
+});
 
 const excerpt = (text: string) =>
   text.length > 60 ? `${text.slice(0, 60)}…` : text;
@@ -2949,7 +2956,7 @@ const excerpt = (text: string) =>
  * messages that can be included have a checkbox.
  * `newFrom` is the first item that arrived while the reader was away.
  */
-export function Transcript({
+export const Transcript = memo(function Transcript({
   chat,
   items,
   parts,
@@ -3135,14 +3142,16 @@ export function Transcript({
       steeringInterruptsTools,
     ],
   );
-  const shared = useSharedNotes(
-    client,
-    chat.id,
-    items
-      .filter((item) => item.kind === "user")
-      .map((item) => item.id)
-      .join(),
+  const itemsRoot = textDeltaRoot(items);
+  const userIds = useMemo(
+    () =>
+      itemsRoot
+        .filter((item) => item.kind === "user")
+        .map((item) => item.id)
+        .join(),
+    [itemsRoot],
   );
+  const shared = useSharedNotes(client, chat.id, userIds);
   const notes = useMemo(
     () => new Map(shared?.map((each) => [each.message_id, each.notes])),
     [shared],
@@ -3473,4 +3482,4 @@ export function Transcript({
       </SubAgentsContext>
     </ArrivalsContext>
   );
-}
+});

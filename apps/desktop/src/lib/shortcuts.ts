@@ -1,784 +1,165 @@
-import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { isMacPlatform } from "@/lib/platform";
 
 /*
- * The one keyboard registry (proposal P18). Settings › Keyboard shortcuts,
- * tooltips (`shortcutLabel`), menu shortcut slots and `aria-keyshortcuts`
- * all read from it, so a key is written once. List only keys that work:
- * add an entry in the same change as its handler, and match events with
- * `matchesShortcut` where a handler can.
+ * Slim runtime keyboard bindings (proposal P18). Tooltips (`shortcutLabel`),
+ * menu shortcut slots, `aria-keyshortcuts`, and `matchesShortcut` read from
+ * this binding map; human-readable labels, notes, and scope captions live in
+ * `lib/shortcuts-catalog.ts` so Settings loads them lazily.
  *
  * Keys are written platform-neutral: "Mod" is ⌘ on macOS and Ctrl elsewhere,
  * "Shift" and "Alt" are the modifiers, anything else is the key itself
  * ("N", "Enter", "↑", "F2", "1–9").
  */
 
-/** Stable documentation order, independent of action and palette priority. */
-export const SHORTCUT_SCOPES = [
-  "Everywhere",
-  "Lists",
-  "Ticket",
-  "Plans",
-  "Graphs",
-  "Whiteboards",
-  "Chat",
-  "Dialogs and menus",
-] as const;
-export type ShortcutScope = (typeof SHORTCUT_SCOPES)[number];
-/**
- * Settings hides shortcuts for unavailable pages and keys that extend a
- * focused button or palette row. The registry still supplies their labels.
- */
-export type UnlistedScope = "Not listed";
-
-export type Shortcut = {
+export type ShortcutBinding = {
   id: string;
   /** Alternatives, each a chord of keys pressed together. */
   keys: string[][];
   /** Alternatives of ordered chords (G, then I); never simultaneous keys. */
   sequences?: readonly (readonly (readonly string[])[])[];
-  scope: ShortcutScope | UnlistedScope;
   /** The keys on macOS, where they differ from `keys`. */
   macKeys?: string[][];
   /**
-   * The keys Settings shows when fewer than every alternative reads better
-   * (Zoom in shows ⌘ + only). The spoken label and the handlers keep `keys`.
+   * The keys Settings and tooltips show when fewer than every alternative
+   * reads better (Zoom in shows ⌘ + only). The spoken label and handlers keep `keys`.
    */
   shown?: string[][];
-  label: string;
-  /** One sentence where the label alone would surprise. */
-  note?: string;
 };
 
-export const SCOPE_CAPTIONS: Record<ShortcutScope, string> = {
-  Everywhere:
-    "Letter keys pause while you type or while a dialog or menu is open.",
-  Lists:
-    "In ticket lists and boards, the Inbox, Files and Documents. A list is one stop for Tab.",
-  Ticket: "On the open ticket, or the focused one in a list or board.",
-  Plans: "On a Plan or the Plans page, as noted.",
-  Graphs:
-    "In a graph canvas (dependencies, connections, Documents), while it has focus. ⌘+ and ⌘− stay the app’s zoom.",
-  Whiteboards: "On an open board. A works in the gallery too.",
-  Chat: "In a Chat's message box and its requests.",
-  "Dialogs and menus": "In any dialog, menu or sheet.",
-};
+const k = (
+  keys: string[][],
+  extra?: Omit<ShortcutBinding, "id" | "keys">,
+): Omit<ShortcutBinding, "id"> => (extra ? { keys, ...extra } : { keys });
 
-export const SHORTCUTS = [
-  {
-    id: "whiteboard-write",
-    keys: [["A"]],
-    scope: "Whiteboards",
-    label: "Write a note",
-  },
-  {
-    id: "whiteboard-place",
-    keys: [["N"]],
-    scope: "Whiteboards",
-    label: "Place a note on the canvas",
-  },
-  {
-    id: "whiteboard-connect",
-    keys: [["L"]],
-    scope: "Whiteboards",
-    label: "Connect two notes",
-  },
-  {
-    id: "whiteboard-group",
-    keys: [["Mod", "G"]],
-    scope: "Whiteboards",
-    label: "Group the selected notes",
-  },
-  {
-    id: "whiteboard-notes",
-    keys: [["Tab"], ["Shift", "Tab"]],
-    scope: "Whiteboards",
-    label: "Move between notes",
-  },
-  {
-    id: "whiteboard-select",
-    keys: [["Space"]],
-    scope: "Whiteboards",
-    label: "Select the focused note",
-  },
-  {
-    id: "whiteboard-edit",
-    keys: [["Enter"]],
-    scope: "Whiteboards",
-    label: "Edit the note",
-  },
-  {
-    id: "whiteboard-move",
-    keys: [["ArrowLeft"], ["ArrowUp"], ["ArrowDown"], ["ArrowRight"]],
-    shown: [["←", "↑", "↓", "→"]],
-    scope: "Whiteboards",
-    label: "Move the selected notes",
-  },
-  {
-    id: "whiteboard-width",
-    keys: [
-      ["Mod", "ArrowLeft"],
-      ["Mod", "ArrowRight"],
-    ],
-    shown: [["Mod", "←", "→"]],
-    scope: "Whiteboards",
-    label: "Make the selected notes narrower or wider",
-  },
-  {
-    id: "whiteboard-tags",
-    keys: [["T"]],
-    scope: "Whiteboards",
-    label: "Tag the selected notes",
-  },
-  {
-    id: "whiteboard-chat",
-    keys: [["Mod", "L"]],
-    scope: "Whiteboards",
-    label: "Add the selected notes to a Chat",
-  },
-  {
-    id: "whiteboard-trash",
-    keys: [["Backspace"], ["Delete"]],
-    shown: [["⌫"]],
-    scope: "Whiteboards",
-    label: "Move the selected notes to Trash",
-  },
-  {
-    id: "whiteboard-fit",
-    keys: [["0"]],
-    scope: "Whiteboards",
-    label: "Fit the board to the window",
-  },
-  {
-    id: "whiteboard-find",
-    keys: [["Mod", "F"]],
-    scope: "Whiteboards",
-    label: "Search boards and notes, or find a note on a board",
-  },
-  {
-    id: "whiteboard-duplicate",
-    keys: [["Mod", "D"]],
-    scope: "Whiteboards",
-    label: "Duplicate the selected notes",
-  },
-  {
-    id: "whiteboard-rename",
-    keys: [["F2"]],
-    scope: "Whiteboards",
-    label: "Rename the board",
-  },
-  {
-    id: "whiteboard-menu",
-    keys: [["Shift", "F10"]],
-    scope: "Whiteboards",
-    label: "Open the note menu",
-  },
-  {
-    id: "whiteboard-select-all",
-    keys: [["Mod", "A"]],
-    scope: "Whiteboards",
-    label: "Select all notes",
-  },
-  {
-    id: "whiteboard-pointer",
-    keys: [["V"]],
-    scope: "Whiteboards",
-    label: "Select tool",
-  },
-  {
-    id: "whiteboard-hand",
-    keys: [["H"]],
-    scope: "Whiteboards",
-    label: "Pan tool",
-  },
-  {
-    id: "whiteboard-pan",
-    keys: [["ArrowLeft"], ["ArrowUp"], ["ArrowDown"], ["ArrowRight"]],
-    shown: [["←", "↑", "↓", "→"]],
-    scope: "Whiteboards",
-    label: "Move the canvas when nothing is selected",
-  },
-  {
-    id: "whiteboard-zoom-in",
-    keys: [["+"], ["="]],
-    shown: [["+"]],
-    scope: "Whiteboards",
-    label: "Zoom the board in",
-  },
-  {
-    id: "whiteboard-zoom-out",
-    keys: [["-"]],
-    shown: [["−"]],
-    scope: "Whiteboards",
-    label: "Zoom the board out",
-  },
-  {
-    id: "whiteboard-undo",
-    keys: [["Mod", "Z"]],
-    scope: "Whiteboards",
-    label: "Undo your last step on a board",
-  },
-  {
-    id: "whiteboard-redo",
-    keys: [["Mod", "Shift", "Z"]],
-    scope: "Whiteboards",
-    label: "Redo",
-  },
-  {
-    id: "page-zoom-in",
-    keys: [
+const seq = (key: string): Omit<ShortcutBinding, "id"> => ({
+  keys: [],
+  sequences: [[["G"], [key]]],
+});
+
+export const SHORTCUT_BINDINGS = {
+  "whiteboard-trash": k([["Backspace"], ["Delete"]], { shown: [["⌫"]] }),
+  "page-zoom-in": k(
+    [
       ["Mod", "="],
       ["Mod", "+"],
       ["Mod", "Shift", "+"],
     ],
-    shown: [["Mod", "+"]],
-    scope: "Everywhere",
-    label: "Zoom in",
-  },
-  {
-    id: "page-zoom-out",
-    keys: [["Mod", "-"]],
-    scope: "Everywhere",
-    label: "Zoom out",
-  },
-  {
-    id: "graph-zoom-in",
-    keys: [["+"], ["Shift", "+"], ["="]],
-    shown: [["+"]],
-    scope: "Graphs",
-    label: "Zoom the graph in",
-  },
-  {
-    id: "graph-zoom-out",
-    keys: [["-"]],
-    shown: [["−"]],
-    scope: "Graphs",
-    label: "Zoom the graph out",
-  },
-  {
-    id: "page-zoom-reset",
-    keys: [["Mod", "0"]],
-    scope: "Everywhere",
-    label: "Reset zoom",
-  },
-  ...(
-    [
-      [
-        "inbox-primary",
-        ["Mod", "Enter"],
-        "Run the Inbox entry’s suggested action",
-      ],
-      ["inbox-read", ["E"], "Mark the Inbox entry read or unread"],
-      ["inbox-reply", ["R"], "Reply to the Inbox entry on its Ticket"],
-      ["inbox-remind", ["H"], "Snooze or remind me about the Inbox Ticket"],
-      ["inbox-next", ["J"], "Read the next Inbox entry"],
-      ["inbox-previous", ["K"], "Read the previous Inbox entry"],
-    ] as const
-  ).map(([id, keys, label]) => ({
-    id,
-    keys: [[...keys]],
-    scope: "Lists" as const,
-    label,
-  })),
-  {
-    id: "history-back",
-    keys: [["Alt", "←"]],
-    macKeys: [["Mod", "["]],
-    scope: "Everywhere",
-    label: "Back to the previous place",
-    note: "The mouse Back button does the same. Not while typing.",
-  },
-  {
-    id: "history-forward",
-    keys: [["Alt", "→"]],
-    macKeys: [["Mod", "]"]],
-    scope: "Everywhere",
-    label: "Forward again after going back",
-    note: "The mouse Forward button does the same. Not while typing.",
-  },
-  {
-    id: "command-palette",
-    keys: [["Mod", "K"]],
-    scope: "Everywhere",
-    label: "Search tickets and go anywhere",
-    note: "In the rich editor, this inserts a link.",
-  },
-  ...(
-    [
-      ["go-inbox", "I", "Go to Inbox"],
-      ["go-all", "A", "Go to All tickets"],
-      ["go-ready", "R", "Go to Ready"],
-      ["go-chats", "C", "Go to Chats"],
-      ["go-documents", "D", "Go to Documents"],
-      ["go-whiteboards", "W", "Go to Whiteboards"],
-      ["go-settings", "S", "Go to Settings"],
-      ["go-trash", "X", "Go to Trash"],
-    ] as const
-  ).map(([id, key, label]) => ({
-    id,
-    keys: [],
-    sequences: [[["G"], [key]]],
-    scope: "Everywhere" as const,
-    label,
-  })),
-  {
-    id: "new-ticket",
-    keys: [["C"]],
-    scope: "Everywhere",
-    label: "New ticket",
-  },
-  {
-    id: "capture",
-    keys: [["Mod", "Shift", "N"]],
-    scope: "Everywhere",
-    label: "New Document",
-  },
-  {
-    id: "quick-capture-type",
-    keys: [
-      ["Mod", "1"],
-      ["Mod", "2"],
-      ["Mod", "3"],
-    ],
-    scope: "Everywhere",
-    label: "In Quick Capture, switch to Note, Ticket or Document",
-  },
-  {
-    id: "add-to-chat",
-    keys: [["Mod", "L"]],
-    scope: "Everywhere",
-    label: "Add the selected text to a Chat",
-    note: "Select text in a Document, a description or an update first.",
-  },
-  {
-    id: "settings-search",
-    keys: [["Mod", "F"]],
-    scope: "Everywhere",
-    label: "Search Settings",
-    note: "While Settings is open.",
-  },
-  {
-    id: "tabs-open-terminal",
-    keys: [["Ctrl", "`"]],
-    scope: "Everywhere",
-    label: "Open a Terminal",
-    note: "Opens the Tabs panel on a Terminal or starts one.",
-  },
-  {
-    id: "tabs-new-terminal",
-    keys: [["Mod", "T"]],
-    scope: "Everywhere",
-    label: "New Terminal tab",
-    note: "In an open Chat, ticket or Plan.",
-  },
-  {
-    id: "tabs-close",
-    keys: [["Mod", "W"]],
-    scope: "Everywhere",
-    label: "Close the active tab",
-    note: "While the Tabs panel is open.",
-  },
-  {
-    id: "tabs-switch",
-    keys: [["Mod", "1–9"]],
-    scope: "Everywhere",
-    label: "Switch to tab 1–9",
-    note: "While the Tabs panel is open.",
-  },
-  ...(
-    [
-      ["attachments-search", [["/"]], "Search files"],
-      [
-        "attachments-move",
-        [["↑"], ["↓"], ["J"], ["K"], ["Home"], ["End"]],
-        "Move between files",
-      ],
-      [
-        "attachments-fold",
-        [["←"], ["→"]],
-        "Fold or unfold a file group or stack",
-      ],
-      ["attachments-add", [["Mod", "Shift", "U"]], "Add files"],
-      ["attachments-open", [["O"]], "Open file"],
-      ["attachments-more", [["."]], "More file actions"],
-      ["attachments-details", [["I"]], "Show file details"],
-      ["attachments-next", [["J"]], "Next file in the viewer"],
-      ["attachments-previous", [["K"]], "Previous file in the viewer"],
-      [
-        "attachments-zoom",
-        [["+"], ["-"], ["0"]],
-        "Zoom a PDF or picture in, out, or to fit",
-      ],
-      ["attachments-find", [["Mod", "F"], ["/"]], "Find in a log or text file"],
-      ["attachments-html-find", [["Mod", "F"]], "Find in an HTML preview"],
-      ["attachments-wrap", [["W"]], "Wrap or unwrap the lines of a log"],
-      ["attachments-back", [["Esc"]], "Back to Files"],
-    ] as const
-  ).map(([id, keys, label]) => ({
-    id,
-    keys: keys.map((chord) => [...chord]),
-    label,
-    scope: "Lists" as const,
-  })),
-  {
-    id: "documents-search",
-    keys: [["/"]],
-    scope: "Lists",
-    label: "Search this Documents list",
-  },
-  {
-    id: "documents-move",
-    keys: [["↑"], ["↓"], ["J"], ["K"], ["Home"], ["End"]],
-    scope: "Lists",
-    label: "Move between Documents",
-  },
-  {
-    id: "documents-find",
-    keys: [["Mod", "F"]],
-    scope: "Lists",
-    label: "Find in a Document",
-    note: "While a Document is open.",
-  },
-  {
-    id: "documents-pin",
-    keys: [["P"]],
-    scope: "Lists",
-    label: "Pin or unpin the focused Document",
-  },
-  {
-    id: "documents-time",
-    keys: [["→"]],
-    scope: "Lists",
-    label: "Focus the Document’s exact updated time",
-    note: "Esc or Left arrow returns to the row.",
-  },
-  {
-    id: "board-move",
-    keys: [["↑"], ["↓"], ["←"], ["→"]],
-    scope: "Lists",
-    label: "Move between cards and columns",
-  },
-  {
-    id: "board-quick-look",
-    keys: [["Space"]],
-    scope: "Lists",
-    label: "Quick Look at a card’s pictures",
-  },
-  {
-    id: "workspace-graph-filter",
-    keys: [["F"]],
-    scope: workspaceGraphEnabled ? "Lists" : "Not listed",
-    label: "Filter the Workspace graph",
-  },
-  {
-    id: "workspace-graph-view",
-    keys: [["Shift", "V"]],
-    scope: workspaceGraphEnabled ? "Lists" : "Not listed",
-    label: "Switch Workspace graph between Graph and List",
-  },
-  {
-    id: "list-move",
-    keys: [["↑"], ["↓"], ["J"], ["K"]],
-    scope: "Lists",
-    label: "Move between tickets",
-  },
-  {
-    id: "list-ends",
-    keys: [["Home"], ["End"]],
-    scope: "Lists",
-    label: "Go to the first or last ticket",
-  },
-  {
-    id: "list-open",
-    keys: [["Enter"]],
-    scope: "Lists",
-    label: "Open the focused ticket",
-  },
-  {
-    id: "list-select",
-    keys: [["Space"]],
-    scope: "Lists",
-    label: "Select the focused ticket for bulk changes",
-  },
-  {
-    id: "list-select-range",
-    keys: [
-      ["Shift", "↑"],
-      ["Shift", "↓"],
-    ],
-    scope: "Lists",
-    label: "Extend the selection",
-    note: "Shift-click a checkbox to select the range from the last one.",
-  },
-  {
-    id: "list-select-all",
-    keys: [["Mod", "A"]],
-    scope: "Lists",
-    label: "Select every listed ticket",
-  },
-  {
-    id: "list-clear-selection",
-    keys: [["Esc"]],
-    scope: "Lists",
-    label: "Clear the selection",
-  },
-  {
-    id: "resize",
-    keys: [["←"], ["→"]],
-    scope: "Lists",
-    label: "Resize the list and detail",
-    note: "Focus the divider first.",
-  },
-  ...(
-    [
-      ["ticket-status", "S", "Change status"],
-      ["ticket-project", "P", "Change project"],
-      ["ticket-plan", "L", "Move to Plan"],
-      ["ticket-tags", "T", "Edit tags"],
-      ["ticket-assign", "A", "Assign an Agent"],
-      ["ticket-reminder", "H", "Remind me"],
-      ["ticket-follow", "F", "Follow ticket"],
-      ["ticket-update", "R", "Write an update"],
-    ] as const
-  ).map(([id, key, label]) => ({
-    id,
-    keys: [[key]],
-    scope: "Ticket" as const,
-    label,
-  })),
-  {
-    id: "ticket-copy-reference",
-    keys: [["Mod", "Shift", "C"]],
-    scope: "Ticket",
-    label: "Copy reference",
-  },
-  {
-    id: "ticket-agent-chat",
-    keys: [["O"]],
-    scope: "Ticket",
-    label: "Open the agent’s Chat",
-    note: "While the open ticket shows an agent.",
-  },
-  {
-    id: "ticket-find-description",
-    keys: [["Mod", "F"]],
-    scope: "Ticket",
-    label: "Find in the description",
-  },
-  {
-    id: "ticket-review-done",
-    keys: [["Mod", "Enter"]],
-    scope: "Ticket",
-    label: "Move a ticket in review to Done",
-    note: "On a Ready for review card, outside a text field.",
-  },
-  {
-    id: "ticket-review-send-back",
-    keys: [["B"]],
-    scope: "Ticket",
-    label: "Send work back",
-    note: "On a Ready for review card, outside a menu or text field.",
-  },
-  {
-    id: "ticket-add-blocker",
-    keys: [["B"]],
-    scope: "Ticket",
-    label: "Add a blocker",
-    note: "In the Add ticket property menu or the blockers popover.",
-  },
-  {
-    id: "ticket-review-send-back-submit",
-    keys: [["Mod", "Enter"]],
-    scope: "Ticket",
-    label: "Send back with the update",
-    note: "In the Send back field.",
-  },
-  {
-    id: "ticket-edit",
-    keys: [["E"]],
-    scope: "Ticket",
-    label: "Edit the description",
-  },
-  {
-    id: "create-submit",
-    keys: [["Mod", "Enter"]],
-    scope: "Ticket",
-    label: "Create the ticket",
-    note: "In the New ticket dialog.",
-  },
-  {
-    id: "update-post",
-    keys: [["Mod", "Enter"]],
-    scope: "Ticket",
-    label: "Post the update, or save the one being edited",
-    note: "In the update composer.",
-  },
-  {
-    id: "editing-done",
-    keys: [["Esc"]],
-    scope: "Ticket",
-    label: "Finish editing the description or a Document",
-    note: "While editing; nothing is discarded.",
-  },
-  {
-    id: "flow-full-graph",
-    keys: [["Shift", "G"]],
-    scope: workspaceGraphEnabled ? "Plans" : "Not listed",
-    label: "Open the Plan’s full graph",
-    note: "While a Flow card has focus.",
-  },
-  {
-    id: "flow-move",
-    keys: [["J"], ["K"], ["↑"], ["↓"], ["←"], ["→"], ["Home"], ["End"]],
-    scope: "Plans",
-    label: "Select a Flow ticket",
-    note: "While a Flow card has focus.",
-  },
-  {
-    id: "flow-find",
-    keys: [["/"]],
-    scope: "Plans",
-    label: "Find in Flow",
-    note: "While a Flow card has focus.",
-  },
-  {
-    id: "flow-open",
-    keys: [["Enter"]],
-    scope: "Plans",
-    label: "Open the selected Flow ticket",
-  },
-  {
-    id: "new-plan",
-    keys: [["N"]],
-    scope: "Plans",
-    label: "New Plan",
-    note: "On the Plans page; not while typing.",
-  },
-  {
-    id: "plan-rename",
-    keys: [["F2"]],
-    scope: "Plans",
-    label: "Rename the Plan",
-  },
-  {
-    id: "chat-send",
-    keys: [["Enter"]],
-    scope: "Chat",
-    label: "Send, or queue while a turn runs",
-  },
-  {
-    id: "chat-steer",
-    keys: [["Mod", "Enter"]],
-    scope: "Chat",
-    label: "Steer the running turn, or steer the top queued message",
-  },
-  {
-    id: "chat-model",
-    keys: [["Mod", "Shift", "M"]],
-    scope: "Chat",
-    label: "Choose the harness, model and effort",
-  },
-  {
-    id: "chat-stop",
-    keys: [["Esc"]],
-    scope: "Chat",
-    label: "Stop the turn",
-    note: "From an empty message box, when no menu or dialog is open.",
-  },
-  {
-    id: "chat-request",
-    keys: [["↑"]],
-    scope: "Chat",
-    label: "Move to the waiting request",
-    note: "From an empty message box.",
-  },
-  {
-    id: "chat-leave-sub-agent",
-    keys: [["Mod", "["], ["Esc"]],
-    scope: "Chat",
-    label: "Leave a sub-agent's view",
-    note: "Back to the main agent, when no menu or dialog is open. It never stops the sub-agent.",
-  },
-  {
-    id: "chat-pick",
-    keys: [["1–9"]],
-    scope: "Chat",
-    label: "Pick a request's option",
-  },
-  {
-    id: "chat-find",
-    keys: [["Mod", "F"]],
-    scope: "Chat",
-    label: "Find in Chat",
-  },
-  {
-    id: "chat-undo-suggestion",
-    keys: [["Mod", "Z"]],
-    scope: "Chat",
-    label: "Take back a suggestion you just chose",
-  },
-  {
-    id: "palette-drill",
-    keys: [["Tab"], ["→"]],
-    scope: "Dialogs and menus",
-    label: "Open a palette action's options",
-  },
-  {
-    id: "palette-back",
-    keys: [["Backspace"]],
-    scope: "Dialogs and menus",
-    label: "Back to palette actions",
-    note: "From an empty search in a drill-in.",
-  },
-  {
-    id: "palette-pick",
-    keys: [["1–9"]],
-    scope: "Dialogs and menus",
-    label: "Pick a palette option",
-    note: "Inside a property drill-in.",
-  },
-  {
-    id: "dialog-submit-form",
-    keys: [["Mod", "Enter"]],
-    scope: "Dialogs and menus",
-    label: "Submit the form",
-    note: "In Plan, Project and evidence forms.",
-  },
-  {
-    id: "close",
-    keys: [["Esc"]],
-    scope: "Dialogs and menus",
-    label: "Close the top surface",
-    note: "Closes only the foremost dialog, menu or sheet, and never throws away a draft.",
-  },
-  ...(
-    [
-      ["go-agent-skills", "Open Agent skills"],
-      ["go-sync", "Open Workspace sync"],
-    ] as const
-  ).map(([id, label]) => ({
-    id,
-    label,
-    keys: [["Enter"]],
-    scope: "Not listed" as const,
-  })),
-] as const satisfies readonly Shortcut[];
+    { shown: [["Mod", "+"]] },
+  ),
+  "page-zoom-out": k([["Mod", "-"]]),
+  "graph-zoom-in": k([["+"], ["Shift", "+"], ["="]], { shown: [["+"]] }),
+  "graph-zoom-out": k([["-"]], { shown: [["−"]] }),
+  "page-zoom-reset": k([["Mod", "0"]]),
+  "inbox-primary": k([["Mod", "Enter"]]),
+  "inbox-read": k([["E"]]),
+  "inbox-reply": k([["R"]]),
+  "inbox-remind": k([["H"]]),
+  "inbox-next": k([["J"]]),
+  "inbox-previous": k([["K"]]),
+  "history-back": k([["Alt", "←"]], { macKeys: [["Mod", "["]] }),
+  "history-forward": k([["Alt", "→"]], { macKeys: [["Mod", "]"]] }),
+  "command-palette": k([["Mod", "K"]]),
+  "go-inbox": seq("I"),
+  "go-all": seq("A"),
+  "go-ready": seq("R"),
+  "go-chats": seq("C"),
+  "go-documents": seq("D"),
+  "go-whiteboards": seq("W"),
+  "go-settings": seq("S"),
+  "go-trash": seq("X"),
+  "new-ticket": k([["C"]]),
+  capture: k([["Mod", "Shift", "N"]]),
+  "add-to-chat": k([["Mod", "L"]]),
+  "settings-search": k([["Mod", "F"]]),
+  "tabs-open-terminal": k([["Ctrl", "`"]]),
+  "tabs-new-terminal": k([["Mod", "T"]]),
+  "tabs-close": k([["Mod", "W"]]),
+  "attachments-search": k([["/"]]),
+  "attachments-move": k([["↑"], ["↓"], ["J"], ["K"], ["Home"], ["End"]]),
+  "attachments-fold": k([["←"], ["→"]]),
+  "attachments-add": k([["Mod", "Shift", "U"]]),
+  "attachments-open": k([["O"]]),
+  "attachments-more": k([["."]]),
+  "attachments-details": k([["I"]]),
+  "attachments-next": k([["J"]]),
+  "attachments-previous": k([["K"]]),
+  "attachments-find": k([["Mod", "F"], ["/"]]),
+  "attachments-html-find": k([["Mod", "F"]]),
+  "attachments-wrap": k([["W"]]),
+  "attachments-back": k([["Esc"]]),
+  "documents-search": k([["/"]]),
+  "documents-move": k([["↑"], ["↓"], ["J"], ["K"], ["Home"], ["End"]]),
+  "documents-find": k([["Mod", "F"]]),
+  "documents-pin": k([["P"]]),
+  "board-move": k([["↑"], ["↓"], ["←"], ["→"]]),
+  "board-quick-look": k([["Space"]]),
+  "workspace-graph-filter": k([["F"]]),
+  "workspace-graph-view": k([["Shift", "V"]]),
+  "list-move": k([["↑"], ["↓"], ["J"], ["K"]]),
+  "list-open": k([["Enter"]]),
+  "list-select-all": k([["Mod", "A"]]),
+  "list-clear-selection": k([["Esc"]]),
+  resize: k([["←"], ["→"]]),
+  "ticket-status": k([["S"]]),
+  "ticket-project": k([["P"]]),
+  "ticket-plan": k([["L"]]),
+  "ticket-tags": k([["T"]]),
+  "ticket-assign": k([["A"]]),
+  "ticket-reminder": k([["H"]]),
+  "ticket-follow": k([["F"]]),
+  "ticket-update": k([["R"]]),
+  "ticket-copy-reference": k([["Mod", "Shift", "C"]]),
+  "ticket-agent-chat": k([["O"]]),
+  "ticket-find-description": k([["Mod", "F"]]),
+  "ticket-review-done": k([["Mod", "Enter"]]),
+  "ticket-review-send-back": k([["B"]]),
+  "ticket-add-blocker": k([["B"]]),
+  "ticket-review-send-back-submit": k([["Mod", "Enter"]]),
+  "create-submit": k([["Mod", "Enter"]]),
+  "update-post": k([["Mod", "Enter"]]),
+  "flow-full-graph": k([["Shift", "G"]]),
+  "flow-move": k([["J"], ["K"], ["↑"], ["↓"], ["←"], ["→"], ["Home"], ["End"]]),
+  "flow-find": k([["/"]]),
+  "flow-open": k([["Enter"]]),
+  "new-plan": k([["N"]]),
+  "plan-rename": k([["F2"]]),
+  "chat-send": k([["Enter"]]),
+  "chat-steer": k([["Mod", "Enter"]]),
+  "chat-model": k([["Mod", "Shift", "M"]]),
+  "chat-find": k([["Mod", "F"]]),
+  "dialog-submit-form": k([["Mod", "Enter"]]),
+  close: k([["Esc"]]),
+  "go-agent-skills": k([["Enter"]]),
+  "go-sync": k([["Enter"]]),
+} as const satisfies Record<string, Omit<ShortcutBinding, "id">>;
 
-export type ShortcutId = (typeof SHORTCUTS)[number]["id"];
+export type ShortcutId = keyof typeof SHORTCUT_BINDINGS;
+
+const BINDING_BY_ID = new Map<string, ShortcutBinding>(
+  Object.entries(SHORTCUT_BINDINGS).map(([id, entry]) => [
+    id,
+    { id, ...entry } as ShortcutBinding,
+  ]),
+);
+
+/** Sequence shortcuts (`G` then `<key>`) consumed by `useCommandKeys`. */
+export const SEQUENCE_SHORTCUTS: readonly ShortcutBinding[] = [
+  ...BINDING_BY_ID.values(),
+].filter((entry) => entry.sequences !== undefined);
 
 /** The keys that work on this platform: `macKeys` on macOS when the entry has them. */
 export function shortcutKeys(
-  entry: Pick<Shortcut, "keys" | "macKeys">,
+  entry: Pick<ShortcutBinding, "keys" | "macKeys">,
   mac = isMacPlatform(),
 ): string[][] {
   return (mac && entry.macKeys) || entry.keys;
 }
 
-/** The registry entry for an id. */
-export function shortcut(id: ShortcutId): Shortcut {
-  const found = SHORTCUTS.find((item) => item.id === id);
+/** The registry binding for an id. */
+export function shortcut(id: ShortcutId): ShortcutBinding {
+  const found = BINDING_BY_ID.get(id);
   if (!found) throw new Error(`Unknown shortcut ${id}`);
-  return found as Shortcut;
+  return found;
 }
 
 const MAC_GLYPHS: Record<string, string> = {
@@ -863,7 +244,7 @@ const SPOKEN: Record<string, string> = {
 export function spokenKeys(
   keys: readonly (readonly string[])[],
   mac = isMacPlatform(),
-  sequences?: Shortcut["sequences"],
+  sequences?: ShortcutBinding["sequences"],
 ): string {
   if (sequences?.length)
     return sequences

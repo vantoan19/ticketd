@@ -68,7 +68,7 @@ import { BoardColumnSkeleton } from "./BoardColumnSkeleton";
 import { BoardQuickLook } from "./BoardQuickLook";
 import { coverAttachment, type CoverImage } from "./board-cover";
 import { useWaitingDelay } from "@/lib/waiting";
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import type {
   BrowseTicket,
   Project,
@@ -95,7 +95,7 @@ import {
 import { ColumnStarts } from "@/features/workflow/Starts";
 import { useStarts } from "@/features/workflow/use-starts";
 import { StatusIcon } from "./StatusIcon";
-import { AssignedFace } from "./AgentPicker";
+import { AssignedFace } from "./AssignedFace";
 import { assignedName } from "./agent-picking";
 import { SourcePill } from "./TicketList";
 import { CardFields } from "./CardFields";

@@ -303,9 +303,11 @@ const TaskControl = createContext<{ name: string; toggle: () => void } | null>(
 const AttachmentCards = createContext(false);
 type RenderImage = (source: string, alt: string) => ReactNode;
 const UnattachedImage = createContext<RenderImage | undefined>(undefined);
-const AttachmentReplacement = createContext<
-  (node: ExtraProps["node"], uri: string) => ReferenceReplacement | undefined
->(() => undefined);
+const NOOP_REPLACEMENT = (): ReferenceReplacement | undefined => undefined;
+const AttachmentReplacement =
+  createContext<
+    (node: ExtraProps["node"], uri: string) => ReferenceReplacement | undefined
+  >(NOOP_REPLACEMENT);
 const remarkPlugins = [remarkGfm, references, htmlAsText, boldOnly];
 const urlTransform = (url: string) =>
   url.startsWith("ticketd:") ? url : defaultUrlTransform(url);
@@ -679,6 +681,43 @@ const TicketNavigation = createContext<{
   revision: number | undefined;
 }>({ select: undefined, revision: undefined });
 
+let trashedCacheRevision: number | undefined;
+const trashedCache = new Map<string, Promise<boolean>>();
+const trashedInFlight = new Map<string, Promise<boolean>>();
+
+function documentTrashed(
+  id: string,
+  revision: number | undefined,
+): Promise<boolean> {
+  if (revision !== undefined) {
+    if (trashedCacheRevision !== revision) {
+      trashedCacheRevision = revision;
+      trashedCache.clear();
+    }
+    const cached = trashedCache.get(id);
+    if (cached) return cached;
+    if (trashedCache.size >= 256) trashedCache.clear();
+    const request = Promise.resolve(documents.show(id)).then(
+      (document) => document?.trashed === true,
+      () => false,
+    );
+    trashedCache.set(id, request);
+    return request;
+  }
+  const pending = trashedInFlight.get(id);
+  if (pending) return pending;
+  const request = Promise.resolve(documents.show(id))
+    .then(
+      (document) => document?.trashed === true,
+      () => false,
+    )
+    .finally(() => {
+      if (trashedInFlight.get(id) === request) trashedInFlight.delete(id);
+    });
+  trashedInFlight.set(id, request);
+  return request;
+}
+
 /** Says so when a linked Document is in the Trash, as a linked ticket does. */
 function TrashedMark({
   id,
@@ -690,14 +729,9 @@ function TrashedMark({
   const [trashed, setTrashed] = useState(false);
   useEffect(() => {
     let active = true;
-    void Promise.resolve(documents.show(id)).then(
-      (document) => {
-        if (active) setTrashed(document?.trashed === true);
-      },
-      () => {
-        if (active) setTrashed(false);
-      },
-    );
+    void documentTrashed(id, revision).then((value) => {
+      if (active) setTrashed(value);
+    });
     return () => {
       active = false;
     };
@@ -1897,6 +1931,7 @@ export const MarkdownDocument = memo(function MarkdownDocument({
       const end = node?.position?.end.offset;
       if (!onChange || start === undefined || end === undefined)
         return undefined;
+      const snapshot = source;
       return async (
         file: Attachment,
         _requestId: string,
@@ -1908,24 +1943,25 @@ export const MarkdownDocument = memo(function MarkdownDocument({
         await recovery.put(
           replacementHistory.current,
           null,
-          [source, `[File](${nextUri})`],
+          [snapshot, `[File](${nextUri})`],
           "undo",
         );
         signal.throwIfAborted();
-        if (currentSource.current !== source)
+        if (currentSource.current !== snapshot)
           throw new Error(
             "The content changed while choosing a replacement. Close the preview and select the reference again.",
           );
         await onChange(
-          source.slice(0, start) +
-            replaceDestination(source.slice(start, end), uri, nextUri) +
-            source.slice(end),
+          snapshot.slice(0, start) +
+            replaceDestination(snapshot.slice(start, end), uri, nextUri) +
+            snapshot.slice(end),
           signal,
         );
       };
     },
-    [onChange, source, recovery],
+    [onChange, recovery, source],
   );
+  const replacementValue = onChange ? replacement : NOOP_REPLACEMENT;
   // The files this text links or shows, in reading order, noted while it parses.
   const [mentions] = useState<PlaceMentions>(() => ({ current: [] }));
   const streamingBlockStarts = useRef<readonly number[] | null>(null);
@@ -1936,9 +1972,9 @@ export const MarkdownDocument = memo(function MarkdownDocument({
       : readPlaceMentions(mentions);
     return list.map(({ uri, node }) => ({
       uri,
-      replace: replacement(node, uri),
+      replace: replacementValue(node, uri),
     }));
-  }, [mentions, replacement]);
+  }, [mentions, replacementValue]);
   // Parsing is the cost (about 70 ms at 50 kB): cache the text and fade marks.
   // What a block needs besides its text reaches it through the providers below.
   const scopedImages = renderUnattachedImage !== undefined;
@@ -2051,7 +2087,7 @@ export const MarkdownDocument = memo(function MarkdownDocument({
           <HeadingAnchors.Provider value={anchors ?? null}>
             <Folding.Provider value={folding ?? null}>
               <MarkdownSource.Provider value={source}>
-                <AttachmentReplacement.Provider value={replacement}>
+                <AttachmentReplacement.Provider value={replacementValue}>
                   <AttachmentCards.Provider value={attachmentCards}>
                     <AttachmentPlace.Provider value={place}>
                       <BlockRangeRenderer.Provider value={renderRange ?? null}>

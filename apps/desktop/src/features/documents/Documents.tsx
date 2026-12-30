@@ -1,4 +1,4 @@
-import { emptyCopy } from "@/lib/empty-copy";
+import { emptyCopy } from "@/lib/empty-copy-views";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { Count } from "@/components/ui/count";
 import { NavigatorSearch } from "@/components/ui/navigator";
@@ -389,15 +389,19 @@ export function Documents({
   });
   const pinsWait = useWaiting(pinsRead, { resetKey: filter });
   const recentWait = useWaiting(recentRead, { resetKey: filter });
+  const filterResetKey = useMemo(
+    () => (filter ? JSON.stringify(filter) : ""),
+    [filter],
+  );
   const allWait = useWaiting(allRead, {
-    resetKey: `${sort}:${JSON.stringify(filter)}`,
+    resetKey: `${sort}:${filterResetKey}`,
   });
   const trashWait = useWaiting(trashRead, { resetKey: filter });
   const hasKeptSearchResults = (searchRead.value?.length ?? 0) > 0;
   const searchWait = useWaiting(searchRead, {
     isEmpty: (rows) => rows.length === 0,
     keepPreviousPastDelay: hasKeptSearchResults,
-    resetKey: JSON.stringify([query, filter, includeSupport]),
+    resetKey: `${query}\0${filterResetKey}\0${includeSupport ? 1 : 0}`,
   });
 
   const [answeredQuery, setAnsweredQuery] = useState("");

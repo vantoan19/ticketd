@@ -39,6 +39,25 @@ const textDeltaFrom = new WeakMap<
 >();
 
 /**
+ * The base `items` array for a sequence of pure streaming text deltas.
+ * Pure `applyChange(..., { kind: "text" })` updates return the same root.
+ */
+export function textDeltaRoot(items: TranscriptItem[]): TranscriptItem[] {
+  return textDeltaFrom.get(items)?.root ?? items;
+}
+
+/** Lineage of `turns()` arrays produced by the O(1) streaming text-delta fast path. */
+const partsDeltaFrom = new WeakMap<TranscriptPart[], TranscriptPart[]>();
+
+/**
+ * The base `parts` array for a sequence of pure streaming text deltas.
+ * Structural changes (new items, turn transitions, sub-agent updates) start a new root.
+ */
+export function partsDeltaRoot(parts: TranscriptPart[]): TranscriptPart[] {
+  return partsDeltaFrom.get(parts) ?? parts;
+}
+
+/**
  * Applies one change-log entry to the snapshot it follows. Returns "resync"
  * when the entry does not follow directly (a gap, or the host says the log no
  * longer reaches back), so the caller reopens the Chat instead of guessing.
@@ -1088,6 +1107,10 @@ export function turns(
             kind: "turn",
             turn: nextTurn,
           };
+          partsDeltaFrom.set(
+            nextParts,
+            partsDeltaFrom.get(entry.parts) ?? entry.parts,
+          );
           entry.items = items;
           entry.parts = nextParts;
           return nextParts;
@@ -1458,6 +1481,7 @@ export function turnStatus(
   chat: Pick<ChatState, "activity" | "problem"> &
     Partial<Pick<ChatState, "turn_running" | "sub_agents">>,
   items: TranscriptItem[],
+  parts?: readonly TranscriptPart[],
 ) {
   // Work goes on after the reply: said once, never each sub-agent's start or end.
   if (isLive(chat) && chat.turn_running === false && chat.sub_agents) {
@@ -1466,7 +1490,10 @@ export function turnStatus(
   }
   if (chat.activity === "working") return "Working";
   if (chat.activity === "waiting") return "Waiting for you";
-  const last = lastOf(turns(items, chat), (part) => part.kind === "turn");
+  const last = lastOf(
+    parts ?? turns(items, chat),
+    (part) => part.kind === "turn",
+  );
   return last?.kind === "turn" ? last.turn.label : "";
 }
 

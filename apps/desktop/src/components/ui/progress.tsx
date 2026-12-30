@@ -1,6 +1,7 @@
 import * as React from "react";
 import { cn } from "cn";
 import { Progress as ProgressPrimitive } from "radix-ui";
+import "./progress.css";
 
 /**
  * A 64px progress bar. Put its words beside it ("1 of 2 done"), since the

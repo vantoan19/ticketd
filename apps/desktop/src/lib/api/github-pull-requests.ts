@@ -1,6 +1,6 @@
-import { listen } from "@tauri-apps/api/event";
 import { g, type Infer } from "@/lib/wire-guard";
 import { invoke, structured } from "./bridge-failure";
+export { listenForPullRequestObservations } from "./github-pull-request-attention";
 
 export const githubPullRequestSchema = g.object({
   repository: g.string(),
@@ -123,11 +123,4 @@ export function setForegroundPullRequestTicket(
     reference,
     foreground,
   });
-}
-
-export async function listenForPullRequestObservations(
-  onChanged: () => void,
-): Promise<() => void> {
-  if (!("__TAURI_INTERNALS__" in window)) return () => {};
-  return listen("pull-request-observations-changed", onChanged);
 }
