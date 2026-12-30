@@ -849,9 +849,22 @@ impl PluginRegistry {
     }
 
     pub fn has_check_name(&self, name: &str) -> Result<bool, FolderError> {
-        Ok(!self
+        let Some(id) = self
             .check_records(&super::CheckTarget::Name(name.to_owned()))?
-            .is_empty())
+            .pop()
+        else {
+            return Ok(false);
+        };
+        // A registration key folds dots into hyphens. Compare the actual installed
+        // name before treating a missing "example.zip" as a live check.
+        let _approval = self.approved.lock_approvals(false)?;
+        let record = self.read_record(&id)?;
+        let installed = self
+            .approved
+            .registry_dir()?
+            .join(record.package.to_string())
+            .join(super::store::PACKAGE_DIR);
+        Ok(super::folder::manifest_name(&installed).as_deref() == Some(name))
     }
 
     pub fn for_check(&self, target: &super::CheckTarget) -> Result<ApprovedPlugin, FolderError> {
@@ -930,7 +943,8 @@ impl PluginRegistry {
                 if !damaged.is_empty()
                     && canonical
                         .as_deref()
-                        .and_then(super::folder::manifest_id)
+                        .and_then(super::folder::manifest_name)
+                        .map(|name| name.replace('.', "-"))
                         .is_some_and(|id| damaged.contains(&id))
                 {
                     return Err(FolderError::Storage(io::Error::other(

@@ -124,6 +124,13 @@ fn installed_plugin_check_requires_open_desktop_for_names_and_approved_paths() {
     registry
         .add(registry.prepare(&dotted).unwrap(), &opened)
         .unwrap();
+    let hyphenated = root.path().join("hyphenated");
+    fs::create_dir(&hyphenated).unwrap();
+    fs::write(hyphenated.join("plugin.json"), manifest("other-zip")).unwrap();
+    fs::write(hyphenated.join("mcp.json"), mcp).unwrap();
+    registry
+        .add(registry.prepare(&hyphenated).unwrap(), &opened)
+        .unwrap();
     drop(opened);
     let same_name = alternate.join("fixture");
     fs::create_dir(&same_name).unwrap();
@@ -149,6 +156,10 @@ fn installed_plugin_check_requires_open_desktop_for_names_and_approved_paths() {
         assert!(String::from_utf8_lossy(&result.stderr).contains("Open ticketd desktop"));
         assert!(result.stdout.is_empty());
     }
+    // The registry key normalizes dots to hyphens, but "other-zip" is not "other.zip".
+    let missing = check("other.zip".as_ref());
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("Plugin bundle not found"));
     let result = check("./fixture".as_ref());
     assert!(
         result.status.success(),
