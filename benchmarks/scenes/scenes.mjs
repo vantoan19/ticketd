@@ -966,24 +966,43 @@ export async function runLaunchScene({
       });
       try {
         const { page } = app;
-        let rowsAt = null;
+        let ready = null;
         const until = Date.now() + 20000;
-        while (!rowsAt && Date.now() < until) {
-          rowsAt = await page
+        while (!ready && Date.now() < until) {
+          ready = await page
             .evaluate(() => {
-              const row = [
-                ...document.querySelectorAll("button.ticket-row"),
-              ].find((el) => el.getBoundingClientRect().height > 0);
-              return row ? performance.timeOrigin + performance.now() : null;
+              const visible = (selector) =>
+                [...document.querySelectorAll(selector)].some(
+                  (el) => el.getBoundingClientRect().height > 0,
+                );
+              const today = visible('.today-list [aria-label="Add a to-do"]');
+              if (!today && !visible("button.ticket-row")) return null;
+              return { today, at: performance.timeOrigin + performance.now() };
             })
             .catch(() => null);
-          if (!rowsAt) await sleep(10);
+          if (!ready) await sleep(10);
         }
-        await sleep(2500);
+        const settleUntil = Date.now() + 2500;
+        let choiceAt = null;
+        while (ready?.today && !choiceAt && Date.now() < settleUntil) {
+          choiceAt = await page.evaluate(() =>
+            document
+              .querySelector(
+                '[aria-label="Available tickets"] [data-today-choice]',
+              )
+              ?.getBoundingClientRect().height
+              ? performance.timeOrigin + performance.now()
+              : null,
+          );
+          if (!choiceAt) await sleep(50);
+        }
+        await sleep(Math.max(0, settleUntil - Date.now()));
         const usage = sampleProcessUsage(app);
         const cpuSeconds = usage.processes.reduce((sum, p) => sum + p.cpu, 0);
         runs.push({
-          rowsMs: rowsAt ? rowsAt - app.launched : NaN,
+          rowsMs: ready ? ready.at - app.launched : NaN,
+          destination: ready?.today ? "Today" : ready ? "All tickets" : null,
+          choiceMs: choiceAt ? choiceAt - app.launched : null,
           cpuSeconds,
         });
       } finally {

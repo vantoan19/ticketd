@@ -14,40 +14,23 @@ import {
   type TodayChoice,
   type TodayTarget,
 } from "@/lib/api/today";
-import { read, useRead } from "@/lib/workspace-reads";
+import { pagedRead, usePagedRead } from "@/lib/workspace-reads";
 import type { GiveChoice } from "./use-today-recipients";
 import { TodayGiveMenu } from "./TodayGivePicker";
 import { TodayScheduleChoices } from "./TodayScheduleChoices";
 import { TodayTicketCopy } from "./TodayTicketCopy";
 import { TodayTicketDetails } from "./TodayTicketDetails";
 
-const choiceRead = read({
+const choiceRead = pagedRead({
   key: "today-choices",
-  call: async ({
-    query,
-    ticketsOnly,
-    pages,
-  }: {
-    query: string | null;
-    ticketsOnly: boolean;
-    pages: number;
-  }) => {
-    const result = await Promise.all(
-      Array.from({ length: pages }, (_, page) =>
-        todayClient.choices(
-          query,
-          ticketsOnly,
-          page === 0 ? 0 : 5 + (page - 1) * 10,
-          page === 0 ? 5 : 10,
-        ),
-      ),
-    );
-    return {
-      items: result.flatMap(({ items }) => items),
-      hasMore: result.at(-1)?.has_more ?? false,
-    };
-  },
+  call: (
+    { query, ticketsOnly }: { query: string | null; ticketsOnly: boolean },
+    offset,
+  ) => todayClient.choices(query, ticketsOnly, offset, offset === 0 ? 5 : 10),
+  next: (page, pages) => (page.has_more ? 5 + (pages.length - 1) * 10 : null),
+  join: (pages) => pages.flatMap(({ items }) => items),
   failure: "find records for Today",
+  more: "find more records for Today",
 });
 
 type Props = {
@@ -83,30 +66,26 @@ export function TodayComposer({
     if (initialOpen) setChoosing(true);
   }
   const [draft, setDraft] = useState("");
-  const [limit, setLimit] = useState({ query: "", pages: 1 });
   const [expanded, setExpanded] = useState<string>();
   const [scheduling, setScheduling] = useState<string>();
   const query = draft.trim();
   const mention = mentionOnToday(draft, giveChoices);
   const searchable =
     query !== "" && !draft.includes("\n") && !mention?.matches.length;
-  const results = useRead(
+  const results = usePagedRead(
     choiceRead,
     {
       query: searchable ? query : null,
       ticketsOnly: choosing,
-      pages: limit.query === query ? limit.pages : 1,
     },
     {
       active: !disabled && (searchable || choosing),
-      keepPreviousData: limit.query === query && limit.pages > 1,
     },
   );
   const container = useRef<HTMLDivElement>(null);
 
   function changeDraft(value: string) {
     setDraft(value);
-    setLimit({ query: value.trim(), pages: 1 });
     setExpanded(undefined);
     setScheduling(undefined);
   }
@@ -296,7 +275,7 @@ export function TodayComposer({
                   searchable ? "Matching records" : "Available tickets"
                 }
               >
-                {results.value.items.map((choice) => {
+                {results.value.map((choice) => {
                   const reference =
                     choosing && !searchable ? choice.reference : null;
                   return (
@@ -417,23 +396,19 @@ export function TodayComposer({
                   );
                 })}
               </ul>
-              {results.value.items.length === 0 && (
+              {results.value.length === 0 && (
                 <p className="py-3 text-sm text-muted-foreground">
                   {searchable
                     ? "No matching records. Press Enter to add your words."
                     : "No tickets are ready. Type to find another ticket."}
                 </p>
               )}
-              {results.value.hasMore && (
+              {results.more && (
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() =>
-                    setLimit({
-                      query,
-                      pages: (limit.query === query ? limit.pages : 1) + 1,
-                    })
-                  }
+                  disabled={results.loadingMore}
+                  onClick={results.showMore}
                 >
                   Show more
                 </Button>

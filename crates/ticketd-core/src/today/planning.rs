@@ -141,6 +141,28 @@ pub(crate) fn planning_owns(
     )?)
 }
 
+pub(super) fn planning_changed(connection: &Connection) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE workspace_changes SET token = token + 1 WHERE id = 1",
+        [],
+    )?;
+    Ok(())
+}
+
+pub(super) fn begin_planning_turn_in(connection: &Connection, chat: &str) -> Result<String, Error> {
+    let id = format!("{CLAIM_PREFIX}{}", Uuid::new_v4());
+    if !planning_chat(connection, chat)? {
+        return Err(invalid("choose a planning Chat"));
+    }
+    connection.execute(
+        "INSERT INTO today_planning_turns(id, chat_id, seq, state, started_at)
+         SELECT ?1, ?2, COALESCE(MAX(seq), 0) + 1, 'working', ?3 FROM today_planning_turns",
+        params![id, chat, chrono::Utc::now().timestamp()],
+    )?;
+    planning_changed(connection)?;
+    Ok(id)
+}
+
 impl Workspace {
     /// Check the caller before CLI dispatch without upgrading a Workspace for a read-only command.
     pub fn is_planning_chat_in_file(path: &std::path::Path, chat: &str) -> Result<bool, Error> {
@@ -192,12 +214,18 @@ impl Workspace {
                 "choose a time every half hour between 5:00 and noon",
             ));
         }
-        self.connection.execute(
-            "INSERT INTO today_planning_settings VALUES(1, ?1)
-             ON CONFLICT(id) DO UPDATE SET settings = excluded.settings",
-            [serde_json::to_string(settings)?],
-        )?;
-        Ok(())
+        self.in_immediate_write(|workspace| {
+            let changed = workspace.connection.execute(
+                "INSERT INTO today_planning_settings VALUES(1, ?1)
+                 ON CONFLICT(id) DO UPDATE SET settings = excluded.settings
+                 WHERE today_planning_settings.settings <> excluded.settings",
+                [serde_json::to_string(settings)?],
+            )?;
+            if changed > 0 {
+                planning_changed(&workspace.connection)?;
+            }
+            Ok(())
+        })
     }
 
     pub fn planning_weekday_due(
@@ -265,16 +293,7 @@ impl Workspace {
     }
 
     pub fn begin_planning_turn(&mut self, chat: &str) -> Result<String, Error> {
-        let id = format!("{CLAIM_PREFIX}{}", Uuid::new_v4());
-        if !self.is_today_planning_chat(chat)? {
-            return Err(invalid("choose a planning Chat"));
-        }
-        self.connection.execute(
-            "INSERT INTO today_planning_turns(id, chat_id, seq, state, started_at)
-             SELECT ?1, ?2, COALESCE(MAX(seq), 0) + 1, 'working', ?3 FROM today_planning_turns",
-            params![id, chat, chrono::Utc::now().timestamp()],
-        )?;
-        Ok(id)
+        self.in_immediate_write(|workspace| begin_planning_turn_in(&workspace.connection, chat))
     }
 
     pub fn latest_planning_turn(&self, day: NaiveDate) -> Result<Option<PlanningTurn>, Error> {
@@ -357,17 +376,25 @@ impl Workspace {
                         [id],
                     )?;
                 }
+                if changed > 0 {
+                    planning_changed(connection)?;
+                }
                 Ok(())
             },
         )
     }
 
     pub fn recover_planning_turns(&mut self) -> Result<(), Error> {
-        self.connection.execute(
-            "UPDATE today_planning_turns SET state = 'interrupted' WHERE state = 'working'",
-            [],
-        )?;
-        Ok(())
+        self.in_immediate_write(|workspace| {
+            let changed = workspace.connection.execute(
+                "UPDATE today_planning_turns SET state = 'interrupted' WHERE state = 'working'",
+                [],
+            )?;
+            if changed > 0 {
+                planning_changed(&workspace.connection)?;
+            }
+            Ok(())
+        })
     }
 
     pub fn archive_planning_chats(&mut self, today: NaiveDate) -> Result<(), Error> {
@@ -696,15 +723,20 @@ impl Workspace {
     }
 
     pub fn decide_day_suggestion(&mut self, id: &str, accepted: bool) -> Result<(), Error> {
-        self.connection.execute(
-            "UPDATE today_suggestions SET state = ?2 WHERE id = ?1 AND state = 'visible'",
-            params![id, if accepted { "accepted" } else { "skipped" }],
-        )?;
-        self.connection.execute(
-            "UPDATE today_chat_suggestions SET state = ?2 WHERE id = ?1 AND state = 'visible'",
-            params![id, if accepted { "accepted" } else { "skipped" }],
-        )?;
-        Ok(())
+        self.in_immediate_write(|workspace| {
+            let state = if accepted { "accepted" } else { "skipped" };
+            let changed = workspace.connection.execute(
+                "UPDATE today_suggestions SET state = ?2 WHERE id = ?1 AND state = 'visible'",
+                params![id, state],
+            )? + workspace.connection.execute(
+                "UPDATE today_chat_suggestions SET state = ?2 WHERE id = ?1 AND state = 'visible'",
+                params![id, state],
+            )?;
+            if changed > 0 {
+                planning_changed(&workspace.connection)?;
+            }
+            Ok(())
+        })
     }
 
     pub fn today_planning_day(&self) -> Result<NaiveDate, Error> {

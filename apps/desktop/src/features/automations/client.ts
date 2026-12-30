@@ -446,6 +446,12 @@ export const automationsClient = {
       .array(listedRunSchema)
       .parse(await invoke("automation_run_list_all"));
   },
+  /** Queued and running Automations on this desktop. */
+  async activeRuns(): Promise<ListedRun[]> {
+    return z
+      .array(listedRunSchema)
+      .parse(await invoke("automation_run_list_all", { activeOnly: true }));
+  },
   /**
    * A step's text with its fields filled in from the most recent ticket, and
    * `tag` for the tag from the event. null while the Workspace has no ticket.

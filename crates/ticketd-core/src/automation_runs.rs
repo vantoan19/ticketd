@@ -182,10 +182,12 @@ impl From<AutomationRun> for AutomationRunSummary {
     }
 }
 
-/// Whose runs a run list shows.
+/// Which runs a run list shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AutomationRunScope {
     All,
+    /// Queued and running runs, for Working now.
+    Active,
     Automation(String),
     /// The runs that acted on the ticket with this reference.
     Ticket(String),
@@ -1102,6 +1104,11 @@ impl Workspace {
     ) -> Result<Vec<AutomationRunSummary>, Error> {
         let (filter, value) = match scope {
             AutomationRunScope::All => ("?1 = ''", ""),
+            // As in running_but_not, select via the partial index before ordering by rowid.
+            AutomationRunScope::Active => (
+                "r.rowid IN (SELECT rowid FROM automation_runs WHERE status IN ('queued', 'running')) AND ?1 = ''",
+                "",
+            ),
             AutomationRunScope::Automation(id) => ("r.automation_id = ?1", id.as_str()),
             AutomationRunScope::Ticket(reference) => (
                 "r.ticket_id = (SELECT id FROM tickets WHERE reference = ?1)",
@@ -1226,13 +1233,19 @@ fn idle_run_checks_do_not_scan_finished_runs() {
         )
         .unwrap();
 
-    // Interrupt a scan of the history, leaving ample room for both idle checks.
+    // Interrupt a scan of the history, leaving ample room for idle checks.
     workspace.connection.progress_handler(1000, Some(|| true));
     assert_eq!(
         workspace.end_running_automation_runs(&[], "gone").unwrap(),
         0
     );
     assert!(workspace.start_automation_runs(1).unwrap().is_empty());
+    assert!(
+        workspace
+            .automation_run_summaries(&AutomationRunScope::Active, u32::MAX, 0)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

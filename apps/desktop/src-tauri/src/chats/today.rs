@@ -240,7 +240,7 @@ pub(super) fn inbox_badges(
         .filter(|row| asking(row))
         .flat_map(chat_tickets)
         .collect();
-    let inbox = workspace.inbox_attention()?;
+    let inbox = workspace.inbox_badge_attention()?;
     let busy: HashSet<_> = rows
         .iter()
         .filter(|row| {
@@ -341,12 +341,7 @@ pub(super) fn inbox_badges(
             entry.kind == "reminder"
                 && !covered(&entry.reference)
                 && !attention_tickets.contains(entry.reference.as_str())
-                && inbox.reminders.iter().any(|reminder| {
-                    reminder.reference == entry.reference
-                        && reminder.due_at == entry.to_value
-                        && chrono::DateTime::parse_from_rfc3339(&reminder.due_at)
-                            .is_ok_and(|due| due <= now)
-                })
+                && chrono::DateTime::parse_from_rfc3339(&entry.to_value).is_ok_and(|due| due <= now)
         })
         .map(|entry| entry.reference.as_str())
         .collect::<HashSet<_>>()
@@ -371,14 +366,15 @@ impl Chats {
                 false
             }
         };
-        let starts = workspace.today_chat_rows().unwrap_or_default();
+        let starts = workspace.pending_today_chat_rows().unwrap_or_default();
         for chat in rows.iter().chain(trashed) {
             let Some(row) = chat.today_todo_id.as_deref() else {
                 continue;
             };
             if chat.retention == "active"
-                && (starts.get(&chat.id).is_some_and(|(_, spoken)| *spoken)
-                    || chat.activity == "waiting")
+                && starts
+                    .get(&chat.id)
+                    .is_some_and(|(_, spoken)| *spoken || chat.activity == "waiting")
             {
                 match workspace.confirm_today_delegation(row, &chat.id) {
                     Ok(updated) => changed |= updated,

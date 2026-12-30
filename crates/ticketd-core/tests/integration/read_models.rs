@@ -363,6 +363,22 @@ fn inbox_attention_decides_what_needs_the_person_as_the_inbox_did() {
         .unwrap();
 
     let attention = workspace.inbox_attention().unwrap();
+    let badges = workspace.inbox_badge_attention().unwrap();
+    let mut badge_entries: Vec<_> = badges
+        .entries
+        .iter()
+        .map(|entry| (entry.reference.clone(), entry.kind.as_str()))
+        .collect();
+    badge_entries.sort();
+    assert_eq!(
+        badge_entries,
+        [
+            (reference(1), "status"),
+            (reference(5), "status"),
+            (reference(6), "reminder"),
+        ],
+        "only current review cycles and the still-active delivered reminder belong in badges"
+    );
     let second_review = attention
         .reviews
         .iter()

@@ -20,7 +20,7 @@ const localDefer = (row: TodayAttentionRow, day: string) =>
 
 const runsRead = read({
   key: "today-active-runs",
-  call: () => automationsClient.allRuns(),
+  call: () => automationsClient.activeRuns(),
   failure: "read Automation runs",
 });
 

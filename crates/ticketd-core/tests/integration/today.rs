@@ -906,6 +906,146 @@ fn today_choose_excludes_scheduled_blocked_and_trashed_and_puts_unstaffed_work_f
 }
 
 #[test]
+fn ready_pages_follow_a_ticket_as_it_is_unblocked_scheduled_and_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let progress = workspace.create_ticket("Already started").unwrap();
+    let blocker = workspace.create_ticket("Prerequisite").unwrap();
+    let ready = workspace.create_ticket("Newest ready ticket").unwrap();
+    let later = workspace.create_ticket("Last on the list").unwrap();
+    workspace
+        .change_ticket(
+            &progress.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::InProgress),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .add_dependency(&blocker.reference, &ready.reference, None)
+        .unwrap();
+    let add = |id, bucket| TodayAction::Add {
+        target: TodayTarget::ticket(id),
+        day: Some(bucket),
+        note: None,
+        tomorrow: false,
+    };
+    change(
+        &mut workspace,
+        "put ticket on Later",
+        add(later.reference.clone(), TodayBucket::Later),
+    );
+    change(
+        &mut workspace,
+        "unrelated note",
+        TodayAction::Add {
+            target: TodayTarget::Text {
+                words: "An unrelated Later note".into(),
+            },
+            day: Some(TodayBucket::Later),
+            note: None,
+            tomorrow: false,
+        },
+    );
+
+    let first = workspace.today_ready(0, 1).unwrap();
+    assert_eq!(first.items[0].reference.as_ref(), Some(&progress.reference));
+    assert!(first.has_more);
+    let second = workspace.today_ready(1, 1).unwrap();
+    assert_eq!(second.items[0].reference.as_ref(), Some(&blocker.reference));
+    assert!(second.has_more);
+
+    workspace
+        .change_ticket(
+            &blocker.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let unblocked = workspace.today_ready(1, 1).unwrap();
+    assert_eq!(
+        unblocked.items[0].reference.as_ref(),
+        Some(&ready.reference)
+    );
+    assert!(
+        unblocked.items[0]
+            .reason
+            .as_ref()
+            .unwrap()
+            .starts_with("Ready since ")
+    );
+    assert!(unblocked.has_more);
+
+    let scheduled = change(
+        &mut workspace,
+        "schedule the unblocked ticket",
+        add(ready.reference.clone(), date("2099-07-01")),
+    );
+    let last = workspace.today_ready(1, 1).unwrap();
+    assert_eq!(last.items[0].reference.as_ref(), Some(&later.reference));
+    assert_eq!(last.items[0].reason.as_deref(), Some("Later"));
+    assert!(!last.has_more);
+
+    change(
+        &mut workspace,
+        "remove the scheduled to-do",
+        TodayAction::Remove {
+            row: scheduled.todo.id,
+        },
+    );
+    let restored = workspace.today_ready(1, 1).unwrap();
+    assert_eq!(restored.items[0].reference, unblocked.items[0].reference);
+    assert_eq!(restored.items[0].reason, unblocked.items[0].reason);
+    assert!(restored.has_more);
+}
+
+#[test]
+fn ready_uses_visible_history_after_creation_events_expire() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let edited = workspace.create_ticket("Reopened").unwrap();
+    let untouched = workspace.create_ticket("No edits").unwrap();
+    for status in [ticketd_core::Status::Done, ticketd_core::Status::Todo] {
+        workspace
+            .change_ticket(
+                &edited.reference,
+                ticketd_core::TicketPatch {
+                    status: Some(status),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let history = workspace.ticket_history(&edited.reference).unwrap();
+    let created = history.iter().map(|entry| &entry.timestamp).min().unwrap();
+    let expected_reason = format!("Ready since {}", &created[..10]);
+    let after_retention = chrono::Utc::now() + chrono::Duration::days(91);
+    workspace
+        .upkeep(Some(&after_retention.to_rfc3339()))
+        .unwrap();
+
+    let page = workspace.today_ready(0, 5).unwrap();
+    let choices: Vec<_> = page
+        .items
+        .iter()
+        .map(|choice| (choice.reference.as_deref(), choice.reason.as_deref()))
+        .collect();
+    assert_eq!(
+        choices,
+        [
+            (
+                Some(edited.reference.as_str()),
+                Some(expected_reason.as_str())
+            ),
+            (Some(untouched.reference.as_str()), Some("Ready")),
+        ]
+    );
+}
+
+#[test]
 fn recent_cli_work_and_synced_delegations_stay_out_of_ready() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
@@ -1183,16 +1323,25 @@ fn a_due_reminder_moves_once_and_can_be_reordered_and_undone() {
     workspace
         .set_reminder(&ticket.reference, Some(&at(12).to_rfc3339()))
         .unwrap();
+    let holder = rusqlite::Connection::open(&path).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
     let before_due = workspace
         .today_desktop_rows(TodayBucket::Date(day), true, at(11))
         .unwrap();
     assert_eq!(before_due[0].todo.id, row.todo.id);
     assert_eq!(before_due[1].todo.id, second.todo.id);
     assert!(before_due[2].reminder.as_ref().unwrap().standalone);
+    holder.execute_batch("ROLLBACK").unwrap();
     let rows = workspace
         .today_desktop_rows(TodayBucket::Date(day), true, at(13))
         .unwrap();
     assert!(rows[0].reminder.as_ref().unwrap().standalone);
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let after_promotion = workspace
+        .today_desktop_rows(TodayBucket::Date(day), true, at(13))
+        .unwrap();
+    assert_eq!(after_promotion[0].todo, rows[0].todo);
+    holder.execute_batch("ROLLBACK").unwrap();
     change(
         &mut workspace,
         "reorder due",
@@ -1959,7 +2108,9 @@ fn planning_reuses_one_chat_and_only_publishes_finished_suggestions() {
     use ticketd_core::today::PlanningHelper;
 
     let dir = tempfile::tempdir().unwrap();
-    let mut ws = Workspace::open(dir.path().join("planning.sqlite3")).unwrap();
+    let path = dir.path().join("planning.sqlite3");
+    let mut ws = Workspace::open(&path).unwrap();
+    let observing = Workspace::open(&path).unwrap();
     let day = NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
     let helper = PlanningHelper::App { id: "codex".into() };
     let new = NewChat {
@@ -1973,7 +2124,14 @@ fn planning_reuses_one_chat_and_only_publishes_finished_suggestions() {
     assert!(ws.is_today_planning_chat(&chat.id).unwrap());
     assert_eq!(ws.planning_chat(day, &helper, new).unwrap().id, chat.id);
 
+    let idle = observing.change_token().unwrap();
     let claim = ws.begin_planning_turn(&chat.id).unwrap();
+    let working = observing.change_token().unwrap();
+    assert!(working > idle);
+    assert_eq!(
+        observing.latest_planning_turn(day).unwrap().unwrap().state,
+        "working"
+    );
     assert!(
         ws.save_chat_input(None, &chat.id, "An ordinary send")
             .is_err()
@@ -1994,7 +2152,8 @@ fn planning_reuses_one_chat_and_only_publishes_finished_suggestions() {
     );
     assert!(ws.day_suggestions(day).unwrap().is_empty());
     ws.finish_planning_turn(&claim, "finished").unwrap();
-    let suggestions = ws.day_suggestions(day).unwrap();
+    assert!(observing.change_token().unwrap() > working);
+    let suggestions = observing.day_suggestions(day).unwrap();
     assert_eq!(suggestions.len(), 3);
     assert_eq!(suggestions[0].title, "Call the printer");
     ws.decide_day_suggestion(&suggestions[0].id, false).unwrap();
@@ -2366,7 +2525,9 @@ fn planning_authority_requires_unique_names_and_respects_explicit_ids() {
 #[test]
 fn skipping_a_chat_suggestion_suppresses_edits_for_the_rest_of_the_day() {
     let dir = tempfile::tempdir().unwrap();
-    let mut ws = Workspace::open(dir.path().join("suggestions.sqlite3")).unwrap();
+    let path = dir.path().join("suggestions.sqlite3");
+    let mut ws = Workspace::open(&path).unwrap();
+    let observing = Workspace::open(&path).unwrap();
     let chat = ws
         .create_chat(
             None,
@@ -2394,8 +2555,14 @@ fn skipping_a_chat_suggestion_suppresses_edits_for_the_rest_of_the_day() {
     )
     .todo;
     let first = uuid::Uuid::new_v4();
+    let before = observing.change_token().unwrap();
     ws.request_planning_give(&chat.id, None, first, &todo.id, "codex")
         .unwrap();
+    assert!(observing.change_token().unwrap() > before);
+    assert_eq!(
+        observing.day_suggestions(day).unwrap()[0].id,
+        first.to_string()
+    );
     ws.decide_day_suggestion(&first.to_string(), false).unwrap();
     let edited = change(
         &mut ws,

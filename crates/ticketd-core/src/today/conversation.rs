@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    PlanningHelper, TodayAction, TodayBucket, TodayChange, TodayTodo, invalid, load_tick, load_todo,
+    PlanningHelper, TodayAction, TodayBucket, TodayChange, TodayTodo, invalid, load_tick,
+    load_todo,
+    planning::{begin_planning_turn_in, planning_changed},
 };
 use crate::format::{ChangeToken, Table, named::Migration};
 use crate::{
@@ -214,7 +216,7 @@ impl Workspace {
             return Err(invalid("write a planning message under 16,000 bytes"));
         }
         self.in_immediate_write(|workspace| {
-            let claim = workspace.begin_planning_turn(chat)?;
+            let claim = begin_planning_turn_in(&workspace.connection, chat)?;
             workspace.connection.execute(
                 "INSERT INTO today_planning_messages(turn_id, message, direct, before_position)
                  SELECT ?1, ?2, ?3, COALESCE(MAX(position), 0) FROM chat_messages WHERE chat_id = ?4",
@@ -649,7 +651,7 @@ impl Workspace {
                 PlanningHelper::Agent { id } | PlanningHelper::App { id } => id,
             };
             let target = serde_json::to_string(&todo.target)?;
-            workspace.connection.execute(
+            let changed = workspace.connection.execute(
                 "INSERT INTO today_chat_suggestions
                  SELECT ?1, ?2, ?3, ?4, 'Suggested agent start', ?5, ?6, 'visible', ?7, ?8, ?9
                  WHERE NOT EXISTS (
@@ -669,6 +671,9 @@ impl Workspace {
                     todo.revision
                 ],
             )?;
+            if changed > 0 {
+                planning_changed(&workspace.connection)?;
+            }
             Ok(false)
         })
     }
@@ -823,6 +828,7 @@ impl Workspace {
             if changed == 0 {
                 return Ok(result);
             }
+            planning_changed(&workspace.connection)?;
             let mut todos: Vec<TodayChange> = Vec::new();
             let mut ticks: Vec<TodayChange> = Vec::new();
             for (_, change) in workspace.today_changes_for_turn(chat, claim)? {

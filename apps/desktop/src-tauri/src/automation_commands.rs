@@ -202,13 +202,19 @@ pub fn automation_run_list(
     run_page(AutomationRunScope::Automation(automation_id), limit, offset)
 }
 
-/// The runs of every Automation on this device, newest first.
+/// The runs of every Automation on this device, optionally restricted to active runs.
 #[tauri::command]
 pub fn automation_run_list_all(
     limit: Option<u32>,
     offset: Option<u32>,
+    active_only: Option<bool>,
 ) -> Result<Vec<ListedRun>, String> {
-    run_page(AutomationRunScope::All, limit, offset)
+    let scope = if active_only.unwrap_or(false) {
+        AutomationRunScope::Active
+    } else {
+        AutomationRunScope::All
+    };
+    run_page(scope, limit, offset)
 }
 
 /// The runs that acted on a ticket, newest first.

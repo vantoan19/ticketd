@@ -293,11 +293,17 @@ pub fn watch_overview(app: &AppHandle) {
                 () = sleep_until(label_retry) => true,
                 () = sleep_until(sub_link_retry) => true,
                 () = sleep_until(quiet) => false,
-                () = sleep_until(Some(next_attention_read)) => true,
+                () = sleep_until(Some(next_attention_read)) => {
+                    // Only time-based badge eligibility can change without a write.
+                    next_attention_read = Instant::now() + Duration::from_secs(60);
+                    if let Some((rows, _)) = &shown
+                        && let Ok(overview) = chats.inbox_overview(rows)
+                    {
+                        publish_native_attention(&app, &mut native_overview, &overview);
+                    }
+                    continue;
+                }
             };
-            if next_attention_read <= Instant::now() {
-                next_attention_read = Instant::now() + Duration::from_secs(60);
-            }
             let projects_changed = refresh_projects
                 && match chats.refresh_projects() {
                     Ok(changed) => {

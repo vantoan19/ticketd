@@ -138,7 +138,7 @@ const ENTRIES: &str = "SELECT i.id, COALESCE(t.reference, ''), COALESCE(t.title,
         (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
         EXISTS (SELECT 1 FROM automation_runs r JOIN automations a ON a.id = r.automation_id
           WHERE i.kind = 'automation_run' AND r.id = i.from_value AND a.trashed = 0
-          AND r.status = 'needs_attention' AND r.attention_cleared = 0)
+          AND r.status = 'needs_attention' AND r.attention_cleared = 0) AS run_needs_you
    FROM inbox_entries i LEFT JOIN tickets t ON t.id = i.ticket_id
    LEFT JOIN ticket_history h ON h.number =
         CASE WHEN i.kind = 'status' AND EXISTS (SELECT 1 FROM project_statuses) THEN (
@@ -180,6 +180,91 @@ struct ReviewIdentity {
     number: i64,
     entry_id: Option<i64>,
     transition: Option<crate::HistoryEntry>,
+}
+
+fn review_states(
+    connection: &Connection,
+    entries: &[InboxEntry],
+) -> Result<Vec<ReviewState>, Error> {
+    let identities = review_identities(connection, entries)?;
+    let origin = crate::provenance::projection(
+        crate::provenance::Kind::Status,
+        "h.origin_id",
+        "h.ticket_id",
+    );
+    let mut statement = connection.prepare_cached(&format!(
+        "WITH review_tickets AS (
+             SELECT DISTINCT t.id, t.reference, t.status, t.number
+               FROM tickets t
+               JOIN inbox_entries i ON i.ticket_id = t.id
+              WHERE i.person = ?1 AND {REVIEW_ENTRY}
+         ),
+         latest_status AS (
+             SELECT ticket_id, number, kind, from_value, to_value, timestamp, editing_agent, origin_id,
+                    from_status_id, to_status_id
+               FROM (
+                 SELECT h.ticket_id, h.number, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, h.origin_id,
+                        h.from_status_id, h.to_status_id,
+                        ROW_NUMBER() OVER (PARTITION BY h.ticket_id ORDER BY h.timestamp DESC, h.number DESC) AS rn
+                   FROM visible_ticket_history h
+                  WHERE h.ticket_id IN (SELECT id FROM review_tickets)
+                    AND h.kind = 'status'
+                    AND h.from_value <> h.to_value
+               )
+              WHERE rn = 1
+         )
+         SELECT t.reference, t.status, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, {origin},
+                (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
+                (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
+                (SELECT {} FROM tickets x WHERE x.id = t.id)
+           FROM review_tickets t
+           LEFT JOIN latest_status h ON h.ticket_id = t.id
+          ORDER BY t.number DESC",
+        crate::statuses::ref_sql("x")
+    ))?;
+    statement
+        .query_map([LOCAL_PERSON], |row| {
+            let latest_status_change = match row.get::<_, Option<String>>(2)? {
+                Some(kind) => Some(crate::HistoryEntry {
+                    origin: crate::provenance::projected(row, 7)?,
+                    kind,
+                    from_value: row.get(3)?,
+                    to_value: row.get(4)?,
+                    timestamp: row.get(5)?,
+                    editing_agent: row.get(6)?,
+                    from_project_status: row.get(8)?,
+                    to_project_status: row.get(9)?,
+                    from_agent: None,
+                    to_agent: None,
+                    field: None,
+                }),
+                None => None,
+            };
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                latest_status_change,
+                row.get::<_, Option<crate::ProjectStatusRef>>(10)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .map(
+            |(reference, status, latest_status_change, project_status)| {
+                let identity = identities.get(&reference);
+                Ok(ReviewState {
+                    status: status.parse()?,
+                    project_status,
+                    latest_status_change,
+                    status_history_number: identity.map(|identity| identity.number),
+                    current_review_entry_id: identity.and_then(|identity| identity.entry_id),
+                    current_review_transition: identity
+                        .and_then(|identity| identity.transition.clone()),
+                    reference,
+                })
+            },
+        )
+        .collect::<Result<Vec<_>, Error>>()
 }
 
 fn review_identities(
@@ -658,92 +743,37 @@ impl Workspace {
     /// Every Inbox entry, newest first, along with review state and active reminders.
     /// A fixed number of queries, however long the Inbox is.
     pub fn inbox_attention(&self) -> Result<InboxAttention, Error> {
+        self.read_inbox_attention(false)
+    }
+
+    /// Native badges need current review cycles, outstanding runs and delivered
+    /// reminders. They never open historical entries or undo a review decision.
+    pub fn inbox_badge_attention(&self) -> Result<InboxAttention, Error> {
+        self.read_inbox_attention(true)
+    }
+
+    fn read_inbox_attention(&self, badges_only: bool) -> Result<InboxAttention, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            let mut statement = connection
-                .prepare_cached(&format!("{ENTRIES} WHERE i.person = ?1 ORDER BY i.id DESC"))?;
+            let filter = if badges_only {
+                "AND ((i.kind = 'reminder' AND EXISTS (
+                    SELECT 1 FROM ticket_reminders r WHERE r.person = i.person
+                    AND r.ticket_id = i.ticket_id AND r.due_at = i.to_value))
+                  OR (i.kind = 'automation_run' AND run_needs_you))"
+            } else {
+                ""
+            };
+            let mut statement = connection.prepare_cached(&format!(
+                "{ENTRIES} WHERE i.person = ?1 {filter} ORDER BY i.id DESC"
+            ))?;
             let mut entries = statement
                 .query_map([LOCAL_PERSON], entry_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
-            let identities = review_identities(connection, &entries)?;
-            let origin = crate::provenance::projection(
-                crate::provenance::Kind::Status,
-                "h.origin_id",
-                "h.ticket_id",
-            );
-            let mut statement = connection.prepare_cached(&format!(
-                "WITH review_tickets AS (
-                     SELECT DISTINCT t.id, t.reference, t.status, t.number
-                       FROM tickets t
-                       JOIN inbox_entries i ON i.ticket_id = t.id
-                      WHERE i.person = ?1 AND {REVIEW_ENTRY}
-                 ),
-                 latest_status AS (
-                     SELECT ticket_id, number, kind, from_value, to_value, timestamp, editing_agent, origin_id,
-                            from_status_id, to_status_id
-                       FROM (
-                         SELECT h.ticket_id, h.number, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, h.origin_id,
-                                h.from_status_id, h.to_status_id,
-                                ROW_NUMBER() OVER (PARTITION BY h.ticket_id ORDER BY h.timestamp DESC, h.number DESC) AS rn
-                           FROM visible_ticket_history h
-                          WHERE h.ticket_id IN (SELECT id FROM review_tickets)
-                            AND h.kind = 'status'
-                            AND h.from_value <> h.to_value
-                       )
-                      WHERE rn = 1
-                 )
-                 SELECT t.reference, t.status, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, {origin},
-                        (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
-                        (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
-                        (SELECT {} FROM tickets x WHERE x.id = t.id)
-                   FROM review_tickets t
-                   LEFT JOIN latest_status h ON h.ticket_id = t.id
-                  ORDER BY t.number DESC",
-                crate::statuses::ref_sql("x")
-            ))?;
-            let mut reviews = statement
-                .query_map([LOCAL_PERSON], |row| {
-                    let latest_status_change = match row.get::<_, Option<String>>(2)? {
-                        Some(kind) => Some(crate::HistoryEntry {
-                            origin: crate::provenance::projected(row, 7)?,
-                            kind,
-                            from_value: row.get(3)?,
-                            to_value: row.get(4)?,
-                            timestamp: row.get(5)?,
-                            editing_agent: row.get(6)?,
-                            from_project_status: row.get(8)?,
-                            to_project_status: row.get(9)?,
-                            from_agent: None,
-                            to_agent: None,
-                            field: None,
-                        }),
-                        None => None,
-                    };
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        latest_status_change,
-                        row.get::<_, Option<crate::ProjectStatusRef>>(10)?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .map(
-                    |(reference, status, latest_status_change, project_status)| {
-                        let identity = identities.get(&reference);
-                        Ok(ReviewState {
-                            status: status.parse()?,
-                            project_status,
-                            latest_status_change,
-                            status_history_number: identity.map(|identity| identity.number),
-                            current_review_entry_id: identity
-                                .and_then(|identity| identity.entry_id),
-                            current_review_transition: identity
-                                .and_then(|identity| identity.transition.clone()),
-                            reference,
-                        })
-                    },
-                )
-                .collect::<Result<Vec<_>, Error>>()?;
+            let mut reviews = if badges_only {
+                Vec::new()
+            } else {
+                review_states(connection, &entries)?
+            };
+            review_cycles::overlay(connection, &mut entries, &mut reviews)?;
             let mut statement = connection.prepare_cached(
                 "SELECT t.reference, r.due_at FROM ticket_reminders r JOIN tickets t ON t.id = r.ticket_id
                   WHERE r.person = ?1 AND r.ticket_id IN (SELECT ticket_id FROM inbox_entries WHERE person = ?1 AND kind = 'reminder')
@@ -757,7 +787,6 @@ impl Workspace {
                     })
                 })?
                 .collect::<Result<_, _>>()?;
-            review_cycles::overlay(connection, &mut entries, &mut reviews)?;
             let busy_tickets = self.today_non_chat_work()?;
             let mut statement = connection.prepare_cached(
                 "SELECT DISTINCT t.reference FROM chat_links l JOIN tickets t ON t.id = l.target_id

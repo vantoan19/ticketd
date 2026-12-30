@@ -44,6 +44,7 @@ const planningRead = read({
   key: "today-planning",
   call: (day: string) => planningClient.view(day),
   failure: "read planning suggestions",
+  pollWhile: (view) => view?.turn?.state === "working",
 });
 
 const suggestionTicketsRead = read({
@@ -248,18 +249,6 @@ export function TodayPlanning({
   const delay = useTodaySend();
   const line = useStatusLine();
 
-  // Native planning output is device-local and may change while the Workspace has no writes.
-  useEffect(() => {
-    const timer = window.setInterval(
-      () => {
-        setNow(Date.now());
-        void retry();
-      },
-      working ? 750 : 10_000,
-    );
-    return () => window.clearInterval(timer);
-  }, [retry, working]);
-
   const choices: PlanningChoice[] = recipients.map((choice) => {
     const status = checks.harnesses.find(({ id }) => id === choice.harness);
     const usage = targets.get(choice.harness)?.usage?.observation;
@@ -294,6 +283,20 @@ export function TodayPlanning({
       ...(unavailable && { unavailable }),
     };
   });
+  const lookingUntil = working ? (turn.started_at + 30) * 1_000 : Infinity;
+  const nextDeadline = Math.min(
+    lookingUntil > now ? lookingUntil : Infinity,
+    ...choices.map(({ resets }) => (resets ? resets * 1_000 : Infinity)),
+  );
+  useEffect(() => {
+    if (!Number.isFinite(nextDeadline)) return;
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.min(2_147_483_647, Math.max(0, nextDeadline - Date.now())),
+    );
+    return () => window.clearTimeout(timer);
+  }, [nextDeadline, now]);
+
   const appChoices = choices.filter((choice) => choice.to.kind === "app");
   const choice = choices.find((item) => same(settings?.helper, item.to));
   const fallback = appChoices.find(
@@ -469,7 +472,7 @@ export function TodayPlanning({
     ? ` It resets ${new Intl.DateTimeFormat(undefined, { weekday: "long", hour: "numeric", minute: "2-digit" }).format(new Date(resets * 1_000))}.`
     : "";
   const lineText = working
-    ? now / 1_000 - turn.started_at > 30
+    ? now >= lookingUntil
       ? "Still looking. With many tickets this can take a minute…"
       : (data.step ?? "Looking at your tickets…")
     : (issue ??

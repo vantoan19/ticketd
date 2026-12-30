@@ -18,42 +18,58 @@ pub struct TodayChoices {
     pub has_more: bool,
 }
 
+const LIVE_TICKET_TODO: &str = "json_extract(payload, '$.target.kind') = 'ticket'
+                              AND json_extract(payload, '$.deleted_at') IS NULL";
+const UNANSWERED_DELEGATION: &str = "json_type(payload, '$.delegation') = 'object'
+                                  AND COALESCE(json_extract(payload, '$.delegation.answered'), 0) = 0";
+
 impl Workspace {
     /// The ordered, unclaimed work shown by Choose tickets and the CLI.
     pub fn today_ready(&self, offset: u32, limit: u32) -> Result<TodayChoices, Error> {
         let limit = limit.clamp(1, 100);
         let sql = format!(
-            "WITH candidates AS (
+            "WITH ticket_todos AS (
+               SELECT CAST(json_extract(payload, '$.target.id') AS TEXT) AS ticket_id,
+                      MAX(json_extract(payload, '$.bucket.date') IS NOT NULL) AS is_dated,
+                      MAX(json_extract(payload, '$.bucket.date') IS NULL) AS is_later,
+                      MAX({UNANSWERED_DELEGATION}) AS is_delegated
+               FROM today_todos WHERE {LIVE_TICKET_TODO}
+               GROUP BY ticket_id
+             ), created_events AS (
+               SELECT ticket_id, MIN(at) AS created
+               FROM workspace_events WHERE type = 'ticket.created'
+               GROUP BY ticket_id
+             ), history_dates AS (
+               SELECT ticket_id, MIN(timestamp) AS created,
+                      MAX(CASE WHEN kind = 'status' AND to_value = 'Done' THEN timestamp END) AS done
+               FROM visible_ticket_history
+               GROUP BY ticket_id
+             ), unblock_dates AS (
+               SELECT d.dependent_id, MAX(h.done) AS unblocked
+               FROM dependencies d JOIN history_dates h ON h.ticket_id = d.blocker_id
+               WHERE h.done IS NOT NULL
+               GROUP BY d.dependent_id
+             ), candidates AS (
                SELECT t.id, t.title, t.reference, t.status, t.number, p.name AS plan,
-                   COALESCE((SELECT MIN(e.at) FROM workspace_events e
-                             WHERE e.ticket_id = t.id AND e.type = 'ticket.created'),
-                            (SELECT MIN(h.timestamp) FROM visible_ticket_history h
-                             WHERE h.ticket_id = t.id)) AS created,
-                   (SELECT MAX(h.timestamp) FROM dependencies d
-                    JOIN visible_ticket_history h ON h.ticket_id = d.blocker_id
-                    WHERE d.dependent_id = t.id AND h.kind = 'status' AND h.to_value = 'Done') AS unblocked,
-                   EXISTS(SELECT 1 FROM today_todos later
-                          WHERE json_extract(later.payload, '$.target.kind') = 'ticket'
-                            AND json_extract(later.payload, '$.target.id') = t.id
-                            AND json_extract(later.payload, '$.deleted_at') IS NULL
-                            AND json_extract(later.payload, '$.bucket.date') IS NULL) AS is_later,
+                   COALESCE(e.created, h.created) AS created,
+                   u.unblocked, todo.is_later,
                    ROW_NUMBER() OVER (PARTITION BY p.id ORDER BY
                        (SELECT COUNT(*) FROM dependencies d JOIN tickets dependent ON dependent.id = d.dependent_id
                         WHERE d.blocker_id = t.id AND dependent.plan_id = p.id AND dependent.trashed = 0
                           AND dependent.status <> 'Done') DESC, t.number) AS plan_order
                FROM tickets t
+               LEFT JOIN ticket_todos todo ON todo.ticket_id = t.id
+               LEFT JOIN created_events e ON e.ticket_id = t.id
+               LEFT JOIN history_dates h ON h.ticket_id = t.id
+               LEFT JOIN unblock_dates u ON u.dependent_id = t.id
                LEFT JOIN plans p ON p.id = t.plan_id AND p.archived = 0
                    AND EXISTS(SELECT 1 FROM tickets member WHERE member.plan_id = p.id AND member.trashed = 0
                               AND julianday(member.updated_at) >= julianday('now', '-7 days'))
                WHERE t.trashed = 0 AND t.status IN ('Todo', 'In progress')
+                   AND todo.is_dated IS NOT 1 AND todo.is_delegated IS NOT 1
                    {}
-                   AND NOT EXISTS(SELECT 1 FROM today_todos x
-                                  WHERE json_extract(x.payload, '$.target.kind') = 'ticket'
-                                    AND json_extract(x.payload, '$.target.id') = t.id
-                                    AND json_extract(x.payload, '$.deleted_at') IS NULL
-                                    AND json_extract(x.payload, '$.bucket.date') IS NOT NULL)
-                   AND NOT EXISTS(SELECT 1 FROM ticket_reminders r
-                                  WHERE r.ticket_id = t.id AND julianday(r.due_at) > julianday('now'))
+                   AND t.id NOT IN (SELECT ticket_id FROM ticket_reminders
+                                    WHERE julianday(due_at) > julianday('now'))
              ), reasons AS (
                SELECT *, COALESCE(unblocked, created) AS ready_since,
                       CASE WHEN is_later THEN 4
@@ -72,7 +88,7 @@ impl Workspace {
              FROM reasons
              ORDER BY priority, CASE WHEN priority = 1 THEN ready_since END DESC, number DESC
              LIMIT ?1 OFFSET ?2",
-            available_ticket_sql(),
+            unblocked_idle_ticket_sql(),
         );
         let mut statement = self.connection.prepare_cached(&sql)?;
         let items = statement
@@ -160,16 +176,20 @@ fn page(mut items: Vec<TodayChoice>, limit: u32) -> TodayChoices {
 
 pub(super) fn available_ticket_sql() -> String {
     format!(
+        "{}
+         AND NOT EXISTS(SELECT 1 FROM today_todos
+                        WHERE json_extract(payload, '$.target.id') = t.id
+                          AND {LIVE_TICKET_TODO} AND {UNANSWERED_DELEGATION})",
+        unblocked_idle_ticket_sql(),
+    )
+}
+
+fn unblocked_idle_ticket_sql() -> String {
+    format!(
         "AND NOT {}
          AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
                         WHERE d.dependent_id = t.id AND {})
-         AND {}
-         AND NOT EXISTS(SELECT 1 FROM today_todos x
-                        WHERE json_extract(x.payload, '$.target.kind') = 'ticket'
-                          AND json_extract(x.payload, '$.target.id') = t.id
-                          AND json_extract(x.payload, '$.deleted_at') IS NULL
-                          AND json_type(x.payload, '$.delegation') = 'object'
-                          AND COALESCE(json_extract(x.payload, '$.delegation.answered'), 0) = 0)",
+         AND {}",
         crate::source::held_sql("t.id"),
         readiness::unresolved_sql("b.status"),
         idle_ticket_sql("NULL", "NULL", "NULL"),

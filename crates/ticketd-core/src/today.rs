@@ -1411,57 +1411,78 @@ impl Workspace {
         now: DateTime<impl TimeZone>,
     ) -> Result<Vec<TodayRow>, Error> {
         let promote = carry && bucket == TodayBucket::Date(self.today_day(now.clone())?);
-        let load = |connection: &Connection| {
-            let mut rows = self.read_today(bucket, carry)?;
-            if let TodayBucket::Date(day) = bucket {
-                let reminders = self.today_reminder_rows(now)?;
-                let mut first_rank = rows
-                    .iter()
-                    .map(|row| row.todo.rank)
-                    .chain(reminders.iter().filter_map(|(_, row)| {
-                        (row.todo.revision != row.todo.origin.created_at).then_some(row.todo.rank)
-                    }))
-                    .min()
-                    .unwrap_or_default();
-                for (date, mut reminder) in reminders {
-                    if date != day && !(carry && date < day) {
-                        continue;
-                    }
-                    let due = reminder
-                        .reminder
-                        .as_ref()
-                        .is_some_and(|reminder| reminder.due && !reminder.promoted);
-                    if promote && due {
-                        first_rank = first_rank.saturating_sub(RANK_STEP);
-                        reminder.todo.rank = first_rank;
-                        touch_reminder_rank(connection, &mut reminder.todo)?;
-                        connection.execute(
-                            "UPDATE today_reminder_order SET promoted = 1 WHERE revision = ?1",
-                            [&reminder.todo.revision],
-                        )?;
-                        if let Some(joined) = joined_reminder(&mut rows, &reminder) {
-                            joined.todo.rank = first_rank;
-                            touch_todo(connection, &mut joined.todo)?;
-                        }
-                    }
-                    join_reminder(&mut rows, reminder);
+        let TodayBucket::Date(day) = bucket else {
+            return self.read(|_| self.read_today(bucket, carry));
+        };
+        let load = || -> Result<_, Error> {
+            Ok((
+                self.read_today(bucket, carry)?,
+                self.today_reminder_rows(now.clone())?,
+            ))
+        };
+        let visible = |date| date == day || (carry && date < day);
+        let due = |row: &TodayRow| {
+            row.reminder
+                .as_ref()
+                .is_some_and(|reminder| reminder.due && !reminder.promoted)
+        };
+        let order = |mut rows: Vec<TodayRow>,
+                     reminders: Vec<(NaiveDate, TodayRow)>,
+                     writer: Option<&Connection>|
+         -> Result<_, Error> {
+            let mut first_rank = rows
+                .iter()
+                .map(|row| row.todo.rank)
+                .chain(reminders.iter().filter_map(|(_, row)| {
+                    (row.todo.revision != row.todo.origin.created_at).then_some(row.todo.rank)
+                }))
+                .min()
+                .unwrap_or_default();
+            for (date, mut reminder) in reminders {
+                if !visible(date) {
+                    continue;
                 }
-                rows.sort_by_key(|row| {
-                    let unranked = row.reminder.as_ref().is_some_and(|reminder| {
-                        reminder.standalone && row.todo.revision == reminder.due_at
-                    });
-                    (unranked, row.todo.rank)
+                if let Some(connection) = writer
+                    && due(&reminder)
+                {
+                    first_rank = first_rank.saturating_sub(RANK_STEP);
+                    reminder.todo.rank = first_rank;
+                    touch_reminder_rank(connection, &mut reminder.todo)?;
+                    connection.execute(
+                        "UPDATE today_reminder_order SET promoted = 1 WHERE revision = ?1",
+                        [&reminder.todo.revision],
+                    )?;
+                    if let Some(joined) = joined_reminder(&mut rows, &reminder) {
+                        joined.todo.rank = first_rank;
+                        touch_todo(connection, &mut joined.todo)?;
+                    }
+                }
+                join_reminder(&mut rows, reminder);
+            }
+            rows.sort_by_key(|row| {
+                let unranked = row.reminder.as_ref().is_some_and(|reminder| {
+                    reminder.standalone && row.todo.revision == reminder.due_at
                 });
-                if !carry {
-                    rows.sort_by_key(|row| row.reminder.is_none());
-                }
+                (unranked, row.todo.rank)
+            });
+            if !carry {
+                rows.sort_by_key(|row| row.reminder.is_none());
             }
             Ok(rows)
         };
-        if promote {
-            write_scope::run(&self.connection, |scope| load(scope))
+        let (rows, reminders) = self.read(|_| load())?;
+        if promote
+            && reminders
+                .iter()
+                .any(|(date, row)| visible(*date) && due(row))
+        {
+            write_scope::run(&self.connection, |scope| {
+                // Reminder dates and ranks may have changed since the read snapshot.
+                let (rows, reminders) = load()?;
+                order(rows, reminders, Some(scope))
+            })
         } else {
-            self.read(|_| load(&self.connection))
+            order(rows, reminders, None)
         }
     }
 

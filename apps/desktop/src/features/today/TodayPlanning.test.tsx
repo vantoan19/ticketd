@@ -15,7 +15,9 @@ import {
   unavailableChatClient,
 } from "@/features/chats/client";
 import { client } from "@/lib/api/client";
+import { changesClient } from "@/lib/api/changes";
 import { planningClient, type PlanningView } from "@/lib/api/today";
+import { WorkspaceReads } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TodayPlanning } from "./TodayPlanning";
 import { TodayPlanningConversation } from "./TodayPlanningConversation";
@@ -27,7 +29,7 @@ afterEach(() => {
 });
 
 test("shows the reason and helper, then skips a suggestion without adding it", async () => {
-  const plan: PlanningView = {
+  let plan: PlanningView = {
     settings: {
       helper: { kind: "app", id: "codex" },
       fallback_app: "codex",
@@ -77,7 +79,7 @@ test("shows the reason and helper, then skips a suggestion without adding it", a
   const decide = vi
     .spyOn(planningClient, "decide")
     .mockImplementation(async () => {
-      plan.suggestions = [];
+      plan = { ...plan, suggestions: [] };
     });
   render(
     <ChatClientContext.Provider value={unavailableChatClient}>
@@ -162,6 +164,69 @@ const noChanges = {
   actions: [],
   can_undo: false,
 };
+
+test("refreshes idle planning only on a workspace change and follows progress while working", async () => {
+  vi.useFakeTimers();
+  let token = 1;
+  vi.spyOn(changesClient, "token").mockImplementation(async () => token);
+  const view = vi.spyOn(planningClient, "view").mockResolvedValue({
+    settings: { ...settings, hidden: false },
+    turn: null,
+    suggestions: [],
+    step: null,
+    resets_at: null,
+  });
+  render(
+    <WorkspaceReads>
+      <ChatClientContext.Provider value={unavailableChatClient}>
+        <StatusLineRegion>
+          <TodayPlanning day="2026-12-29" recipients={[helper]} />
+        </StatusLineRegion>
+      </ChatClientContext.Provider>
+    </WorkspaceReads>,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(
+    screen.getByRole("textbox", { name: "Message to Codex" }),
+  ).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(11_000));
+  expect(view).toHaveBeenCalledOnce();
+
+  const working: PlanningView = {
+    settings: { ...settings, hidden: false },
+    turn: {
+      ...reply,
+      message: null,
+      state: "working",
+      started_at: Math.floor(Date.now() / 1000),
+    },
+    suggestions: [],
+    step: "Reading your list",
+    resets_at: null,
+  };
+  view.mockResolvedValue(working);
+  token++;
+  await act(() => vi.advanceTimersByTimeAsync(2_100));
+  expect(screen.getByText("Reading your list")).toBeTruthy();
+
+  view.mockResolvedValue({ ...working, step: "Checking due dates" });
+  await act(() => vi.advanceTimersByTimeAsync(2_100));
+  expect(screen.getByText("Checking due dates")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(26_000));
+  expect(screen.getByText(/Still looking/)).toBeTruthy();
+
+  view.mockResolvedValue({
+    ...working,
+    turn: reply,
+    conversation: { ...noChanges, reply: "Start with the paper order." },
+  });
+  token++;
+  await act(() => vi.advanceTimersByTimeAsync(2_100));
+  expect(screen.getByText("Start with the paper order.")).toBeTruthy();
+  const reads = view.mock.calls.length;
+  await act(() => vi.advanceTimersByTimeAsync(11_000));
+  expect(view).toHaveBeenCalledTimes(reads);
+});
 
 function ConversationHarness({
   data,

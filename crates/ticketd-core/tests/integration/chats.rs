@@ -146,6 +146,83 @@ fn guarded_chat_input_and_queue_cannot_write_after_the_lock_deadline() {
 }
 
 #[test]
+fn refreshing_an_unchanged_today_delegation_does_not_require_the_writer() {
+    use ticketd_core::{
+        WriteRequest, WriteResult,
+        today::{TodayAction, TodayBucket, TodayTarget},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let WriteResult::Today(added) = workspace
+        .write(
+            None,
+            WriteRequest::Today {
+                action: TodayAction::Add {
+                    target: TodayTarget::Text {
+                        words: "Check the receipts".into(),
+                    },
+                    note: None,
+                    day: Some(TodayBucket::Later),
+                    tomorrow: false,
+                },
+            },
+        )
+        .unwrap()
+    else {
+        unreachable!();
+    };
+    let row = added.todo.id;
+    let request = uuid::Uuid::new_v4();
+    workspace
+        .save_today_chat_start(request, &row, "{}", &added.todo.revision)
+        .unwrap();
+    workspace.bind_today_chat_start(request, &chat.id).unwrap();
+    workspace
+        .record_today_delegation(request, &row, None, "Claude Code")
+        .unwrap();
+    start_turn(&mut workspace, &chat, "Check the receipts", "answer");
+    assert!(
+        workspace
+            .pending_today_chat_rows()
+            .unwrap()
+            .contains_key(&chat.id)
+    );
+    assert!(workspace.confirm_today_delegation(&row, &chat.id).unwrap());
+    assert!(workspace.pending_today_chat_rows().unwrap().is_empty());
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::TurnEnded {
+                turn_id: "answer".into(),
+                state: ChatTurnState::Completed,
+                detail: None,
+                problem: None,
+                problem_resets_at: None,
+                ending: None,
+            }],
+        )
+        .unwrap();
+    assert!(
+        workspace
+            .settle_today_delegation(&row, &chat.id, Some("answer"), false)
+            .unwrap()
+    );
+    let before = workspace.today_todo_for_start(&row).unwrap();
+    assert!(before.delegation.as_ref().unwrap().answered);
+
+    let holder = rusqlite::Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(!workspace.confirm_today_delegation(&row, &chat.id).unwrap());
+    assert!(
+        !workspace
+            .settle_today_delegation(&row, &chat.id, Some("answer"), false)
+            .unwrap()
+    );
+    assert_eq!(workspace.today_todo_for_start(&row).unwrap(), before);
+}
+
+#[test]
 fn list_rows_keep_the_last_result_after_work_starts() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);

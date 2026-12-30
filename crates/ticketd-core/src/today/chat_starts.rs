@@ -409,15 +409,30 @@ impl Workspace {
     /// The to-do and whether the worker has spoken. A question or permission
     /// still has to be shown, even when it comes before any text.
     pub fn today_chat_rows(&self) -> Result<HashMap<String, (String, bool)>, Error> {
+        self.today_chat_rows_matching(false)
+    }
+
+    /// Only handoffs still waiting to move a to-do need a speech check on refresh.
+    pub fn pending_today_chat_rows(&self) -> Result<HashMap<String, (String, bool)>, Error> {
+        self.today_chat_rows_matching(true)
+    }
+
+    fn today_chat_rows_matching(
+        &self,
+        pending_only: bool,
+    ) -> Result<HashMap<String, (String, bool)>, Error> {
         let mut statement = self.connection.prepare_cached(
             "SELECT s.chat_id, s.todo_id,
                     EXISTS (SELECT 1 FROM chat_messages m WHERE m.chat_id = s.chat_id
                             AND m.role = 'assistant' AND LENGTH(TRIM(m.text)) > 0)
                     OR EXISTS (SELECT 1 FROM chat_turns t WHERE t.chat_id = s.chat_id
                                AND t.state = 'completed')
-             FROM today_chat_starts s WHERE s.chat_id IS NOT NULL",
+             FROM today_chat_starts s WHERE s.chat_id IS NOT NULL
+               AND (NOT ?1 OR s.pending_bucket IS NOT NULL)",
         )?;
-        let rows = statement.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?;
+        let rows = statement.query_map([pending_only], |row| {
+            Ok((row.get(0)?, (row.get(1)?, row.get(2)?)))
+        })?;
         rows.collect::<Result<_, _>>().map_err(Error::from)
     }
 
@@ -457,50 +472,105 @@ impl Workspace {
         answer_turn: Option<&str>,
         stopped: bool,
     ) -> Result<bool, Error> {
+        let settlement = |workspace: &Self| {
+            workspace.today_delegation_settlement(row, chat_id, answer_turn, stopped)
+        };
+        if self.read(settlement)?.is_none() {
+            return Ok(false);
+        }
         self.in_write_scope(|workspace| {
-            let newest: Option<String> = workspace.connection.query_row(
-                "SELECT chat_id FROM today_chat_starts WHERE todo_id = ?1 AND chat_id IS NOT NULL ORDER BY rowid DESC LIMIT 1",
-                [row],
-                |stored| stored.get(0),
-            ).optional()?;
-            if newest.as_deref() != Some(chat_id) {
-                return Ok(false);
-            }
-            let Some(todo) = super::load_todo(&workspace.connection, row)?.filter(|todo| todo.deleted_at.is_none()) else {
-                return Ok(false);
-            };
-            let Some(mut owner) = todo.delegation else {
-                return Ok(false);
-            };
-            if owner.device_id != workspace_generation(&workspace.connection)? {
-                return Ok(false);
-            }
-            let chat = workspace.chat(chat_id)?;
-            let turn = workspace.chat_latest_turn(chat_id)?;
-            let returned = chat.trashed || (stopped && chat.active_turn.is_none()
-                && turn.as_ref().is_some_and(|turn| turn.ending.as_deref() == Some("stopped_by_person")));
-            let answered = !returned && answer_turn.is_some_and(|id| {
-                chat.active_turn.is_none() && turn.as_ref().is_some_and(|turn| turn.id == id && turn.state == ChatTurnState::Completed)
-            });
-            if !returned && !answered && chat.active_turn.is_none() {
-                return Ok(false);
-            }
-            if !returned && owner.answered == answered {
-                return Ok(false);
-            }
-            owner.answered = answered;
             // The ownership check and sync update share this write scope.
-            workspace.apply_today(TodayAction::Delegate {
-                row: row.to_owned(),
-                delegation: (!returned).then_some(owner),
-            })?;
+            let Some(action) = settlement(workspace)? else {
+                return Ok(false);
+            };
+            workspace.apply_today(action)?;
             Ok(true)
         })
     }
 
+    fn today_delegation_settlement(
+        &self,
+        row: &str,
+        chat_id: &str,
+        answer_turn: Option<&str>,
+        stopped: bool,
+    ) -> Result<Option<TodayAction>, Error> {
+        let newest: Option<String> = self
+            .connection
+            .prepare_cached(
+                "SELECT chat_id FROM today_chat_starts WHERE todo_id = ?1 AND chat_id IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+            )?
+            .query_row([row], |stored| stored.get(0))
+            .optional()?;
+        if newest.as_deref() != Some(chat_id) {
+            return Ok(None);
+        }
+        let Some(todo) =
+            super::load_todo(&self.connection, row)?.filter(|todo| todo.deleted_at.is_none())
+        else {
+            return Ok(None);
+        };
+        let Some(mut owner) = todo.delegation else {
+            return Ok(None);
+        };
+        if owner.device_id != workspace_generation(&self.connection)? {
+            return Ok(None);
+        }
+        let chat = self.chat(chat_id)?;
+        let turn = self.chat_latest_turn(chat_id)?;
+        let returned = chat.trashed
+            || (stopped
+                && chat.active_turn.is_none()
+                && turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.ending.as_deref() == Some("stopped_by_person")));
+        let answered = !returned
+            && answer_turn.is_some_and(|id| {
+                chat.active_turn.is_none()
+                    && turn
+                        .as_ref()
+                        .is_some_and(|turn| turn.id == id && turn.state == ChatTurnState::Completed)
+            });
+        if !returned && !answered && chat.active_turn.is_none() {
+            return Ok(None);
+        }
+        if !returned && owner.answered == answered {
+            return Ok(None);
+        }
+        owner.answered = answered;
+        Ok(Some(TodayAction::Delegate {
+            row: row.to_owned(),
+            delegation: (!returned).then_some(owner),
+        }))
+    }
+
+    fn pending_today_delegation_bucket(
+        &self,
+        row: &str,
+        chat_id: &str,
+    ) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT pending_bucket FROM today_chat_starts
+                 WHERE todo_id = ?1 AND chat_id = ?2 AND pending_bucket IS NOT NULL",
+            )?
+            .query_row(params![row, chat_id], |stored| stored.get(0))
+            .optional()?)
+    }
+
     /// A future to-do moves only after its current local Chat starts responding.
     pub fn confirm_today_delegation(&mut self, row: &str, chat_id: &str) -> Result<bool, Error> {
+        if self
+            .pending_today_delegation_bucket(row, chat_id)?
+            .is_none()
+        {
+            return Ok(false);
+        }
         self.in_immediate_write(|workspace| {
+            let Some(pending) = workspace.pending_today_delegation_bucket(row, chat_id)? else {
+                return Ok(false);
+            };
             let latest = workspace.latest_today_chat_start(row)?;
             if latest.and_then(|launch| launch.chat_id).as_deref() != Some(chat_id) {
                 return Ok(false);
@@ -518,14 +588,6 @@ impl Workspace {
             {
                 return Ok(false);
             }
-            let pending: Option<String> = workspace.connection.query_row(
-                "SELECT pending_bucket FROM today_chat_starts WHERE chat_id = ?1",
-                [chat_id],
-                |stored| stored.get(0),
-            )?;
-            let Some(pending) = pending else {
-                return Ok(false);
-            };
             workspace.connection.execute(
                 "UPDATE today_chat_starts SET pending_bucket = NULL WHERE chat_id = ?1",
                 [chat_id],

@@ -2481,6 +2481,7 @@ impl Chats {
             projects,
             rows: kept,
         };
+        drop(built);
         Ok((inbox_overview(&workspace, &rows)?, rows, trashed))
     }
 

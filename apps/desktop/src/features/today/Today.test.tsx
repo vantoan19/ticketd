@@ -539,12 +539,14 @@ test("shows five choices and then ten more and leaves Choose tickets open after 
     },
     expect.any(String),
   );
+  bridge.choices.mockClear();
   fireEvent.click(screen.getByRole("button", { name: "Show more" }));
   await waitFor(() =>
     expect(
       screen.getByRole("list", { name: "Available tickets" }).children,
     ).toHaveLength(15),
   );
+  expect(bridge.choices.mock.calls).toEqual([[null, true, 5, 10]]);
   await act(async () =>
     fireEvent.click(screen.getByRole("button", { name: "Add Candidate 0" })),
   );

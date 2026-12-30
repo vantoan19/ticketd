@@ -2009,6 +2009,24 @@ fn run_summaries_and_running_runs_say_what_the_full_runs_say() {
         .unwrap();
     workspace.delete_automation(&other.id).unwrap();
 
+    let active = workspace
+        .automation_run_summaries(&AutomationRunScope::Active, 100, 0)
+        .unwrap();
+    assert!(
+        active
+            .iter()
+            .any(|run| run.status == AutomationRunStatus::Queued)
+    );
+    assert!(
+        active
+            .iter()
+            .any(|run| run.status == AutomationRunStatus::Running)
+    );
+    assert!(active.iter().all(|run| matches!(
+        run.status,
+        AutomationRunStatus::Queued | AutomationRunStatus::Running
+    )));
+
     let scopes = [
         AutomationRunScope::All,
         AutomationRunScope::Automation(automation.id.clone()),
@@ -2017,6 +2035,7 @@ fn run_summaries_and_running_runs_say_what_the_full_runs_say() {
     for scope in &scopes {
         let full = match scope {
             AutomationRunScope::All => workspace.all_automation_runs(),
+            AutomationRunScope::Active => unreachable!(),
             AutomationRunScope::Automation(id) => workspace.automation_runs(id),
             AutomationRunScope::Ticket(reference) => workspace.ticket_automation_runs(reference),
         }

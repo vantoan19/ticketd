@@ -28,7 +28,7 @@ export const SPEC_GOALS = [
   {
     id: "launch_rows_ms",
     scene: "launch",
-    label: "Start to first tickets",
+    label: "Start to first usable Today control or ticket row",
     target: 2000,
     unit: "ms",
     decimals: 0,
