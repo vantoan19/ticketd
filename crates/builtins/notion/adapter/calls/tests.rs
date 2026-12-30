@@ -234,6 +234,32 @@ fn only_the_reviewed_notion_surface_accepts_requests() {
 }
 
 #[test]
+fn notion_fetch_requires_a_schema_that_can_accept_the_page_id() {
+    let connector = Notion;
+    for (shape, supported) in [
+        (schema(json!({"id":{"type":"string"}}), &["id"]), true),
+        (schema(json!({"id":{}}), &["id"]), true),
+        (
+            schema(
+                json!({"id":{"type":["string","null"]},"workspace":{"type":"string"}}),
+                &["id"],
+            ),
+            true,
+        ),
+        (
+            schema(
+                json!({"id":{"type":"string"},"workspace":{"type":"string"}}),
+                &["id", "workspace"],
+            ),
+            false,
+        ),
+        (schema(json!({"id":{"type":"number"}}), &["id"]), false),
+    ] {
+        assert_eq!(connector.supports(FETCH, &shape), supported, "{shape}");
+    }
+}
+
+#[test]
 fn database_quota_uses_the_server_delay_without_echoing_its_message() {
     let connector = Notion;
     let db = connector
@@ -560,6 +586,13 @@ fn database_reads_accept_checked_direct_and_nested_schemas() {
     let mut workspace_required = nested.clone();
     workspace_required["required"] = json!(["data", "workspace"]);
     with_checked_database_schema(workspace_required, |server, workspace| {
+        assert!(
+            server
+                .policy_tools(workspace)
+                .unwrap()
+                .iter()
+                .all(|tool| tool.tool != DATABASE)
+        );
         let call = server
             .prepare(DATABASE, args(json!({"view":format!("view://{BRIEF}")})))
             .unwrap();
@@ -569,6 +602,11 @@ fn database_reads_accept_checked_direct_and_nested_schemas() {
                 .is_err()
         );
     });
+
+    let mut extra_variant_field = nested.clone();
+    extra_variant_field["properties"]["data"]["anyOf"][2]["required"] =
+        json!(["mode", "data_source_url", "workspace"]);
+    assert!(!Notion.supports(DATABASE, &extra_variant_field));
 
     let mut unsupported = nested;
     unsupported["properties"]["data"]["anyOf"][2]["properties"]["data_source_url"]["type"] =

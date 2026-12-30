@@ -1042,12 +1042,8 @@ fn verified_tool(tool: &str, saved: &ToolShape, live: &[Tool]) -> bool {
     let Some(actual) = matches.next() else {
         return false;
     };
-    let read_only = actual
-        .annotations
-        .as_ref()
-        .and_then(|hints| hints.read_only_hint);
     matches.next().is_none()
-        && !(saved.kind == ToolKind::Read && read_only == Some(false))
+        && crate::setup_mcp::compatible_read_hint(actual, saved.kind)
         && saved.input.as_object() == Some(actual.input_schema.as_ref())
         && saved.output.as_ref().and_then(Value::as_object) == actual.output_schema.as_deref()
 }

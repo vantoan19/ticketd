@@ -1008,6 +1008,26 @@ test("Notion shows browser consent and the verified workspace without offering a
   expect(screen.queryByRole("region", { name: "Try in a Chat" })).toBeNull();
 });
 
+test("Notion explains an incompatible tool list without revealing the service response", async () => {
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([notion])
+    .mockResolvedValueOnce({ ...browserAttempt, host: "mcp.notion.com" })
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce({
+      code: "sign_in_no_compatible_tools",
+      message: "planted-provider-secret",
+    });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Notion" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
+  await screen.findByText("mcp.notion.com");
+  fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  expect(await screen.findByText(/no compatible tools/i)).toBeTruthy();
+  expect(screen.queryByText(/planted-provider-secret/)).toBeNull();
+});
+
 test("Jira and Confluence use one site-scoped sign-in and explain organization denial", async () => {
   const atlassian = {
     ...notion,

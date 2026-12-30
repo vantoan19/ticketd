@@ -375,10 +375,12 @@ function CodeText({ children }: { children: string }) {
 export function PluginChanges({
   changes,
   folder,
+  installedFolder,
   showWarning = true,
 }: {
   changes: PluginUpdateReview["changes"];
   folder: PluginFolder;
+  installedFolder?: PluginFolder;
   showWarning?: boolean;
 }) {
   const { changed_files: changed, servers } = changes;
@@ -391,8 +393,13 @@ export function PluginChanges({
       <SettingsSection title="What changed">
         <SettingsList>
           {servers.map((server) => {
+            const added =
+              installedFolder &&
+              !installedFolder.servers.some(
+                (entry) => entry.name === server.name,
+              );
             const candidate =
-              server.reconnect &&
+              (server.reconnect || added) &&
               folder.servers.find((entry) => entry.name === server.name);
             return (
               <SettingsRow
@@ -419,11 +426,13 @@ export function PluginChanges({
                               : candidate.hosts
                           }
                         />
-                        {candidate.sign_in_fields.length > 0 && (
+                        {candidate.sign_in_fields.length > 0 ? (
                           <div>
                             <span>Sign-in fields</span>
                             <SignInFields server={candidate} />
                           </div>
+                        ) : (
+                          <span>No sign-in fields</span>
                         )}
                       </>
                     )}
@@ -439,10 +448,12 @@ export function PluginChanges({
                       label="Removed tools"
                       values={server.removed_tools}
                     />
-                    <NamedChanges
-                      label="New hosts"
-                      values={server.added_hosts}
-                    />
+                    {!added && (
+                      <NamedChanges
+                        label="New hosts"
+                        values={server.added_hosts}
+                      />
+                    )}
                     <NamedChanges
                       label="Removed hosts"
                       values={server.removed_hosts}

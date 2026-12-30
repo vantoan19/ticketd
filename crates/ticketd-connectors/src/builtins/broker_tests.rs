@@ -188,7 +188,7 @@ impl Fixture {
         }
     }
 
-    fn save_notion_inventory(&self, address: &str, tools: Vec<ToolShape>) {
+    fn save_notion_sign_in(&self, address: &str, sign_in: crate::SignIn) {
         let pending = self
             .session
             .read(|workspace| {
@@ -209,13 +209,8 @@ impl Fixture {
                     refresh_token: Some(REFRESH.into()),
                     expires_at: None,
                 },
-                crate::Account {
-                    id: "sample-viewer".into(),
-                    name: "Sample Viewer".into(),
-                    workspace_id: "sample-workspace".into(),
-                    workspace: "Sample Workspace".into(),
-                },
-                tools,
+                sign_in.account,
+                sign_in.tools,
             )
             .unwrap();
         self.session
@@ -224,7 +219,10 @@ impl Fixture {
     }
 
     fn register_remote_fixture(&mut self) {
-        self.save_notion_inventory(self.address, vec![write_shape(), status_shape()]);
+        self.save_notion_sign_in(
+            self.address,
+            notion_sign_in(vec![write_shape(), status_shape()]),
+        );
         let session = self.session.clone();
         let broker = ReadBroker::new(Arc::new(move || session.workspace()), Default::default())
             .with_remote_connector(Arc::new(RemoteFixture(self.address)), true);
@@ -980,7 +978,20 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                 .collect();
             ("200 OK", "", rpc(json!({"tools": tools})))
         }
-        "tools/call" if matches!(mode, NOTION_LEGACY_INVENTORY | NOTION_MIXED_INVENTORY) => {
+        "tools/call" if mode == NOTION_MIXED_INVENTORY => {
+            service.called.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(request["params"]["name"], "notion-get-self");
+            assert_eq!(request["params"]["arguments"], json!({}));
+            (
+                "200 OK",
+                "",
+                rpc(page_reply(json!({
+                    "user":{"id":"notion-viewer","name":"Notion Viewer"},
+                    "workspace":{"id":"notion-workspace","name":"Notion Workspace"}
+                }))),
+            )
+        }
+        "tools/call" if mode == NOTION_LEGACY_INVENTORY => {
             service.called.fetch_add(1, Ordering::SeqCst);
             panic!("the check should list tools without calling the provider");
         }
@@ -2047,6 +2058,12 @@ fn notion_inventory(mode: usize) -> Vec<ToolShape> {
     ];
     if mode == NOTION_MIXED_INVENTORY {
         tools.push(ToolShape {
+            name: "notion-get-self".into(),
+            kind: ToolKind::Read,
+            input: json!({"type":"object"}),
+            output: None,
+        });
+        tools.push(ToolShape {
             name: "notion-fetch".into(),
             kind: ToolKind::Read,
             input: json!({
@@ -2058,6 +2075,18 @@ fn notion_inventory(mode: usize) -> Vec<ToolShape> {
     tools
 }
 
+fn notion_sign_in(tools: Vec<ToolShape>) -> crate::SignIn {
+    crate::SignIn {
+        account: crate::Account {
+            id: "sample-viewer".into(),
+            name: "Sample Viewer".into(),
+            workspace_id: "sample-workspace".into(),
+            workspace: "Sample Workspace".into(),
+        },
+        tools,
+    }
+}
+
 #[tokio::test]
 async fn notion_checks_saved_inventories_for_usable_public_tools() {
     for (mode, expected_tools) in [
@@ -2066,7 +2095,13 @@ async fn notion_checks_saved_inventories_for_usable_public_tools() {
     ] {
         let fixture = Fixture::new().await;
         fixture.service.mode.store(mode, Ordering::SeqCst);
-        fixture.save_notion_inventory(crate::Notion::ADDRESS, notion_inventory(mode));
+        let verified = mode == NOTION_MIXED_INVENTORY;
+        let sign_in = if verified {
+            super::notion::verify(fixture.address, KEY).await.unwrap()
+        } else {
+            notion_sign_in(notion_inventory(mode))
+        };
+        fixture.save_notion_sign_in(crate::Notion::ADDRESS, sign_in);
         fixture.broker.register_remote_connector(
             Arc::new(PageFixture {
                 address: fixture.address,
@@ -2118,7 +2153,10 @@ async fn notion_checks_saved_inventories_for_usable_public_tools() {
                 "{findings:?}"
             );
         }
-        assert_eq!(fixture.service.called.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            fixture.service.called.load(Ordering::SeqCst),
+            usize::from(verified)
+        );
     }
 }
 

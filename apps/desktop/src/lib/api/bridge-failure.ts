@@ -92,6 +92,7 @@ export const failureCodes = [
   "browser_sign_in_cancelled",
   "browser_sign_in_timeout",
   "browser_unexpected_reply",
+  "sign_in_no_compatible_tools",
   "keychain_unavailable",
   "keychain_locked",
   "sign_in_again",

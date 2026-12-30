@@ -539,21 +539,29 @@ test.each(["Add plugin", "Open Harbor"])(
 test.each([
   ["linked folder", "endpoint path"],
   ["linked folder", "sign-in fields"],
+  ["linked folder", "the last sign-in field"],
   ["bundle", "endpoint path"],
   ["bundle", "sign-in fields"],
+  ["bundle", "the last sign-in field"],
 ])(
   "a %s update shows what needs to reconnect after changing %s",
   async (source, change) => {
     const linked = source === "linked folder";
     const changingFields = change === "sign-in fields";
+    const removingField = change === "the last sign-in field";
     const [crm] = directory.folder.servers;
     if (!crm) throw new Error("Expected the CRM server fixture");
-    const address = changingFields
-      ? crm.address
-      : "https://mcp.harbor.test/new-team";
-    const fields = changingFields
-      ? [{ key: "api_token", title: "Access token", secret: true, help: null }]
-      : [];
+    const address =
+      change === "endpoint path"
+        ? "https://mcp.harbor.test/new-team"
+        : crm.address;
+    const accessToken = {
+      key: "api_token",
+      title: "Access token",
+      secret: true,
+      help: null,
+    };
+    const fields = changingFields ? [accessToken] : [];
     const search = {
       ...crm,
       name: "search",
@@ -561,7 +569,19 @@ test.each([
     };
     const installed = {
       ...(linked ? directory : bundle),
-      folder: { ...directory.folder, servers: [crm, search] },
+      folder: {
+        ...directory.folder,
+        servers: [
+          removingField
+            ? {
+                ...crm,
+                sign_in: [accessToken.key],
+                sign_in_fields: [accessToken],
+              }
+            : crm,
+          search,
+        ],
+      },
       changes_pending: linked,
     };
     const candidate = {
@@ -644,6 +664,9 @@ test.each([
       );
       expect(requested.getByText("Access token · Secret")).toBeTruthy();
       expect(review.queryByText("api_token")).toBeNull();
+    } else if (removingField) {
+      expect(affected.getByText("No sign-in fields")).toBeTruthy();
+      expect(review.queryByText("Access token · Secret")).toBeNull();
     } else {
       expect(review.queryByText(crm.address)).toBeNull();
     }
@@ -659,6 +682,64 @@ test.each([
     );
   },
 );
+
+test("a new service in a linked update shows its destination and sign-in fields", async () => {
+  const [crm] = directory.folder.servers;
+  if (!crm) throw new Error("Expected the CRM server fixture");
+  const reports = {
+    ...crm,
+    name: "reports",
+    address: "https://mcp.harbor.test/reports",
+    sign_in: ["api_token"],
+    sign_in_fields: [
+      { key: "api_token", title: "Reports key", secret: true, help: null },
+    ],
+    tools: {},
+  };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [];
+      case "list_plugin_folders":
+        return [{ ...directory, changes_pending: true }];
+      case "plugin_folder_prepare_update":
+        return {
+          id: "new-service-review",
+          folder: { ...directory.folder, servers: [crm, reports] },
+          changes: {
+            changed_files: 1,
+            servers: [
+              {
+                name: "reports",
+                new_tools: [],
+                changed_tools: [],
+                removed_tools: [],
+                added_hosts: reports.hosts,
+                removed_hosts: [],
+                command: null,
+              },
+            ],
+          },
+        };
+      default:
+        throw new Error(command);
+    }
+  });
+
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review changes…" }));
+  const review = within(
+    await screen.findByRole("dialog", { name: "Approve changes to Harbor?" }),
+  );
+  expect(review.getByText(reports.address)).toBeTruthy();
+  const requested = within(
+    review.getByRole("list", { name: "Sign-in fields for reports" }),
+  );
+  expect(requested.getByText("Reports key · Secret")).toBeTruthy();
+  expect(review.queryByText(crm.address)).toBeNull();
+  expect(review.queryByText("Reconnect after approval")).toBeNull();
+});
 
 test.each(["folder", "bundle"])(
   "an installed %s with a newly reserved name offers removal in place of updates",

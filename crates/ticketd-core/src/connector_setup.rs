@@ -218,6 +218,10 @@ pub enum SignInError {
     Refused,
     #[error("An Atlassian administrator must allow ticketd")]
     AdministratorApproval,
+    #[error(
+        "The service offered no compatible tools. Check for a ticketd update or contact your administrator"
+    )]
+    NoCompatibleTools,
     #[error("Linear is limiting requests. Wait a moment and try again")]
     RateLimited,
     #[error("Linear did not respond in time. Try again")]
@@ -234,6 +238,7 @@ impl SignInError {
             Self::InvalidKey => "invalid_key",
             Self::Refused => "sign_in_refused",
             Self::AdministratorApproval => "atlassian_admin_approval",
+            Self::NoCompatibleTools => "sign_in_no_compatible_tools",
             Self::RateLimited => "sign_in_rate_limited",
             Self::Timeout => "sign_in_timeout",
             Self::Unavailable => "sign_in_unavailable",
@@ -276,6 +281,10 @@ pub enum BrowserSignInError {
     Denied,
     #[error("Ask an Atlassian administrator to allow ticketd for your organization")]
     AdministratorApproval,
+    #[error(
+        "The service offered no compatible tools. Check for a ticketd update or contact your administrator"
+    )]
+    NoCompatibleTools,
     #[error("Sign-in was cancelled")]
     Cancelled,
     #[error("Sign-in timed out. Start again")]
@@ -293,6 +302,7 @@ impl BrowserSignInError {
             Self::OpenFailed => "browser_open_failed",
             Self::Denied => "browser_sign_in_denied",
             Self::AdministratorApproval => "atlassian_admin_approval",
+            Self::NoCompatibleTools => "sign_in_no_compatible_tools",
             Self::Cancelled => "browser_sign_in_cancelled",
             Self::Timeout => "browser_sign_in_timeout",
             Self::UnexpectedReply => "browser_unexpected_reply",

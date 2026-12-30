@@ -437,6 +437,7 @@ export function InstalledPluginDetails({
             <PluginChanges
               changes={review.update.changes}
               folder={review.update.folder}
+              installedFolder={plugin.folder}
             />
           )}
         </DialogShell>

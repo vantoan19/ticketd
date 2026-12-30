@@ -68,6 +68,7 @@ pub(crate) async fn check_browser<T>(
         .map_err(|_| BrowserSignInError::Timeout)?
         .map_err(|error| match error {
             SignInError::AdministratorApproval => BrowserSignInError::AdministratorApproval,
+            SignInError::NoCompatibleTools => BrowserSignInError::NoCompatibleTools,
             SignInError::Refused => BrowserSignInError::Denied,
             SignInError::Timeout => BrowserSignInError::Timeout,
             SignInError::Unavailable | SignInError::RateLimited => BrowserSignInError::Unavailable,
@@ -196,6 +197,16 @@ async fn inspect_inner<T>(
     // Close the setup line before a verified sign-in can be installed.
     let _ = line.cancel().await;
     result
+}
+
+/// A live declaration that a tool can write overrides a reviewed read classification.
+pub(crate) fn compatible_read_hint(tool: &Tool, kind: ToolKind) -> bool {
+    kind != ToolKind::Read
+        || tool
+            .annotations
+            .as_ref()
+            .and_then(|hint| hint.read_only_hint)
+            != Some(false)
 }
 
 pub(crate) fn checked_shapes(

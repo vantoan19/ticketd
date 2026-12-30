@@ -52,7 +52,7 @@ impl Notion {
     }
 }
 
-async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
+pub(super) async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
     let client = setup_mcp::setup_client()?;
     setup_mcp::inspect(&client, address, token, async |line, inventory| {
         if !inventory
@@ -66,20 +66,18 @@ async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
         let inventory = inventory
             .into_iter()
             .filter(|tool| {
-                reviewed_kind(&tool.name).is_some_and(|kind| {
-                    kind != ToolKind::Read
-                        || tool
-                            .annotations
-                            .as_ref()
-                            .and_then(|hint| hint.read_only_hint)
-                            != Some(false)
-                }) && Notion.supports(&tool.name, &Value::Object((*tool.input_schema).clone()))
+                reviewed_kind(&tool.name)
+                    .is_some_and(|kind| setup_mcp::compatible_read_hint(tool, kind))
+                    && Notion.supports(&tool.name, &Value::Object((*tool.input_schema).clone()))
             })
-            .collect();
-        let tools = setup_mcp::checked_shapes(inventory, reviewed_kind)?;
-        if !tools.iter().any(|tool| notion_tool(&tool.name).is_some()) {
-            return Err(SignInError::UnexpectedReply);
+            .collect::<Vec<_>>();
+        if !inventory
+            .iter()
+            .any(|tool| notion_tool(&tool.name).is_some())
+        {
+            return Err(SignInError::NoCompatibleTools);
         }
+        let tools = setup_mcp::checked_shapes(inventory, reviewed_kind)?;
         let account = account(line, token).await?;
         Ok(SignIn { account, tools })
     })

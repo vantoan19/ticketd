@@ -86,12 +86,7 @@ async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
                 tool.name == RESOURCES
                     || calls::supports(&tool.name, &Value::Object((*tool.input_schema).clone()))
                         && atlassian_tool(&tool.name).is_some_and(|reviewed| {
-                            reviewed.kind != ToolKind::Read
-                                || tool
-                                    .annotations
-                                    .as_ref()
-                                    .and_then(|hint| hint.read_only_hint)
-                                    != Some(false)
+                            setup_mcp::compatible_read_hint(tool, reviewed.kind)
                         })
             })
             .collect();

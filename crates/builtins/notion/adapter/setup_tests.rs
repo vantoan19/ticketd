@@ -113,22 +113,33 @@ fn notion_tools(identity_schema: Value) -> Response {
 
 #[tokio::test]
 async fn notion_refuses_sign_in_when_no_public_tool_has_a_usable_schema() {
-    let (result, requests) = fixture_with(
-        &[
-            Response::Initialize,
-            Response::Initialized,
-            Response::NotionTools(json!([
-                {"name":"notion-get-self","inputSchema":{"type":"object"}},
-                {"name":"notion-search","inputSchema":{"type":"object"}},
-                {"name":"notion-get-async-task","inputSchema":{
-                    "type":"object","properties":{"task_id":{"type":"string"}},"required":["task_id"]
-                }}
-            ])),
-            Response::NotionAccount,
-        ],
-        async |mcp, _, key| verify(mcp, key).await,
-    )
-    .await;
-    assert_eq!(result, Err(SignInError::UnexpectedReply));
-    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
+    for include_probe in [true, false] {
+        let mut tools = vec![
+            json!({"name":"notion-get-self","inputSchema":{"type":"object"}}),
+            json!({"name":"notion-search","inputSchema":{"type":"object"}}),
+        ];
+        if include_probe {
+            tools.push(json!({"name":"notion-get-async-task","inputSchema":{
+                "type":"object","properties":{"task_id":{"type":"string"}},"required":["task_id"]
+            }}));
+        }
+        let (result, requests) = fixture_with(
+            &[
+                Response::Initialize,
+                Response::Initialized,
+                Response::NotionTools(json!(tools)),
+            ],
+            async |mcp, _, key| verify(mcp, key).await,
+        )
+        .await;
+        assert_eq!(result, Err(SignInError::NoCompatibleTools));
+        let failure = setup_mcp::check_browser(async { result })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            failure.browser_sign_in_code(),
+            "sign_in_no_compatible_tools"
+        );
+        assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
+    }
 }

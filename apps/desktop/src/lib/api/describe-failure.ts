@@ -148,6 +148,8 @@ function plainCause(
       return "Sign-in was cancelled. Nothing was saved.";
     case "browser_sign_in_timeout":
       return "Sign-in timed out. Start again.";
+    case "sign_in_no_compatible_tools":
+      return "The service offered no compatible tools. Check for a ticketd update or contact your administrator.";
     case "browser_unexpected_reply":
       return "The service couldn’t finish sign-in. Try again.";
     case "keychain_unavailable":
@@ -241,6 +243,7 @@ function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
     case "sign_in_again":
       return "reconnect";
     case "unrecognized":
+    case "sign_in_no_compatible_tools":
     case "connector_damaged":
     case "extension_shutdown_unconfirmed":
     case "extension_registration_changed":
