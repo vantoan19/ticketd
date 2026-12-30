@@ -263,6 +263,7 @@ test("a queued plugin folder request waits for the Chat sign-in dialog to exit",
   );
   const prepare = vi.spyOn(pluginFoldersClient, "prepare").mockResolvedValue({
     id: "harbor-preview",
+    approval_id: "harbor@staged-generation",
     origin,
     folder: {
       name: "harbor",
