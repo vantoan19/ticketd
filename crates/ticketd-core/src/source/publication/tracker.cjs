@@ -45,7 +45,10 @@ function call(name, input) {
       if (!fs.existsSync(id)) fs.writeFileSync(id, input.once);
 
       if (mode() === "refused") return null;
-      const n = mode() === "conflict" || fs.readFileSync(id, "utf8") === input.once ? 1 : 2;
+      const n =
+        mode() === "conflict" || fs.readFileSync(id, "utf8") === input.once
+          ? 1
+          : 2;
       const issue = {
         id: String(n),
         place: input.place,
