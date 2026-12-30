@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render as renderScreen,
@@ -643,7 +644,7 @@ test("a stopped plugin starts review on Cancel and displays only the changes", a
   });
 });
 
-test("removal starts on Cancel, lists impacts, and removes only after confirmation", async () => {
+test("confirmed removal returns to the list before close autofocus", async () => {
   const user = userEvent.setup();
   const preview = {
     name: directory.folder.name,
@@ -706,15 +707,24 @@ test("removal starts on Cancel, lists impacts, and removes only after confirmati
   expect(document.activeElement).toBe(
     reopened.getByRole("button", { name: "Remove plugin" }),
   );
-  await user.keyboard("{Enter}");
-  await waitFor(() =>
+  // Radix delivers close autofocus in a timer after removing the dialog.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      fireEvent.click(reopened.getByRole("button", { name: "Remove plugin" }));
+    });
     expect(invoke).toHaveBeenCalledWith("plugin_folder_remove", {
       confirmation: preview,
-    }),
-  );
-  await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "Open Harbor" })).toBeNull(),
-  );
+    });
+    expect(screen.getByRole("button", { name: "Choose folder…" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove plugin…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Harbor" })).toBeNull();
+  } finally {
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    vi.useRealTimers();
+  }
   await waitFor(() =>
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Choose folder…" }),
