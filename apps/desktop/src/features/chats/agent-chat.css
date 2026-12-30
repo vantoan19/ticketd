@@ -1,3 +1,5 @@
+@import "../../components/ui/surface-roles/chats-agent-chat.css";
+
 /* Saved Agents in a Chat, drawn from the Desktop 73 Agent screens. A Chat with no
    saved Agent matches none of this. */
 
@@ -7,22 +9,16 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: var(--text-conversation);
-  line-height: var(--text-conversation-line);
 }
 .agent-author strong {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-weight: 400;
 }
 .agent-author small {
-  line-height: var(--text-ui-line);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
 }
 .agent-author .chat-turn-time {
   margin-inline-start: auto;
@@ -90,22 +86,12 @@
 /* The disclosure reads as a line of work. Its conversation has its own paper. */
 .agent-exchange {
   min-width: 0;
-  font-size: var(--text-conversation);
-  line-height: var(--text-conversation-line);
 }
 .agent-exchange > summary {
   width: fit-content;
   max-width: 100%;
   padding-inline-end: 8px;
   gap: 6px;
-  color: var(--muted-foreground);
-}
-.agent-exchange > summary:hover {
-  color: var(--foreground);
-}
-.agent-exchange > summary > small {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
 }
 .agent-exchange > summary > svg:last-child {
   flex: none;
@@ -121,54 +107,28 @@
   gap: 14px;
   margin-block-start: 8px;
   padding: 14px 15px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-card);
 }
 .agent-line {
   display: flex;
   gap: 10px;
   min-width: 0;
 }
-.agent-line :is(strong, .agent-line-name) {
-  font-weight: 400;
-}
-.agent-line-name:hover {
-  text-decoration: underline;
-}
 .agent-line small {
-  line-height: var(--text-ui-line);
   margin-inline-start: 8px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
 }
 .agent-line p {
-  color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
 
 /* Several Agents asked at once share a card, with one row each. */
 .agent-exchange[data-many] {
   overflow: hidden;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-card);
 }
 .agent-exchange[data-many] > summary {
   width: 100%;
   min-height: 40px;
   gap: 10px;
   padding: 8px 14px;
-  color: var(--foreground);
-}
-.agent-exchange[data-many] > summary:hover {
-  background: var(--hover);
-}
-.agent-exchange[data-many] > summary > strong {
-  font-weight: 400;
-}
-.agent-exchange[data-many] > summary > small,
-.agent-replied small {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
 }
 .agent-exchange[data-many] > summary > small {
   order: 1;
@@ -237,7 +197,6 @@
   align-items: center;
   gap: 8px;
   padding-block: 6px;
-  background: var(--surface);
 }
 .agent-source > button {
   position: relative;
@@ -248,7 +207,6 @@
   gap: 12px;
   min-width: 0;
   padding: 8px 8px 8px 12px;
-  border-radius: var(--radius-card);
   text-align: start;
 }
 .agent-source > button::before {
@@ -432,13 +390,6 @@
 .agent-issue[data-presentation="advice"] {
   margin-block: 28px 8px;
   padding: 14px 16px 16px;
-  border-radius: var(--radius-panel);
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
-}
-.agent-issue[data-presentation="advice"] .agent-issue-title {
-  font-size: var(--text-conversation);
-  line-height: var(--text-conversation-line);
 }
 .agent-issue[data-presentation="advice"] .agent-issue-title > svg {
   display: none;
@@ -450,7 +401,6 @@
   justify-content: space-between;
   margin-top: 14px;
   padding: 0;
-  border: 0;
 }
 .agent-issue[data-presentation="advice"] .agent-issue-actions > :only-child {
   margin-inline-start: auto;
@@ -486,12 +436,6 @@
   gap: 8px;
   min-height: 46px;
   padding: 9px 16px;
-  color: var(--muted-foreground);
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
-}
-[data-agent-paused] button {
-  color: var(--foreground);
 }
 
 /* The recipient in the composer and in the header. */
@@ -521,20 +465,6 @@
 .chat-new[data-home] .agent-intro h2 {
   margin: 0;
   overflow-wrap: anywhere;
-  font-size: var(--text-entry);
-  font-weight: 400;
-  line-height: var(--text-entry-line);
-  letter-spacing: var(--text-hero-tracking);
-}
-.agent-intro > p {
-  color: var(--muted-foreground);
-  font-size: var(--text-conversation);
-  line-height: var(--text-conversation-line);
-}
-.agent-starts > p {
-  color: var(--muted-foreground);
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
 }
 .agent-starts {
   gap: 0;
@@ -542,18 +472,6 @@
 }
 .agent-starts > p {
   margin-block-end: 4px;
-}
-.agent-starts > [data-slot="button"] {
-  justify-content: flex-start;
-  width: 100%;
-  min-height: 36px;
-  padding-inline: 0 8px;
-  gap: 10px;
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
-}
-.agent-starts > [data-slot="button"] > svg {
-  color: var(--icon-foreground);
 }
 .chat-composer-row > .chat-home-recipient {
   display: inline-flex;

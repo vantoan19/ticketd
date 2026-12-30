@@ -32,13 +32,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-:is(
-  [data-chat-result-row],
-  .chat-result-document > .ui-record-link
-).ui-record-link {
-  text-decoration: none;
-}
-
 button:is(
     [data-chat-result-row],
     .chat-result-document > .ui-record-link
@@ -52,9 +45,10 @@ button:is(
   :is(
     .chat-files-summary,
     .chat-artifact-card,
+    .chat-files .chat-file-main,
     :is([data-chat-result-row], .chat-result-document > .ui-record-link)
   ):focus-visible {
-  outline-offset: -2px;
+  outline-offset: var(--focus-outline-inset);
 }
 
 [data-chat-results]
@@ -84,4 +78,9 @@ button:is(
   font-family: inherit;
   font-size: var(--text-row);
   line-height: var(--text-row-line);
+}
+
+[data-chat-results] .chat-artifact-card {
+  border: 0;
+  border-radius: 0;
 }

@@ -2723,6 +2723,16 @@ button.web-source-pill {
   padding: 0;
   resize: none;
 }
+@media (pointer: coarse) {
+  .chat-option,
+  .chat-option > .ui-input {
+    min-height: var(--target-coarse);
+  }
+
+  .chat-option[data-answer-field] > .chat-option-marker {
+    align-self: center;
+  }
+}
 .chat-option small {
   grid-column: 2;
   white-space: pre-wrap;

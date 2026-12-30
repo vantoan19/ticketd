@@ -64,3 +64,9 @@
     outline-offset: -1px;
   }
 }
+
+@media (hover: hover) {
+  .chat-list-pane:not(:hover, :has(:focus-visible)) [data-chat-list-collapse] {
+    opacity: 0;
+  }
+}

@@ -11,6 +11,10 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ChevronDown } from "@/lib/icons";
+import {
+  requestChoiceIndex,
+  requestModifierHeld,
+} from "@/features/chats/dock-focus";
 import type { PendingRequest } from "@/features/chats/model";
 
 type PickOption = (id: string, origin?: Element | null) => void;
@@ -96,18 +100,10 @@ function MoreGrants({
         aria-label="More ways to allow"
         align="end"
         onKeyDown={(event) => {
-          if (
-            event.altKey ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.nativeEvent.isComposing ||
-            event.repeat ||
-            !/^[1-9]$/.test(event.key)
-          )
-            return;
-          const matching = options.find(
-            ({ index }) => shortcut(index) === event.key,
-          );
+          if (event.repeat || requestModifierHeld(event)) return;
+          const choice = requestChoiceIndex(event.key);
+          if (choice === undefined) return;
+          const matching = options.find(({ index }) => index === choice);
           if (!matching) return;
           event.preventDefault();
           setOpen(false);

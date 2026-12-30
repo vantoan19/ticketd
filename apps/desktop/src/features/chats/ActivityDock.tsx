@@ -58,7 +58,12 @@ import type {
   AnswerDraft,
   QuestionDrafts,
 } from "@/features/chats/question-drafts";
-import { requestChoices as choices } from "@/features/chats/dock-focus";
+import {
+  moveRequestChoice,
+  requestChoiceIndex,
+  requestChoices as choices,
+  requestModifierHeld,
+} from "@/features/chats/dock-focus";
 import { QuestionParts } from "@/features/chats/QuestionParts";
 import { openPart } from "@/features/chats/question-parts";
 import {
@@ -510,26 +515,18 @@ function Request({
         const onCardHead =
           event.target === title.current ||
           event.target === event.currentTarget;
-        if (
-          event.altKey ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.nativeEvent.isComposing
-        )
-          return;
+        if (requestModifierHeld(event)) return;
+        const choiceIndex = requestChoiceIndex(event.key);
         // A question in parts moves through its own rows; from its title or
         // card frame the keys still reach the open part.
         if (parts) {
           if (event.shiftKey || event.repeat) return;
-          const digit = /^[1-9]$/.test(event.key);
           const choice =
-            list[
-              digit ? Number(event.key) - 1 : event.key === "ArrowDown" ? 0 : -1
-            ];
+            list[choiceIndex ?? (event.key === "ArrowDown" ? 0 : -1)];
           if (!onCardHead || !choice) return;
           event.preventDefault();
           choice.focus();
-          if (digit) choice.click();
+          if (choiceIndex !== undefined) choice.click();
           return;
         }
         const at = list.indexOf(event.target as HTMLButtonElement);
@@ -543,11 +540,14 @@ function Request({
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           if (onGrantMenu) return;
           event.preventDefault();
-          const next = at + (event.key === "ArrowDown" ? 1 : -1);
-          if (next >= list.length) onLeave();
-          else list[Math.max(0, next)]?.focus();
-        } else if (/^[1-9]$/.test(event.key)) {
-          const option = request.options[Number(event.key) - 1];
+          moveRequestChoice(
+            list,
+            at,
+            event.key === "ArrowDown" ? 1 : -1,
+            onLeave,
+          );
+        } else if (choiceIndex !== undefined) {
+          const option = request.options[choiceIndex];
           if (!option) return;
           event.preventDefault();
           if (!event.repeat) pick(option.id);

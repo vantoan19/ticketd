@@ -96,6 +96,14 @@
   font-weight: 400;
 }
 
+@media (pointer: coarse) {
+  [data-slot="disclosure"][data-variant="compact-list"]
+    > .ui-disclosure-trigger {
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
+  }
+}
+
 [data-slot="disclosure"][data-variant="compact-list"]
   > .ui-disclosure-trigger:hover {
   background: var(--hover);

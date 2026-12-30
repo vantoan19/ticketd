@@ -1,3 +1,7 @@
+.git-commit-toggle:focus-visible {
+  outline-offset: var(--focus-outline-inset);
+}
+
 /* Shared visual roles for chat Git telemetry, inline commit drawer, and commit receipt cards. */
 
 .chat-git-ahead {
@@ -152,4 +156,8 @@
 .tabs-panel[data-presentation="chat"]
   :is(.git-inspect-bar, .git-commit-drawer) {
   border-bottom-color: transparent;
+}
+
+.git-commit-card + .git-commit-card {
+  border-top: 1px solid var(--hairline);
 }
