@@ -142,7 +142,7 @@ impl Fixture {
         (
             step.chat_id,
             Unattended {
-                agent: agent.id,
+                agent: Some(agent.id),
                 run_id: run.id,
                 model: None,
                 tools,
@@ -3162,7 +3162,7 @@ async fn an_automation_command_identifies_the_saved_agent_and_run() {
     let claims = CallerClaims {
         chat_id: Some(chat_id.clone()),
         run_id: Some(unattended.run_id.clone()),
-        agent_id: Some(unattended.agent.clone()),
+        agent_id: unattended.agent.clone(),
         ..Default::default()
     };
     let run = tokio::spawn({

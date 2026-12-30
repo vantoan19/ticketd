@@ -260,6 +260,8 @@ mockIPC(
         return (payload as { projection?: string } | undefined)?.projection
           ? { items: [], omitted: false }
           : [];
+      case "take_plugin_folder_request":
+        return null;
       case "workspace_change_token":
         return 0;
       case "draft_cutover_pending":

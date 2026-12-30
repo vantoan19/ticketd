@@ -1553,7 +1553,7 @@ async fn closing_kills_a_process_that_stopped_reading_its_input_within_the_bound
 /// An agent that may read files and run `npm test`, on a named model.
 fn reader_that_tests() -> crate::Unattended {
     crate::Unattended {
-        agent: "fixture-agent".into(),
+        agent: Some("fixture-agent".into()),
         run_id: "run-1".into(),
         model: Some("claude-test".into()),
         tools: ticketd_core::AutomationAgentTools {

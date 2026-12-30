@@ -75,7 +75,7 @@ export function TodayChatAttention({
           </p>
         )}
         {first.connector_approval ? (
-          <p className="text-sm">{first.title}</p>
+          <p className="my-1.5 text-sm wrap-anywhere">{first.title}</p>
         ) : (
           <TodayRequest
             request={first}

@@ -28,29 +28,25 @@ async fn process_request(
             "Expected terminal list or a paged terminal read.",
         );
     };
-    let chat_id = &caller.identity().chat_id;
-    let open_workspace = registry.open_workspace_fn();
-    let chat_id_owned = chat_id.to_owned();
-    let owners_result = tokio::task::spawn_blocking(move || {
-        resolve_allowed_owners(&open_workspace, &chat_id_owned)
-    })
-    .await;
+    tokio::task::spawn_blocking(move || answer(&registry, &caller, action))
+        .await
+        .unwrap_or_else(|_| AppReply::error("internal_error", "Could not read terminal output."))
+}
 
-    let allowed_owners = match owners_result {
-        Ok(Ok(owners)) => owners,
-        Ok(Err((code, message))) => {
+fn answer(
+    registry: &TerminalRegistry,
+    caller: &ticketd_chat_host::CallerAdmission,
+    action: TerminalIpcAction,
+) -> AppReply {
+    let chat_id = &caller.identity().chat_id;
+    let allowed_owners = match resolve_allowed_owners(&registry.open_workspace_fn(), chat_id) {
+        Ok(owners) => owners,
+        Err((code, message)) => {
             tracing::debug!(chat_id = %chat_id, error_kind = %code, "denied terminal IPC request");
             return AppReply::error(code, message);
         }
-        Err(_) => {
-            return AppReply::error(
-                "internal_error",
-                "Could not resolve Chat links for terminal access.",
-            );
-        }
     };
-
-    answer_while_admitted(&caller, || match action {
+    answer_while_admitted(caller, || match action {
         TerminalIpcAction::List => {
             let terminals: Vec<TerminalSummary> = registry
                 .list_for_owners(&allowed_owners)
@@ -70,19 +66,13 @@ async fn process_request(
             offset,
             limit,
         } => {
-            let trimmed_id = terminal_id.trim().to_owned();
-            let registry = Arc::clone(registry);
-            let read_result = tokio::task::spawn_blocking(move || {
-                registry.read_agent_output_paged_for_owners(
-                    &trimmed_id,
-                    &allowed_owners,
-                    offset,
-                    limit,
-                )
-            })
-            .await;
-            match read_result {
-                Ok(Ok(page)) => {
+            match registry.read_agent_output_paged_for_owners(
+                terminal_id.trim(),
+                &allowed_owners,
+                offset,
+                limit,
+            ) {
+                Ok(page) => {
                     tracing::debug!(
                         chat_id = %chat_id,
                         action = "read",
@@ -94,7 +84,7 @@ async fn process_request(
                     );
                     reply(page)
                 }
-                Ok(Err(failure)) => {
+                Err(failure) => {
                     tracing::debug!(
                         chat_id = %chat_id,
                         action = "read",
@@ -104,7 +94,6 @@ async fn process_request(
                     );
                     AppReply::error(failure.code, failure.message)
                 }
-                Err(_) => ipc_error("internal_error", "Could not read terminal output."),
             }
         }
     })

@@ -154,7 +154,8 @@ impl ChatHost {
         };
         let current = self.settings(&identity.chat_id).ok_or(Inactive)?;
         if current.settings.run_id != run
-            || Some(current.settings.agent.as_str()) != identity.agent_id.as_deref()
+            || current.settings.agent.is_none()
+            || current.settings.agent != identity.agent_id
         {
             return Err(Inactive);
         }
@@ -184,7 +185,7 @@ impl ChatHost {
         ) else {
             return;
         };
-        if current.settings.run_id == run && current.settings.agent == agent {
+        if current.settings.run_id == run && current.settings.agent.as_deref() == Some(agent) {
             let _ = admission.with_original_stops(|| {
                 current.connector_denial.send_if_modified(|denial| {
                     if denial.is_some() {

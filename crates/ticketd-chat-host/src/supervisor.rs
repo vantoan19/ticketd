@@ -3174,7 +3174,7 @@ impl Supervisor {
                         chat_id: open_chat_id.clone(),
                         participant_id: participant.clone(),
                         run_id: unattended.map(|run| run.run_id.clone()),
-                        agent_id: unattended.map(|run| run.agent.clone()).or(saved_agent),
+                        agent_id: unattended.map_or(saved_agent, |run| run.agent.clone()),
                     },
                 );
                 request.secret = session.as_ref().map(|session| session.secret);
@@ -7839,7 +7839,7 @@ mod tests {
         let (mut supervisor, _) = supervisor(dir.path().join("workspace.sqlite3"));
         supervisor.unattended = Some(UnattendedChat::new(
             crate::Unattended {
-                agent: "fixture-agent".into(),
+                agent: Some("fixture-agent".into()),
                 run_id: "run-1".to_owned(),
                 model: None,
                 tools: ticketd_core::AutomationAgentTools::default(),
@@ -8469,7 +8469,7 @@ mod tests {
         let (mut automation, chat) = supervisor(dir.path().join("workspace.sqlite3"));
         automation.unattended = Some(UnattendedChat::new(
             crate::Unattended {
-                agent: "fixture-agent".into(),
+                agent: Some("fixture-agent".into()),
                 run_id: "run-1".to_owned(),
                 model: None,
                 tools: ticketd_core::AutomationAgentTools {
@@ -9768,7 +9768,7 @@ mod tests {
         )
         .unwrap();
         let settings = crate::Unattended {
-            agent: "fixture-agent".into(),
+            agent: Some("fixture-agent".into()),
             run_id: run.id.clone(),
             model: None,
             tools: agent.settings.tools,

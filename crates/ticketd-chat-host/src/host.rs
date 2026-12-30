@@ -2901,7 +2901,7 @@ mod tests {
         let generation = host.workspace_generation();
         UnattendedChat::new(
             Unattended {
-                agent: "fixture-agent".into(),
+                agent: Some("fixture-agent".into()),
                 run_id: run_id.to_owned(),
                 model: None,
                 tools: AutomationAgentSettings::default().tools,

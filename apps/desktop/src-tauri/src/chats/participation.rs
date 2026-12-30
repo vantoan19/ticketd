@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use ticketd_chat_host::{Activity, ChatHost, HostError, SendMode, StartSettings};
 use ticketd_core::{
-    AgentRequest, ChangeTarget, DiscussionSource, DiscussionSourceKind, FileLocator, FirstMessage,
-    NewAgentRequest, NewChat, NewSelection, TicketStart,
+    AgentRequest, AgentRequestState, ChangeTarget, DiscussionSource, DiscussionSourceKind,
+    FileLocator, FirstMessage, NewAgentRequest, NewChat, NewSelection, TicketStart,
 };
 
 use super::{

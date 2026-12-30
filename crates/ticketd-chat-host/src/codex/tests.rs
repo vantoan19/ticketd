@@ -2448,7 +2448,7 @@ fn terminal_cleanup_is_refused_for_a_turn_a_later_turn_has_replaced_even_when_it
 
 fn unattended(edit_files: bool, use_web: bool) -> crate::Unattended {
     crate::Unattended {
-        agent: "fixture-agent".into(),
+        agent: Some("fixture-agent".into()),
         run_id: "run-1".into(),
         model: Some("gpt-test".into()),
         tools: ticketd_core::AutomationAgentTools {

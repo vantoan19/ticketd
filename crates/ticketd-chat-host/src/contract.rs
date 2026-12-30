@@ -327,8 +327,8 @@ pub struct Unattended {
     /// `ticketd_core::AUTOMATION_RUN_ID_VARIABLE` so the ticketd CLI it runs logs its
     /// writes as an Automation's.
     pub run_id: String,
-    /// The saved Automation Agent this run executes.
-    pub agent: String,
+    /// The saved Automation Agent, absent for a Today helper using an app directly.
+    pub agent: Option<String>,
     /// `None` is the harness's default model.
     pub model: Option<String>,
     /// The agent's switches as saved. Codex reads through its shell, which needs
