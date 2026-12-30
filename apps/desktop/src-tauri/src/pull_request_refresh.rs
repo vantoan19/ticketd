@@ -17,6 +17,7 @@ fn ticket_pull_request_attention(
 
 const CACHE_CHANGED: &str = "pull-request-observations-changed";
 const POLL: Duration = Duration::from_secs(5);
+const WORKSPACE_WAKE_DEBOUNCE: Duration = Duration::from_millis(200);
 
 pub(crate) struct ForegroundTicket {
     reference: Mutex<Option<String>>,
@@ -79,10 +80,23 @@ pub(crate) fn start(app: AppHandle) {
                     wake::IDLE
                 }
             };
-            tokio::select! {
-                Ok(()) = foreground_changed.changed() => {}
-                Ok(()) = workspace_changed.changed() => {}
-                () = tokio::time::sleep(wait) => {}
+            let mut debounced_workspace = false;
+            let wait_sleep = tokio::time::sleep(wait);
+            tokio::pin!(wait_sleep);
+            loop {
+                tokio::select! {
+                    Ok(()) = foreground_changed.changed() => break,
+                    Ok(()) = workspace_changed.changed(), if !debounced_workspace => {
+                        workspace_changed.borrow_and_update();
+                        debounced_workspace = true;
+                        let debounce_deadline =
+                            tokio::time::Instant::now() + WORKSPACE_WAKE_DEBOUNCE;
+                        if wait_sleep.deadline() > debounce_deadline {
+                            wait_sleep.as_mut().reset(debounce_deadline);
+                        }
+                    }
+                    () = &mut wait_sleep => break,
+                }
             }
         }
     });

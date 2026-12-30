@@ -945,6 +945,47 @@ impl Workspace {
             .map(|_| measurement))
     }
 
+    /// Measure the regular files in a managed worktree folder without holding a `Workspace`.
+    /// Callers must verify availability before and re-verify after measuring.
+    pub fn measure_managed_worktree_path(path: &Path) -> crate::WorktreeStorageMeasurement {
+        crate::worktree_storage::measure(path)
+    }
+
+    /// Returns the verified checkout paths for the requested IDs that are currently `Available`.
+    pub fn available_managed_worktree_paths(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, PathBuf>, Error> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        if ids.len() == 1 {
+            let id = ids[0];
+            let mut paths = HashMap::new();
+            if let Some(worktree) = self.managed_worktree(id)?
+                && worktree.availability == WorktreeAvailability::Available
+            {
+                paths.insert(worktree.id, worktree.path);
+            }
+            return Ok(paths);
+        }
+        let id_strings: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+        let ids_json = serde_json::to_string(&id_strings)?;
+        let mut query = self.connection.prepare_cached(&format!(
+            "{RECORDS} WHERE id IN (SELECT value FROM json_each(?1))"
+        ))?;
+        let rows = query
+            .query_map([&ids_json], StoredWorktree::read)?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(query);
+        Ok(self
+            .reconcile_worktree_rows(rows)?
+            .into_iter()
+            .filter(|worktree| worktree.availability == WorktreeAvailability::Available)
+            .map(|worktree| (worktree.id, worktree.path))
+            .collect())
+    }
+
     /// The stable checkout identity attached to a Chat when it was created.
     pub fn chat_worktree_id(&self, chat_id: &str) -> Result<Option<Uuid>, Error> {
         chat_worktree_id(&self.connection, chat_id)
@@ -956,6 +997,13 @@ impl Workspace {
         let rows = query
             .query_map([], StoredWorktree::read)?
             .collect::<Result<Vec<_>, _>>()?;
+        self.reconcile_worktree_rows(rows)
+    }
+
+    fn reconcile_worktree_rows(
+        &self,
+        rows: Vec<WorktreeRow>,
+    ) -> Result<Vec<ManagedWorktree>, Error> {
         if rows.is_empty() {
             return Ok(Vec::new());
         }

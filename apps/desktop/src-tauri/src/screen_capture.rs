@@ -394,5 +394,5 @@ mod tests {
 command_family![
     quick_capture_screenshot,
     quick_capture_screen_permission,
-    quick_capture_open_screen_settings,
+    quick_capture_open_screen_settings: blocking,
 ];

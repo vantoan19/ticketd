@@ -396,18 +396,22 @@ impl<'a> Reader<'a> {
             Some(loader) => loader(&chat.id)?,
             None => Arc::new(self.workspace.chat_snapshot(&chat.id, SUMMARY_ITEMS)?),
         };
-        let mut tracker = Tracker::from_snapshot(&snapshot.items, &snapshot.sub_agents);
-        // A request still waiting keeps its asker, however much history came after it.
-        let outside = live_requests_outside(self.workspace, &chat.id, &live, &snapshot.items)?;
-        for request in &outside {
-            tracker.note(request);
-        }
-        let pending = requests(
-            &snapshot.chat,
-            &live,
-            snapshot.items.iter().chain(&outside),
-            &tracker,
-        );
+        let pending = if live.interactions.is_empty() {
+            HashMap::new()
+        } else {
+            let mut tracker = Tracker::from_snapshot(&snapshot.items, &snapshot.sub_agents);
+            // A request still waiting keeps its asker, however much history came after it.
+            let outside = live_requests_outside(self.workspace, &chat.id, &live, &snapshot.items)?;
+            for request in &outside {
+                tracker.note(request);
+            }
+            requests(
+                &snapshot.chat,
+                &live,
+                snapshot.items.iter().chain(&outside),
+                &tracker,
+            )
+        };
         let facts = Rc::new(Facts {
             requests: pending,
             summary: (self.summarize)(chat, &live)?,
@@ -435,12 +439,14 @@ impl<'a> Reader<'a> {
         // to, before it has written anything: the label names it, not the main agent. A
         // Chat that only a writer's credit brings in is not linked, and its other
         // sub-agents' requests say nothing about this ticket.
-        let writers = match self.writers.remove(ticket_id) {
-            Some(writers) => writers,
+        let writers = match self.writers.get(ticket_id) {
+            Some(writers) => writers.clone(),
             None => {
                 let ticket = BTreeMap::from([(ticket_id.to_owned(), reference.to_owned())]);
                 let mut writers = self.workspace.writing_agents_at_work(&ticket)?;
-                writers.remove(ticket_id).unwrap_or_default()
+                let found = writers.remove(ticket_id).unwrap_or_default();
+                self.writers.insert(ticket_id.to_owned(), found.clone());
+                found
             }
         };
         for agent in writers {
@@ -469,6 +475,13 @@ impl<'a> Reader<'a> {
             }
         }
         for chat_id in linked {
+            if self
+                .live
+                .get(chat_id)
+                .is_none_or(|live| live.interactions.is_empty())
+            {
+                continue;
+            }
             let Some(chat) = self.chats_by_id.get(chat_id).copied() else {
                 continue;
             };
@@ -493,6 +506,14 @@ impl<'a> Reader<'a> {
             .filter(|owner| !self.owners.contains(owner))
             .collect::<Vec<_>>()
         {
+            if native.is_none()
+                && self
+                    .live
+                    .get(chat_id.as_str())
+                    .is_none_or(|live| live.activity == Activity::Idle)
+            {
+                continue;
+            }
             let Some(chat) = self.chats_by_id.get(chat_id.as_str()).copied() else {
                 continue;
             };
@@ -587,12 +608,20 @@ impl<'a> Reader<'a> {
                 }
             }
         }
+        let mut running_writers = BTreeMap::new();
         for (id, reference) in self.workspace.tickets_with_running_writers()? {
+            self.ticket_references
+                .entry(id.clone())
+                .or_insert_with(|| reference.clone());
+            running_writers.insert(id.clone(), reference.clone());
             tickets.insert(id, reference);
         }
         let running_linked_sub_agents = self.workspace.tickets_with_running_linked_sub_agents()?;
         let mut has_running_linked = HashSet::with_capacity(running_linked_sub_agents.len());
         for (id, reference) in running_linked_sub_agents {
+            self.ticket_references
+                .entry(id.clone())
+                .or_insert_with(|| reference.clone());
             has_running_linked.insert(id.clone());
             tickets.insert(id, reference);
         }
@@ -615,11 +644,15 @@ impl<'a> Reader<'a> {
                 }
             }
         }
-        self.writers = if tickets.is_empty() {
-            HashMap::new()
+        let mut writers = if running_writers.is_empty() {
+            HashMap::with_capacity(tickets.len())
         } else {
-            self.workspace.writing_agents_at_work(&tickets)?
+            self.workspace.writing_agents_at_work(&running_writers)?
         };
+        for id in tickets.keys() {
+            writers.entry(id.clone()).or_default();
+        }
+        self.writers = writers;
         let mut all = Vec::new();
         for (id, reference) in tickets {
             let agents = self.agents_in(&id, &reference)?;

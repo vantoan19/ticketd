@@ -237,6 +237,26 @@ struct SyncNameCache<'a> {
     field_options: std::collections::HashMap<String, Option<String>>,
 }
 
+fn hinted_sync_kind(field: &str) -> Option<SyncKind> {
+    let field = field.rsplit_once(':').map_or(field, |(_, name)| name);
+    match field {
+        "project" => Some(SyncKind::Project),
+        "parent" | "duplicate_of" | "blocked_by" | "blocks" | "related" | "discovered"
+        | "ticket_id" | "tickets" => Some(SyncKind::Ticket),
+        "plan" => Some(SyncKind::Plan),
+        "document" | "documents" | "spec" => Some(SyncKind::Document),
+        "status"
+        | "project_status"
+        | "from_status_id"
+        | "to_status_id"
+        | "duplicate_restore_project_status" => Some(SyncKind::ProjectStatus),
+        "assigned_agent" | "agent" => Some(SyncKind::AutomationAgent),
+        "board" => Some(SyncKind::Board),
+        "field" => Some(SyncKind::TicketField),
+        _ => None,
+    }
+}
+
 impl<'a> SyncNameCache<'a> {
     fn new(workspace: &'a Workspace) -> Self {
         Self {
@@ -249,7 +269,7 @@ impl<'a> SyncNameCache<'a> {
     }
 
     /// A value that is another record's GUID reads as that record's label.
-    fn named(&mut self, value: &str) -> String {
+    fn named(&mut self, value: &str, hint: Option<SyncKind>) -> String {
         let guid = value.len() == 36
             && value
                 .bytes()
@@ -260,27 +280,38 @@ impl<'a> SyncNameCache<'a> {
         if let Some(cached) = self.named_records.get(value) {
             return cached.clone();
         }
-        let mut resolved = value.to_owned();
-        for kind in SyncKind::ALL {
-            if let Ok(record) = self.workspace.export_sync_record(kind, value) {
-                resolved = label(&record);
-                break;
-            }
+        let mut resolved = None;
+        if let Some(kind) = hint
+            && let Ok(record) = self.workspace.export_sync_record(kind, value)
+        {
+            resolved = Some(label(&record));
         }
+        let resolved = resolved.unwrap_or_else(|| {
+            for kind in SyncKind::ALL {
+                if Some(kind) == hint {
+                    continue;
+                }
+                if let Ok(record) = self.workspace.export_sync_record(kind, value) {
+                    return label(&record);
+                }
+            }
+            value.to_owned()
+        });
         self.named_records
             .insert(value.to_owned(), resolved.clone());
         resolved
     }
 
-    fn display(&mut self, value: Option<&SyncValue>) -> String {
+    fn display(&mut self, field: &str, value: Option<&SyncValue>) -> String {
+        let hint = hinted_sync_kind(field);
         match value {
             None => String::new(),
-            Some(SyncValue::Text(text)) => self.named(text),
+            Some(SyncValue::Text(text)) => self.named(text, hint),
             Some(SyncValue::Flag(flag)) => if *flag { "Yes" } else { "No" }.into(),
             Some(SyncValue::Number(number)) => number.clone(),
             Some(SyncValue::Set(members)) => members
                 .iter()
-                .map(|member| self.named(member))
+                .map(|member| self.named(member, hint))
                 .collect::<Vec<_>>()
                 .join(", "),
         }
@@ -706,7 +737,7 @@ fn conflict(
                             (SyncKind::Ticket, "status", Some(SyncValue::Set(values))) => {
                                 names.status_name(values)
                             }
-                            _ => names.display(value),
+                            _ => names.display(&field.field, value),
                         },
                     };
                     (text, None)

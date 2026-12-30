@@ -290,7 +290,7 @@ fn invalidate_registry_cache() {
     cache.states = None;
 }
 
-fn cached_engine(
+pub(crate) fn cached_engine(
     registry: &ExtensionRegistry,
 ) -> Result<ticketd_core::source::Engine, ticketd_core::source::SourceError> {
     let registry_ptr = std::ptr::from_ref(registry) as usize;

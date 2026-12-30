@@ -784,6 +784,11 @@ impl Workspace {
         self.read(|workspace| local_saved_repositories(&workspace.connection))
     }
 
+    /// Returns the configured GitHub host names for readiness probing.
+    pub fn github_host_names(&self) -> Result<Vec<String>, Error> {
+        self.read(|workspace| host_names(&workspace.connection))
+    }
+
     /// Checks GitHub CLI readiness for configured hosts and reconciles any legacy rules.
     pub fn github_readiness_with(
         &mut self,

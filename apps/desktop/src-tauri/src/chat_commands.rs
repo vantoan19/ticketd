@@ -255,19 +255,22 @@ pub fn watch_overview(app: &AppHandle) {
         let mut labels = LabelWatch::new(None);
         let mut sub_agent_links = SubAgentLinkWatch::new(None);
         let mut notifier = Notifier::default();
-        let mut project_retry = {
+        // Run startup Project refresh, initial overview bundle, and settled answer recovery
+        // under one blocking closure sharing a single Workspace handle.
+        let startup = {
             let chats = chats.clone();
-            blocking(move || chats.refresh_projects())
-                .await
-                .ok()
-                .and_then(Result::err)
-                .map(|_| Instant::now() + OVERVIEW_INTERVAL)
+            blocking(move || chats.watch_overview_startup()).await.ok()
         };
+        let (projects_result, initial_bundle) = match startup {
+            Some((projects_result, initial_bundle)) => {
+                (Some(projects_result), Some(initial_bundle))
+            }
+            None => (None, None),
+        };
+        let mut project_retry = projects_result
+            .and_then(Result::err)
+            .map(|_| Instant::now() + OVERVIEW_INTERVAL);
         // The first reading sets what is already there; nothing in it is announced.
-        let initial_bundle = {
-            let chats = chats.clone();
-            blocking(move || chats.overview_bundle(true)).await.ok()
-        };
         let sent = if let Some(Ok(bundle)) = &initial_bundle {
             notify(&app, &chats, &mut notifier, &bundle.rows);
             shown = Some((bundle.rows.clone(), bundle.trashed.clone()));
@@ -293,11 +296,6 @@ pub fn watch_overview(app: &AppHandle) {
         let mut sub_link_retry = sub_agent_links
             .retry_due()
             .then(|| Instant::now() + OVERVIEW_INTERVAL);
-        // Answers settle as Chats change; recover any left by a quit once at startup.
-        {
-            let chats = chats.clone();
-            let _ = blocking(move || chats.publish_agent_answers()).await;
-        }
         let mut workspace_wake_deadline: Option<Instant> = None;
         loop {
             // A quiet window that ends is a reason to read again, like a change.

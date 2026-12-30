@@ -1192,7 +1192,7 @@ mod tests;
 command_family![
     open_html_preview,
     close_html_preview,
-    open_html_preview_link,
+    open_html_preview_link: blocking,
     artifact_design,
     open_artifact_preview,
     open_artifact_attempt_preview,

@@ -40,6 +40,13 @@ struct ScheduledPresentation {
     selected: Option<SelectedCredentials>,
     shared_retry_until: Option<Instant>,
     credential_retry_until: HashMap<Fingerprint, Instant>,
+    idle_schedule: Option<IdleSchedule>,
+}
+
+struct IdleSchedule {
+    signature: Candidates,
+    observed_at: DateTime<Utc>,
+    earliest_next_due_at: Option<DateTime<Utc>>,
 }
 
 struct Scope<'a> {
@@ -134,6 +141,24 @@ impl GithubPullRequestRefresher {
         }
         let workspace_id = embedded_attachments::workspace_id(&workspace.connection)?;
         let now = self.now();
+        if foreground.is_none() {
+            let controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(presented) = controls.presented.get(&workspace_id)
+                && let Some(idle) = &presented.idle_schedule
+                && idle.signature == groups
+                && now >= idle.observed_at
+                && idle.earliest_next_due_at.is_none_or(|due| now < due)
+                && github.pull_request_shared_retry_until().is_none()
+                && presented.selected.as_ref().is_none_or(|selected| {
+                    selected.values().all(|fingerprint| {
+                        github.pull_request_retry_until(Some(fingerprint)).is_none()
+                    })
+                })
+            {
+                return Ok(false);
+            }
+        }
+        let idle_signature = foreground.is_none().then(|| groups.clone());
         let mut changed = false;
         let mut selected = SelectedCredentials::new();
         struct ResolvedGroup {
@@ -201,8 +226,11 @@ impl GithubPullRequestRefresher {
         let mut main_cache: Option<rusqlite::Connection> = None;
         let mut fingerprint_groups: Vec<(Fingerprint, Vec<PinRefreshJob>)> = Vec::new();
         let mut fingerprint_index: HashMap<Fingerprint, usize> = HashMap::new();
+        let mut all_credentials_resolved = true;
+        let mut earliest_next_due_at: Option<DateTime<Utc>> = None;
         for group in resolved {
             let Some((scoped, fingerprint)) = group.credential else {
+                all_credentials_resolved = false;
                 continue;
             };
             selected.insert(group.login.clone(), fingerprint);
@@ -221,6 +249,11 @@ impl GithubPullRequestRefresher {
                 let cached = cached_by_key.remove(&key).unwrap_or_default();
                 if self.is_due(&cached, foreground, now) {
                     due.push((!foreground, key, cached));
+                } else if let Some(next_due) = self.next_due_at(&cached, foreground, now) {
+                    earliest_next_due_at = Some(match earliest_next_due_at {
+                        Some(existing) => existing.min(next_due),
+                        None => next_due,
+                    });
                 }
             }
             if due.is_empty() {
@@ -244,6 +277,7 @@ impl GithubPullRequestRefresher {
                 fingerprint_groups.push((fingerprint, vec![job]));
             }
         }
+        let any_due = !fingerprint_groups.is_empty();
 
         if fingerprint_groups.len() == 1 {
             if let (Some(cache_conn), Some((fingerprint, jobs))) =
@@ -381,6 +415,24 @@ impl GithubPullRequestRefresher {
             || presented.credential_retry_until != credential_retry_until;
         presented.shared_retry_until = shared_retry_until;
         presented.credential_retry_until = credential_retry_until;
+        if foreground.is_none()
+            && all_credentials_resolved
+            && !any_due
+            && !changed
+            && !credential_changed
+            && !pause_changed
+            && shared_retry_until.is_none()
+            && presented.credential_retry_until.is_empty()
+            && let Some(signature) = idle_signature
+        {
+            presented.idle_schedule = Some(IdleSchedule {
+                signature,
+                observed_at: now,
+                earliest_next_due_at,
+            });
+        } else {
+            presented.idle_schedule = None;
+        }
         Ok(changed || credential_changed || pause_changed)
     }
 
@@ -434,6 +486,51 @@ impl GithubPullRequestRefresher {
                 && attempted.timestamp_micros() < self.started_at.timestamp_micros();
             before_startup || checked > now || attempted > now || now - checked >= interval
         })
+    }
+
+    fn next_due_at(
+        &self,
+        cached: &CachedWatch,
+        foreground: bool,
+        now: DateTime<Utc>,
+    ) -> Option<DateTime<Utc>> {
+        let observation = cached.observation.as_ref();
+        if observation.is_some_and(|observed| {
+            matches!(
+                observed.state,
+                GithubPullRequestState::Merged | GithubPullRequestState::Closed
+            )
+        }) {
+            return None;
+        }
+        if let Some(retry) = retry_at(cached.problem.as_ref()) {
+            return Some(retry);
+        }
+        let attempted = cached.attempted_at?;
+        let checks_active = observation
+            .and_then(|observed| observed.checks.as_ref())
+            .is_some_and(|checks| {
+                checks.status.is_active()
+                    || checks
+                        .items
+                        .iter()
+                        .any(|check| check.state.status().is_active())
+            });
+        let interval = if foreground && checks_active {
+            FOREGROUND_INTERVAL
+        } else {
+            PULL_REQUEST_BACKGROUND_INTERVAL
+        };
+        let checked = observation
+            .filter(|_| cached.problem.is_none())
+            .map_or(attempted, |observed| observed.last_checked_at);
+        let mut due = checked + interval;
+        if now < self.started_at
+            && attempted.timestamp_micros() < self.started_at.timestamp_micros()
+        {
+            due = due.min(self.started_at);
+        }
+        Some(due)
     }
 
     fn has_budget(&self, fingerprint: Fingerprint, requests: u32) -> bool {
@@ -581,6 +678,15 @@ impl GithubPullRequestRefresher {
         let scoped = self.with_budget(scoped, fingerprint);
         let cache = cache::open(&workspace.connection)?;
         let workspace_id = embedded_attachments::workspace_id(&workspace.connection)?;
+        if let Some(presented) = self
+            .controls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .presented
+            .get_mut(&workspace_id)
+        {
+            presented.idle_schedule = None;
+        }
         let scope = Scope {
             cache: cache::AccountRef::new(&cache, &workspace_id, fingerprint),
             github: &scoped,

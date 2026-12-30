@@ -785,7 +785,7 @@ impl TerminalRegistry {
         let shell_env = Arc::clone(&self.shell_env);
         let launched = tokio::task::spawn_blocking(move || {
             let workspace = open_workspace().map_err(BridgeFailure::from)?;
-            spawn_claimed_pty(&workspace, &spawn_dir, cols, rows, &shell_env)
+            spawn_claimed_pty(workspace, &spawn_dir, cols, rows, &shell_env)
         })
         .await
         .map_err(|error| BridgeFailure::plain(&error.to_string()))??;
@@ -987,7 +987,7 @@ impl TerminalRegistry {
         let shell_env = Arc::clone(&self.shell_env);
         let launched = tokio::task::spawn_blocking(move || {
             let workspace = open_workspace().map_err(BridgeFailure::from)?;
-            spawn_claimed_pty(&workspace, &spawn_dir, cols, rows, &shell_env)
+            spawn_claimed_pty(workspace, &spawn_dir, cols, rows, &shell_env)
         })
         .await
         .map_err(|error| BridgeFailure::plain(&error.to_string()))??;
@@ -1407,7 +1407,7 @@ struct LaunchedPty {
 }
 
 fn spawn_claimed_pty(
-    workspace: &Workspace,
+    workspace: WorkspaceGuard,
     folder: &Path,
     cols: u16,
     rows: u16,
@@ -1416,6 +1416,7 @@ fn spawn_claimed_pty(
     let (admitted_folder, worktree_use) = workspace
         .admit_managed_worktree_terminal(folder)
         .map_err(BridgeFailure::from)?;
+    drop(workspace);
     let marker = worktree_use
         .as_ref()
         .map(ManagedWorktreeUse::prepare_terminal_child)
