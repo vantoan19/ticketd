@@ -1273,10 +1273,11 @@ function Conversation({
   );
   const { links, commands: reportedCommands } = chat;
   const agentParts = useAgentChatParts(chat, all, chatAgents, homeAgentId);
+  const allRoot = textDeltaRoot(all);
   const rawAddressed = useMemo(() => {
-    const next = addressedItems(all, recipientsByMessage(chatAgents));
+    const next = addressedItems(allRoot, recipientsByMessage(chatAgents));
     return next.size === 0 ? EMPTY_ADDRESSED : next;
-  }, [all, chatAgents]);
+  }, [allRoot, chatAgents]);
   const [stableAddressed, setStableAddressed] = useState(EMPTY_ADDRESSED);
   const addressed = sameAddressed(stableAddressed, rawAddressed)
     ? stableAddressed

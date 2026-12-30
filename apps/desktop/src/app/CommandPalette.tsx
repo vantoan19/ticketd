@@ -18,7 +18,7 @@ import {
   DocumentNavigation,
   PlanNavigation,
 } from "@/features/documents/navigation";
-import { usePlanProgress } from "@/features/plans/plan-reads";
+import { usePlanProgress } from "@/features/plans/plan-progress-read";
 import type { PlanCounts } from "@/lib/api/plans";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
 import {

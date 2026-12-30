@@ -48,7 +48,6 @@ import {
   useFiltersMenu,
   type FiltersMenuState,
 } from "@/features/tickets/filters-menu";
-import { SourceFilter, SourceRefresh } from "@/features/tickets/SourceFilter";
 import { TicketList } from "@/features/tickets/TicketList";
 import { LazyTicketBoard } from "./LazyTicketBoard";
 import { TicketLayoutAnchor } from "./TicketLayoutAnchor";
@@ -75,6 +74,16 @@ const EMPTY_SELECTION: string[] = [];
 const LazyBulkControls = lazyView(() =>
   import("@/features/tickets/BulkControls").then(
     (module) => module.BulkControls,
+  ),
+);
+const LazySourceFilter = lazyView(() =>
+  import("@/features/tickets/SourceFilter").then(
+    (module) => module.SourceFilter,
+  ),
+);
+const LazySourceRefresh = lazyView(() =>
+  import("@/features/tickets/SourceFilter").then(
+    (module) => module.SourceRefresh,
   ),
 );
 
@@ -763,7 +772,7 @@ function TicketListBody({
                 />
               )}
               {configuredSources.length > 0 && (
-                <SourceRefresh
+                <LazySourceRefresh
                   providers={configuredSources}
                   state={sourceRefresh}
                   tickets={tickets}
@@ -827,7 +836,7 @@ function TicketListBody({
         <>
           {!trash && (configuredSources.length > 0 || source !== "all") && (
             <>
-              <SourceFilter
+              <LazySourceFilter
                 value={source}
                 onChange={setSource}
                 counts={sourceCounts}

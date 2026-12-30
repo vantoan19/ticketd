@@ -25,12 +25,7 @@ export { withCurrent } from "./read-state";
 export { useWrote } from "./use-wrote";
 export { usePrime } from "./use-prime";
 export { useReplaced } from "./use-replaced";
-export {
-  attachmentLinkRead,
-  attachmentWorkspaceRead,
-  ticketRead,
-  ticketTagVocabularyRead,
-} from "./reads";
+export { ticketRead, ticketTagVocabularyRead } from "./reads";
 export { pollWorkspaceChanges } from "./change-signal";
 export type { ChangeSignal } from "./change-signal";
 /** The next value, with every part that reads the same keeping its old object. */

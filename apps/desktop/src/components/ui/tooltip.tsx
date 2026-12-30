@@ -46,6 +46,7 @@ function TooltipProvider({
   disableHoverableContent = true,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
+  React.useEffect(trackNavigationKeys, []);
   return (
     <ProviderMounted value={true}>
       <TooltipPrimitive.Provider
@@ -128,11 +129,73 @@ function inDialog(node: Element) {
   return !!node.closest('[role="dialog"], [role="alertdialog"]');
 }
 
+// Shared DOM mutation tracker so 120Hz tooltip pointermove checks are O(1)
+// when no DOM mutations occurred, instead of running querySelectorAll(OVERLAY)
+// on every mouse movement.
+let overlayObserver: MutationObserver | null = null;
+let observedBody: HTMLElement | null = null;
+let overlayCacheValid = false;
+let cachedOverlays: Element[] = [];
+const openTooltipListeners = new Set<() => void>();
+
+function ensureOverlayObserver(): MutationObserver | null {
+  if (
+    typeof document === "undefined" ||
+    typeof MutationObserver === "undefined" ||
+    !document.body
+  ) {
+    return null;
+  }
+  if (overlayObserver && observedBody === document.body) {
+    return overlayObserver;
+  }
+  overlayObserver?.disconnect();
+  overlayCacheValid = false;
+  observedBody = document.body;
+  overlayObserver = new MutationObserver(() => {
+    overlayCacheValid = false;
+    if (openTooltipListeners.size > 0) {
+      for (const listener of openTooltipListeners) listener();
+    }
+  });
+  overlayObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["role", "data-radix-popper-content-wrapper"],
+  });
+  return overlayObserver;
+}
+
+function currentOverlays(): readonly Element[] {
+  if (typeof document === "undefined") return [];
+  const observer = ensureOverlayObserver();
+  if (!observer) {
+    return Array.from(document.querySelectorAll(OVERLAY));
+  }
+  // Catch synchronous DOM mutations in the same tick before microtasks flush.
+  if (overlayCacheValid && observer.takeRecords().length > 0) {
+    overlayCacheValid = false;
+    if (openTooltipListeners.size > 0) {
+      queueMicrotask(() => {
+        for (const listener of openTooltipListeners) listener();
+      });
+    }
+  }
+  if (!overlayCacheValid) {
+    cachedOverlays = Array.from(document.querySelectorAll(OVERLAY));
+    overlayCacheValid = true;
+  }
+  return cachedOverlays;
+}
+
 function coveredByOverlay(trigger: Element | null) {
-  if (typeof document === "undefined") return false;
-  return Array.from(document.querySelectorAll(OVERLAY)).some(
-    (overlay) => !trigger || !overlay.contains(trigger),
-  );
+  const overlays = currentOverlays();
+  if (overlays.length === 0) return false;
+  for (const overlay of overlays) {
+    if (!trigger || !overlay.contains(trigger)) return true;
+  }
+  return false;
 }
 
 /**
@@ -219,7 +282,6 @@ function Tooltip({
     if (!node) setOpen(false);
     trigger.current = node;
   }, []);
-  React.useEffect(trackNavigationKeys, []);
   React.useEffect(() => {
     const anchor = trigger.current;
     if (!anchor || !focusTarget || disabled || empty) return;
@@ -247,12 +309,16 @@ function Tooltip({
   }, [disabled, empty, focusTarget, measure]);
   React.useEffect(() => {
     if (!open) return;
-    const observer = new MutationObserver(() => {
-      if (!trigger.current?.isConnected || coveredByOverlay(trigger.current))
+    ensureOverlayObserver();
+    const check = () => {
+      if (!trigger.current?.isConnected || coveredByOverlay(trigger.current)) {
         setOpen(false);
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-    return () => observer.disconnect();
+      }
+    };
+    openTooltipListeners.add(check);
+    return () => {
+      openTooltipListeners.delete(check);
+    };
   }, [open]);
 
   if (empty) return children;

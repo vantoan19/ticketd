@@ -1,24 +1,20 @@
-import { WorkflowNavigation } from "@/features/workflow/navigation";
-import { useContext, useRef, useState, type ReactElement } from "react";
+import { useCallback, useState, type ReactElement } from "react";
+import { lazyView } from "@/app/lazy-view";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
-import {
-  focusableRecordTarget,
-  openRecordTarget,
-} from "@/lib/context-menu-policy";
-import { useChatRequests } from "@/features/chats/chat-contexts";
-import { requestNewTicket } from "@/features/tickets/new-ticket-request";
-import { allowRemoval } from "@/lib/removal-guard";
-import { useCopy } from "@/components/ui/use-copy";
-import { useStatusLine } from "@/components/ui/use-status-line";
 import type { Project } from "@/lib/api/client";
-import { describeFailure } from "@/lib/api/describe-failure";
-import { workspaceClient } from "@/lib/api/workspace";
-import { fileManagerName } from "@/lib/platform";
-import { SettingsNavigation } from "@/lib/settings-navigation";
-import { SidebarContext } from "@/components/ui/use-sidebar";
-import { ProjectActionRows } from "./ProjectActionRows";
-import { LazyProjectFormDialog } from "./LazyProjectFormDialog";
-import { useProjectLifecycle } from "./useProjectLifecycle";
+import type { ProjectMenuAction } from "./ProjectSidebarMenuBody";
+
+const LazyProjectSidebarMenuBody = lazyView(() =>
+  import("./ProjectSidebarMenuBody").then(
+    (module) => module.ProjectSidebarMenuBody,
+  ),
+);
+
+const LazyProjectSidebarMenuHost = lazyView(() =>
+  import("./ProjectSidebarMenuBody").then(
+    (module) => module.ProjectSidebarMenuHost,
+  ),
+);
 
 /**
  * A sidebar Project item that opens the Project's shared actions on
@@ -44,117 +40,42 @@ export function ProjectSidebarMenu({
   newTicketDisabledReason?: string | null;
   children: ReactElement;
 }) {
-  const statusLine = useStatusLine();
-  const { copy } = useCopy();
-  const { requestChat } = useChatRequests();
-  const openSettings = useContext(SettingsNavigation);
-  const openWorkflow = useContext(WorkflowNavigation);
-  const sidebar = useContext(SidebarContext);
-  const lifecycle = useProjectLifecycle(onChange, onCommitted);
-  const lastArchive = useRef(0);
-  const anchor = useRef<HTMLElement | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [editMounted, setEditMounted] = useState(false);
-  const archived = Boolean(project.archived);
-  const checkout = project.path || project.paths[0];
-  const reveal = () =>
-    void workspaceClient.reveal(checkout ?? "").catch((reason: unknown) => {
-      const failure = describeFailure(
-        reason,
-        `show it in ${fileManagerName()}`,
-      );
-      statusLine.show({
-        tone: "error",
-        message: `${failure.title}. ${failure.sentence}`,
-        details: failure.details,
-        ...(failure.action === "retry" && {
-          action: { label: "Retry", run: reveal },
-        }),
-      });
-    });
+  const [activated, setActivated] = useState(false);
+  const [pendingAction, setPendingAction] = useState<ProjectMenuAction | null>(
+    null,
+  );
+  const clearAction = useCallback(() => setPendingAction(null), []);
+
   return (
     <>
       <ContextMenuTarget
         label={`${project.name} actions`}
         selected={active}
+        onOpenChange={(next) => {
+          if (next) {
+            void LazyProjectSidebarMenuBody.preload().catch(() => {});
+            void LazyProjectSidebarMenuHost.preload().catch(() => {});
+            setActivated(true);
+          }
+        }}
         menu={() => (
-          <ProjectActionRows
-            actions={{
-              open: { run: onOpen, key: true },
-              showInFinder: {
-                run: reveal,
-                ...(!checkout && { reason: "No checkout is registered." }),
-              },
-              ...(!archived && {
-                newTicket: {
-                  run: () =>
-                    void requestNewTicket({ body: "", project: project.id }),
-                  ...(newTicketDisabledReason && {
-                    reason: newTicketDisabledReason,
-                  }),
-                },
-                newChat: () =>
-                  requestChat({
-                    kind: "new",
-                    start: {
-                      project: {
-                        kind: "project",
-                        id: project.id,
-                        title: project.name,
-                      },
-                      folder: checkout ?? null,
-                    },
-                  }),
-                edit: () => {
-                  anchor.current = openRecordTarget();
-                  setEditMounted(true);
-                  setEditing(true);
-                },
-                ...(openSettings && {
-                  instructions: () =>
-                    openSettings("instructions", { projectId: project.id }),
-                }),
-                ...(openWorkflow && {
-                  workflow: () => {
-                    // The menu row is no sidebar button: close the narrow sheet here.
-                    sidebar?.setOpenMobile(false);
-                    openWorkflow(project.id);
-                  },
-                }),
-              }),
-              copyId: () =>
-                void copy("Project ID", project.id).then((done) =>
-                  statusLine.show(
-                    done
-                      ? { message: `Copied the project ID of ${project.name}` }
-                      : {
-                          tone: "error",
-                          message:
-                            "Couldn't copy the project ID. Your clipboard refused it.",
-                        },
-                  ),
-                ),
-              archive: {
-                archived,
-                run: () => {
-                  if (!archived && !allowRemoval(lastArchive)) return;
-                  void lifecycle.change(project, !archived);
-                },
-              },
-            }}
+          <LazyProjectSidebarMenuBody
+            project={project}
+            onOpen={onOpen}
+            newTicketDisabledReason={newTicketDisabledReason}
+            onAction={setPendingAction}
           />
         )}
       >
         {children}
       </ContextMenuTarget>
-      {editMounted && (
-        <LazyProjectFormDialog
-          open={editing}
+      {activated && (
+        <LazyProjectSidebarMenuHost
           project={project}
-          onOpenChange={setEditing}
-          onExitComplete={() => setEditMounted(false)}
-          resolveReturnFocus={() => focusableRecordTarget(anchor.current)}
-          onSaved={() => void onChange()}
+          onChange={onChange}
+          onCommitted={onCommitted}
+          pendingAction={pendingAction}
+          onClearAction={clearAction}
         />
       )}
     </>

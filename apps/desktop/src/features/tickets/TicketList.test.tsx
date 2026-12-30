@@ -9,7 +9,8 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import type { Project, Ticket } from "@/lib/api/client";
 import type { Entry } from "@/lib/api/inbox";
 import type { PlanChoice } from "./ticket-actions-support";
@@ -29,6 +30,9 @@ import {
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 const rowDraws = vi.hoisted(() => [] as string[]);
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 vi.mock("@tauri-apps/api/core", () => bridge);
 vi.mock("./TicketContextTarget", async (original) => {
   const actual = await original<typeof import("./TicketContextTarget")>();

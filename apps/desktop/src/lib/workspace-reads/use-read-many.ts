@@ -17,6 +17,33 @@ export type BatchedRead<V> = {
   readonly pollWhile?: (value: unknown) => boolean;
 };
 
+function createStableValueCache<V>() {
+  let prevIds: readonly string[] = [];
+  let prevValues: readonly (V | null | undefined)[] = [];
+  let prevFn: (id: string) => V | null | undefined = () => undefined;
+  return (
+    ids: readonly string[],
+    queries: readonly { data?: V | null | undefined }[],
+  ) => {
+    const changed =
+      ids.length !== prevIds.length ||
+      ids.some(
+        (id, index) =>
+          id !== prevIds[index] ||
+          !Object.is(queries[index]?.data, prevValues[index]),
+      );
+    if (changed) {
+      prevIds = ids;
+      prevValues = ids.map((_, index) => queries[index]?.data);
+      const byId = new Map<string, V | null | undefined>(
+        ids.map((id, index) => [id, prevValues[index]]),
+      );
+      prevFn = (id: string) => byId.get(id);
+    }
+    return prevFn;
+  };
+}
+
 /** Each ID owns one cache entry. Fetches started together share the native batch. */
 export function useReadMany<V>(
   spec: BatchedRead<V> | ReadSpec<string, V>,
@@ -59,34 +86,10 @@ export function useReadMany<V>(
     () => new Map(unique.map((id, index) => [id, queries[index]] as const)),
     [unique, queries],
   );
-  // Keep `.value` referentially stable while underlying query data entries are unchanged.
-  const [stableData, setStableData] = useState<{
-    ids: readonly string[];
-    values: readonly (V | null | undefined)[];
-    value: (id: string) => V | null | undefined;
-  }>(() => {
-    const values = unique.map((_, index) => queries[index]?.data);
-    const byId = new Map<string, V | null | undefined>(
-      unique.map((id, index) => [id, values[index]]),
-    );
-    return { ids: unique, values, value: (id: string) => byId.get(id) };
-  });
-  const dataChanged =
-    unique.length !== stableData.ids.length ||
-    unique.some(
-      (id, index) =>
-        id !== stableData.ids[index] ||
-        !Object.is(queries[index]?.data, stableData.values[index]),
-    );
-  let valueFn = stableData.value;
-  if (dataChanged) {
-    const values = unique.map((_, index) => queries[index]?.data);
-    const byId = new Map<string, V | null | undefined>(
-      unique.map((id, index) => [id, values[index]]),
-    );
-    valueFn = (id: string) => byId.get(id);
-    setStableData({ ids: unique, values, value: valueFn });
-  }
+  // Keep `.value` referentially stable while underlying query data entries are unchanged,
+  // without triggering a synchronous re-render via render-time setState.
+  const [resolveValueFn] = useState(() => createStableValueCache<V>());
+  const valueFn = resolveValueFn(unique, queries);
   const current = useCallback(
     (id: string) => {
       const entry = outcomes.get(id);

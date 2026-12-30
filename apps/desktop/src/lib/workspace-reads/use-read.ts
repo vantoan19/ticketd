@@ -36,27 +36,27 @@ export function useRead<A, V>(
   const skipped = args === skip;
   const enabled = !skipped && visible && active;
   // Properties are tracked: a view re-renders only for the ones it reads here.
-  const isPrimitive =
-    args === undefined ||
-    args === null ||
-    args === skip ||
-    typeof args !== "object";
-  const primitiveKey = useMemo(() => {
-    if (!isPrimitive) return null;
+  // Memoize by (spec, args) identity so primitives and memoized arg objects
+  // skip repeated JSON.stringify + JSON.parse on re-renders.
+  const keyCache = useMemo(() => {
+    const isPrimitive =
+      args === undefined ||
+      args === null ||
+      args === skip ||
+      typeof args !== "object";
     const key = readKey(spec, args);
     return {
+      isPrimitive,
       identity: JSON.stringify(key),
-      queryKey: key as unknown[],
+      primitiveQueryKey: isPrimitive ? (key as unknown[]) : null,
     };
-  }, [isPrimitive, spec, args]);
-  const identity = primitiveKey
-    ? primitiveKey.identity
-    : JSON.stringify(readKey(spec, args));
+  }, [spec, args]);
+  const identity = keyCache.identity;
   const parsedKey = useMemo(
-    () => (primitiveKey ? null : (JSON.parse(identity) as unknown[])),
-    [primitiveKey, identity],
+    () => (keyCache.isPrimitive ? null : (JSON.parse(identity) as unknown[])),
+    [keyCache.isPrimitive, identity],
   );
-  const queryKey = primitiveKey ? primitiveKey.queryKey : parsedKey!;
+  const queryKey = keyCache.primitiveQueryKey ?? parsedKey!;
   const lastReady = useRef<string | null>(null);
   const placeholderData = useKeepPreviousPlaceholder(
     reads,

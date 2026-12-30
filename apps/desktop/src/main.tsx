@@ -1,9 +1,6 @@
 import "./desktop.css";
-import { StrictMode, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
-import { windowClient } from "@/lib/api/window";
+import { windowBoot } from "@/lib/api/window-boot";
 import { installErrorReporter } from "@/lib/error-report";
-import { installWidthQueries } from "@/lib/width-queries";
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("Missing application root");
@@ -66,22 +63,11 @@ if (isQuickCaptureWindow) {
     root.append(wrap);
   };
   try {
-    const [{ QuickCaptureApp }, { MotionProvider }] = await Promise.all([
+    const [{ mountComponent }, { QuickCaptureApp }] = await Promise.all([
+      import("@/app/boot-mount"),
       import("@/features/quick-capture/QuickCaptureApp"),
-      import("@/components/ui/motion"),
     ]);
-    createRoot(root, {
-      onUncaughtError(error) {
-        errors.report(error);
-        console.error(error);
-      },
-    }).render(
-      <StrictMode>
-        <MotionProvider>
-          <QuickCaptureApp />
-        </MotionProvider>
-      </StrictMode>,
-    );
+    mountComponent(root, errors, QuickCaptureApp);
   } catch (error) {
     errors.report(error);
     console.error(error);
@@ -89,51 +75,38 @@ if (isQuickCaptureWindow) {
   }
 } else if (isScratchBrowserWindow && windowLabel) {
   try {
-    const [{ ScratchBrowserApp }, { MotionProvider }] = await Promise.all([
+    const [{ mountScratchBrowser }, { ScratchBrowserApp }] = await Promise.all([
+      import("@/app/boot-mount"),
       import("@/features/tabs/browser/ScratchBrowserApp"),
-      import("@/components/ui/motion"),
     ]);
-    createRoot(root, {
-      onUncaughtError(error) {
-        errors.report(error);
-        console.error(error);
-      },
-    }).render(
-      <StrictMode>
-        <MotionProvider>
-          <ScratchBrowserApp
-            windowLabel={windowLabel}
-            initialUrl={
-              new URLSearchParams(window.location.search).get("url") ?? ""
-            }
-            onTitleChange={(title) => void windowClient.setTitle(title)}
-          />
-        </MotionProvider>
-      </StrictMode>,
-    );
+    mountScratchBrowser(root, errors, ScratchBrowserApp, {
+      windowLabel,
+      initialUrl: new URLSearchParams(window.location.search).get("url") ?? "",
+      onTitleChange: (title: string) => void windowBoot.setTitle(title),
+    });
   } catch (error) {
     errors.report(error);
     console.error(error);
   }
   // Reveal even if the page failed to load, so the window is never left invisible.
-  void windowClient.reveal();
+  void windowBoot.reveal();
 } else {
   // The boot module: public/theme.js has painted the stored theme, so the window
   // shows now, while the application's modules load.
-  void windowClient.show();
+  void windowBoot.show();
   // Wait for theme.js pre-reveal IPC (including workspace_needs_upgrade) alongside
   // bundle imports so React mounts knowing whether Frame 1 opened in Launch or Upgrade mode.
   const [
+    { installWidthQueries, mountComponent, mountMainShell },
     { App },
-    { MotionProvider },
     { ChatClientContext },
     { createHostChatClient },
     { DraftRecoveryProvider },
     { AppWebLinkProvider },
     { showAnswersByFrame },
   ] = await Promise.all([
+    import("@/app/boot-mount"),
     import("@/app/App"),
-    import("@/components/ui/motion"),
     import("@/features/chats/client-core"),
     import("@/features/chats/host-client"),
     import("@/lib/draft-recovery"),
@@ -144,63 +117,40 @@ if (isQuickCaptureWindow) {
     showStartupFailure();
     throw error;
   });
-  void windowClient.booted();
+  void windowBoot.booted();
   showAnswersByFrame();
   // The large panes' breakpoints, measured instead of container-queried (dialogs
   // portal outside the root, so the whole body).
   installWidthQueries(document.body);
-  const applicationRoot = createRoot(root, {
-    // React reports an error nothing caught here instead of to the window.
-    onUncaughtError(error) {
-      errors.report(error);
-      console.error(error);
-    },
-  });
-
-  /** Every way the app starts renders inside the one motion provider. */
-  const render = (children: ReactNode) => {
-    applicationRoot.render(
-      <StrictMode>
-        <MotionProvider>{children}</MotionProvider>
-      </StrictMode>,
-    );
-  };
 
   if (import.meta.env.DEV && window.location.hash === "#plate-prototype") {
     void import("@/features/markdown/PlatePrototype").then(
-      ({ PlatePrototype }) => render(<PlatePrototype />),
+      ({ PlatePrototype }) => mountComponent(root, errors, PlatePrototype),
     );
   } else if (import.meta.env.DEV && window.location.hash === "#chat-fixtures") {
     // The Chat screens over in-memory fixtures; no harness is started.
-    void Promise.all([
-      import("@/features/chats/fixtures"),
-      import("@/features/chats/client-core"),
-    ]).then(([{ fixtureChatClient }, { ChatClientContext }]) => {
-      render(
-        <DraftRecoveryProvider>
-          <ChatClientContext value={fixtureChatClient()}>
-            <App />
-          </ChatClientContext>
-        </DraftRecoveryProvider>,
-      );
+    void import("@/features/chats/fixtures").then(({ fixtureChatClient }) => {
+      mountMainShell(root, errors, {
+        App,
+        DraftRecoveryProvider,
+        ChatClientContext,
+        chatClient: fixtureChatClient(),
+      });
     });
   } else if ("__TAURI_INTERNALS__" in window) {
     // Inside the desktop shell the backend owns Chat; elsewhere Chat reads as off.
-    render(
-      <DraftRecoveryProvider>
-        <ChatClientContext value={createHostChatClient()}>
-          <AppWebLinkProvider>
-            <App />
-          </AppWebLinkProvider>
-        </ChatClientContext>
-      </DraftRecoveryProvider>,
-    );
+    mountMainShell(root, errors, {
+      App,
+      DraftRecoveryProvider,
+      ChatClientContext,
+      chatClient: createHostChatClient(),
+      AppWebLinkProvider,
+    });
   } else {
-    render(
-      <DraftRecoveryProvider>
-        <App />
-      </DraftRecoveryProvider>,
-    );
+    mountMainShell(root, errors, {
+      App,
+      DraftRecoveryProvider,
+    });
   }
 }
 

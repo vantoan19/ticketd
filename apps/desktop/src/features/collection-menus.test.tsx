@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import {
@@ -27,6 +28,10 @@ import { ProjectActionRows } from "@/features/projects/ProjectActionRows";
 import { ProjectSidebarMenu } from "@/features/projects/ProjectSidebarMenu";
 import type { Project } from "@/lib/api/client";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 afterEach(cleanup);
 

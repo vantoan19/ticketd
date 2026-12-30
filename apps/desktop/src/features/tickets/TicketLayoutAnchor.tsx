@@ -1,9 +1,14 @@
 import { Component, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { lazyView } from "@/app/lazy-view";
 import { Badge } from "@/components/ui/badge";
 import { Reference } from "@/components/ui/reference";
 import { spring } from "@/lib/motion-tokens";
-import { FlightCard, type Flight } from "./board-motion";
+import type { Flight } from "./board-motion";
+
+const LazyFlightCard = lazyView(() =>
+  import("./board-motion").then((module) => module.FlightCard),
+);
 
 type Props = {
   pane: RefObject<HTMLElement | null>;
@@ -124,12 +129,12 @@ export class TicketLayoutAnchor extends Component<Props, State> {
     const { reference, visible } = this.props;
     if (!flight || !visible || reference !== flight.reference) return null;
     return createPortal(
-      <FlightCard flight={flight} onLand={this.land}>
+      <LazyFlightCard flight={flight} onLand={this.land}>
         <Badge variant="record">
           <Reference>{flight.reference}</Reference>
           <span className="truncate">{flight.title}</span>
         </Badge>
-      </FlightCard>,
+      </LazyFlightCard>,
       document.body,
     );
   }

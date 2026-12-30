@@ -1,4 +1,4 @@
-import { attachments } from "@/lib/api/attachments";
+import { readWorkspaceId } from "@/lib/api/workspace-id";
 import {
   readReviewRestorations,
   hasReviewRestorations,
@@ -36,7 +36,11 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import { waitingChats, needsYou, sameTransition } from "./inboxModel";
+import {
+  waitingChats,
+  needsYou,
+  sameTransition,
+} from "./inbox-attention-model";
 
 type TicketRead = {
   entries: Entry[];
@@ -135,9 +139,7 @@ async function readTicket(
     ),
   );
   if (canPruneRestorations()) pruneEmptyReviewRestorations();
-  const workspaceId = hasReviewRestorations()
-    ? await attachments.workspaceId()
-    : null;
+  const workspaceId = hasReviewRestorations() ? await readWorkspaceId() : null;
   const saved = workspaceId ? readReviewRestorations(workspaceId) : [];
   const currentTransitions = new Map(
     attention.reviews.map(({ reference, current_review_transition }) => [
@@ -444,7 +446,7 @@ export function InboxAttentionProvider({
         throw new Error(
           "The Ticket changed again. Reload the Inbox before retrying Undo.",
         );
-      const workspaceId = await attachments.workspaceId();
+      const workspaceId = await readWorkspaceId();
       const saved = readReviewRestorations(workspaceId).filter(
         (item) => item.id !== entry.id,
       );

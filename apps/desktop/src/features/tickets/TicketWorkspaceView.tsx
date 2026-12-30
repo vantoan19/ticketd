@@ -22,6 +22,7 @@ import { lazyView } from "@/app/lazy-view";
 import { useVisited } from "@/hooks/use-visited";
 import type { PlanOverviewPane } from "@/features/plans/PlanOverview";
 import { usePreferences } from "@/lib/preferences";
+import { useSteady } from "@/lib/steady";
 import { preloadPlansLazy } from "@/lib/api/plans";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
 import {
@@ -404,58 +405,58 @@ function TicketOnlyWorkspaceView({
     (selected !== null || (detailLeaving && leaving.from === "split"));
 
   // The document owns J/K and Escape unless editing or an overlay owns them.
+  const onWorkspaceKey = useSteady((event: KeyboardEvent) => {
+    const target = event.target;
+    const inDetail =
+      target instanceof HTMLElement && Boolean(target.closest("#detail"));
+    const inBeside =
+      target instanceof HTMLElement && Boolean(target.closest("#beside"));
+    const escapeAnywhere =
+      event.key === "Escape" &&
+      (listless || expanded || peek || besideOpen) &&
+      target instanceof HTMLElement &&
+      (target === document.body ||
+        Boolean(workspaceRef.current?.contains(target)));
+    if (
+      !["Escape", "j", "k"].includes(event.key) ||
+      (listless && event.key !== "Escape") ||
+      event.defaultPrevented ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.isComposing ||
+      (event.repeat && event.key === "Escape") ||
+      !(target instanceof HTMLElement) ||
+      (!inDetail &&
+        !(event.key === "Escape" && (inBeside || escapeAnywhere))) ||
+      target.isContentEditable ||
+      target.closest(
+        'input, textarea, select, [role=combobox], [role=menu]:not([data-state="closed"], [data-state="closed"] *), [role=dialog]:not([data-state="closed"], [data-state="closed"] *), [role=alertdialog]:not([data-state="closed"], [data-state="closed"] *), [data-slot=popover-content]:not([data-state="closed"], [data-state="closed"] *)',
+      ) ||
+      (event.key === "Escape" &&
+        Boolean(
+          workspaceRef.current?.querySelector(
+            ".detail-content:not([hidden], [data-leaving]) .ticket-editor[data-ticket-editing-body]",
+          ),
+        ) &&
+        !document.querySelector(
+          '[role=dialog]:not([data-state="closed"], [data-state="closed"] *), [role=alertdialog]:not([data-state="closed"], [data-state="closed"] *), [role=menu]:not([data-state="closed"], [data-state="closed"] *), [role=listbox]:not([data-state="closed"], [data-state="closed"] *), [data-slot=popover-content]:not([data-state="closed"], [data-state="closed"] *)',
+        ))
+    )
+      return;
+    event.preventDefault();
+    if (event.key === "Escape" && besideOpen) setBesideTicket(null);
+    else if (event.key === "Escape" && chatBeside) closeBeside();
+    else if (event.key === "Escape") {
+      focusPane.current = { reference: selected };
+      setSelected(null);
+    } else workspace.openAdjacent(event.key === "j" ? 1 : -1);
+  });
   useEffect(() => {
     if (!selected || hidden) return;
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target;
-      const inDetail =
-        target instanceof HTMLElement && Boolean(target.closest("#detail"));
-      const inBeside =
-        target instanceof HTMLElement && Boolean(target.closest("#beside"));
-      const escapeAnywhere =
-        event.key === "Escape" &&
-        (listless || expanded || peek || besideOpen) &&
-        target instanceof HTMLElement &&
-        (target === document.body ||
-          Boolean(workspaceRef.current?.contains(target)));
-      if (
-        !["Escape", "j", "k"].includes(event.key) ||
-        (listless && event.key !== "Escape") ||
-        event.defaultPrevented ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.isComposing ||
-        (event.repeat && event.key === "Escape") ||
-        !(target instanceof HTMLElement) ||
-        (!inDetail &&
-          !(event.key === "Escape" && (inBeside || escapeAnywhere))) ||
-        target.isContentEditable ||
-        target.closest(
-          'input, textarea, select, [role=combobox], [role=menu]:not([data-state="closed"], [data-state="closed"] *), [role=dialog]:not([data-state="closed"], [data-state="closed"] *), [role=alertdialog]:not([data-state="closed"], [data-state="closed"] *), [data-slot=popover-content]:not([data-state="closed"], [data-state="closed"] *)',
-        ) ||
-        (event.key === "Escape" &&
-          Boolean(
-            workspaceRef.current?.querySelector(
-              ".detail-content:not([hidden], [data-leaving]) .ticket-editor[data-ticket-editing-body]",
-            ),
-          ) &&
-          !document.querySelector(
-            '[role=dialog]:not([data-state="closed"], [data-state="closed"] *), [role=alertdialog]:not([data-state="closed"], [data-state="closed"] *), [role=menu]:not([data-state="closed"], [data-state="closed"] *), [role=listbox]:not([data-state="closed"], [data-state="closed"] *), [data-slot=popover-content]:not([data-state="closed"], [data-state="closed"] *)',
-          ))
-      )
-        return;
-      event.preventDefault();
-      if (event.key === "Escape" && besideOpen) setBesideTicket(null);
-      else if (event.key === "Escape" && chatBeside) closeBeside();
-      else if (event.key === "Escape") {
-        focusPane.current = { reference: selected };
-        setSelected(null);
-      } else workspace.openAdjacent(event.key === "j" ? 1 : -1);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+    window.addEventListener("keydown", onWorkspaceKey);
+    return () => window.removeEventListener("keydown", onWorkspaceKey);
+  }, [selected, hidden, onWorkspaceKey]);
 
   const [previousNarrow, setPreviousNarrow] = useState(narrow);
   if (previousNarrow !== narrow) {

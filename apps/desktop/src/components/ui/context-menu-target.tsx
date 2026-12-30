@@ -1,12 +1,5 @@
 import * as React from "react";
-import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
-import { ContextMenu, ContextMenuContent } from "@/components/ui/context-menu";
-import {
-  keepMenuInWindow,
-  placeBesideRow,
-} from "@/components/ui/context-menu-anchor";
-import { contextParts, MenuPartsProvider } from "@/components/ui/menu-parts";
-import { useVisited } from "@/hooks/use-visited";
+import { flushSync } from "react-dom";
 import {
   dropPressSelection,
   hasSelectionMenuHandler,
@@ -16,6 +9,11 @@ import {
   routeContextMenu,
   selectedProse,
 } from "@/lib/context-menu-policy";
+import {
+  getSyncContextMenuRuntime,
+  loadContextMenuRuntime,
+  type ContextMenuRuntime,
+} from "@/lib/context-menu-runtime";
 
 /** How the Context Ring sits on the right-clicked record. */
 export type ContextRing = "row" | "card" | "chip";
@@ -39,13 +37,26 @@ export type ContextMenuTargetProps = {
   indicators?: boolean;
   /** No menu: right-click falls through to the global policy. */
   disabled?: boolean;
+  /** Mount the Radix menu immediately when already loaded (used by already-lazy hosts). */
+  eager?: boolean;
   onOpenChange?: (open: boolean) => void;
 };
 
 /** The synthetic contextmenu events the keyboard path dispatches (they skip the pointer policy). */
 const fromKeyboard = new WeakSet<Event>();
+/** Synthetic contextmenu events forwarded to the hidden Radix trigger (ignored by ancestor targets). */
+const internalTriggerEvents = new WeakSet<Event>();
 /** A native contextmenu this soon after a keyboard open is the same gesture's echo. */
 const KEY_ECHO_MS = 400;
+/** Every right-click menu's width (context-menu.css) and its window clearance. */
+const MENU_WIDTH = 256;
+const MENU_EDGE = 16;
+
+function clampMenuX(clientX: number): number {
+  const lastFit = window.innerWidth - MENU_EDGE - MENU_WIDTH;
+  if (clientX <= lastFit || clientX - MENU_WIDTH >= MENU_EDGE) return clientX;
+  return Math.max(MENU_EDGE, lastFit);
+}
 
 /** Shift+F10 or the ContextMenu key on a focused record opens its menu under it. */
 function isContextMenuKey(event: React.KeyboardEvent) {
@@ -67,9 +78,97 @@ function redispatch(record: HTMLElement, clientX: number, clientY: number) {
   record.dispatchEvent(synthetic);
 }
 
+function dispatchToHiddenTrigger(
+  trigger: HTMLElement,
+  clientX: number,
+  clientY: number,
+) {
+  const synthetic = new MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+    clientX,
+    clientY,
+  });
+  internalTriggerEvents.add(synthetic);
+  trigger.dispatchEvent(synthetic);
+}
+
 /** Rows are built lazily: a component only renders while the menu is mounted. */
 function Rows({ menu }: { menu: () => React.ReactNode }) {
   return menu();
+}
+
+type TargetChildProps = {
+  onContextMenuCapture?: React.MouseEventHandler<HTMLElement> | undefined;
+  onContextMenu?: React.MouseEventHandler<HTMLElement> | undefined;
+  onKeyDown?: React.KeyboardEventHandler<HTMLElement> | undefined;
+  [RECORD_ATTRIBUTE]?: string | undefined;
+  "data-ctx-target"?: ContextRing | undefined;
+  "data-state"?: "open" | "closed" | undefined;
+};
+
+function MountedContextMenu({
+  runtime,
+  triggerRef,
+  placeMenu,
+  label,
+  indicators,
+  menu,
+  openedByKey,
+  onOpenChange,
+}: {
+  runtime: ContextMenuRuntime;
+  triggerRef: React.RefObject<HTMLSpanElement | null>;
+  placeMenu: (node: HTMLElement | null) => void;
+  label: string;
+  indicators: boolean;
+  menu: () => React.ReactNode;
+  openedByKey: React.RefObject<boolean>;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const {
+    ContextMenu,
+    ContextMenuTrigger,
+    ContextMenuContent,
+    contextParts,
+    MenuPartsProvider,
+  } = runtime;
+  return (
+    <span
+      hidden
+      onContextMenu={(event) => {
+        event.stopPropagation();
+        event.nativeEvent.stopPropagation();
+      }}
+    >
+      <ContextMenu onOpenChange={onOpenChange}>
+        <ContextMenuTrigger asChild>
+          <span ref={triggerRef} />
+        </ContextMenuTrigger>
+        <ContextMenuContent
+          ref={placeMenu}
+          aria-label={label}
+          indicators={indicators}
+          onOpenAutoFocus={(event) => {
+            // From the keyboard the first row is ready; a pointer leaves focus on the menu.
+            if (!openedByKey.current) return;
+            event.preventDefault();
+            const menuNode =
+              event.target instanceof Element ? event.target : null;
+            menuNode
+              ?.querySelector<HTMLElement>(
+                "[role^=menuitem]:not([data-disabled])",
+              )
+              ?.focus();
+          }}
+        >
+          <MenuPartsProvider value={contextParts}>
+            <Rows menu={menu} />
+          </MenuPartsProvider>
+        </ContextMenuContent>
+      </ContextMenu>
+    </span>
+  );
 }
 
 /**
@@ -81,7 +180,8 @@ function Rows({ menu }: { menu: () => React.ReactNode }) {
  * The record consults the right-click policy first: editable text, a
  * development Shift+Right-click and a read-only text selection never open the
  * record's menu (the first two keep the native menu, the last goes to the
- * selection menu). Rows mount while the menu is open or playing its exit.
+ * selection menu). Radix ContextMenu mounts lazily only on first open, so
+ * idle rows and cards register zero global listeners.
  */
 export function ContextMenuTarget({
   children,
@@ -91,10 +191,16 @@ export function ContextMenuTarget({
   selected = false,
   indicators = false,
   disabled = false,
+  eager = false,
   onOpenChange,
 }: ContextMenuTargetProps) {
   const [open, setOpen] = React.useState(false);
-  const opened = useVisited(open);
+  const [runtime, setRuntime] = React.useState<ContextMenuRuntime | null>(() =>
+    eager ? getSyncContextMenuRuntime() : null,
+  );
+  const hiddenTrigger = React.useRef<HTMLSpanElement | null>(null);
+  const pendingPoint = React.useRef<{ x: number; y: number } | null>(null);
+  const alive = React.useRef(true);
   const openedByKey = React.useRef(false);
   const keyOpenedAt = React.useRef(-Infinity);
   /** The record a keyboard open sits against, until the menu has been placed. */
@@ -103,17 +209,33 @@ export function ContextMenuTarget({
     box: { top: number; bottom: number };
     x: number;
   } | null>(null);
+
+  React.useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  React.useLayoutEffect(() => {
+    if (!runtime || !pendingPoint.current || !hiddenTrigger.current) return;
+    const point = pendingPoint.current;
+    pendingPoint.current = null;
+    dispatchToHiddenTrigger(hiddenTrigger.current, point.x, point.y);
+  }, [runtime]);
+
   // Once the menu is mounted its height is known: if it would cover the row
   // it opens above instead (or on the roomier side, capped), by moving the
   // anchor before the first frame at its place.
   const placeMenu = React.useCallback((node: HTMLElement | null) => {
     const anchor = keyAnchor.current;
-    if (!node || !anchor) return;
+    const rt = getSyncContextMenuRuntime();
+    if (!node || !anchor || !rt) return;
     keyAnchor.current = null;
     const height =
       node.scrollHeight + (node.offsetHeight - node.clientHeight) ||
       node.getBoundingClientRect().height;
-    const placed = placeBesideRow(anchor.box, height, window.innerHeight);
+    const placed = rt.placeBesideRow(anchor.box, height, window.innerHeight);
     if (placed.y === anchor.box.bottom && placed.maxHeight === undefined)
       return;
     if (placed.maxHeight !== undefined) {
@@ -121,106 +243,137 @@ export function ContextMenuTarget({
     }
     redispatch(anchor.record, anchor.x, placed.y);
   }, []);
+
+  const handleOpenChange = React.useCallback(
+    (next: boolean) => {
+      setOpen(next);
+      if (!next) {
+        openedByKey.current = false;
+        // The key's native echo arrives while its menu is open; once it has
+        // closed, the next right-click is the person's own.
+        keyOpenedAt.current = -Infinity;
+        keyAnchor.current = null;
+      }
+      onOpenChange?.(next);
+    },
+    [onOpenChange],
+  );
+
+  const openAt = (clientX: number, clientY: number) => {
+    const x = clampMenuX(clientX);
+    if (hiddenTrigger.current) {
+      dispatchToHiddenTrigger(hiddenTrigger.current, x, clientY);
+      return;
+    }
+    const syncRuntime = getSyncContextMenuRuntime();
+    if (syncRuntime) {
+      pendingPoint.current = { x, y: clientY };
+      flushSync(() => {
+        setRuntime(syncRuntime);
+      });
+      if (hiddenTrigger.current && pendingPoint.current) {
+        const point = pendingPoint.current;
+        pendingPoint.current = null;
+        dispatchToHiddenTrigger(hiddenTrigger.current, point.x, point.y);
+      }
+      return;
+    }
+    pendingPoint.current = { x, y: clientY };
+    void loadContextMenuRuntime()
+      .then((rt) => {
+        if (alive.current) setRuntime(rt);
+      })
+      .catch(() => {
+        pendingPoint.current = null;
+      });
+  };
+
+  const child = children as React.ReactElement<TargetChildProps>;
+  const childProps = child.props;
+
+  const targetElement = React.cloneElement(child, {
+    ...(!disabled && { [RECORD_ATTRIBUTE]: "" }),
+    "data-ctx-target": open && !selected ? ring : undefined,
+    "data-state": open ? "open" : undefined,
+    onContextMenuCapture: (event) => {
+      if (internalTriggerEvents.has(event.nativeEvent)) return;
+      childProps.onContextMenuCapture?.(event);
+      if (disabled || fromKeyboard.has(event.nativeEvent)) return;
+      if (performance.now() - keyOpenedAt.current < KEY_ECHO_MS) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      const target = event.target instanceof Element ? event.target : null;
+      const route = routeContextMenu({
+        target,
+        shiftKey: event.shiftKey,
+        dev: import.meta.env.DEV,
+        selectionText: hasSelectionMenuHandler()
+          ? selectedProse(window.getSelection(), target)
+          : "",
+        record: true,
+      });
+      if (route.kind === "record") {
+        dropPressSelection();
+        return;
+      }
+      event.stopPropagation();
+      if (route.kind === "selection") {
+        event.preventDefault();
+        openSelectionMenu(event.nativeEvent, route.text);
+      }
+    },
+    onContextMenu: (event) => {
+      if (internalTriggerEvents.has(event.nativeEvent)) return;
+      childProps.onContextMenu?.(event);
+      if (disabled || event.defaultPrevented) return;
+      event.preventDefault();
+      openAt(event.clientX, event.clientY);
+    },
+    onKeyDown: (event) => {
+      childProps.onKeyDown?.(event);
+      if (event.defaultPrevented || disabled || !isContextMenuKey(event))
+        return;
+      // Focus may sit on a control inside the record (a card's Open
+      // button): the record's menu opens under that control. Text fields
+      // keep the key; a nested record has already answered and stopped it.
+      const focused =
+        event.target instanceof HTMLElement
+          ? event.target
+          : event.currentTarget;
+      if (focused !== event.currentTarget && isEditableTarget(focused)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const box = focused.getBoundingClientRect();
+      const icon = focused.querySelector("svg")?.getBoundingClientRect();
+      const x = icon ? icon.left - ICON_INSET : box.left;
+      keyAnchor.current = {
+        record: event.currentTarget,
+        box: { top: box.top, bottom: box.bottom },
+        x,
+      };
+      openedByKey.current = true;
+      keyOpenedAt.current = performance.now();
+      redispatch(event.currentTarget, x, box.bottom);
+    },
+  });
+
   return (
-    <ContextMenu
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) {
-          openedByKey.current = false;
-          // The key's native echo arrives while its menu is open; once it has
-          // closed, the next right-click is the person's own.
-          keyOpenedAt.current = -Infinity;
-          keyAnchor.current = null;
-        }
-        onOpenChange?.(next);
-      }}
-    >
-      <ContextMenuPrimitive.Trigger
-        asChild
-        disabled={disabled}
-        {...(!disabled && { [RECORD_ATTRIBUTE]: "" })}
-        data-ctx-target={open && !selected ? ring : undefined}
-        // Radix opens (and prevents) in the bubble phase unless the event is
-        // already prevented, so the routes that are not ours are settled here,
-        // in capture, without touching the native menu.
-        onContextMenuCapture={(event) => {
-          if (disabled || fromKeyboard.has(event.nativeEvent)) return;
-          if (performance.now() - keyOpenedAt.current < KEY_ECHO_MS) {
-            event.preventDefault();
-            event.stopPropagation();
-            return;
-          }
-          const target = event.target instanceof Element ? event.target : null;
-          const route = routeContextMenu({
-            target,
-            shiftKey: event.shiftKey,
-            dev: import.meta.env.DEV,
-            selectionText: hasSelectionMenuHandler()
-              ? selectedProse(window.getSelection(), target)
-              : "",
-            record: true,
-          });
-          if (route.kind === "record") {
-            dropPressSelection();
-            return;
-          }
-          event.stopPropagation();
-          if (route.kind === "selection") {
-            event.preventDefault();
-            openSelectionMenu(event.nativeEvent, route.text);
-          }
-        }}
-        onContextMenu={keepMenuInWindow}
-        onKeyDown={(event) => {
-          if (disabled || !isContextMenuKey(event)) return;
-          // Focus may sit on a control inside the record (a card's Open
-          // button): the record's menu opens under that control. Text fields
-          // keep the key; a nested record has already answered and stopped it.
-          const focused =
-            event.target instanceof HTMLElement
-              ? event.target
-              : event.currentTarget;
-          if (focused !== event.currentTarget && isEditableTarget(focused))
-            return;
-          event.preventDefault();
-          event.stopPropagation();
-          const box = focused.getBoundingClientRect();
-          const icon = focused.querySelector("svg")?.getBoundingClientRect();
-          const x = icon ? icon.left - ICON_INSET : box.left;
-          keyAnchor.current = {
-            record: event.currentTarget,
-            box: { top: box.top, bottom: box.bottom },
-            x,
-          };
-          openedByKey.current = true;
-          keyOpenedAt.current = performance.now();
-          redispatch(event.currentTarget, x, box.bottom);
-        }}
-      >
-        {children}
-      </ContextMenuPrimitive.Trigger>
-      {opened && (
-        <ContextMenuContent
-          ref={placeMenu}
-          aria-label={label}
+    <>
+      {targetElement}
+      {runtime && (
+        <MountedContextMenu
+          runtime={runtime}
+          triggerRef={hiddenTrigger}
+          placeMenu={placeMenu}
+          label={label}
           indicators={indicators}
-          onOpenAutoFocus={(event) => {
-            // From the keyboard the first row is ready; a pointer leaves focus on the menu.
-            if (!openedByKey.current) return;
-            event.preventDefault();
-            const menu = event.target instanceof Element ? event.target : null;
-            menu
-              ?.querySelector<HTMLElement>(
-                "[role^=menuitem]:not([data-disabled])",
-              )
-              ?.focus();
-          }}
-        >
-          <MenuPartsProvider value={contextParts}>
-            <Rows menu={menu} />
-          </MenuPartsProvider>
-        </ContextMenuContent>
+          menu={menu}
+          openedByKey={openedByKey}
+          onOpenChange={handleOpenChange}
+        />
       )}
-    </ContextMenu>
+    </>
   );
 }

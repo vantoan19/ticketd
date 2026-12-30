@@ -7,12 +7,8 @@ import {
 } from "@/lib/api/describe-failure";
 import { useWorkspaceChange, useWorkspaceScope } from "@/lib/workspace-change";
 import { useAvailability } from "@/features/sync-review/availability";
-import {
-  attachmentLinkRead,
-  skip,
-  useRead,
-  useVisible,
-} from "@/lib/workspace-reads";
+import { skip, useRead, useVisible } from "@/lib/workspace-reads";
+import { attachmentLinkRead } from "@/lib/workspace-reads/attachment-reads";
 
 /** Pictures larger than this keep their label; the preview still opens them. */
 const INLINE_LIMIT = 5 * 1024 * 1024;

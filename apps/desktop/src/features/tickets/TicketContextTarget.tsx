@@ -1,4 +1,10 @@
-import { useRef, useState, type ReactElement } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import { lazyView } from "@/app/lazy-view";
 import {
   ContextMenuTarget,
@@ -9,6 +15,7 @@ import {
   openRecordTarget,
 } from "@/lib/context-menu-policy";
 import type { BrowseTicket, Project } from "@/lib/api/client";
+import { useSteady } from "@/lib/steady";
 import { LazyBulkTagDialog, LazyDuplicates } from "./LazyPickers";
 import { useTicketChanged } from "./open-ticket/changed";
 import { LazyPublishDialog as PublishDialog } from "./LazyPublishDialog";
@@ -27,6 +34,96 @@ type Dialog =
   | { kind: "publish"; provider: string }
   | { kind: "duplicate" }
   | { kind: "tags" };
+
+type PendingAction =
+  | { kind: "dialog"; dialog: Dialog; opener: HTMLElement | null }
+  | { kind: "trash"; opener: HTMLElement | null };
+
+function TicketContextDialogs({
+  ticket,
+  bulk,
+  pendingAction,
+  onClearAction,
+}: {
+  ticket: BrowseTicket;
+  bulk?: BulkEdit | undefined;
+  pendingAction: PendingAction | null;
+  onClearAction: () => void;
+}) {
+  const changed = useTicketChanged();
+  const trash = useTicketTrash(changed);
+  const opener = useRef<HTMLElement | null>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+
+  const runAction = useSteady((action: PendingAction) => {
+    opener.current = action.opener;
+    if (action.kind === "trash") {
+      void trash.setTrashed(ticket.reference, !ticket.trashed, {
+        title: ticket.title,
+        returnFocus: opener,
+      });
+      return;
+    }
+    setDialog(action.dialog);
+    setDialogOpen(true);
+  });
+
+  useEffect(() => {
+    if (!pendingAction) return;
+    onClearAction();
+    runAction(pendingAction);
+  }, [pendingAction, onClearAction, runAction]);
+
+  const handleDialogOpenChange = (next: boolean) => {
+    if (!next) setDialogOpen(false);
+  };
+
+  return (
+    <>
+      {trash.dialog}
+      {dialog?.kind === "publish" && (
+        <PublishDialog
+          open={dialogOpen}
+          ticket={ticket}
+          provider={dialog.provider}
+          refresh={changed}
+          onOpenChange={handleDialogOpenChange}
+          onExitComplete={() => setDialog(null)}
+          returnFocus={opener}
+        />
+      )}
+      {dialog?.kind === "duplicate" && (
+        <LazyDuplicates
+          ticket={ticket}
+          refresh={changed}
+          open={dialogOpen}
+          onOpenChange={handleDialogOpenChange}
+          onExitComplete={() => setDialog(null)}
+          returnFocus={opener}
+          title={`Mark ${ticket.reference} as a duplicate`}
+          description={`${ticket.reference} keeps its description and history and becomes Duplicate. Review what points at it.`}
+        />
+      )}
+      {dialog?.kind === "tags" && bulk && (
+        <LazyBulkTagDialog
+          open={dialogOpen}
+          onOpenChange={handleDialogOpenChange}
+          onExitComplete={() => setDialog(null)}
+          returnFocus={opener}
+          count={bulk.selection.length}
+          mode="add"
+          onApply={(_mode, tag) =>
+            void bulk.applyOrganization(
+              { add_tags: [tag] },
+              `Added tag “${tag}” to ${ticketsLabel(bulk.selection.length)}`,
+            )
+          }
+        />
+      )}
+    </>
+  );
+}
 
 /**
  * A ticket's list row or Board card, with its right-click menu. Right-click
@@ -67,19 +164,11 @@ export function TicketContextTarget({
   onOpenChange?: (open: boolean) => void;
   children: ReactElement;
 }) {
-  const changed = useTicketChanged();
-  const trash = useTicketTrash(changed);
-  const opener = useRef<HTMLElement | null>(null);
-  const [dialog, setDialog] = useState<Dialog | null>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const openDialog = (next: Dialog) => {
-    opener.current = focusableRecordTarget(openRecordTarget());
-    setDialog(next);
-    setDialogOpen(true);
-  };
-  const handleDialogOpenChange = (next: boolean) => {
-    if (!next) setDialogOpen(false);
-  };
+  const [activated, setActivated] = useState(false);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(
+    null,
+  );
+  const clearAction = useCallback(() => setPendingAction(null), []);
   const checked = bulk?.selection.includes(ticket.reference) ?? false;
   const smartBulk = Boolean(bulk && checked && bulk.selection.length >= 2);
   // Decided when the menu opens: a bulk change clears the selection, and the
@@ -100,6 +189,7 @@ export function TicketContextTarget({
         onOpenChange={(next) => {
           if (next) {
             void LazyTicketContextMenuBody.preload().catch(() => {});
+            setActivated(true);
             setBulkMenu(smartBulk);
           }
           onOpenChange?.(next);
@@ -114,59 +204,44 @@ export function TicketContextTarget({
             plans={plans}
             onOpen={onOpen}
             onChooseStatus={onChooseStatus}
-            onAllTags={() => openDialog({ kind: "tags" })}
-            onDuplicate={() => openDialog({ kind: "duplicate" })}
-            onPublish={(provider) => openDialog({ kind: "publish", provider })}
-            onTrash={() => {
-              opener.current = focusableRecordTarget(openRecordTarget());
-              void trash.setTrashed(ticket.reference, !ticket.trashed, {
-                title: ticket.title,
-                returnFocus: opener,
-              });
-            }}
+            onAllTags={() =>
+              setPendingAction({
+                kind: "dialog",
+                dialog: { kind: "tags" },
+                opener: focusableRecordTarget(openRecordTarget()),
+              })
+            }
+            onDuplicate={() =>
+              setPendingAction({
+                kind: "dialog",
+                dialog: { kind: "duplicate" },
+                opener: focusableRecordTarget(openRecordTarget()),
+              })
+            }
+            onPublish={(provider) =>
+              setPendingAction({
+                kind: "dialog",
+                dialog: { kind: "publish", provider },
+                opener: focusableRecordTarget(openRecordTarget()),
+              })
+            }
+            onTrash={() =>
+              setPendingAction({
+                kind: "trash",
+                opener: focusableRecordTarget(openRecordTarget()),
+              })
+            }
           />
         )}
       >
         {children}
       </ContextMenuTarget>
-      {trash.dialog}
-      {dialog?.kind === "publish" && (
-        <PublishDialog
-          open={dialogOpen}
+      {activated && (
+        <TicketContextDialogs
           ticket={ticket}
-          provider={dialog.provider}
-          refresh={changed}
-          onOpenChange={handleDialogOpenChange}
-          onExitComplete={() => setDialog(null)}
-          returnFocus={opener}
-        />
-      )}
-      {dialog?.kind === "duplicate" && (
-        <LazyDuplicates
-          ticket={ticket}
-          refresh={changed}
-          open={dialogOpen}
-          onOpenChange={handleDialogOpenChange}
-          onExitComplete={() => setDialog(null)}
-          returnFocus={opener}
-          title={`Mark ${ticket.reference} as a duplicate`}
-          description={`${ticket.reference} keeps its description and history and becomes Duplicate. Review what points at it.`}
-        />
-      )}
-      {dialog?.kind === "tags" && bulk && (
-        <LazyBulkTagDialog
-          open={dialogOpen}
-          onOpenChange={handleDialogOpenChange}
-          onExitComplete={() => setDialog(null)}
-          returnFocus={opener}
-          count={bulk.selection.length}
-          mode="add"
-          onApply={(_mode, tag) =>
-            void bulk.applyOrganization(
-              { add_tags: [tag] },
-              `Added tag “${tag}” to ${ticketsLabel(bulk.selection.length)}`,
-            )
-          }
+          bulk={bulk}
+          pendingAction={pendingAction}
+          onClearAction={clearAction}
         />
       )}
     </>

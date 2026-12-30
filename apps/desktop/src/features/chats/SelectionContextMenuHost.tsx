@@ -73,6 +73,7 @@ export function SelectionContextMenuHost({
       label="Selection actions"
       ring="chip"
       selected
+      eager
       onOpenChange={(open) => {
         if (open) {
           pressedOutside.current = false;

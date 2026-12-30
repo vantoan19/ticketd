@@ -7,7 +7,8 @@ import type { ReferenceReplacement } from "@/features/attachments/AttachmentPrev
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlacePreview } from "@/features/attachments/AttachmentPlace";
 import { FileCard } from "@/features/attachments/FileCard";
-import { attachmentLinkRead, useRead } from "@/lib/workspace-reads";
+import { useRead } from "@/lib/workspace-reads";
+import { attachmentLinkRead } from "@/lib/workspace-reads/attachment-reads";
 import { FailureCaption } from "@/components/ui/failure-alert";
 import { useAvailability } from "@/features/sync-review/availability";
 

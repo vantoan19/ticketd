@@ -6,7 +6,6 @@ import { SaveAsArtifactProvider } from "@/features/artifacts/SaveAsArtifactProvi
 import { windowQuittingEvent } from "@/lib/api/window";
 import { ticketUnavailable } from "@/features/tickets/ticket-availability";
 import type { ProjectSourceSetup } from "@/features/projects/ConnectProjectSource";
-import { ProjectRemoteNote } from "@/features/projects/ProjectRemoteNote";
 import { LazyProjectFormDialog as ProjectFormDialog } from "@/features/projects/LazyProjectFormDialog";
 import { requestInboxAction } from "@/features/tickets/inbox-commands";
 import type { TriageSelection } from "@/features/tickets/inbox-triage-context";
@@ -152,8 +151,9 @@ import { useTicketRecord } from "@/features/tickets/open-ticket/use-ticket-recor
 import {
   openAgentPicker,
   ticketProperties,
+  useAgentPicking,
+  useNewAgentWanted,
 } from "@/features/tickets/agent-picking";
-import { AgentPickerHost } from "@/features/tickets/AgentPicker";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   SourceActivityContext,
@@ -230,6 +230,30 @@ import { usePreparedView } from "./use-prepared-view";
 const CommandPalette = lazyView(() =>
   import("./CommandPalette").then((module) => module.CommandPalette),
 );
+const LazyProjectRemoteNote = lazyView(() =>
+  import("@/features/projects/ProjectRemoteNote").then(
+    (module) => module.ProjectRemoteNote,
+  ),
+);
+const LazyAgentPickerHost = lazyView(() =>
+  import("@/features/tickets/AgentPicker").then(
+    (module) => module.AgentPickerHost,
+  ),
+);
+
+function DeferredAgentPickerHost({
+  newAgent,
+  refresh,
+}: {
+  newAgent: () => void;
+  refresh: () => Promise<void>;
+}) {
+  const picking = useAgentPicking();
+  const wanted = useNewAgentWanted();
+  const mounted = useVisited(picking !== null || wanted);
+  if (!mounted) return null;
+  return <LazyAgentPickerHost newAgent={newAgent} refresh={refresh} />;
+}
 const ContextGraph = lazyView(() =>
   Promise.all([
     import("@/features/documents/ContextGraph"),
@@ -2144,7 +2168,7 @@ function AppContent() {
                                       }}
                                     />
                                   )}
-                                  <AgentPickerHost
+                                  <DeferredAgentPickerHost
                                     newAgent={() => openAgents({ page: "new" })}
                                     refresh={reportChange}
                                   />
@@ -3071,8 +3095,9 @@ function AppContent() {
                                                             : undefined
                                                         }
                                                         projectNotice={
-                                                          !scopedProject?.archived && (
-                                                            <ProjectRemoteNote
+                                                          scopedProject &&
+                                                          !scopedProject.archived ? (
+                                                            <LazyProjectRemoteNote
                                                               project={
                                                                 scopedProject
                                                               }
@@ -3086,7 +3111,7 @@ function AppContent() {
                                                                 void reportChange()
                                                               }
                                                             />
-                                                          )
+                                                          ) : null
                                                         }
                                                         hidden={
                                                           ((firstRun ||

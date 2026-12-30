@@ -109,15 +109,25 @@ export function SettingsStateProvider({
   useEffect(() => {
     if (lazy) return;
     let current = true;
-    void loadSettingsLazy()
-      .then((module) => {
-        if (current) setLazy(module);
-      })
-      .catch(() => {});
+    const load = () => {
+      void loadSettingsLazy()
+        .then((module) => {
+          if (current) setLazy(module);
+        })
+        .catch(() => {});
+    };
+    if (active || import.meta.env.MODE === "test") {
+      load();
+      return () => {
+        current = false;
+      };
+    }
+    const timer = window.setTimeout(load, 1500);
     return () => {
       current = false;
+      window.clearTimeout(timer);
     };
-  }, [lazy]);
+  }, [active, lazy]);
 
   const refreshIndicators = useCallback(
     (section?: SettingsRead, options?: { refreshPath?: boolean }) => {
@@ -206,15 +216,24 @@ export function SettingsStateProvider({
     follow();
     return store.subscribe(follow);
   }, [chats, lazy]);
-  // Read once at startup, so the nav shows its dots on Settings' first frame
-  // instead of popping them in, then again each time Settings opens. A reading
-  // keeps the last result until the new one arrives. Pages refresh after they
-  // change something.
+  // Read once at startup (deferred past Frame 1 when Settings is closed), so the
+  // nav shows its dots on Settings' first frame instead of popping them in, then
+  // again each time Settings opens. A reading keeps the last result until the
+  // new one arrives. Pages refresh after they change something.
   const read = useRef(false);
   useEffect(() => {
     if (!active && read.current) return;
-    read.current = true;
-    refreshIndicators();
+    if (active || import.meta.env.MODE === "test") {
+      read.current = true;
+      refreshIndicators();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (read.current) return;
+      read.current = true;
+      refreshIndicators();
+    }, 1500);
+    return () => window.clearTimeout(timer);
   }, [active, refreshIndicators]);
   // An agent that writes an update changes the Workspace: look again for the
   // first one until it is found. A person who runs one in a terminal and comes

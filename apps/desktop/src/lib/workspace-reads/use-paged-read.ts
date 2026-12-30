@@ -69,7 +69,7 @@ type Entry<A, V, P> = {
   lastReady: { current: string | null };
   kept: Kept | null;
   argsSpec?: PagedReadSpec<A, V, P> | undefined;
-  argsPrimitive?: A | Skip | undefined;
+  argsRef?: A | Skip | undefined;
   identity?: string;
   queryKey?: unknown[];
   placeholderFor?: string;
@@ -182,9 +182,8 @@ export function usePagedReads<A, V, P>(
       typeof args !== "object";
     let identity: string;
     if (
-      isPrimitive &&
       entry.argsSpec === spec &&
-      Object.is(entry.argsPrimitive, args) &&
+      Object.is(entry.argsRef, args) &&
       entry.identity !== undefined
     ) {
       identity = entry.identity;
@@ -197,8 +196,8 @@ export function usePagedReads<A, V, P>(
           ? (rawKey as unknown[])
           : (JSON.parse(identity) as unknown[]);
       }
-      entry.argsSpec = isPrimitive ? spec : undefined;
-      entry.argsPrimitive = isPrimitive ? args : undefined;
+      entry.argsSpec = spec;
+      entry.argsRef = args;
     }
     const queryKey = entry.queryKey!;
     const placeholderFor = `${identity}${skipped}${keepPreviousData}`;

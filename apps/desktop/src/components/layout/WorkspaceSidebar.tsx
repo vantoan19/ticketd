@@ -11,7 +11,7 @@ import {
   type DesktopIconName,
 } from "@/components/ui/desktop-icon";
 import { useVisited } from "@/hooks/use-visited";
-import { usePlanProgress } from "@/features/plans/plan-reads";
+import { usePlanProgress } from "@/features/plans/plan-progress-read";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { PlanRing } from "@/features/plans/PlanProgress";
 import { PlanRowMenu } from "@/features/plans/PlanRowMenu";
@@ -28,16 +28,6 @@ import {
   SidebarMenuButton,
 } from "@/components/ui/sidebar";
 import { useSidebar } from "@/components/ui/use-sidebar";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { formatCount } from "@/lib/format";
 import { CrossfadeText, Presence } from "@/components/ui/motion";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -46,14 +36,11 @@ import { StatusDot } from "@/components/ui/status-dot";
 import type { Project } from "@/lib/api/client";
 import type { SidebarCounts } from "@/lib/api/counts";
 import {
-  cloneElement,
-  isValidElement,
   memo,
   useContext,
   useId,
   useMemo,
   type ReactElement,
-  type ReactNode,
   type RefObject,
 } from "react";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
@@ -67,8 +54,12 @@ import {
 import { SidebarAgents } from "@/features/agents/SidebarAgents";
 import type { AgentRoute } from "@/features/agents/route";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
+import { lazyView } from "@/app/lazy-view";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
-import { useMenuParts } from "@/components/ui/menu-parts";
+import type {
+  CollapsedGroupEntry,
+  SidebarNavAction,
+} from "@/components/layout/SidebarMenus";
 import { inboxClient } from "@/lib/api/inbox";
 import { useInboxAction } from "@/features/tickets/use-inbox-action";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
@@ -84,6 +75,47 @@ const mainPane = {
   set current(_element: HTMLElement | null) {},
 };
 
+const LazySidebarNavRows = lazyView(() =>
+  import("@/components/layout/SidebarMenus").then(
+    (module) => module.SidebarNavRows,
+  ),
+);
+
+function CollapsedGroupMenuFallback({
+  label,
+  icon,
+  entries,
+  manage,
+}: {
+  label: string;
+  icon: DesktopIconName;
+  entries: CollapsedGroupEntry[];
+  manage: { label: string; current: boolean; onSelect: () => void };
+}) {
+  const current = entries.find((entry) => entry.active);
+  const name = current ? `${label}, ${current.label}` : label;
+  return (
+    <SidebarMenuItem>
+      <Tooltip content={name} side="right">
+        <SidebarMenuButton
+          isActive={!!current || manage.current}
+          aria-label={name}
+        >
+          <DesktopIcon name={icon} />
+        </SidebarMenuButton>
+      </Tooltip>
+    </SidebarMenuItem>
+  );
+}
+
+const GroupMenu = lazyView(
+  () =>
+    import("@/components/layout/SidebarMenus").then(
+      (module) => module.CollapsedGroupMenu,
+    ),
+  CollapsedGroupMenuFallback,
+);
+
 /**
  * A sidebar nav item's right-click menu: Open, then the item's one quick
  * action when it has one (New ticket, New Chat, Mark all as read).
@@ -98,52 +130,20 @@ function SidebarNavMenu({
   label: string;
   selected?: boolean | undefined;
   onOpen: () => void;
-  action?: {
-    label: string;
-    icon: ReactNode;
-    run: () => void;
-    disabled?: boolean;
-    reason?: string;
-  };
+  action?: SidebarNavAction;
   children: ReactElement;
 }) {
   return (
     <ContextMenuTarget
       label={`${label} actions`}
       selected={selected}
-      menu={() => <SidebarNavRows onOpen={onOpen} action={action} />}
+      onOpenChange={(next) => {
+        if (next) void LazySidebarNavRows.preload().catch(() => {});
+      }}
+      menu={() => <LazySidebarNavRows onOpen={onOpen} action={action} />}
     >
       {children}
     </ContextMenuTarget>
-  );
-}
-
-function SidebarNavRows({
-  onOpen,
-  action,
-}: {
-  onOpen: () => void;
-  action: Parameters<typeof SidebarNavMenu>[0]["action"];
-}) {
-  const { Item, Shortcut } = useMenuParts();
-  return (
-    <>
-      <Item onSelect={onOpen}>
-        <DesktopIcon name="ArrowUpRight" />
-        Open
-        <Shortcut>↵</Shortcut>
-      </Item>
-      {action && (
-        <Item
-          disabled={action.disabled ?? false}
-          {...(action.reason && { reason: action.reason })}
-          onSelect={action.run}
-        >
-          {action.icon}
-          {action.label}
-        </Item>
-      )}
-    </>
   );
 }
 
@@ -205,81 +205,7 @@ function GroupHeading({
   );
 }
 
-type GroupEntry = {
-  key: string;
-  label: string;
-  active: boolean;
-  /** The entry's own icon, as on its expanded row. */
-  icon: ReactNode;
-  onSelect: () => void;
-  count?: string;
-  reviewCount?: number;
-};
-
-/**
- * A group on the folded rail: one icon that opens a menu of the group's
- * entries, so the rail holds a few fixed destinations and never scrolls. The
- * menu is headed by the group's name, gives each entry its row's icon, marks
- * the current one with a check, and ends with the group's page.
- */
-function GroupMenu({
-  label,
-  icon,
-  entries,
-  manage,
-}: {
-  label: string;
-  icon: DesktopIconName;
-  entries: GroupEntry[];
-  manage: { label: string; current: boolean; onSelect: () => void };
-}) {
-  const current = entries.find((entry) => entry.active);
-  const name = current ? `${label}, ${current.label}` : label;
-  return (
-    <SidebarMenuItem>
-      <DropdownMenu>
-        <Tooltip content={name} side="right">
-          <DropdownMenuTrigger asChild>
-            <SidebarMenuButton
-              isActive={!!current || manage.current}
-              aria-label={name}
-            >
-              <DesktopIcon name={icon} />
-            </SidebarMenuButton>
-          </DropdownMenuTrigger>
-        </Tooltip>
-        <DropdownMenuContent
-          side="right"
-          align="start"
-          data-menu="sidebar-group"
-        >
-          <DropdownMenuLabel>{label}</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={current?.key ?? ""}>
-            {entries.map((entry) => (
-              <DropdownMenuRadioItem
-                key={entry.key}
-                value={entry.key}
-                onSelect={entry.onSelect}
-              >
-                {/* A menu row draws its icon at 14px; the row's is 16px. */}
-                {isValidElement<{ size: number }>(entry.icon) &&
-                entry.icon.type === DesktopIcon
-                  ? cloneElement(entry.icon, { size: 14 })
-                  : entry.icon}
-                {entry.label}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={manage.onSelect}>
-            <DesktopIcon name="Rows3" size={14} />
-            {manage.label}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </SidebarMenuItem>
-  );
-}
+type GroupEntry = CollapsedGroupEntry;
 
 /** Keep visited rows alive so a resize or reorder cannot discard an open Plan dialog. */
 function PlanSidebarItem({

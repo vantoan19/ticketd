@@ -1,5 +1,6 @@
 import { LinkedArtifactCard } from "@/features/artifacts/chat/LinkedArtifactCard";
-import { attachmentLinkRead, useReadMany } from "@/lib/workspace-reads";
+import { useReadMany } from "@/lib/workspace-reads";
+import { attachmentLinkRead } from "@/lib/workspace-reads/attachment-reads";
 import {
   createContext,
   useCallback,

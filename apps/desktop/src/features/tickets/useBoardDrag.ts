@@ -35,6 +35,24 @@ type Drag = Pick<Gesture, "ticket" | "width" | "offsetX" | "offsetY"> & {
   y: number;
 };
 
+type CachedColumn = {
+  element: HTMLElement;
+  status: string;
+  left: number;
+  right: number;
+  body: HTMLElement | null;
+  bodyTop: number;
+  bodyBottom: number;
+};
+
+type BoardBoundsCache = {
+  container: HTMLDivElement;
+  scrollLeft: number;
+  clientWidth: number;
+  bounds: DOMRect;
+  columns: CachedColumn[];
+};
+
 /** Moves the preview without rendering: the board renders only when the target changes. */
 function place(preview: HTMLElement | null, active: Gesture) {
   preview?.style.setProperty("--drag-x", `${active.x - active.offsetX}px`);
@@ -59,36 +77,85 @@ export function useBoardDrag(workspace: TicketWorkspace) {
 
   useEffect(() => {
     let frame = 0;
-    function currentTicket(active: Gesture) {
-      return latest.current.board.columns
-        .flatMap((column) => column.tickets)
-        .find((ticket) => ticket.reference === active.ticket.reference);
+    let boundsCache: BoardBoundsCache | null = null;
+
+    function clearBoundsCache() {
+      boundsCache = null;
     }
-    function columnAt(active: Gesture) {
-      const container = board.current;
-      const bounds = container?.getBoundingClientRect();
+
+    function currentTicket(active: Gesture) {
+      const targetReference = active.ticket.reference;
+      for (const column of latest.current.board.columns) {
+        for (const ticket of column.tickets) {
+          if (ticket.reference === targetReference) return ticket;
+        }
+      }
+      return undefined;
+    }
+
+    function readBoundsCache(container: HTMLDivElement): BoardBoundsCache {
       if (
-        !container ||
-        !bounds ||
+        boundsCache &&
+        boundsCache.container === container &&
+        boundsCache.scrollLeft === container.scrollLeft &&
+        boundsCache.clientWidth === container.clientWidth
+      ) {
+        return boundsCache;
+      }
+      const bounds = container.getBoundingClientRect();
+      const cachedColumns: CachedColumn[] = [];
+      for (const element of container.querySelectorAll<HTMLElement>(
+        "[data-board-status]",
+      )) {
+        const status = element.dataset.boardStatus;
+        if (!status) continue;
+        const rect = element.getBoundingClientRect();
+        const body = element.querySelector<HTMLElement>(".board-column-body");
+        const bodyRect = body?.getBoundingClientRect();
+        cachedColumns.push({
+          element,
+          status,
+          left: rect.left,
+          right: rect.right,
+          body,
+          bodyTop: bodyRect?.top ?? 0,
+          bodyBottom: bodyRect?.bottom ?? 0,
+        });
+      }
+      boundsCache = {
+        container,
+        scrollLeft: container.scrollLeft,
+        clientWidth: container.clientWidth,
+        bounds,
+        columns: cachedColumns,
+      };
+      return boundsCache;
+    }
+
+    function columnAt(active: Gesture): CachedColumn | null {
+      const container = board.current;
+      if (!container) return null;
+      const cache = readBoundsCache(container);
+      const { bounds } = cache;
+      if (
         active.x < bounds.left ||
         active.x >= bounds.right ||
         active.y < bounds.top ||
         active.y >= bounds.bottom
-      )
+      ) {
         return null;
-      return (
-        Array.from(
-          container.querySelectorAll<HTMLElement>("[data-board-status]"),
-        ).find((element) => {
-          const rect = element.getBoundingClientRect();
-          return active.x >= rect.left && active.x < rect.right;
-        }) ?? null
-      );
+      }
+      for (const column of cache.columns) {
+        if (active.x >= column.left && active.x < column.right) return column;
+      }
+      return null;
     }
-    function destination(active: Gesture) {
-      const column = columnAt(active);
-      const status = column?.dataset.boardStatus;
-      const ticket = currentTicket(active);
+
+    function destination(
+      ticket: BrowseTicket | undefined,
+      column: CachedColumn | null,
+    ) {
+      const status = column?.status;
       if (
         !ticket ||
         ticket.trashed ||
@@ -113,9 +180,12 @@ export function useBoardDrag(workspace: TicketWorkspace) {
         return null;
       return status;
     }
+
     function show(active: Gesture) {
-      const ticket = currentTicket(active) ?? active.ticket;
-      const target = destination(active);
+      const liveTicket = currentTicket(active);
+      const ticket = liveTicket ?? active.ticket;
+      const column = columnAt(active);
+      const target = destination(liveTicket, column);
       const last = shown.current;
       if (last && last.ticket === ticket && last.target === target)
         return place(preview.current, active);
@@ -131,40 +201,53 @@ export function useBoardDrag(workspace: TicketWorkspace) {
       setDrag(shown.current);
       place(preview.current, active);
     }
+
     function hide() {
       shown.current = null;
       setDrag(null);
     }
+
     function edgeSpeed(position: number, start: number, end: number) {
       const edge = Math.min(40, (end - start) / 3);
       if (position < start + edge) return -18 * (1 - (position - start) / edge);
       if (position > end - edge) return 18 * (1 - (end - position) / edge);
       return 0;
     }
+
+    function edgeSpeeds(active: Gesture, container: HTMLDivElement) {
+      const cache = readBoundsCache(container);
+      const column = columnAt(active);
+      if (!column) return { dx: 0, dy: 0, column: null as CachedColumn | null };
+      const dx = edgeSpeed(active.x, cache.bounds.left, cache.bounds.right);
+      const dy = column.body
+        ? edgeSpeed(active.y, column.bodyTop, column.bodyBottom)
+        : 0;
+      return { dx, dy, column };
+    }
+
     function scroll() {
       frame = 0;
       const active = gesture.current;
       const container = board.current;
       if (!active?.dragging || !container) return;
-      const bounds = container.getBoundingClientRect();
-      const column = columnAt(active);
+      const { dx, dy, column } = edgeSpeeds(active, container);
+      if (dx === 0 && dy === 0) return;
       if (column) {
-        container.scrollLeft = Math.max(
-          0,
-          Math.min(
-            container.scrollWidth - container.clientWidth,
-            container.scrollLeft +
-              edgeSpeed(active.x, bounds.left, bounds.right),
-          ),
-        );
-        const body = column.querySelector<HTMLElement>(".board-column-body");
-        if (body) {
-          const rect = body.getBoundingClientRect();
-          body.scrollTop = Math.max(
+        if (dx !== 0) {
+          container.scrollLeft = Math.max(
             0,
             Math.min(
-              body.scrollHeight - body.clientHeight,
-              body.scrollTop + edgeSpeed(active.y, rect.top, rect.bottom),
+              container.scrollWidth - container.clientWidth,
+              container.scrollLeft + dx,
+            ),
+          );
+        }
+        if (dy !== 0 && column.body) {
+          column.body.scrollTop = Math.max(
+            0,
+            Math.min(
+              column.body.scrollHeight - column.body.clientHeight,
+              column.body.scrollTop + dy,
             ),
           );
         }
@@ -172,10 +255,12 @@ export function useBoardDrag(workspace: TicketWorkspace) {
       show(active);
       frame = requestAnimationFrame(scroll);
     }
+
     function stopScrolling() {
       cancelAnimationFrame(frame);
       frame = 0;
     }
+
     function move(event: PointerEvent) {
       const active = gesture.current;
       if (!active || event.pointerId !== active.pointer) return;
@@ -186,55 +271,77 @@ export function useBoardDrag(workspace: TicketWorkspace) {
         Math.hypot(active.x - active.startX, active.y - active.startY) < 6
       )
         return;
+      if (!active.dragging) {
+        clearBoundsCache();
+      }
       active.dragging = true;
       suppressedClick.current = active.element;
       event.preventDefault();
       show(active);
-      if (!frame) frame = requestAnimationFrame(scroll);
+      const container = board.current;
+      if (!frame && container) {
+        const { dx, dy } = edgeSpeeds(active, container);
+        if (dx !== 0 || dy !== 0) {
+          frame = requestAnimationFrame(scroll);
+        }
+      }
     }
+
     function finish(event: PointerEvent) {
       const active = gesture.current;
       if (!active || event.pointerId !== active.pointer) return;
       gesture.current = null;
       stopScrolling();
       hide();
-      if (!active.dragging) return;
+      if (!active.dragging) {
+        clearBoundsCache();
+        return;
+      }
       active.x = event.clientX;
       active.y = event.clientY;
-      const status = destination(active);
       const ticket = currentTicket(active);
+      const status = destination(ticket, columnAt(active));
+      clearBoundsCache();
       active.element.focus({ preventScroll: true });
       if (status && ticket)
         void latest.current.statusAction.choose(ticket, status);
     }
+
     function cancel() {
       const active = gesture.current;
       gesture.current = null;
       stopScrolling();
+      clearBoundsCache();
       hide();
       if (active?.dragging) active.element.focus({ preventScroll: true });
     }
+
     function escape(event: KeyboardEvent) {
       if (event.key === "Escape" && gesture.current) {
         event.preventDefault();
         cancel();
       }
     }
+
     function pointerCancel(event: PointerEvent) {
       if (event.pointerId === gesture.current?.pointer) cancel();
     }
+
     window.addEventListener("pointermove", move, { passive: false });
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", pointerCancel);
     window.addEventListener("blur", cancel);
     window.addEventListener("keydown", escape);
+    window.addEventListener("resize", clearBoundsCache);
     return () => {
       stopScrolling();
+      clearBoundsCache();
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", pointerCancel);
       window.removeEventListener("blur", cancel);
       window.removeEventListener("keydown", escape);
+      window.removeEventListener("resize", clearBoundsCache);
     };
   }, []);
 

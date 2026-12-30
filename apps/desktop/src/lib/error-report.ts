@@ -1,4 +1,4 @@
-import { invoke } from "@/lib/api/bridge-failure";
+import { invoke } from "@tauri-apps/api/core";
 
 /**
  * What the native log learns about an uncaught error. The name is the error's

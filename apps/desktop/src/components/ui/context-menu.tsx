@@ -126,6 +126,12 @@ function ContextMenu({
   );
 }
 
+function ContextMenuTrigger(
+  props: React.ComponentProps<typeof ContextMenuPrimitive.Trigger>,
+) {
+  return <ContextMenuPrimitive.Trigger {...props} />;
+}
+
 /**
  * A right-click menu (Paper & Dot): 256px wide (context-menu.css), the window's
  * height less 16px clearance, rows on one column grid. Set `indicators` when a
@@ -615,6 +621,7 @@ function SubMenuLevel({
 
 export {
   ContextMenu,
+  ContextMenuTrigger,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuCheckboxItem,
