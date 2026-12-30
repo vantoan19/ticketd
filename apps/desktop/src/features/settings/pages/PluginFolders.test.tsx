@@ -1232,7 +1232,7 @@ test("a saved hosted connector can retry an incomplete refresh after relaunch", 
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-const program = {
+const packageProgram = {
   command: "node",
   args: ["server.js"],
   cwd: origin,
@@ -1242,7 +1242,7 @@ const program = {
 const pausedConnector = {
   ...connector,
   name: "Paused program",
-  program,
+  program: packageProgram,
   status: "connected",
   program_stopped: true,
 };
@@ -1260,11 +1260,15 @@ const programPackage = {
   folder: {
     ...directory.folder,
     servers: [
-      { ...directory.folder.servers[0], program, type: "stdio" },
+      {
+        ...directory.folder.servers[0],
+        program: packageProgram,
+        type: "stdio",
+      },
       {
         ...directory.folder.servers[0],
         name: "healthy",
-        program,
+        program: packageProgram,
         type: "stdio",
       },
     ],
