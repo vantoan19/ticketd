@@ -10,8 +10,7 @@ use oauth2::{TokenResponse, basic::BasicTokenType};
 use rmcp::transport::auth::{AuthorizationManager, AuthorizationRequest, AuthorizationSession};
 use ticketd_core::{
     connector_setup::{
-        BrowserClientAuth, BrowserGrant, BrowserSignInError, CheckedConnectorSignIn,
-        ConnectorFailure, PendingBrowserSignIn, PluginConnectorId, secure_browser_endpoint,
+        BrowserClientAuth, BrowserGrant, BrowserSignInError, secure_browser_endpoint,
     },
     loopback::{Loopback, LoopbackError},
 };
@@ -21,47 +20,6 @@ use url::Url;
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(25);
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(180);
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// Resolves the browser workflow for a built-in connector. The UI does not
-/// supply destinations or select a different service when an attempt finishes.
-#[derive(Clone, Copy)]
-pub enum BrowserConnector {
-    Linear,
-    Notion,
-    Atlassian,
-}
-
-impl BrowserConnector {
-    pub fn for_pending(pending: &PendingBrowserSignIn) -> Result<Self, ticketd_core::Error> {
-        match pending.connector() {
-            PluginConnectorId::Github => Err(ConnectorFailure::UseGithubCli.into()),
-            PluginConnectorId::Linear => Ok(Self::Linear),
-            PluginConnectorId::Notion => Ok(Self::Notion),
-            PluginConnectorId::Atlassian => Ok(Self::Atlassian),
-            PluginConnectorId::Development => Err(ConnectorFailure::NoSignIn.into()),
-        }
-    }
-
-    pub async fn prepare(self) -> Result<BrowserSignIn, BrowserSignInError> {
-        match self {
-            Self::Linear => crate::Linear.prepare_browser().await,
-            Self::Notion => crate::Notion.prepare_browser().await,
-            Self::Atlassian => crate::Atlassian.prepare_browser().await,
-        }
-    }
-
-    pub async fn check(
-        self,
-        pending: PendingBrowserSignIn,
-        grant: BrowserGrant,
-    ) -> Result<CheckedConnectorSignIn, ticketd_core::Error> {
-        match self {
-            Self::Linear => crate::Linear.check_browser(pending, grant).await,
-            Self::Notion => crate::Notion.check_browser(pending, grant).await,
-            Self::Atlassian => crate::Atlassian.check_browser(pending, grant).await,
-        }
-    }
-}
 
 /// A prepared browser sign-in. A caller displays its host before opening
 /// authorization_url() in the system browser and waits for finish().

@@ -1,8 +1,6 @@
 pub(in crate::connector_setup) mod tools;
 
-use crate::connector_setup::{
-    Account, PluginConnector, PluginConnectorId, PluginConnectorSignIn, PluginConnectorStatus,
-};
+use crate::connector_setup::{Account, PluginConnector, PluginConnectorId, PluginConnectorStatus};
 
 impl PluginConnector {
     pub(in crate::connector_setup) fn atlassian(
@@ -18,7 +16,7 @@ impl PluginConnector {
             opens: "Everything you can open on the sites you select at Atlassian.",
             reads: "Agents can search and read Jira issues, Confluence pages and comments.",
             asks: "Agents ask before creating or changing an issue or page, or adding a comment.",
-            sign_in: PluginConnectorSignIn::Browser,
+            sign_in: PluginConnectorId::Atlassian.sign_in(),
             uses_browser,
             status,
             account: account.map(Account::display),

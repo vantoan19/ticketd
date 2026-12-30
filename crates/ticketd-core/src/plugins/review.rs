@@ -1,8 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use super::{Folder, ProgramPreview, ServerEntry};
+use super::{Folder, ProgramPreview, ServerEntry, registry::connection_fingerprint};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Serialize)]
@@ -32,6 +32,9 @@ pub struct ServerChanges {
     pub added_hosts: Vec<String>,
     pub removed_hosts: Vec<String>,
     pub command: Option<CommandChange>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reconnect: bool,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -50,7 +53,12 @@ impl PluginReview {
         });
     }
 
-    pub(super) fn between(before: &Folder, after: &Folder, changed_files: usize) -> Self {
+    pub(super) fn between(
+        before: &Folder,
+        after: &Folder,
+        changed_files: usize,
+        approved_connections: &BTreeMap<String, [u8; 32]>,
+    ) -> Self {
         let servers = before
             .servers
             .iter()
@@ -62,7 +70,7 @@ impl PluginReview {
             .filter_map(|name| {
                 let before = before.servers.iter().find(|server| server.name == name);
                 let after = after.servers.iter().find(|server| server.name == name);
-                ServerChanges::between(name, before, after)
+                ServerChanges::between(name, before, after, approved_connections.get(name))
             })
             .collect();
         Self {
@@ -78,7 +86,11 @@ impl ServerChanges {
         name: &str,
         before: Option<&ServerEntry>,
         after: Option<&ServerEntry>,
+        approved_connection: Option<&[u8; 32]>,
     ) -> Option<Self> {
+        let reconnect = before.zip(after).is_some_and(|(_, candidate)| {
+            approved_connection != Some(&connection_fingerprint(candidate))
+        });
         let old_tools = before.iter().flat_map(|server| &server.tools);
         let new_tools = after.iter().flat_map(|server| &server.tools);
         let new_tools_and_changes = new_tools.filter_map(|(name, tool)| {
@@ -119,6 +131,7 @@ impl ServerChanges {
             && added_hosts.is_empty()
             && removed_hosts.is_empty()
             && command.is_none()
+            && !reconnect
         {
             return None;
         }
@@ -130,6 +143,125 @@ impl ServerChanges {
             added_hosts,
             removed_hosts,
             command,
+            reconnect,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use serde_json::json;
+
+    use crate::{Workspace, keys::Keys, plugins::bundle, source::ExtensionRegistry};
+
+    #[test]
+    fn bundle_and_linked_reviews_flag_incompatible_connections_without_disclosing_secrets() {
+        let original = json!({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+            "mcpServers": {
+                "docs": {
+                    "type": "streamable-http",
+                    "url": "https://docs.example/mcp?key=private-query",
+                    "headers": { "Authorization": "private-header" },
+                    "extensions": { "dev.ticketd": {
+                        "signIn": { "DOCS_KEY": {
+                            "title": "API key",
+                            "secret": true,
+                            "header": "X-Draft: {value}"
+                        } },
+                        "tools": { "read": { "kind": "read" } }
+                    } }
+                }
+            }
+        });
+        for bundled in [false, true] {
+            let device = tempfile::tempdir().unwrap();
+            let workspace =
+                Workspace::open_with_keys(&device.path().join("workspace.sqlite3"), Keys::memory())
+                    .unwrap();
+            let source = device.path().join("source");
+            fs::create_dir(&source).unwrap();
+            fs::write(
+                source.join("plugin.json"),
+                json!({
+                    "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+                    "name": "acme.docs"
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let manifest = source.join("mcp.json");
+            fs::write(&manifest, original.to_string()).unwrap();
+            let plugins = ExtensionRegistry::new(device.path().join("extensions")).plugins();
+            let prepared = if bundled {
+                let first = device.path().join("first.ticketd-plugin");
+                bundle::pack(&source, &first).unwrap();
+                plugins.prepare_import(&first).unwrap().0
+            } else {
+                plugins.prepare(&source).unwrap()
+            };
+            plugins.add(prepared, &workspace).unwrap();
+
+            let prefix = "/mcpServers/docs";
+            for (path, value, reconnect) in [
+                (
+                    "/url",
+                    json!("https://docs.example/new-mcp?key=private-query"),
+                    true,
+                ),
+                (
+                    "/extensions/dev.ticketd/signIn/DOCS_KEY/secret",
+                    json!(false),
+                    true,
+                ),
+                (
+                    "/extensions/dev.ticketd/signIn/DOCS_KEY/header",
+                    json!("X-Updated: {value}"),
+                    true,
+                ),
+                (
+                    "/headers/Authorization",
+                    json!("private-replacement-header"),
+                    true,
+                ),
+                (
+                    "/extensions/dev.ticketd/tools/read/kind",
+                    json!("change"),
+                    false,
+                ),
+            ] {
+                let mut candidate = original.clone();
+                *candidate.pointer_mut(&format!("{prefix}{path}")).unwrap() = value;
+                fs::write(&manifest, candidate.to_string()).unwrap();
+                let (prepared, review) = if bundled {
+                    let replacement = device.path().join("replacement.ticketd-plugin");
+                    bundle::pack(&source, &replacement).unwrap();
+                    let (prepared, review) = plugins.prepare_import(&replacement).unwrap();
+                    fs::remove_file(replacement).unwrap();
+                    (prepared, review.unwrap())
+                } else {
+                    plugins.prepare_update("acme.docs").unwrap()
+                };
+                assert_eq!(review.servers.len(), 1, "bundled={bundled} {path}");
+                let server = &review.servers[0];
+                assert_eq!(server.name, "docs");
+                assert_eq!(server.reconnect, reconnect, "bundled={bundled} {path}");
+                assert!(server.added_hosts.is_empty());
+                assert!(server.removed_hosts.is_empty());
+                let wire = serde_json::to_value(server).unwrap();
+                if reconnect {
+                    assert_eq!(wire["reconnect"], true);
+                } else {
+                    assert!(wire.get("reconnect").is_none());
+                    assert_eq!(server.changed_tools, ["read"]);
+                }
+                let output = json!({ "folder": prepared.folder(), "review": review }).to_string();
+                for secret in ["private-", "X-Draft", "X-Updated"] {
+                    assert!(!output.contains(secret));
+                }
+            }
+        }
     }
 }

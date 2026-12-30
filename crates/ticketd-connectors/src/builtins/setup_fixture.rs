@@ -94,24 +94,12 @@ pub(super) async fn fixture_with(
                     String::new(),
                     String::new(),
                 ),
-                Response::NotionTools(identity_schema) => {
-                    let names = ["notion-search", "notion-create-comment", "notion-get-self",
-                        "notion-delete-pages", "notion-get-async-task", "notion-connector-search"];
-                    (
-                        "200 OK",
-                        "application/json",
-                        String::new(),
-                        rpc(json!({
-                            "tools": names.into_iter().map(|name| json!({
-                                "name": name, "inputSchema": if name == "notion-get-self" {
-                                    identity_schema.clone()
-                                } else {
-                                    json!({"type": "object"})
-                                }
-                            })).collect::<Vec<_>>()
-                        })),
-                    )
-                }
+                Response::NotionTools(tools) => (
+                    "200 OK",
+                    "application/json",
+                    String::new(),
+                    rpc(json!({"tools": tools})),
+                ),
                 Response::NotionAccount => {
                     assert_eq!(request["params"]["name"], "notion-get-self");
                     assert_eq!(request["params"]["arguments"], json!({}));

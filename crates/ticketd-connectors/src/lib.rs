@@ -8,8 +8,8 @@ mod setup_mcp;
 
 use std::future::Future;
 
-pub use browser::{BrowserConnector, BrowserSignIn};
-pub use builtins::{atlassian::Atlassian, linear::Linear, notion::Notion};
+pub use browser::BrowserSignIn;
+pub use builtins::{BrowserConnector, atlassian::Atlassian, linear::Linear, notion::Notion};
 pub use folder::{FolderConnect, FolderRemote};
 pub use ticketd_core::connector_setup::{Account, SignIn, SignInError, ToolKind, ToolShape};
 

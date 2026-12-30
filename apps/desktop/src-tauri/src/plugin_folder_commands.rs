@@ -72,7 +72,10 @@ pub(crate) fn connector_views(
     let plugins = registry.list().map_err(failure)?;
     let workspace = crate::open_workspace()?;
     let mut views = Vec::new();
-    for plugin in plugins.into_iter().filter(|plugin| !plugin.removal_pending) {
+    for plugin in plugins
+        .into_iter()
+        .filter(|plugin| !plugin.removal_pending && !plugin.name_reserved)
+    {
         for entry in &plugin.folder.servers {
             let mut view = workspace.folder_connector_view(&plugin, entry)?;
             view.plugin_changes_pending = plugin.changes_pending;
@@ -456,6 +459,7 @@ pub(crate) struct PluginUpdateReview {
     id: Uuid,
     changes: PluginReview,
     revision: String,
+    folder: Folder,
 }
 
 #[tauri::command]
@@ -466,13 +470,14 @@ fn plugin_folder_prepare_update(
 ) -> Result<PluginUpdateReview, BridgeFailure> {
     let (prepared, changes) = sources.plugins().prepare_update(&name).map_err(failure)?;
     let id = Uuid::new_v4();
-    let revision = prepared.revision().to_owned();
-    operations.prepared.lock()?.insert(id, prepared);
-    Ok(PluginUpdateReview {
+    let result = PluginUpdateReview {
         id,
         changes,
-        revision,
-    })
+        revision: prepared.revision().to_owned(),
+        folder: prepared.folder().clone(),
+    };
+    operations.prepared.lock()?.insert(id, prepared);
+    Ok(result)
 }
 
 #[tauri::command]

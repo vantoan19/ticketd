@@ -87,6 +87,11 @@ pub trait RemoteConnector: Send + Sync {
         true
     }
 
+    /// Guidance when a saved connection no longer offers any public tools.
+    fn no_public_tools_message(&self) -> Option<&'static str> {
+        None
+    }
+
     /// A provider-owned, argument-free read required before its public tools.
     fn session_probe(&self) -> Option<&'static str> {
         None

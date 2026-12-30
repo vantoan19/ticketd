@@ -8,6 +8,7 @@ import type { FolderConnectorStatus } from "@/lib/api/bindings/FolderConnectorSt
 import type { FolderConnectorView } from "@/lib/api/bindings/FolderConnectorView";
 import type { LinearSourceChoice as WireLinearSourceChoice } from "@/lib/api/bindings/LinearSourceChoice";
 import type { PluginConnector as WirePluginConnector } from "@/lib/api/bindings/PluginConnector";
+import { pluginConnectorIds } from "@/lib/api/bindings/PluginConnectorId";
 import type { RecentConnectorCall as WireRecentCall } from "@/lib/api/bindings/RecentConnectorCall";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 import { invoke } from "@/lib/api/bridge-failure";
@@ -38,7 +39,7 @@ export const connectorSchema = lazySchema(() =>
   z
     .object({
       id: z.union([
-        z.enum(["github", "linear", "notion", "atlassian", "development"]),
+        z.enum(pluginConnectorIds),
         z.string().regex(/^plugin:[^:]+:.+$/),
       ]),
       plugin_name: z.string().optional(),

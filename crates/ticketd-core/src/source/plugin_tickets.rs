@@ -187,6 +187,9 @@ impl PluginSource {
         registry: PluginRegistry,
         plugin: &ApprovedPlugin,
     ) -> Option<Self> {
+        if plugin.name_reserved {
+            return None;
+        }
         let server = plugin
             .folder
             .servers

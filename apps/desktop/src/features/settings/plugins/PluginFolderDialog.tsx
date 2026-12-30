@@ -262,7 +262,7 @@ export function PluginFolderDialog({
   const trust =
     "ticketd can’t verify the publisher. Only approve plugins you trust.";
   const outcome = update
-    ? "Saved connections may restart. New and changed tools start blocked."
+    ? "Compatible saved connections may restart. New and changed tools start blocked."
     : "Nothing starts before you connect it.";
   const folder = preview?.folder;
   return (

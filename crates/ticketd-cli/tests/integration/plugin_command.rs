@@ -156,6 +156,23 @@ fn installed_plugin_check_requires_open_desktop_for_names_and_approved_paths() {
         assert!(String::from_utf8_lossy(&result.stderr).contains("Open ticketd desktop"));
         assert!(result.stdout.is_empty());
     }
+    // A bare built-in name must never yield a successful check of an unrelated
+    // package in the working directory. An explicit path still selects that package.
+    for name in ["notion", "linear", "atlassian"] {
+        let local = alternate.join(name);
+        fs::create_dir(&local).unwrap();
+        fs::write(local.join("plugin.json"), manifest("local-sample")).unwrap();
+        fs::write(local.join("mcp.json"), mcp).unwrap();
+        let named = check(name.as_ref());
+        assert!(!named.status.success(), "{name}");
+        assert!(String::from_utf8_lossy(&named.stderr).contains("Open ticketd desktop"));
+        for path in [std::path::PathBuf::from(".").join(name), local] {
+            let result = check(path.as_os_str());
+            assert!(result.status.success(), "{path:?}");
+            let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(report["name"], "local-sample");
+        }
+    }
     // The registry key normalizes dots to hyphens, but "other-zip" is not "other.zip".
     let missing = check("other.zip".as_ref());
     assert!(!missing.status.success());

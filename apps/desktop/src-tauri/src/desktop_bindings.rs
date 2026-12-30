@@ -418,6 +418,26 @@ fn bindings(base: &Path, folder: &Path) -> std::io::Result<BTreeMap<PathBuf, Str
     Ok(files)
 }
 
+fn export_plugin_connector_ids(folder: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    use core::connector_setup::PluginConnectorId;
+
+    // Both profiles share the same wire type, even though only debug builds list Development.
+    let ids: BTreeMap<_, _> = PluginConnectorId::ALL
+        .into_iter()
+        .map(|id| (id.as_str(), id))
+        .collect();
+    let path = folder.join("PluginConnectorId.ts");
+    let types = fs::read_to_string(&path)?;
+    let values = serde_json::to_string_pretty(&ids)?;
+    fs::write(
+        path,
+        format!(
+            "{types}\nexport const pluginConnectorIds = {values} as const satisfies {{ [Id in PluginConnectorId]: Id }};\n"
+        ),
+    )?;
+    Ok(())
+}
+
 fn plugin_wire_fixtures() -> Result<serde_json::Value, serde_json::Error> {
     use core::connector_setup::{
         FolderConnectorView, LinearSourceChoice, PluginConnector, PluginConnectorId,
@@ -651,6 +671,7 @@ fn desktop_bindings_match_rust_wire_types() -> Result<(), Box<dyn std::error::Er
         .with_large_int("number")
         .with_out_dir(generated.path());
     export_bindings(&config)?;
+    export_plugin_connector_ids(generated.path())?;
     export_wire_fixtures(generated.path())?;
     let checked_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/api/bindings");
     let expected = bindings(generated.path(), generated.path())?;

@@ -802,7 +802,7 @@ pub fn run() -> Result<(), tauri::Error> {
             let connectors = connector_ipc::broker(
                 terminal_registry.open_workspace_fn(),
                 connector_recovery.is_ok(),
-            );
+            )?;
             tauri::Manager::manage(
                 app,
                 plugin_folder_commands::FolderChanges(connector_recovery.is_ok()),

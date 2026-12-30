@@ -538,6 +538,147 @@ fn bundles_cannot_take_over_linked_folders_or_normalized_name_collisions() {
 }
 
 #[test]
+fn approvals_that_predate_a_reserved_name_stay_visible_and_removable_but_cannot_run() {
+    use crate::connector_setup::{ConnectorId, PluginConnectorId};
+    use sha2::{Digest, Sha256};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let servers = r#""local":{"type":"stdio","command":"node",
+        "extensions":{"dev.ticketd":{"tickets":{"place":"Board"}}}},
+        "remote":{"type":"streamable-http","url":"https://plugin.example/mcp"}"#;
+    for bundle in [false, true] {
+        let device = tempfile::tempdir().unwrap();
+        let workspace = approval_workspace(device.path());
+        let extensions_path = device.path().join("extensions");
+        let extensions = ExtensionRegistry::new(extensions_path.clone());
+        let registry = extensions.plugins();
+        let fixture = folder("linear", servers);
+        let download = device.path().join("linear.zip");
+        let mut zip = ZipWriter::new(fs::File::create(&download).unwrap());
+        for name in ["plugin.json", "mcp.json"] {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            std::io::copy(
+                &mut fs::File::open(fixture.path().join(name)).unwrap(),
+                &mut zip,
+            )
+            .unwrap();
+        }
+        zip.finish().unwrap();
+
+        // Recreate the records written before the name was reserved. Older
+        // linked approvals can predate the introduction of review snapshots.
+        let origin = if bundle {
+            download.canonicalize().unwrap()
+        } else {
+            fixture.path().canonicalize().unwrap()
+        };
+        let generation = uuid::Uuid::new_v4();
+        let package = registry
+            .approved
+            .registry_dir()
+            .unwrap()
+            .join(generation.to_string());
+        let installed = package.join(super::store::PACKAGE_DIR);
+        fs::create_dir_all(&package).unwrap();
+        fs::File::create(package.join(super::store::PLUGIN_COPY_MARKER)).unwrap();
+        super::paths::copy_plugin(fixture.path(), &installed, &mut Vec::new()).unwrap();
+        let revision = super::store::folder_digest(&installed).unwrap();
+        let mut record = serde_json::json!({
+            "package": generation,
+            "origin": origin,
+            "bundle": bundle,
+            "development": !bundle,
+            "revision": revision,
+            "warnings": [],
+        });
+        if bundle {
+            let original_name = folder("custom-linear", servers);
+            let mut approved_folder = read(original_name.path(), &extensions).unwrap();
+            approved_folder.name = "linear".into();
+            approved_folder.display_name = "Custom Linear".into();
+            approved_folder.servers[0].tickets.as_mut().unwrap().id = "linear".into();
+            let snapshot = serde_json::to_vec(&approved_folder).unwrap();
+            fs::write(package.join("review.json"), &snapshot).unwrap();
+            let review: [u8; 32] = Sha256::digest(&snapshot).into();
+            record["review"] = serde_json::to_value(review).unwrap();
+            let files = super::approved_files::write(&package, &installed, None).unwrap();
+            record["files"] = serde_json::to_value(files).unwrap();
+        }
+        registry
+            .approved
+            .stage_record("linear", &serde_json::to_vec(&record).unwrap())
+            .unwrap()
+            .commit()
+            .unwrap();
+        drop(registry);
+
+        let extensions = ExtensionRegistry::new(extensions_path);
+        let reopened = extensions.plugins();
+        let listed = reopened.look().unwrap();
+        assert_eq!(listed.len(), 1, "bundle: {bundle}");
+        let plugin = &listed[0];
+        assert_eq!(plugin.folder.name, "linear");
+        assert_eq!(plugin.origin, origin);
+        assert_eq!(plugin.bundle, bundle);
+        assert!(plugin.name_reserved);
+        assert!(plugin.changes_pending);
+        assert!(!plugin.removal_pending);
+        assert!(plugin.folder.servers[0].tickets.is_some());
+        assert!(
+            extensions
+                .engine()
+                .unwrap()
+                .plugin_source_revision("linear")
+                .is_none()
+        );
+        let remote = &plugin.folder.servers[1];
+        assert_eq!(remote.name, "remote");
+        assert!(remote.remote().is_none());
+        assert_ne!(
+            ConnectorId::from_plugin(&plugin.folder, &remote.name).unwrap(),
+            ConnectorId::from(PluginConnectorId::Linear)
+        );
+        assert!(reopened.approval_lease(plugin).unwrap().is_none());
+        assert!(!reopened.program_approval_current("linear", &revision, generation));
+        assert!(!reopened.watch_program("linear", &revision, generation, !bundle, false));
+        assert!(matches!(
+            reopened.program_entry("linear", "local", &revision),
+            Err(super::StartError::NotApproved)
+        ));
+        assert!(matches!(
+            reopened.cached_program_tools("linear", "local", &revision),
+            Err(super::StartError::NotApproved)
+        ));
+        assert!(
+            reopened
+                .for_check(&super::CheckTarget::Name("linear".into()))
+                .is_err()
+        );
+        assert!(reopened.prepare(fixture.path()).is_err());
+        assert!(reopened.prepare_import(&download).is_err());
+        assert!(reopened.prepare_update("linear").is_err());
+        assert!(reopened.develop("linear", true).is_err());
+
+        if !bundle {
+            // An older approval without a saved review still provides its name
+            // for removal after its MCP declaration stops being readable.
+            fs::remove_file(installed.join("mcp.json")).unwrap();
+            let listed = reopened.list().unwrap();
+            assert_eq!(listed[0].folder.name, "linear");
+            assert!(listed[0].folder.servers.is_empty());
+        }
+        let removal = workspace
+            .preview_plugin_removal(&reopened, "linear")
+            .unwrap();
+        assert_eq!(removal.approval, plugin.approval_id());
+        workspace.remove_plugin(&reopened, &removal).unwrap();
+        assert!(reopened.list().unwrap().is_empty());
+        assert!(!installed.exists());
+        assert!(origin.exists());
+    }
+}
+
+#[test]
 fn editing_an_installed_bundle_pauses_its_program_until_a_new_review() {
     let device = tempfile::tempdir().unwrap();
     let workspace = approval_workspace(device.path());

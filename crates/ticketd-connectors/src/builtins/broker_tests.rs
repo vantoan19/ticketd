@@ -21,6 +21,7 @@ use ticketd_core::{
         BrowserClientAuth, BrowserGrant, ConnectorId, LINEAR_CREATE_ISSUE, PluginConnectorId,
         PluginConnectorStatus,
     },
+    plugins::CheckState,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -88,6 +89,8 @@ const STATEFUL_READ_PAUSED: usize = 27;
 const LINEAR_CONFLICTING_REREAD: usize = 28;
 const PAGE_CHANGES: usize = 29;
 const LINEAR_LISTS: usize = 30;
+const NOTION_LEGACY_INVENTORY: usize = 31;
+const NOTION_MIXED_INVENTORY: usize = 32;
 const PAGE_ID: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
 const SITE: &str = "https://mori.atlassian.net";
 
@@ -185,7 +188,7 @@ impl Fixture {
         }
     }
 
-    fn register_remote_fixture(&mut self) {
+    fn save_notion_inventory(&self, address: &str, tools: Vec<ToolShape>) {
         let pending = self
             .session
             .read(|workspace| {
@@ -194,9 +197,9 @@ impl Fixture {
             .unwrap();
         let checked = pending
             .check_with_account(
-                self.address,
+                address,
                 BrowserGrant {
-                    resource: self.address.into(),
+                    resource: address.into(),
                     token_endpoint: self.address.replace("/mcp", "/token"),
                     revocation_endpoint: None,
                     client_id: "sample-client".into(),
@@ -212,12 +215,16 @@ impl Fixture {
                     workspace_id: "sample-workspace".into(),
                     workspace: "Sample Workspace".into(),
                 },
-                vec![write_shape(), status_shape()],
+                tools,
             )
             .unwrap();
         self.session
             .write(move |workspace| workspace.complete_plugin_connector_sign_in(checked))
             .unwrap();
+    }
+
+    fn register_remote_fixture(&mut self) {
+        self.save_notion_inventory(self.address, vec![write_shape(), status_shape()]);
         let session = self.session.clone();
         let broker = ReadBroker::new(Arc::new(move || session.workspace()), Default::default())
             .with_remote_connector(Arc::new(RemoteFixture(self.address)), true);
@@ -965,6 +972,17 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                     "content": [{"type": "text", "text": format!("Synthetic result for {name}")}]
                 })),
             )
+        }
+        "tools/list" if matches!(mode, NOTION_LEGACY_INVENTORY | NOTION_MIXED_INVENTORY) => {
+            let tools: Vec<_> = notion_inventory(mode)
+                .into_iter()
+                .map(|tool| json!({"name": tool.name, "inputSchema": tool.input}))
+                .collect();
+            ("200 OK", "", rpc(json!({"tools": tools})))
+        }
+        "tools/call" if matches!(mode, NOTION_LEGACY_INVENTORY | NOTION_MIXED_INVENTORY) => {
+            service.called.fetch_add(1, Ordering::SeqCst);
+            panic!("the check should list tools without calling the provider");
         }
         "tools/list" if mode == PAGE_CHANGES => {
             let tools: Vec<_> = [PluginConnectorId::Notion, PluginConnectorId::Atlassian]
@@ -2011,6 +2029,93 @@ fn page_tools(provider: PluginConnectorId) -> Vec<ToolShape> {
             ),
         ],
         _ => unreachable!(),
+    }
+}
+
+fn notion_inventory(mode: usize) -> Vec<ToolShape> {
+    let mut tools = vec![
+        ToolShape {
+            name: "notion-search".into(),
+            kind: ToolKind::Read,
+            input: json!({"type":"object"}),
+            output: None,
+        },
+        status_shape(),
+    ];
+    if mode == NOTION_MIXED_INVENTORY {
+        tools.push(ToolShape {
+            name: "notion-fetch".into(),
+            kind: ToolKind::Read,
+            input: json!({
+                "type":"object","properties":{"id":{"type":"string"}},"required":["id"]
+            }),
+            output: None,
+        });
+    }
+    tools
+}
+
+#[tokio::test]
+async fn notion_checks_saved_inventories_for_usable_public_tools() {
+    for (mode, expected_tools) in [
+        (NOTION_LEGACY_INVENTORY, &[][..]),
+        (NOTION_MIXED_INVENTORY, &["notion-fetch"][..]),
+    ] {
+        let fixture = Fixture::new().await;
+        fixture.service.mode.store(mode, Ordering::SeqCst);
+        fixture.save_notion_inventory(crate::Notion::ADDRESS, notion_inventory(mode));
+        fixture.broker.register_remote_connector(
+            Arc::new(PageFixture {
+                address: fixture.address,
+                adapter: Arc::new(crate::Notion),
+            }),
+            true,
+        );
+
+        let settings = fixture.broker.tool_settings("notion").unwrap();
+        let settings_tools: Vec<_> = settings.iter().map(|item| item.key.tool.as_str()).collect();
+        assert_eq!(settings_tools, expected_tools);
+        let listing = fixture
+            .answer(
+                ConnectorAction::Tools {
+                    words: "notion".into(),
+                }
+                .command()
+                .unwrap(),
+            )
+            .await;
+        let discovered_tools: Vec<_> = listing
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["tool"].as_str().unwrap())
+            .collect();
+        assert_eq!(discovered_tools, expected_tools);
+
+        let findings = fixture.broker.check_connection("notion", None, None).await;
+        if expected_tools.is_empty() {
+            assert!(
+                findings.iter().any(|finding| {
+                    finding.state == CheckState::Fix
+                        && finding.message.contains("no usable reviewed tools")
+                }),
+                "{findings:?}"
+            );
+        } else {
+            assert!(
+                findings
+                    .iter()
+                    .all(|finding| finding.state == CheckState::Passed),
+                "{findings:?}"
+            );
+            assert!(
+                findings
+                    .iter()
+                    .any(|finding| finding.message.contains("empty arguments")),
+                "{findings:?}"
+            );
+        }
+        assert_eq!(fixture.service.called.load(Ordering::SeqCst), 0);
     }
 }
 

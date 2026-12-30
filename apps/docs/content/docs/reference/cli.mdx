@@ -181,6 +181,10 @@ usable servers gives a nonzero exit status. The static check reads the local
 files without opening the Workspace database, starting a program or contacting
 an MCP server.
 
+Use a bare name such as `ticketd plugin check notion` to check the built-in service,
+even when the current directory contains a folder called `notion`. To check the
+folder instead, use `ticketd plugin check ./notion`.
+
 When you check an installed Plugin by name or approved folder path, the JSON object contains `plugin` and `findings`.
 Each finding has `connector`, `tool` (a name or null), `state` and `message`.
 A `fix` finding gives a nonzero exit status. The check can run reads through

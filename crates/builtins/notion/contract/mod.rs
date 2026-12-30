@@ -1,8 +1,6 @@
 pub(in crate::connector_setup) mod tools;
 
-use crate::connector_setup::{
-    Account, PluginConnector, PluginConnectorId, PluginConnectorSignIn, PluginConnectorStatus,
-};
+use crate::connector_setup::{Account, PluginConnector, PluginConnectorId, PluginConnectorStatus};
 
 impl PluginConnector {
     pub(in crate::connector_setup) fn notion(
@@ -18,7 +16,7 @@ impl PluginConnector {
             opens: "Everything you can open in one Notion workspace, including your private pages.",
             reads: "Agents can search Notion and read its pages, databases, and comments.",
             asks: "Agents ask before creating or changing a page or adding a comment.",
-            sign_in: PluginConnectorSignIn::Browser,
+            sign_in: PluginConnectorId::Notion.sign_in(),
             uses_browser,
             status,
             last_used_at: None,

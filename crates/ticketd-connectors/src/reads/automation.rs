@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ticketd_core::{
     Error, Workspace,
     connector_calls::{ConnectorToolKey, ToolChoice},
-    connector_setup::{PluginConnectorStatus, ToolKind},
+    connector_setup::{PluginConnectorId, PluginConnectorStatus, ToolKind},
 };
 
 use super::*;
@@ -190,27 +190,77 @@ impl ReadBroker {
         if let Some(status) = server.setup_status(workspace)? {
             return Ok((server.display_name().unwrap_or(id).to_owned(), status));
         }
-        match id {
-            linear::CONNECTOR => {
-                let connector = workspace.linear_connector()?;
-                Ok((connector.name.to_owned(), connector.status))
-            }
-            "atlassian" => {
-                let connector = workspace.plugin_connector(
-                    ticketd_core::connector_setup::PluginConnectorId::Atlassian,
-                )?;
-                Ok((connector.name.to_owned(), connector.status))
-            }
-            "notion" => {
-                let connector = workspace
-                    .plugin_connector(ticketd_core::connector_setup::PluginConnectorId::Notion)?;
-                Ok((connector.name.to_owned(), connector.status))
-            }
-            ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR => Ok((
+        if let Some(hosted) = PluginConnectorId::from_hosted_name(id) {
+            let connector = workspace.plugin_connector(hosted)?;
+            return Ok((connector.name.to_owned(), connector.status));
+        }
+        if id == PluginConnectorId::Development.as_str() {
+            return Ok((
                 "Development Connector".into(),
                 PluginConnectorStatus::Connected,
-            )),
-            _ => Ok((id.to_owned(), PluginConnectorStatus::Unavailable)),
+            ));
         }
+        Ok((id.to_owned(), PluginConnectorStatus::Unavailable))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::BrowserConnector;
+    use ticketd_core::{WorkspaceSession, connector_setup::ConnectorFailure};
+
+    #[test]
+    fn hosted_catalog_matches_browser_adapters_broker_and_automation_status() -> Result<(), Error> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("workspace.sqlite3");
+        drop(Workspace::open(&path)?);
+        let session = WorkspaceSession::for_file_with_memory_keys(path)?;
+        let workspace = session.workspace()?;
+        let broker = ReadBroker::new(Arc::new(move || session.workspace()), HashMap::new())
+            .with_builtin_connectors(false)?;
+
+        let registered: BTreeSet<_> = broker.servers().into_keys().collect();
+        let hosted: BTreeSet<_> = PluginConnectorId::hosted()
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        assert_eq!(registered, hosted);
+        for id in PluginConnectorId::hosted() {
+            let name = id.as_str();
+            assert_eq!(PluginConnectorId::from_hosted_name(name), Some(id));
+            let pending = workspace.begin_plugin_connector_browser_sign_in(id)?;
+            assert_eq!(
+                BrowserConnector::for_pending(&pending)?
+                    .remote()
+                    .id()
+                    .as_str(),
+                name
+            );
+            let connector = workspace.plugin_connector(id)?;
+            assert_eq!(
+                broker.automation_connector_status(&workspace, name)?,
+                (connector.name.to_owned(), connector.status),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn github_and_development_are_not_hosted_adapters() {
+        let github = PluginConnectorId::Github;
+        assert_eq!(PluginConnectorId::from_hosted_name(github.as_str()), None);
+        assert!(matches!(
+            BrowserConnector::for_id(github),
+            Err(ConnectorFailure::UseGithubCli)
+        ));
+        let development = PluginConnectorId::Development;
+        assert_eq!(
+            PluginConnectorId::from_hosted_name(development.as_str()),
+            None
+        );
+        assert!(matches!(
+            BrowserConnector::for_id(development),
+            Err(ConnectorFailure::NoSignIn)
+        ));
     }
 }

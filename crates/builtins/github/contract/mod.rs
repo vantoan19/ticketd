@@ -1,7 +1,6 @@
 use crate::{
     connector_setup::{
-        PluginConnector, PluginConnectorAccount, PluginConnectorId, PluginConnectorSignIn,
-        PluginConnectorStatus,
+        PluginConnector, PluginConnectorAccount, PluginConnectorId, PluginConnectorStatus,
     },
     source::{GithubHost, GithubReadiness},
 };
@@ -17,7 +16,7 @@ impl PluginConnector {
             opens: "The repositories and organizations your GitHub CLI account can access.",
             reads: "GitHub access follows the permissions of your GitHub CLI account.",
             asks: "GitHub commands follow the agent's existing approval settings.",
-            sign_in: PluginConnectorSignIn::GithubCli,
+            sign_in: PluginConnectorId::Github.sign_in(),
             uses_browser: false,
             status: match readiness.state {
                 Connected => PluginConnectorStatus::Connected,

@@ -83,6 +83,7 @@ const installedSchema = lazySchema(() =>
     development: z.boolean().default(false),
     changes_pending: z.boolean().default(false),
     removal_pending: z.boolean().default(false),
+    name_reserved: z.boolean().optional(),
   }),
 );
 const changesSchema = lazySchema(() =>
@@ -97,6 +98,7 @@ const changesSchema = lazySchema(() =>
         removed_tools: z.array(z.string()),
         added_hosts: z.array(z.string()),
         removed_hosts: z.array(z.string()),
+        reconnect: z.boolean().optional(),
         command: z
           .object({
             before: pluginProgramSchema.nullable(),
@@ -124,6 +126,7 @@ const updateSchema = lazySchema(() =>
     id: z.string(),
     revision: z.string().optional(),
     changes: changesSchema,
+    folder: folderSchema,
   }),
 );
 

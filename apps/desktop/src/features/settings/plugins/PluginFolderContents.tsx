@@ -42,6 +42,7 @@ export function PluginFolderContents({
   stopped = false,
   componentLinks,
   bundleAction,
+  allowBundleReplacement = true,
 }: {
   folder: PluginFolder;
   origin: string;
@@ -50,6 +51,7 @@ export function PluginFolderContents({
   review?: boolean;
   stopped?: boolean;
   bundleAction?: ReactNode;
+  allowBundleReplacement?: boolean;
   componentLinks?: (server: PluginFolderServer) => PluginComponentLinks;
 }) {
   const programs = folder.servers.flatMap(({ program }) => program ?? []);
@@ -91,9 +93,7 @@ export function PluginFolderContents({
         </>
       )}
       {update && (
-        <SettingsSection title="What changed">
-          <PluginChanges changes={update} showWarning={false} />
-        </SettingsSection>
+        <PluginChanges changes={update} folder={folder} showWarning={false} />
       )}
       <SettingsSection title="What it brings">
         <SettingsList>
@@ -119,7 +119,16 @@ export function PluginFolderContents({
       <SettingsSection title="On this computer">
         <SettingsList>
           {folder.servers.map((server) => (
-            <ServerFacts key={server.name} server={server} review={review} />
+            <ServerFacts
+              key={server.name}
+              server={server}
+              review={review}
+              showConnection={
+                !update?.servers.some(
+                  (change) => change.name === server.name && change.reconnect,
+                )
+              }
+            />
           ))}
           <SettingsRow
             title={
@@ -132,7 +141,7 @@ export function PluginFolderContents({
             description={
               <div className="grid gap-1">
                 <CodeText>{origin}</CodeText>
-                {bundle && (
+                {bundle && (review || allowBundleReplacement) && (
                   <span>
                     {review
                       ? "ticketd keeps its own copy. You can delete the bundle after installation."
@@ -275,9 +284,11 @@ function ServerContents({
 function ServerFacts({
   server,
   review,
+  showConnection,
 }: {
   server: PluginFolderServer;
   review: boolean;
+  showConnection: boolean;
 }) {
   const { address, hosts, program } = server;
   const destinations = [address, ...hosts].filter((host): host is string =>
@@ -314,26 +325,13 @@ function ServerFacts({
           )}
         </>
       )}
-      {review && server.sign_in_fields.length > 0 && (
+      {showConnection && review && server.sign_in_fields.length > 0 && (
         <SettingsRow
           title={`Sign-in fields · ${server.name}`}
-          description={
-            <ul
-              role="list"
-              aria-label={`Sign-in fields for ${server.name}`}
-              className="m-0 grid list-none gap-1 p-0 wrap-anywhere"
-            >
-              {server.sign_in_fields.map((field) => (
-                <li key={field.key}>
-                  {field.title}
-                  {field.secret && " · Secret"}
-                </li>
-              ))}
-            </ul>
-          }
+          description={<SignInFields server={server} />}
         />
       )}
-      {destinations.length > 0 && (
+      {showConnection && destinations.length > 0 && (
         <SettingsRow
           title={`Connects to · ${server.name}`}
           description={
@@ -351,6 +349,23 @@ function ServerFacts({
   );
 }
 
+function SignInFields({ server }: { server: PluginFolderServer }) {
+  return (
+    <ul
+      role="list"
+      aria-label={`Sign-in fields for ${server.name}`}
+      className="m-0 grid list-none gap-1 p-0 wrap-anywhere"
+    >
+      {server.sign_in_fields.map((field) => (
+        <li key={field.key}>
+          {field.title}
+          {field.secret && " · Secret"}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function CodeText({ children }: { children: string }) {
   return (
     <code className="break-all whitespace-pre-wrap font-mono">{children}</code>
@@ -359,9 +374,11 @@ function CodeText({ children }: { children: string }) {
 
 export function PluginChanges({
   changes,
+  folder,
   showWarning = true,
 }: {
   changes: PluginUpdateReview["changes"];
+  folder: PluginFolder;
   showWarning?: boolean;
 }) {
   const { changed_files: changed, servers } = changes;
@@ -371,39 +388,76 @@ export function PluginChanges({
       {showWarning && programs.length > 0 && (
         <PluginProgramWarning programs={programs} />
       )}
-      <SettingsList>
-        {servers.map((server) => (
+      <SettingsSection title="What changed">
+        <SettingsList>
+          {servers.map((server) => {
+            const candidate =
+              server.reconnect &&
+              folder.servers.find((entry) => entry.name === server.name);
+            return (
+              <SettingsRow
+                key={server.name}
+                title={
+                  candidate && folder.servers.length === 1
+                    ? folder.display_name
+                    : server.name
+                }
+                description={
+                  <div className="grid gap-1">
+                    {server.reconnect && (
+                      <StatusLabel tone="attention" size="caption">
+                        Reconnect after approval
+                      </StatusLabel>
+                    )}
+                    {candidate && (
+                      <>
+                        <NamedChanges
+                          label="Destination after approval"
+                          values={
+                            candidate.address
+                              ? [candidate.address, ...candidate.hosts]
+                              : candidate.hosts
+                          }
+                        />
+                        {candidate.sign_in_fields.length > 0 && (
+                          <div>
+                            <span>Sign-in fields</span>
+                            <SignInFields server={candidate} />
+                          </div>
+                        )}
+                      </>
+                    )}
+                    <NamedChanges
+                      label="New tools · Blocked"
+                      values={server.new_tools}
+                    />
+                    <NamedChanges
+                      label="Changed tools · Blocked"
+                      values={server.changed_tools}
+                    />
+                    <NamedChanges
+                      label="Removed tools"
+                      values={server.removed_tools}
+                    />
+                    <NamedChanges
+                      label="New hosts"
+                      values={server.added_hosts}
+                    />
+                    <NamedChanges
+                      label="Removed hosts"
+                      values={server.removed_hosts}
+                    />
+                    {server.command && <ProgramChanges {...server.command} />}
+                  </div>
+                }
+              />
+            );
+          })}
           <SettingsRow
-            key={server.name}
-            title={server.name}
-            description={
-              <div className="grid gap-1">
-                <NamedChanges
-                  label="New tools · Blocked"
-                  values={server.new_tools}
-                />
-                <NamedChanges
-                  label="Changed tools · Blocked"
-                  values={server.changed_tools}
-                />
-                <NamedChanges
-                  label="Removed tools"
-                  values={server.removed_tools}
-                />
-                <NamedChanges label="New hosts" values={server.added_hosts} />
-                <NamedChanges
-                  label="Removed hosts"
-                  values={server.removed_hosts}
-                />
-                {server.command && <ProgramChanges {...server.command} />}
-              </div>
-            }
+            title={`${changed} ${changed === 1 ? "file" : "files"} changed`}
           />
-        ))}
-        <SettingsRow
-          title={`${changed} ${changed === 1 ? "file" : "files"} changed`}
-        />
-      </SettingsList>
+        </SettingsList>
+      </SettingsSection>
     </div>
   );
 }
@@ -416,9 +470,7 @@ function NamedChanges({ label, values }: { label: string; values: string[] }) {
       <ul role="list" className="m-0 list-none p-0">
         {values.map((value) => (
           <li key={value}>
-            <code className="break-all whitespace-pre-wrap font-mono">
-              {value}
-            </code>
+            <CodeText>{value}</CodeText>
           </li>
         ))}
       </ul>

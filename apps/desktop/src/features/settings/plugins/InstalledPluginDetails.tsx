@@ -196,7 +196,8 @@ export function InstalledPluginDetails({
     });
   }
 
-  const chooseBundle = plugin.bundle && !plugin.removal_pending && (
+  const canUpdateOrRetry = !plugin.removal_pending && !plugin.name_reserved;
+  const chooseBundle = plugin.bundle && canUpdateOrRetry && (
     <Button
       type="button"
       variant="outline"
@@ -223,18 +224,19 @@ export function InstalledPluginDetails({
       lede={
         plugin.removal_pending
           ? "Finish removing this plugin. Its programs and connectors are stopped."
-          : plugin.changes_pending
-            ? plugin.bundle
-              ? "Its installed files changed. Choose a trusted bundle to restore the plugin."
-              : "Its files changed. It stays off until you approve the changes."
-            : (firstStopped?.recovery.message ?? pluginByline(plugin.folder))
+          : plugin.name_reserved
+            ? "The plugin name is now reserved. You can remove the plugin below."
+            : plugin.changes_pending
+              ? plugin.bundle
+                ? "Its installed files changed. Choose a trusted bundle to restore the plugin."
+                : "Its files changed. It stays off until you approve the changes."
+              : (firstStopped?.recovery.message ?? pluginByline(plugin.folder))
       }
       onBack={onBack}
       hidden={hidden}
       scrollTitleIntoView
       headerAction={
-        plugin.removal_pending ? null : plugin.changes_pending &&
-          !plugin.bundle ? (
+        !canUpdateOrRetry ? null : plugin.changes_pending && !plugin.bundle ? (
           <Button
             type="button"
             size="sm"
@@ -294,80 +296,79 @@ export function InstalledPluginDetails({
         origin={plugin.origin}
         bundle={plugin.bundle}
         bundleAction={canRetry && chooseBundle}
+        allowBundleReplacement={!plugin.name_reserved}
         stopped={plugin.changes_pending}
         componentLinks={componentLinks}
       />
-      {!plugin.removal_pending &&
-        (!plugin.bundle || stoppedConnectors.length > 1) && (
-          <SettingsSection
-            title={plugin.bundle ? "Paused connectors" : "Updates"}
-          >
-            <SettingsList>
-              {!plugin.bundle && (
-                <SettingsRow
-                  title="Development mode"
-                  description="Keep running when files in this folder change. For plugins you’re writing."
-                  trailing={
-                    <Switch
-                      ref={developmentSwitch}
-                      size="compact"
-                      aria-label="Development mode"
-                      checked={plugin.development}
-                      disabled={busy}
-                      onCheckedChange={(enabled) => {
-                        const button = developmentSwitch.current;
-                        if (button)
-                          showReview({ development: enabled }, button);
-                      }}
-                    />
-                  }
-                />
-              )}
-              {stoppedConnectors.slice(1).map(({ connector, recovery }) => (
-                <SettingsRow
-                  key={connector.id}
-                  title={connector.name}
-                  description={recovery.message}
-                  trailing={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => tryAgain(connector, recovery.action)}
-                    >
-                      Try again
-                    </Button>
-                  }
-                />
-              ))}
-              {!plugin.bundle && (
-                <SettingsListFooter
-                  actions={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => {
-                        void run("open the plugin folder", () =>
-                          workspaceClient.reveal(plugin.origin),
-                        );
-                      }}
-                    >
-                      Show folder
-                    </Button>
-                  }
-                >
-                  {plugin.development
-                    ? "Development mode is on for this folder. Changes run without another approval."
-                    : "ticketd stops this plugin when its files change, until you approve them."}
-                </SettingsListFooter>
-              )}
-            </SettingsList>
-          </SettingsSection>
-        )}
-      <div className="flex justify-end">
+      {canUpdateOrRetry && (!plugin.bundle || stoppedConnectors.length > 1) && (
+        <SettingsSection
+          title={plugin.bundle ? "Paused connectors" : "Updates"}
+        >
+          <SettingsList>
+            {!plugin.bundle && (
+              <SettingsRow
+                title="Development mode"
+                description="Keep running when files in this folder change. For plugins you’re writing."
+                trailing={
+                  <Switch
+                    ref={developmentSwitch}
+                    size="compact"
+                    aria-label="Development mode"
+                    checked={plugin.development}
+                    disabled={busy}
+                    onCheckedChange={(enabled) => {
+                      const button = developmentSwitch.current;
+                      if (button) showReview({ development: enabled }, button);
+                    }}
+                  />
+                }
+              />
+            )}
+            {stoppedConnectors.slice(1).map(({ connector, recovery }) => (
+              <SettingsRow
+                key={connector.id}
+                title={connector.name}
+                description={recovery.message}
+                trailing={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => tryAgain(connector, recovery.action)}
+                  >
+                    Try again
+                  </Button>
+                }
+              />
+            ))}
+            {!plugin.bundle && (
+              <SettingsListFooter
+                actions={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      void run("open the plugin folder", () =>
+                        workspaceClient.reveal(plugin.origin),
+                      );
+                    }}
+                  >
+                    Show folder
+                  </Button>
+                }
+              >
+                {plugin.development
+                  ? "Development mode is on for this folder. Changes run without another approval."
+                  : "ticketd stops this plugin when its files change, until you approve them."}
+              </SettingsListFooter>
+            )}
+          </SettingsList>
+        </SettingsSection>
+      )}
+      <div className="mt-3 flex justify-end">
         <Button
           type="button"
           variant="ghost"
@@ -413,7 +414,7 @@ export function InstalledPluginDetails({
           }
           description={
             "update" in review
-              ? "What was connected starts again. New and changed tools start blocked."
+              ? "Compatible saved connections may restart. New and changed tools start blocked."
               : review.development
                 ? "Program code runs from this folder as you. Future edits can run without another approval."
                 : "ticketd will check this folder again and stop the plugin if its files changed."
@@ -433,7 +434,10 @@ export function InstalledPluginDetails({
           onSubmit={confirm}
         >
           {"update" in review && (
-            <PluginChanges changes={review.update.changes} />
+            <PluginChanges
+              changes={review.update.changes}
+              folder={review.update.folder}
+            />
           )}
         </DialogShell>
       )}

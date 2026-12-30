@@ -6,6 +6,7 @@ mod folder;
 mod program;
 pub(crate) mod storage;
 
+pub use builtins::PluginConnectorId;
 pub use builtins::atlassian::tools::{
     ATLASSIAN_ADDRESS, ATLASSIAN_RESOURCE, ATLASSIAN_TOOLS, AtlassianTool, atlassian_tool,
 };
@@ -46,29 +47,6 @@ use crate::{
 
 const API_KEY: &str = "api_key";
 const BROWSER_GRANT: &str = "browser_grant";
-
-#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PluginConnectorId {
-    Github,
-    Linear,
-    Notion,
-    Atlassian,
-    Development,
-}
-
-impl PluginConnectorId {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Github => "github",
-            Self::Linear => "linear",
-            Self::Notion => "notion",
-            Self::Atlassian => "atlassian",
-            Self::Development => crate::connector_calls::DEVELOPMENT_CONNECTOR,
-        }
-    }
-}
 
 /// The canonical storage identity. The desktop bridge takes a separate, closed
 /// selector for built-ins. Folder identities come from a checked registration.
@@ -160,7 +138,7 @@ impl PluginConnector {
             opens: "Synthetic notes in this development build.",
             reads: "Search and read synthetic notes.",
             asks: "Change a synthetic note.",
-            sign_in: PluginConnectorSignIn::NoneRequired,
+            sign_in: PluginConnectorId::Development.sign_in(),
             uses_browser: false,
             last_used_at: None,
             status: PluginConnectorStatus::Connected,
@@ -691,13 +669,11 @@ impl Workspace {
         connector: PluginConnectorId,
         key: String,
     ) -> Result<PendingConnectorSignIn, Error> {
-        match connector {
-            PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
-            PluginConnectorId::Linear => {}
-            PluginConnectorId::Notion | PluginConnectorId::Atlassian => {
-                return Err(ConnectorFailure::UseBrowser.into());
-            }
-            PluginConnectorId::Development => return Err(ConnectorFailure::NoSignIn.into()),
+        match connector.sign_in() {
+            PluginConnectorSignIn::GithubCli => return Err(ConnectorFailure::UseGithubCli.into()),
+            PluginConnectorSignIn::ApiKey | PluginConnectorSignIn::BrowserOrApiKey => {}
+            PluginConnectorSignIn::Browser => return Err(ConnectorFailure::UseBrowser.into()),
+            PluginConnectorSignIn::NoneRequired => return Err(ConnectorFailure::NoSignIn.into()),
         }
         let key = key.trim();
         validate_pasted_api_key(key).map_err(ConnectorFailure::Service)?;
@@ -711,13 +687,7 @@ impl Workspace {
         &self,
         connector: PluginConnectorId,
     ) -> Result<PendingBrowserSignIn, Error> {
-        match connector {
-            PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
-            PluginConnectorId::Linear
-            | PluginConnectorId::Notion
-            | PluginConnectorId::Atlassian => {}
-            PluginConnectorId::Development => return Err(ConnectorFailure::NoSignIn.into()),
-        }
+        connector.require_hosted()?;
         Ok(PendingBrowserSignIn(
             self.connector_sign_in_context(connector)?,
         ))
@@ -796,13 +766,7 @@ impl Workspace {
         &mut self,
         connector: PluginConnectorId,
     ) -> Result<(PluginConnector, Option<BrowserRevocation>), Error> {
-        match connector {
-            PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
-            PluginConnectorId::Linear
-            | PluginConnectorId::Notion
-            | PluginConnectorId::Atlassian => {}
-            PluginConnectorId::Development => return Err(ConnectorFailure::NoSignIn.into()),
-        }
+        connector.require_hosted()?;
         let id = connector.into();
         let before = storage::read(&self.connection, &id)?;
         let _writer = keys::lock_writer(&self.connection)?;

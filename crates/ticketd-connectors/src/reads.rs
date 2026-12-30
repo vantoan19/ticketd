@@ -615,6 +615,18 @@ impl ReadBroker {
         }
     }
 
+    /// Add the built-in hosted adapters with the same recovery gate as other remote Connectors.
+    pub fn with_builtin_connectors(
+        self,
+        changes_recovered: bool,
+    ) -> Result<Self, ticketd_core::Error> {
+        for id in ticketd_core::connector_setup::PluginConnectorId::hosted() {
+            let adapter = crate::BrowserConnector::for_id(id)?.remote();
+            self.register_remote_connector(adapter, changes_recovered);
+        }
+        Ok(self)
+    }
+
     pub fn shutdown(&self) -> Result<(), ticketd_core::Error> {
         self.shutdown_with_grace(Duration::from_secs(10))
     }

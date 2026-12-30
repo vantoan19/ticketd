@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::builtins::setup_fixture::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn notion_projects_its_verified_workspace_and_only_offers_reviewed_tools() {
@@ -10,9 +10,7 @@ async fn notion_projects_its_verified_workspace_and_only_offers_reviewed_tools()
         &[
             Response::Initialize,
             Response::Initialized,
-            Response::NotionTools(
-                json!({"type":"object", "properties":{"skill":{"type":"string"}}}),
-            ),
+            notion_tools(json!({"type":"object", "properties":{"skill":{"type":"string"}}})),
             Response::NotionAccount,
         ],
         async |mcp, _, key| verify(mcp, key).await,
@@ -64,7 +62,7 @@ async fn notion_does_not_call_an_identity_tool_that_rejects_empty_input() {
             &[
                 Response::Initialize,
                 Response::Initialized,
-                Response::NotionTools(schema),
+                notion_tools(schema),
             ],
             async |mcp, _, key| verify(mcp, key).await,
         )
@@ -80,7 +78,7 @@ async fn notion_does_not_repeat_an_identity_call_that_requests_input() {
         &[
             Response::Initialize,
             Response::Initialized,
-            Response::NotionTools(json!({"type":"object"})),
+            notion_tools(json!({"type":"object"})),
             Response::NotionIdentityInput,
         ],
         async |mcp, _, key| verify(mcp, key).await,
@@ -88,4 +86,49 @@ async fn notion_does_not_repeat_an_identity_call_that_requests_input() {
     .await;
     assert_eq!(result, Err(SignInError::UnexpectedReply));
     assert_eq!(requests, [INITIALIZE, NOTIFY, LIST, "tools/call"]);
+}
+
+fn notion_tools(identity_schema: Value) -> Response {
+    Response::NotionTools(json!([
+        {"name":"notion-get-self","inputSchema":identity_schema},
+        {"name":"notion-get-async-task","inputSchema":{
+            "type":"object","properties":{"task_id":{"type":"string"}},"required":["task_id"]
+        }},
+        {"name":"notion-search","inputSchema":{
+            "type":"object","properties":{"query":{"type":"string"},"query_type":{"type":"string"}},
+            "required":["query"]
+        }},
+        {"name":"notion-create-comment","inputSchema":{
+            "type":"object","properties":{"page_id":{"type":"string"},"markdown":{"type":"string"}},
+            "required":["page_id","markdown"]
+        }},
+        {"name":"notion-fetch","inputSchema":{"type":"object"}},
+        {"name":"notion-get-comments","inputSchema":{
+            "type":"object","properties":{"page_id":{"type":"string"}},"required":["page_id"]
+        },"annotations":{"readOnlyHint":false}},
+        {"name":"notion-delete-pages","inputSchema":{"type":"object"}},
+        {"name":"notion-connector-search","inputSchema":{"type":"object"}}
+    ]))
+}
+
+#[tokio::test]
+async fn notion_refuses_sign_in_when_no_public_tool_has_a_usable_schema() {
+    let (result, requests) = fixture_with(
+        &[
+            Response::Initialize,
+            Response::Initialized,
+            Response::NotionTools(json!([
+                {"name":"notion-get-self","inputSchema":{"type":"object"}},
+                {"name":"notion-search","inputSchema":{"type":"object"}},
+                {"name":"notion-get-async-task","inputSchema":{
+                    "type":"object","properties":{"task_id":{"type":"string"}},"required":["task_id"]
+                }}
+            ])),
+            Response::NotionAccount,
+        ],
+        async |mcp, _, key| verify(mcp, key).await,
+    )
+    .await;
+    assert_eq!(result, Err(SignInError::UnexpectedReply));
+    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
 }

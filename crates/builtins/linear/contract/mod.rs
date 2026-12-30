@@ -5,8 +5,7 @@ use crate::{
     Error, Workspace,
     connector_setup::{
         Account, ConnectorCredentialError, ConnectorCredentials, PluginConnector,
-        PluginConnectorId, PluginConnectorSignIn, PluginConnectorStatus, ToolShape,
-        seed_connector_tools, storage,
+        PluginConnectorId, PluginConnectorStatus, ToolShape, seed_connector_tools, storage,
     },
 };
 
@@ -24,7 +23,7 @@ impl PluginConnector {
             opens: "One Linear workspace, limited to the data and teams your sign-in can access.",
             reads: "When Linear tools are available in a Chat, agents can search Linear and read issues, comments, projects, and teams.",
             asks: "Agents ask before creating or changing issues or posting comments. Publishing a ticket from a command counts as creating an issue.",
-            sign_in: PluginConnectorSignIn::BrowserOrApiKey,
+            sign_in: PluginConnectorId::Linear.sign_in(),
             uses_browser,
             status,
             last_used_at: None,

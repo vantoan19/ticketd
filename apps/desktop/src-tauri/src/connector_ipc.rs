@@ -2,10 +2,7 @@
 
 use std::sync::Arc;
 
-use ticketd_connectors::{
-    Atlassian, Notion,
-    reads::{ChangeApproval, ReadAdmission, ReadBroker, ReadError, linear::LinearTools},
-};
+use ticketd_connectors::reads::{ChangeApproval, ReadAdmission, ReadBroker, ReadError};
 
 use crate::{
     app_channel::{AppPart, PartReply},
@@ -33,7 +30,10 @@ pub(crate) fn shutdown(
 #[path = "connector_shutdown_tests.rs"]
 mod shutdown_tests;
 
-pub(crate) fn broker(open_workspace: OpenWorkspaceFn, changes_recovered: bool) -> Arc<ReadBroker> {
+pub(crate) fn broker(
+    open_workspace: OpenWorkspaceFn,
+    changes_recovered: bool,
+) -> Result<Arc<ReadBroker>, ticketd_core::Error> {
     let servers = std::collections::HashMap::new();
     #[cfg(debug_assertions)]
     let broker = {
@@ -54,12 +54,9 @@ pub(crate) fn broker(open_workspace: OpenWorkspaceFn, changes_recovered: bool) -
     };
     #[cfg(not(debug_assertions))]
     let broker = { ReadBroker::new(open_workspace, servers) };
-    Arc::new(
-        broker
-            .with_remote_connector(Arc::new(Notion), changes_recovered)
-            .with_remote_connector(Arc::new(Atlassian), changes_recovered)
-            .with_remote_connector(Arc::new(LinearTools::default()), changes_recovered),
-    )
+    broker
+        .with_builtin_connectors(changes_recovered)
+        .map(Arc::new)
 }
 
 #[test]
@@ -231,7 +228,7 @@ async fn check_plugin(
 ) -> ticketd_core::app_channel::AppReply {
     use ticketd_core::{
         app_channel::AppReply,
-        connector_setup::ConnectorId,
+        connector_setup::{ConnectorId, PluginConnectorId},
         plugins::{CheckReport, CheckTarget},
     };
 
@@ -242,13 +239,12 @@ async fn check_plugin(
         );
     };
     let builtin = match &target {
-        CheckTarget::Name(name) if matches!(name.as_str(), "linear" | "notion" | "atlassian") => {
-            Some(name.clone())
-        }
-        _ => None,
+        CheckTarget::Name(name) => PluginConnectorId::from_hosted_name(name),
+        CheckTarget::Folder(_) => None,
     };
     let (plugin_name, approval, connectors) = if let Some(connector) = builtin {
-        (connector.clone(), None, vec![connector])
+        let name = connector.as_str().to_owned();
+        (name.clone(), None, vec![name])
     } else {
         let plugin =
             match crate::command_dispatch::blocking(move || registry.for_check(&target)).await {

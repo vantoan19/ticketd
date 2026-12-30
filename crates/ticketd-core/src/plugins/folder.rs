@@ -155,6 +155,29 @@ pub(super) fn inspect(
     folder: &Path,
     registration_exists: impl FnOnce(&str) -> std::io::Result<bool>,
 ) -> Result<Folder, FolderError> {
+    inspect_with_name_check(folder, |name, id| {
+        check_reserved_name(name, id)?;
+        if registration_exists(id).map_err(|error| {
+            FolderError::Refused(format!(
+                "Cannot check name {name:?} in the registry. {error}"
+            ))
+        })? {
+            return Err(FolderError::Refused(format!(
+                "A plugin or ticket source already uses {name:?}. Choose another name."
+            )));
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn inspect_approved(folder: &Path) -> Result<Folder, FolderError> {
+    inspect_with_name_check(folder, |_, _| Ok(()))
+}
+
+fn inspect_with_name_check(
+    folder: &Path,
+    check_name: impl FnOnce(&str, &str) -> Result<(), FolderError>,
+) -> Result<Folder, FolderError> {
     use FolderError::*;
     let root = fs::canonicalize(folder)
         .map_err(|e| Refused(format!("cannot open folder {folder:?}. {e}")))?;
@@ -167,20 +190,7 @@ pub(super) fn inspect(
         .as_str()
         .ok_or_else(|| Refused("provide a name".into()))?;
     let id = name.replace('.', "-");
-    if crate::source::RESERVED_IDS.contains(&id.as_str()) || builtin(&id) {
-        return Err(Refused(format!(
-            "The name {name:?} is reserved. Choose another plugin name."
-        )));
-    }
-    if registration_exists(&id).map_err(|error| {
-        Refused(format!(
-            "Cannot check name {name:?} in the registry. {error}"
-        ))
-    })? {
-        return Err(Refused(format!(
-            "A plugin or ticket source already uses {name:?}. Choose another name."
-        )));
-    }
+    check_name(name, &id)?;
     warnings.extend(
         super::paths::omissions(folder)
             .map_err(|e| Refused(format!("cannot inspect folder {folder:?}. {e}")))?,
@@ -189,7 +199,7 @@ pub(super) fn inspect(
         name: name.into(),
         display_name: plugin["displayName"]
             .as_str()
-            .filter(|s| !builtin(s))
+            .filter(|s| !builtin(&s.trim().to_ascii_lowercase()))
             .unwrap_or(name)
             .into(),
         publisher: plugin["author"]["name"].as_str().map(str::to_owned),
@@ -376,18 +386,23 @@ fn mcp(folder: &Path) -> Result<Vec<(String, Value)>, String> {
     Ok(config.servers)
 }
 
+pub(super) fn reserved_id(id: &str) -> bool {
+    crate::source::RESERVED_IDS.contains(&id) || builtin(id)
+}
+
+pub(super) fn check_reserved_name(name: &str, id: &str) -> Result<(), FolderError> {
+    if reserved_id(id) {
+        return Err(FolderError::Refused(format!(
+            "The name {name:?} is reserved. Choose another plugin name."
+        )));
+    }
+    Ok(())
+}
+
 fn builtin(name: &str) -> bool {
-    matches!(
-        name.trim().to_ascii_lowercase().as_str(),
-        "ticketd"
-            | "github"
-            | "development"
-            | "notion"
-            | "linear"
-            | "atlassian"
-            | "jira"
-            | "confluence"
-            | "jira and confluence"
-            | "jira-and-confluence"
-    )
+    crate::connector_setup::PluginConnectorId::from_name(name).is_some()
+        || matches!(
+            name,
+            "ticketd" | "jira" | "confluence" | "jira and confluence" | "jira-and-confluence"
+        )
 }

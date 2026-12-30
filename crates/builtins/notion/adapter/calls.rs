@@ -89,6 +89,12 @@ impl RemoteConnector for Notion {
         comparison_tool(tool).is_some()
     }
 
+    fn no_public_tools_message(&self) -> Option<&'static str> {
+        Some(
+            "Notion has no usable reviewed tools. Reconnect in Settings → Plugins to review the available tools.",
+        )
+    }
+
     fn supports(&self, tool: &str, input_schema: &Value) -> bool {
         // A permissive schema accepting unknown keys does not establish that Notion
         // implements them. Require explicit support, especially for privacy and deletion.

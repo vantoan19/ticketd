@@ -118,7 +118,7 @@ async fn desktop_shutdown_gives_a_dispatched_program_change_time_to_reply() {
                 })
             })
             .unwrap();
-        let broker = broker(Arc::new(move || session.workspace()), true);
+        let broker = broker(Arc::new(move || session.workspace()), true).unwrap();
         let remote = FolderRemote::new(registry.clone(), plugin, entry, tools).unwrap();
         broker.register_remote_connector(Arc::new(remote), true);
         let key = broker

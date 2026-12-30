@@ -399,7 +399,9 @@ impl Manifest {
         // Reserve IDs when registering a folder, not in validate(): older
         // registrations still need to load, even after a name becomes reserved.
         if Engine::builtin().descriptor(&manifest.id).is_ok()
-            || (!bundled && matches!(manifest.id.as_str(), "linear" | "notion" | "atlassian"))
+            || (!bundled
+                && crate::connector_setup::PluginConnectorId::from_hosted_name(&manifest.id)
+                    .is_some())
         {
             return Err(SourceError::Protocol(format!(
                 "the extension ID '{}' is reserved for a built-in service. Choose a different ID",

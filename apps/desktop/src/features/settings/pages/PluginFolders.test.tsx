@@ -519,6 +519,7 @@ test.each(["Add plugin", "Open Harbor"])(
     expect(review.getByText("3 files changed")).toBeTruthy();
     expect(review.getByText("Changed tools · Blocked")).toBeTruthy();
     expect(review.getByText("new.harbor.test")).toBeTruthy();
+    expect(review.queryByText("Reconnect after approval")).toBeNull();
     expect(review.queryByText(/Nothing starts before/)).toBeNull();
     expect(approved).toBe(false);
     fireEvent.click(review.getByRole("button", { name: "Approve changes" }));
@@ -532,6 +533,178 @@ test.each(["Add plugin", "Open Harbor"])(
       );
     }
     expect(await screen.findByText(/Version 2.0/)).toBeTruthy();
+  },
+);
+
+test.each([
+  ["linked folder", "endpoint path"],
+  ["linked folder", "sign-in fields"],
+  ["bundle", "endpoint path"],
+  ["bundle", "sign-in fields"],
+])(
+  "a %s update shows what needs to reconnect after changing %s",
+  async (source, change) => {
+    const linked = source === "linked folder";
+    const changingFields = change === "sign-in fields";
+    const [crm] = directory.folder.servers;
+    const address = changingFields
+      ? crm.address
+      : "https://mcp.harbor.test/new-team";
+    const fields = changingFields
+      ? [{ key: "api_token", title: "Access token", secret: true, help: null }]
+      : [];
+    const search = {
+      ...crm,
+      name: "search",
+      address: "https://mcp.harbor.test/search",
+    };
+    const installed = {
+      ...(linked ? directory : bundle),
+      folder: { ...directory.folder, servers: [crm, search] },
+      changes_pending: linked,
+    };
+    const candidate = {
+      ...installed.folder,
+      servers: [
+        {
+          ...crm,
+          address,
+          sign_in: fields.map(({ key }) => key),
+          sign_in_fields: fields,
+        },
+        search,
+      ],
+    };
+    const serverChanges = {
+      new_tools: [],
+      changed_tools: [],
+      removed_tools: [],
+      added_hosts: [],
+      removed_hosts: [],
+      command: null,
+    };
+    const changes = {
+      changed_files: 1,
+      servers: [
+        { ...serverChanges, name: "crm", reconnect: true },
+        { ...serverChanges, name: "search", new_tools: ["search_projects"] },
+      ],
+    };
+    const origin = "/downloads/harbor-v2.zip";
+    vi.mocked(open).mockResolvedValue(origin);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      switch (command) {
+        case "list_plugin_connectors":
+          return [];
+        case "list_plugin_folders":
+          return [installed];
+        case "plugin_folder_prepare_update":
+          return { id: "reconnect-review", folder: candidate, changes };
+        case "plugin_folder_prepare":
+          return {
+            id: "reconnect-review",
+            folder: candidate,
+            update: changes,
+            origin,
+            bundle: true,
+          };
+        case "plugin_folder_cancel":
+          return null;
+        default:
+          throw new Error(command);
+      }
+    });
+
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: linked ? "Review changes…" : "Choose bundle…",
+      }),
+    );
+    const review = within(
+      await screen.findByRole("dialog", { name: "Approve changes to Harbor?" }),
+    );
+    const updated = within(
+      review.getByRole("region", { name: "What changed" }),
+    );
+    const reconnect = updated.getByText("Reconnect after approval");
+    const affectedRow = reconnect.closest<HTMLElement>(".settings-list-row");
+    if (!affectedRow)
+      throw new Error("Expected the reconnect notice in a service row");
+    const affected = within(affectedRow);
+    expect(affected.getByText("crm")).toBeTruthy();
+    expect(affected.getByText(address)).toBeTruthy();
+    expect(updated.getAllByText("Reconnect after approval")).toHaveLength(1);
+    expect(updated.getByText("search_projects")).toBeTruthy();
+    if (changingFields) {
+      const requested = within(
+        affected.getByRole("list", { name: "Sign-in fields for crm" }),
+      );
+      expect(requested.getByText("Access token · Secret")).toBeTruthy();
+      expect(review.queryByText("api_token")).toBeNull();
+    } else {
+      expect(review.queryByText(crm.address)).toBeNull();
+    }
+    expect(review.queryByRole("textbox")).toBeNull();
+    fireEvent.click(review.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(invoke).toHaveBeenCalledWith("plugin_folder_cancel", {
+      id: "reconnect-review",
+    });
+    expect(invoke).not.toHaveBeenCalledWith(
+      "plugin_folder_approve",
+      expect.anything(),
+    );
+  },
+);
+
+test.each(["folder", "bundle"])(
+  "an installed %s with a newly reserved name offers removal in place of updates",
+  async (source) => {
+    const installed = {
+      ...(source === "bundle" ? bundle : directory),
+      changes_pending: true,
+      name_reserved: true,
+    };
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      switch (command) {
+        case "list_plugin_connectors":
+          return [];
+        case "list_plugin_folders":
+          return [installed];
+        case "plugin_folder_preview_removal":
+          return {
+            name: "harbor",
+            approval: "approval-one",
+            agents: [],
+            tickets: 0,
+          };
+        default:
+          throw new Error(command);
+      }
+    });
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+    const opener = await screen.findByRole("button", { name: "Open Harbor" });
+    expect(screen.getByText("Stopped · Reserved plugin name")).toBeTruthy();
+    fireEvent.click(opener);
+    expect(screen.getByText(/plugin name is now reserved/i)).toBeTruthy();
+    expect(
+      screen.queryByRole("button", {
+        name: /Review changes|Choose bundle|Look for updates/,
+      }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("switch", { name: "Development mode" }),
+    ).toBeNull();
+    expect(screen.queryByText(/Choose a new bundle to update/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove plugin…" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Remove Harbor?" }),
+    ).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith("plugin_folder_preview_removal", {
+      name: "harbor",
+    });
   },
 );
 
@@ -1180,6 +1353,7 @@ test("a stopped plugin starts review on Cancel and displays only the changes", a
       case "plugin_folder_prepare_update":
         return {
           id: "review-update",
+          folder: directory.folder,
           changes: {
             changed_files: 1,
             servers: [
@@ -1418,6 +1592,7 @@ test("an update that changes only the working folder shows both folders", async 
       case "plugin_folder_prepare_update":
         return {
           id: "working-folder-review",
+          folder: directory.folder,
           changes: {
             changed_files: 1,
             servers: [
@@ -1606,6 +1781,7 @@ test("an approved plugin update shows restart failure and can retry without appr
         return {
           id: "review-update",
           revision: "revision-two",
+          folder: installed.folder,
           changes: { changed_files: 1, servers: [] },
         };
       case "plugin_folder_approve":

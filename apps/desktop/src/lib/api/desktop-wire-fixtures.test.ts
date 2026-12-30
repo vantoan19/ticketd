@@ -3,6 +3,7 @@ import { runAgainSchema } from "@/features/automations/client";
 import { harnessSnapshotSchema } from "@/features/chats/client";
 import type { PluginSignInChoice } from "./bindings/PluginSignInChoice";
 import type { NewChatInput } from "./bindings/NewChatInput";
+import { pluginConnectorIds } from "./bindings/PluginConnectorId";
 import type { TicketPatch } from "./bindings/TicketPatch";
 import fixtures from "./bindings/wire-fixtures.json";
 import { planFeedEntrySchema } from "./plan-records";
@@ -23,6 +24,24 @@ describe("Rust desktop wire examples", () => {
       program: { command: "./notes" },
       refresh_failure: null,
     });
+  });
+
+  it.each(Object.values(pluginConnectorIds))(
+    "accepts the built-in connector ID %s",
+    (id) => {
+      const [builtIn] = fixtures.plugins.directory;
+      expect(connectorSchema.parse({ ...builtIn, id }).id).toBe(id);
+    },
+  );
+
+  it.each([
+    "unknown-connector",
+    "plugin:example",
+    "plugin::notes",
+    "plugin:example:",
+  ])("rejects the invalid connector ID %s", (id) => {
+    const [builtIn] = fixtures.plugins.directory;
+    expect(connectorSchema.safeParse({ ...builtIn, id }).success).toBe(false);
   });
 
   it("parses a present and absent source sign-in choice", () => {

@@ -58,6 +58,40 @@ fn open(path: &Path, keychain: &Arc<MemoryKeychain>) -> Workspace {
     Workspace::open_with_keys(path, Keys::using(keychain.clone())).unwrap()
 }
 
+#[test]
+fn built_in_catalog_resolves_wire_names_and_only_checks_hosted_services() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = open(&root.path().join("workspace.sqlite3"), &Arc::default());
+    for id in PluginConnectorId::ALL {
+        let name = id.as_str();
+        assert_eq!(serde_json::to_value(id).unwrap(), name);
+        assert_eq!(PluginConnectorId::from_name(name), Some(id));
+        match id {
+            PluginConnectorId::Github | PluginConnectorId::Development => {
+                assert_eq!(PluginConnectorId::from_hosted_name(name), None);
+            }
+            PluginConnectorId::Linear
+            | PluginConnectorId::Notion
+            | PluginConnectorId::Atlassian => {
+                assert_eq!(PluginConnectorId::from_hosted_name(name), Some(id));
+                let entry = workspace.plugin_connector(id).unwrap();
+                assert_eq!(entry.id, id);
+                assert_eq!(entry.sign_in, id.sign_in());
+                assert_eq!(entry.status, PluginConnectorStatus::Disconnected);
+            }
+        }
+    }
+    for name in [
+        "",
+        "Notion",
+        "plugin:linear:linear",
+        "notion.zip",
+        "./linear",
+    ] {
+        assert_eq!(PluginConnectorId::from_name(name), None);
+    }
+}
+
 fn begin(workspace: &Workspace, key: &str) -> PendingConnectorSignIn {
     workspace
         .begin_plugin_connector_sign_in(PluginConnectorId::Linear, key.to_owned())

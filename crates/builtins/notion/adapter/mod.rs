@@ -8,12 +8,16 @@ use rmcp::{
     service::Peer,
 };
 use serde::Deserialize;
+use serde_json::Value;
 use ticketd_core::connector_setup::{
     BrowserGrant, BrowserSignInError, CheckedConnectorSignIn, PendingBrowserSignIn,
     PluginConnectorId, notion_tool,
 };
 
-use crate::{Account, BrowserSignIn, SignIn, SignInError, ToolKind, setup_mcp};
+use crate::{
+    Account, BrowserSignIn, SignIn, SignInError, ToolKind, reads::remote::RemoteConnector,
+    setup_mcp,
+};
 
 const ISSUER: &str = "https://mcp.notion.com";
 const ACCOUNT_TOOL: &str = "notion-get-self";
@@ -59,10 +63,20 @@ async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
         }
         // A status lookup is available only to ticketd, after a change starts.
         // Keep its verified schema for the broker without adding it to policy.
-        let tools = setup_mcp::checked_shapes(inventory, |name| match name {
-            Notion::ASYNC_TASK_TOOL => Some(ToolKind::Read),
-            _ => notion_tool(name).map(|tool| tool.kind),
-        })?;
+        let inventory = inventory
+            .into_iter()
+            .filter(|tool| {
+                reviewed_kind(&tool.name).is_some_and(|kind| {
+                    kind != ToolKind::Read
+                        || tool
+                            .annotations
+                            .as_ref()
+                            .and_then(|hint| hint.read_only_hint)
+                            != Some(false)
+                }) && Notion.supports(&tool.name, &Value::Object((*tool.input_schema).clone()))
+            })
+            .collect();
+        let tools = setup_mcp::checked_shapes(inventory, reviewed_kind)?;
         if !tools.iter().any(|tool| notion_tool(&tool.name).is_some()) {
             return Err(SignInError::UnexpectedReply);
         }
@@ -70,6 +84,13 @@ async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
         Ok(SignIn { account, tools })
     })
     .await
+}
+
+fn reviewed_kind(name: &str) -> Option<ToolKind> {
+    match name {
+        Notion::ASYNC_TASK_TOOL => Some(ToolKind::Read),
+        _ => notion_tool(name).map(|tool| tool.kind),
+    }
 }
 
 async fn account(line: &Peer<RoleClient>, token: &str) -> Result<Account, SignInError> {

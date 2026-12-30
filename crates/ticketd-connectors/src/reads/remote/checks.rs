@@ -60,6 +60,14 @@ impl RemoteRead {
             return vec![check.finding(None, CheckState::Fix,
                 "The live tools changed. Review the server's tool list and reconnect in Settings → Plugins.")];
         }
+        if let Some(message) = self.adapter.no_public_tools_message()
+            && self.live(self.tools(), binding, inventory).is_empty()
+            && self
+                .live(self.change_tools(), binding, inventory)
+                .is_empty()
+        {
+            return vec![check.finding(None, CheckState::Fix, message)];
+        }
         vec![check.finding(
             None,
             CheckState::Passed,

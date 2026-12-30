@@ -1108,18 +1108,20 @@ function InstalledPluginRow({
         >
           {plugin.removal_pending
             ? "Removal pending"
-            : plugin.changes_pending
-              ? plugin.bundle
-                ? "Stopped · Choose a new bundle"
-                : "Stopped · Review changes"
-              : paused.length
-                ? paused.length === 1
-                  ? "Paused · Its program keeps crashing"
-                  : "Paused · Its programs keep crashing"
-                : (connectors?.map(folderConnectorRecovery).find(Boolean)
-                    ?.status ??
-                  folder.publisher ??
-                  "Publisher not listed")}
+            : plugin.name_reserved
+              ? "Stopped · Reserved plugin name"
+              : plugin.changes_pending
+                ? plugin.bundle
+                  ? "Stopped · Choose a new bundle"
+                  : "Stopped · Review changes"
+                : paused.length
+                  ? paused.length === 1
+                    ? "Paused · Its program keeps crashing"
+                    : "Paused · Its programs keep crashing"
+                  : (connectors?.map(folderConnectorRecovery).find(Boolean)
+                      ?.status ??
+                    folder.publisher ??
+                    "Publisher not listed")}
         </DirectoryOpen>
         {folder.servers.length > 0 && (
           <span

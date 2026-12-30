@@ -6,6 +6,7 @@ use std::{
 
 use ticketd_core::{
     app_channel::{self, AppReply, CallerClaims, SessionSecret},
+    connector_setup::PluginConnectorId,
     plugins::{CheckReport, CheckTarget, bundle},
     source::ExtensionRegistry,
     terminal_ipc::{TerminalIpcError, endpoint_path_for_workspace, load_endpoint_metadata},
@@ -54,7 +55,9 @@ pub(crate) fn check(
     let installed = if !explicit
         && let Some(name) = path.to_str()
         && (!archive || !path.is_file())
-        && ((!archive && !path.is_dir()) || registry.plugins().has_check_name(name)?)
+        && ((!archive && !path.is_dir())
+            || PluginConnectorId::from_hosted_name(name).is_some()
+            || registry.plugins().has_check_name(name)?)
     {
         CheckTarget::Name(name.to_owned())
     } else {

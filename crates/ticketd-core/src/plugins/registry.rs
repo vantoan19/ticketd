@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use super::{
     Folder, FolderError, PluginReview, ProgramDescriptor, ServerEntry, StartError, approved_files,
-    folder::inspect,
+    folder::{check_reserved_name, inspect, inspect_approved, reserved_id},
     paths::copy_plugin,
     store::{
         PackageCopy, Store, folder_digest, plugin_pause_marker, remove_unpublished_plugin_copy,
@@ -94,6 +94,9 @@ pub struct ApprovedPlugin {
     pub revision: String,
     pub development: bool,
     pub changes_pending: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub name_reserved: bool,
     pub removal_pending: bool,
     #[serde(skip)]
     connection_fingerprints: BTreeMap<String, [u8; 32]>,
@@ -341,6 +344,7 @@ impl PluginRegistry {
         name: &str,
     ) -> Result<(PreparedPlugin, PluginReview), FolderError> {
         let id = checked_id(name)?;
+        check_reserved_name(name, &id)?;
         let registry = self.approved.registry_dir()?;
         let _approval = self.approved.lock_approvals(false)?;
         let record = self.read_record(&id)?;
@@ -396,7 +400,13 @@ impl PluginRegistry {
                 record.bundle,
             )
         })?;
-        let mut review = PluginReview::between(before, &prepared.folder, changed_files);
+        // A paused plugin's review snapshot omits private connection details.
+        let mut review = PluginReview::between(
+            before,
+            &prepared.folder,
+            changed_files,
+            &record.connection_fingerprints,
+        );
         if record.bundle {
             review.include_previous(before);
         }
@@ -446,6 +456,7 @@ impl PluginRegistry {
             return Err(io::Error::other("Choose the folder again in this workspace.").into());
         }
         let id = folder.name.replace('.', "-");
+        check_reserved_name(&folder.name, &id)?;
         let mut previous = if let Some(generation) = replacing {
             let previous = self.read_record(&id)?;
             if previous.removing.is_some() {
@@ -655,6 +666,7 @@ impl PluginRegistry {
             revision: record.revision,
             development: record.development,
             changes_pending,
+            name_reserved: false,
             connection_fingerprints: record.connection_fingerprints,
             removal_pending: false,
             tool_changes: record.tool_changes,
@@ -691,6 +703,7 @@ impl PluginRegistry {
 
     pub fn develop(&self, name: &str, enabled: bool) -> Result<ApprovedPlugin, FolderError> {
         let id = checked_id(name)?;
+        check_reserved_name(name, &id)?;
         let _registry = self.extensions.lock_registry()?;
         let registry = self.approved.registry_dir()?;
         let approval = self.approved.lock_approvals(true)?;
@@ -815,7 +828,7 @@ impl PluginRegistry {
         let registry = self.approved.registry_dir()?;
         Ok((record.revision == plugin.revision
             && record.package == plugin.generation
-            && !self.paused(&registry, &record))
+            && !self.paused(&registry, &id, &record))
         .then_some(ApprovalLease { _file: file }))
     }
 
@@ -1091,7 +1104,7 @@ impl PluginRegistry {
             Ok(record.revision == revision
                 && record.package == generation
                 && record.development == development
-                && !self.pause_requested(&registry, &record)
+                && !self.pause_requested(&registry, &id, &record)
                 && (approval.is_none() || !self.program_paused(&registry, &id, &record, true)))
         };
         valid_plugin_id(&id) && check().unwrap_or(false)
@@ -1116,7 +1129,7 @@ impl PluginRegistry {
         };
         Ok(record.revision == revision
             && record.package == generation
-            && !self.paused(&registry, &record))
+            && !self.paused(&registry, &id, &record))
     }
 
     /// The most recent complete listing for this approved server. Callers may
@@ -1231,7 +1244,7 @@ impl PluginRegistry {
 
     fn program_record(&self, plugin: &str, revision: &str) -> Result<Record, StartError> {
         let id = plugin.replace('.', "-");
-        if !valid_plugin_id(&id) {
+        if !valid_plugin_id(&id) || reserved_id(&id) {
             return Err(StartError::NotApproved);
         }
         let record = self.read_record(&id).map_err(|error| {
@@ -1308,7 +1321,7 @@ impl PluginRegistry {
         if !record.development
             && let Some(expected) = record.files
         {
-            if self.pause_requested(registry, record) {
+            if self.pause_requested(registry, id, record) {
                 return true;
             }
             let files = self
@@ -1328,11 +1341,11 @@ impl PluginRegistry {
                         .checked
                         .is_some_and(|checked| checked.elapsed() < Duration::from_millis(450))
                 {
-                    return self.pause_requested(registry, record);
+                    return self.pause_requested(registry, id, record);
                 }
                 if files.unchanged(&package, origin, expected) {
                     verified.checked = Some(Instant::now());
-                    return self.pause_requested(registry, record);
+                    return self.pause_requested(registry, id, record);
                 }
             }
             let snapshot = approved_files::VerifiedFiles::capture(
@@ -1344,14 +1357,14 @@ impl PluginRegistry {
             .ok();
             #[cfg(test)]
             self.file_verifications.fetch_add(1, Ordering::Relaxed);
-            let paused = self.paused(registry, record);
+            let paused = self.paused(registry, id, record);
             verified.files =
                 snapshot.filter(|files| !paused && files.unchanged(&package, origin, expected));
             verified.checked = Some(Instant::now());
             return paused;
         }
-        let _ = (id, monitoring);
-        self.paused(registry, record)
+        let _ = monitoring;
+        self.paused(registry, id, record)
     }
 
     #[cfg(all(test, unix))]
@@ -1359,8 +1372,9 @@ impl PluginRegistry {
         self.file_verifications.load(Ordering::Relaxed)
     }
 
-    fn pause_requested(&self, registry: &Path, record: &Record) -> bool {
-        record.removing.is_some()
+    fn pause_requested(&self, registry: &Path, id: &str, record: &Record) -> bool {
+        reserved_id(id)
+            || record.removing.is_some()
             || (!record.development
                 && !matches!(
                     plugin_pause_marker(registry, record.package).try_exists(),
@@ -1371,8 +1385,8 @@ impl PluginRegistry {
     // The generation-specific marker survives a restart and keeps a plugin paused
     // even if the folder is subsequently restored before somebody reviews it.
     // Callers hold the approval lock, so a marker cannot race a new generation.
-    fn paused(&self, registry: &Path, record: &Record) -> bool {
-        if self.pause_requested(registry, record) {
+    fn paused(&self, registry: &Path, id: &str, record: &Record) -> bool {
+        if self.pause_requested(registry, id, record) {
             return true;
         }
         if self.approved_files_match(registry, record).unwrap_or(false)
@@ -1400,8 +1414,10 @@ impl PluginRegistry {
         let record = self.read_record(id)?;
         let package = registry.join(record.package.to_string());
         let installed = package.join(super::store::PACKAGE_DIR);
-        let changes_pending = self.paused(registry, &record);
+        let name_reserved = reserved_id(id);
+        let changes_pending = name_reserved || self.paused(registry, id, &record);
         if require_approved && changes_pending {
+            check_reserved_name(id, id)?;
             return Err(
                 io::Error::other("Review the plugin changes in Settings → Plugins.").into(),
             );
@@ -1417,7 +1433,15 @@ impl PluginRegistry {
                 }
                 serde_json::from_slice(&bytes).map_err(io::Error::other)?
             } else {
-                self.inspect_installed(&installed, &record)?
+                self.inspect_installed(&installed, &record)
+                    .or_else(|error| {
+                        if name_reserved
+                            && let Some(name) = super::folder::manifest_name(&installed)
+                        {
+                            return Ok(Removal::Name(name).folder());
+                        }
+                        Err(error)
+                    })?
             }
         } else {
             self.inspect_installed(&installed, &record)?
@@ -1425,6 +1449,11 @@ impl PluginRegistry {
         restore_declared_paths(&mut folder, &record.origin);
         if folder.name.replace('.', "-") != id {
             return Err(io::Error::other("The plugin name no longer matches the approval.").into());
+        }
+        if name_reserved {
+            for server in &mut folder.servers {
+                server.descriptor = None;
+            }
         }
         Ok(ApprovedPlugin {
             folder,
@@ -1438,6 +1467,7 @@ impl PluginRegistry {
             revision: record.revision,
             development: record.development,
             changes_pending,
+            name_reserved,
             connection_fingerprints: record.connection_fingerprints,
             removal_pending: record.removing.is_some(),
             tool_changes: record.tool_changes,
@@ -1449,7 +1479,7 @@ impl PluginRegistry {
     }
 
     fn inspect_installed(&self, installed: &Path, record: &Record) -> Result<Folder, FolderError> {
-        let mut folder = inspect(installed, |_| Ok(false))?;
+        let mut folder = inspect_approved(installed)?;
         folder.warnings.clone_from(&record.warnings);
         Ok(folder)
     }
@@ -1481,7 +1511,7 @@ fn restore_declared_paths(folder: &mut Folder, origin: &Path) {
     }
 }
 
-fn connection_fingerprint(server: &ServerEntry) -> [u8; 32] {
+pub(super) fn connection_fingerprint(server: &ServerEntry) -> [u8; 32] {
     let mut digest = Sha256::new();
     let mut field = |value: &[u8]| {
         digest.update((value.len() as u64).to_le_bytes());
