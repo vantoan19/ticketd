@@ -20,6 +20,7 @@ import { PluginFolderRequest } from "@/features/settings/plugins/PluginFolderReq
 import { PluginsPage } from "./PluginsPage";
 
 import type { ReactElement } from "react";
+import type { SourceEntry } from "@/lib/api/sources";
 import { WorkspaceReads } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
@@ -141,6 +142,182 @@ const connector = {
   account: null,
   last_used_at: null,
 };
+
+const program = {
+  command: "node",
+  args: ["server.mjs"],
+  cwd: null,
+  downloads_code: false,
+};
+const pairedFolder = {
+  ...directory,
+  folder: {
+    ...directory.folder,
+    servers: directory.folder.servers.map((server) => ({
+      ...server,
+      type: "stdio",
+      program,
+      tickets: { id: "harbor-jobs", place: "Job" },
+    })),
+  },
+  connectors: { crm: { id: connectorId, name: connector.name } },
+};
+const savedSource = {
+  id: "harbor-jobs-2",
+  provider: "harbor-jobs",
+  name: "Harbor jobs",
+  config: {},
+  account: "Harbor test account",
+  saved_at: "2026-12-29T08:00:00Z",
+};
+const pairedSource: SourceEntry = {
+  source: {
+    provider: "harbor-jobs",
+    name: "Harbor",
+    contract_version: 2,
+    capabilities: ["discover", "fetch"],
+    schema: { fields: [] },
+  },
+  saved: savedSource,
+  plugin_name: directory.folder.display_name,
+  plugin_approval_revision: `${directory.revision}@installation`,
+};
+
+function mockPairedFolder(
+  availableConnector: typeof connector & {
+    program: typeof program;
+    program_stopped?: boolean;
+  } = { ...connector, program },
+) {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_folders":
+        return [pairedFolder];
+      case "list_plugin_connectors":
+        return [availableConnector];
+      case "list_connector_tool_settings":
+      case "list_recent_connector_calls":
+        return [];
+      default:
+        throw new Error(`Unexpected command: ${command}`);
+    }
+  });
+}
+
+test("a paused program and its independently connected saved source open from the installed plugin", async () => {
+  mockPairedFolder({
+    ...connector,
+    program,
+    status: "connected",
+    program_stopped: true,
+  });
+  const user = userEvent.setup();
+  const onOpenSavedSource = vi.fn();
+  render(
+    <PluginsPage
+      onOpenSourceControl={vi.fn()}
+      sources={[pairedSource]}
+      onOpenSavedSource={onOpenSavedSource}
+    />,
+  );
+  await user.click(await screen.findByRole("button", { name: "Open Harbor" }));
+  const brings = screen.getByRole("region", { name: "What it brings" });
+  expect(within(brings).getByText("Paused")).toBeTruthy();
+  expect(within(brings).getByText("Connected")).toBeTruthy();
+  const connectorLink = within(brings).getByRole("button", {
+    name: "Open Harbor CRM",
+  });
+  connectorLink.focus();
+  await user.keyboard("{Enter}");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: /Harbor CRM/ }),
+  ).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: "Open Harbor jobs in Ticket sources" }),
+  );
+  expect(onOpenSavedSource).toHaveBeenLastCalledWith("source-harbor-jobs-2");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(connectorLink));
+  await user.click(
+    within(brings).getByRole("button", {
+      name: "Open Harbor jobs in Ticket sources",
+    }),
+  );
+  expect(onOpenSavedSource.mock.calls).toEqual([
+    ["source-harbor-jobs-2"],
+    ["source-harbor-jobs-2"],
+  ]);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.every(([command]) => command.startsWith("list_")),
+  ).toBe(true);
+});
+
+test.each([
+  ["a missing catalog", []],
+  ["an unsaved source", [{ ...pairedSource, saved: null }]],
+  [
+    "a different provider",
+    [
+      {
+        ...pairedSource,
+        source: { ...pairedSource.source, provider: "stray" },
+      },
+    ],
+  ],
+  [
+    "a different approval",
+    [
+      {
+        ...pairedSource,
+        plugin_approval_revision: "other-revision@installation",
+      },
+    ],
+  ],
+  [
+    "two saved connections",
+    [
+      pairedSource,
+      { ...pairedSource, saved: { ...savedSource, id: "harbor-jobs-3" } },
+    ],
+  ],
+] satisfies [string, SourceEntry[]][])(
+  "a disconnected paired connector still opens with %s, without a source shortcut",
+  async (_case, sources) => {
+    mockPairedFolder();
+    const onOpenSavedSource = vi.fn();
+    render(
+      <PluginsPage
+        onOpenSourceControl={vi.fn()}
+        sources={sources}
+        onOpenSavedSource={onOpenSavedSource}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+    const brings = screen.getByRole("region", { name: "What it brings" });
+    expect(within(brings).getByText("Disconnected")).toBeTruthy();
+    expect(
+      within(brings).queryByRole("button", { name: /in Ticket sources/ }),
+    ).toBeNull();
+    fireEvent.click(
+      within(brings).getByRole("button", { name: "Open Harbor CRM" }),
+    );
+    expect(
+      screen.getByRole("heading", { level: 1, name: /Harbor CRM/ }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /in Ticket sources/ }),
+    ).toBeNull();
+    expect(onOpenSavedSource).not.toHaveBeenCalled();
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.every(([command]) => command.startsWith("list_")),
+    ).toBe(true);
+  },
+);
 
 test("choosing a folder discloses its publisher, address and tools before approval, then requires explicit Connect", async () => {
   let added = false;

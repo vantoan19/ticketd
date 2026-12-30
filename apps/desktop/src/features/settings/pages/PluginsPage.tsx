@@ -19,6 +19,7 @@ import {
 import {
   pluginFoldersClient,
   type InstalledPlugin,
+  type PluginFolderServer,
 } from "@/lib/api/plugin-folders";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -38,19 +39,31 @@ import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { folderConnectorRecovery } from "@/features/settings/plugins/folder-connector-recovery";
 import { ConnectorDetails } from "@/features/settings/plugins/ConnectorDetails";
+import type { PluginComponentLinks } from "@/features/settings/plugins/PluginFolderContents";
+import { connectorStatusLabel } from "@/features/settings/plugins/connector-status";
+import {
+  installedConnector,
+  savedPluginSource,
+} from "@/features/settings/plugins/plugin-component-targets";
 import { ShareLinearSignInDialog } from "@/features/settings/plugins/ShareLinearSignInDialog";
 import { ConnectorDialog } from "@/features/settings/plugins/ConnectorDialog";
 import {
   ConnectorMark,
   PluginsPicture,
 } from "@/features/settings/plugins/PluginsPicture";
-import { sectionMeta } from "@/features/settings/settings-sections";
+import {
+  sectionMeta,
+  type SettingsPageId,
+} from "@/features/settings/settings-sections";
+import { sourceRows } from "@/features/settings/sources/source-rows";
+import { useSourceActivity } from "@/features/tickets/source-activity";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { relativeDateTime } from "@/lib/format";
 import type { PluginConnector } from "@/lib/api/plugins";
+import type { SourceEntry } from "@/lib/api/sources";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 import {
   connectorDirectoryRead,
@@ -77,6 +90,8 @@ export function PluginsPage({
   folderRevision = 0,
   onFolderReviewChange,
   onOpenTicketSources,
+  sources = [],
+  onOpenSavedSource,
   initialLinear = false,
   onBackToPlugins,
 }: {
@@ -84,6 +99,8 @@ export function PluginsPage({
   onFolderReviewChange?: ((open: boolean) => void) | undefined;
   onOpenSourceControl: () => void;
   onOpenTicketSources?: () => void;
+  sources?: readonly SourceEntry[];
+  onOpenSavedSource?: (page: SettingsPageId) => void;
   initialLinear?: boolean;
   onBackToPlugins?: () => void;
 }) {
@@ -92,6 +109,8 @@ export function PluginsPage({
     failure: directoryFailure,
     retry: retryDirectory,
   } = useRead(connectorDirectoryRead, null);
+  const { sources: sourceHealth, pausedProgramConnections } =
+    useSourceActivity();
   const wrote = useWrote();
   const [folderAttempt, setFolderAttempt] = useState(0);
   const [folders, setFolders] = useState<InstalledPlugin[]>();
@@ -124,6 +143,7 @@ export function PluginsPage({
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const dialogOpener = useRef<HTMLButtonElement>(null);
   const directoryOpener = useRef<RowAction | null>(null);
+  const componentOpener = useRef<HTMLButtonElement | null>(null);
   const savedAfterDialog = useRef<PluginConnector | null>(null);
   const lastFolderRevision = useRef(folderRevision);
   useEffect(() => {
@@ -157,6 +177,19 @@ export function PluginsPage({
   const pluginDetail = folders?.find(
     ({ folder }) => folder.name === folderDetail,
   );
+  const connectorPlugin = detail?.plugin_name
+    ? folders?.find(({ folder }) => folder.name === detail.plugin_name)
+    : undefined;
+  const connectorServer = connectorPlugin?.folder.servers.find(
+    (server) => server.name === detail?.server_name,
+  );
+  const connectorSource =
+    connectorPlugin &&
+    connectorServer &&
+    installedConnector(connectorPlugin, connectorServer, connectors ?? []) ===
+      detail
+      ? sourceLink(connectorPlugin, connectorServer)
+      : undefined;
   const showFilters = (connectors?.length ?? 0) + (folders?.length ?? 0) > 8;
   const needle = showFilters ? query.trim().toLowerCase() : "";
   const mode = showFilters ? filter : "all";
@@ -242,6 +275,78 @@ export function PluginsPage({
     setDialog((current) => current && { ...current, open: false });
   }
 
+  function closeConnectorDetail() {
+    const opener = componentOpener.current;
+    componentOpener.current = null;
+    setDetailId(null);
+    requestAnimationFrame(() =>
+      (opener ?? directoryOpener.current?.current)?.focus(),
+    );
+  }
+
+  function sourceLink(plugin: InstalledPlugin, server: PluginFolderServer) {
+    if (!onOpenSavedSource) return;
+    const entry = savedPluginSource(plugin, server, sources);
+    if (!entry) return;
+    const [row] = sourceRows(
+      [entry],
+      sourceHealth,
+      null,
+      undefined,
+      pausedProgramConnections,
+    );
+    if (!row) return;
+    return {
+      name: row.name,
+      description: [row.bringsIn, row.refreshed].filter(Boolean).join(" · "),
+      status: plugin.changes_pending ? "Stopped" : row.status,
+      open: () => onOpenSavedSource(row.id),
+    };
+  }
+
+  function componentLinks(
+    plugin: InstalledPlugin,
+    server: PluginFolderServer,
+  ): PluginComponentLinks {
+    const connector = installedConnector(plugin, server, connectors ?? []);
+    const recovery = connector && folderConnectorRecovery(connector);
+    const stopped = plugin.changes_pending || connector?.plugin_changes_pending;
+    const source = sourceLink(plugin, server);
+    return {
+      ...(connector && {
+        connector: {
+          name: connector.name,
+          status: stopped
+            ? "Stopped"
+            : (recovery?.status ?? connectorStatusLabel[connector.status]),
+          tone:
+            stopped || connector.status === "disconnected"
+              ? "neutral"
+              : !recovery && connector.status === "connected"
+                ? "positive"
+                : "attention",
+          onOpen: (button) => {
+            componentOpener.current = button;
+            setDetailId(connector.id);
+          },
+        },
+      }),
+      ...(source && {
+        source: {
+          ...source,
+          tone:
+            source.status === "Connected"
+              ? "positive"
+              : source.status === "Needs sign-in" ||
+                  source.status === "Unavailable"
+                ? "attention"
+                : "neutral",
+          onOpen: source.open,
+        },
+      }),
+    };
+  }
+
   function saveConnector(updated: PluginConnector) {
     savedAfterDialog.current = updated;
     closeDialog();
@@ -254,8 +359,7 @@ export function PluginsPage({
     if (!updated) return;
     void wrote({ fills: [updateConnectorDirectory(updated)] });
     if (updated.status === "disconnected") {
-      setDetailId(null);
-      requestAnimationFrame(() => directoryOpener.current?.current?.focus());
+      closeConnectorDetail();
     } else {
       setDetailId(updated.id);
     }
@@ -444,6 +548,8 @@ export function PluginsPage({
       {pluginDetail && (
         <InstalledPluginDetails
           plugin={pluginDetail}
+          hidden={Boolean(detail)}
+          componentLinks={(server) => componentLinks(pluginDetail, server)}
           onReviewChange={setReviewingInstalled}
           connectors={
             connectors?.filter(
@@ -503,13 +609,11 @@ export function PluginsPage({
               onBackToPlugins?.();
               if (onBackToPlugins) return;
             }
-            setDetailId(null);
-            requestAnimationFrame(() =>
-              directoryOpener.current?.current?.focus(),
-            );
+            closeConnectorDetail();
           }}
           onReconnect={(button) => openDialog(detail, "connect", button)}
           onDisconnect={(button) => openDialog(detail, "disconnect", button)}
+          {...(connectorSource && { ticketSource: connectorSource })}
           {...(detail.id === "linear" && {
             ...(onOpenTicketSources && { onOpenTicketSources }),
             ...(linearSources.length > 0 && {

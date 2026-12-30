@@ -20,6 +20,7 @@ import { useWrote } from "@/lib/workspace-reads";
 import { folderConnectorRecovery } from "./folder-connector-recovery";
 import { ConnectorMark } from "./PluginsPicture";
 import { ConnectorPermissions } from "./ConnectorPermissions";
+import { connectorStatusLabel } from "./connector-status";
 
 const chatExamples = {
   linear: [
@@ -47,6 +48,7 @@ export function ConnectorDetails({
   onReconnect,
   onDisconnect,
   onOpenTicketSources,
+  ticketSource,
   onShareLinear,
 }: {
   connector: PluginConnector;
@@ -56,6 +58,7 @@ export function ConnectorDetails({
   onReconnect: (button: HTMLButtonElement) => void;
   onDisconnect: (button: HTMLButtonElement) => void;
   onOpenTicketSources?: () => void;
+  ticketSource?: { name: string; description: string; open: () => void };
   onShareLinear?: (button: HTMLButtonElement) => void;
 }) {
   const wrote = useWrote();
@@ -72,14 +75,6 @@ export function ConnectorDetails({
   const canRefresh = status === "keychain_locked" || status === "unavailable";
   const reconnect = status === "sign_in_again";
   const disconnected = status === "disconnected";
-  const statusLabel = {
-    disconnected: "Disconnected",
-    connected: "Connected",
-    session_only: "Connected for this session",
-    sign_in_again: "Sign-in ended",
-    keychain_locked: "Keychain locked",
-    unavailable: "Keychain unavailable",
-  }[status];
   const folderConnector = Boolean(connector.plugin_name);
   const noSignIn =
     !connector.uses_browser && connector.sign_in === "none_required";
@@ -121,6 +116,7 @@ export function ConnectorDetails({
   }
 
   const shownFailure = disconnected ? null : (failure ?? recovery?.failure);
+  const openTicketSource = ticketSource?.open ?? onOpenTicketSources;
   return (
     <SettingsDrillIn
       parent="plugins"
@@ -135,14 +131,22 @@ export function ConnectorDetails({
       }
       titleAccessory={
         <StatusLabel
-          tone={!recovery && status === "connected" ? "positive" : "attention"}
+          tone={
+            connector.plugin_changes_pending
+              ? "neutral"
+              : !recovery && status === "connected"
+                ? "positive"
+                : "attention"
+          }
           size="caption"
         >
-          {recovery?.status ?? statusLabel}
+          {connector.plugin_changes_pending
+            ? "Stopped"
+            : (recovery?.status ?? connectorStatusLabel[status])}
         </StatusLabel>
       }
       headerAction={
-        recovery || canRefresh ? (
+        connector.plugin_changes_pending ? null : recovery || canRefresh ? (
           <Button
             type="button"
             size="sm"
@@ -190,7 +194,9 @@ export function ConnectorDetails({
           Use another sign-in
         </Button>
       )}
-      {!recovery && <ConnectorPermissions connectorId={connector.id} />}
+      {!recovery && !connector.plugin_changes_pending && (
+        <ConnectorPermissions connectorId={connector.id} />
+      )}
       {connector.uses_browser &&
         examples.length > 0 &&
         (status === "connected" || status === "session_only") && (
@@ -203,13 +209,19 @@ export function ConnectorDetails({
           </SettingsSection>
         )}
       <RecentConnectorCalls connector={connector} />
-      {onOpenTicketSources && (
+      {openTicketSource && (
         <SettingsSection title="Ticket source">
           <SettingsList>
             <SettingsRow
-              title="Linear issues can come in as tickets"
+              title={
+                ticketSource?.name ?? "Linear issues can come in as tickets"
+              }
+              description={ticketSource?.description}
               openText="Ticket sources"
-              onOpen={onOpenTicketSources}
+              {...(ticketSource && {
+                openLabel: `Open ${ticketSource.name} in Ticket sources`,
+              })}
+              onOpen={openTicketSource}
             />
           </SettingsList>
         </SettingsSection>
@@ -259,6 +271,7 @@ export function ConnectorDetails({
             <SettingsRow title="Connects to" description={connector.host} />
           )}
           {(folderConnector || connector.sign_in !== "none_required") &&
+            !connector.plugin_changes_pending &&
             !disconnected && (
               <SettingsListFooter
                 actions={

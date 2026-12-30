@@ -1,8 +1,11 @@
 import { StatusLabel } from "@/components/ui/status-label";
+import type { StatusDotTone } from "@/components/ui/status-dot";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   SettingsList,
   SettingsRow,
+  SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import type {
@@ -14,16 +17,31 @@ import type {
 import { pluginByline } from "./plugin-folder-byline";
 import { programCommand } from "./plugin-program-command";
 
+type ComponentLink = {
+  name: string;
+  description?: string;
+  status: string;
+  tone: StatusDotTone;
+  onOpen: (button: HTMLButtonElement | null) => void;
+};
+
+export type PluginComponentLinks = {
+  connector?: ComponentLink;
+  source?: ComponentLink;
+};
+
 export function PluginFolderContents({
   folder,
   origin,
   review = false,
   stopped = false,
+  componentLinks,
 }: {
   folder: PluginFolder;
   origin: string;
   review?: boolean;
   stopped?: boolean;
+  componentLinks?: (server: PluginFolderServer) => PluginComponentLinks;
 }) {
   const programs = folder.servers.flatMap(({ program }) => program ?? []);
   return (
@@ -55,6 +73,7 @@ export function PluginFolderContents({
               key={server.name}
               server={server}
               stopped={stopped}
+              links={componentLinks?.(server)}
             />
           ))}
         </SettingsList>
@@ -104,17 +123,35 @@ export function PluginProgramWarning({
 function ServerContents({
   server,
   stopped,
+  links,
 }: {
   server: PluginFolderServer;
   stopped: boolean;
+  links: PluginComponentLinks | undefined;
 }) {
   const tools = Object.entries(server.tools);
   const status = stopped && <StatusLabel tone="neutral">Stopped</StatusLabel>;
+  const { connector, source } = links ?? {};
   return (
     <>
       <SettingsRow
-        title={server.name}
-        trailing={status}
+        title={connector?.name ?? server.name}
+        trailing={
+          connector ? (
+            <StatusLabel tone={connector.tone}>{connector.status}</StatusLabel>
+          ) : (
+            status
+          )
+        }
+        {...(connector && {
+          leading: (
+            <SettingsRowTile>
+              <DesktopIcon name="Plug" />
+            </SettingsRowTile>
+          ),
+          openLabel: `Open ${connector.name}`,
+          onOpen: connector.onOpen,
+        })}
         description={
           <div className="grid gap-1">
             <span>Connector</span>
@@ -140,9 +177,28 @@ function ServerContents({
       />
       {server.tickets && (
         <SettingsRow
-          title={server.tickets.place}
-          description="Ticket source"
-          trailing={status}
+          title={source?.name ?? server.tickets.place}
+          description={
+            source?.description
+              ? `Ticket source · ${source.description}`
+              : "Ticket source"
+          }
+          trailing={
+            source ? (
+              <StatusLabel tone={source.tone}>{source.status}</StatusLabel>
+            ) : (
+              status
+            )
+          }
+          {...(source && {
+            leading: (
+              <SettingsRowTile>
+                <DesktopIcon name="CircleDot" />
+              </SettingsRowTile>
+            ),
+            openLabel: `Open ${source.name} in Ticket sources`,
+            onOpen: source.onOpen,
+          })}
         />
       )}
     </>

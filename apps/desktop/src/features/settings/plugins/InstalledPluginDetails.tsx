@@ -20,6 +20,7 @@ import {
 import {
   pluginFoldersClient,
   type InstalledPlugin,
+  type PluginFolderServer,
   type PluginProgram,
   type PluginRemoval,
   type PluginUpdateReview,
@@ -30,6 +31,7 @@ import { workspaceClient } from "@/lib/api/workspace";
 import {
   PluginFolderContents,
   PluginProgramWarning,
+  type PluginComponentLinks,
 } from "./PluginFolderContents";
 import { PluginRemovalDialog } from "./PluginRemovalDialog";
 import { folderConnectorRecovery } from "./folder-connector-recovery";
@@ -41,6 +43,8 @@ type Review = { development: boolean } | { update: PluginUpdateReview };
 export function InstalledPluginDetails({
   plugin,
   connectors,
+  hidden,
+  componentLinks,
   onBack,
   onChanged,
   onRemoved,
@@ -48,6 +52,8 @@ export function InstalledPluginDetails({
 }: {
   plugin: InstalledPlugin;
   connectors: PluginConnector[];
+  hidden: boolean;
+  componentLinks: (server: PluginFolderServer) => PluginComponentLinks;
   onBack: () => void;
   onChanged: (plugin?: InstalledPlugin) => void;
   onRemoved: () => void;
@@ -201,6 +207,7 @@ export function InstalledPluginDetails({
             : (firstStopped?.recovery.message ?? pluginByline(plugin.folder))
       }
       onBack={onBack}
+      hidden={hidden}
       scrollTitleIntoView
       headerAction={
         plugin.removal_pending ? null : plugin.changes_pending ? (
@@ -258,6 +265,7 @@ export function InstalledPluginDetails({
         folder={plugin.folder}
         origin={plugin.origin}
         stopped={plugin.changes_pending}
+        componentLinks={componentLinks}
       />
       {!plugin.removal_pending && (
         <SettingsSection title="Updates">

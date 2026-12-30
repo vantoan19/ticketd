@@ -138,6 +138,7 @@ export function SettingsView({
   };
   const {
     entries: sources,
+    catalogFailure,
     github,
     githubFailure,
     githubReadinessFailure,
@@ -339,6 +340,8 @@ export function SettingsView({
           initialLinear={selected === "plugin-linear"}
           onBackToPlugins={() => onSelect?.("plugins")}
           onOpenTicketSources={() => onSelect?.("ticket-sources")}
+          sources={catalogFailure ? [] : sources}
+          onOpenSavedSource={(page) => onSelect?.(page)}
           onOpenSourceControl={() => onSelect?.("source-control")}
           folderRevision={pluginFolderRevision}
           onFolderReviewChange={onPluginFolderReviewChange}
