@@ -627,28 +627,50 @@ impl Workspace {
     ) -> Result<PlanView, Error> {
         crate::read_scope::run(&self.connection, |tx| {
             let plan = get(tx, id)?;
-            let (counts, work_summary) = if index {
-                let (counts, summary) = work_summary_and_counts(tx, &plan)?;
-                (counts, Some(summary))
-            } else {
-                (plan_counts(tx, id)?, None)
-            };
             let bound = limit.map(i64::from).unwrap_or(-1);
             let members = if include_members {
+                let presence = crate::hydrate::TablePresence::probe(tx)?;
+                let (meta_cols, activity_join) = crate::hydrate::inlined_meta_sql("t", presence);
                 let mut stmt = tx.prepare_cached(&format!(
-                    "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number
-                     FROM tickets t WHERE t.plan_id = ?1 AND t.trashed = 0
+                    "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number, {meta_cols}
+                     FROM tickets t {activity_join}
+                     WHERE t.plan_id = ?1 AND t.trashed = 0
                      ORDER BY t.number LIMIT ?2 OFFSET ?3",
-                    crate::readiness::indicator_sql("t")
+                    crate::readiness::indicator_sql_with(
+                        "t",
+                        presence.external_ownership,
+                        presence.dependencies,
+                    )
                 ))?;
-                let mut rows = stmt
-                    .query_map(params![id, bound, offset], crate::listed_ticket_from_row)?
+                let pairs = stmt
+                    .query_map(
+                        params![id, bound, offset],
+                        crate::hydrate::listed_ticket_with_meta_from_row,
+                    )?
                     .collect::<Result<Vec<_>, _>>()?;
                 drop(stmt);
-                crate::hydrate::hydrate(tx, &mut rows)?;
+                let mut rows = Vec::with_capacity(pairs.len());
+                let mut flags = Vec::with_capacity(pairs.len());
+                for (ticket, meta_flags) in pairs {
+                    rows.push(ticket);
+                    flags.push(meta_flags);
+                }
+                crate::hydrate::hydrate_inlined_with_presence(tx, &mut rows, &flags, presence)?;
                 rows
             } else {
                 Vec::new()
+            };
+            let (counts, work_summary) = if index {
+                let (counts, summary) = work_summary_and_counts(tx, &plan)?;
+                (counts, Some(summary))
+            } else if include_members && limit.is_none() && offset == 0 {
+                let mut counts = PlanCounts::default();
+                for ticket in &members {
+                    counts.add(ticket.status, 1);
+                }
+                (counts, None)
+            } else {
+                (plan_counts(tx, id)?, None)
             };
             let latest_updates = if overview {
                 let reporting = members.iter().filter(|ticket| {

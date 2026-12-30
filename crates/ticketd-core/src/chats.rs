@@ -4849,24 +4849,17 @@ impl Workspace {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
+        let ids_json = serde_json::to_string(ids)?;
         crate::read_scope::run(&self.connection, |connection| {
-            let mut chats = Vec::with_capacity(ids.len());
-            for chunk in ids.chunks(500) {
-                let placeholders = (1..=chunk.len())
-                    .map(|idx| format!("?{idx}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let mut statement = connection.prepare(&format!(
-                    "SELECT {CHAT_COLUMNS} FROM chats
-                     WHERE {FOLDER_PEER_SCOPE} AND id IN ({placeholders})
-                     ORDER BY archived, CASE WHEN archived = 0 THEN pinned END DESC, {LIST_ORDER}"
-                ))?;
-                let params = rusqlite::params_from_iter(chunk.iter().map(String::as_str));
-                let rows = statement
-                    .query_map(params, chat_from_row)?
-                    .collect::<Result<Vec<_>, _>>()?;
-                chats.extend(rows);
-            }
+            let mut statement = connection.prepare_cached(&format!(
+                "SELECT {CHAT_COLUMNS} FROM chats
+                 WHERE {FOLDER_PEER_SCOPE} AND id IN (SELECT value FROM json_each(?1))
+                 ORDER BY archived, CASE WHEN archived = 0 THEN pinned END DESC, {LIST_ORDER}"
+            ))?;
+            let mut chats = statement
+                .query_map([&ids_json], chat_from_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(statement);
             hydrate_chat_list(connection, &mut chats)?;
             Ok(chats)
         })
@@ -4914,6 +4907,9 @@ impl Workspace {
                 .query_map([], chat_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
+            if chats.is_empty() {
+                return Ok(Vec::new());
+            }
             let ids =
                 serde_json::to_string(&chats.iter().map(|chat| &chat.id).collect::<Vec<_>>())?;
             let mut links: HashMap<String, Vec<ChatLink>> = HashMap::new();
@@ -4944,14 +4940,21 @@ impl Workspace {
                 .collect::<Result<_, _>>()?;
             // The summary's folder peers are Active before Archived, newest first
             // within each section, independent of pinning.
+            let mut seen_folders: HashSet<&str> = HashSet::new();
+            let folders: Vec<&str> = chats
+                .iter()
+                .map(|chat| chat.execution_folder.as_str())
+                .filter(|folder| seen_folders.insert(*folder))
+                .collect();
+            let folders_json = serde_json::to_string(&folders)?;
             let mut statement = connection.prepare_cached(&format!(
                 "SELECT {FOLDER_PEER_COLUMNS}, execution_folder FROM chats
                   WHERE {FOLDER_PEER_SCOPE}
-                    AND execution_folder IN (SELECT execution_folder FROM chats WHERE id IN (SELECT value FROM json_each(?1)))
+                    AND execution_folder IN (SELECT value FROM json_each(?1))
                   ORDER BY archived, {LIST_ORDER}"
             ))?;
             let mut by_folder: HashMap<String, Vec<FolderChat>> = HashMap::new();
-            for found in statement.query_map([&ids], |row| {
+            for found in statement.query_map([&folders_json], |row| {
                 Ok((row.get::<_, String>(4)?, folder_peer_from_row(row)?))
             })? {
                 let (folder, chat) = found?;

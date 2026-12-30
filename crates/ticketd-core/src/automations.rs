@@ -952,16 +952,32 @@ pub(crate) fn create_arrived(connection: &Connection, id: &str) -> Result<(), Er
 /// on here and was deleted, or can no longer run as it now is, goes off here, as
 /// it does after such an edit on this device.
 pub(crate) fn switch_off_unfinished(connection: &Connection) -> Result<(), Error> {
-    connection.execute(
-        "DELETE FROM automation_device_state WHERE automation_id IN (SELECT id FROM automations WHERE trashed = 1)",
-        [],
-    )?;
-    for automation in load(connection, None)? {
-        if automation.enabled && !automation.can_be_on() {
-            connection.execute(
-                "DELETE FROM automation_device_state WHERE automation_id = ?1",
-                [&automation.id],
-            )?;
+    connection
+        .prepare_cached(
+            "DELETE FROM automation_device_state WHERE automation_id IN (SELECT id FROM automations WHERE trashed = 1)",
+        )?
+        .execute([])?;
+    let enabled: Vec<(String, String, String)> = connection
+        .prepare_cached(
+            "SELECT a.id, a.name, a.definition
+               FROM automation_device_state d
+               JOIN automations a ON a.id = d.automation_id
+              WHERE a.trashed = 0",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    if enabled.is_empty() {
+        return Ok(());
+    }
+    let existing = existing(connection)?;
+    let mut delete_state = connection
+        .prepare_cached("DELETE FROM automation_device_state WHERE automation_id = ?1")?;
+    for (id, name, stored) in enabled {
+        let definition = decode(name, &stored)?;
+        let can_be_on = definition.trigger != Some(Trigger::ByHand)
+            && problems(&definition, &existing).is_empty();
+        if !can_be_on {
+            delete_state.execute([&id])?;
         }
     }
     Ok(())
@@ -1137,39 +1153,89 @@ impl Workspace {
         // (committed on `Ok`) cannot express. It logs no Workspace event to fold.
         let transaction = crate::write_scope::begin_savepoint(&mut self.connection)?;
         crate::write_scope::lock(&transaction)?;
+        let Some((before_name, before_stored, enabled, arrived)) = transaction
+            .prepare_cached(
+                "SELECT a.name, a.definition, d.automation_id IS NOT NULL,
+                        EXISTS(SELECT 1 FROM automation_arrivals WHERE automation_id = a.id)
+                   FROM automations a
+                   LEFT JOIN automation_device_state d ON d.automation_id = a.id
+                  WHERE a.id = ?1 AND a.trashed = 0",
+            )?
+            .query_row([id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, bool>(3)?,
+                ))
+            })
+            .optional()?
+        else {
+            return Err(Error::AutomationNotFound(id.to_owned()));
+        };
+        let existing = existing(&transaction)?;
+        let new_problems = problems(&definition, &existing);
+        let can_be_on = new_problems.is_empty() && definition.trigger != Some(Trigger::ByHand);
+        if !may_switch_off && enabled && !can_be_on {
+            // Draft would switch a live Automation off: perform zero writes and
+            // assemble the current stored Automation directly in memory.
+            let before_definition = decode(before_name, &before_stored)?;
+            let before_problems = problems(&before_definition, &existing);
+            let has_ticket = before_definition
+                .trigger
+                .as_ref()
+                .is_none_or(Trigger::has_ticket);
+            let arrived_off =
+                arrived && !enabled && before_definition.trigger != Some(Trigger::ByHand);
+            drop(transaction);
+            return Ok(Automation {
+                id: id.to_owned(),
+                problems: before_problems,
+                has_ticket,
+                enabled,
+                arrived_off,
+                definition: before_definition,
+            });
+        }
         // A schedule counts again from a change to what starts the Automation, so
         // an old count never fires the new schedule at once. One that could not be
         // read before counts as changed.
-        let trigger_kept = one(&transaction, id)
-            .is_ok_and(|before| before.definition.trigger == definition.trigger);
-        if !trigger_kept {
-            transaction.execute(
-                "UPDATE automation_device_state SET schedule_from = NULL WHERE automation_id = ?1",
-                [id],
-            )?;
-        }
-        let changed = transaction.execute(
-            "UPDATE automations SET name = ?2, definition = ?3 WHERE id = ?1 AND trashed = 0",
-            params![id, definition.name, encode(&definition)?],
-        )?;
-        if changed == 0 {
-            return Err(Error::AutomationNotFound(id.to_owned()));
-        }
-        let mut automation = one(&transaction, id)?;
-        if automation.enabled && !automation.can_be_on() {
-            if !may_switch_off {
-                // Dropping the savepoint leaves the Automation as it was stored.
-                drop(transaction);
-                return one(&self.connection, id);
+        if enabled && can_be_on {
+            let trigger_kept = decode(before_name, &before_stored)
+                .is_ok_and(|before| before.trigger == definition.trigger);
+            if !trigger_kept {
+                transaction
+                    .prepare_cached(
+                        "UPDATE automation_device_state SET schedule_from = NULL WHERE automation_id = ?1",
+                    )?
+                    .execute([id])?;
             }
-            transaction.execute(
-                "DELETE FROM automation_device_state WHERE automation_id = ?1",
-                [id],
-            )?;
-            automation.enabled = false;
         }
+        let encoded = encode(&definition)?;
+        transaction
+            .prepare_cached(
+                "UPDATE automations SET name = ?2, definition = ?3 WHERE id = ?1 AND trashed = 0",
+            )?
+            .execute(params![id, definition.name, encoded])?;
+        let final_enabled = if enabled && !can_be_on {
+            transaction
+                .prepare_cached("DELETE FROM automation_device_state WHERE automation_id = ?1")?
+                .execute([id])?;
+            false
+        } else {
+            enabled
+        };
         transaction.commit()?;
-        Ok(automation)
+        let has_ticket = definition.trigger.as_ref().is_none_or(Trigger::has_ticket);
+        let arrived_off = arrived && !enabled && definition.trigger != Some(Trigger::ByHand);
+        Ok(Automation {
+            id: id.to_owned(),
+            problems: new_problems,
+            has_ticket,
+            enabled: final_enabled,
+            arrived_off,
+            definition,
+        })
     }
 
     /// A deleted Automation is also off, and its Queued and Running runs end: it

@@ -724,12 +724,14 @@ export function createBridge(deps: BridgeDeps) {
           ? { settingSources: ["user"], tools: [], stderr: () => {} }
           : { stderr: () => {} },
         async (query) => {
-          const init = await query.initializationResult();
+          const [init, accountInfo] = await Promise.all([
+            query.initializationResult(),
+            includeUsage && typeof query.accountInfo === "function"
+              ? query.accountInfo().catch(() => null)
+              : Promise.resolve(null),
+          ]);
           models = (init.models ?? []).filter(isObject).flatMap(modelOption);
           const initAccount: unknown = (init as { account?: unknown }).account;
-          const accountInfo = includeUsage
-            ? await query.accountInfo?.().catch(() => null)
-            : null;
           const rawAccount = isObject(accountInfo)
             ? accountInfo
             : isObject(initAccount)
