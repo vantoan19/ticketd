@@ -261,3 +261,187 @@ fn hosted_browser_sign_in_fences_replacements_and_preserves_compatible_updates()
     );
     assert!(keychain.entries.lock().unwrap().is_empty());
 }
+
+#[test]
+fn a_damaged_plugin_sign_in_keeps_its_neighbor_available_and_can_be_recovered() {
+    for bundled in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let origin = root.path().join("folder");
+        std::fs::create_dir(&origin).unwrap();
+        std::fs::write(
+            origin.join("plugin.json"),
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"harbor"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            origin.join("mcp.json"),
+            r#"{
+                "$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+                "mcpServers":{
+                    "broken":{"type":"streamable-http","url":"https://broken.example/mcp"},
+                    "healthy":{"type":"streamable-http","url":"https://healthy.example/mcp"},
+                    "program":{"type":"stdio","command":"./run"}
+                }
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(origin.join("run"), "synthetic program").unwrap();
+        let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
+        let keychain = Arc::new(MemoryKeychain::default());
+        let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+        let prepared = if bundled {
+            let bundle = root.path().join("harbor.ticketd-plugin");
+            crate::plugins::bundle::pack(&origin, &bundle).unwrap();
+            registry.prepare_import(&bundle).unwrap().0
+        } else {
+            registry.prepare(&origin).unwrap()
+        };
+        let plugin = registry.add(prepared, &workspace).unwrap();
+        let entry = |name| {
+            plugin
+                .folder
+                .servers
+                .iter()
+                .find(|entry| entry.name == name)
+                .unwrap()
+        };
+        let id = |name| ConnectorId::from_plugin(&plugin.folder, name).unwrap();
+        let checked = |workspace: &Workspace, name| {
+            workspace
+                .begin_folder_connector_sign_in(plugin.clone(), entry(name), BTreeMap::new())
+                .unwrap()
+                .check(vec![tool("edit")])
+                .unwrap()
+        };
+        let healthy = checked(&workspace, "healthy");
+        workspace
+            .complete_folder_connector_sign_in(healthy, &registry)
+            .unwrap();
+
+        let unverified = Uuid::new_v4();
+        keychain.put(unverified, b"").unwrap();
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO connector_sign_ins VALUES
+             (?1, ?2, 'binding', NULL, 'broken-json'),
+             (?1, ?2, 'browser_grant', ?3, NULL)",
+                rusqlite::params![
+                    id("broken").as_str(),
+                    plugin.revision,
+                    unverified.to_string()
+                ],
+            )
+            .unwrap();
+        let broken = workspace
+            .folder_connector_view(&plugin, entry("broken"))
+            .unwrap();
+        assert_eq!(broken.status, PluginConnectorStatus::SignInAgain);
+        assert!(broken.account.is_none());
+        assert!(
+            workspace
+                .folder_connector_tools(&id("broken"), &plugin.revision)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            workspace
+                .folder_connector_refresh_revision(&plugin, entry("broken"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            workspace
+                .folder_connector_credentials(&plugin, entry("broken"))
+                .is_err()
+        );
+        assert_eq!(
+            workspace
+                .folder_connector_view(&plugin, entry("healthy"))
+                .unwrap()
+                .status,
+            PluginConnectorStatus::Connected
+        );
+
+        assert!(
+            !storage::has_plugin_binding(&workspace.connection, id("broken").as_str()).unwrap()
+        );
+        assert!(
+            storage::has_plugin_binding(&workspace.connection, id("healthy").as_str()).unwrap()
+        );
+
+        let stale = checked(&workspace, "broken");
+        let disconnect = workspace
+            .begin_folder_disconnect(&plugin, entry("broken"))
+            .unwrap();
+        let (disconnected, revocation) = workspace
+            .complete_folder_disconnect(disconnect, &registry)
+            .unwrap();
+        assert_eq!(disconnected.status, PluginConnectorStatus::Disconnected);
+        assert!(revocation.is_none());
+        assert!(keychain.entries.lock().unwrap().contains_key(&unverified));
+        assert!(matches!(
+            workspace.complete_folder_connector_sign_in(stale, &registry),
+            Err(Error::ConnectorSignIn(ConnectorFailure::Changed))
+        ));
+
+        for name in ["broken", "program"] {
+            workspace
+                .connection
+                .execute(
+                    "INSERT INTO connector_sign_ins VALUES (?1, ?2, 'binding', NULL, 'broken-json')
+                 ON CONFLICT (connector, field) DO UPDATE SET plain = excluded.plain",
+                    rusqlite::params![id(name).as_str(), plugin.revision],
+                )
+                .unwrap();
+        }
+        let fixed = checked(&workspace, "broken");
+        assert_eq!(
+            workspace
+                .complete_folder_connector_sign_in(fixed, &registry)
+                .unwrap()
+                .status,
+            PluginConnectorStatus::Connected
+        );
+        let program = workspace
+            .begin_program_connector_sign_in(plugin.clone(), entry("program"), BTreeMap::new())
+            .unwrap();
+        assert_eq!(
+            workspace
+                .complete_program_connector_sign_in(program, &registry, vec![tool("edit")], None)
+                .unwrap()
+                .status,
+            PluginConnectorStatus::Connected
+        );
+
+        let unverified = Uuid::new_v4();
+        keychain.put(unverified, b"").unwrap();
+        workspace.connection.execute(
+            "UPDATE connector_sign_ins SET plain = 'broken-json' WHERE connector = ?1 AND field = 'binding'",
+            [id("program").as_str()],
+        ).unwrap();
+        workspace.connection.execute(
+            "INSERT INTO connector_sign_ins VALUES (?1, ?2, 'program-key:unverified', ?3, NULL)",
+            rusqlite::params![id("program").as_str(), plugin.revision, unverified.to_string()],
+        ).unwrap();
+        workspace
+            .connection
+            .execute_batch("ALTER TABLE connector_sign_ins RENAME TO sign_ins_unavailable")
+            .unwrap();
+        assert!(matches!(
+            workspace.folder_connector_view(&plugin, entry("healthy")),
+            Err(Error::Database(_)),
+        ));
+        workspace
+            .connection
+            .execute_batch("ALTER TABLE sign_ins_unavailable RENAME TO connector_sign_ins")
+            .unwrap();
+
+        let removal = workspace
+            .preview_plugin_removal(&registry, &plugin.folder.name)
+            .unwrap();
+        workspace.remove_plugin(&registry, &removal).unwrap();
+        assert!(registry.list().unwrap().is_empty());
+        assert!(keychain.entries.lock().unwrap().contains_key(&unverified));
+    }
+}

@@ -9,7 +9,6 @@ use uuid::Uuid;
 
 use crate::{
     Error, Workspace,
-    connector_calls::ReviewedConnectorTool,
     keys::{Key, KeychainError, References},
     plugins::{
         ApprovedPlugin, Given, PluginRegistry, Program, ServerEntry, programs::BindingCurrent,
@@ -19,7 +18,9 @@ use crate::{
 
 use super::{
     Binding, ConnectorFailure, ConnectorId, FolderConnectorView, FolderTool, SignInError, Snapshot,
-    connector_workspace_path, contains_key, storage,
+    connector_workspace_path, contains_key,
+    folder::{reviewed_folder_tools, validate_values},
+    storage,
 };
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -96,7 +97,7 @@ impl ProgramConnectorSignIn {
 pub struct PendingProgramSignIn {
     workspace: PathBuf,
     id: ConnectorId,
-    before: Snapshot,
+    before: storage::SavedSignIn,
     plugin: ApprovedPlugin,
     server: String,
     settings: BTreeMap<String, String>,
@@ -254,19 +255,10 @@ impl Workspace {
         mut values: BTreeMap<String, String>,
         origin: Option<crate::source::SharedSourceOrigin>,
     ) -> Result<PendingProgramSignIn, Error> {
-        if server.program().is_none()
-            || values.len() != server.sign_in_fields.len()
-            || server.sign_in_fields.iter().any(|field| {
-                values.get(&field.key).is_none_or(|value| {
-                    value.trim().is_empty()
-                        || value.len() > 4096
-                        || value.chars().any(char::is_control)
-                })
-            })
-            || serde_json::to_vec(&values)?.len() > ticketd_source_sdk::VALUE_LIMIT
-        {
+        if server.program().is_none() {
             return Err(ConnectorFailure::Service(SignInError::InvalidKey).into());
         }
+        validate_values(server, &values)?;
 
         let secrets = server
             .sign_in_fields
@@ -282,7 +274,7 @@ impl Workspace {
             .ok_or(ConnectorFailure::Damaged)?;
         Ok(PendingProgramSignIn {
             workspace: connector_workspace_path(&self.connection)?,
-            before: storage::read(&self.connection, &id)?,
+            before: storage::read_for_recovery(&self.connection, &id)?,
             plugin,
             server: server.name.clone(),
             id,
@@ -322,18 +314,7 @@ impl Workspace {
         {
             return Err(ConnectorFailure::Changed.into());
         }
-        let reviewed = tools
-            .iter()
-            .map(|tool| {
-                ReviewedConnectorTool::new(
-                    pending.id.as_str(),
-                    &tool.shape.name,
-                    &tool.description,
-                    tool.shape.kind,
-                    &serde_json::json!({"input": tool.shape.input, "output": tool.shape.output}),
-                )
-            })
-            .collect::<Vec<_>>();
+        let reviewed = reviewed_folder_tools(&pending.id, &tools);
         let binding = Binding {
             revision: Uuid::new_v4(),
             sign_in: None,
@@ -364,7 +345,7 @@ impl Workspace {
                     typed,
                     |_, error| key_error(error),
                     |tx, staged| {
-                        let current = storage::read(tx, &pending.id)?;
+                        let current = storage::read_for_recovery(tx, &pending.id)?;
                         if current != pending.before {
                             return Err(ConnectorFailure::Changed.into());
                         }
@@ -383,15 +364,20 @@ impl Workspace {
                             &program,
                             references,
                         )?;
+                        let previous = current.into_verified();
+                        if previous.is_none() {
+                            crate::connector_calls::policy::forget(tx, pending.id.as_str())?;
+                        }
+                        let previous = previous.unwrap_or_default();
                         super::folder::review_folder_permissions(
                             tx,
                             &pending.plugin,
                             &pending.server,
                             &pending.id,
-                            &current,
+                            &previous,
                             &reviewed,
                         )?;
-                        Ok(current.into_references())
+                        Ok(previous.into_references())
                     },
                 )
             })

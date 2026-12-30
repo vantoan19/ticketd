@@ -31,6 +31,10 @@ impl SavedSignIn {
     pub(super) fn verified(&self) -> Option<&Snapshot> {
         self.verified.as_ref()
     }
+
+    pub(super) fn into_verified(self) -> Option<Snapshot> {
+        self.verified
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -240,23 +244,31 @@ pub(crate) fn has_plugin_binding(db: &Connection, connector: &str) -> Result<boo
     if !connector.starts_with("plugin:") {
         return Ok(true);
     }
-    Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM connector_sign_ins WHERE connector = ?1 AND field = 'binding'
-            AND json_type(plain, '$.folder') = 'array')",
-        [connector],
-        |row| row.get(0),
-    )?)
+    match read_saved(db, connector) {
+        Ok(saved) => Ok(saved
+            .binding
+            .is_some_and(|binding| binding.folder.is_some())),
+        Err(Error::ConnectorSignIn(ConnectorFailure::Damaged)) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn remove_plugin_sign_ins(db: &Connection, prefix: &str) -> Result<Vec<Uuid>, Error> {
     let mut statement = db.prepare(
-        "SELECT DISTINCT reference FROM connector_sign_ins
-         WHERE instr(connector, ?1) = 1 AND reference IS NOT NULL",
+        "SELECT DISTINCT connector FROM connector_sign_ins WHERE instr(connector, ?1) = 1",
     )?;
-    let references = statement
+    let connectors = statement
         .query_map([prefix], |row| row.get::<_, String>(0))?
-        .map(|reference| Uuid::parse_str(&reference?).map_err(|_| ConnectorFailure::Damaged.into()))
-        .collect::<Result<_, Error>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(statement);
+    let mut references = Vec::new();
+    for connector in connectors {
+        match read_saved(db, &connector) {
+            Ok(saved) => references.extend(saved.into_references()),
+            Err(Error::ConnectorSignIn(ConnectorFailure::Damaged)) => {}
+            Err(error) => return Err(error),
+        }
+    }
     crate::dispatch::before_authority_change(db)?;
     db.execute(
         "DELETE FROM connector_sign_ins WHERE instr(connector, ?1) = 1",
