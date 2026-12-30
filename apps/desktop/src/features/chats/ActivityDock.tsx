@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
   useCallback,
+  type MouseEvent,
   type ReactNode,
   type Ref,
 } from "react";
@@ -83,6 +84,8 @@ import { useRequestAnswer } from "@/features/chats/use-request-answer";
 type Queued = ChatState["queue"][number];
 
 type RequestFocus = boolean | number | (() => boolean);
+type PagerDirection = "prev" | "next";
+type PagerFocus = { direction: PagerDirection; from: Element | null };
 export type RequestFocusTarget = {
   id: string;
   n?: number | undefined;
@@ -237,8 +240,8 @@ function Request({
   asker?: RequestAsker;
   position: number;
   count: number;
-  onStep?: (direction: "prev" | "next", byKeyboard: boolean) => void;
-  restorePagerFocus?: "prev" | "next" | null;
+  onStep?: (direction: PagerDirection, focusFrom?: Element | null) => void;
+  restorePagerFocus?: PagerFocus | null;
   onPagerFocusRestored?: (requestId: string) => void;
   /** Take focus on the title when shown. */
   focusTitle?: RequestFocus;
@@ -269,16 +272,21 @@ function Request({
   }, [focusTitle]);
   useLayoutEffect(() => {
     if (!restorePagerFocus) return;
+    const active = document.activeElement;
     if (
-      document.activeElement === document.body ||
-      document.activeElement === null
+      !focusTitle &&
+      (active === null ||
+        active === document.body ||
+        active === restorePagerFocus.from)
     ) {
       const button =
-        restorePagerFocus === "prev" ? prevButton.current : nextButton.current;
-      button?.focus({ preventScroll: true });
+        restorePagerFocus.direction === "prev"
+          ? prevButton.current
+          : nextButton.current;
+      (button ?? title.current)?.focus({ preventScroll: true });
     }
     onPagerFocusRestored?.(request.id);
-  }, [restorePagerFocus, onPagerFocusRestored, request.id]);
+  }, [focusTitle, restorePagerFocus, onPagerFocusRestored, request.id]);
   const text = answerDraft?.text ?? "";
   const [showCommand, setShowCommand] = useState(false);
   const question = request.request === "question";
@@ -477,6 +485,24 @@ function Request({
       ) : null}
     </>
   );
+  const pageRequest = (
+    direction: PagerDirection,
+    event: MouseEvent<HTMLButtonElement>,
+  ) => {
+    const active = document.activeElement;
+    // A connector request replaces its card on paging. Keep a way back to the
+    // composer by keyboard when the person came from the card or a heading.
+    const restoreAfterPointer =
+      request.connector_approval &&
+      (active === null ||
+        active === document.body ||
+        (active instanceof HTMLHeadingElement && !active.isContentEditable) ||
+        event.currentTarget.closest("[data-request]")?.contains(active));
+    onStep?.(
+      direction,
+      event.detail === 0 ? null : restoreAfterPointer ? active : undefined,
+    );
+  };
   const pager = count > 1 && (
     <span className="chat-request-pager">
       <span className="chat-request-count">
@@ -491,7 +517,7 @@ function Request({
             size="icon-card"
             label="Previous request"
             onMouseDown={(event) => event.preventDefault()}
-            onClick={(event) => onStep("prev", event.detail === 0)}
+            onClick={(event) => pageRequest("prev", event)}
           >
             <ChevronLeft aria-hidden />
           </IconButton>
@@ -502,7 +528,7 @@ function Request({
             size="icon-card"
             label="Next request"
             onMouseDown={(event) => event.preventDefault()}
-            onClick={(event) => onStep("next", event.detail === 0)}
+            onClick={(event) => pageRequest("next", event)}
           >
             <ChevronRight aria-hidden />
           </IconButton>
@@ -1015,10 +1041,9 @@ export function ActivityDock({
     targetKey: null,
   });
   const [selection, setSelection] = shownSelection ?? ownSelection;
-  const [pagerFocus, setPagerFocus] = useState<{
-    id: string;
-    dir: "prev" | "next";
-  } | null>(null);
+  const [pagerFocus, setPagerFocus] = useState<
+    ({ id: string } & PagerFocus) | null
+  >(null);
   const targetKey = requestTargetKey(focusTarget);
   const matchingTarget = focusTarget
     ? requests.find((item) => item.id === focusTarget.id)
@@ -1031,13 +1056,20 @@ export function ActivityDock({
   );
   const activeIndex = shownRequestIndex(requests, selection, focusTarget);
   const request = requests[activeIndex];
-  const stepRequest = (direction: "prev" | "next", byKeyboard: boolean) => {
+  const stepRequest = (
+    direction: PagerDirection,
+    focusFrom?: Element | null,
+  ) => {
     if (requests.length < 2) return;
     const delta = direction === "next" ? 1 : -1;
     const nextIndex = (activeIndex + delta + requests.length) % requests.length;
     const next = requests[nextIndex];
     if (!next) return;
-    setPagerFocus(byKeyboard ? { id: next.id, dir: direction } : null);
+    setPagerFocus(
+      focusFrom === undefined
+        ? null
+        : { id: next.id, direction, from: focusFrom },
+    );
     setSelection({ selectedId: next.id, targetKey });
   };
   const lastChoice = useRef<{
@@ -1100,7 +1132,7 @@ export function ActivityDock({
             count={requests.length}
             onStep={stepRequest}
             restorePagerFocus={
-              pagerFocus?.id === request.id ? pagerFocus.dir : null
+              pagerFocus?.id === request.id ? pagerFocus : null
             }
             onPagerFocusRestored={clearPagerFocus}
             onAnswer={(answer) => onAnswer(request.id, answer)}

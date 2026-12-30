@@ -359,6 +359,58 @@ test("pending requests show a 1 of N pager with Previous and Next controls that 
   expect(screen.getByText("npm install demo-package")).toBeTruthy();
 });
 
+test("clicking either connector request pager lets Escape return to the composer", async () => {
+  const user = userEvent.setup();
+  const connectorApproval = {
+    ...approval,
+    title: "Change the first page",
+    connector_approval: {
+      place: "Release checklist",
+      before: null,
+      exact: "{}",
+    },
+  };
+  const client = await open({
+    chat: chatState({ id: "c1", title: "Demo Chat", activity: "waiting" }),
+    items: [
+      connectorApproval,
+      { ...connectorApproval, id: "req-2", title: "Change the second page" },
+    ],
+  });
+  const answer = vi.spyOn(client, "answer");
+  const composer = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex/,
+  });
+  fireEvent.change(composer, { target: { value: "Keep my draft" } });
+
+  for (const [pager, current, request] of [
+    ["Next request", "Change the first page", "Change the second page"],
+    ["Previous request", "Change the second page", "Change the first page"],
+  ] as const) {
+    const title = screen.getByRole("heading", { name: current });
+    act(() => title.focus());
+    expect(document.activeElement).toBe(title);
+    const button = screen.getByRole("button", { name: pager });
+    fireEvent.mouseDown(button);
+    fireEvent.click(button, { detail: 1 });
+    await screen.findByRole("heading", { name: request });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: pager }),
+    );
+    await user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(composer);
+    expect(composer.value).toBe("Keep my draft");
+  }
+
+  const next = screen.getByRole("button", { name: "Next request" });
+  fireEvent.mouseDown(next);
+  fireEvent.click(next, { detail: 1 });
+  await screen.findByRole("heading", { name: "Change the second page" });
+  expect(document.activeElement).toBe(composer);
+  expect(composer.value).toBe("Keep my draft");
+  expect(answer).not.toHaveBeenCalled();
+});
+
 test("keyboard Enter and Space on request pager retain button focus, isolate per-request drafts, and update aria-live", async () => {
   const user = userEvent.setup();
   const q1: TranscriptItem = {
