@@ -545,7 +545,11 @@ async fn an_opener_started_before_retirement_cannot_cache_its_line() {
     .await
     .unwrap();
     assert_eq!(read.state, CallState::NotMade);
+    assert_eq!(read.why.as_deref(), Some("The sign-in ended."));
     assert_eq!(fixture.service.called.load(Ordering::SeqCst), 0);
+    tokio::time::timeout(Duration::from_secs(5), fixture.service.closed.notified())
+        .await
+        .unwrap();
     fixture.service.mode.store(STATEFUL, Ordering::SeqCst);
     assert_eq!(fixture.call().await.state, CallState::Made);
     assert_eq!(fixture.service.initialized.load(Ordering::SeqCst), 2);
@@ -696,7 +700,9 @@ async fn serve(listener: TcpListener, service: Arc<Service>) {
 }
 
 async fn handle(mut socket: TcpStream, service: Arc<Service>) {
-    let (headers, body) = read_http(&mut socket).await;
+    let Some((headers, body)) = read_http(&mut socket).await else {
+        return;
+    };
     service.requested.fetch_add(1, Ordering::SeqCst);
     if headers.starts_with("POST /token ") {
         assert!(body.contains(REFRESH));
@@ -1002,12 +1008,16 @@ async fn write_http(mut socket: TcpStream, status: &str, extra: &str, response: 
     socket.write_all(reply.as_bytes()).await.unwrap();
 }
 
-async fn read_http(socket: &mut TcpStream) -> (String, String) {
+async fn read_http(socket: &mut TcpStream) -> Option<(String, String)> {
     let mut bytes = Vec::new();
     let mut chunk = [0; 1024];
     let end = loop {
         let count = socket.read(&mut chunk).await.unwrap();
-        assert_ne!(count, 0);
+        if count == 0 {
+            // A retiring transport can cancel a lifecycle request while connecting.
+            assert!(bytes.is_empty(), "connection closed during HTTP headers");
+            return None;
+        }
         bytes.extend_from_slice(&chunk[..count]);
         if let Some(offset) = bytes.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
             break offset + 4;
@@ -1027,10 +1037,10 @@ async fn read_http(socket: &mut TcpStream) -> (String, String) {
         assert_ne!(count, 0);
         bytes.extend_from_slice(&chunk[..count]);
     }
-    (
+    Some((
         headers,
         String::from_utf8(bytes[end..end + length].to_vec()).unwrap(),
-    )
+    ))
 }
 
 const WRITE_TOOL: &str = "notion-create-comment";

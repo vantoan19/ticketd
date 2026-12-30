@@ -119,7 +119,10 @@ async fn binding_checks_yield_to_a_workspace_release_request() {
 async fn change_dispatch_distinguishes_unavailable_binding_from_revoked_tool_choice() {
     use crate::{
         ChatObservation, NewChat,
-        connector_calls::{ChangeOwner, ChangeStart, NewChange, ReviewedConnectorTool, ToolChoice},
+        connector_calls::{
+            ChangeOwner, ChangeStart, ConnectorApproval, NewChange, ReviewedConnectorTool,
+            ToolChoice,
+        },
     };
 
     let root = tempfile::tempdir().unwrap();
@@ -195,14 +198,26 @@ async fn change_dispatch_distinguishes_unavailable_binding_from_revoked_tool_cho
             .unwrap(),
         ChangeStart::Opened { .. }
     ));
-    // Exercise the dispatch fence after a durable claim without a provider.
-    workspace
-        .connection
-        .execute(
-            "UPDATE connector_calls SET state = 'sending' WHERE id = ?1",
-            [call.id.to_string()],
-        )
-        .unwrap();
+    let approval = ConnectorApproval {
+        call_id: call.id,
+        asker: "Fixture agent".into(),
+        service: "Linear".into(),
+        action: "Save an issue".into(),
+        tool_label: None,
+        place: call.place.clone(),
+        before: None,
+        preview: None,
+        exact: "{}".into(),
+        prior_uncertain: false,
+        prior_uncertain_call: None,
+        tool_review: Some(call.review.clone()),
+        always_allow: true,
+    };
+    assert!(
+        workspace
+            .claim_connector_change(&call, &approval, false, || true)
+            .unwrap()
+    );
     assert_eq!(
         workspace.dispatch_connected_change(&call, None, None, &binding, || "sent"),
         Ok(Some("sent"))
