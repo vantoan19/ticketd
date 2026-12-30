@@ -794,7 +794,7 @@ fn confirmed_plugin_creation_records_a_made_receipt_even_when_attachment_is_pend
 }
 
 #[test]
-fn conflicting_plugin_creation_replies_leave_publication_unconfirmed() {
+fn unproven_plugin_creation_replies_leave_publication_unconfirmed() {
     use crate::connector_calls::ConnectorOutcome;
 
     for mode in [
@@ -802,6 +802,11 @@ fn conflicting_plugin_creation_replies_leave_publication_unconfirmed() {
         "failed-text",
         "failed-second-block",
         "failed-echo",
+        "key-only",
+        "wrong-place-echo",
+        "invalid-issue-echo",
+        "conflicting-issues",
+        "conflicting-issues-echo",
     ] {
         let keys = crate::keys::Keys::memory();
         let tracker = Tracker::fixture(Some(keys.clone()));
@@ -825,20 +830,21 @@ fn conflicting_plugin_creation_replies_leave_publication_unconfirmed() {
         let approval = start.approval.unwrap();
         approve(&mut workspace, &chat_id, &approval);
         fs::write(tracker.data.join("mode"), mode).unwrap();
+        let error = start
+            .publication
+            .publish(store, &engine, || false, admit_write)
+            .unwrap_err();
         assert!(
             matches!(
-                start
-                    .publication
-                    .publish(store, &engine, || false, admit_write),
-                Err(crate::Error::Publication(
-                    super::PublicationError::Unresolved {
-                        confirmation: None,
-                        ..
-                    }
-                ))
+                error,
+                crate::Error::Publication(super::PublicationError::Unresolved {
+                    confirmation: None,
+                    ..
+                })
             ),
-            "{mode}"
+            "{mode}: {error}"
         );
+        assert!(!error.to_string().contains(ORBIT_KEY), "{mode}");
         let receipt = store()
             .unwrap()
             .connector_change_receipt(&chat_id, &turn, approval.call_id)
@@ -850,6 +856,7 @@ fn conflicting_plugin_creation_replies_leave_publication_unconfirmed() {
             "{mode}"
         );
         assert_eq!(receipt.summary.link, None, "{mode}");
+        assert!(!receipt.summary.why.unwrap().contains(ORBIT_KEY), "{mode}");
         let attempt = workspace
             .publication_attempts(&tracker.reference)
             .unwrap()
@@ -859,6 +866,76 @@ fn conflicting_plugin_creation_replies_leave_publication_unconfirmed() {
         assert_eq!(tracker.requests().len(), 1, "{mode}");
         registry.shutdown();
     }
+}
+
+#[test]
+fn a_full_question_queue_records_why_publication_was_not_sent() {
+    use crate::connector_calls::{ChangeOwner, ConnectorOutcome};
+
+    let tracker = Tracker::new();
+    let store = || Workspace::open(tracker.root.path().join("workspace.sqlite3"));
+    let (mut workspace, registry) = open(tracker.root.path());
+    let engine = registry.engine().unwrap();
+    connect(&mut workspace, &registry, &tracker.connection);
+    let caller = chat_caller(&mut workspace, &tracker);
+    let owner = ChangeOwner {
+        chat_id: caller.chat_id.clone(),
+        run_id: None,
+        generation: workspace.chat_change_cursor().unwrap().0,
+    };
+    let turn = workspace
+        .chat(&owner.chat_id)
+        .unwrap()
+        .active_turn
+        .unwrap()
+        .id;
+    let start = workspace
+        .prepare_command_publication(
+            &engine,
+            &registry,
+            command(&tracker, &tracker.reference),
+            caller,
+        )
+        .unwrap();
+    let id = start.approval.unwrap().call_id;
+    start
+        .publication
+        .finish_without_approval(
+            store,
+            || false,
+            super::PublicationApprovalFailure::QuestionQueueFull,
+        )
+        .unwrap();
+
+    let workspace = store().unwrap();
+    let receipt = workspace
+        .connector_change_receipt(&owner.chat_id, &turn, id)
+        .unwrap()
+        .unwrap();
+    let reason = "This Chat already has eight open questions.";
+    assert_eq!(receipt.summary.outcome, ConnectorOutcome::NotMade);
+    assert_eq!(receipt.summary.why.as_deref(), Some(reason));
+    let record = workspace
+        .connector_change_result(&owner, id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        record.next.as_deref(),
+        Some("Wait for an open question to be answered before asking again."),
+    );
+    let notes = workspace
+        .pending_connector_change_notes(&owner.chat_id)
+        .unwrap();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].1.ends_with(reason));
+    assert!(
+        workspace
+            .publication_attempts(&tracker.reference)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(tracker.requests().is_empty());
+    registry.shutdown();
 }
 
 #[test]

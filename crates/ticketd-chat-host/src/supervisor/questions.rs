@@ -726,7 +726,7 @@ mod shared_limit_tests {
 
     #[tokio::test]
     async fn the_ninth_question_reports_the_same_limit_in_either_arrival_order() {
-        for connector_first in [false, true] {
+        for connector_questions in [0, 4, 8] {
             let folder = tempfile::tempdir().unwrap();
             let path = folder.path().join("workspace.sqlite3");
             let mut workspace = Workspace::open(&path).unwrap();
@@ -769,7 +769,7 @@ mod shared_limit_tests {
             );
             let mut connector_waiters = Vec::new();
             for index in 0..8 {
-                if connector_first {
+                if index < connector_questions {
                     let host = host.clone();
                     let admission = admission.clone();
                     connector_waiters.push(tokio::spawn(async move {
@@ -792,7 +792,7 @@ mod shared_limit_tests {
             .unwrap();
 
             let reason = "This Chat already has eight open questions.";
-            if connector_first {
+            if connector_questions == 8 {
                 assert!(fake.emit(question(8)).await);
                 timeout(Duration::from_secs(5), async {
                     while !fake.written().iter().any(|command| {

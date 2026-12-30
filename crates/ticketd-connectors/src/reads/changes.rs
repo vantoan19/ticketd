@@ -297,17 +297,23 @@ impl ReadBroker {
         let _active = self.changes.enter();
         let stopping = || *self.shutdown.borrow();
         if stopping() {
-            publication.decline(|| (self.open_workspace)(), stopping)?;
-            return Err(ticketd_core::Error::Chat("ticketd is closing.".into()));
+            let failure = ticketd_core::source::PublicationApprovalFailure::Closing;
+            publication.finish_without_approval(|| (self.open_workspace)(), stopping, failure)?;
+            return Err(ticketd_core::Error::Chat(failure.message().into()));
         }
         publication.publish(|| (self.open_workspace)(), engine, stopping, while_current)
     }
 
-    pub fn decline_command_publication(
+    pub fn finish_publication_without_approval(
         &self,
         publication: ticketd_core::source::CommandPublication,
+        failure: ticketd_core::source::PublicationApprovalFailure,
     ) -> Result<(), ticketd_core::Error> {
-        publication.decline(|| (self.open_workspace)(), || *self.shutdown.borrow())
+        publication.finish_without_approval(
+            || (self.open_workspace)(),
+            || *self.shutdown.borrow(),
+            failure,
+        )
     }
 
     #[cfg(debug_assertions)]

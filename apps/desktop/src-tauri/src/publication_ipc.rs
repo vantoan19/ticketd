@@ -7,7 +7,7 @@ use ticketd_connectors::reads::ReadBroker;
 use ticketd_core::{
     Error,
     app_channel::{AppCommand, AppReply},
-    source::{PublicationCaller, PublicationCommand, PublicationError},
+    source::{PublicationApprovalFailure, PublicationCaller, PublicationCommand, PublicationError},
 };
 
 use crate::{
@@ -87,28 +87,27 @@ async fn answer(
             ),
             None => None,
         };
-        if !matches!(answer, Some(Ok(ApprovalDecision::Allow))) {
+        let failure = match answer {
+            Some(Ok(ApprovalDecision::Allow)) => None,
+            Some(Err(HostError::QuestionQueueFull)) => {
+                Some(PublicationApprovalFailure::QuestionQueueFull)
+            }
+            _ => Some(PublicationApprovalFailure::DeclinedOrExpired),
+        };
+        if let Some(failure) = failure {
             if !matches!(
                 tokio::task::spawn_blocking(move || {
-                    broker.decline_command_publication(start.publication)
+                    broker.finish_publication_without_approval(start.publication, failure)
                 })
                 .await,
                 Ok(Ok(()))
             ) {
                 return AppReply::error(
                     "workspace_unavailable",
-                    "Could not record the declined publication.",
+                    "Could not record why publication did not proceed.",
                 );
             }
-            return match answer {
-                Some(Err(error @ HostError::QuestionQueueFull)) => {
-                    AppReply::error("question_queue_full", error.to_string())
-                }
-                _ => AppReply::error(
-                    "publication_declined",
-                    "Publication was declined or its approval expired.",
-                ),
-            };
+            return AppReply::error(failure.code(), failure.message());
         }
     }
     let asked = start.publication.approval_required();

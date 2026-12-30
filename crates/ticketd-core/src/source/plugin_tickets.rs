@@ -10,7 +10,7 @@ use std::{
 };
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use rmcp::model::Tool;
+use rmcp::model::{CallToolResult, Tool};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
@@ -553,6 +553,31 @@ impl PluginSource {
         })
     }
 
+    fn confirmed_creation(
+        &self,
+        settings: &ConfigValues,
+        destination: &str,
+        answer: &CallToolResult,
+    ) -> Option<ExternalIssue> {
+        // Other parts of a structured reply may contradict the primary issue.
+        if plugins::programs::reports_failure(answer) {
+            return None;
+        }
+        let issue: Issue = decode_answer(CREATE, answer, Read::Ticket).ok()?;
+        if issue.place != destination
+            || (answer.structured_content.is_some()
+                && answer
+                    .content
+                    .iter()
+                    .filter_map(|part| part.as_text())
+                    .filter_map(|part| serde_json::from_str::<Issue>(&part.text).ok())
+                    .any(|other| other.id != issue.id || other.place != issue.place))
+        {
+            return None;
+        }
+        self.issue(settings, issue, CREATE).ok()
+    }
+
     fn comments(
         &self,
         by: Asking<'_>,
@@ -840,6 +865,8 @@ impl TicketSource for PluginSource {
         let source = self.clone();
         let until = new.until;
         let preflight = by.publication_preflight.cloned();
+        let settings = by.settings.clone();
+        let destination = new.request.destination.clone();
         let task = async move {
             let program = source.program(&sign_in, until).await.map_err(not_sent)?;
             let limit = Instant::now() + CALL_LIMIT;
@@ -858,14 +885,24 @@ impl TicketSource for PluginSource {
             let preflight_failure = std::sync::Arc::new(std::sync::Mutex::new(None));
             let failure = preflight_failure.clone();
             let result = program
-                .call_guarded(CREATE, input, deadline, move |tool, send| {
-                    fence(Some((tool, &account.id)), send).map_err(|error| {
-                        *failure
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
-                        "Publication permission could not be confirmed.".into()
-                    })
-                })
+                .call_guarded_with_evidence(
+                    CREATE,
+                    input,
+                    deadline,
+                    move |tool, send| {
+                        fence(Some((tool, &account.id)), send).map_err(|error| {
+                            *failure
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
+                            "Publication permission could not be confirmed.".into()
+                        })
+                    },
+                    |answer| {
+                        source
+                            .confirmed_creation(&settings, &destination, answer)
+                            .is_some()
+                    },
+                )
                 .await;
             if let Err(Fault::NotSent(reason)) = &result {
                 let cause = preflight_failure
@@ -874,37 +911,25 @@ impl TicketSource for PluginSource {
                     .take();
                 return Err(cause.map_or_else(|| SourceError::NotSent(reason.clone()), not_sent));
             }
-            if matches!(
-                &result,
+            let confirmed = match result {
                 Ok(Answer::Withheld {
-                    succeeded: true,
-                    ..
-                })
-            ) {
-                return Err(SourceError::PublicationConfirmedWithheld);
-            }
-            let unconfirmed = || {
+                    succeeded: true, ..
+                }) => {
+                    return Err(SourceError::PublicationConfirmedWithheld);
+                }
+                Ok(Answer::Result(answer)) => {
+                    source.confirmed_creation(&settings, &destination, &answer)
+                }
+                _ => None,
+            };
+            confirmed.ok_or_else(|| {
                 SourceError::Protocol(
                     "The program did not confirm whether it created the issue.".into(),
                 )
-            };
-            // The issue object cannot confirm creation if any representation
-            // of the result explicitly reports a failed or incomplete change.
-            if matches!(&result, Ok(Answer::Result(answer)) if plugins::programs::reports_failure(answer))
-            {
-                return Err(unconfirmed());
-            }
-            decode::<Issue>(CREATE, result, Read::Ticket).map_err(|_| unconfirmed())
+            })
         };
-        let issue = plugins::programs::wait(task)
-            .map_err(|_| SourceError::Unavailable("The publication was interrupted.".into()))??;
-        if issue.place != new.request.destination {
-            return Err(malformed(
-                CREATE,
-                "the issue belongs to another destination",
-            ));
-        }
-        self.issue(by.settings, issue, CREATE)
+        plugins::programs::wait(task)
+            .map_err(|_| SourceError::Unavailable("The publication was interrupted.".into()))?
     }
 
     fn recent(
@@ -1016,10 +1041,19 @@ fn decode<T: DeserializeOwned>(
             return Err(SourceError::Unavailable(error.to_string()));
         }
     };
+    decode_answer(tool, &answer, read)
+}
+
+fn decode_answer<T: DeserializeOwned>(
+    tool: &str,
+    answer: &CallToolResult,
+    read: Read,
+) -> Result<T, SourceError> {
     if answer.is_error == Some(true) {
-        return Err(read_failure(ReadFault::from_result(&answer), read));
+        return Err(read_failure(ReadFault::from_result(answer), read));
     }
-    let value = if let Some(object) = answer.structured_content {
+    let text_value;
+    let value = if let Some(object) = &answer.structured_content {
         object
     } else {
         let [part] = answer.content.as_slice() else {
@@ -1028,12 +1062,14 @@ fn decode<T: DeserializeOwned>(
         let text = part
             .as_text()
             .ok_or_else(|| malformed(tool, "expected JSON text"))?;
-        serde_json::from_str(&text.text).map_err(|_| malformed(tool, "expected one JSON object"))?
+        text_value = serde_json::from_str(&text.text)
+            .map_err(|_| malformed(tool, "expected one JSON object"))?;
+        &text_value
     };
     if !value.is_object() {
         return Err(malformed(tool, "expected one JSON object"));
     }
-    serde_json::from_value(value).map_err(|_| malformed(tool, "missing or invalid result fields"))
+    T::deserialize(value).map_err(|_| malformed(tool, "missing or invalid result fields"))
 }
 
 fn read_failure(fault: ReadFault, read: Read) -> SourceError {

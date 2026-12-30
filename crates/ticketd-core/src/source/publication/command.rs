@@ -81,6 +81,41 @@ pub struct PublicationStart {
     pub approval: Option<ConnectorApproval>,
 }
 
+/// Why a requested publication approval could not authorize sending.
+#[derive(Clone, Copy)]
+pub enum PublicationApprovalFailure {
+    DeclinedOrExpired,
+    QuestionQueueFull,
+    Closing,
+}
+
+impl PublicationApprovalFailure {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::DeclinedOrExpired => "publication_declined",
+            Self::QuestionQueueFull => "question_queue_full",
+            Self::Closing => "publication_interrupted",
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::DeclinedOrExpired => "Publication was declined or its approval expired.",
+            Self::QuestionQueueFull => "This Chat already has eight open questions.",
+            Self::Closing => "ticketd is closing.",
+        }
+    }
+
+    fn next(self) -> &'static str {
+        match self {
+            Self::QuestionQueueFull => {
+                "Wait for an open question to be answered before asking again."
+            }
+            Self::DeclinedOrExpired | Self::Closing => "Review the ticket before publishing again.",
+        }
+    }
+}
+
 /// A prepared command, bound to one sender, one source revision and one exact issue.
 pub struct CommandPublication {
     command: PublicationCommand,
@@ -473,10 +508,11 @@ impl Workspace {
 }
 
 impl CommandPublication {
-    pub fn decline<W: std::borrow::BorrowMut<Workspace>>(
+    pub fn finish_without_approval<W: std::borrow::BorrowMut<Workspace>>(
         self,
         open: impl FnMut() -> Result<W, Error>,
         stopping: impl Fn() -> bool,
+        failure: PublicationApprovalFailure,
     ) -> Result<(), Error> {
         if self.joined {
             return Ok(());
@@ -488,8 +524,8 @@ impl CommandPublication {
             call.id,
             &call.owner,
             ChangeEnd::NotMade {
-                why: "Publication was declined or its approval expired.".into(),
-                next: "Review the ticket before publishing again.",
+                why: failure.message().into(),
+                next: failure.next(),
             },
         )
     }

@@ -109,6 +109,26 @@ require("node:readline")
             result.content.push({ type: "text", text: "Issue created" });
             result.content.push({ type: "text", text: '{"success":false}' });
             break;
+          case "key-only":
+            result = { content: [{ type: "text", text: process.env.ORBIT_KEY }] };
+            break;
+          case "wrong-place-echo":
+            result.structuredContent.place = "other";
+            result.content.push({ type: "text", text: process.env.ORBIT_KEY });
+            break;
+          case "invalid-issue-echo":
+            result.structuredContent.url = "invalid";
+            result.content.push({ type: "text", text: process.env.ORBIT_KEY });
+            break;
+          case "conflicting-issues-echo":
+            result.content.push({ type: "text", text: process.env.ORBIT_KEY });
+            // Falls through to exercise conflicting issues in both reply paths.
+          case "conflicting-issues":
+            result.content.push({
+              type: "text",
+              text: JSON.stringify({ ...value, id: "different-id" }),
+            });
+            break;
           case "failed-echo":
             result.structuredContent.success = false;
             // Falls through to exercise the same reply when the result is withheld.

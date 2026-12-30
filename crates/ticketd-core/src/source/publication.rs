@@ -75,7 +75,10 @@ mod plugin;
 mod plugin_tests;
 #[path = "configured_storage/publication.rs"]
 mod target;
-pub use command::{CommandPublication, PublicationCaller, PublicationCommand, PublicationStart};
+pub use command::{
+    CommandPublication, PublicationApprovalFailure, PublicationCaller, PublicationCommand,
+    PublicationStart,
+};
 
 pub(super) type PublicationFence = Arc<
     dyn Fn(Option<(&rmcp::model::Tool, &str)>, &mut dyn FnMut() -> bool) -> Result<(), SourceError>

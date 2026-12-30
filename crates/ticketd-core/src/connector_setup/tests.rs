@@ -1419,7 +1419,14 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
     let prompt = pending.approval.unwrap();
     assert!(prompt.prior_uncertain);
     assert_eq!(prompt.prior_uncertain_call, Some(prior));
-    pending.publication.decline(store, || false).unwrap();
+    pending
+        .publication
+        .finish_without_approval(
+            store,
+            || false,
+            crate::source::PublicationApprovalFailure::DeclinedOrExpired,
+        )
+        .unwrap();
     let receipt = workspace
         .connector_change_receipt(&chat.id, &turn_id, prompt.call_id)
         .unwrap()

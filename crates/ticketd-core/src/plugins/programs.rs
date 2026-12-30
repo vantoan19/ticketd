@@ -158,6 +158,20 @@ impl Program {
         deadline: Instant,
         check: impl FnMut(&Tool, &mut dyn FnMut() -> bool) -> Result<(), String> + Send + 'static,
     ) -> Result<Answer, Fault> {
+        self.call_guarded_with_evidence(name, input, deadline, check, |_| true)
+            .await
+    }
+
+    /// When the answer contains a key, keep only whether it provides the
+    /// caller's required evidence. No response data can leave via the result.
+    pub(crate) async fn call_guarded_with_evidence(
+        &self,
+        name: impl Into<String>,
+        input: JsonObject,
+        deadline: Instant,
+        check: impl FnMut(&Tool, &mut dyn FnMut() -> bool) -> Result<(), String> + Send + 'static,
+        evidence: impl FnOnce(&CallToolResult) -> bool + Send,
+    ) -> Result<Answer, Fault> {
         let _activity = Activity::begin(&self.0);
         if !self.0.wire.alive() || Instant::now() >= deadline {
             return Err(Fault::NotSent(
@@ -181,7 +195,7 @@ impl Program {
         )
         .await;
         match result {
-            Ok(Ok(CallToolResponse::Complete(result))) => Ok(self.project(result)),
+            Ok(Ok(CallToolResponse::Complete(result))) => Ok(self.project(result, evidence)),
             Ok(Err(ServiceError::McpError(error))) => {
                 let said = if serde_json::to_value(&error)
                     .is_ok_and(|value| self.0.redactions.contains_secret(&value))
@@ -231,11 +245,17 @@ impl Program {
             .map_err(|_| Fault::NotSent("The program runtime is unavailable.".into()))?
     }
 
-    fn project(&self, result: CallToolResult) -> Answer {
+    fn project(
+        &self,
+        result: CallToolResult,
+        evidence: impl FnOnce(&CallToolResult) -> bool,
+    ) -> Answer {
         match serde_json::to_value(&result) {
             Ok(value) if !self.0.redactions.contains_secret(&value) => Answer::Result(result),
             _ => Answer::Withheld {
-                succeeded: result.is_error != Some(true) && !reports_failure(&result),
+                succeeded: result.is_error != Some(true)
+                    && !reports_failure(&result)
+                    && evidence(&result),
                 reason: HIDDEN,
             },
         }
