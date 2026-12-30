@@ -1743,6 +1743,7 @@ function StretchView({
   revealed,
   found,
   beforeCurrent,
+  pinResults,
   onInspect,
 }: {
   stretch: Stretch;
@@ -1759,6 +1760,7 @@ function StretchView({
   revealed: number;
   found?: boolean | undefined;
   beforeCurrent?: ReactNode;
+  pinResults: boolean;
   onInspect: (key: string) => void;
 }) {
   const prefix = `${chatId}:stretch:`;
@@ -1779,9 +1781,9 @@ function StretchView({
       ? inspectedIndex
       : running;
   const currentKey = stretch.rows[current]?.key;
-  const foldingLive = current > 1 && !always;
-  const previous = foldingLive ? stretch.rows.slice(0, current) : stretch.rows;
-  const label = foldingLive ? stretchWords(previous) : stretch.label;
+  const partitioned = current > 1 && (!always || inspectedIndex >= 0);
+  const previous = partitioned ? stretch.rows.slice(0, current) : stretch.rows;
+  const label = partitioned ? stretchWords(previous) : stretch.label;
   const [summary, failures] = label.split(/ · (?=\d+ failed$)/);
   const members = previous.flatMap((row) =>
     row.kind === "step" ? (row.step.sourceKeys ?? [row.key]) : [row.key],
@@ -1832,10 +1834,11 @@ function StretchView({
   const kept = useKeptOpen(!stretch.ongoing, part, inView);
   // Shown bare (steps only) while it is the work going on, or kept after it ends in
   // view, so the row does not appear above steps someone is reading.
-  const bare = always || (!foldingLive && toggled === undefined && kept);
+  const bare =
+    always || (!partitioned && toggled === undefined && (kept || pinResults));
   // A new running Step can add a work line above the Steps already in use.
   const open =
-    bare || (toggled ?? (defaultOpen || (foldingLive && inspected))) || found;
+    bare || (toggled ?? (defaultOpen || (partitioned && inspected))) || found;
   const toggle = () => {
     toggles.set(stretchKey, !open);
     setToggled(!open);
@@ -1861,11 +1864,14 @@ function StretchView({
       hideAuthor={hideAuthor}
     />
   );
+  const results = beforeCurrent && (
+    <ReadingContext value={currentReading}>{beforeCurrent}</ReadingContext>
+  );
   const rows = (
     <ReadingContext value={stretchReading}>
       {previous.map((row, index) => (
         <Fragment key={row.key}>
-          {!foldingLive && index === current && beforeCurrent}
+          {!partitioned && index === current && results}
           {renderRow(row)}
         </Fragment>
       ))}
@@ -1921,7 +1927,7 @@ function StretchView({
             )}
           </div>
         ))}
-      {foldingLive && (
+      {partitioned && (
         <div className="chat-turn-rows chat-current-steps">
           <ReadingContext value={currentReading}>
             {stretch.rows.slice(current).map(renderRow)}
@@ -1933,7 +1939,7 @@ function StretchView({
   // Keep the Stretch mounted when live results move ahead of it.
   return (
     <>
-      {foldingLive && beforeCurrent}
+      {partitioned && results}
       {view}
     </>
   );
@@ -2071,6 +2077,10 @@ const TurnView = memo(function TurnView({
   const [toggled, setToggled] = useState(() =>
     savedToggle(`${chatId}:`, turn.ids),
   );
+  const [commitInspection, setCommitInspection] = useState<{
+    stretch: string;
+    openCards: readonly string[];
+  }>();
   const reading = useReading();
   const part = useRef<HTMLDivElement>(null);
   const rowButton = useRef<HTMLButtonElement>(null);
@@ -2134,9 +2144,14 @@ const TurnView = memo(function TurnView({
   const open =
     !showFoldButton ||
     Boolean(searched) ||
-    (toggled ?? (density === "verbose" || turn.unconfirmed || kept));
+    (toggled ??
+      (density === "verbose" ||
+        turn.unconfirmed ||
+        kept ||
+        commitInspection !== undefined));
   const toggle = () => {
     const next = !open;
+    if (!next) setCommitInspection(undefined);
     toggles.set(key, next);
     setToggled(next);
     // The row stays where the reader clicked it.
@@ -2171,15 +2186,6 @@ const TurnView = memo(function TurnView({
     },
     [actions],
   );
-  const commitCards = (
-    <ChatGitCommitCards
-      chat={chat}
-      turn={turn}
-      {...(actions.openPreview !== undefined && {
-        onOpenDiff: openCommitDiff,
-      })}
-    />
-  );
   const artifactCards = (
     <TurnArtifactCards
       chatId={chatId}
@@ -2188,25 +2194,71 @@ const TurnView = memo(function TurnView({
     />
   );
   const [inspectedStretch, setInspectedStretch] = useState<string>();
-  const activeStretch = turn.live
-    ? (turn.blocks.find(
-        (block) =>
-          block.kind === "stretch" &&
-          block.ongoing &&
-          block.rows.some(
-            (row) =>
-              row.kind === "step" &&
-              row.step.state === "running" &&
-              rowVisible(row),
-          ),
-      ) ??
-      turn.blocks.find(
-        (block) => block.kind === "stretch" && block.key === inspectedStretch,
-      ))
-    : undefined;
+  const inspectedResultsStretch =
+    !summaryOnly && open && commitInspection
+      ? turn.blocks.find(
+          (block) =>
+            block.kind === "stretch" && block.key === commitInspection.stretch,
+        )
+      : undefined;
+  const activeStretch =
+    inspectedResultsStretch ??
+    (turn.live
+      ? (turn.blocks.find(
+          (block) =>
+            block.kind === "stretch" &&
+            block.ongoing &&
+            block.rows.some(
+              (row) =>
+                row.kind === "step" &&
+                row.step.state === "running" &&
+                rowVisible(row),
+            ),
+        ) ??
+        turn.blocks.find(
+          (block) => block.kind === "stretch" && block.key === inspectedStretch,
+        ))
+      : undefined);
   const liveResultsBeforeWork = activeStretch !== undefined;
+  const commitCards = (
+    <ChatGitCommitCards
+      chat={chat}
+      turn={turn}
+      {...(actions.openPreview !== undefined && {
+        onOpenDiff: openCommitDiff,
+      })}
+      {...(activeStretch !== undefined && {
+        onDisclosureChange: (key, expanded) => {
+          setCommitInspection((inspection) => {
+            if (!expanded && !inspection) return undefined;
+            const openCards = inspection?.openCards ?? [];
+            return {
+              stretch: inspection?.stretch ?? activeStretch.key,
+              openCards: expanded
+                ? [...openCards, key]
+                : openCards.filter((card) => card !== key),
+            };
+          });
+        },
+      })}
+    />
+  );
+  // The card and focused action stay in the Stretch where inspection began.
+  // Once closed, wait for focus to leave the card group before relocating it.
   const liveResults = liveResultsBeforeWork ? (
-    <Card data-chat-results="" role="group" aria-label="Turn results">
+    <Card
+      data-chat-results=""
+      role="group"
+      aria-label="Turn results"
+      onBlur={(event) => {
+        if (
+          commitInspection?.openCards.length === 0 &&
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          setCommitInspection(undefined);
+        }
+      }}
+    >
       {artifactCards}
       {commitCards}
     </Card>
@@ -2230,6 +2282,7 @@ const TurnView = memo(function TurnView({
           revealed={revealed}
           found={searched?.stretch === block.key}
           beforeCurrent={block === activeStretch ? liveResults : undefined}
+          pinResults={block === inspectedResultsStretch}
           onInspect={setInspectedStretch}
         />
       ) : null

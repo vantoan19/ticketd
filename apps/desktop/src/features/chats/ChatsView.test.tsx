@@ -5010,6 +5010,59 @@ test("shows interim commits and a folded stretch before the current Step", async
   ).toBeTruthy();
 });
 
+test("an open live commit keeps its details and focus through new work and settlement", async () => {
+  const chatId = "inspected-commit";
+  const client = await open(
+    one({ id: chatId, title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem("build", { kind: "run", target: "npm run build" }),
+      stepItem("commit", {
+        kind: "run",
+        target: 'git commit -m "Add limiter" -m "Keep calls within the quota."',
+        output: "[fix/limiter b12c34d] Add limiter",
+      }),
+      stepItem("test", npmTest, "running"),
+    ]),
+  );
+  const log = conversation();
+  const card = log.getByRole("article", { name: "Commit b12c34d" });
+  fireEvent.click(within(card).getByRole("button", { name: /^Add limiter/ }));
+  const copy = within(card).getByRole("button", { name: "Copy SHA" });
+  copy.focus();
+  const detailsStay = () => {
+    expect(log.getByRole("article", { name: "Commit b12c34d" })).toBe(card);
+    expect(within(card).getByText("Keep calls within the quota.")).toBeTruthy();
+    expect(document.activeElement).toBe(copy);
+  };
+
+  act(() =>
+    client.push(
+      chatId,
+      inTurn(reply("progress", "Reviewing the test results.")),
+    ),
+  );
+  act(() => client.push(chatId, stepItem("test", npmTest)));
+  detailsStay();
+
+  const lint: Step = {
+    kind: "run",
+    target: "npm run lint",
+    output: "Checking project files",
+  };
+  act(() => client.push(chatId, stepItem("lint", lint, "running")));
+  expect(button("Running npm run lint")).toBeTruthy();
+  detailsStay();
+
+  act(() => {
+    client.push(chatId, stepItem("lint", lint));
+    client.push(chatId, inTurn(reply("final", "The limiter is ready.")));
+    client.push(chatId, turnTiming("completed", "2026-11-10T10:00:30Z"));
+  });
+  expect(await screen.findByText("The limiter is ready.")).toBeTruthy();
+  detailsStay();
+});
+
 test("an answered approval folds into its step row, which says the decision", async () => {
   await open(
     one({ id: "c1", title: "Limiter", activity: "working" }, [
@@ -8433,6 +8486,42 @@ test("the inspected running Step keeps its output mounted when it finishes and t
   expect(
     screen.getByRole("region", { name: "Output of npm run check:review" }),
   ).toBe(output);
+  expect(document.activeElement).toBe(output);
+  expect(output.scrollTop).toBe(150);
+});
+
+test("a settled Turn keeps the inspected Step and its scrolled output focused", async () => {
+  const chatId = "settled-inspection";
+  const client = await open(
+    one({ id: chatId, title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem("build", { kind: "run", target: "npm run build" }),
+      stepItem("lint", { kind: "run", target: "npm run lint" }),
+      stepItem("test", { ...npmTest, output: "The test passed" }, "running"),
+    ]),
+  );
+  const step = button("Running npm test");
+  step.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  const output = screen.getByRole("region", { name: "Output of npm test" });
+  output.scrollTop = 150;
+  output.focus();
+
+  act(() => {
+    client.push(
+      chatId,
+      stepItem("test", { ...npmTest, output: "The test passed" }),
+    );
+    client.push(chatId, inTurn(reply("final", "The limiter is ready.")));
+    client.push(chatId, turnTiming("completed", "2026-11-10T10:00:30Z"));
+  });
+
+  expect(await screen.findByText("The limiter is ready.")).toBeTruthy();
+  expect(button("Ran npm test")).toBe(step);
+  expect(screen.getByRole("region", { name: "Output of npm test" })).toBe(
+    output,
+  );
   expect(document.activeElement).toBe(output);
   expect(output.scrollTop).toBe(150);
 });
