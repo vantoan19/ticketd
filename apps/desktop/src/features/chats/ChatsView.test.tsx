@@ -5218,14 +5218,27 @@ test("what the agent changed in ticketd is a step row, verb first", async () => 
 });
 
 test("/ at the start of a message lists the harness's own commands", async () => {
+  const snapshotReady = deferred<void>();
   await open(
     one({
       id: "cmds",
       title: "Limiter",
       commands: [{ name: "review", description: "Review a pull request" }],
     }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        async openChat(...args) {
+          await snapshotReady.promise;
+          return client.openChat(...args);
+        },
+      }),
+    },
   );
-  type("/rev");
+  snapshotReady.resolve();
+  const message = await screen.findByRole("textbox", { name: "Message Codex" });
+  fireEvent.change(message, { target: { value: "/rev" } });
   expect(await screen.findByText("Codex commands")).toBeTruthy();
   expect(screen.getByRole("option", { name: /review/ })).toBeTruthy();
 });

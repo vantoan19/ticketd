@@ -47,6 +47,22 @@ export function ChatConnectorRecovery({
     if (hasDialog) return pauseFolderRequests?.();
   }, [hasDialog, pauseFolderRequests]);
 
+  useLayoutEffect(() => {
+    // The status replaces the opener. Focus it after the same commit, unless
+    // the person moved to another control during lookup or sign-in.
+    const status = statusMessage.current;
+    if (hasDialog || !status) return;
+    const active = document.activeElement;
+    if (
+      !active ||
+      active === document.body ||
+      active === opener.current ||
+      active.closest('[hidden], [inert], [aria-hidden="true"]')
+    ) {
+      status.focus();
+    }
+  }, [connected, hasDialog, stopped]);
+
   async function open(button: HTMLButtonElement) {
     if (loading.current) return;
     loading.current = true;
@@ -59,13 +75,11 @@ export function ChatConnectorRecovery({
       const connector = connectors.find(({ id }) => id === connectorId);
       if (connector?.plugin_changes_pending) {
         setStopped(connector);
-        focusStatus();
       } else if (
         connector?.status === "connected" ||
         connector?.status === "session_only"
       ) {
         setConnected(connector);
-        focusStatus();
       } else if (connector) {
         setDialog({
           connector,
@@ -104,22 +118,7 @@ export function ChatConnectorRecovery({
       );
     } else {
       setDialog(null);
-      if (connected) focusStatus();
     }
-  }
-
-  function focusStatus() {
-    requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (
-        !active ||
-        active === document.body ||
-        active === opener.current ||
-        active.closest('[hidden], [inert], [aria-hidden="true"]')
-      ) {
-        statusMessage.current?.focus();
-      }
-    });
   }
 
   return (

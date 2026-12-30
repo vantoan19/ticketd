@@ -3361,7 +3361,7 @@ pub(crate) fn observe(
                     "submission attempt '{attempt_id}' was not recorded for this Chat"
                 ))
             })?;
-            crate::connector_calls::settle_later_notes(connection, chat_id, &attempt_id, true)?;
+            crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, true)?;
             log(connection, chat_id, "message", &message_id)?;
             Ok(())
         }

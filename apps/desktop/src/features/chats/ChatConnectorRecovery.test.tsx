@@ -5,7 +5,6 @@ import {
   fireEvent,
   render as renderChat,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
@@ -186,7 +185,8 @@ test.each(["sign_in_again", "connected"])(
       status,
       plugin_changes_pending: true,
     };
-    vi.mocked(invoke).mockResolvedValueOnce([connector]);
+    const lookup = deferred<(typeof connector)[]>();
+    vi.mocked(invoke).mockReturnValueOnce(lookup.promise);
     const navigate = vi.fn();
     render(
       <SettingsNavigation value={navigate}>
@@ -197,11 +197,20 @@ test.each(["sign_in_again", "connected"])(
       </SettingsNavigation>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+    const opener = screen.getByRole("button", { name: "Sign in again" });
+    opener.focus();
+    fireEvent.click(opener);
+    await act(async () => {
+      lookup.resolve([connector]);
+      // Let an animation frame run while React still holds the commit.
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    });
 
-    const notice = await screen.findByText(/Review the plugin’s changed files/);
+    const notice = screen.getByText(/Review the plugin’s changed files/);
     expect(notice.getAttribute("role")).toBe("status");
-    await waitFor(() => expect(document.activeElement).toBe(notice));
+    expect(document.activeElement).toBe(notice);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("button", { name: "Sign in again" })).toBeNull();
     expect(invoke).toHaveBeenCalledExactlyOnceWith("list_plugin_connectors");
@@ -445,7 +454,12 @@ test.each([
         />
       </ChatClientContext>,
     );
-    const commands = screen.getByRole("button", { name: /worked.*steps?/i });
+    const commands = screen.getByRole("button", {
+      name: /^Ran \d commands? · \d failed$/,
+    });
+    expect(commands.getAttribute("aria-description")).toMatch(
+      /worked.*steps?/i,
+    );
     expect(commands.getAttribute("aria-expanded")).toBe("false");
     if (recovery) {
       expect(screen.getByRole("button", { name: action })).toBeTruthy();
@@ -623,7 +637,13 @@ test("only a later successful Step for the same connector clears its recovery", 
 
   view.rerender(transcript({ ...pending, state: "done" }));
   expect(screen.queryByRole("button", { name: "Sign in again" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /worked.*1 step/i }));
+  const failedCommands = screen.getByRole("button", {
+    name: "Ran 1 command · 1 failed",
+  });
+  expect(failedCommands.getAttribute("aria-description")).toMatch(
+    /worked.*1 step/i,
+  );
+  fireEvent.click(failedCommands);
   const failed = screen.getByRole("button", {
     name: "Read Launch checklist in Notion, Failed",
   });
