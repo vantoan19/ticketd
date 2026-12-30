@@ -1,4 +1,5 @@
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -33,6 +34,106 @@ import { connectorToolsRead } from "./connector-reads";
 type Kind = ConnectorToolSetting["kind"];
 type Choice = ConnectorToolSetting["choice"];
 
+type PendingChoice = {
+  kind: Kind;
+  choice: Choice;
+  tool: ConnectorToolSetting | undefined;
+};
+
+type WriteReport = ReturnType<typeof useWrote>;
+type SaveState = {
+  pending: PendingChoice[];
+  failures: ReadonlyMap<string, FailureDescription>;
+};
+
+function createPermissionSaves(
+  connectorId: PluginConnector["id"],
+  wrote: WriteReport,
+) {
+  let state: SaveState = { pending: [], failures: new Map() };
+  let lastSave: Promise<void> | null = null;
+  const listeners = new Set<() => void>();
+
+  function publish(next: SaveState) {
+    state = next;
+    listeners.forEach((listener) => listener());
+  }
+
+  return {
+    snapshot: () => state,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    choose(kind: Kind, choice: Choice, tool?: ConnectorToolSetting) {
+      const previous = lastSave;
+      const decision = { kind, choice, tool };
+      const target = JSON.stringify([kind, tool?.tool]);
+      const save: Promise<void> = (previous ?? Promise.resolve()).then(
+        async () => {
+          const failures = new Map(state.failures);
+          failures.delete(target);
+          try {
+            const settings = await pluginsClient.chooseTools(
+              connectorId,
+              kind,
+              choice,
+              tool,
+            );
+            if (!tool) {
+              for (const setting of settings) {
+                if (
+                  setting.kind === kind &&
+                  !setting.review &&
+                  setting.choice === choice
+                ) {
+                  failures.delete(JSON.stringify([kind, setting.tool]));
+                }
+              }
+            }
+            void wrote({
+              fills: [fillRead(connectorToolsRead, connectorId, settings)],
+            });
+          } catch (reason) {
+            failures.set(target, describeFailure(reason, "save tool settings"));
+          } finally {
+            if (lastSave === save) lastSave = null;
+            publish({
+              pending: state.pending.filter((entry) => entry !== decision),
+              failures,
+            });
+          }
+        },
+      );
+      lastSave = save;
+      publish({ ...state, pending: [...state.pending, decision] });
+    },
+  };
+}
+
+// useWrote returns the same method for the lifetime of WorkspaceReads. Keeping
+// the queue there prevents a reopened connector from writing ahead of its saves.
+const permissionSaves = new WeakMap<
+  WriteReport,
+  Map<PluginConnector["id"], ReturnType<typeof createPermissionSaves>>
+>();
+
+function savesFor(wrote: WriteReport, connectorId: PluginConnector["id"]) {
+  let byConnector = permissionSaves.get(wrote);
+  if (!byConnector) {
+    byConnector = new Map();
+    permissionSaves.set(wrote, byConnector);
+  }
+  let saves = byConnector.get(connectorId);
+  if (!saves) {
+    saves = createPermissionSaves(connectorId, wrote);
+    byConnector.set(connectorId, saves);
+  }
+  return saves;
+}
+
 const kinds: Record<Kind, string> = {
   read: "Read",
   send: "Send",
@@ -46,6 +147,12 @@ const choices = [
   { value: "block", label: "Block" },
 ] satisfies { value: Choice; label: string }[];
 
+const permissionHelp = {
+  allow: { icon: "CircleCheck", description: "Runs without asking" },
+  ask: { icon: "Hand", description: "Shows the exact input first" },
+  block: { icon: "Ban", description: "Agents can’t use it" },
+} as const;
+
 function labelsFor(kind: Kind) {
   return choices.filter(
     (option) => kind !== "delete" || option.value !== "allow",
@@ -57,7 +164,32 @@ function toolName(tool: string) {
   return title.charAt(0).toUpperCase() + title.slice(1);
 }
 
-function summarize(tools: ConnectorToolSetting[]) {
+function displayChoice(tool: ConnectorToolSetting, pending: PendingChoice[]) {
+  let choice = tool.choice;
+  let reviewed = !tool.review;
+  for (const decision of pending) {
+    if (decision.kind !== tool.kind) continue;
+    if (decision.tool) {
+      if (
+        decision.tool.tool !== tool.tool ||
+        decision.tool.revision !== tool.revision
+      )
+        continue;
+      reviewed = true;
+    }
+    // A group choice skips tools waiting for an individual review.
+    if (reviewed) choice = decision.choice;
+  }
+  return choice;
+}
+
+function groupChoice(choices: Choice[]) {
+  return choices.every((choice) => choice === choices[0])
+    ? choices[0]
+    : "mixed";
+}
+
+function summarize(tools: ConnectorToolSetting[], saving: boolean) {
   const allowed = tools.filter((tool) => tool.choice === "allow").length;
   const asks = tools.filter((tool) => tool.choice === "ask").length;
   const blocked = tools.length - allowed - asks;
@@ -69,7 +201,7 @@ function summarize(tools: ConnectorToolSetting[]) {
     blocked ? `${blocked} ${blocked === 1 ? "is" : "are"} blocked` : "",
   ].filter(Boolean);
   const total = `${tools.length} ${tools.length === 1 ? "tool" : "tools"}`;
-  return `In your Chats, ${new Intl.ListFormat(undefined).format(counts)} out of ${total}.`;
+  return `${saving ? "After saving" : "In your Chats"}, ${new Intl.ListFormat(undefined).format(counts)} out of ${total}.`;
 }
 
 export function ConnectorPermissions({
@@ -82,49 +214,44 @@ export function ConnectorPermissions({
     failure: readFailure,
     retry,
   } = useRead(connectorToolsRead, connectorId);
-  const wrote = useWrote();
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const [saving, setSaving] = useState(false);
-  const savingRef = useRef(false);
+  const { choose, subscribe, snapshot } = savesFor(useWrote(), connectorId);
+  const { pending, failures } = useSyncExternalStore(subscribe, snapshot);
+  const failure = [...failures.values()].at(-1);
   const groupTriggers = useRef<Partial<Record<Kind, HTMLButtonElement | null>>>(
     {},
   );
   const [openKind, setOpenKind] = useState<Kind | null>(null);
+  const [instantCloseKind, setInstantCloseKind] = useState<Kind | null>(null);
   const prefix = useId();
 
-  async function choose(
-    kind: Kind,
-    choice: Choice,
-    tool?: ConnectorToolSetting,
-  ) {
-    if (savingRef.current) return;
-    savingRef.current = true;
-    setSaving(true);
-    setFailure(null);
-    try {
-      const settings = await pluginsClient.chooseTools(
-        connectorId,
-        kind,
-        choice,
-        tool,
-      );
-      void wrote({
-        fills: [fillRead(connectorToolsRead, connectorId, settings)],
+  function toggleGroup(kind: Kind, button: HTMLButtonElement) {
+    const next = openKind === kind ? null : kind;
+    if (openKind && next) {
+      // Collapse the preceding list before scrolling. A long exit transition
+      // would move the button back out of view after scrollIntoView returns.
+      flushSync(() => {
+        setInstantCloseKind(openKind);
+        setOpenKind(next);
       });
-    } catch (reason) {
-      setFailure(describeFailure(reason, "save tool settings"));
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
+      button.scrollIntoView?.({ block: "nearest" });
+    } else {
+      setInstantCloseKind(null);
+      setOpenKind(next);
     }
   }
+
+  const saving = pending.length > 0;
+  const displayed = tools?.map((tool) => ({
+    ...tool,
+    choice: displayChoice(tool, pending),
+  }));
 
   return (
     <SettingsSection
       title="What agents can do"
       caption={
-        tools?.length ? (
-          <CrossfadeText>{summarize(tools)}</CrossfadeText>
+        displayed?.length ? (
+          <CrossfadeText>{summarize(displayed, saving)}</CrossfadeText>
         ) : undefined
       }
     >
@@ -140,40 +267,59 @@ export function ConnectorPermissions({
         <p className="text-sm text-muted-foreground">No tools are available.</p>
       )}
       {tools && tools.length > 0 && (
-        <SettingsList aria-busy={saving || undefined}>
+        <SettingsList
+          className="connector-tool-list"
+          aria-busy={saving || undefined}
+        >
           {(Object.keys(kinds) as Kind[]).map((kind) => {
             const group = tools.filter((tool) => tool.kind === kind);
             const first = group[0];
             if (!first) return null;
-            const selection = group.every(
-              (tool) => tool.choice === first.choice,
-            )
-              ? first.choice
-              : "mixed";
+            const displayedGroup =
+              displayed?.filter((tool) => tool.kind === kind) ?? group;
+            const selection = groupChoice(
+              displayedGroup.map((tool) => tool.choice),
+            );
+            const confirmedSelection = groupChoice(
+              group.map((tool) => tool.choice),
+            );
+            const choiceLabel =
+              choices.find((option) => option.value === selection)?.label ??
+              "Mixed";
             const expanded = openKind === kind;
             const groupId = `${prefix}-${kind}`;
             return (
-              <div key={kind} className="connector-tool-group">
+              <div
+                key={kind}
+                className="connector-tool-group"
+                data-instant-close={instantCloseKind === kind || undefined}
+              >
                 <SettingsRow
+                  className="connector-tool-group-row"
                   title={
-                    <Button
+                    <button
                       type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="-ml-2"
+                      className="connector-tool-toggle"
                       data-connector-tool-toggle=""
                       aria-expanded={expanded}
                       aria-controls={groupId}
-                      onClick={() => setOpenKind(expanded ? null : kind)}
+                      aria-describedby={`${groupId}-count`}
+                      onClick={(event) =>
+                        toggleGroup(kind, event.currentTarget)
+                      }
                     >
                       <DesktopIcon name="ChevronRight" />
-                      {kinds[kind]}
-                    </Button>
-                  }
-                  description={
-                    group.length === 1
-                      ? toolName(first.tool)
-                      : `${group.length} tools`
+                      <span>{kinds[kind]}</span>
+                      <span
+                        className="settings-list-row-description"
+                        id={`${groupId}-count`}
+                        aria-hidden="true"
+                      >
+                        {group.length === 1
+                          ? toolName(first.tool)
+                          : `${group.length} tools`}
+                      </span>
+                    </button>
                   }
                   trailing={
                     <DropdownMenu modal={false}>
@@ -182,13 +328,20 @@ export function ConnectorPermissions({
                           type="button"
                           variant="outline"
                           size="sm"
+                          data-connector-group-choice=""
                           aria-label={`Choose for ${kinds[kind]} tools`}
+                          aria-describedby={`${groupId}-choice`}
                           ref={(button) => {
                             groupTriggers.current[kind] = button;
                           }}
                         >
-                          {choices.find((option) => option.value === selection)
-                            ?.label ?? "Mixed"}
+                          {choiceLabel}
+                          <span className="sr-only" id={`${groupId}-choice`}>
+                            {selection === confirmedSelection
+                              ? "Current choice"
+                              : "Pending choice"}
+                            : {choiceLabel}
+                          </span>
                           <DesktopIcon name="ChevronDown" />
                         </Button>
                       </DropdownMenuTrigger>
@@ -198,15 +351,27 @@ export function ConnectorPermissions({
                             <DropdownMenuRadioItem
                               key={value}
                               value={value}
+                              aria-label={label}
+                              aria-describedby={`${groupId}-${value}`}
+                              textValue={label}
                               onSelect={() => {
                                 // Keep focus out of the closing menu before it becomes inert.
                                 groupTriggers.current[kind]?.focus({
                                   preventScroll: true,
                                 });
-                                void choose(kind, value);
+                                choose(kind, value);
                               }}
                             >
-                              {label}
+                              <DesktopIcon name={permissionHelp[value].icon} />
+                              <span className="grid">
+                                {label}
+                                <span
+                                  id={`${groupId}-${value}`}
+                                  className="text-xs text-muted-foreground"
+                                >
+                                  {permissionHelp[value].description}
+                                </span>
+                              </span>
                             </DropdownMenuRadioItem>
                           ))}
                         </DropdownMenuRadioGroup>
@@ -215,9 +380,10 @@ export function ConnectorPermissions({
                   }
                 />
                 <Expand id={groupId} open={expanded}>
-                  {group.map((tool) => (
+                  {group.map((tool, index) => (
                     <SettingsRow
                       key={tool.tool}
+                      className="connector-tool-row"
                       tight
                       title={toolName(tool.tool)}
                       description={
@@ -229,12 +395,10 @@ export function ConnectorPermissions({
                       }
                       trailing={
                         <SegmentedControl
-                          value={tool.choice}
+                          value={displayedGroup[index]?.choice ?? tool.choice}
                           aria-label={toolName(tool.tool)}
                           options={labelsFor(kind)}
-                          onValueChange={(choice) =>
-                            void choose(kind, choice, tool)
-                          }
+                          onValueChange={(choice) => choose(kind, choice, tool)}
                         />
                       }
                     />

@@ -18,12 +18,15 @@ import {
 import { formatDateTime, plural } from "@/lib/format";
 import { ArrowUpRight, ExternalLink } from "@/lib/icons";
 import { ConnectorNamesContext } from "./connector-names";
+import { approvedNotionPageTitle } from "./model";
 
 function OpenConnectorItem({
   change,
+  target,
   compact = false,
 }: {
   change: ConnectorCallSummary;
+  target: string;
   compact?: boolean;
 }) {
   const { openWebLink } = useWebLinkNavigation();
@@ -35,7 +38,7 @@ function OpenConnectorItem({
     <Button asChild variant="link" size="inline">
       <a
         href={link}
-        aria-label={`Open ${change.target} in ${service}`}
+        aria-label={`Open ${target} in ${service}`}
         onClick={(event) => {
           if (!event.defaultPrevented) {
             event.preventDefault();
@@ -53,6 +56,7 @@ function OpenConnectorItem({
 export type ConnectorReceiptEntry = {
   id: string;
   change: ConnectorCallSummary;
+  approvedInput?: ConnectorChangeReceipt["approved_input"];
   tool?: string;
 };
 
@@ -106,6 +110,8 @@ function ConnectorReceiptRow({
   const isNew = useArrived(row.id);
   const connectorNames = useContext(ConnectorNamesContext);
   const { change } = row;
+  const target =
+    approvedNotionPageTitle(change, row.approvedInput) || change.target;
   const made = change.outcome === "made";
   const service = connectorName(change.connector, connectorNames);
   return (
@@ -118,13 +124,15 @@ function ConnectorReceiptRow({
     >
       <ConnectorMark id={change.connector} />
       <div className="chat-connector-receipt-target">
-        <span>{change.target}</span>
+        <span>{target}</span>
         <span className="chat-connector-receipt-caption">
-          {receiptCaption(row, service)}
+          {target === change.target
+            ? receiptCaption(row, service)
+            : `New page · ${change.target}`}
         </span>
       </div>
       {made ? (
-        <OpenConnectorItem change={change} compact />
+        <OpenConnectorItem change={change} target={target} compact />
       ) : (
         <span className="chat-connector-receipt-outcome">
           {change.outcome === "declined"
@@ -207,7 +215,13 @@ export function ConnectorStepDetails({
               ? "Allowed in connector settings"
               : connectorOutcomeLabel(receipt.summary.outcome)}
         </span>
-        <OpenConnectorItem change={receipt.summary} />
+        <OpenConnectorItem
+          change={receipt.summary}
+          target={
+            approvedNotionPageTitle(receipt.summary, receipt.approved_input) ||
+            receipt.summary.target
+          }
+        />
       </div>
     </div>
   );

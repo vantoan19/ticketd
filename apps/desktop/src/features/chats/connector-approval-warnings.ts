@@ -2,6 +2,13 @@ import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import type { PendingRequest } from "./model";
+
+export function isDeleteApproval(
+  approval: PendingRequest["connector_approval"],
+) {
+  return approval?.irreversible || approval?.preview?.kind === "delete";
+}
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 const invisible = /[\p{Default_Ignorable_Code_Point}\u00a0\u2028\u2029]/gu;

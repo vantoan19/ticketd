@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -68,6 +68,8 @@ export function InstalledPluginDetails({
   const [checkMessage, setCheckMessage] = useState<string | null>(null);
   const stagedUpdate = useRef<string | null>(null);
   const mounted = useRef(false);
+  const cancelReview = useRef<HTMLButtonElement>(null);
+  const focusReviewCancel = useRef(false);
   const reviewing = review !== null || busy || removal !== null;
   useEffect(() => {
     if (!reviewing) return;
@@ -82,7 +84,13 @@ export function InstalledPluginDetails({
       if (id) void pluginFoldersClient.cancel(id).catch(() => undefined);
     };
   }, []);
+  useLayoutEffect(() => {
+    if (busy || !focusReviewCancel.current) return;
+    focusReviewCancel.current = false;
+    cancelReview.current?.focus({ preventScroll: true });
+  }, [busy, review]);
   const opener = useRef<HTMLElement | null>(null);
+  const developmentSwitch = useRef<HTMLButtonElement>(null);
   const stoppedConnectors = connectors.flatMap((connector) => {
     const recovery = folderConnectorRecovery(connector);
     return recovery ? [{ connector, recovery }] : [];
@@ -122,7 +130,8 @@ export function InstalledPluginDetails({
       return;
     }
     stagedUpdate.current = update.id;
-    // The dialog focuses Cancel on mount, so open it after preparation ends.
+    // The dialog is already mounted when retrying an update review.
+    focusReviewCancel.current = reviewAgain;
     showReview({ update }, button);
   }
 
@@ -277,14 +286,14 @@ export function InstalledPluginDetails({
               description="Keep running when files in this folder change. For plugins you’re writing."
               trailing={
                 <Switch
+                  ref={developmentSwitch}
                   size="compact"
                   aria-label="Development mode"
                   checked={plugin.development}
                   disabled={busy}
                   onCheckedChange={(enabled) => {
-                    const active = document.activeElement;
-                    if (active instanceof HTMLElement)
-                      showReview({ development: enabled }, active);
+                    const button = developmentSwitch.current;
+                    if (button) showReview({ development: enabled }, button);
                   }}
                 />
               }
@@ -368,6 +377,7 @@ export function InstalledPluginDetails({
           onExitComplete={() => setReview(null)}
           returnFocus={opener}
           initialFocus="cancel"
+          cancelRef={cancelReview}
           size="md"
           title={
             "update" in review

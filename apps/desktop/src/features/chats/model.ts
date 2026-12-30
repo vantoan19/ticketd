@@ -7,6 +7,7 @@ import type {
   ChatSnapshot,
   ChatState,
   ChatStatus,
+  ConnectorChangeReceipt,
   Problem,
   RecordChange,
   Step,
@@ -158,6 +159,32 @@ export const recordNamer =
   (kind, id) =>
     links.find((link) => link.kind === kind && link.id === id)?.title;
 
+// The ledger records the destination before approval. Only a reviewed
+// page preview can supply a title, never the raw input or service reply.
+export function approvedNotionPageTitle(
+  change: ConnectorChangeReceipt["summary"],
+  approvedInput: ConnectorChangeReceipt["approved_input"] | undefined,
+) {
+  const preview = approvedInput?.preview;
+  return change.connector === "notion" &&
+    change.outcome === "made" &&
+    preview?.kind === "page"
+    ? preview.title.trim()
+    : undefined;
+}
+
+function namedConnectorCall(call: TicketdCall): TicketdCall {
+  if (
+    call.receipt?.summary.connector !== "notion" ||
+    call.connector_tool !== "notion-create-pages"
+  )
+    return call;
+  const { summary, approved_input } = call.receipt;
+  const title = approvedNotionPageTitle(summary, approved_input);
+  const text = title ? `${title} in Notion` : `a page · ${summary.target}`;
+  return { ...call, verb: "create", words: [{ text }] };
+}
+
 /**
  * ticketd calls as one sentence, one clause per call: "Read `T-MP4`, then set it to
  * In progress". A verb is said once while it repeats ("Read `T-12` and `T-13`"), and
@@ -178,7 +205,8 @@ export function ticketdParts(
   // A call made again word for word, right after itself, is one clause, "(3 times)",
   // not said again; one made again after another call keeps its place in the order.
   const said: { call: TicketdCall; times: number }[] = [];
-  for (const call of calls) {
+  for (const original of calls) {
+    const call = namedConnectorCall(original);
     const last = said[said.length - 1];
     const again =
       last &&

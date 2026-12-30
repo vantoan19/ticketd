@@ -1,15 +1,22 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render as renderChat,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ReactElement } from "react";
+import { type ReactElement, useCallback, useState } from "react";
+import { PluginFolderRequest } from "@/features/settings/plugins/PluginFolderRequest";
+import { PausePluginFolderRequests } from "@/features/settings/plugins/plugin-folder-request-pause";
+import { pluginFoldersClient } from "@/lib/api/plugin-folders";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { deferred } from "@/lib/workspace-reads/test-support";
+import { SettingsNavigation } from "@/lib/settings-navigation";
 import { ChatConnectorRecovery } from "./ChatConnectorRecovery";
 import { ChatClientContext, type TranscriptItem } from "./client";
 import { chatState, createMockChatClient } from "./mock-client";
@@ -22,6 +29,7 @@ Element.prototype.scrollIntoView ??= () => {};
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
 });
 
 function render(chat: ReactElement) {
@@ -168,6 +176,122 @@ test("a removed connector never opens recovery for another connector with the sa
   expect(invoke).toHaveBeenCalledExactlyOnceWith("list_plugin_connectors");
 });
 
+test.each(["sign_in_again", "connected"])(
+  "a stopped plugin with status %s points to file review instead of sign-in",
+  async (status) => {
+    const connector = {
+      ...linear,
+      id: "plugin:harbor:harbor-crm",
+      name: "Harbor CRM",
+      status,
+      plugin_changes_pending: true,
+    };
+    vi.mocked(invoke).mockResolvedValueOnce([connector]);
+    const navigate = vi.fn();
+    render(
+      <SettingsNavigation value={navigate}>
+        <ChatConnectorRecovery
+          connectorId={connector.id}
+          recovery="sign_in_again"
+        />
+      </SettingsNavigation>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+
+    const notice = await screen.findByText(/Review the plugin’s changed files/);
+    expect(notice.getAttribute("role")).toBe("status");
+    await waitFor(() => expect(document.activeElement).toBe(notice));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sign in again" })).toBeNull();
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("list_plugin_connectors");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open Plugins in Settings" }),
+    );
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("plugins");
+  },
+);
+
+test("stopped plugin recovery respects focus moved to the composer during lookup", async () => {
+  const connector = {
+    ...linear,
+    id: "plugin:harbor:crm",
+    plugin_changes_pending: true,
+  };
+  const lookup = deferred<(typeof connector)[]>();
+  vi.mocked(invoke).mockReturnValueOnce(lookup.promise);
+  render(
+    <>
+      <ChatConnectorRecovery
+        connectorId={connector.id}
+        recovery="sign_in_again"
+      />
+      <textarea aria-label="Message" />
+    </>,
+  );
+  const opener = screen.getByRole("button", { name: "Sign in again" });
+  opener.focus();
+  fireEvent.click(opener);
+  const composer = screen.getByRole("textbox", { name: "Message" });
+  composer.focus();
+  await act(async () => lookup.resolve([connector]));
+  expect(screen.getByText(/Review the plugin’s changed files/)).toBeTruthy();
+  await act(
+    async () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
+  expect(document.activeElement).toBe(composer);
+});
+
+test("a queued plugin folder request waits for the Chat sign-in dialog to exit", async () => {
+  const origin = "/fixtures/harbor";
+  let sendFolder: ((folder: string) => void) | undefined;
+  vi.spyOn(pluginFoldersClient, "listen").mockImplementation(
+    async (onRequest) => {
+      sendFolder = onRequest;
+      return () => {};
+    },
+  );
+  const prepare = vi.spyOn(pluginFoldersClient, "prepare").mockResolvedValue({
+    id: "harbor-preview",
+    origin,
+    folder: {
+      name: "harbor",
+      display_name: "Harbor",
+      version: null,
+      publisher: null,
+      warnings: [],
+      servers: [],
+    },
+  });
+  vi.spyOn(pluginFoldersClient, "cancel").mockResolvedValue(undefined);
+  vi.mocked(invoke).mockResolvedValueOnce([linear]);
+  function ChatWithFolderRequests() {
+    const [paused, setPaused] = useState(false);
+    const pause = useCallback(() => {
+      setPaused(true);
+      return () => setPaused(false);
+    }, []);
+    return (
+      <PausePluginFolderRequests value={pause}>
+        <ChatConnectorRecovery connectorId="linear" recovery="connect" />
+        <PluginFolderRequest paused={paused} onAdded={vi.fn()} />
+      </PausePluginFolderRequests>
+    );
+  }
+  render(<ChatWithFolderRequests />);
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  const signIn = await screen.findByRole("dialog", { name: "Connect Linear" });
+  act(() => sendFolder!(origin));
+  expect(screen.getByRole("dialog")).toBe(signIn);
+  expect(prepare).not.toHaveBeenCalled();
+
+  fireEvent.click(within(signIn).getByRole("button", { name: "Cancel" }));
+  const review = await screen.findByRole("dialog", { name: "Add Harbor?" });
+  expect(screen.getByRole("dialog")).toBe(review);
+  expect(prepare).toHaveBeenCalledExactlyOnceWith(origin);
+});
+
 test.each([
   ["notion", "Notion", "sign_in_again"],
   ["atlassian", "Jira and Confluence", "sign_in_again"],
@@ -258,7 +382,7 @@ test.each([
       },
     ];
     if (custom) {
-      items.push({
+      items.splice(1, 0, {
         id: "change",
         at,
         kind: "steps",
@@ -375,3 +499,134 @@ test.each([
     expect(invoke).toHaveBeenCalledWith("list_plugin_connectors");
   },
 );
+
+test("only a later successful Step for the same connector clears its recovery", () => {
+  const at = "2026-12-29T00:00:00Z";
+  const read: Extract<TranscriptItem, { kind: "steps" }> = {
+    id: "notion-read",
+    at,
+    kind: "steps",
+    steps: [
+      {
+        kind: "run",
+        state: "failed",
+        target: "Launch checklist",
+        result: "The sign-in ended.",
+        ticketd: [
+          {
+            verb: "read",
+            words: [
+              { text: "Launch checklist" },
+              { text: "in" },
+              { text: "Notion" },
+            ],
+            connector: "notion",
+            recovery: "sign_in_again",
+          },
+        ],
+      },
+    ],
+  };
+  const later: TranscriptItem[] = [
+    {
+      id: "retry",
+      at,
+      kind: "user",
+      text: "Try the release brief.",
+      delivery: "delivered",
+    },
+    {
+      id: "another-connector",
+      at,
+      kind: "steps",
+      steps: [
+        {
+          kind: "run",
+          state: "done",
+          target: "Release brief",
+          ticketd: [
+            {
+              verb: "read",
+              connector: "linear",
+              words: [{ text: "Release brief" }],
+            },
+          ],
+        },
+      ],
+    },
+  ];
+  const retry: Extract<TranscriptItem, { kind: "steps" }> = {
+    id: "retry-read",
+    at,
+    kind: "steps",
+    steps: [
+      {
+        kind: "run",
+        state: "running",
+        target: "Release brief",
+        ticketd: [
+          {
+            verb: "read",
+            connector: "notion",
+            words: [{ text: "Release brief" }],
+          },
+        ],
+      },
+    ],
+  };
+  const chat = chatState({ id: "retry-recovery", title: "Launch checklist" });
+  const client = createMockChatClient();
+  const actions = {
+    saveAsDocument: vi.fn(),
+    savePlan: vi.fn(),
+    openFile: vi.fn(),
+    exportAttachment: vi.fn(),
+  };
+  const transcript = (step: (typeof retry.steps)[number]) => {
+    const items: TranscriptItem[] = [
+      {
+        id: "user",
+        at,
+        kind: "user",
+        text: "Read the checklist.",
+        delivery: "delivered",
+      },
+      read,
+      {
+        id: "reply",
+        at,
+        kind: "response",
+        text: "Notion stopped answering.",
+        state: "complete",
+      },
+      ...later,
+      { ...retry, steps: [step] },
+    ];
+    return (
+      <ChatClientContext value={client}>
+        <Transcript
+          chat={chat}
+          items={items}
+          parts={turns(items, { activity: "idle", problem: null })}
+          actions={actions}
+        />
+      </ChatClientContext>
+    );
+  };
+
+  const pending = retry.steps[0]!;
+  const view = render(transcript(pending));
+  expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+
+  view.rerender(transcript({ ...pending, state: "failed" }));
+  expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+
+  view.rerender(transcript({ ...pending, state: "done" }));
+  expect(screen.queryByRole("button", { name: "Sign in again" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /worked.*1 step/i }));
+  const failed = screen.getByRole("button", {
+    name: "Read Launch checklist in Notion, Failed",
+  });
+  fireEvent.click(failed);
+  expect(screen.getByText("The sign-in ended.")).toBeTruthy();
+});

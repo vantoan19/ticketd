@@ -18,7 +18,7 @@ import {
   type LinearSourceChoice,
   type PluginConnector,
 } from "@/lib/api/plugins";
-import { Disclosure } from "./ConnectorDialog";
+import { Disclosure, RetainedToolChoices } from "./ConnectorDialog";
 import { ConnectorConnectionMarks } from "./PluginsPicture";
 
 export function ShareLinearSignInDialog({
@@ -45,6 +45,7 @@ export function ShareLinearSignInDialog({
   const [id, setId] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const reconnecting = connector.status === "sign_in_again";
   const selected =
     sources.length === 1
       ? sources[0]
@@ -140,13 +141,21 @@ export function ShareLinearSignInDialog({
         </Disclosure>
         <Disclosure
           icon="Eye"
-          heading="In your Chats, agents read without asking"
+          heading={
+            reconnecting
+              ? "Read tools"
+              : "In your Chats, agents read without asking"
+          }
         >
           {connector.reads}
         </Disclosure>
-        <Disclosure icon="CircleDot" heading="Agents ask first">
-          {connector.asks}
-        </Disclosure>
+        {reconnecting ? (
+          <RetainedToolChoices />
+        ) : (
+          <Disclosure icon="CircleDot" heading="Agents ask first">
+            {connector.asks}
+          </Disclosure>
+        )}
         <Disclosure icon="Lock" heading="The sign-in stays on this computer">
           In its keychain. It never syncs, and agents never see it.
         </Disclosure>

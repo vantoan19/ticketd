@@ -28,13 +28,33 @@ export function savedPluginSource(
 ) {
   const provider = server.program && server.tickets?.id;
   if (!provider || plugin.removal_pending) return;
-  const [entry, other] = sources.filter(
+  return savedSourceMatching(
+    sources,
     (entry) =>
       entry.source.provider === provider &&
-      entry.saved?.provider === provider &&
       entry.plugin_name === plugin.folder.display_name &&
       // Source approvals include the folder revision followed by the install generation.
-      entry.plugin_approval_revision?.startsWith(`${plugin.revision}@`),
+      entry.plugin_approval_revision?.startsWith(`${plugin.revision}@`) ===
+        true,
+  );
+}
+
+export function savedLinearSource(sources: readonly SourceEntry[]) {
+  return savedSourceMatching(
+    sources,
+    (entry) =>
+      entry.source.provider === "linear" &&
+      !entry.plugin_name &&
+      entry.extension?.bundled !== false,
+  );
+}
+
+function savedSourceMatching(
+  sources: readonly SourceEntry[],
+  match: (entry: SourceEntry) => boolean,
+) {
+  const [entry, other] = sources.filter(
+    (entry) => entry.saved?.provider === entry.source.provider && match(entry),
   );
   const id = entry?.saved?.id;
   if (

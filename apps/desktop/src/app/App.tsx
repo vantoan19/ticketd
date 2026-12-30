@@ -24,6 +24,7 @@ import { usePageZoom } from "./use-page-zoom";
 import { useResponsiveNavigationFocus } from "./use-responsive-navigation-focus";
 import { PageZoomStatus } from "./PageZoomStatus";
 import { PluginFolderRequest } from "@/features/settings/plugins/PluginFolderRequest";
+import { PausePluginFolderRequests } from "@/features/settings/plugins/plugin-folder-request-pause";
 import { ExtensionRequest } from "@/features/settings/sources/ExtensionRequest";
 import { SourceShutdownNotice } from "./SourceShutdownNotice";
 import { useCommandKeys, type GoTo } from "./use-command-keys";
@@ -548,6 +549,11 @@ function AppContent() {
     useState<SettingsPageId>("appearance");
   const [pluginFolderRevision, setPluginFolderRevision] = useState(0);
   const [pluginFolderReviewOpen, setPluginFolderReviewOpen] = useState(false);
+  const [chatConnectorDialogs, setChatConnectorDialogs] = useState(0);
+  const pausePluginFolderRequests = useCallback(() => {
+    setChatConnectorDialogs((count) => count + 1);
+    return () => setChatConnectorDialogs((count) => count - 1);
+  }, []);
   const [syncSetupProvider, setSyncSetupProvider] = useState<SyncProvider>();
   const [sourceControlTarget, setSourceControlTarget] =
     useState<SourceControlTarget>();
@@ -1611,6 +1617,7 @@ function AppContent() {
           }}
         >
           <ShellNavigation
+            pausePluginFolderRequests={pausePluginFolderRequests}
             setup={{
               newTicket: (trigger) => {
                 createTriggerRef.current = trigger;
@@ -1773,7 +1780,10 @@ function AppContent() {
                                     }}
                                   />
                                   <PluginFolderRequest
-                                    paused={pluginFolderReviewOpen}
+                                    paused={
+                                      pluginFolderReviewOpen ||
+                                      chatConnectorDialogs > 0
+                                    }
                                     onAdded={() => {
                                       openView("settings");
                                       setSettingsSection("plugins");
@@ -3222,12 +3232,14 @@ function ShellNavigation({
   graph,
   settings,
   setup,
+  pausePluginFolderRequests,
   children,
 }: {
   graph: NonNullable<ContextType<typeof ContextGraphNavigation>>;
   settings: NavigateSettings;
   /** What Set up ticketd starts outside Settings. */
   setup: SetupActions;
+  pausePluginFolderRequests: () => () => void;
   children: ReactNode;
 }) {
   const newTicket = useSteady(setup.newTicket);
@@ -3241,7 +3253,9 @@ function ShellNavigation({
     <SteadyProvider context={SettingsNavigation} value={settings}>
       <SetupActionsContext.Provider value={actions}>
         <SteadyProvider context={ContextGraphNavigation} value={graph}>
-          {children}
+          <PausePluginFolderRequests value={pausePluginFolderRequests}>
+            {children}
+          </PausePluginFolderRequests>
         </SteadyProvider>
       </SetupActionsContext.Provider>
     </SteadyProvider>

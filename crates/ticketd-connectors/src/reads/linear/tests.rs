@@ -2247,6 +2247,27 @@ async fn valid_built_in_page_changes_send_the_provider_arguments() {
             )
             .await;
         assert_eq!(output["state"], "made", "{tool}: {output}");
+        if tool == "notion-create-pages" {
+            let call: CallPage = serde_json::from_value(output).unwrap();
+            let receipt = fixture
+                .session
+                .read(|workspace| {
+                    workspace.connector_change_receipt(
+                        &fixture.caller.caller.chat_id,
+                        "fixture-turn",
+                        call.id,
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt.summary.target, "Private in Notion");
+            let approved = receipt.approved_input.unwrap();
+            assert_eq!(approved.place, "Private in Notion");
+            assert!(matches!(
+                approved.preview,
+                Some(ConnectorApprovalPreview::Page { title, .. }) if title == "Plan"
+            ));
+        }
     }
     assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 3);
 }

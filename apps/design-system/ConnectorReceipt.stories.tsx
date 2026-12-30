@@ -12,7 +12,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "The receipt beneath a Chat reply shows the saved outcome of each change. Confirmed changes can link to the service. Known actions use the saved tool identity. The original action and its approval remain in the Step.",
+          "The receipt beneath a Chat reply shows the saved outcome of each change. Confirmed Notion pages show their approved title and destination. The original action and its approval remain in the Step.",
       },
     },
   },
@@ -29,10 +29,21 @@ export const ChangesOutsideTicketd: StoryObj<typeof meta> = {
         tool: "notion-create-pages",
         change: {
           connector: "notion",
-          target: "Checkout: retry fix",
+          target: "Private in Notion",
           outcome: "made",
           link: "https://www.notion.so/checkout-retry-fix",
           why: null,
+        },
+        approvedInput: {
+          place: "Private in Notion",
+          before: null,
+          exact:
+            '{"creation_mode":"draft","pages":[{"properties":{"title":"Checkout: retry fix"},"content":"Support notes"}]}',
+          preview: {
+            kind: "page",
+            title: "Checkout: retry fix",
+            markdown: "Support notes",
+          },
         },
       },
       {
@@ -68,7 +79,12 @@ export const ChangesOutsideTicketd: StoryObj<typeof meta> = {
   play: async ({ canvas }) => {
     const receipt = canvas.getByRole("region", { name: "Outside ticketd" });
     await expect(receipt).toBeVisible();
-    await expect(canvas.getByText("New page in Notion")).toBeVisible();
+    await expect(
+      canvas.getByText("New page · Private in Notion"),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("link", { name: "Open Checkout: retry fix in Notion" }),
+    ).toBeVisible();
     await expect(canvas.getByText("Blocked in Settings")).toBeVisible();
     await expect(canvas.queryByText("Blocked")).not.toBeInTheDocument();
     await expect(canvas.getAllByRole("link")).toHaveLength(1);

@@ -1026,6 +1026,9 @@ test("connector approval shows the exact input and a quick second choice cannot 
   expect(
     document.querySelector(".chat-connector-approval pre")?.textContent,
   ).toBe(change.connector_approval?.exact);
+  fireEvent.click(screen.getByRole("radio", { name: "Preview" }));
+  expect(screen.getByText("Prior note")).toBeTruthy();
+  expect(document.querySelector(".chat-connector-approval pre")).toBeNull();
   const user = userEvent.setup();
   screen.getByRole("radio", { name: "Exact text" }).focus();
   await user.tab();
@@ -1058,3 +1061,75 @@ test("connector approval shows the exact input and a quick second choice cannot 
   });
   expect(answer).toHaveBeenCalledTimes(2);
 });
+
+test.each([
+  ["1", "allow"],
+  ["2", "deny"],
+])(
+  "a delete decision shows the irreversible action and sends shortcut %s",
+  async (shortcut, option_id) => {
+    const request: Extract<TranscriptItem, { kind: "request" }> = {
+      id: "delete-note",
+      at,
+      kind: "request",
+      request: "approval",
+      title: "Codex wants to delete a note in Notion",
+      options: [
+        { id: "allow", label: "Allow once" },
+        { id: "deny", label: "Decline" },
+      ],
+      free_text: false,
+      state: "pending",
+      connector_approval: {
+        connector: "notion",
+        service: "Notion",
+        place: "Launch checklist",
+        before: null,
+        preview: { kind: "delete" },
+        exact: '{"page_id":"launch"}',
+      },
+    };
+    const answer = vi.fn(async () => {});
+    render(
+      <ChatClientContext value={createMockChatClient()}>
+        <ActivityDock
+          chat={chatState({
+            id: "c1",
+            title: "Demo Chat",
+            activity: "waiting",
+          })}
+          requests={[request]}
+          onAnswer={answer}
+          questionDrafts={new QuestionDrafts()}
+          onLeave={() => {}}
+        />
+      </ChatClientContext>,
+    );
+
+    expect(screen.getByRole("note").textContent).toBe(
+      "This delete can’t be undone.",
+    );
+    expect(screen.getByText('{"page_id":"launch"}')).toBeTruthy();
+    const remove = screen.getByRole("button", {
+      name: "Permanently delete",
+      description: "This delete can’t be undone.",
+    });
+    const decline = screen.getByRole("button", { name: "Decline" });
+    expect(remove).toHaveProperty("type", "button");
+    expect(remove.getAttribute("data-variant")).toBe("destructive");
+    expect(remove.getAttribute("aria-keyshortcuts")).toBe("1");
+    expect(decline.getAttribute("aria-keyshortcuts")).toBe("2");
+    const footer = remove.closest<HTMLElement>(
+      '[data-slot="approval-footer"]',
+    )!;
+    expect(footer.hasAttribute("data-connector-choices")).toBe(true);
+    expect(within(footer).getAllByRole("button")).toEqual([remove, decline]);
+    remove.focus();
+    await userEvent.setup().tab();
+    expect(document.activeElement).toBe(decline);
+    fireEvent.keyDown(decline, { key: shortcut });
+    expect(answer).toHaveBeenCalledExactlyOnceWith("delete-note", {
+      option_id,
+    });
+  },
+);

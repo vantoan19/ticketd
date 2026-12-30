@@ -4,10 +4,14 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { Button } from "@/components/ui/button";
-import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
@@ -760,6 +764,8 @@ function ConnectionDisclosure({
   storage: string;
 }) {
   const hosted = connector.plugin_name && !connector.program;
+  const retainsToolChoices =
+    !connector.plugin_name && connector.status === "sign_in_again";
   let asks = connector.asks;
   if (connector.status === "sign_in_again") {
     if (hosted && (connector.uses_browser || browser)) {
@@ -768,7 +774,7 @@ function ConnectionDisclosure({
     } else if (hosted) {
       asks +=
         " If the service asks you to sign in through your browser, signing in clears tool approvals and Automation approvals on this computer.";
-    } else {
+    } else if (!retainsToolChoices) {
       asks += " Signing in again keeps your tool choices.";
     }
   }
@@ -783,16 +789,32 @@ function ConnectionDisclosure({
       <Disclosure icon="Shield" heading={opens}>
         {connector.opens}
       </Disclosure>
-      <Disclosure icon="Eye" heading="Agents can read">
+      <Disclosure
+        icon="Eye"
+        heading={retainsToolChoices ? "Read tools" : "Agents can read"}
+      >
         {connector.reads}
       </Disclosure>
-      <Disclosure icon="CircleDot" heading="Agents ask first">
-        {asks}
-      </Disclosure>
+      {retainsToolChoices ? (
+        <RetainedToolChoices />
+      ) : (
+        <Disclosure icon="CircleDot" heading="Agents ask first">
+          {asks}
+        </Disclosure>
+      )}
       <Disclosure icon="Lock" heading={storageHeading}>
         {storage}
       </Disclosure>
     </ul>
+  );
+}
+
+export function RetainedToolChoices() {
+  return (
+    <Disclosure icon="CircleDot" heading="Your tool choices stay in effect">
+      Your Allow, Ask and Block choices still apply to unchanged tools. New and
+      changed tools stay blocked until you choose.
+    </Disclosure>
   );
 }
 
@@ -801,17 +823,17 @@ export function Disclosure({
   heading,
   children,
 }: {
-  icon: "Shield" | "Eye" | "CircleDot" | "Lock";
+  icon: DesktopIconName;
   heading: string;
-  children: string;
+  children: ReactNode;
 }) {
   return (
     <li>
       <DesktopIcon name={icon} size={16} />
-      <span>
+      <div className="min-w-0 wrap-anywhere">
         <strong className="block text-sm font-medium">{heading}</strong>
-        <span className="block text-xs text-muted-foreground">{children}</span>
-      </span>
+        <div className="text-xs text-muted-foreground">{children}</div>
+      </div>
     </li>
   );
 }

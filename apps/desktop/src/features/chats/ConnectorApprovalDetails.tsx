@@ -7,6 +7,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { PendingRequest } from "./model";
 import {
   approvalWarnings,
+  isDeleteApproval,
   showHiddenCharacters,
 } from "./connector-approval-warnings";
 
@@ -173,8 +174,10 @@ export function ConnectorApprovalDetails({
 /** Stays beside the decision buttons while the preview scrolls. */
 export function ConnectorApprovalWarnings({
   approval,
+  id,
 }: {
   approval: Approval;
+  id?: string;
 }) {
   const preview = approval.preview;
   const markdown =
@@ -182,7 +185,7 @@ export function ConnectorApprovalWarnings({
       ? preview.markdown
       : "";
   const warnings = approvalWarnings(markdown, approval.exact, approval.place);
-  if (approval.irreversible || preview?.kind === "delete")
+  if (isDeleteApproval(approval))
     warnings.unshift("This delete can’t be undone.");
   if (preview?.kind === "change" && approval.before === null) {
     warnings.unshift(
@@ -198,7 +201,7 @@ export function ConnectorApprovalWarnings({
       size="compact"
       data-connector-warnings=""
     >
-      <AlertDescription>{warnings.join(" ")}</AlertDescription>
+      <AlertDescription id={id}>{warnings.join(" ")}</AlertDescription>
     </Alert>
   );
 }

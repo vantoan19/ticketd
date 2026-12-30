@@ -2,7 +2,7 @@
   border-radius: var(--radius-panel);
 }
 
-.plugin-directory-row:hover,
+.plugin-directory-row:has(.connector-row-open:hover),
 .plugin-directory-row:has([aria-expanded="true"]) {
   background: var(--hover);
 }
@@ -55,4 +55,44 @@
 
 .connector-tool-group > .ui-expand > .ui-expand-body {
   background: var(--muted);
+}
+
+.connector-tool-group + .connector-tool-group {
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+
+.connector-tool-group-row:has(.connector-tool-toggle:hover) {
+  background: var(--hover);
+}
+
+.connector-tool-toggle:focus-visible {
+  outline: none;
+}
+
+.connector-tool-group-row:has(.connector-tool-toggle:focus-visible) {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
+  border-radius: var(--radius-segment);
+}
+
+.connector-tool-toggle {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+
+.connector-tool-toggle .settings-list-row-description {
+  font-weight: 400;
+}
+
+.connector-tool-toggle > svg {
+  color: var(--muted-foreground);
+}
+
+@media (forced-colors: active) {
+  .connector-tool-row .ui-segmented [role="radio"][aria-checked="true"] {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
 }

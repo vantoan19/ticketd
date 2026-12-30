@@ -623,7 +623,11 @@ impl ReadBroker {
                         service: lane.server.name().into(),
                         action: prepared.action.clone(),
                         tool_label,
-                        place: format!("{} ({})", prepared.target, prepared.place),
+                        place: if prepared.target == prepared.place {
+                            prepared.place.clone()
+                        } else {
+                            format!("{} ({})", prepared.target, prepared.place)
+                        },
                         before: None,
                         preview: prepared.preview.clone(),
                         exact: serde_json::to_string_pretty(&prepared.input)

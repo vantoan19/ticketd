@@ -15,6 +15,7 @@ import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ConnectorDetails } from "./ConnectorDetails";
 import { ConnectorDialog } from "./ConnectorDialog";
+import { ShareLinearSignInDialog } from "./ShareLinearSignInDialog";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -144,6 +145,53 @@ function renderConnectorDialog(connector: PluginConnector = hostedConnector) {
   );
   return { ...result, onSaved, onClose };
 }
+
+test.each(["browser", "browser_or_api_key", "shared Linear sign-in"] as const)(
+  "%s reconnect explains that saved tool choices still apply",
+  (method) => {
+    const connector: PluginConnector = {
+      ...hostedConnector,
+      id: method === "browser" ? "notion" : "linear",
+      name: method === "browser" ? "Notion" : "Linear",
+      plugin_name: undefined,
+      sign_in:
+        method === "shared Linear sign-in" ? "browser_or_api_key" : method,
+      status: "sign_in_again",
+    };
+    if (method === "shared Linear sign-in") {
+      render(
+        <ShareLinearSignInDialog
+          connector={connector}
+          sources={[
+            {
+              id: "linear-source",
+              name: "Engineering",
+              account: "Synthetic user",
+              revision: "first",
+            },
+          ]}
+          open
+          returnFocus={{ current: null }}
+          onClose={vi.fn()}
+          onExitComplete={vi.fn()}
+          onSaved={vi.fn()}
+        />,
+      );
+    } else {
+      renderConnectorDialog(connector);
+    }
+
+    const dialog = within(screen.getByRole("dialog"));
+    expect(
+      dialog.getByText(
+        /Allow, Ask and Block choices still apply to unchanged tools/,
+      ),
+    ).toBeTruthy();
+    expect(dialog.getByText(/New and changed tools stay blocked/)).toBeTruthy();
+    expect(dialog.queryByText("Agents ask first")).toBeNull();
+    expect(dialog.queryByText(/read without asking/)).toBeNull();
+  },
+);
 
 test("a local program announces a pending connection and can retry after a failure", async () => {
   const connector = {

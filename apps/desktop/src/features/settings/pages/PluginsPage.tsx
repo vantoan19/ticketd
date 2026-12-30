@@ -33,6 +33,8 @@ import { useMenuParts } from "@/components/ui/menu-parts";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconTile } from "@/components/ui/icon-tile";
 import { StatusLabel } from "@/components/ui/status-label";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import { useNativeFileDrop } from "@/features/attachments/use-native-file-drop";
 import { workspaceClient } from "@/lib/api/workspace";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
@@ -43,6 +45,7 @@ import type { PluginComponentLinks } from "@/features/settings/plugins/PluginFol
 import { connectorStatusLabel } from "@/features/settings/plugins/connector-status";
 import {
   installedConnector,
+  savedLinearSource,
   savedPluginSource,
 } from "@/features/settings/plugins/plugin-component-targets";
 import { ShareLinearSignInDialog } from "@/features/settings/plugins/ShareLinearSignInDialog";
@@ -87,6 +90,27 @@ type Dialog = {
   open: boolean;
   updated?: PluginConnector;
 };
+
+function restoreDirectoryFocus(opener: () => HTMLButtonElement | null) {
+  requestAnimationFrame(() => {
+    const button = opener();
+    if (!button?.isConnected || button.closest("[hidden], [inert]")) return;
+
+    // Settings focuses the revealed page's title. Leave newer focus on its controls alone.
+    const active = document.activeElement;
+    if (
+      active &&
+      active !== document.body &&
+      !(
+        active.matches("h1") &&
+        button.closest(".settings-shell")?.contains(active)
+      ) &&
+      !active.closest("[hidden], [inert]")
+    )
+      return;
+    button.focus();
+  });
+}
 
 export function PluginsPage({
   onOpenSourceControl,
@@ -137,13 +161,15 @@ export function PluginsPage({
     initialLinear ? "linear" : null,
   );
   const [reviewingInstalled, setReviewingInstalled] = useState(false);
-  const reviewingFolder = folderDialog !== null || reviewingInstalled;
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  // Keep command requests queued until the current Settings dialog exits.
+  const modalPending =
+    folderDialog !== null || reviewingInstalled || dialog !== null;
   useEffect(() => {
-    if (!reviewingFolder) return;
+    if (!modalPending) return;
     onFolderReviewChange?.(true);
     return () => onFolderReviewChange?.(false);
-  }, [reviewingFolder, onFolderReviewChange]);
-  const [dialog, setDialog] = useState<Dialog | null>(null);
+  }, [modalPending, onFolderReviewChange]);
   const dialogVersion = useRef(0);
   const afterDialogExit = useRef<((updated?: PluginConnector) => void) | null>(
     null,
@@ -154,6 +180,11 @@ export function PluginsPage({
   useEffect(() => {
     if (lastFolderRevision.current === folderRevision) return;
     lastFolderRevision.current = folderRevision;
+    // A command just added a package, possibly behind a filtered directory.
+    setQuery("");
+    setFilter("plugins");
+    setDetailId(null);
+    setFolderDetail(null);
     void retryDirectory();
   }, [folderRevision, retryDirectory]);
 
@@ -189,12 +220,20 @@ export function PluginsPage({
     (server) => server.name === detail?.server_name,
   );
   const connectorSource =
-    connectorPlugin &&
-    connectorServer &&
-    installedConnector(connectorPlugin, connectorServer, connectors ?? []) ===
-      detail
-      ? sourceLink(connectorPlugin, connectorServer)
-      : undefined;
+    detail?.id === "linear"
+      ? sourceLink(savedLinearSource(sources))
+      : connectorPlugin &&
+          connectorServer &&
+          installedConnector(
+            connectorPlugin,
+            connectorServer,
+            connectors ?? [],
+          ) === detail
+        ? sourceLink(
+            savedPluginSource(connectorPlugin, connectorServer, sources),
+            connectorPlugin.changes_pending,
+          )
+        : undefined;
   const showFilters = (connectors?.length ?? 0) + (folders?.length ?? 0) > 8;
   const needle = showFilters ? query.trim().toLowerCase() : "";
   const mode = showFilters ? filter : "all";
@@ -224,12 +263,15 @@ export function PluginsPage({
             ...folder.servers.map(({ name }) => name),
           ].some((value) => value?.toLowerCase().includes(needle)),
         );
-  const noMatches = Boolean(
-    needle &&
-    connectors &&
-    folders &&
-    !shownConnectors?.length &&
-    !shownFolders?.length,
+  const showConnectors =
+    mode !== "plugins" &&
+    (!needle || !connectors || directoryFailure || shownConnectors?.length);
+  const showFolders =
+    mode !== "connectors" &&
+    (!needle || !folders || folderReadFailure || shownFolders?.length);
+  const waiting = useWaitingDelay(
+    (mode !== "plugins" && !connectors && !directoryFailure) ||
+      (mode !== "connectors" && !folders && !folderReadFailure),
   );
 
   function addFolder(button: HTMLButtonElement | null, request: FolderRequest) {
@@ -315,6 +357,10 @@ export function PluginsPage({
   function openConnector(connector: PluginConnector, button: RowAction) {
     runConnectorAction(connector, (current) => {
       if (current.plugin_changes_pending && current.plugin_name) {
+        if (folderReadFailure) {
+          setFolderAttempt((count) => count + 1);
+          return;
+        }
         folderOpener.current = button.current;
         setFolderDetail(current.plugin_name);
       } else if (current.sign_in === "github_cli") {
@@ -345,15 +391,13 @@ export function PluginsPage({
     const opener = componentOpener.current;
     componentOpener.current = null;
     setDetailId(null);
-    requestAnimationFrame(() =>
-      (opener ?? directoryOpener.current?.current)?.focus(),
+    restoreDirectoryFocus(
+      () => opener ?? directoryOpener.current?.current ?? null,
     );
   }
 
-  function sourceLink(plugin: InstalledPlugin, server: PluginFolderServer) {
-    if (!onOpenSavedSource) return;
-    const entry = savedPluginSource(plugin, server, sources);
-    if (!entry) return;
+  function sourceLink(entry: SourceEntry | undefined, stopped = false) {
+    if (!entry || !onOpenSavedSource) return;
     const [row] = sourceRows(
       [entry],
       sourceHealth,
@@ -365,7 +409,7 @@ export function PluginsPage({
     return {
       name: row.name,
       description: [row.bringsIn, row.refreshed].filter(Boolean).join(" · "),
-      status: plugin.changes_pending ? "Stopped" : row.status,
+      status: stopped ? "Stopped" : row.status,
       open: () => onOpenSavedSource(row.id),
     };
   }
@@ -377,7 +421,10 @@ export function PluginsPage({
     const connector = installedConnector(plugin, server, connectors ?? []);
     const recovery = connector && folderConnectorRecovery(connector);
     const stopped = plugin.changes_pending || connector?.plugin_changes_pending;
-    const source = sourceLink(plugin, server);
+    const source = sourceLink(
+      savedPluginSource(plugin, server, sources),
+      plugin.changes_pending,
+    );
     return {
       ...(connector && {
         connector: {
@@ -487,7 +534,12 @@ export function PluginsPage({
           connectors &&
           folders?.length === 0 &&
           !connectors.some(hasSavedSignIn) && <PluginsPicture />}
-        {noMatches && (
+        <WaitingGate when={waiting}>
+          <p className="text-sm text-muted-foreground" role="status">
+            Loading plugins…
+          </p>
+        </WaitingGate>
+        {!showConnectors && !showFolders && (
           <EmptyState
             role="status"
             icon={<DesktopIcon name="SearchX" />}
@@ -504,18 +556,11 @@ export function PluginsPage({
             }
           />
         )}
-        {mode !== "plugins" &&
-        !noMatches &&
-        (!needle || shownConnectors?.length) ? (
+        {showConnectors ? (
           <SettingsSection
             title="Connectors"
             caption="Services your agents can use. One sign-in works for every agent."
           >
-            {!connectors && !directoryFailure && (
-              <p className="text-sm text-muted-foreground" role="status">
-                Loading connectors…
-              </p>
-            )}
             {directoryFailure && (
               <FailureAlert
                 size="compact"
@@ -533,6 +578,7 @@ export function PluginsPage({
                   <ConnectorRow
                     key={connector.id}
                     connector={connector}
+                    reviewFailed={Boolean(folderReadFailure)}
                     onOpen={(button) => openConnector(connector, button)}
                     onReconnect={(button, opener) => {
                       directoryOpener.current = button;
@@ -548,9 +594,7 @@ export function PluginsPage({
             )}
           </SettingsSection>
         ) : null}
-        {mode !== "connectors" &&
-        !noMatches &&
-        (!needle || shownFolders?.length) ? (
+        {showFolders ? (
           <SettingsSection
             title="Your plugins"
             caption="Packages that bring connectors and ticket sources."
@@ -649,13 +693,13 @@ export function PluginsPage({
             setFolderDetail(null);
             setQuery("");
             setFolderAttempt((count) => count + 1);
-            requestAnimationFrame(() =>
-              (addOpener.current ?? dropOpener.current)?.focus(),
+            restoreDirectoryFocus(
+              () => addOpener.current ?? dropOpener.current,
             );
           }}
           onBack={() => {
             setFolderDetail(null);
-            requestAnimationFrame(() => folderOpener.current?.focus());
+            restoreDirectoryFocus(() => folderOpener.current);
           }}
         />
       )}
@@ -665,6 +709,13 @@ export function PluginsPage({
           returnFocus={folderOpener}
           onClose={() => setFolderDialog(null)}
           onAdded={() => {
+            if (needle || mode === "connectors") {
+              setQuery("");
+              setFilter("plugins");
+              restoreDirectoryFocus(
+                () => addOpener.current ?? dropOpener.current,
+              );
+            }
             setFolderAttempt((count) => count + 1);
             void wrote();
           }}
@@ -701,42 +752,83 @@ export function PluginsPage({
 }
 
 function connectorPriority(connector: PluginConnector) {
-  if (connector.status === "sign_in_again") return 0;
+  if (!connector.plugin_changes_pending && connector.status === "sign_in_again")
+    return 0;
   return connector.status === "disconnected" ? 2 : 1;
+}
+
+function useDirectoryMenu(primary: RowAction, action: RowAction) {
+  const contextOpener = useRef(primary);
+  const selection = useRef<(() => void) | null>(null);
+  function onOpenChange(open: boolean) {
+    if (open) selection.current = null;
+  }
+  return {
+    contextOpener,
+    onOpenChange,
+    onContextOpenChange(open: boolean) {
+      onOpenChange(open);
+      if (open) {
+        contextOpener.current =
+          document.activeElement === action.current ? action : primary;
+      }
+    },
+    select(run: () => void) {
+      selection.current = run;
+    },
+    onCloseAutoFocus(event: Event) {
+      const run = selection.current;
+      selection.current = null;
+      if (!run) return;
+      // The menu still owns focus while exiting. Open the next surface after it releases focus.
+      event.preventDefault();
+      run();
+    },
+  };
 }
 
 function ConnectorRow({
   connector,
+  reviewFailed,
   onOpen,
   onReconnect,
   onDisconnect,
 }: {
   connector: PluginConnector;
+  reviewFailed: boolean;
   onOpen: (button: RowAction) => void;
   onReconnect: (button: RowAction, opener: HTMLButtonElement) => void;
   onDisconnect: (button: RowAction) => void;
 }) {
   const serviceButton = useRef<HTMLButtonElement>(null);
   const actionButton = useRef<HTMLButtonElement>(null);
+  const menuActions = useDirectoryMenu(serviceButton, actionButton);
   const github = connector.sign_in === "github_cli";
   const connected = hasSavedSignIn(connector);
-  const expired = connector.status === "sign_in_again";
+  const stopped = connector.plugin_changes_pending;
+  const expired = !stopped && connector.status === "sign_in_again";
   const canDisconnect =
     connected &&
-    !connector.plugin_changes_pending &&
+    !stopped &&
     Boolean(connector.plugin_name || connector.sign_in !== "none_required");
   const menuLabel = `More for ${connector.name}`;
   const openService = () => onOpen(serviceButton);
   const openFromAction = () => onOpen(actionButton);
-  const menu = () => (
+  const menu = (opener: () => RowAction) => (
     <ConnectorActions
-      onOpen={expired ? openService : openFromAction}
-      onDisconnect={() => onDisconnect(expired ? serviceButton : actionButton)}
+      onOpen={() => menuActions.select(() => onOpen(opener()))}
+      onDisconnect={() => menuActions.select(() => onDisconnect(opener()))}
     />
   );
 
   return (
-    <ContextMenuTarget label={menuLabel} menu={menu} disabled={!canDisconnect}>
+    <ContextMenuTarget
+      label={menuLabel}
+      menu={() => menu(() => menuActions.contextOpener.current)}
+      disabled={!canDisconnect}
+      onOpenChange={menuActions.onContextOpenChange}
+      onCloseAutoFocus={menuActions.onCloseAutoFocus}
+    >
       <li className="plugin-directory-row" data-expired={expired || undefined}>
         <DirectoryOpen
           buttonRef={serviceButton}
@@ -744,7 +836,9 @@ function ConnectorRow({
           icon={<ConnectorMark id={connector.id} />}
           onOpen={openService}
         >
-          {expired ? (
+          {stopped && reviewFailed ? (
+            "Stopped · Couldn’t load the plugin"
+          ) : expired ? (
             <span className="plugin-directory-recovery">
               <StatusLabel tone="attention" size="caption">
                 Sign-in ended
@@ -765,7 +859,16 @@ function ConnectorRow({
             </>
           )}
         </DirectoryOpen>
-        {expired ? (
+        {stopped ? (
+          <Button
+            ref={actionButton}
+            type="button"
+            size="sm"
+            onClick={openFromAction}
+          >
+            {reviewFailed ? "Retry" : "Review changes"}
+          </Button>
+        ) : expired ? (
           <Button
             type="button"
             size="sm"
@@ -778,9 +881,11 @@ function ConnectorRow({
           <DirectoryMenu
             label={menuLabel}
             buttonRef={actionButton}
-            menu={menu}
+            menu={() => menu(() => actionButton)}
+            onOpenChange={menuActions.onOpenChange}
+            onCloseAutoFocus={menuActions.onCloseAutoFocus}
           />
-        ) : github || connected || connector.plugin_changes_pending ? (
+        ) : github || connected ? (
           <IconButton
             ref={actionButton}
             label={github ? "Open in Source Control" : `Open ${connector.name}`}
@@ -894,19 +999,27 @@ function DirectoryMenu({
   label,
   buttonRef,
   menu,
+  onOpenChange,
+  onCloseAutoFocus,
 }: {
   label: string;
   buttonRef: RowAction;
   menu: () => ReactNode;
+  onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus: (event: Event) => void;
 }) {
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild>
         <IconButton ref={buttonRef} label={label}>
           <DesktopIcon name="Ellipsis" />
         </IconButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" aria-label={label}>
+      <DropdownMenuContent
+        align="end"
+        aria-label={label}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         {menu()}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -931,6 +1044,7 @@ function InstalledPluginRow({
   );
   const button = useRef<HTMLButtonElement>(null);
   const actionButton = useRef<HTMLButtonElement>(null);
+  const menuActions = useDirectoryMenu(button, actionButton);
   const { folder } = plugin;
   const stopped = plugin.changes_pending || plugin.removal_pending;
   const paused = stopped
@@ -958,14 +1072,19 @@ function InstalledPluginRow({
     }
   }
   const menuLabel = `More for ${folder.display_name}`;
-  const menu = () => (
+  const menu = (opener: () => RowAction) => (
     <InstalledPluginActions
-      onOpen={() => onOpen(actionButton.current)}
+      onOpen={() => menuActions.select(() => onOpen(opener().current))}
       onShowFolder={onShowFolder}
     />
   );
   return (
-    <ContextMenuTarget label={menuLabel} menu={menu}>
+    <ContextMenuTarget
+      label={menuLabel}
+      menu={() => menu(() => menuActions.contextOpener.current)}
+      onOpenChange={menuActions.onContextOpenChange}
+      onCloseAutoFocus={menuActions.onCloseAutoFocus}
+    >
       <li className="plugin-directory-row installed-plugin-row">
         <DirectoryOpen
           buttonRef={button}
@@ -1027,7 +1146,9 @@ function InstalledPluginRow({
           <DirectoryMenu
             label={menuLabel}
             buttonRef={actionButton}
-            menu={menu}
+            menu={() => menu(() => actionButton)}
+            onOpenChange={menuActions.onOpenChange}
+            onCloseAutoFocus={menuActions.onCloseAutoFocus}
           />
         </div>
         {!stopped && retryFailure && (

@@ -3,6 +3,7 @@ import {
   ConnectorApprovalDetails,
   ConnectorApprovalWarnings,
 } from "./ConnectorApprovalDetails";
+import { isDeleteApproval } from "./connector-approval-warnings";
 import { useSharedNotes } from "@/features/chats/use-shared-notes";
 import { useChatClient } from "@/features/chats/client";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -35,6 +36,7 @@ import {
   CornerUpRight,
   Paperclip,
   Pencil,
+  Trash2,
   TriangleAlert,
   X,
 } from "@/lib/icons";
@@ -370,48 +372,54 @@ function Request({
     footerGroups
       .flatMap(({ options }) => options)
       .some(({ index }, position) => index !== position);
+  const connectorApproval = request.connector_approval;
+  const warningId = `${titleId}-connector-warning`;
+  const irreversible = isDeleteApproval(connectorApproval);
   const renderApprovalChoice = (
     { option, index }: IndexedOption,
     role: "deny" | "secondary" | "primary",
-  ) => (
-    <Button
-      key={option.id}
-      type="button"
-      variant={
-        role === "deny"
-          ? "ghost-destructive"
-          : role === "primary"
-            ? "default"
-            : "outline"
-      }
-      size="compact"
-      data-choice={index}
-      data-connector-grant={
-        request.connector_approval && option.id === "always_allow"
-          ? ""
-          : undefined
-      }
-      data-approval-primary={role === "primary" ? "" : undefined}
-      busy={sending !== null}
-      aria-keyshortcuts={String(index + 1)}
-      onClick={(event) => {
-        if (!request.connector_approval || event.detail < 2) pick(option.id);
-      }}
-    >
-      {role === "deny" ? (
-        <X aria-hidden />
-      ) : (
-        <Check
-          className={cn(role === "secondary" && "text-icon-positive")}
-          aria-hidden
-        />
-      )}
-      <span>{option.label}</span>
-      <ButtonKeyHint>
-        {selected === option.id ? <Spinner size={12} /> : index + 1}
-      </ButtonKeyHint>
-    </Button>
-  );
+  ) => {
+    const deleteChoice = irreversible && role === "primary";
+    return (
+      <Button
+        key={option.id}
+        type="button"
+        variant={
+          role === "deny"
+            ? "ghost-destructive"
+            : deleteChoice
+              ? "destructive"
+              : role === "primary"
+                ? "default"
+                : "outline"
+        }
+        size="compact"
+        data-choice={index}
+        data-approval-primary={role === "primary" ? "" : undefined}
+        busy={sending !== null}
+        aria-describedby={deleteChoice ? warningId : undefined}
+        aria-keyshortcuts={String(index + 1)}
+        onClick={(event) => {
+          if (!request.connector_approval || event.detail < 2) pick(option.id);
+        }}
+      >
+        {role === "deny" ? (
+          <X aria-hidden />
+        ) : deleteChoice ? (
+          <Trash2 aria-hidden />
+        ) : (
+          <Check
+            className={cn(role === "secondary" && "text-icon-positive")}
+            aria-hidden
+          />
+        )}
+        <span>{deleteChoice ? "Permanently delete" : option.label}</span>
+        <ButtonKeyHint>
+          {selected === option.id ? <Spinner size={12} /> : index + 1}
+        </ButtonKeyHint>
+      </Button>
+    );
+  };
   const choiceRows = (
     <div className="chat-request-options">
       {indexedOptions.map(({ option, index }) => {
@@ -733,18 +741,17 @@ function Request({
               {useChoiceRows && choiceRows}
             </div>
           </div>
-          {request.connector_approval && (
-            <ConnectorApprovalWarnings approval={request.connector_approval} />
+          {connectorApproval && (
+            <ConnectorApprovalWarnings
+              approval={connectorApproval}
+              id={warningId}
+            />
           )}
           {indexedOptions.length > 0 && !useChoiceRows && (
             <div
               className="chat-request-footer"
               data-slot="approval-footer"
-              data-connector-choices={
-                request.connector_approval && indexedOptions.length === 3
-                  ? ""
-                  : undefined
-              }
+              data-connector-choices={connectorApproval ? "" : undefined}
             >
               {footerGroups.map(
                 ({ slot, options }) =>

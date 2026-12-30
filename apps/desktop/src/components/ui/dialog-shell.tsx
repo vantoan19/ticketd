@@ -62,6 +62,7 @@ export function DialogShell({
   primaryIcon,
   primaryVariant = "default",
   cancelLabel = "Cancel",
+  cancelRef,
   blockedReason,
   blockedReasonId,
   onSubmit,
@@ -111,6 +112,8 @@ export function DialogShell({
   primaryVariant?: "default" | "destructive";
   /** The dismissing button, when Cancel would mislead: Later, Close. */
   cancelLabel?: string;
+  /** A refreshed review can return to the same safe action without reopening. */
+  cancelRef?: RefObject<HTMLButtonElement | null>;
   /** Why the primary is unavailable ("Add a title to create."); null once valid. */
   blockedReason: string | null;
   /** ID for the footer message so a field can reference its validation text. */
@@ -161,7 +164,8 @@ export function DialogShell({
   const reasonId = blockedReasonId ?? defaultReasonId;
   const blocked = blockedReason !== null;
   const primary = useRef<HTMLButtonElement>(null);
-  const dismiss = useRef<HTMLButtonElement>(null);
+  const internalDismiss = useRef<HTMLButtonElement>(null);
+  const dismiss = cancelRef ?? internalDismiss;
   const focus =
     initialFocus ?? (primaryVariant === "destructive" ? "cancel" : "first");
   const note = blockedReason ?? footerNote;

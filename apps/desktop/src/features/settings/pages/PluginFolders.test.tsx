@@ -71,6 +71,24 @@ const directory = {
   origin,
   revision: "revision-one",
 };
+test("canceling a pointer review returns to the development switch even when the click did not focus it", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors") return [];
+    if (command === "list_plugin_folders")
+      return [{ ...directory, development: false }];
+    throw new Error(command);
+  });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+  const toggle = screen.getByRole("switch", { name: "Development mode" });
+  // WebKit pointer activation does not move focus to the button.
+  fireEvent.click(toggle);
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement === toggle).toBe(true));
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+});
+
 test("the narrow plugin navigation label can shorten without losing its full name", async () => {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query === "(max-width: 767px)",
@@ -718,6 +736,57 @@ test("a queued CLI request shows program facts and cancels without approving", a
   expect(onAdded).not.toHaveBeenCalled();
 });
 
+test("search leaves Retry available and reveals a plugin added from empty results", async () => {
+  const user = userEvent.setup();
+  let loaded = false;
+  let installed = false;
+  vi.mocked(open).mockResolvedValue(origin);
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return Array.from({ length: 9 }, (_, i) => ({
+          ...connector,
+          id: `plugin:office:mail-${i}`,
+          name: `Office ${i}`,
+        }));
+      case "list_plugin_folders":
+        if (!loaded) {
+          loaded = true;
+          throw { code: "offline", message: "Could not load plugins" };
+        }
+        return installed ? [directory] : [];
+      case "plugin_folder_prepare":
+        return { ...directory, id: "preview-one" };
+      case "plugin_folder_approve":
+        installed = true;
+        return directory;
+      default:
+        throw new Error(command);
+    }
+  });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  const search = await screen.findByRole<HTMLInputElement>("searchbox");
+  const retry = await screen.findByRole("button", { name: /Retry|Try again/ });
+  fireEvent.change(search, { target: { value: "Missing" } });
+  expect(retry.isConnected).toBe(true);
+  await user.click(retry);
+  await user.click(await screen.findByRole("button", { name: "Add plugin" }));
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(search.value).toBe("Missing");
+  await user.click(screen.getByRole("button", { name: "Add plugin" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: /Choose folder/ }));
+  const review = within(
+    await screen.findByRole("dialog", { name: "Add Harbor?" }),
+  );
+  await user.click(review.getByRole("button", { name: "Add plugin" }));
+  expect(
+    await screen.findByRole("button", { name: "Open Harbor" }),
+  ).toBeTruthy();
+  expect(search.value).toBe("");
+});
+
 test("a larger directory can filter packages and search for a connector before entering its sign-in fields", async () => {
   const withFields = {
     ...connector,
@@ -1016,6 +1085,50 @@ test("confirmed removal returns to the list before close autofocus", async () =>
   );
 });
 
+test("a refreshed removal review puts Cancel under the next Enter", async () => {
+  const user = userEvent.setup();
+  let previewCount = 0;
+  let removalCount = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [];
+      case "list_plugin_folders":
+        return [directory];
+      case "plugin_folder_preview_removal":
+        return {
+          name: directory.folder.name,
+          approval: `approval-${++previewCount}`,
+          agents: [],
+          tickets: previewCount,
+        };
+      case "plugin_folder_remove":
+        removalCount++;
+        throw { code: "disk_full", message: "The disk is full." };
+      default:
+        throw new Error(command);
+    }
+  });
+
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  await user.click(await screen.findByRole("button", { name: "Open Harbor" }));
+  await user.click(screen.getByRole("button", { name: "Remove plugin…" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Remove Harbor?" }),
+  );
+  await user.click(dialog.getByRole("button", { name: "Remove plugin" }));
+  await dialog.findByRole("button", { name: "Review again" });
+  await user.keyboard("{Enter}");
+  await dialog.findByText("2 tickets stay");
+  expect(document.activeElement).toBe(
+    dialog.getByRole("button", { name: "Cancel" }),
+  );
+
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(removalCount).toBe(1);
+});
+
 test("an update that changes only the working folder shows both folders", async () => {
   const before = {
     command: "node",
@@ -1084,6 +1197,7 @@ test("an update that changes only the working folder shows both folders", async 
 test.each(["add", "update"])(
   "a failed %s approval requires a fresh review",
   async (mode) => {
+    const user = userEvent.setup();
     const adding = mode === "add";
     let reviewCount = 0;
     let available: string | null = null;
@@ -1135,11 +1249,15 @@ test.each(["add", "update"])(
     const title = adding ? "Add Harbor?" : "Approve changes to Harbor?";
     const label = adding ? "Add plugin" : "Approve changes";
     const dialog = await screen.findByRole("dialog", { name: title });
-    fireEvent.click(within(dialog).getByRole("button", { name: label }));
-    fireEvent.click(
+    await user.click(within(dialog).getByRole("button", { name: label }));
+    await user.click(
       await screen.findByRole("button", { name: "Review again" }),
     );
     const fresh = await screen.findByRole("button", { name: label });
+    if (!adding)
+      expect(document.activeElement).toBe(
+        within(dialog).getByRole("button", { name: "Cancel" }),
+      );
     expect(invoke).not.toHaveBeenCalledWith("plugin_folder_approve", {
       id: "fresh-review-2",
     });
@@ -1256,6 +1374,7 @@ test("an approved plugin update shows restart failure and can retry without appr
 
 test("a saved hosted connector can retry an incomplete refresh after relaunch", async () => {
   let pending = true;
+  const serverUrl = "https://mcp.harbor.test/team";
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
       case "list_plugin_connectors":
@@ -1264,7 +1383,9 @@ test("a saved hosted connector can retry an incomplete refresh after relaunch", 
             ...connector,
             refresh_pending: pending,
             status: pending ? "unavailable" : "connected",
-            account: pending ? null : { name: "Harbor account", details: null },
+            account: pending
+              ? null
+              : { name: connector.host, details: serverUrl },
           },
         ];
       case "list_plugin_folders":
@@ -1285,7 +1406,8 @@ test("a saved hosted connector can retry an incomplete refresh after relaunch", 
   expect(screen.getByText(/couldn’t check the plugin’s tools/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Connected")).toBeTruthy();
-  expect(screen.getByText("Harbor account")).toBeTruthy();
+  expect(screen.getByText("Server URL")).toBeTruthy();
+  expect(screen.getByText(serverUrl)).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("retry_program_connector", {
     connectorId,
   });

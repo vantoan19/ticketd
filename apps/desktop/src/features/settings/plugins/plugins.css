@@ -62,6 +62,10 @@
   overflow-wrap: anywhere;
 }
 
+.plugin-directory-byline time {
+  display: inline-block;
+}
+
 .plugin-directory-recovery {
   display: flex;
   flex-wrap: wrap;
@@ -185,16 +189,69 @@
   background: var(--surface);
 }
 
-[data-connector-tool-toggle] > svg {
+.settings-list.connector-tool-list {
+  overflow: clip;
+}
+
+.settings-page .settings-list-row.connector-tool-group-row {
+  position: relative;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.connector-tool-toggle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  justify-items: start;
+  align-items: center;
+  column-gap: calc(var(--spacing) * 2);
+  min-width: 0;
+  padding: 0;
+  text-align: start;
+  cursor: pointer;
+}
+
+.connector-tool-toggle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.connector-tool-toggle .settings-list-row-description {
+  grid-column: 2;
+}
+
+.connector-tool-toggle > svg {
+  width: calc(var(--spacing) * 4);
+  height: calc(var(--spacing) * 4);
   transition: transform var(--dur-enter) var(--ease-out);
 }
 
-[data-connector-tool-toggle][aria-expanded="true"] > svg {
+.connector-tool-toggle[aria-expanded="true"] > svg {
   transform: rotate(90deg);
 }
 
+[data-connector-group-choice] {
+  position: relative;
+  z-index: 1;
+  min-inline-size: 6rem;
+  justify-content: space-between;
+}
+
 .connector-tool-group > .ui-expand > .ui-expand-body {
-  padding-inline-start: var(--space-4, 1rem);
+  overflow: clip;
+  padding-inline-start: calc(var(--spacing) * 6);
+}
+
+.connector-tool-group[data-instant-close] > .ui-expand,
+.connector-tool-group[data-instant-close] > .ui-expand > .ui-expand-body {
+  transition: none;
+}
+
+.connector-tool-row
+  .settings-list-row-trailing
+  > [data-slot="segmented-control"] {
+  justify-content: end;
 }
 
 .plugin-folder-drop.attachment-dropzone {

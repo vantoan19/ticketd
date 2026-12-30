@@ -16,29 +16,91 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
-import { useWrote } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
 import { folderConnectorRecovery } from "./folder-connector-recovery";
 import { ConnectorMark } from "./PluginsPicture";
 import { ConnectorPermissions } from "./ConnectorPermissions";
 import { connectorStatusLabel } from "./connector-status";
+import { connectorToolsRead } from "./connector-reads";
 
 const chatExamples = {
   linear: [
-    "Find the Linear issues assigned to me.",
-    "Summarize a Linear project and its latest issues.",
-    "Draft a Linear issue for me to review.",
+    {
+      prompt: "Find Linear issues about keyboard shortcuts.",
+      requires: [["search_issues"]],
+    },
+    {
+      prompt: "List recent Linear issues.",
+      requires: [["list_issues", "ListIssues"]],
+    },
+    {
+      prompt: "Summarize a Linear issue and its comments by issue ID.",
+      requires: [["get_issue"], ["list_comments"]],
+    },
   ],
   atlassian: [
-    "Find the Jira issues about keyboard shortcuts.",
-    "Summarize the Confluence launch brief and its comments.",
-    "Draft a Jira issue comment for me to review.",
+    {
+      prompt: "Find Jira issues about keyboard shortcuts.",
+      requires: [["searchJiraIssuesUsingJql"]],
+    },
+    {
+      prompt: "Find the launch brief in Confluence.",
+      requires: [["searchConfluence"]],
+    },
+    {
+      prompt: "Summarize a Confluence page and its comments from its link.",
+      requires: [["getConfluenceContent"], ["listConfluenceComments"]],
+    },
   ],
   notion: [
-    "Find the Notion brief for this project.",
-    "Summarize the brief and its comments.",
-    "Draft the results as a Notion page for me to review.",
+    {
+      prompt: "Find the Notion brief for this project.",
+      requires: [["notion-search"]],
+    },
+    {
+      prompt: "Summarize a Notion page from its link.",
+      requires: [["notion-fetch"]],
+    },
+    {
+      prompt: "Summarize a Notion page and its comments from its link.",
+      requires: [["notion-fetch"], ["notion-get-comments"]],
+    },
   ],
 };
+
+function ConnectorChatExamples({
+  connectorId,
+}: {
+  connectorId: keyof typeof chatExamples;
+}) {
+  const tools = useRead(connectorToolsRead, connectorId);
+  if (!tools.value) return null;
+
+  const permittedReads = new Set(
+    tools.value
+      .filter(
+        (tool) =>
+          tool.kind === "read" && tool.choice !== "block" && !tool.review,
+      )
+      .map((tool) => tool.tool),
+  );
+  const examples = chatExamples[connectorId].filter(({ requires }) =>
+    requires.every((alternatives) =>
+      alternatives.some((tool) => permittedReads.has(tool)),
+    ),
+  );
+  if (!examples.length) return null;
+
+  return (
+    <SettingsSection title="Try in a Chat">
+      <SettingsList>
+        {examples.map(({ prompt }) => (
+          <SettingsRow key={prompt} title={prompt} />
+        ))}
+      </SettingsList>
+    </SettingsSection>
+  );
+}
 
 export function ConnectorDetails({
   connector,
@@ -66,16 +128,28 @@ export function ConnectorDetails({
   const recovery = folderConnectorRecovery(connector);
   const [refreshing, setRefreshing] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const examples =
-    connector.id === "linear" ||
-    connector.id === "notion" ||
-    connector.id === "atlassian"
-      ? chatExamples[connector.id]
-      : [];
   const canRefresh = status === "keychain_locked" || status === "unavailable";
   const reconnect = status === "sign_in_again";
   const disconnected = status === "disconnected";
   const folderConnector = Boolean(connector.plugin_name);
+  const hostedFolderConnector = folderConnector && !connector.program;
+  // Folder metadata falls back to the host or server name when no identity was checked.
+  const accountName =
+    hostedFolderConnector ||
+    (folderConnector &&
+      connector.account?.name === (connector.host ?? connector.server_name))
+      ? null
+      : connector.account?.name;
+  const accountDetails = connector.account?.details;
+  const accountDetailsLabel = folderConnector
+    ? "Server URL"
+    : connector.id === "atlassian"
+      ? "Sites"
+      : "Workspace";
+  const showExamples =
+    !recovery &&
+    !connector.plugin_changes_pending &&
+    (status === "connected" || status === "session_only");
   const noSignIn =
     !connector.uses_browser && connector.sign_in === "none_required";
   const unknownHostedSignIn =
@@ -203,16 +277,11 @@ export function ConnectorDetails({
       {!recovery && !connector.plugin_changes_pending && (
         <ConnectorPermissions connectorId={connector.id} />
       )}
-      {connector.uses_browser &&
-        examples.length > 0 &&
-        (status === "connected" || status === "session_only") && (
-          <SettingsSection title="Try in a Chat">
-            <SettingsList>
-              {examples.map((example) => (
-                <SettingsRow key={example} title={example} />
-              ))}
-            </SettingsList>
-          </SettingsSection>
+      {showExamples &&
+        (connector.id === "linear" ||
+          connector.id === "notion" ||
+          connector.id === "atlassian") && (
+          <ConnectorChatExamples connectorId={connector.id} />
         )}
       <RecentConnectorCalls connector={connector} />
       {openTicketSource && (
@@ -234,13 +303,13 @@ export function ConnectorDetails({
       )}
       <SettingsSection title="Details">
         <SettingsList>
-          {connector.account && (
-            <SettingsRow title="Account" description={connector.account.name} />
+          {accountName && (
+            <SettingsRow title="Account" description={accountName} />
           )}
-          {connector.account?.details && (
+          {accountDetails && connector.id !== "github" && (
             <SettingsRow
-              title="Workspace"
-              description={connector.account.details}
+              title={accountDetailsLabel}
+              description={accountDetails}
             />
           )}
           {folderConnector && (

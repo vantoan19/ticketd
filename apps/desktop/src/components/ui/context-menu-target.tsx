@@ -40,6 +40,7 @@ export type ContextMenuTargetProps = {
   /** No menu: right-click falls through to the global policy. */
   disabled?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 };
 
 /** The synthetic contextmenu events the keyboard path dispatches (they skip the pointer policy). */
@@ -92,6 +93,7 @@ export function ContextMenuTarget({
   indicators = false,
   disabled = false,
   onOpenChange,
+  onCloseAutoFocus,
 }: ContextMenuTargetProps) {
   const [open, setOpen] = React.useState(false);
   const opened = useVisited(open);
@@ -204,6 +206,7 @@ export function ContextMenuTarget({
           ref={placeMenu}
           aria-label={label}
           indicators={indicators}
+          {...(onCloseAutoFocus && { onCloseAutoFocus })}
           onOpenAutoFocus={(event) => {
             // From the keyboard the first row is ready; a pointer leaves focus on the menu.
             if (!openedByKey.current) return;

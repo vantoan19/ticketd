@@ -1,9 +1,11 @@
-import { useContext, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { Button } from "@/components/ui/button";
 import { ConnectorDialog } from "@/features/settings/plugins/ConnectorDialog";
 import { ShareLinearSignInDialog } from "@/features/settings/plugins/ShareLinearSignInDialog";
 import { updateConnectorDirectory } from "@/features/settings/plugins/connector-reads";
 import { ConnectorRecoveryCard } from "@/features/settings/plugins/ConnectorRecoveryCard";
+import { PausePluginFolderRequests } from "@/features/settings/plugins/plugin-folder-request-pause";
 import {
   describeFailure,
   type FailureDescription,
@@ -11,6 +13,7 @@ import {
 import type { ConnectorRecovery } from "@/lib/api/bindings/ConnectorRecovery";
 import { connectorName } from "@/lib/api/connector-call";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
+import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useWrote } from "@/lib/workspace-reads";
 import { ConnectorNamesContext } from "./connector-names";
 
@@ -22,9 +25,11 @@ export function ChatConnectorRecovery({
   recovery: ConnectorRecovery;
 }) {
   const wrote = useWrote();
+  const openSettings = useContext(SettingsNavigation);
+  const pauseFolderRequests = useContext(PausePluginFolderRequests);
   const opener = useRef<HTMLButtonElement>(null);
   const loading = useRef(false);
-  const connectedMessage = useRef<HTMLParagraphElement>(null);
+  const statusMessage = useRef<HTMLParagraphElement>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [dialog, setDialog] = useState<{
@@ -34,8 +39,13 @@ export function ChatConnectorRecovery({
   } | null>(null);
   const useNewSignIn = useRef(false);
   const [connected, setConnected] = useState<PluginConnector | null>(null);
+  const [stopped, setStopped] = useState<PluginConnector | null>(null);
   const [missing, setMissing] = useState(false);
   const name = connectorName(connectorId, useContext(ConnectorNamesContext));
+  const hasDialog = dialog !== null;
+  useLayoutEffect(() => {
+    if (hasDialog) return pauseFolderRequests?.();
+  }, [hasDialog, pauseFolderRequests]);
 
   async function open(button: HTMLButtonElement) {
     if (loading.current) return;
@@ -47,12 +57,15 @@ export function ChatConnectorRecovery({
     try {
       const connectors = await pluginsClient.list();
       const connector = connectors.find(({ id }) => id === connectorId);
-      if (
+      if (connector?.plugin_changes_pending) {
+        setStopped(connector);
+        focusStatus();
+      } else if (
         connector?.status === "connected" ||
         connector?.status === "session_only"
       ) {
         setConnected(connector);
-        focusConnected();
+        focusStatus();
       } else if (connector) {
         setDialog({
           connector,
@@ -91,22 +104,54 @@ export function ChatConnectorRecovery({
       );
     } else {
       setDialog(null);
-      if (connected) focusConnected();
+      if (connected) focusStatus();
     }
   }
 
-  function focusConnected() {
-    requestAnimationFrame(() => connectedMessage.current?.focus());
+  function focusStatus() {
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (
+        !active ||
+        active === document.body ||
+        active === opener.current ||
+        active.closest('[hidden], [inert], [aria-hidden="true"]')
+      ) {
+        statusMessage.current?.focus();
+      }
+    });
   }
 
   return (
     <div>
-      {connected && !dialog ? (
+      {stopped ? (
+        <>
+          <p
+            className="text-sm text-muted-foreground"
+            role="status"
+            tabIndex={-1}
+            ref={statusMessage}
+          >
+            {stopped.name} is stopped. Review the plugin’s changed files in
+            Settings → Plugins.
+          </p>
+          {openSettings && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => openSettings("plugins")}
+            >
+              Open Plugins in Settings
+            </Button>
+          )}
+        </>
+      ) : connected && !dialog ? (
         <p
           className="text-sm text-muted-foreground"
           role="status"
           tabIndex={-1}
-          ref={connectedMessage}
+          ref={statusMessage}
         >
           Connected to {connected.name}. Ask your agent to continue when you’re
           ready.

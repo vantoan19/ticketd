@@ -39,6 +39,14 @@
 .settings-panel-bar > [data-responsive-navigation="settings-navigation"] {
   flex-shrink: 1;
 }
+.settings-panel-bar:not([data-compact]) > nav {
+  min-width: 0;
+  white-space: nowrap;
+}
+.settings-panel-bar:not([data-compact]) li[aria-current="page"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .settings-panel-bar ol {
   display: flex;
   align-items: center;
@@ -96,13 +104,19 @@
   container: cfg-column / inline-size;
 }
 .settings-page-header {
+  --heading-icon: 36px;
+  --heading-gap: 12px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--heading-gap);
 }
 .settings-page-header [data-slot="icon-tile"] {
-  width: 36px;
-  height: 36px;
+  width: var(--heading-icon);
+  height: var(--heading-icon);
+}
+/* Wrap the action without stranding the icon on a line of its own. */
+.settings-page-header [data-slot="icon-tile"] + .settings-page-heading {
+  max-width: calc(100% - var(--heading-icon) - var(--heading-gap));
 }
 .settings-page-header-action {
   margin-inline-start: auto;
@@ -407,9 +421,6 @@
     > button[data-variant="ghost"] {
     margin-inline-start: -12px;
   }
-  .settings-page .settings-page-header {
-    gap: 12px;
-  }
   .settings-page .settings-page-title-line h1 {
     font-weight: 400;
   }
@@ -442,17 +453,19 @@
 }
 @container cfg-column (width < 485px) {
   .settings-page
-    .settings-list-row:not([data-variant="stacked"]):has(
-      .ui-button:not([data-size^="icon"])
-    ) {
+    .settings-list-row:not(
+      [data-variant="stacked"],
+      .connector-tool-group-row
+    ):has(.ui-button:not([data-size^="icon"])) {
     flex-wrap: wrap;
     align-items: flex-start;
     gap: 8px;
   }
   .settings-page
-    .settings-list-row:not([data-variant="stacked"]):has(
-      .ui-button:not([data-size^="icon"])
-    )
+    .settings-list-row:not(
+      [data-variant="stacked"],
+      .connector-tool-group-row
+    ):has(.ui-button:not([data-size^="icon"]))
     .settings-list-row-main {
     flex-basis: calc(100% - 44px);
   }
@@ -469,7 +482,8 @@
   .settings-page
     :is(.settings-list-row-trailing, .settings-list-footer-actions)
     > .ui-button[data-variant="ghost"]:first-child {
-    margin-inline-start: -12px;
+    /* Keep keyboard outlines inside the list's clipped corners. */
+    margin-inline-start: -8px;
   }
   .settings-page
     .settings-list-row-trailing:has(> .ui-button:not([data-size^="icon"]))

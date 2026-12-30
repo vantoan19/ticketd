@@ -10,8 +10,15 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChatRequestsContext } from "@/features/chats/use-chats";
+import { PluginFolderRequest } from "@/features/settings/plugins/PluginFolderRequest";
+import {
+  pluginFoldersClient,
+  type InstalledPlugin,
+} from "@/lib/api/plugin-folders";
 import { PluginsPage } from "./PluginsPage";
 
 Element.prototype.scrollIntoView ??= () => {};
@@ -24,11 +31,21 @@ function render(view: ReactElement) {
   return renderScreen(view, { wrapper: TestReads });
 }
 
-vi.mock("@/lib/api/plugin-folders", async (load) => ({
-  ...(await load<typeof import("@/lib/api/plugin-folders")>()),
-  pluginFoldersClient: { list: async () => [] },
-}));
+vi.mock(import("@/lib/api/plugin-folders"), async (load) => {
+  const api = await load();
+  return {
+    ...api,
+    pluginFoldersClient: {
+      ...api.pluginFoldersClient,
+      list: vi.fn(async (): Promise<InstalledPlugin[]> => []),
+    },
+  };
+});
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock(import("@tauri-apps/api/event"), async (load) => ({
+  ...(await load()),
+  listen: vi.fn(),
+}));
 vi.mock(import("@/lib/api/plugins"), async (load) => {
   const api = await load();
   return {
@@ -40,6 +57,8 @@ vi.mock(import("@/lib/api/plugins"), async (load) => {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const github = {
@@ -85,6 +104,330 @@ const notion = {
   status: "disconnected",
   account: null,
 };
+
+const harborFolder: InstalledPlugin["folder"] = {
+  name: "harbor",
+  display_name: "Harbor",
+  version: "1.0",
+  publisher: null,
+  warnings: [],
+  servers: [
+    {
+      name: "crm",
+      type: "streamable-http",
+      hosts: ["mcp.harbor.test"],
+      address: "https://mcp.harbor.test/team",
+      sign_in: [],
+      sign_in_fields: [],
+      tools: {},
+      tickets: null,
+      program: null,
+    },
+  ],
+};
+
+test("a command addition reveals the new package even behind a connector search", async () => {
+  vi.mocked(invoke).mockResolvedValue(
+    Array.from({ length: 9 }, (_, i) => ({
+      ...linear,
+      id: `plugin:office:mail-${i}`,
+      name: `Office ${i}`,
+    })),
+  );
+  vi.mocked(pluginFoldersClient.list).mockResolvedValue([]);
+  const page = (folderRevision: number) => (
+    <PluginsPage
+      onOpenSourceControl={vi.fn()}
+      folderRevision={folderRevision}
+    />
+  );
+  const { rerender } = render(page(0));
+  const query = await screen.findByRole<HTMLInputElement>("searchbox");
+  fireEvent.change(query, { target: { value: "Missing" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Connectors" }));
+  expect(screen.getByText(/No connectors or plugins match/)).toBeTruthy();
+  vi.mocked(pluginFoldersClient.list).mockResolvedValue([
+    {
+      folder: harborFolder,
+      origin: "/fixtures/harbor",
+      revision: "harbor-added",
+      development: false,
+      changes_pending: false,
+      removal_pending: false,
+    },
+  ]);
+  rerender(page(1));
+  expect(
+    await screen.findByRole("button", { name: "Open Harbor" }),
+  ).toBeTruthy();
+  expect(query.value).toBe("");
+});
+
+test("a stopped connector offers recovery when its package could not load", async () => {
+  const user = userEvent.setup();
+  vi.mocked(invoke).mockResolvedValue([
+    {
+      ...linear,
+      id: "plugin:harbor:crm",
+      name: "Harbor CRM",
+      plugin_name: "harbor",
+      plugin_changes_pending: true,
+    },
+    ...Array.from({ length: 8 }, (_, i) => ({
+      ...linear,
+      id: `plugin:office:mail-${i}`,
+      name: `Office ${i}`,
+    })),
+  ]);
+  vi.mocked(pluginFoldersClient.list)
+    .mockRejectedValueOnce({ code: "offline" })
+    .mockResolvedValue([
+      {
+        folder: harborFolder,
+        origin: "/fixtures/harbor",
+        revision: "harbor-review",
+        development: false,
+        changes_pending: true,
+        removal_pending: false,
+      },
+    ]);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  await user.click(await screen.findByRole("radio", { name: "Connectors" }));
+  expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Review changes" }),
+  );
+  expect(await screen.findByRole("heading", { name: "Harbor" })).toBeTruthy();
+});
+
+test("pending plugin changes take precedence over an expired sign-in", async () => {
+  vi.mocked(invoke).mockResolvedValue([
+    {
+      ...linear,
+      id: "plugin:harbor:crm",
+      name: "Harbor CRM",
+      plugin_name: "harbor",
+      plugin_display_name: "Harbor",
+      server_name: "crm",
+      plugin_changes_pending: true,
+      status: "sign_in_again",
+      sign_in: "api_key",
+    },
+  ]);
+  vi.mocked(pluginFoldersClient.list).mockResolvedValue([
+    {
+      folder: harborFolder,
+      origin: "/fixtures/harbor",
+      revision: "harbor-review",
+      development: false,
+      changes_pending: true,
+      removal_pending: false,
+    },
+  ]);
+  const user = userEvent.setup();
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const connectors = within(
+    await screen.findByRole("list", { name: "Connectors" }),
+  );
+  expect(
+    connectors.queryByRole("button", { name: "Sign in again" }),
+  ).toBeNull();
+  expect(connectors.getByText("Stopped · From Harbor")).toBeTruthy();
+  const review = connectors.getByRole("button", { name: "Review changes" });
+  review.focus();
+  await user.keyboard("{Enter}");
+
+  expect(await screen.findByRole("heading", { name: "Harbor" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Review changes…" })).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("leaving a plugin preserves focus on a connector reached before the next frame", async () => {
+  vi.mocked(invoke).mockResolvedValue([{ ...notion, status: "connected" }]);
+  vi.mocked(pluginFoldersClient.list).mockResolvedValue([
+    {
+      folder: harborFolder,
+      origin: "/fixtures/harbor",
+      revision: "harbor-review",
+      development: false,
+      changes_pending: false,
+      removal_pending: false,
+    },
+  ]);
+  const user = userEvent.setup();
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  await user.click(await screen.findByRole("button", { name: "Open Harbor" }));
+
+  vi.useFakeTimers({
+    toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+  });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Back to Plugins" }));
+    const next = screen.getByRole("button", { name: "Notion" });
+    next.focus();
+    act(() => vi.advanceTimersToNextFrame());
+    expect(document.activeElement).toBe(next);
+  } finally {
+    vi.useRealTimers();
+  }
+
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("heading", { name: "Notion" })).toBeTruthy();
+});
+
+function holdOverlayExit(slot: string) {
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  const actualStyle = window.getComputedStyle;
+  // jsdom does not run CSS animations. Hold the overlay at its exit.
+  vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+    const native = actualStyle(element, pseudo);
+    if (element.getAttribute("data-slot") !== slot) return native;
+    return new Proxy(native, {
+      get(target, key) {
+        if (key === "animationName")
+          return element.getAttribute("data-state") === "closed"
+            ? "test-exit"
+            : "test-enter";
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  });
+}
+
+function finishOverlayExit(element: HTMLElement) {
+  const exit = new Event("animationend", { bubbles: true });
+  Object.defineProperty(exit, "animationName", { value: "test-exit" });
+  fireEvent(element, exit);
+}
+
+test.each([
+  ["Notion", "Notion", "context-menu-content"],
+  ["More for Notion", "Notion", "dropdown-menu-content"],
+  ["Open Harbor", "Harbor", "context-menu-content"],
+  ["More for Harbor", "Harbor", "dropdown-menu-content"],
+])(
+  "Open from %s focuses %s after the action menu exits and Back returns to the opener",
+  async (trigger, title, slot) => {
+    holdOverlayExit(slot);
+    vi.mocked(invoke).mockResolvedValue([{ ...notion, status: "connected" }]);
+    vi.mocked(pluginFoldersClient.list).mockResolvedValue([
+      {
+        folder: harborFolder,
+        origin: "/fixtures/harbor",
+        revision: "harbor-review",
+        development: false,
+        changes_pending: false,
+        removal_pending: false,
+      },
+    ]);
+    const user = userEvent.setup();
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+    const opener = await screen.findByRole("button", { name: trigger });
+    opener.focus();
+    await user.keyboard(
+      slot === "context-menu-content" ? "{Shift>}{F10}{/Shift}" : "{Enter}",
+    );
+    const menu = await screen.findByRole("menu");
+    await user.keyboard("{Enter}");
+    expect(menu.isConnected).toBe(true);
+    expect(menu.getAttribute("data-state")).toBe("closed");
+    expect(screen.queryByRole("heading", { level: 1, name: title })).toBeNull();
+
+    finishOverlayExit(menu);
+    const heading = await screen.findByRole("heading", {
+      level: 1,
+      name: title,
+    });
+    expect(document.activeElement).toBe(heading);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  },
+);
+
+test("canceling Disconnect from the keyboard context menu returns to the connector row", async () => {
+  vi.mocked(invoke).mockResolvedValue([{ ...notion, status: "connected" }]);
+  const user = userEvent.setup();
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const opener = await screen.findByRole("button", { name: "Notion" });
+  opener.focus();
+  await user.keyboard("{Shift>}{F10}{/Shift}{ArrowDown}{Enter}");
+  const confirmation = await screen.findByRole("dialog", {
+    name: "Disconnect Notion?",
+  });
+  await user.click(
+    within(confirmation).getByRole("button", { name: "Cancel" }),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
+test("a CLI add request waits until the connector sign-in dialog finishes leaving", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  holdOverlayExit("dialog-content");
+  vi.mocked(listen).mockResolvedValue(vi.fn());
+  const origin = "/fixtures/harbor";
+  let queued: string | null = null;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [notion];
+      case "take_plugin_folder_request": {
+        const folder = queued;
+        queued = null;
+        return folder;
+      }
+      case "plugin_folder_prepare":
+        return { id: "harbor-preview", folder: harborFolder, origin };
+      case "plugin_folder_cancel":
+        return null;
+      default:
+        throw new Error(command);
+    }
+  });
+  function SettingsWithCliRequests() {
+    const [paused, setPaused] = useState(false);
+    return (
+      <>
+        <PluginsPage
+          onOpenSourceControl={vi.fn()}
+          onFolderReviewChange={setPaused}
+        />
+        <PluginFolderRequest paused={paused} onAdded={vi.fn()} />
+      </>
+    );
+  }
+  render(<SettingsWithCliRequests />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Notion" }),
+  );
+  const signIn = await screen.findByRole("dialog", { name: "Connect Notion" });
+  const request = vi
+    .mocked(listen)
+    .mock.calls.find(([event]) => event === "plugin-folder-request")?.[1];
+  expect(request).toBeDefined();
+  queued = origin;
+  await act(async () =>
+    request?.({ event: "plugin-folder-request", id: 1, payload: undefined }),
+  );
+  expect(screen.getByRole("dialog")).toBe(signIn);
+
+  fireEvent.click(within(signIn).getByRole("button", { name: "Cancel" }));
+  expect(signIn.isConnected).toBe(true);
+  expect(signIn.getAttribute("data-state")).toBe("closed");
+  expect(invoke).not.toHaveBeenCalledWith("plugin_folder_prepare", {
+    folder: origin,
+  });
+
+  finishOverlayExit(signIn);
+  const review = await screen.findByRole("dialog", { name: "Add Harbor?" });
+  expect(signIn.isConnected).toBe(false);
+  expect(screen.getByRole("dialog")).toBe(review);
+});
 
 test("a first visit shows how connectors work and uses the existing GitHub CLI login", async () => {
   vi.mocked(invoke).mockResolvedValue([github, linear]);
@@ -230,7 +573,7 @@ test("a refused key leaves Linear disconnected without exposing the key, and a v
   fireEvent.keyDown(more, { key: "Enter" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Disconnect…" }));
   const confirm = within(
-    screen.getByRole("dialog", { name: "Disconnect Linear?" }),
+    await screen.findByRole("dialog", { name: "Disconnect Linear?" }),
   );
   fireEvent.click(confirm.getByRole("button", { name: "Disconnect" }));
   expect(
@@ -326,7 +669,9 @@ test("a saved keychain lock can be refreshed from Linear’s detail without disc
   fireEvent.contextMenu(openLinear);
   fireEvent.click(await screen.findByRole("menuitem", { name: "Open" }));
 
-  expect(screen.getByText(/unlock this computer’s keychain/i)).toBeTruthy();
+  expect(
+    await screen.findByText(/unlock this computer’s keychain/i),
+  ).toBeTruthy();
   expect(screen.getByText("Sample Studio")).toBeTruthy();
   status = "connected";
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
@@ -620,9 +965,7 @@ test("Notion shows browser consent and the verified workspace without offering a
   );
   expect(details.getByText("Sample Notion Workspace")).toBeTruthy();
   expect(details.getByText("Sample Person")).toBeTruthy();
-  expect(
-    screen.getByText("Find the Notion brief for this project."),
-  ).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Try in a Chat" })).toBeNull();
 });
 
 test("Jira and Confluence use one site-scoped sign-in and explain organization denial", async () => {

@@ -1,10 +1,7 @@
-import { useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
-import {
-  SettingsList,
-  SettingsRow,
-} from "@/features/settings/layout/SettingsList";
 import {
   describeFailure,
   type FailureDescription,
@@ -14,6 +11,7 @@ import {
   type InstalledPlugin,
   type PluginRemoval,
 } from "@/lib/api/plugin-folders";
+import { Disclosure } from "./ConnectorDialog";
 
 export function PluginRemovalDialog({
   plugin,
@@ -34,6 +32,13 @@ export function PluginRemovalDialog({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(true);
+  const cancelReview = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    if (!preview || preview === initial) return;
+    // A fresh preview replaces the retry action while the dialog stays open.
+    cancelReview.current?.focus({ preventScroll: true });
+  }, [initial, preview]);
 
   async function submit() {
     setBusy(true);
@@ -72,6 +77,7 @@ export function PluginRemovalDialog({
       onExitComplete={onClose}
       returnFocus={returnFocus}
       initialFocus="cancel"
+      cancelRef={cancelReview}
       size="sm"
       title={`Remove ${plugin.folder.display_name}?`}
       description={
@@ -82,49 +88,48 @@ export function PluginRemovalDialog({
       blockedReason={null}
       busy={busy}
       primaryLabel={preview ? "Remove plugin" : "Review again"}
+      primaryIcon={preview && <DesktopIcon name="Trash2" size={14} />}
       primaryVariant={preview ? "destructive" : "default"}
       onSubmit={() => void submit()}
       error={failure && <FailureAlert size="compact" failure={failure} />}
     >
-      <SettingsList>
-        <SettingsRow
-          title="Its sign-ins, your choices and its own data are deleted"
-          description="From this computer. Your account with the service stays."
-        />
+      <ul className="plugins-consent" role="list">
+        <Disclosure
+          icon="KeyRound"
+          heading="Its sign-ins, your choices and its own data are deleted"
+        >
+          From this computer. Your account with the service stays.
+        </Disclosure>
         {preview && (preview.tickets > 0 || ticketSource) && (
-          <SettingsRow
-            title={
+          <Disclosure
+            icon="TicketCheck"
+            heading={
               preview.tickets === 1
                 ? "1 ticket stays"
                 : `${preview.tickets} tickets stay`
             }
-            description={
-              preview.tickets > 0
-                ? "Imported tickets stop refreshing."
-                : undefined
-            }
-          />
+          >
+            {preview.tickets > 0 && "Imported tickets stop refreshing."}
+          </Disclosure>
         )}
         {preview && preview.agents.length > 0 && (
-          <SettingsRow
-            title={
+          <Disclosure
+            icon="Workflow"
+            heading={
               preview.agents.length === 1
                 ? "1 Automation agent uses it"
                 : `${preview.agents.length} Automation agents use it`
             }
-            description={
-              <>
-                <ul className="m-0 list-none p-0">
-                  {preview.agents.map((agent) => (
-                    <li key={agent.id}>{agent.name}</li>
-                  ))}
-                </ul>
-                <span>A step that needs it fails.</span>
-              </>
-            }
-          />
+          >
+            <ul className="m-0 list-none p-0" role="list">
+              {preview.agents.map((agent) => (
+                <li key={agent.id}>{agent.name}</li>
+              ))}
+            </ul>
+            <span>A step that needs it fails.</span>
+          </Disclosure>
         )}
-      </SettingsList>
+      </ul>
     </DialogShell>
   );
 }

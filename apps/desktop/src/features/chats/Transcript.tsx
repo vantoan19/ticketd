@@ -1985,6 +1985,7 @@ function connectorReceipt(turn: Turn) {
       {
         id: `connector-receipt-row:${row.key}`,
         change: call.receipt.summary,
+        approvedInput: call.receipt.approved_input,
         ...(call.connector_tool && { tool: call.connector_tool }),
       },
     ];
@@ -1996,7 +1997,7 @@ type RecoveryAction = { connectorId: string; recovery: ConnectorRecovery };
 
 const noRecoveryActions: readonly RecoveryAction[] = [];
 
-/** Keep the latest reported recovery per connector at its affected turn. */
+/** Keep recovery at its affected turn until that connector succeeds. */
 function recoveryActionsByTurn(parts: TranscriptPart[]) {
   const latest = new Map<
     string,
@@ -2007,11 +2008,14 @@ function recoveryActionsByTurn(parts: TranscriptPart[]) {
     for (const row of part.turn.rows) {
       if (row.kind !== "step" || row.step.kind !== "run") continue;
       for (const call of row.step.ticketd ?? []) {
-        if (call.connector && call.recovery) {
+        if (!call.connector) continue;
+        if (call.recovery) {
           latest.set(call.connector, {
             turn: part.turn.key,
             recovery: call.recovery,
           });
+        } else if (row.step.state === "done") {
+          latest.delete(call.connector);
         }
       }
     }

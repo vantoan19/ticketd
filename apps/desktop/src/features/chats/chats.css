@@ -1080,6 +1080,9 @@
 .chat-step-words {
   min-width: 0;
 }
+.chat-step-words:not([data-line]) {
+  overflow-wrap: anywhere;
+}
 /* A command with no description, or a row that names files or patterns: one
    28px line, the verb and the outcome whole and the names giving way with an
    ellipsis (a file's own folder and name cut inside it). Only when even the
@@ -2573,31 +2576,54 @@ button.web-source-pill {
 .chat-request-footer .ui-footer-trailing > [data-approval-primary] {
   order: 1;
 }
+[data-connector-request] {
+  container: connector-approval / inline-size;
+}
+.chat-request-footer[data-connector-choices] {
+  --connector-choice-height: 28px;
+  flex-wrap: nowrap;
+}
+@media (pointer: coarse) {
+  .chat-request-footer[data-connector-choices] {
+    --connector-choice-height: 44px;
+  }
+}
 .chat-request-footer[data-connector-choices] > div {
   min-width: 0;
   max-width: 100%;
 }
-.chat-request-footer [data-connector-grant] {
+.chat-request-footer[data-connector-choices] > .ui-footer-trailing {
+  flex: 1;
+  flex-wrap: nowrap;
+}
+.chat-request-footer[data-connector-choices]
+  .ui-footer-trailing
+  > [data-choice]:not([data-approval-primary]) {
+  flex-shrink: 1;
   max-width: 100%;
-  min-height: 28px;
+  min-width: 0;
+  min-height: var(--connector-choice-height);
   height: auto;
   padding-block: 4px;
   white-space: normal;
 }
-.chat-request-footer [data-connector-grant] > span {
+.chat-request-footer[data-connector-choices] [data-choice] > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-@media (max-width: 560px) {
+@container connector-approval (max-width: 560px) {
+  /* A stacked footer reads in shortcut order, with both groups on one axis. */
   .chat-request-footer[data-connector-choices] {
     flex-direction: column;
     align-items: stretch;
     padding: 12px 16px;
   }
 
-  .chat-request-footer[data-connector-choices] > div {
+  .chat-request-footer[data-connector-choices]
+    > :is(.ui-footer-leading, .ui-footer-trailing) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+    flex: none;
     order: 0;
     gap: 8px;
     margin: 0;
@@ -2605,7 +2631,7 @@ button.web-source-pill {
 
   .chat-request-footer[data-connector-choices] [data-choice] {
     height: auto;
-    min-height: 28px;
+    min-height: var(--connector-choice-height);
     padding-block: 4px;
     white-space: normal;
   }
