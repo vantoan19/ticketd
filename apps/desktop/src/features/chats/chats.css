@@ -4407,17 +4407,43 @@ button.web-source-pill {
   margin: 0 16px 12px;
 }
 
-.chat-details-popover [data-chat-rail].rail-scroll,
-.chat-details-popover [data-chat-rail] > .rail-section {
-  padding-block-end: 8px;
-}
-
 .chat-details-popover [data-chat-rail] > .rail-section:first-child {
   padding-block-start: 8px;
 }
 
-.chat-details-popover [data-chat-rail] > .rail-section + .rail-section::before {
-  margin-block-end: 4px;
+@media (max-height: 520px), (pointer: coarse) {
+  .chat-details-popover [data-chat-rail].rail-scroll,
+  .chat-details-popover [data-chat-rail] > .rail-section {
+    padding-block-end: 8px;
+  }
+
+  .chat-details-popover
+    [data-chat-rail]
+    > .rail-section
+    + .rail-section::before {
+    margin-block-end: 4px;
+  }
+}
+
+@media (height > 520px) and (pointer: fine) {
+  .chat-details-popover [data-chat-rail] > .rail-section + .rail-section {
+    position: relative;
+  }
+
+  .chat-details-popover
+    [data-chat-rail]
+    > .rail-section
+    + .rail-section::before {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 16px;
+    margin: 0;
+  }
+
+  .chat-details-popover [data-chat-rail] .rail-plan-bar {
+    height: 3px;
+    margin-block-start: 6px;
+  }
 }
 
 [data-chat-rail] .rail-section-head {
