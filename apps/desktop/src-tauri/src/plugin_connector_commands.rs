@@ -423,6 +423,7 @@ fn disconnect_plugin_connector(
                 .end_wait(&plugin.folder.name, &entry.name, Purpose::Tools)
                 .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
         }
+        let _retire_hosted = broker.retire_hosted_session(&connector_id);
         let (view, revoke) =
             open_workspace()?.disconnect_folder_connector_with_grant(&plugin, &entry)?;
         revoke_browser_grant(revoke);
@@ -437,6 +438,7 @@ fn disconnect_plugin_connector(
     let connector_id: PluginConnectorId =
         serde_json::from_value(serde_json::Value::String(connector_id))
             .map_err(|_| BridgeFailure::rejected("The connector is unavailable."))?;
+    let _retire_hosted = broker.retire_hosted_session(connector_id.as_str());
     let (connector, revoke) =
         open_workspace()?.disconnect_plugin_connector_with_grant(connector_id)?;
     revoke_browser_grant(revoke);

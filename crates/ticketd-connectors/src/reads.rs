@@ -547,6 +547,7 @@ struct Directory {
     servers: HashMap<String, Arc<dyn ReadServer>>,
     lanes: HashMap<String, Arc<Semaphore>>,
     aliases: HashMap<String, String>,
+    hosted: HashMap<String, Arc<remote::sessions::HostedSessions>>,
 }
 
 impl ReadBroker {
@@ -616,6 +617,7 @@ impl ReadBroker {
                     .collect(),
                 lanes,
                 aliases: HashMap::new(),
+                hosted: HashMap::new(),
             }),
             calls: Mutex::default(),
             shutdown: watch::channel(false).0,

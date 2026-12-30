@@ -82,6 +82,8 @@ const INITIALIZE_WRONG_ID: usize = 22;
 const STATEFUL: usize = 23;
 const INITIALIZE_TIMEOUT: usize = 24;
 const TOOL_UNSUPPORTED: usize = 25;
+const STATEFUL_OPEN_PAUSED: usize = 26;
+const STATEFUL_READ_PAUSED: usize = 27;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -493,6 +495,63 @@ async fn an_idle_hosted_session_closes_and_the_next_call_opens_another() {
 }
 
 #[tokio::test]
+async fn retiring_a_hosted_line_waits_for_its_admitted_read() {
+    let fixture = Fixture::new().await;
+    fixture.connect_key().await;
+    fixture
+        .service
+        .mode
+        .store(STATEFUL_READ_PAUSED, Ordering::SeqCst);
+
+    let read = fixture.call();
+    let retire = async {
+        fixture.service.entered.notified().await;
+        let _retiring = fixture.broker.retire_hosted_session("linear");
+        let reply = fixture.answer(read_issue("PROJ-13")).await;
+        assert_eq!(reply["state"], "not_made");
+        assert_eq!(fixture.service.called.load(Ordering::SeqCst), 1);
+        fixture.service.release.notify_one();
+        // Keep the binding unchanged so the fixture can observe DELETE from the
+        // retiring transport after the read, without advancing the idle clock.
+        fixture.service.closed.notified().await;
+    };
+    let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(read, retire)
+    })
+    .await
+    .unwrap();
+    assert_eq!(read.state, CallState::Made);
+    assert_eq!(fixture.service.initialized.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn an_opener_started_before_retirement_cannot_cache_its_line() {
+    let fixture = Fixture::new().await;
+    fixture.connect_key().await;
+    fixture
+        .service
+        .mode
+        .store(STATEFUL_OPEN_PAUSED, Ordering::SeqCst);
+
+    let opening = fixture.call();
+    let retire = async {
+        fixture.service.entered.notified().await;
+        drop(fixture.broker.retire_hosted_session("linear"));
+        fixture.service.release.notify_one();
+    };
+    let (read, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(opening, retire)
+    })
+    .await
+    .unwrap();
+    assert_eq!(read.state, CallState::NotMade);
+    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 0);
+    fixture.service.mode.store(STATEFUL, Ordering::SeqCst);
+    assert_eq!(fixture.call().await.state, CallState::Made);
+    assert_eq!(fixture.service.initialized.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn proven_key_refusal_offers_sign_in_again_in_the_chat_and_plugin_status() {
     let fixture = Fixture::new().await;
     fixture.connect_key().await;
@@ -667,7 +726,12 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
     let key = format!("Bearer {KEY}");
     let rotated = format!("Bearer {ROTATED}");
     assert!(authorization == key || authorization == rotated);
-    if headers.starts_with("DELETE ") && service.mode.load(Ordering::SeqCst) == STATEFUL {
+    if headers.starts_with("DELETE ")
+        && matches!(
+            service.mode.load(Ordering::SeqCst),
+            STATEFUL | STATEFUL_OPEN_PAUSED | STATEFUL_READ_PAUSED
+        )
+    {
         assert!(
             headers
                 .to_ascii_lowercase()
@@ -721,9 +785,16 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
         }
         "initialize" => {
             service.initialized.fetch_add(1, Ordering::SeqCst);
+            if mode == STATEFUL_OPEN_PAUSED {
+                service.entered.notify_one();
+                service.release.notified().await;
+            }
             (
                 "200 OK",
-                if matches!(mode, WRITE_SESSION | STATEFUL) {
+                if matches!(
+                    mode,
+                    WRITE_SESSION | STATEFUL | STATEFUL_OPEN_PAUSED | STATEFUL_READ_PAUSED
+                ) {
                     "Mcp-Session-Id: loopback\r\n"
                 } else {
                     ""
@@ -881,7 +952,7 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                     }})),
                 ),
                 EXPIRED => ("401 Unauthorized", "", KEY.into()),
-                RENEW if issue == "PROJ-12" => {
+                RENEW | STATEFUL_READ_PAUSED if issue == "PROJ-12" => {
                     assert_eq!(authorization, key);
                     service.entered.notify_one();
                     service.release.notified().await;

@@ -338,16 +338,18 @@ impl ReadBroker {
     ) {
         let id = adapter.id().as_str().to_owned();
         let alias = adapter.alias().map(str::to_owned);
-        let server = Arc::new(RemoteRead {
-            adapter,
-            workspace: self.open_workspace.clone(),
-            changes_recovered,
-            sessions: Default::default(),
-        });
         let mut directory = self
             .directory
             .write()
             .unwrap_or_else(PoisonError::into_inner);
+        let sessions = directory.hosted.entry(id.clone()).or_default().clone();
+        let _retiring = sessions.begin_disconnect();
+        let server = Arc::new(RemoteRead {
+            adapter,
+            workspace: self.open_workspace.clone(),
+            changes_recovered,
+            sessions,
+        });
         if changes_recovered {
             self.changes
                 .register(id.clone(), ChangeServer::Remote(server.clone()));
@@ -361,6 +363,19 @@ impl ReadBroker {
             directory.aliases.insert(alias, id.clone());
         }
         directory.servers.insert(id, server);
+    }
+
+    /// Retire the cached line and fence openers until the caller has unlinked
+    /// the sign-in. An already admitted call still owns its lease.
+    #[must_use = "hold this guard while unlinking the sign-in"]
+    pub fn retire_hosted_session(&self, connector: &str) -> impl Drop + use<> {
+        self.directory
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .hosted
+            .entry(connector.to_owned())
+            .or_default()
+            .begin_disconnect()
     }
 
     /// Forget the removed installation without affecting a newer approval of
@@ -386,6 +401,9 @@ impl ReadBroker {
             .unwrap_or_else(PoisonError::into_inner);
         for id in removed {
             directory.servers.remove(&id);
+            if let Some(sessions) = directory.hosted.remove(&id) {
+                drop(sessions.begin_disconnect());
+            }
             directory.lanes.remove(&id);
             directory.aliases.retain(|_, canonical| canonical != &id);
             changes.remove(&id);

@@ -3,7 +3,7 @@
 mod checks;
 pub(crate) mod mcp;
 mod program;
-mod sessions;
+pub(super) mod sessions;
 mod transport;
 
 use serde_json::Value;
@@ -206,7 +206,7 @@ pub(super) struct RemoteRead {
     pub(super) adapter: Arc<dyn RemoteConnector>,
     pub(super) workspace: Arc<OpenWorkspace>,
     pub(super) changes_recovered: bool,
-    pub(super) sessions: sessions::HostedSessions,
+    pub(super) sessions: Arc<sessions::HostedSessions>,
 }
 
 #[derive(Clone)]
