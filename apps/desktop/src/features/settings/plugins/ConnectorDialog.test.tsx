@@ -18,6 +18,8 @@ import { ConnectorDialog } from "./ConnectorDialog";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
+Element.prototype.scrollIntoView ??= () => {};
+
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
