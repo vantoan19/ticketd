@@ -2957,7 +2957,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 :root {
   --page-gutter: 32px;
 }
-@media (max-width: 767px) {
+@media (width < 768px) {
   :root {
     --page-gutter: 16px;
   }
@@ -2999,7 +2999,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .ticket-workspace:where([data-narrow]) .expand-ticket {
   display: none;
 }
-@media (max-width: 767px) {
+@media (width < 768px) {
   [data-mobile="true"].sidebar {
     width: min(280px, calc(100vw - 32px));
     padding: 0 12px;

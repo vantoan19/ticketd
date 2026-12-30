@@ -177,7 +177,7 @@ it("replaces the summary on a narrow screen and returns to the provider row", as
   const media = vi
     .spyOn(window, "matchMedia")
     .mockImplementation((query) =>
-      query === "(max-width: 767px)"
+      query === "(width < 768px)"
         ? { ...original(query), matches: true }
         : original(query),
     );
