@@ -64,6 +64,45 @@ test("a scope of the same view is a step of its own, and Back names its key", ()
   expect(result.current.place.key).toBe(ALL_TICKETS);
 });
 
+test("discarding unavailable scopes skips duplicate visits and keeps distinct records", () => {
+  const { result } = setup();
+  const projectA = "all:project-a:";
+  const projectB = "all:project-b:";
+  const nav = result.current;
+  act(() => {
+    nav.goTo("inbox");
+    nav.goTo("tickets", { key: projectA });
+    nav.goTo("inbox");
+    nav.goTo("today");
+    nav.goTo("tickets", { key: projectB });
+    nav.openRecord("documents", { record: "doc-a" });
+    nav.goTo("tickets", { key: projectA });
+    nav.openRecord("documents", { record: "doc-a" });
+    nav.openRecord("documents", { record: "doc-b" });
+    for (let step = 0; step < 4; step++) nav.back();
+    nav.replaceUnavailable(
+      "tickets",
+      ALL_TICKETS,
+      (key) => key === projectA || key === projectB,
+    );
+  });
+  expect(result.current.place).toMatchObject({
+    view: "tickets",
+    key: ALL_TICKETS,
+  });
+  for (const prior of ["today", "inbox", "tickets"]) {
+    act(nav.back);
+    expect(view(result)).toBe(prior);
+  }
+  for (const next of ["inbox", "today", "tickets", "documents"]) {
+    act(nav.forward);
+    expect(view(result)).toBe(next);
+  }
+  expect(result.current.place.record).toBe("doc-a");
+  act(nav.forward);
+  expect(result.current.place.record).toBe("doc-b");
+});
+
 test("a move that names no key keeps the scope on screen", () => {
   const { result } = setup();
   act(() => result.current.goTo("tickets", { key: READY }));

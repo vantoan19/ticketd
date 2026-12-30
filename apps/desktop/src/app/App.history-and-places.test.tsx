@@ -71,7 +71,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
 import * as changeSignals from "@/lib/workspace-reads/change-signal";
@@ -419,21 +419,22 @@ test.each([false, true])(
   "deep sidebar restoration after Chats respects user scroll = %s",
   async (userScrolls) => {
     const resize = new Set<() => void>();
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(callback: ResizeObserverCallback) {
-          this.refresh = () => callback([], this);
-          resize.add(this.refresh);
-        }
-        readonly refresh: () => void;
-        observe() {}
-        unobserve() {}
-        disconnect() {
-          resize.delete(this.refresh);
-        }
-      },
-    );
+    const originalObserver = window.ResizeObserver;
+    window.ResizeObserver = class {
+      constructor(callback: ResizeObserverCallback) {
+        this.refresh = () => callback([], this);
+        resize.add(this.refresh);
+      }
+      readonly refresh: () => void;
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        resize.delete(this.refresh);
+      }
+    };
+    onTestFinished(() => {
+      window.ResizeObserver = originalObserver;
+    });
     bridge.invoke.mockImplementation((command, args) => {
       if (command === "list_plans")
         return Array.from({ length: 100 }, (_, index) => ({
@@ -451,9 +452,21 @@ test.each([false, true])(
     const sidebar = chats.closest<HTMLElement>(".sidebar-body")!;
     let range = 4000;
     let position = 0;
+    let opening = false;
     Object.defineProperties(sidebar, {
       clientHeight: { get: () => 500 },
       scrollHeight: { get: () => 500 + range },
+      getAnimations: {
+        value: () =>
+          opening
+            ? [
+                {
+                  transitionProperty: "grid-template-rows",
+                  playState: "running",
+                },
+              ]
+            : [],
+      },
       scrollTop: {
         get: () => position,
         set: (value: number) => {
@@ -468,10 +481,20 @@ test.each([false, true])(
     range = 0;
     sidebar.scrollTop = 0;
     fireEvent.scroll(sidebar);
+    opening = true;
     fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
     await screen.findByRole("button", { name: "Collapse sidebar" });
     expect(sidebar.scrollTop).toBe(0);
-    if (userScrolls) fireEvent.wheel(sidebar, { deltaY: 40 });
+    if (userScrolls) {
+      fireEvent.wheel(sidebar, { deltaY: 40 });
+    } else {
+      // A busy WebView can still be animating after the nominal duration.
+      range = 900;
+      await act(async () => {
+        await new Promise((resolve) => window.setTimeout(resolve, 650));
+      });
+      expect(sidebar.scrollTop).toBe(0);
+    }
     range = 4000;
     if (userScrolls) {
       sidebar.scrollTop = 40;
@@ -480,7 +503,11 @@ test.each([false, true])(
     act(() => {
       for (const refresh of [...resize]) refresh();
     });
-    expect(sidebar.scrollTop).toBe(userScrolls ? 40 : 3254);
+    opening = false;
+    fireEvent.transitionEnd(sidebar);
+    await vi.waitFor(() =>
+      expect(sidebar.scrollTop).toBe(userScrolls ? 40 : 3254),
+    );
     expect(await screen.findByRole("button", { name: "Plan 99" })).toBeTruthy();
   },
 );

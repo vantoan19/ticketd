@@ -591,10 +591,17 @@ function reduce(state: State, action: Action): State {
     }
     case "discard": {
       const { view } = currentOf(state);
-      const keep = (step: Step) =>
-        step.view !== view || !action.unavailable(step.key);
-      const before = state.steps.slice(0, state.index).filter(keep);
-      const after = state.steps.slice(state.index + 1).filter(keep);
+      const keepSteps = (steps: Step[]) => {
+        const kept: Step[] = [];
+        for (const step of steps) {
+          if (step.view === view && action.unavailable(step.key)) continue;
+          const previous = kept.at(-1);
+          if (!previous || !samePlace(previous, step)) kept.push(step);
+        }
+        return kept;
+      };
+      const before = keepSteps(state.steps.slice(0, state.index));
+      const after = keepSteps(state.steps.slice(state.index + 1));
       const fallback = {
         view,
         key: action.key,

@@ -1,5 +1,3 @@
-import { spring } from "@/lib/motion-tokens";
-
 const scrollInput = ["wheel", "touchstart", "pointerdown", "keydown"];
 
 /** Wait until the returning sidebar can reach its saved position. */
@@ -8,43 +6,59 @@ export function restoreSidebarOffset(
   offset: number,
   settled: (top: number) => void,
 ): (() => void) | undefined {
-  body.scrollTop = offset;
-  if (Math.abs(body.scrollTop - offset) <= 1) return;
+  if (!offset || !folding()) {
+    body.scrollTop = offset;
+    if (Math.abs(body.scrollTop - offset) <= 1) return;
+  }
 
-  const wait =
+  let frame: number | undefined;
+  const resize =
     typeof ResizeObserver === "undefined"
       ? undefined
-      : new ResizeObserver(measure);
+      : new ResizeObserver(schedule);
   const content = body.querySelector(".sidebar-scroll");
-  if (content) wait?.observe(content);
-  wait?.observe(body);
+  if (content) resize?.observe(content);
+  resize?.observe(body);
+  const expand = new MutationObserver(schedule);
+  expand.observe(body, {
+    childList: true,
+    subtree: true,
+    attributeFilter: ["data-open"],
+  });
+  body.addEventListener("transitionend", schedule);
+  body.addEventListener("transitioncancel", schedule);
   for (const event of scrollInput)
     body.addEventListener(event, finish, { passive: true });
 
-  // FoldingGroup starts its grid transition on the next frame. If rows were
-  // removed during the visit, use the nearest reachable offset when it ends.
-  let deadline: number | undefined;
-  const frame = requestAnimationFrame(() => {
-    deadline = window.setTimeout(restore, spring("smooth").duration * 1000);
-    measure();
-  });
+  schedule();
   return stop;
 
-  function measure() {
-    const expanding = body
-      .getAnimations?.({ subtree: true })
-      .some(
-        (animation) =>
-          "transitionProperty" in animation &&
-          animation.transitionProperty === "grid-template-rows",
-      );
-    if (!expanding && body.scrollHeight - body.clientHeight + 1 >= offset)
-      restore();
+  function folding() {
+    // A returning list can be mounted closed before its transition starts.
+    return (
+      body.querySelector(
+        '.sidebar-group > [data-slot="expand"][data-open="false"] .sidebar-heading',
+      ) ||
+      body
+        .getAnimations?.({ subtree: true })
+        .some(
+          (animation) =>
+            "transitionProperty" in animation &&
+            animation.transitionProperty === "grid-template-rows" &&
+            animation.playState !== "finished" &&
+            animation.playState !== "idle",
+        )
+    );
   }
 
-  function restore() {
-    body.scrollTop = offset;
-    finish();
+  function schedule() {
+    frame ??= requestAnimationFrame(() => {
+      frame = undefined;
+      if (folding()) return;
+      // If records were removed while away, the browser clamps to the end.
+      body.scrollTop = offset;
+      finish();
+    });
   }
 
   function finish() {
@@ -53,9 +67,11 @@ export function restoreSidebarOffset(
   }
 
   function stop() {
-    wait?.disconnect();
-    cancelAnimationFrame(frame);
-    window.clearTimeout(deadline);
+    resize?.disconnect();
+    expand.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    body.removeEventListener("transitionend", schedule);
+    body.removeEventListener("transitioncancel", schedule);
     for (const event of scrollInput) body.removeEventListener(event, finish);
   }
 }
