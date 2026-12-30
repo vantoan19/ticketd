@@ -10,7 +10,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { NoteSentence, RestoreNotes } from "./note-receipt";
 import { WorkspaceEntityCard } from "./WorkspaceEntityCard";
-import { receiptLayout } from "./receipt-results";
+import { documentResultWords, receiptLayout } from "./receipt-results";
 import "./rich-blocks.css";
 
 /** A status change shows its new status's icon, as ticket history does. */
@@ -82,23 +82,21 @@ function DocumentRow({
   search: string | undefined;
 }) {
   const open = useContext(DocumentNavigation);
-  const name = change.gone
-    ? `${change.title}${goneWords(change.gone)}`
-    : change.title;
-  const title = <span className="chat-result-title">{name}</span>;
+  const words = documentResultWords(change);
+  const title = <span className="chat-result-title">{words.title}</span>;
   return (
     <div className="chat-result-document" data-chat-search={search}>
       <RecordLink
         variant="result"
         gone={Boolean(change.gone) || !open}
-        aria-label={`Open ${name}`}
+        aria-label={`Open ${words.title}`}
         onClick={() => open?.(change.document_id)}
       >
         <FileText size={16} aria-hidden />
-        <Tooltip content={name} overflowOnly>
+        <Tooltip content={words.title} overflowOnly>
           {title}
         </Tooltip>{" "}
-        <span className="chat-result-meta">Created</span>
+        <span className="chat-result-meta">{words.detail}</span>
       </RecordLink>
     </div>
   );
@@ -180,9 +178,7 @@ export function ReceiptRow({
             <div
               className="chat-result-ticket"
               key={card.reference}
-              data-chat-search={
-                ticketRowsReplaceReceipt ? card.search : undefined
-              }
+              data-chat-search={card.search}
             >
               <WorkspaceEntityCard
                 row

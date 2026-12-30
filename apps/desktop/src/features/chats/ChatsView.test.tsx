@@ -9076,7 +9076,7 @@ test("keeps Find and linked records keyboard accessible in the compact header", 
   ).toBeTruthy();
 });
 
-test("Find matches visible ticket result text instead of the replaced receipt sentence", async () => {
+test("Find matches visible ticket result text and the distinct folded history sentence", async () => {
   await open(
     one({ id: "ticket-receipt-find", title: "Review the limiter" }, [
       youSaid,
@@ -9115,8 +9115,55 @@ test("Find matches visible ticket result text instead of the replaced receipt se
     ).toBeTruthy();
   }
 
-  fireEvent.change(search, { target: { value: "Moved T-QA406 to In review" } });
-  expect(screen.getByText("No matches")).toBeTruthy();
+  const sentence = "Moved T-QA406 to In review";
+  fireEvent.change(search, { target: { value: sentence } });
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  expect(
+    conversation()
+      .getByRole("group", { name: "Changed T-QA406" })
+      .querySelector("[data-chat-active-match]")?.textContent,
+  ).toContain(sentence);
+});
+
+test("Find opens and marks the actual ticket title and update excerpt in mixed results", async () => {
+  await open(
+    one({ id: "mixed-result-find", title: "Review the queue" }, [
+      youSaid,
+      turnTiming("completed", "2026-11-10T10:00:30Z"),
+      inTurn({
+        id: "mixed-receipt",
+        at,
+        kind: "records",
+        changes: [
+          {
+            kind: "status",
+            reference: "T-QA407",
+            title: "Inspect the full backlog",
+            from: "In progress",
+            to: "In review",
+          },
+          {
+            kind: "update",
+            reference: "T-QA407",
+            excerpt: "Queue settings verified",
+          },
+        ],
+      }),
+    ]),
+  );
+
+  openMenu("Chat actions");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /Find in Chat/ }),
+  );
+  const search = await screen.findByRole("searchbox", { name: "Find in Chat" });
+  for (const text of ["Inspect the full backlog", "Queue settings verified"]) {
+    fireEvent.change(search, { target: { value: text } });
+    expect(screen.getByText("1 of 1")).toBeTruthy();
+    expect(
+      conversation().getByText(text).closest("[data-chat-active-match]"),
+    ).toBeTruthy();
+  }
 });
 
 test("finds folded Steps and messages, wraps with Enter and restores focus on Escape", async () => {

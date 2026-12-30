@@ -23,7 +23,12 @@ import {
   changeLine,
 } from "./model";
 import { isContextInjectionStep } from "./stretch";
-import { receiptLayout } from "./receipt-results";
+import {
+  documentResultWords,
+  linkedReceiptTicket,
+  receiptLayout,
+  ticketResultWords,
+} from "./receipt-results";
 import type { TranscriptDetail } from "./transcript-detail";
 
 export type ChatSearchMatch = {
@@ -79,7 +84,7 @@ export function visibleStepCount(rows: readonly TurnRow[]): number {
   ).length;
 }
 
-function recordText(change: RecordChange, includeArticle = true) {
+function recordText(change: RecordChange) {
   switch (change.kind) {
     case "status":
       return `Moved ${change.reference}${goneWords(change.gone)} to ${change.to_project_status?.name ?? change.to}`;
@@ -89,7 +94,7 @@ function recordText(change: RecordChange, includeArticle = true) {
     case "notes_rewritten":
       return changeLine(change);
     case "document":
-      return `Created ${includeArticle ? "the Document " : ""}${change.title}${goneWords(change.gone)}`;
+      return `Created the Document ${change.title}${goneWords(change.gone)}`;
   }
 }
 
@@ -168,7 +173,7 @@ export function findChatMatches(
       });
     }
     if (row.kind === "record") {
-      const text = recordText(row.change, true);
+      const text = recordText(row.change);
       const remaining = shownReceiptCounts?.get(text) ?? 0;
       if (remaining > 0) {
         shownReceiptCounts?.set(text, remaining - 1);
@@ -202,13 +207,56 @@ export function findChatMatches(
       const results = !turn.live
         ? receiptLayout(turn.changes, turn.key)
         : undefined;
+      const inlineReceipts =
+        results && !results.ticketRowsReplaceReceipt ? results.shown : [];
+      const documents = (results?.documents ?? []).map(({ change, search }) => {
+        const { title, detail } = documentResultWords(change);
+        return { change, search, text: `${title} ${detail}` };
+      });
+      const tickets = (results?.ticketCards ?? []).map((card) => {
+        const linked = linkedReceiptTicket(links, card.reference);
+        const { title, reference, detail } = ticketResultWords({
+          ...card,
+          title: card.title ?? linked?.title,
+          status: card.status ?? linked?.status,
+          projectStatus: card.status
+            ? card.projectStatus
+            : linked?.project_status,
+        });
+        return {
+          reference,
+          search: card.search,
+          text: `${title} ${reference}${detail ? ` ${detail}` : ""}`,
+        };
+      });
+
       const shownReceiptCounts = new Map<string, number>();
-      for (const { change } of [
-        ...(results?.shown ?? []),
-        ...(results?.documents ?? []),
-      ]) {
-        const key = recordText(change, true);
-        shownReceiptCounts.set(key, (shownReceiptCounts.get(key) ?? 0) + 1);
+      const deduplicate = (change: RecordChange, shown: string) => {
+        const history = recordText(change);
+        const occurrences = [...shown.matchAll(pattern)].length;
+        // Keep distinct historical phrases discoverable. Only skip the repeated match
+        // when this result exposes the same number of hits for the current query.
+        if (
+          occurrences > 0 &&
+          occurrences === [...history.matchAll(pattern)].length
+        ) {
+          shownReceiptCounts.set(
+            history,
+            (shownReceiptCounts.get(history) ?? 0) + 1,
+          );
+        }
+      };
+      for (const { change } of inlineReceipts)
+        deduplicate(change, recordText(change));
+      for (const { change, text } of documents) deduplicate(change, text);
+      if (results?.ticketRowsReplaceReceipt) {
+        for (const { change } of results.shown) {
+          if (change.kind !== "status") continue;
+          const card = tickets.find(
+            ({ reference }) => reference === change.reference,
+          );
+          if (card) deduplicate(change, card.text);
+        }
       }
       for (const block of turn.blocks) {
         if (block.kind === "stretch") {
@@ -228,36 +276,11 @@ export function findChatMatches(
           { anchor: turn.marker.id },
         );
       }
-      if (results) {
-        if (!results.ticketRowsReplaceReceipt) {
-          for (const { change, search } of results.shown) {
-            if (search) add(recordText(change, false), { anchor: search });
-          }
-        }
-        for (const { change, search } of results.documents) {
-          if (search)
-            add(`${change.title}${goneWords(change.gone)} Created`, {
-              anchor: search,
-            });
-        }
-        if (results.ticketRowsReplaceReceipt) {
-          for (const {
-            title,
-            reference,
-            summary,
-            search,
-          } of results.ticketCards) {
-            const linked = links.find(
-              (record) =>
-                record.kind === "ticket" && record.reference === reference,
-            );
-            const heading = (title ?? linked?.title)?.trim() || reference;
-            if (search)
-              add(`${heading} ${reference} ${summary ?? ""}`, {
-                anchor: search,
-              });
-          }
-        }
+      for (const { change, search } of inlineReceipts) {
+        if (search) add(recordText(change), { anchor: search });
+      }
+      for (const { search, text } of [...documents, ...tickets]) {
+        if (search) add(text, { anchor: search });
       }
     }
   }

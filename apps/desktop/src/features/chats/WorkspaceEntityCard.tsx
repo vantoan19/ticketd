@@ -14,6 +14,7 @@ import {
 } from "@/features/tabs/record-tab-navigation";
 import { useTicket } from "@/features/tickets/open-ticket/use-ticket";
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
+import { linkedReceiptTicket, ticketResultWords } from "./receipt-results";
 import "./rich-blocks.css";
 
 export type WorkspaceEntityCardProps = {
@@ -50,6 +51,14 @@ function WorkspaceEntityCardView({
   const goneSuffix = gone ? goneWords(gone).trim() : "";
 
   if (row) {
+    const words = ticketResultWords({
+      reference,
+      title,
+      status,
+      projectStatus,
+      summary,
+      gone,
+    });
     const body = (
       <>
         <StatusIcon
@@ -58,13 +67,13 @@ function WorkspaceEntityCardView({
           size={16}
           decorative
         />
-        <Tooltip content={resolvedTitle} overflowOnly>
-          <span className="chat-result-title">{resolvedTitle}</span>
+        <Tooltip content={words.title} overflowOnly>
+          <span className="chat-result-title">{words.title}</span>
         </Tooltip>{" "}
-        <span className="chat-result-meta">{reference}</span>{" "}
-        {(summary ?? projectStatus?.name ?? status ?? goneSuffix) && (
+        <span className="chat-result-meta">{words.reference}</span>{" "}
+        {words.detail && (
           <span className="chat-result-meta chat-result-status">
-            {goneSuffix || summary || projectStatus?.name || status}
+            {words.detail}
           </span>
         )}
       </>
@@ -172,12 +181,7 @@ function EnrichedWorkspaceEntityCard(props: WorkspaceEntityCardProps) {
 export function WorkspaceEntityCard(props: WorkspaceEntityCardProps) {
   const { links, trashed } = useContext(SentLinksContext);
   const hasReads = useContext(ReadsContext) !== null;
-  const linked = links.find(
-    (item) =>
-      item.kind === "ticket" &&
-      item.reference.toUpperCase() === props.reference.toUpperCase(),
-  );
-  const linkedTicket = linked?.kind === "ticket" ? linked : undefined;
+  const linkedTicket = linkedReceiptTicket(links, props.reference);
   const gone =
     props.gone ??
     (linkedTicket && trashed.includes(linkedTicket.id) ? "trashed" : undefined);
