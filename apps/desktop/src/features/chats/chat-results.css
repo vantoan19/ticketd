@@ -68,10 +68,6 @@
   flex: 1;
 }
 
-.chat-result-status {
-  max-width: 35%;
-}
-
 :is([data-chat-result-row], .chat-result-document > .ui-record-link) > svg {
   flex: none;
 }
@@ -118,28 +114,40 @@
   container: chat-ticket-results / inline-size;
 }
 
+[data-chat-results] [data-chat-result-row] {
+  display: var(--chat-ticket-result-layout, flex);
+  grid-template-columns: 16px auto minmax(0, 1fr);
+  row-gap: 0;
+}
+
+[data-chat-result-row] > svg {
+  grid-area: 1 / 1;
+}
+
+[data-chat-result-row] .chat-result-title {
+  grid-area: 1 / 2 / 2 / 4;
+}
+
+[data-chat-result-row] .chat-result-meta {
+  grid-area: 2 / 2;
+}
+
+[data-chat-result-row] .chat-result-status {
+  grid-area: 2 / 3;
+  max-width: var(--chat-ticket-result-status-width, 35%);
+}
+
+/* Stacked Chats give the title its own line even when the card has room. */
+@media (max-width: 780px) {
+  [data-chat-results] .rich-entity-list {
+    --chat-ticket-result-layout: grid;
+    --chat-ticket-result-status-width: none;
+  }
+}
+
 @container chat-ticket-results (max-width: 440px) {
   [data-chat-results] [data-chat-result-row] {
-    display: grid;
-    grid-template-columns: 16px auto minmax(0, 1fr);
-    column-gap: 10px;
-    row-gap: 0;
-  }
-
-  [data-chat-result-row] > svg {
-    grid-area: 1 / 1;
-  }
-
-  .chat-result-title {
-    grid-area: 1 / 2 / 2 / 4;
-  }
-
-  .chat-result-meta {
-    grid-area: 2 / 2;
-  }
-
-  .chat-result-status {
-    grid-area: 2 / 3;
-    max-width: none;
+    --chat-ticket-result-layout: grid;
+    --chat-ticket-result-status-width: none;
   }
 }
