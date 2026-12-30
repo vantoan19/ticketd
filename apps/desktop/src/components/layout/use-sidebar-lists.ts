@@ -21,7 +21,7 @@ function enterWorkspace(scope: symbol) {
 }
 
 /** A Workspace visit outlives the sidebar's rail, sheet and Settings. */
-export function useSidebarLists() {
+export function useSidebarLists(replacing = false) {
   const scope = useWorkspaceScope();
   const { sidebarPins } = usePreferences();
   const [visit, setVisit] = useState(() => enterWorkspace(scope));
@@ -55,8 +55,10 @@ export function useSidebarLists() {
     };
   }, [scope, attempt]);
 
-  const workspaceId = owner?.scope === scope ? owner.id : undefined;
-  const ownerFailure = owner?.scope === scope ? owner.failure : undefined;
+  // Settings can close before the replacement has caught up with the change token.
+  const activeOwner = !replacing && owner?.scope === scope ? owner : undefined;
+  const workspaceId = activeOwner?.id;
+  const ownerFailure = activeOwner?.failure;
   const pins = workspaceId ? sidebarPins[workspaceId] : undefined;
   const reveal = useCallback(
     (kind: SidebarListKind, selected: string | null) => {

@@ -20,6 +20,7 @@ import type { AgentRoute } from "@/features/agents/route";
 import type { Project } from "@/lib/api/client";
 import { plansClient } from "@/lib/api/plans";
 import { readWorkspaceId } from "@/lib/api/workspace-id";
+import { useWorkspaceScope } from "@/lib/workspace-change";
 import {
   rememberOpened,
   setPreference,
@@ -133,7 +134,9 @@ function mount(over: {
     has_projectless_tickets: over.projectless ?? false,
   };
   function DirectorySidebar() {
-    const lists = useSidebarLists();
+    const currentScope = useWorkspaceScope();
+    const [replacingScope, setReplacingScope] = useState<symbol>();
+    const lists = useSidebarLists(replacingScope === currentScope);
     const [activePlan, setActivePlan] = useState(navigation.plan);
     const planNavigation = useMemo(
       () => ({ ...navigation, plan: activePlan }),
@@ -150,7 +153,13 @@ function mount(over: {
     return (
       <>
         {over.loadProjects && (
-          <button type="button" onClick={() => void replaceWorkspace()}>
+          <button
+            type="button"
+            onClick={() => {
+              setReplacingScope(currentScope);
+              void replaceWorkspace();
+            }}
+          >
             Replace Workspace
           </button>
         )}
@@ -517,7 +526,8 @@ test("Personal Agents show two pins, five recents, the ninth unpinned selection 
   expect(group.queryByRole("button", { name: /Show/ })).toBeNull();
 });
 
-test("switching Workspaces waits for the new pin owner and starts with each group collapsed again", async () => {
+test("Workspace replacement hides old rows even when the change token is delayed and fails", async () => {
+  const token = deferred<void>();
   const owner = deferred<string>();
   const next = deferred<Project[]>();
   const oldProjects = Array.from({ length: 7 }, (_, i): Project => ({
@@ -539,7 +549,7 @@ test("switching Workspaces waits for the new pin owner and starts with each grou
     .mockReturnValueOnce(owner.promise);
   setSidebarPin("workspace", "projects", "p5", true);
   setSidebarPin("other", "projects", "p2", true);
-  mount({ loadProjects });
+  mount({ loadProjects, signal: fakeChangeSignal(() => token.promise) });
   const group = within(
     screen.getByRole("navigation", { name: "Project scopes" }),
   );
@@ -549,6 +559,11 @@ test("switching Workspaces waits for the new pin owner and starts with each grou
   expect(group.getByRole("button", { name: "Old Project 6" })).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Replace Workspace" }));
+  expect(group.queryAllByRole("button", { name: /Old Project/ })).toHaveLength(
+    0,
+  );
+  expect(loadProjects).toHaveBeenCalledTimes(1);
+  await act(async () => token.reject(new Error("Change token read failed")));
   await waitFor(() => expect(loadProjects).toHaveBeenCalledTimes(2));
   expect(group.queryByRole("button", { name: /Old Project/ })).toBeNull();
   await act(async () => next.resolve(newProjects));

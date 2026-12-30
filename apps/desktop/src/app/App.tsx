@@ -565,7 +565,10 @@ function AppContent() {
   const [todayWork, setTodayWork] = useState<{ reference: string }>();
   const workspaceReplaced = useReplaced();
   const workspaceScope = useWorkspaceScope();
-  const sidebarLists = useSidebarLists();
+  const [replacingSidebarScope, setReplacingSidebarScope] = useState<symbol>();
+  const sidebarLists = useSidebarLists(
+    replacingSidebarScope === workspaceScope,
+  );
   const [chatWorkspace, setChatWorkspace] = useState(0);
   const pageZoom = usePageZoom();
   useEffect(keepWebviewInStep, []);
@@ -1587,6 +1590,7 @@ function AppContent() {
   // selection, the opened pages and a failed bulk change describe the old one.
   // The report reloads the list through the shared version.
   const replaceWorkspace = async () => {
+    setReplacingSidebarScope(workspaceScope);
     setInboxPausedForEvidence(false);
     settingsEvidenceOrigin.current = null;
     setProjectSource(null);

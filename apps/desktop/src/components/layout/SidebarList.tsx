@@ -95,7 +95,7 @@ export function SidebarList<
   const waiting = firstHidden
     ? hidden.filter((entry) => entry.reviewCount).length
     : 0;
-  const failure = read.failure ?? lists.ownerFailure;
+  const failure = lists.workspaceId ? read.failure : lists.ownerFailure;
   const loading = !read.known || !lists.workspaceId;
   return (
     <nav aria-label={label} className="sidebar-nav">
@@ -105,7 +105,7 @@ export function SidebarList<
             <FailureAlert
               failure={failure}
               size="compact"
-              onRetry={read.failure ? read.retry : lists.retry}
+              onRetry={lists.workspaceId ? read.retry : lists.retry}
             />
           </SidebarMenuItem>
         )}
