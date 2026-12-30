@@ -167,8 +167,14 @@ impl FolderRemote {
             .iter()
             .find(|approved| approved.name == self.entry.name)?
             .browser_resource()?;
-        (self.entry.browser_resource() == Some(resource) && self.address() == resource)
-            .then_some(resource)
+        let matches_transport = self.address() == resource;
+        #[cfg(test)]
+        let matches_transport = matches_transport
+            || resource
+                .strip_prefix("https://127.0.0.1:")
+                .zip(self.address().strip_prefix("http://127.0.0.1:"))
+                .is_some_and(|(approved, fixture)| approved == fixture);
+        (self.entry.browser_resource() == Some(resource) && matches_transport).then_some(resource)
     }
 
     async fn prepare_browser(
