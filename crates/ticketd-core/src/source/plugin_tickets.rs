@@ -175,6 +175,8 @@ pub(in crate::source) struct PluginSource {
     pub(in crate::source) generation: uuid::Uuid,
     pub(in crate::source) approval: String,
     pub(in crate::source) server: ServerEntry,
+    pub(in crate::source) sign_in_target: String,
+    pub(super) recovery_server: [u8; 32],
     pub(in crate::source) provider: String,
     pub(in crate::source) name: String,
     place: String,
@@ -198,6 +200,8 @@ impl PluginSource {
             generation: plugin.generation,
             approval: plugin.approval_id(),
             server: server.clone(),
+            sign_in_target: plugin.ticket_sign_in_target(&server.name),
+            recovery_server: plugin.server_connection_fingerprint(server),
             provider: tickets.id.clone(),
             name: plugin.folder.display_name.clone(),
             place: tickets.place.clone(),
@@ -220,13 +224,57 @@ impl PluginSource {
         );
     }
 
-    pub(super) fn creation_tool(&self) -> Option<Tool> {
-        let tools = self
-            .registry
-            .cached_program_tools(&self.plugin, &self.server.name, &self.revision)
-            .ok()?;
+    pub(super) fn remember_saved_inventory(&self, source: &super::SavedSource, tools: &[Tool]) {
+        // Draft trials never populate a saved connection's cache. Only copy the
+        // reviewed inventory after the person has linked the sign-in.
+        let Ok(plugins) = self.registry.list() else {
+            return;
+        };
+        if let Some(plugin) = plugins.into_iter().find(|plugin| {
+            plugin.folder.name == self.plugin && plugin.generation == self.generation
+        }) {
+            let key = PluginRegistry::source_tool_cache_key(
+                &self.server.name,
+                &source.id,
+                &self.plain(&source.config),
+            );
+            self.registry.remember_program_tools(&plugin, &key, tools);
+        }
+    }
+
+    fn cached_tools(&self, connection: &str, settings: &ConfigValues) -> Vec<Tool> {
+        self.registry
+            .cached_source_program_tools(
+                &self.plugin,
+                &self.server.name,
+                (&self.revision, self.generation),
+                connection,
+                &self.plain(settings),
+            )
+            .unwrap_or_default()
+    }
+
+    pub(super) fn creation_tool(&self, connection: &str, settings: &ConfigValues) -> Option<Tool> {
+        let tools = self.cached_tools(connection, settings);
         check_tools(&tools).ok()?;
         tools.into_iter().find(|tool| tool.name == CREATE)
+    }
+
+    pub(super) fn cached_capabilities(
+        &self,
+        connection: &str,
+        settings: &ConfigValues,
+    ) -> impl Iterator<Item = Capability> {
+        let tools = self.cached_tools(connection, settings);
+        [
+            (CREATE, Capability::Publish),
+            (COMMENTS, Capability::Comments),
+        ]
+        .into_iter()
+        .filter_map(move |(name, capability)| {
+            (tools.iter().any(|tool| tool.name == name) && check_tools(&tools).is_ok())
+                .then_some(capability)
+        })
     }
 
     pub(super) fn plain(&self, settings: &ConfigValues) -> BTreeMap<String, String> {
@@ -300,11 +348,7 @@ impl PluginSource {
     }
 
     pub(super) fn sign_in(&self, by: Asking<'_>) -> Result<ProgramSignIn, SourceError> {
-        if !by.connection.plugin_owner_matches(&self.plugin) {
-            return Err(SourceError::Unavailable(
-                "This plugin cannot verify ownership of the saved connection. Remove it and connect again in Ticket sources.".into(),
-            ));
-        }
+        by.connection.verify_plugin_binding(self)?;
         let settings = self.plain(by.settings);
         for field in self
             .server
@@ -339,6 +383,7 @@ impl PluginSource {
             secrets,
             connection: by.connection.id.clone().unwrap_or_default(),
             source_current: by.connection.program_binding(),
+            borrowed: by.connection.borrowed_program_sign_in(),
         }
     }
 
@@ -347,6 +392,25 @@ impl PluginSource {
         sign_in: &ProgramSignIn,
         until: Option<Instant>,
     ) -> Result<Program, SourceError> {
+        if let Some(borrowed) = &sign_in.borrowed {
+            let trial = borrowed
+                .trial
+                .get_or_try_init(|| {
+                    self.registry.try_borrowed_ticket_program(
+                        (&self.plugin, &self.server.name),
+                        (&self.revision, self.generation),
+                        Given {
+                            settings: &sign_in.settings,
+                            secrets: &sign_in.secrets,
+                        },
+                        borrowed.current.clone(),
+                    )
+                })
+                .await
+                .map_err(start_error)?;
+            check_tools(&trial.program().tools())?;
+            return Ok(trial.program().clone());
+        }
         let deadline = Instant::now() + CALL_LIMIT;
         let program = self
             .registry
@@ -410,6 +474,9 @@ impl PluginSource {
         let task = async move {
             let until = preflight.as_ref().and_then(|send| send.deadline);
             let program = source.program(&sign_in, until).await?;
+            if tool == COMMENTS && !program.tools().iter().any(|tool| tool.name == COMMENTS) {
+                return Err(SourceError::Unsupported("comments"));
+            }
             decode(
                 tool,
                 call_ticket_read(&program, tool, input, preflight.as_ref()).await,
@@ -659,24 +726,13 @@ impl TicketSource for PluginSource {
                 },
             )))
             .collect();
-        let tools = self
-            .registry
-            .cached_program_tools(&self.plugin, &self.server.name, &self.revision)
-            .unwrap_or_default();
-        let mut capabilities = vec![Capability::Discover, Capability::Fetch];
-        if tools.iter().any(|tool| tool.name == CREATE) && check_tools(&tools).is_ok() {
-            capabilities.push(Capability::Publish);
-        }
-        if tools.iter().any(|tool| tool.name == COMMENTS) {
-            capabilities.push(Capability::Comments);
-        }
         Facts {
             description: SourceDescription {
                 descriptor: SourceDescriptor {
                     provider: self.provider.clone(),
                     name: self.name.clone(),
                     contract_version: super::CONTRACT_VERSION,
-                    capabilities,
+                    capabilities: vec![Capability::Discover, Capability::Fetch],
                     schema: ConfigSchema { fields },
                 },
                 presentation: SourcePresentation {
@@ -1144,7 +1200,7 @@ fn web_url(text: &str) -> Option<url::Url> {
     .then_some(url)
 }
 
-fn at_site(site: &str, id: &str) -> String {
+pub(super) fn at_site(site: &str, id: &str) -> String {
     // Delimit independently encoded components so neither the address
     // path nor an opaque tracker ID can impersonate the other.
     format!(
@@ -1197,6 +1253,7 @@ pub(super) struct ProgramSignIn {
     settings: BTreeMap<String, String>,
     secrets: BTreeMap<String, String>,
     connection: String,
+    borrowed: Option<std::sync::Arc<super::connection::BorrowedProgramSignIn>>,
     source_current: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 

@@ -440,15 +440,53 @@ fn program_sign_in_distinguishes_locked_and_removed_keys() {
     let pending = workspace.folder_connector_view(&updated, server).unwrap();
     assert!(pending.refresh_pending);
     assert_eq!(pending.status, PluginConnectorStatus::Unavailable);
-    let revision = workspace
-        .program_connector_revision(&updated, server)
+    let sign_in = workspace
+        .program_connector_sign_in(&updated, server)
         .unwrap();
+    // Even a connection that initially listed no tools has a reviewed inventory.
+    let first_read = FolderTool {
+        shape: ToolShape {
+            name: "first_read".into(),
+            kind: ToolKind::Read,
+            input: serde_json::json!({"type":"object"}),
+            output: None,
+        },
+        description: "Read a record".into(),
+    };
+    let connector = ConnectorId::from_plugin(&updated.folder, &server.name).unwrap();
+    let reviewed = crate::connector_calls::ReviewedConnectorTool::new(
+        connector.as_str(),
+        &first_read.shape.name,
+        &first_read.description,
+        ToolKind::Read,
+        &serde_json::json!({"input": first_read.shape.input, "output": first_read.shape.output}),
+    );
     workspace
-        .refresh_resumed_program_tools(&registry, &updated, server, revision, Vec::new())
+        .refresh_resumed_program_tools(
+            &registry,
+            &updated,
+            server,
+            &sign_in,
+            vec![first_read],
+            None,
+        )
         .unwrap();
+    drop(workspace);
+    let mut workspace = open(&path, &keychain);
+    let added = workspace
+        .connector_tool_setting(&reviewed)
+        .unwrap()
+        .unwrap();
+    assert_eq!(added.choice, crate::connector_calls::ToolChoice::Block);
+    assert_eq!(added.review.as_deref(), Some("new"));
     let refreshed = workspace.folder_connector_view(&updated, server).unwrap();
     assert!(!refreshed.refresh_pending);
     assert_eq!(refreshed.status, PluginConnectorStatus::Connected);
+    // An old Settings view may outlive both the update and the rebind.
+    assert!(matches!(
+        workspace.begin_folder_disconnect(&plugin, &plugin.folder.servers[0]),
+        Err(Error::ConnectorSignIn(ConnectorFailure::Changed))
+    ));
     let plugin = updated;
     let server = &plugin.folder.servers[0];
 
@@ -508,6 +546,7 @@ fn program_sign_in_distinguishes_locked_and_removed_keys() {
             BTreeMap::from([("API_TOKEN".into(), PLANTED.into())]),
         )
         .unwrap();
+    let disconnect = workspace.begin_folder_disconnect(&plugin, server).unwrap();
     let old_view = workspace.folder_connector_view(&plugin, server).unwrap();
     let path_for_replacement = path.clone();
     let keys_for_replacement = keychain.clone();
@@ -527,6 +566,18 @@ fn program_sign_in_distinguishes_locked_and_removed_keys() {
     let replaced = workspace.folder_connector_view(&plugin, server).unwrap();
     assert_eq!(replaced.status, PluginConnectorStatus::Connected);
     assert_ne!(replaced.binding_revision, old_view.binding_revision);
+    assert!(matches!(
+        workspace.complete_folder_disconnect(disconnect, &registry),
+        Err(Error::ConnectorSignIn(ConnectorFailure::Changed))
+    ));
+    assert_eq!(
+        workspace
+            .program_connector_sign_in(&plugin, server)
+            .unwrap()
+            .given()
+            .secrets["API_TOKEN"],
+        PLANTED
+    );
 
     keychain.entries.lock().unwrap().clear();
     assert!(matches!(
@@ -555,8 +606,9 @@ fn program_sign_in_distinguishes_locked_and_removed_keys() {
     let (update, _) = registry.prepare_update("program").unwrap();
     let updated = registry.add(update, &workspace).unwrap();
     let server = &updated.folder.servers[0];
+    let disconnect = workspace.begin_folder_disconnect(&updated, server).unwrap();
     workspace
-        .disconnect_folder_connector(&updated, server)
+        .complete_folder_disconnect(disconnect, &registry)
         .unwrap();
     drop(workspace);
     let mut workspace = open(&path, &keychain);
@@ -1341,7 +1393,9 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
         expected_fingerprint: None,
     };
     let store = || Ok(open(&root.path().join("workspace.sqlite3"), &keychain));
+    let turn_id = workspace.chat(&chat.id).unwrap().active_turn.unwrap().id;
     let caller = || PublicationCaller {
+        turn_id: Some(turn_id.clone()),
         participant_id: None,
         advice_lead_chat_id: None,
         chat_id: chat.id.clone(),
@@ -1709,8 +1763,9 @@ fn reconnect_retires_changed_tools_even_if_approval_was_interrupted() {
     let stale = workspace
         .resumed_folder_sign_in(updated.clone(), entry)
         .unwrap();
+    let disconnect = workspace.begin_folder_disconnect(&updated, entry).unwrap();
     workspace
-        .disconnect_folder_connector(&updated, entry)
+        .complete_folder_disconnect(disconnect, &plugins)
         .unwrap();
     assert!(
         workspace

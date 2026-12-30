@@ -580,8 +580,13 @@ while IFS= read -r request; do
         server/discover)
             printf '{"jsonrpc":"2.0","id":%s,"result":{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"ttlMs":0,"cacheScope":"private"}}\n' "$id";;
         tools/list)
+            if [ "$MODE" = "crash-inventory" ]; then exit 1; fi
             case "$request" in
                 *'"cursor":"next"'*)
+                    if [ "$MODE" = "stall-inventory" ]; then
+                        : > "$PLUGIN_DATA/inventory-stalled"
+                        continue
+                    fi
                     printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"second","inputSchema":{"type":"object"}}]}}\n' "$id";;
                 *)
                     printf '{"jsonrpc":"2.0","id":%s,"result":{"nextCursor":"next","tools":[{"name":"first","inputSchema":{"type":"object"}}]}}\n' "$id";;
@@ -590,6 +595,9 @@ while IFS= read -r request; do
             case "$MODE" in
                 crash) exit 1;;
                 hang) continue;;
+                hold)
+                    while [ ! -f "$PLUGIN_DATA/release-call" ]; do /bin/sleep 0.02; done
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[],"isError":false}}\n' "$id";;
                 partial)
                     printf '{"jsonrpc":"2.0","id":%s,"result":{"structuredContent":{"key":"%s","partial":true},"isError":false}}\n' "$id" "$TEST_KEY";;
 
@@ -668,6 +676,30 @@ fi
                     },
                 )
                 .await
+        }
+
+        fn save_sign_in(
+            &self,
+            workspace: &mut crate::Workspace,
+            mode: &str,
+        ) -> crate::connector_setup::ProgramConnectorSignIn {
+            let server = &self.approved.folder.servers[0];
+            let pending = workspace
+                .begin_program_connector_sign_in(
+                    self.approved.clone(),
+                    server,
+                    BTreeMap::from([
+                        ("MODE".into(), mode.into()),
+                        ("TEST_KEY".into(), "fixture-key".into()),
+                    ]),
+                )
+                .unwrap();
+            workspace
+                .complete_program_connector_sign_in(pending, &self.registry, Vec::new(), None)
+                .unwrap();
+            workspace
+                .program_connector_sign_in(&self.approved, server)
+                .unwrap()
         }
 
         fn observed(&self, file: &str) -> Vec<String> {
@@ -771,6 +803,61 @@ fi
     }
 
     #[tokio::test]
+    async fn an_approval_writer_does_not_end_an_in_flight_call() {
+        let fixture = Fixture::new();
+        let program = fixture.start(Purpose::Tools, "hold", "").await.unwrap();
+        let call = tokio::spawn(async move {
+            program
+                .call("first", Map::new(), Duration::from_secs(12))
+                .await
+        });
+        wait_for_method(&fixture, "tools/call").await;
+
+        // Hold the cross-process publication lock past its reader timeout.
+        let writer = fixture.registry.approved.lock_approvals(true).unwrap();
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        fs::write(fixture.data.join("release-call"), "").unwrap();
+        let result = call.await.unwrap();
+        drop(writer);
+        fixture.registry.end_all().await;
+
+        assert!(matches!(result, Ok(Answer::Result(_))));
+        assert_eq!(fixture.observed("starts").len(), 1);
+    }
+
+    #[test]
+    fn removing_after_reopen_reclaims_a_replacement_kept_for_a_running_program() {
+        let fixture = Fixture::new();
+        let workspace = approval_workspace(fixture._registry_root.path());
+        let old_package = fixture.approved.installed.parent().unwrap();
+        let lease = fixture
+            .registry
+            .approved
+            .lock_programs("local-program", false)
+            .unwrap();
+        let (update, _) = fixture.registry.prepare_update("local.program").unwrap();
+        let current = fixture.registry.add(update, &workspace).unwrap();
+        assert!(
+            old_package.exists(),
+            "the old process still leases its copy"
+        );
+        drop(lease);
+
+        let reopened =
+            ExtensionRegistry::new(fixture._registry_root.path().join("extensions")).plugins();
+        let preview = workspace
+            .preview_plugin_removal(&reopened, "local.program")
+            .unwrap();
+        workspace.remove_plugin(&reopened, &preview).unwrap();
+        assert!(!current.installed.exists());
+        assert!(
+            !old_package.exists(),
+            "removal should finish retired-package cleanup"
+        );
+        assert!(fixture.approved.origin.exists());
+    }
+
+    #[tokio::test]
     async fn one_approved_process_lists_all_pages_and_withholds_echoed_keys() {
         let fixture = Fixture::new();
         let (first, second) = tokio::join!(
@@ -834,6 +921,19 @@ fi
                 .await
                 .unwrap();
             assert_eq!(fixture.observed("starts").len(), 1);
+            let verified = fixture.registry.file_verifications();
+            for _ in 0..4 {
+                let reused = start().await.unwrap();
+                reused
+                    .call("first", Map::new(), Duration::from_secs(2))
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(
+                fixture.registry.file_verifications(),
+                verified,
+                "warm calls should keep using the verified index",
+            );
 
             let folder = if edit_origin {
                 &fixture.approved.origin
@@ -854,7 +954,7 @@ fi
                     .iter()
                     .filter(|method| *method == "tools/call")
                     .count(),
-                1
+                5
             );
             fixture.registry.end_all().await;
         }
@@ -967,6 +1067,21 @@ fi
             fixture.start(Purpose::Tools, "crash", "").await,
             Err(StartError::Crashed)
         ));
+        let mut workspace = approval_workspace(fixture._registry_root.path());
+        let sign_in = fixture.save_sign_in(&mut workspace, "healthy");
+        assert!(matches!(
+            fixture
+                .registry
+                .try_signed_in_program_at_approval(
+                    &fixture.approved,
+                    "server",
+                    Purpose::Tools,
+                    &sign_in,
+                )
+                .await,
+            Err(StartError::Crashed)
+        ));
+        assert_eq!(fixture.observed("starts").len(), 6);
         assert!(matches!(
             tickets
                 .call("first", Map::new(), Duration::from_secs(2))
@@ -999,6 +1114,314 @@ fi
     }
 
     #[tokio::test]
+    async fn saved_tools_and_ticket_diagnostics_pause_and_try_again_clears_both() {
+        let fixture = Fixture::new();
+        let mut workspace = approval_workspace(fixture._registry_root.path());
+        let sign_in = fixture.save_sign_in(&mut workspace, "crash");
+        for purpose in [Purpose::Tools, Purpose::Tickets] {
+            for _ in 0..5 {
+                let trial = fixture
+                    .registry
+                    .try_signed_in_program_at_approval(
+                        &fixture.approved,
+                        "server",
+                        purpose.clone(),
+                        &sign_in,
+                    )
+                    .await
+                    .unwrap();
+                assert!(matches!(
+                    trial
+                        .program()
+                        .call("first", Map::new(), Duration::from_secs(2))
+                        .await,
+                    Err(Fault::NoAnswer)
+                ));
+                trial.end().await.unwrap();
+            }
+            assert!(
+                fixture
+                    .registry
+                    .program_stopped("local.program", "server", purpose.clone())
+            );
+            assert!(matches!(
+                fixture
+                    .registry
+                    .try_signed_in_program_at_approval(
+                        &fixture.approved,
+                        "server",
+                        purpose,
+                        &sign_in,
+                    )
+                    .await,
+                Err(StartError::Crashed)
+            ));
+        }
+        assert!(matches!(
+            fixture
+                .registry
+                .signed_in_program_at_approval(&fixture.approved, "server", &sign_in)
+                .await,
+            Err(StartError::Crashed)
+        ));
+        assert_eq!(fixture.observed("starts").len(), 10);
+        fixture
+            .registry
+            .end("local.program", "server", Purpose::Tools)
+            .await;
+        for purpose in [Purpose::Tools, Purpose::Tickets] {
+            assert!(
+                !fixture
+                    .registry
+                    .program_stopped("local.program", "server", purpose.clone())
+            );
+            fixture
+                .registry
+                .try_signed_in_program_at_approval(&fixture.approved, "server", purpose, &sign_in)
+                .await
+                .unwrap()
+                .end()
+                .await
+                .unwrap();
+        }
+        assert_eq!(fixture.observed("starts").len(), 12);
+    }
+
+    #[tokio::test]
+    async fn unsaved_connect_crashes_do_not_pause_the_connector() {
+        let fixture = Fixture::new();
+        let server = &fixture.approved.folder.servers[0];
+        let mut workspace = approval_workspace(fixture._registry_root.path());
+        let unsaved = workspace
+            .begin_program_connector_sign_in(
+                fixture.approved.clone(),
+                server,
+                BTreeMap::from([
+                    ("MODE".into(), "crash-inventory".into()),
+                    ("TEST_KEY".into(), "fixture-key".into()),
+                ]),
+            )
+            .unwrap();
+        for _ in 0..6 {
+            assert!(matches!(
+                fixture
+                    .registry
+                    .try_pending_connector_program(&unsaved, Purpose::Tools)
+                    .await,
+                Err(StartError::NotStarted(_))
+            ));
+        }
+        assert!(
+            !fixture
+                .registry
+                .program_stopped("local.program", "server", Purpose::Tools)
+        );
+        let sign_in = fixture.save_sign_in(&mut workspace, "healthy");
+        let program = fixture
+            .registry
+            .signed_in_program_at_approval(&fixture.approved, "server", &sign_in)
+            .await
+            .unwrap();
+        assert_eq!(program.tools().len(), 2);
+        assert_eq!(fixture.observed("starts").len(), 7);
+        fixture.registry.end_all().await;
+    }
+
+    #[tokio::test]
+    async fn stale_sign_in_start_keeps_the_new_sign_ins_process() {
+        let fixture = Fixture::new();
+        let mut workspace = approval_workspace(fixture._registry_root.path());
+        let old = fixture.save_sign_in(&mut workspace, "old");
+        let current = fixture.save_sign_in(&mut workspace, "current");
+        let program = fixture
+            .registry
+            .signed_in_program_at_approval(&fixture.approved, "server", &current)
+            .await
+            .unwrap();
+        let pids = fixture.observed("starts");
+        assert_eq!(pids.len(), 1);
+        assert!(
+            fixture
+                .registry
+                .signed_in_program_at_approval(&fixture.approved, "server", &old)
+                .await
+                .is_err()
+        );
+        assert!(
+            program
+                .call("first", Map::new(), Duration::from_secs(2))
+                .await
+                .is_ok()
+        );
+        fixture
+            .registry
+            .signed_in_program_at_approval(&fixture.approved, "server", &current)
+            .await
+            .unwrap();
+        assert_eq!(fixture.observed("starts"), pids);
+        fixture.registry.end_all().await;
+    }
+
+    #[tokio::test]
+    async fn disconnect_drains_stalled_diagnostics_and_keeps_the_saved_ticket_source() {
+        let fixture = Fixture::new();
+        let server = &fixture.approved.folder.servers[0];
+        let mut workspace = approval_workspace(fixture._registry_root.path());
+        let sign_in = fixture.save_sign_in(&mut workspace, "hang");
+        let tools = fixture
+            .registry
+            .try_signed_in_program_at_approval(
+                &fixture.approved,
+                "server",
+                Purpose::Tools,
+                &sign_in,
+            )
+            .await
+            .unwrap();
+        let tickets = fixture
+            .registry
+            .try_signed_in_program_at_approval(
+                &fixture.approved,
+                "server",
+                Purpose::Tickets,
+                &sign_in,
+            )
+            .await
+            .unwrap();
+        let independently_saved = fixture
+            .start(Purpose::TicketSource("saved-source".into()), "", "")
+            .await
+            .unwrap();
+        let program = tickets.program().clone();
+        let sample = tokio::spawn(async move {
+            program
+                .call("first", Map::new(), Duration::from_secs(10))
+                .await
+        });
+        wait_for_method(&fixture, "tools/call").await;
+
+        let retired = fixture
+            .registry
+            .retire_connector_programs("local.program", "server")
+            .unwrap();
+        let pids = fixture.observed("starts");
+        assert_eq!(pids.len(), 3);
+        for pid in &pids[..2] {
+            assert_process_exit(pid);
+        }
+        assert!(
+            fixture
+                .registry
+                .signed_in_program_at_approval(&fixture.approved, "server", &sign_in)
+                .await
+                .is_err()
+        );
+        let disconnect = workspace
+            .begin_folder_disconnect(&fixture.approved, server)
+            .unwrap();
+        workspace
+            .complete_folder_disconnect(disconnect, &fixture.registry)
+            .unwrap();
+        drop(retired);
+        assert!(matches!(sample.await.unwrap(), Err(Fault::NoAnswer)));
+        assert!(
+            fixture
+                .registry
+                .try_signed_in_program_at_approval(
+                    &fixture.approved,
+                    "server",
+                    Purpose::Tools,
+                    &sign_in
+                )
+                .await
+                .is_err()
+        );
+        assert_eq!(fixture.observed("starts"), pids);
+        assert!(matches!(
+            independently_saved
+                .call("first", Map::new(), Duration::from_secs(2))
+                .await,
+            Ok(Answer::Result(_))
+        ));
+        drop((tools, tickets));
+        fixture.registry.end_all().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "subprocess for replacing_a_plugin_retires_inventory_in_another_host"]
+    async fn start_inventory_in_separate_host() {
+        let root = std::env::var_os("TICKETD_PLUGIN_INVENTORY_FIXTURE").unwrap();
+        let registry = ExtensionRegistry::new(PathBuf::from(root).join("extensions")).plugins();
+        let approved = registry.list().unwrap().pop().unwrap();
+        let result = registry
+            .program_at_approval(
+                &approved,
+                "server",
+                Purpose::Tools,
+                Given {
+                    settings: &BTreeMap::from([("MODE".into(), "stall-inventory".into())]),
+                    secrets: &BTreeMap::new(),
+                },
+            )
+            .await;
+        assert!(matches!(result, Err(StartError::NotApproved)));
+    }
+
+    #[tokio::test]
+    async fn replacing_a_plugin_retires_inventory_in_another_host() {
+        let fixture = Fixture::new();
+        let mut host = tokio::process::Command::new(std::env::current_exe().unwrap());
+        host.args([
+            "--exact",
+            "--ignored",
+            "plugins::tests::programs::start_inventory_in_separate_host",
+        ])
+        .env(
+            "TICKETD_PLUGIN_INVENTORY_FIXTURE",
+            fixture._registry_root.path(),
+        )
+        .kill_on_drop(true);
+        let mut host = host.spawn().unwrap();
+        let stalled = fixture.data.join("inventory-stalled");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !stalled.is_file() {
+                assert!(host.try_wait().unwrap().is_none());
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        fs::write(
+            fixture.approved.origin.join("server"),
+            FIXTURE.replace("safe", "updated"),
+        )
+        .unwrap();
+        let (staged, _) = fixture.registry.prepare_update("local.program").unwrap();
+        fixture
+            .registry
+            .add(staged, &approval_workspace(fixture._registry_root.path()))
+            .unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(2), host.wait())
+            .await
+            .expect("the other host should observe retirement during inventory")
+            .unwrap();
+        assert!(status.success());
+        assert_process_exit(&fixture.observed("starts")[0]);
+    }
+
+    fn assert_process_exit(pid: &str) {
+        assert!(
+            !std::process::Command::new("/bin/kill")
+                .args(["-0", pid])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success(),
+            "plugin process {pid} is still running"
+        );
+    }
+
+    #[tokio::test]
     async fn program_caches_are_allowed_but_a_same_size_change_to_an_approved_file_blocks_restart()
     {
         let fixture = Fixture::new();
@@ -1015,10 +1438,8 @@ fi
 
     async fn wait_for_method(fixture: &Fixture, method: &str) {
         tokio::time::timeout(Duration::from_secs(3), async {
-            while !fixture
-                .observed("methods")
-                .iter()
-                .any(|actual| actual == method)
+            while !fs::read_to_string(fixture.data.join("methods"))
+                .is_ok_and(|recorded| recorded.lines().any(|actual| actual == method))
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -1059,6 +1480,45 @@ fn folder_check_isolates_damaged_approvals() {
     );
     assert!(!registry.has_approved_folder(offline.path()).unwrap());
     assert!(registry.has_approved_folder(damaged.path()).is_err());
+}
+
+#[test]
+fn reopening_reclaims_owned_orphans_and_keeps_live_plugin_copies() {
+    use super::store::{PLUGIN_COPY_MARKER, PLUGIN_STAGE_PREFIX};
+
+    let origin = folder(
+        "local.recovery",
+        r#""fixture":{"type":"stdio","command":"node"}"#,
+    );
+    let device = tempfile::tempdir().unwrap();
+    let extension_root = device.path().join("extensions");
+    let registry = ExtensionRegistry::new(extension_root.clone()).plugins();
+    let active_review = registry.prepare(origin.path()).unwrap();
+    let root = registry.approved.registry_dir().unwrap();
+    let stage = root.join(format!("{PLUGIN_STAGE_PREFIX}{}", uuid::Uuid::new_v4()));
+    let unpublished = root.join(uuid::Uuid::new_v4().to_string());
+    let unrelated = root.join(uuid::Uuid::new_v4().to_string());
+    for path in [&stage, &unpublished, &unrelated] {
+        fs::create_dir(path).unwrap();
+    }
+    for path in [&stage, &unpublished] {
+        fs::File::create(path.join(PLUGIN_COPY_MARKER)).unwrap();
+    }
+
+    let reopened = ExtensionRegistry::new(extension_root).plugins();
+    assert!(reopened.look().unwrap().is_empty());
+    assert!(!stage.exists());
+    assert!(!unpublished.exists());
+    assert!(unrelated.exists());
+
+    let approved = registry
+        .add(active_review, &approval_workspace(device.path()))
+        .unwrap();
+    assert_eq!(
+        reopened.look().unwrap()[0].approval_id(),
+        approved.approval_id()
+    );
+    assert!(approved.installed.exists());
 }
 
 #[test]

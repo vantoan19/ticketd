@@ -228,6 +228,7 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
             participant_id: None,
             run_id: None,
             agent_id: None,
+            turn_id: Some("test-turn".into()),
             advice_lead_chat_id: None,
         },
         while_current: Arc::new(|effect| {

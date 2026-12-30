@@ -67,14 +67,7 @@ impl PublicationCommand {
     }
 }
 
-/// Values supplied by the host after authenticating the Harness session.
-pub struct PublicationCaller {
-    pub chat_id: String,
-    pub participant_id: Option<String>,
-    pub advice_lead_chat_id: Option<String>,
-    pub run_id: Option<String>,
-    pub agent_id: Option<String>,
-}
+pub use crate::app_channel::AppCaller as PublicationCaller;
 
 pub struct PublicationStart {
     pub publication: CommandPublication,
@@ -324,7 +317,10 @@ impl Workspace {
             return Err(not_sent(USE_WINDOW).into());
         }
         let chat = self.chat(&caller.chat_id)?;
-        let Some(turn) = chat.active_turn.filter(|_| !chat.trashed) else {
+        let Some(turn) = chat
+            .active_turn
+            .filter(|turn| !chat.trashed && caller.turn_id.as_deref() == Some(turn.id.as_str()))
+        else {
             return Err(not_sent(USE_WINDOW).into());
         };
         let generation = self.chat_change_cursor()?.0;
@@ -540,9 +536,22 @@ impl CommandPublication {
 
     pub fn publish<W: std::borrow::BorrowMut<Workspace>>(
         self,
+        open: impl FnMut() -> Result<W, Error>,
+        engine: &Engine,
+        stopping: impl Fn() -> bool,
+        while_current: impl Fn(&mut dyn FnMut()) -> bool + Send + Sync + 'static,
+    ) -> Result<PublishOutcome, Error> {
+        self.publish_with_completion_grace(open, engine, &stopping, &stopping, while_current)
+    }
+
+    /// Stop joining or admitting publications immediately. An already received
+    /// outcome can retry a busy terminal save throughout the desktop's grace.
+    pub fn publish_with_completion_grace<W: std::borrow::BorrowMut<Workspace>>(
+        self,
         mut open: impl FnMut() -> Result<W, Error>,
         engine: &Engine,
         stopping: impl Fn() -> bool,
+        completion_grace_expired: impl Fn() -> bool,
         while_current: impl Fn(&mut dyn FnMut()) -> bool + Send + Sync + 'static,
     ) -> Result<PublishOutcome, Error> {
         if self.joined {
@@ -604,8 +613,13 @@ impl CommandPublication {
                 next: "Review the ticket in ticketd.",
             },
         };
-        let receipt =
-            crate::connector_calls::save_change_outcome(open, stopping, call.id, &call.owner, end);
+        let receipt = crate::connector_calls::save_change_outcome(
+            open,
+            completion_grace_expired,
+            call.id,
+            &call.owner,
+            end,
+        );
         match (result, receipt) {
             (
                 Err(Error::Publication(PublicationError::Unresolved {

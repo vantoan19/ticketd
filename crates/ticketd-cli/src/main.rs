@@ -4992,12 +4992,14 @@ fn source_command(
                         saved: None,
                     });
                 } else {
-                    sources.extend(connections.into_iter().map(|saved| output::SourceListing {
-                        development: registry.is_development(&description.descriptor.provider),
-                        unavailable: false,
-                        source: description.clone(),
-                        saved: Some(saved),
-                    }));
+                    for saved in connections {
+                        sources.push(output::SourceListing {
+                            development: registry.is_development(&description.descriptor.provider),
+                            unavailable: false,
+                            source: engine.saved_description(saved)?,
+                            saved: Some(saved),
+                        });
+                    }
                 }
             }
             for source in &saved {

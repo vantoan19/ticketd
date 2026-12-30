@@ -317,18 +317,15 @@ impl Workspace {
                 params![call.turn_id, call.owner.chat_id],
                 |row| row.get(0),
             )?;
-            if !active_turn {
-                return Ok(ChangeStart::Unavailable);
-            }
-
             let previous: Option<(String, String)> = db.query_row(
                 "SELECT id, state FROM connector_calls
                  WHERE kind <> 'read' AND chat_id = ?1 AND run_id IS ?2
                    AND generation = ?3 AND fingerprint = ?4
-                   AND (state IN ('waiting','sending') OR (NOT ?5 AND turn_id = ?6))
+                   AND ((state IN ('waiting','sending') AND (?7 OR turn_id = ?6))
+                        OR (NOT ?5 AND turn_id = ?6))
                  ORDER BY state IN ('waiting','sending') DESC, rowid DESC LIMIT 1",
                 params![call.owner.chat_id, call.owner.run_id, call.owner.generation,
-                        call.fingerprint, call.again, call.turn_id],
+                        call.fingerprint, call.again, call.turn_id, active_turn],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             ).optional()?;
             if let Some((previous, state)) = previous
@@ -336,6 +333,10 @@ impl Workspace {
             {
                 db.execute("INSERT INTO connector_call_aliases VALUES (?1, ?2)", params![id, previous])?;
                 return Ok(ChangeStart::Reused);
+            }
+
+            if !active_turn {
+                return Ok(ChangeStart::Unavailable);
             }
 
             db.execute(
@@ -704,9 +705,9 @@ fn automation_allowed(
     automation::allowed(db, &call.owner.chat_id, run, agent, key)
 }
 
-/// Names and keys in Linear's MCP input are not stable team IDs. When either
-/// side is unresolved it could denote the same team as any earlier create.
-/// Read the original place too, including calls recorded before normalization.
+/// A folder server's place is a display label, which may change across an
+/// approved update. Its connector and tool identify the history even for older
+/// calls. Linear can distinguish places when both inputs are stable UUIDs.
 fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, Error> {
     use crate::connector_setup::{LINEAR_CREATE_ISSUE, PluginConnectorId};
     let linear_aliased = call.connector == PluginConnectorId::Linear.as_str()
@@ -714,6 +715,7 @@ fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, E
             call.tool.as_str(),
             LINEAR_CREATE_ISSUE | "update_issue" | "create_comment"
         );
+    let folder = call.connector.starts_with("plugin:");
     let mut query = db.prepare_cached(
         "SELECT id, place FROM connector_calls
          WHERE connector = ?1 AND tool = ?5 AND (place = ?2 OR ?4) AND id <> ?3
@@ -724,14 +726,15 @@ fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, E
         call.connector,
         call.place,
         call.id.to_string(),
-        linear_aliased,
+        folder || linear_aliased,
         call.tool
     ])?;
     while let Some(row) = rows.next()? {
-        let previous = row.get::<_, String>(1)?;
         // UUIDs distinguish known places. Human-readable aliases and old
         // connector-wide place names may still refer to the same issue or team.
-        if previous != call.place
+        if linear_aliased
+            && let Some(previous) = row.get::<_, Option<String>>(1)?
+            && previous != call.place
             && let (Ok(left), Ok(right)) =
                 (Uuid::parse_str(&previous), Uuid::parse_str(&call.place))
             && left != right

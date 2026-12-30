@@ -372,6 +372,49 @@ fn disconnect_removes_the_sign_in_before_revoking_its_registered_client_token() 
 }
 
 #[test]
+fn disconnect_during_renewal_revokes_the_replacement_grant() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.ticketd");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&path, &keychain);
+    let server = OAuthServer::new();
+    install(&mut workspace, &server, Some(1));
+    let credentials = workspace.linear_credentials(server.address).unwrap();
+    std::thread::scope(|scope| {
+        let (entered, waiting) = std::sync::mpsc::channel();
+        let fixture = &server;
+        let provider = scope.spawn(move || {
+            fixture.reply_after(
+                200,
+                &format!(
+                    r#"{{"access_token":"{NEW_ACCESS}","token_type":"Bearer","refresh_token":"{NEW_REFRESH}","expires_in":3600}}"#
+                ),
+                || {
+                    entered.send(()).unwrap();
+                    // Hold the rotation past the ordinary two-second cleanup lock budget.
+                    std::thread::sleep(Duration::from_millis(2300));
+                },
+            )
+        });
+        let renewing = scope.spawn(|| credentials.read());
+        waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (connection, revoke) = workspace
+            .disconnect_plugin_connector_with_grant(PluginConnectorId::Linear)
+            .unwrap();
+        assert_eq!(connection.status, PluginConnectorStatus::Disconnected);
+        assert_eq!(provider.join().unwrap().1["refresh_token"], OLD_REFRESH);
+        let _ = renewing.join().unwrap();
+        assert!(keychain.entries.lock().unwrap().is_empty());
+        let revoke = revoke.unwrap();
+        let revocation = scope.spawn(|| server.reply(200, "{}"));
+        revoke.revoke();
+        let (line, form) = revocation.join().unwrap();
+        assert_eq!(line, "POST /revoke HTTP/1.1\r\n");
+        assert_eq!(form["token"], NEW_REFRESH);
+    });
+}
+
+#[test]
 fn disconnecting_a_client_without_revocation_only_unlinks_locally() {
     let directory = tempfile::tempdir().unwrap();
     let keychain = Arc::new(MemoryKeychain::default());

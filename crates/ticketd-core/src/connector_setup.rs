@@ -6,7 +6,10 @@ mod credentials;
 pub(crate) use credentials::BINDING_UNAVAILABLE;
 mod folder;
 mod program;
-pub use folder::{CheckedFolderSignIn, FolderConnectorView, FolderTool, PendingFolderSignIn};
+pub use folder::{
+    CheckedFolderSignIn, FolderConnectorView, FolderTool, PendingFolderDisconnect,
+    PendingFolderSignIn,
+};
 pub(crate) use program::SharedProgramOrigin;
 pub use program::{PendingProgramSignIn, ProgramAccount, ProgramConnectorSignIn};
 mod linear_tools;
@@ -494,6 +497,8 @@ pub enum ConnectorFailure {
     KeychainLocked(&'static str),
     #[error("Sign in again in Settings → Plugins.")]
     ProgramKeyMissing,
+    #[error("The plugin reported a different account. Sign in again in Settings → Plugins.")]
+    ProgramAccountChanged,
     #[error("{0}")]
     KeychainUnavailable(&'static str),
 }
@@ -510,7 +515,7 @@ impl ConnectorFailure {
             Self::LinearPublicationUnavailable => "linear_publication_unavailable",
             Self::Damaged => "connector_damaged",
             Self::KeychainLocked(_) => "keychain_locked",
-            Self::ProgramKeyMissing => "sign_in_again",
+            Self::ProgramKeyMissing | Self::ProgramAccountChanged => "sign_in_again",
             Self::KeychainUnavailable(_) => "keychain_unavailable",
         }
     }
@@ -889,20 +894,6 @@ impl Workspace {
         if storage::read(&self.connection, &id)? != before {
             return Err(ConnectorFailure::Changed.into());
         }
-        let workspace = connector_workspace_path(&self.connection)?;
-        let entry = before
-            .reference
-            .filter(|_| before.browser)
-            .and_then(|reference| {
-                keys::lock_entry(&workspace, reference, Duration::from_secs(2))
-                    .ok()
-                    .map(|guard| (guard, reference))
-            });
-        let revoke = entry.as_ref().and_then(|(_, reference)| {
-            let value = self.keys.read(*reference).ok()?;
-            let grant = StoredBrowserGrant::parse(&value).ok()?.grant;
-            BrowserRevocation::new(before.address.clone()?, grant)
-        });
         let connector = self.keys.unlink_with(&self.connection, |tx| {
             let current = storage::read(tx, &id)?;
             if current != before {
@@ -935,8 +926,16 @@ impl Workspace {
                 current.reference.into_iter().collect(),
             ))
         })?;
-        drop(entry);
-        self.keys.clean_pending(&self.connection);
+        let revoke = self
+            .keys
+            .clean_pending_for_disconnect(
+                &self.connection,
+                before.reference.filter(|_| before.browser),
+            )
+            .and_then(|value| {
+                let grant = StoredBrowserGrant::parse(value.expose()).ok()?.grant;
+                BrowserRevocation::new(before.address?, grant)
+            });
         Ok((connector, revoke))
     }
 }

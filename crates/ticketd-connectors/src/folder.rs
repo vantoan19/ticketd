@@ -9,9 +9,9 @@ use ticketd_core::{
     connector_setup::{
         BrowserGrant, BrowserSignInError, CheckedFolderSignIn, ConnectorCredential,
         ConnectorCredentialError, ConnectorFailure, ConnectorId, FolderTool, PendingFolderSignIn,
-        ToolKind, ToolShape,
+        ProgramConnectorSignIn, ToolKind, ToolShape,
     },
-    plugins::{ApprovedPlugin, Given, PluginRegistry, Program, Purpose, ServerEntry, StartError},
+    plugins::{ApprovedPlugin, PluginRegistry, Program, Purpose, ServerEntry, StartError},
 };
 
 use crate::{
@@ -259,19 +259,22 @@ impl FolderRemote {
         (&self.plugin, &self.entry)
     }
 
-    pub(crate) async fn open_program(&self, given: Given<'_>) -> Result<Program, StartError> {
+    pub(crate) async fn open_program(
+        &self,
+        sign_in: &ProgramConnectorSignIn,
+    ) -> Result<Program, StartError> {
         self.registry
-            .program_at_approval(&self.plugin, &self.entry.name, Purpose::Tools, given)
+            .signed_in_program_at_approval(&self.plugin, &self.entry.name, sign_in)
             .await
     }
 
     pub(crate) async fn check_trial(
         &self,
         purpose: Purpose,
-        given: Given<'_>,
+        sign_in: &ProgramConnectorSignIn,
     ) -> Result<ticketd_core::plugins::ProgramTrial, StartError> {
         self.registry
-            .try_program_at_approval(&self.plugin, &self.entry.name, purpose, given)
+            .try_signed_in_program_at_approval(&self.plugin, &self.entry.name, purpose, sign_in)
             .await
     }
 
@@ -1189,6 +1192,7 @@ mod tests {
                         participant_id: None,
                         run_id: None,
                         agent_id: None,
+                        turn_id: None,
                         advice_lead_chat_id: None,
                     },
                     change_approval: None,
@@ -1383,6 +1387,7 @@ mod tests {
                             participant_id: None,
                             run_id: None,
                             agent_id: None,
+                            turn_id: None,
                             advice_lead_chat_id: None,
                         },
                         change_approval: None,

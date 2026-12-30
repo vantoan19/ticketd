@@ -54,6 +54,17 @@ pub struct CallerClaims {
     pub agent_id: Option<String>,
 }
 
+/// Authenticated identity supplied by the host, separate from wire claims.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppCaller {
+    pub chat_id: String,
+    pub participant_id: Option<String>,
+    pub run_id: Option<String>,
+    pub agent_id: Option<String>,
+    pub advice_lead_chat_id: Option<String>,
+    pub turn_id: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppCommand {

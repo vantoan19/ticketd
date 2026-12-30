@@ -27,7 +27,28 @@ pub(crate) struct UnattendedChat {
     pub(crate) turn_id: OnceLock<String>,
     pub(crate) ending: OnceLock<ObservedEnd>,
     connector_denial: watch::Sender<Option<String>>,
+    connector_work: watch::Sender<ConnectorWork>,
     shutdown_save: OnceLock<watch::Receiver<ShutdownSave>>,
+}
+
+#[derive(Default)]
+struct ConnectorWork {
+    active: usize,
+    closing: bool,
+    last_finished: Option<Instant>,
+}
+
+/// Keeps an Automation step open until this command and its detached work settle.
+#[must_use]
+pub struct UnattendedConnector(watch::Sender<ConnectorWork>);
+
+impl Drop for UnattendedConnector {
+    fn drop(&mut self) {
+        self.0.send_modify(|work| {
+            work.active -= 1;
+            work.last_finished = Some(Instant::now());
+        });
+    }
 }
 
 /// The first terminal observation of this registration's Turn, fenced by its
@@ -54,8 +75,17 @@ impl UnattendedChat {
             turn_id: OnceLock::new(),
             ending: OnceLock::new(),
             connector_denial: watch::channel(None).0,
+            connector_work: watch::channel(ConnectorWork::default()).0,
             shutdown_save: OnceLock::new(),
         })
+    }
+
+    fn close_connector_admission(&self) {
+        self.connector_work.send_if_modified(|work| {
+            let changed = !work.closing;
+            work.closing = true;
+            changed
+        });
     }
 
     pub(crate) fn begin_shutdown_save(&self) -> ShutdownSaveSender {
@@ -112,6 +142,37 @@ pub enum TurnEnd {
 }
 
 impl ChatHost {
+    pub fn track_unattended_connector(
+        &self,
+        admission: &crate::CallerAdmission,
+    ) -> Result<Option<UnattendedConnector>, crate::CallerError> {
+        use crate::CallerError::Inactive;
+
+        let identity = admission.identity();
+        let Some(run) = identity.run_id.as_deref() else {
+            return Ok(None);
+        };
+        let current = self.settings(&identity.chat_id).ok_or(Inactive)?;
+        if current.settings.run_id != run
+            || Some(current.settings.agent.as_str()) != identity.agent_id.as_deref()
+        {
+            return Err(Inactive);
+        }
+        let tracked = admission.with_admission(|| {
+            current.connector_work.send_if_modified(|work| {
+                if work.closing {
+                    return false;
+                }
+                work.active += 1;
+                true
+            })
+        })?;
+        if !tracked {
+            return Err(Inactive);
+        }
+        Ok(Some(UnattendedConnector(current.connector_work.clone())))
+    }
+
     /// A connector refusal is a tool denial even when a Harness treats a failed
     /// ticketd command as an ordinary command result.
     pub fn refuse_unattended_connector(&self, admission: &crate::CallerAdmission, detail: String) {
@@ -124,7 +185,7 @@ impl ChatHost {
             return;
         };
         if current.settings.run_id == run && current.settings.agent == agent {
-            let _ = admission.with_admission(|| {
+            let _ = admission.with_original_stops(|| {
                 current.connector_denial.send_if_modified(|denial| {
                     if denial.is_some() {
                         return false;
@@ -200,6 +261,7 @@ impl ChatHost {
         let mut changed = self.listen(chat_id);
         let mut turned_off = unattended.turned_off.subscribe();
         let mut connector_denial = unattended.connector_denial.subscribe();
+        let mut connector_work = unattended.connector_work.subscribe();
         let routing = chat_id.to_owned();
         let owner = unattended.clone();
         let Some(agent) = self
@@ -235,11 +297,8 @@ impl ChatHost {
                 if let Some(detail) = connector_denial.borrow().clone() {
                     return Ok(TurnEnd::ToolDenied { detail });
                 }
-                if agent.is_closed() {
-                    let reason = self.serving().err();
-                    return Ok(TurnEnd::Stopped(reason.as_ref().and_then(StopReason::of)));
-                }
                 let observed = unattended.ending.get();
+                let mut settling_connectors = false;
                 if let Some(observed) = observed {
                     if observed.at > deadline {
                         return Ok(TurnEnd::TimeLimitReached);
@@ -249,8 +308,33 @@ impl ChatHost {
                         .get()
                         .is_some_and(|position| confirmations.borrow().committed >= *position)
                     {
-                        return Ok(recorded_end(observed.ending.clone()));
+                        let end = recorded_end(observed.ending.clone());
+                        if end != TurnEnd::Finished {
+                            return Ok(end);
+                        }
+                        // Checking outstanding work and closing admission share
+                        // one lock, so a new command cannot race a successful step.
+                        unattended.close_connector_admission();
+                        let work = connector_work.borrow_and_update();
+                        if work.active == 0 {
+                            if let Some(detail) = connector_denial.borrow().clone() {
+                                return Ok(TurnEnd::ToolDenied { detail });
+                            }
+                            return Ok(if work.last_finished.is_some_and(|at| at > deadline) {
+                                TurnEnd::TimeLimitReached
+                            } else {
+                                end
+                            });
+                        }
+                        if Instant::now() >= deadline {
+                            return Ok(TurnEnd::TimeLimitReached);
+                        }
+                        settling_connectors = true;
                     }
+                }
+                if agent.is_closed() && !settling_connectors {
+                    let reason = self.serving().err();
+                    return Ok(TurnEnd::Stopped(reason.as_ref().and_then(StopReason::of)));
                 }
                 if let Some(live) = self.live().get(chat_id)
                     && (observed.is_none()
@@ -260,7 +344,8 @@ impl ChatHost {
                     return Ok(end);
                 }
                 tokio::select! {
-                    () = agent.closed() => {}
+                    () = agent.closed(), if !settling_connectors => {}
+                    result = connector_work.changed() => result.map_err(|_| HostError::Quitting)?,
                     result = connector_denial.changed() => result.map_err(|_| HostError::Quitting)?,
                     result = turned_off.changed() => result.map_err(|_| HostError::Quitting)?,
                     result = changed.changed() => result.map_err(|_| HostError::Quitting)?,
@@ -270,15 +355,20 @@ impl ChatHost {
         let mut waiting = std::pin::pin!(waiting);
         match timeout_at(deadline, waiting.as_mut()).await {
             Ok(ended) => ended,
-            Err(_)
+            Err(_) => {
+                unattended.close_connector_admission();
                 if unattended
                     .ending
                     .get()
-                    .is_some_and(|end| end.at <= deadline) =>
-            {
-                waiting.await
+                    .is_some_and(|end| end.at <= deadline)
+                    && unattended.connector_work.borrow().active == 0
+                {
+                    // A Turn observed in time can still need its journal save.
+                    waiting.await
+                } else {
+                    Ok(TurnEnd::TimeLimitReached)
+                }
             }
-            Err(_) => Ok(TurnEnd::TimeLimitReached),
         }
     }
 

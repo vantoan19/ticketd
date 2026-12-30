@@ -3,6 +3,7 @@
 //! for. The rules live in the core; this only connects them to the host.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use ticketd_core::{ADVICE_TIMEOUT_MS, Addressing, Workspace};
@@ -112,7 +113,7 @@ pub struct ChatPromptAdmission {
     chat: String,
     marks: DispatchMarks,
     session: Option<ticketd_core::app_channel::SessionSecret>,
-    starts_turn: bool,
+    start_pending: AtomicBool,
 }
 
 impl ChatPromptAdmission {
@@ -142,7 +143,7 @@ impl ChatPromptAdmission {
                 }),
             },
             session,
-            starts_turn,
+            start_pending: AtomicBool::new(starts_turn),
         });
         if let Some((lead, _)) = &input.marks.lead {
             let advisers = &mut stops.chats.entry(lead.clone()).or_default().advisers;
@@ -171,7 +172,9 @@ impl ChatPromptAdmission {
     }
 
     fn started(&self, stops: &mut AdviceStops) {
-        if self.starts_turn {
+        // Steers and direct sub-agent input reuse the original Stop marks. Only
+        // the opening input resets the session's Turn at its first write.
+        if self.start_pending.swap(false, Ordering::Relaxed) {
             if let Some(state) = stops.chats.get_mut(&self.chat) {
                 state.stopped = false;
             }

@@ -37,6 +37,7 @@ pub(super) struct CredentialBinding {
     pub(super) path: PathBuf,
     pub(super) provider: String,
     pub(super) plugin_owner: Option<String>,
+    pub(super) plugin_server: Option<String>,
     pub(super) site: String,
     pub(super) account_key: String,
     pub(super) configuration: String,
@@ -45,6 +46,20 @@ pub(super) struct CredentialBinding {
 }
 
 impl CredentialBinding {
+    pub(super) fn matches_plugin(&self, owner: &str, target: &str) -> bool {
+        self.plugin_owner.as_deref() == Some(owner) && self.plugin_server.as_deref() == Some(target)
+    }
+
+    pub(super) fn verify_plugin(&self, owner: &str, target: &str) -> Result<(), SourceError> {
+        if self.matches_plugin(owner, target) {
+            Ok(())
+        } else {
+            Err(SourceError::Unavailable(
+                "Remove this connection and connect again in Ticket sources to check the sign-in for the approved server.".into(),
+            ))
+        }
+    }
+
     pub(super) fn current(&self, id: &str) -> bool {
         self.read_current(id, |_, _| Ok(()))
             .is_ok_and(|current| current.is_some())
@@ -79,7 +94,8 @@ impl CredentialBinding {
                         AND provider = ?2 AND site = ?3 AND configuration = ?4
                         AND credential_namespace IS ?5 AND account_key = ?6
                         AND json_extract(derived_configuration, '$.ticketd_plugin_owner') IS ?7
-                        AND (?8 IS NULL OR revision = ?8)",
+                        AND (?8 IS NULL OR revision = ?8)
+                        AND json_extract(derived_configuration, '$.ticketd_plugin_server') IS ?9",
                     rusqlite::params![
                         id,
                         self.provider,
@@ -88,7 +104,8 @@ impl CredentialBinding {
                         self.namespace,
                         self.account_key,
                         self.plugin_owner,
-                        self.pinned_revision
+                        self.pinned_revision,
+                        self.plugin_server
                     ],
                     |row| row.get(0),
                 )

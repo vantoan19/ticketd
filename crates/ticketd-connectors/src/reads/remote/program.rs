@@ -173,10 +173,7 @@ impl RemoteRead {
     ) -> Result<Program, ReadError> {
         let sign_in = self.program_sign_in(adapter, binding).await?;
         permit.check()?;
-        let program = adapter
-            .open_program(sign_in.given())
-            .await
-            .map_err(start_error)?;
+        let program = adapter.open_program(&sign_in).await.map_err(start_error)?;
         binding.check_current().map_err(credential_error)?;
         permit.check()?;
         Ok(program)

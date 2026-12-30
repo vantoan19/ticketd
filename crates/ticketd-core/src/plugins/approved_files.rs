@@ -245,3 +245,143 @@ impl Stamp {
             .is_some_and(|modified| meta.modified().is_ok_and(|current| modified == current))
     }
 }
+
+/// A successful full verification can be reused while the checked files and
+/// the origin's directory topology have the same metadata. File edits may
+/// leave the parent untouched, so individual file stamps still matter.
+#[cfg(unix)]
+pub(super) struct VerifiedFiles {
+    expected: [u8; 32],
+    origin: Option<PathBuf>,
+    package: PathBuf,
+    paths: Vec<(PathBuf, Option<MetadataStamp>)>,
+}
+
+#[cfg(unix)]
+#[derive(PartialEq, Eq)]
+struct MetadataStamp {
+    device: u64,
+    inode: u64,
+    mode: u32,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+#[cfg(unix)]
+impl MetadataStamp {
+    fn read(path: &Path) -> io::Result<Option<Self>> {
+        use std::os::unix::fs::MetadataExt;
+
+        let metadata = match path.symlink_metadata() {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        package_entry(&metadata)?;
+        Ok(Some(Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            mode: metadata.mode(),
+            size: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }))
+    }
+}
+
+#[cfg(unix)]
+impl VerifiedFiles {
+    /// Snapshot before the full check and confirm it afterward. A concurrent
+    /// modification or a tree containing aliases falls back to full validation.
+    pub(super) fn capture(
+        package: &Path,
+        installed: &Path,
+        origin: Option<&Path>,
+        expected: [u8; 32],
+    ) -> io::Result<Self> {
+        let mut paths = BTreeSet::new();
+        paths.insert(package.to_owned());
+        paths.insert(package.join(FILES));
+        let approved: BTreeSet<_> = read(package, expected)?
+            .into_iter()
+            .map(|entry| entry.relative)
+            .collect();
+        for relative in &approved {
+            if relative
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
+            {
+                return Err(io::Error::other("invalid approved file path"));
+            }
+            paths.insert(installed.join(relative));
+        }
+        let mut directory_stamps = Vec::new();
+        if let Some(origin) = origin {
+            let root_stamp = MetadataStamp::read(origin)?;
+            if root_stamp.is_some() {
+                for relative in &approved {
+                    paths.insert(origin.join(relative));
+                }
+                let mut directories = vec![(PathBuf::new(), root_stamp)];
+                while let Some((relative, stamp)) = directories.pop() {
+                    let directory = origin.join(&relative);
+                    // Capture before enumerating. A directory added during a
+                    // scan must invalidate the snapshot even if it was empty.
+                    paths.remove(&directory);
+                    directory_stamps.push((directory.clone(), stamp));
+                    for child in fs::read_dir(directory)? {
+                        let child = child?;
+                        let relative = relative.join(child.file_name());
+                        if !approved.contains(&relative)
+                            && super::paths::ignored_addition(&relative)
+                        {
+                            continue;
+                        }
+                        let kind = child.file_type()?;
+                        if kind.is_symlink() {
+                            return Err(io::Error::other("a plugin alias needs full verification"));
+                        }
+                        if kind.is_dir() {
+                            let stamp = MetadataStamp::read(&child.path())?;
+                            directories.push((relative, stamp));
+                        }
+                    }
+                }
+            } else {
+                directory_stamps.push((origin.to_owned(), None));
+            }
+        }
+        let paths = paths
+            .into_iter()
+            .map(|path| MetadataStamp::read(&path).map(|stamp| (path, stamp)))
+            .chain(directory_stamps.into_iter().map(Ok))
+            .collect::<io::Result<_>>()?;
+        Ok(Self {
+            expected,
+            package: package.to_owned(),
+            origin: origin.map(Path::to_owned),
+            paths,
+        })
+    }
+
+    pub(super) fn is_for(&self, package: &Path, origin: Option<&Path>, expected: [u8; 32]) -> bool {
+        self.package == package && self.origin.as_deref() == origin && self.expected == expected
+    }
+
+    pub(super) fn unchanged(
+        &self,
+        package: &Path,
+        origin: Option<&Path>,
+        expected: [u8; 32],
+    ) -> bool {
+        self.is_for(package, origin, expected)
+            && origin.is_none_or(|origin| match origin.canonicalize() {
+                Ok(path) => path == origin,
+                Err(error) => error.kind() == io::ErrorKind::NotFound,
+            })
+            && self.paths.iter().all(|(path, stamp)| {
+                MetadataStamp::read(path).is_ok_and(|current| &current == stamp)
+            })
+    }
+}

@@ -185,7 +185,7 @@ impl ReadPolicy {
                     return Ok(Err(changed_tool()));
                 }
                 if caller.run_id.is_some() {
-                    if !caller.automation_allowed(workspace, &self.key)? {
+                    if !super::automation_allowed(caller, workspace, &self.key)? {
                         return Ok(Err(automation_blocked()));
                     }
                 } else if !workspace.connector_read_allowed(
@@ -224,6 +224,20 @@ pub(super) fn changed_tool() -> ReadError {
         why: "This tool is new or its reviewed shape changed.".into(),
         next: "The person can review the tool in Settings → Plugins.",
     }
+}
+
+impl ReadError {
+    pub const APPROVAL_NOT_SAVED: Self = Self {
+        code: "approval_not_saved",
+        why: std::borrow::Cow::Borrowed("Could not save the approval prompt in the Workspace."),
+        next: "Check the Workspace before asking again.",
+    };
+
+    pub const APPROVAL_UNAVAILABLE: Self = Self {
+        code: "approval_unavailable",
+        why: std::borrow::Cow::Borrowed("The Chat could not request approval."),
+        next: "Resume the Chat in ticketd before asking again.",
+    };
 }
 
 pub(super) fn unanswered(decision: Result<Option<bool>, ReadError>) -> ReadError {

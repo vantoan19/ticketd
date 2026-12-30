@@ -246,8 +246,9 @@ fn hosted_browser_sign_in_fences_replacements_and_preserves_compatible_updates()
         .unwrap()
         .check_browser(grant(PLANTED), tools())
         .unwrap();
+    let disconnect = workspace.begin_folder_disconnect(&updated, entry).unwrap();
     let (view, revocation) = workspace
-        .disconnect_folder_connector_with_grant(&updated, entry)
+        .complete_folder_disconnect(disconnect, &registry)
         .unwrap();
     assert!(!view.uses_browser);
     assert_eq!(view.binding_revision, None);

@@ -35,7 +35,9 @@ const tools = [
   fields("tickets_places"),
   fields("tickets_list", ["place"], ["page"]),
   fields("tickets_get", ["id"]),
-  fields("tickets_comments", ["id"]),
+  ...(address.endsWith("/installation-b")
+    ? []
+    : [fields("tickets_comments", ["id"])]),
   fields("agent_hang"),
   fields("agent_crash"),
   fields("agent_ping"),
@@ -116,7 +118,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       if (process.env.TRACKER_KEY === "bad")
         fail(id, "[sign in] wrong test token");
-      else result(id, { id: "casey-123", name: "Casey" });
+      else if (flag("different-account"))
+        result(id, { id: "riley-456", name: "Riley" });
+      else
+        result(id, {
+          id: "casey-123",
+          name: flag("renamed-account") ? "Casey Updated" : "Casey",
+        });
       break;
     case "tickets_places":
       result(id, {

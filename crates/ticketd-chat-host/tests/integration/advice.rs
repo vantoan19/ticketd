@@ -407,6 +407,28 @@ async fn the_adviser_gets_the_question_in_its_own_chat_without_the_leads_private
     assert_eq!(advice.state, AdviceState::Asking);
     let exchange = advice.chat_id.unwrap();
     assert_ne!(exchange, f.chat);
+    let claims = ticketd_core::app_channel::CallerClaims::default();
+    let lead = f
+        .host
+        .admit_caller(f.lead.opens()[0].secret, &claims)
+        .unwrap()
+        .caller();
+    let adviser = f
+        .host
+        .admit_caller(f.adviser.opens()[0].secret, &claims)
+        .unwrap()
+        .caller();
+    assert_eq!(lead.chat_id, f.chat);
+    assert!(lead.advice_lead_chat_id.is_none());
+    assert_eq!(adviser.chat_id, exchange);
+    assert_eq!(adviser.agent_id.as_deref(), Some(f.payments.as_str()));
+    assert_eq!(
+        adviser.advice_lead_chat_id.as_deref(),
+        Some(lead.chat_id.as_str())
+    );
+    assert!(lead.turn_id.is_some());
+    assert!(adviser.turn_id.is_some());
+    assert_ne!(lead.turn_id, adviser.turn_id);
     let sent = submits(&f.adviser);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].text, "Is the retry idempotent?");

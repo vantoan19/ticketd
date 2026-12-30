@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use thiserror::Error;
-use ticketd_core::app_channel::{CallerClaims, SessionSecret};
+use ticketd_core::app_channel::{AppCaller, CallerClaims, SessionSecret};
 
 use crate::advice::DispatchMarks;
 use crate::host::HostLifecycle;
@@ -44,6 +44,7 @@ struct Session {
     identity: CallerIdentity,
     workspace_generation: u64,
     marks: Option<DispatchMarks>,
+    turn_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -71,6 +72,7 @@ impl SessionCalls {
                     identity,
                     workspace_generation,
                     marks: None,
+                    turn_id: None,
                 });
                 break candidate;
             }
@@ -91,6 +93,15 @@ impl SessionCalls {
     pub(crate) fn dispatched(&self, secret: SessionSecret, marks: DispatchMarks) {
         if let Some(entry) = self.entries().get_mut(&secret) {
             entry.marks = Some(marks);
+            // A command arriving while the next prompt starts must not inherit
+            // the prior Turn while we await the Harness's first observation.
+            entry.turn_id = None;
+        }
+    }
+
+    pub(crate) fn turn_started(&self, secret: SessionSecret, turn_id: String) {
+        if let Some(entry) = self.entries().get_mut(&secret) {
+            entry.turn_id = Some(turn_id);
         }
     }
 
@@ -130,6 +141,7 @@ impl SessionCalls {
             lifecycle: lifecycle.clone(),
             secret,
             identity: identity.clone(),
+            turn_id: session.turn_id.clone(),
             workspace_generation: session.workspace_generation,
             marks: marks.clone(),
         })
@@ -146,6 +158,7 @@ pub struct CallerAdmission {
     lifecycle: Arc<HostLifecycle>,
     secret: SessionSecret,
     identity: CallerIdentity,
+    turn_id: Option<String>,
     workspace_generation: u64,
     marks: DispatchMarks,
 }
@@ -158,6 +171,17 @@ impl CallerAdmission {
     /// The Chat this adviser is answering for on the admitted input.
     pub fn advice_lead_chat_id(&self) -> Option<&str> {
         self.marks.advice_lead_chat_id()
+    }
+
+    pub fn caller(&self) -> AppCaller {
+        AppCaller {
+            chat_id: self.identity.chat_id.clone(),
+            participant_id: self.identity.participant_id.clone(),
+            run_id: self.identity.run_id.clone(),
+            agent_id: self.identity.agent_id.clone(),
+            advice_lead_chat_id: self.advice_lead_chat_id().map(str::to_owned),
+            turn_id: self.turn_id.clone(),
+        }
     }
 
     pub fn check(&self) -> Result<(), CallerError> {

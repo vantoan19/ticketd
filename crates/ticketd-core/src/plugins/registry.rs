@@ -1,8 +1,16 @@
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io,
+    io::{self, Write},
     path::{Path, PathBuf},
+};
+
+#[cfg(all(test, unix))]
+use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(unix)]
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use crate::Error;
@@ -14,8 +22,19 @@ use super::{
     Folder, FolderError, PluginReview, ProgramDescriptor, ServerEntry, StartError, approved_files,
     folder::inspect,
     paths::copy_plugin,
-    store::{PackageCopy, Store, folder_digest, remove_package},
+    store::{
+        PackageCopy, Store, folder_digest, plugin_pause_marker, remove_unpublished_plugin_copy,
+    },
 };
+
+#[cfg(unix)]
+#[derive(Default)]
+struct ProgramVerification {
+    files: Option<approved_files::VerifiedFiles>,
+    checked: Option<Instant>,
+}
+#[cfg(unix)]
+type VerifiedProgram = Arc<Mutex<ProgramVerification>>;
 
 /// Device-local Agent Plugins approvals. Shares copying and locking with
 /// source extensions, whose existing registration files keep their format.
@@ -23,6 +42,10 @@ use super::{
 pub struct PluginRegistry {
     extensions: Store,
     pub(super) approved: Store,
+    #[cfg(unix)]
+    verified_files: Arc<Mutex<BTreeMap<String, VerifiedProgram>>>,
+    #[cfg(all(test, unix))]
+    file_verifications: Arc<AtomicUsize>,
 }
 
 pub struct PreparedPlugin {
@@ -79,6 +102,10 @@ pub struct ApprovedPlugin {
 }
 
 impl ApprovedPlugin {
+    pub(crate) fn server_connection_fingerprint(&self, server: &ServerEntry) -> [u8; 32] {
+        connection_fingerprint(server)
+    }
+
     fn with_launch_paths(mut self, registry: &Path) -> Self {
         let root = &self.installed;
         let data = super::program_launch::data_path(registry, &self.folder.name.replace('.', "-"));
@@ -125,6 +152,8 @@ struct PermissionChanges {
 #[derive(Serialize, Deserialize)]
 struct Record {
     package: Uuid,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    retired_packages: Vec<Uuid>,
     origin: PathBuf,
     revision: String,
     warnings: Vec<String>,
@@ -184,6 +213,16 @@ impl ApprovedPlugin {
         self.permission_generation
     }
 
+    pub(crate) fn ticket_sign_in_target(&self, server: &str) -> String {
+        // This generation changes only when the connection fingerprint changes
+        // or the server disappears. Ordinary updates keep the sign-in eligible.
+        let generation = self
+            .permission_changes
+            .get(server)
+            .map_or(0, |change| change.connection);
+        format!("{server}:{generation}")
+    }
+
     pub(crate) fn permission_changes_since(
         &self,
         server: &str,
@@ -209,6 +248,10 @@ impl PluginRegistry {
         Self {
             approved: extensions.plugin_store(),
             extensions,
+            #[cfg(unix)]
+            verified_files: Arc::default(),
+            #[cfg(all(test, unix))]
+            file_verifications: Arc::default(),
         }
     }
 
@@ -222,7 +265,8 @@ impl PluginRegistry {
         replacing: Option<(&str, Uuid)>,
     ) -> Result<PreparedPlugin, FolderError> {
         let mut warnings = Vec::new();
-        let copy = PackageCopy::prepare_with(folder, |root, destination| {
+        self.reap_abandoned_copies();
+        let copy = PackageCopy::prepare_in(folder, &self.approved, |root, destination| {
             copy_plugin(root, destination, &mut warnings)
         })?;
         let mut folder = inspect(copy.path(), |id| {
@@ -260,10 +304,19 @@ impl PluginRegistry {
             return Err(removal_pending().into());
         }
         let before = self.read_copy(&registry, &id, false)?;
+        drop(_approval);
         if before.folder.name != name {
             return Err(FolderError::Refused("The plugin is unavailable.".into()));
         }
         let mut prepared = self.prepare_copy(&record.origin, Some((name, record.package)))?;
+        let _approval = self.approved.lock_approvals(false)?;
+        let current = self.read_record(&id)?;
+        if current.removing.is_some() {
+            return Err(removal_pending().into());
+        }
+        if current.package != record.package {
+            return Err(io::Error::other("The approval changed. Review the update again.").into());
+        }
         let package = registry.join(record.package.to_string());
         let changed_files = record.files.map_or(Ok(0), |files| {
             approved_files::changed_files(
@@ -318,7 +371,7 @@ impl PluginRegistry {
             return Err(io::Error::other("Choose the folder again in this workspace.").into());
         }
         let id = folder.name.replace('.', "-");
-        let previous = if let Some(generation) = replacing {
+        let mut previous = if let Some(generation) = replacing {
             let previous = self.read_record(&id)?;
             if previous.removing.is_some() {
                 return Err(removal_pending().into());
@@ -338,18 +391,39 @@ impl PluginRegistry {
                 folder.name
             )));
         }
+        let registry = self.approved.registry_dir()?;
+        let files = approved_files::write(copy.staging(), copy.path(), copy.source())?;
         if folder_digest(copy.path())? != revision {
             return Err(io::Error::other("The copy changed. Choose the folder again.").into());
         }
-        let registry = self.approved.registry_dir()?;
-        let _approval = self.approved.lock_approvals(true)?;
+        let bytes = serde_json::to_vec(&folder).map_err(io::Error::other)?;
+        let mut review = File::create_new(copy.staging().join("review.json"))?;
+        review.write_all(&bytes)?;
+        review.sync_all()?;
+        drop(review);
+        let development = previous.as_ref().is_some_and(|record| record.development);
+        let changes_pending = !approved_files::matches(
+            copy.staging(),
+            copy.path(),
+            (!development).then_some(copy.source()),
+            files,
+        )
+        .unwrap_or(false)
+            || (development
+                && !copy
+                    .source()
+                    .canonicalize()
+                    .is_ok_and(|origin| origin == copy.source()));
         let mut ticket_providers = previous
             .as_ref()
             .map_or_else(Vec::new, |record| record.ticket_providers.clone());
         let mut prior_ticket_providers = Vec::new();
         let old = previous
             .as_ref()
-            .map(|_| self.read_copy(&registry, &id, false))
+            .map(|_| {
+                let _approval = self.approved.lock_approvals(false)?;
+                self.read_copy(&registry, &id, false)
+            })
             .transpose()?;
         if let Some(old) = &old {
             add_ticket_providers(&mut prior_ticket_providers, &old.folder);
@@ -403,6 +477,7 @@ impl PluginRegistry {
                 }
             }
         }
+        let _approval = self.approved.lock_approvals(true)?;
         let mut connector_rebinds = BTreeMap::new();
         if let Some(old) = &old {
             for (server, fingerprint) in &connection_fingerprints {
@@ -415,16 +490,22 @@ impl PluginRegistry {
                 }
             }
         }
+        let retired_packages = previous.as_ref().map_or_else(Vec::new, |previous| {
+            let mut retired = previous.retired_packages.clone();
+            retired.push(previous.package);
+            retired
+        });
         let mut record = Record {
-            package: Uuid::new_v4(),
+            package: copy.plugin_generation()?,
+            retired_packages,
             removing: None,
             ticket_providers,
             origin: copy.source().to_owned(),
             revision,
             warnings: folder.warnings.clone(),
-            files: None,
-            review: None,
-            development: previous.as_ref().is_some_and(|record| record.development),
+            files: Some(files),
+            review: Some(Sha256::digest(&bytes).into()),
+            development,
             connection_fingerprints,
             tool_changes,
             permission_generation,
@@ -432,39 +513,48 @@ impl PluginRegistry {
             connector_rebinds,
         };
         let destination = registry.join(record.package.to_string());
-        copy.install(&registry, &destination)?;
+        let staged_record = self
+            .approved
+            .stage_record(&id, &serde_json::to_vec(&record).map_err(io::Error::other)?)?;
+        if let Some(previous) = &mut previous {
+            // Keep the incoming package recoverable if this process exits
+            // after the rename but before replacing the approval record.
+            previous.retired_packages.push(record.package);
+            self.write_record(&id, previous)?;
+        }
+        if changes_pending && !development {
+            File::create_new(plugin_pause_marker(&registry, record.package))?.sync_all()?;
+        }
         let installed = destination.join(super::store::PACKAGE_DIR);
-        let commit = (|| {
-            if folder_digest(&installed)? != record.revision {
-                return Err(io::Error::other(
-                    "The copy changed. Choose the folder again.",
-                ));
-            }
-            record.files = Some(approved_files::write(
-                &destination,
-                &installed,
-                &record.origin,
-            )?);
-            let bytes = serde_json::to_vec(&folder).map_err(io::Error::other)?;
-            let mut review = File::create_new(destination.join("review.json"))?;
-            use io::Write;
-            review.write_all(&bytes)?;
-            review.sync_all()?;
-            record.review = Some(Sha256::digest(&bytes).into());
-            self.write_record(&id, &record)
-        })();
-        if let Err(error) = commit {
-            remove_package(&destination);
+        if let Err(error) = copy.publish(&destination) {
+            let _ = fs::remove_file(plugin_pause_marker(&registry, record.package));
             return Err(error.into());
         }
-        let changes_pending = self.paused(&registry, &record);
+        if let Err(error) = staged_record.commit() {
+            drop(_approval);
+            let _ = remove_unpublished_plugin_copy(&destination);
+            let _ = fs::remove_file(plugin_pause_marker(&registry, record.package));
+            return Err(error.into());
+        }
         drop(_approval);
-        if let Some(previous) = previous {
+        if previous.is_some() {
             self.end_plugin_wait(&folder.name);
             match self.approved.lock_programs(&id, true) {
-                Ok(_stopped) => {
-                    remove_package(&registry.join(previous.package.to_string()));
-                    let _ = fs::remove_file(pause_marker(&registry, previous.package));
+                Ok(stopped) => {
+                    let package_count = record.retired_packages.len();
+                    record.retired_packages.retain(|generation| {
+                        remove_approved_package(&registry, *generation).is_err()
+                    });
+                    drop(stopped);
+                    if record.retired_packages.len() != package_count {
+                        let result = self
+                            .approved
+                            .lock_approvals(true)
+                            .and_then(|_approval| self.write_record(&id, &record));
+                        if let Err(error) = result {
+                            tracing::warn!(error_kind = ?error.kind(), plugin_id = id, "could not record retired plugin cleanup");
+                        }
+                    }
                 }
                 Err(error) => {
                     // The approval is already committed. Keep the old files if
@@ -495,7 +585,20 @@ impl PluginRegistry {
         .with_launch_paths(&registry))
     }
 
+    fn reap_abandoned_copies(&self) {
+        let result = self.approved.reap_plugin_copies(|id, referenced| {
+            let record = self.read_record(id)?;
+            referenced.insert(record.package);
+            referenced.extend(record.retired_packages);
+            Ok(())
+        });
+        if let Err(error) = result {
+            tracing::debug!(error_kind = ?error.kind(), "could not reclaim abandoned plugin copies");
+        }
+    }
+
     pub fn look(&self) -> Result<Vec<ApprovedPlugin>, FolderError> {
+        self.reap_abandoned_copies();
         let plugins = self.list()?;
         for plugin in &plugins {
             if plugin.changes_pending && !plugin.removal_pending {
@@ -596,13 +699,10 @@ impl PluginRegistry {
             .map_err(removal_error)?;
         unlink(&record.ticket_providers)?;
         self.remove_program_data(name).map_err(removal_error)?;
+        for generation in record.retired_packages.into_iter().chain([record.package]) {
+            remove_approved_package(&registry, generation).map_err(removal_error)?;
+        }
         let _approval = self.approved.lock_approvals(true).map_err(removal_error)?;
-        remove_if_present(fs::remove_file(pause_marker(&registry, record.package)))
-            .map_err(removal_error)?;
-        remove_if_present(fs::remove_dir_all(
-            registry.join(record.package.to_string()),
-        ))
-        .map_err(removal_error)?;
         self.approved.remove_record(&id).map_err(removal_error)
     }
 
@@ -844,7 +944,7 @@ impl PluginRegistry {
         revision: &str,
         generation: Uuid,
     ) -> bool {
-        self.lock_current_program(plugin, revision, generation)
+        self.lock_current_program(plugin, revision, generation, None)
             .is_some()
     }
 
@@ -853,11 +953,48 @@ impl PluginRegistry {
         plugin: &str,
         revision: &str,
         generation: Uuid,
+        development: Option<bool>,
     ) -> Option<File> {
         let approval = self.approved.lock_approvals(false).ok()?;
-        self.current_program_while_locked(plugin, revision, generation)
-            .ok()?
-            .then_some(approval)
+        let id = plugin.replace('.', "-");
+        if !valid_plugin_id(&id) {
+            return None;
+        }
+        let registry = self.approved.registry_dir().ok()?;
+        let record = self.read_record(&id).ok()?;
+        (record.revision == revision
+            && record.package == generation
+            && development.is_none_or(|enabled| record.development == enabled)
+            && !self.program_paused(&registry, &id, &record, false))
+        .then_some(approval)
+    }
+
+    /// A monitor can observe a published revocation without waiting for an
+    /// unrelated approval writer. No request can send without a shared lock.
+    pub(super) fn watch_program(
+        &self,
+        plugin: &str,
+        revision: &str,
+        generation: Uuid,
+        development: bool,
+        verify_files: bool,
+    ) -> bool {
+        let id = plugin.replace('.', "-");
+        let check = || -> io::Result<bool> {
+            let approval = if verify_files {
+                self.approved.try_lock_approvals()?
+            } else {
+                None
+            };
+            let registry = self.approved.registry_dir()?;
+            let record = self.read_record(&id)?;
+            Ok(record.revision == revision
+                && record.package == generation
+                && record.development == development
+                && !self.pause_requested(&registry, &record)
+                && (approval.is_none() || !self.program_paused(&registry, &id, &record, true)))
+        };
+        valid_plugin_id(&id) && check().unwrap_or(false)
     }
 
     /// The caller holds this store's approval lock across the local commit.
@@ -894,7 +1031,33 @@ impl PluginRegistry {
         if !self.program_approval_current(plugin, revision, record.package) {
             return Err(StartError::NotApproved);
         }
-        let path = self.program_tools_path(record.package, server)?;
+        self.read_program_tools(record.package, server)
+    }
+
+    pub(crate) fn cached_source_program_tools(
+        &self,
+        plugin: &str,
+        server: &str,
+        approval: (&str, Uuid),
+        connection: &str,
+        settings: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Vec<rmcp::model::Tool>, StartError> {
+        let record = self.program_record(plugin, approval.0)?;
+        if record.package != approval.1 {
+            return Err(StartError::NotApproved);
+        }
+        // This list is a hint. Reservation holds the approval gate, and the
+        // program checks live approval and capabilities before the send.
+        let key = Self::source_tool_cache_key(server, connection, settings);
+        self.read_program_tools(record.package, &key)
+    }
+
+    fn read_program_tools(
+        &self,
+        generation: Uuid,
+        key: &str,
+    ) -> Result<Vec<rmcp::model::Tool>, StartError> {
+        let path = self.program_tools_path(generation, key)?;
         match File::open(path) {
             Ok(file) => serde_json::from_reader(std::io::BufReader::new(file)).map_err(|_| {
                 StartError::NotStarted("The saved tool list could not be read.".into())
@@ -904,6 +1067,15 @@ impl PluginRegistry {
                 "The saved tool list is unavailable.".into(),
             )),
         }
+    }
+
+    pub(crate) fn source_tool_cache_key(
+        server: &str,
+        connection: &str,
+        settings: &std::collections::BTreeMap<String, String>,
+    ) -> String {
+        // The path hashes this key. Only plain settings contribute, never keys.
+        format!("{server}\0{connection}\0{settings:?}")
     }
 
     /// Remember the complete list observed during a verified sign-in.
@@ -1034,15 +1206,76 @@ impl PluginRegistry {
         }
     }
 
+    fn program_paused(&self, registry: &Path, id: &str, record: &Record, monitoring: bool) -> bool {
+        #[cfg(unix)]
+        if !record.development
+            && let Some(expected) = record.files
+        {
+            if self.pause_requested(registry, record) {
+                return true;
+            }
+            let files = self
+                .verified_files
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .entry(id.to_owned())
+                .or_default()
+                .clone();
+            let mut verified = files.lock().unwrap_or_else(|error| error.into_inner());
+            let package = registry.join(record.package.to_string());
+            let origin = Some(record.origin.as_path());
+            if let Some(files) = &verified.files {
+                if monitoring
+                    && files.is_for(&package, origin, expected)
+                    && verified
+                        .checked
+                        .is_some_and(|checked| checked.elapsed() < Duration::from_millis(450))
+                {
+                    return self.pause_requested(registry, record);
+                }
+                if files.unchanged(&package, origin, expected) {
+                    verified.checked = Some(Instant::now());
+                    return self.pause_requested(registry, record);
+                }
+            }
+            let snapshot = approved_files::VerifiedFiles::capture(
+                &package,
+                &package.join(super::store::PACKAGE_DIR),
+                origin,
+                expected,
+            )
+            .ok();
+            #[cfg(test)]
+            self.file_verifications.fetch_add(1, Ordering::Relaxed);
+            let paused = self.paused(registry, record);
+            verified.files =
+                snapshot.filter(|files| !paused && files.unchanged(&package, origin, expected));
+            verified.checked = Some(Instant::now());
+            return paused;
+        }
+        let _ = (id, monitoring);
+        self.paused(registry, record)
+    }
+
+    #[cfg(all(test, unix))]
+    pub(super) fn file_verifications(&self) -> usize {
+        self.file_verifications.load(Ordering::Relaxed)
+    }
+
+    fn pause_requested(&self, registry: &Path, record: &Record) -> bool {
+        record.removing.is_some()
+            || (!record.development
+                && !matches!(
+                    plugin_pause_marker(registry, record.package).try_exists(),
+                    Ok(false)
+                ))
+    }
+
     // The generation-specific marker survives a restart and keeps a plugin paused
     // even if the folder is subsequently restored before somebody reviews it.
     // Callers hold the approval lock, so a marker cannot race a new generation.
     fn paused(&self, registry: &Path, record: &Record) -> bool {
-        if record.removing.is_some() {
-            return true;
-        }
-        let marker = pause_marker(registry, record.package);
-        if !record.development && !matches!(marker.try_exists(), Ok(false)) {
+        if self.pause_requested(registry, record) {
             return true;
         }
         if self.approved_files_match(registry, record).unwrap_or(false)
@@ -1055,7 +1288,8 @@ impl PluginRegistry {
             return false;
         }
         if !record.development {
-            let _ = File::create_new(marker).and_then(|file| file.sync_all());
+            let _ = File::create_new(plugin_pause_marker(registry, record.package))
+                .and_then(|file| file.sync_all());
         }
         true
     }
@@ -1200,15 +1434,29 @@ fn removal_error(error: impl std::fmt::Display) -> Error {
     Error::Chat(format!("Could not remove the plugin. {error}"))
 }
 
+fn remove_approved_package(registry: &Path, generation: Uuid) -> io::Result<()> {
+    let package = registry.join(generation.to_string());
+    match package.symlink_metadata() {
+        Ok(metadata) => {
+            super::store::package_entry(&metadata)?;
+            if !metadata.is_dir() {
+                return Err(io::Error::other(
+                    "The approved package folder was replaced.",
+                ));
+            }
+            remove_if_present(fs::remove_dir_all(package))?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    remove_if_present(fs::remove_file(plugin_pause_marker(registry, generation)))
+}
+
 fn remove_if_present(result: io::Result<()>) -> io::Result<()> {
     match result {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
     }
-}
-
-fn pause_marker(registry: &Path, generation: Uuid) -> PathBuf {
-    registry.join(format!(".paused-{generation}"))
 }
 
 fn checked_id(name: &str) -> Result<String, FolderError> {

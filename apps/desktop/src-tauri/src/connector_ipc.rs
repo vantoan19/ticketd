@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use ticketd_connectors::{
     Atlassian, Notion,
-    reads::{
-        ChangeApproval, ReadAdmission, ReadBroker, ReadCaller, ReadError, linear::LinearTools,
-    },
+    reads::{ChangeApproval, ReadAdmission, ReadBroker, ReadError, linear::LinearTools},
 };
 
 use crate::{
@@ -64,18 +62,64 @@ pub(crate) fn broker(open_workspace: OpenWorkspaceFn, changes_recovered: bool) -
     )
 }
 
+#[test]
+fn failed_prompt_storage_does_not_send_the_caller_to_an_empty_chat() -> Result<(), &'static str> {
+    use ticketd_chat_host::HostError;
+    for failure in [
+        HostError::ApprovalPromptNotSaved(Box::new(HostError::StorageFailed(
+            "private storage detail".into(),
+        ))),
+        HostError::StorageFailed("private storage detail".into()),
+    ] {
+        let Err(error) = connector_approval(Some(Err(failure))) else {
+            return Err("the caller needs the storage failure");
+        };
+        assert_eq!(error.code, "approval_not_saved");
+        assert_eq!(
+            error.why,
+            "Could not save the approval prompt in the Workspace."
+        );
+        assert_eq!(error.next, "Check the Workspace before asking again.");
+    }
+    Ok(())
+}
+
+fn connector_approval(
+    answer: Option<Result<ticketd_chat_host::ApprovalDecision, ticketd_chat_host::HostError>>,
+) -> Result<Option<bool>, ReadError> {
+    use ticketd_chat_host::PromptOutcome;
+    match PromptOutcome::from_host(answer) {
+        PromptOutcome::Allowed => Ok(Some(true)),
+        PromptOutcome::Declined => Ok(Some(false)),
+        PromptOutcome::Expired | PromptOutcome::Closing => Ok(None),
+        PromptOutcome::Full => Err(ReadError {
+            code: "question_queue_full",
+            why: "This Chat already has eight open questions.".into(),
+            next: "Wait for an open question to be answered before asking again.",
+        }),
+        PromptOutcome::NotSaved => Err(ReadError::APPROVAL_NOT_SAVED),
+        PromptOutcome::Unavailable => Err(ReadError::APPROVAL_UNAVAILABLE),
+    }
+}
+
+pub(crate) fn track_unattended_call(
+    chats: &crate::chats::Chats,
+    admission: &ticketd_chat_host::CallerAdmission,
+) -> Result<Option<ticketd_chat_host::UnattendedConnector>, ticketd_chat_host::CallerError> {
+    if admission.identity().run_id.is_none() {
+        return Ok(None);
+    }
+    chats
+        .started_host()
+        .ok_or(ticketd_chat_host::CallerError::Inactive)?
+        .track_unattended_connector(admission)
+}
+
 pub(crate) fn part(broker: Arc<ReadBroker>, chats: Arc<crate::chats::Chats>) -> AppPart {
     AppPart::new(
         ticketd_core::connector_calls::PART,
         move |admission, command| {
-            let identity = admission.identity();
-            let caller = ReadCaller {
-                chat_id: identity.chat_id.clone(),
-                participant_id: identity.participant_id.clone(),
-                run_id: identity.run_id.clone(),
-                agent_id: identity.agent_id.clone(),
-                advice_lead_chat_id: admission.advice_lead_chat_id().map(str::to_owned),
-            };
+            let caller = admission.caller();
             let chats = chats.clone();
             let asking = admission.clone();
             let stopped = admission.clone();
@@ -89,7 +133,18 @@ pub(crate) fn part(broker: Arc<ReadBroker>, chats: Arc<crate::chats::Chats>) -> 
                 }) as Arc<dyn Fn(String) + Send + Sync>
             });
             let broker = broker.clone();
+            let outstanding = track_unattended_call(&chats, &admission);
             async move {
+                let outstanding = match outstanding {
+                    Ok(outstanding) => outstanding,
+                    Err(error) => {
+                        return ticketd_core::app_channel::AppReply::error(
+                            error.code(),
+                            error.to_string(),
+                        )
+                        .into();
+                    }
+                };
                 let (reply, receipt) = broker
                     .clone()
                     .answers_with_receipt(
@@ -101,20 +156,13 @@ pub(crate) fn part(broker: Arc<ReadBroker>, chats: Arc<crate::chats::Chats>) -> 
                                     let asking = asking.clone();
                                     let host = chats.started_host();
                                     Box::pin(async move {
-                                        use ticketd_chat_host::{ApprovalDecision, HostError};
-                                        let Some(host) = host else {
-                                            return Ok(None);
+                                        let answer = match host {
+                                            Some(host) => Some(
+                                                host.ask_connector_approval(asking, approval).await,
+                                            ),
+                                            None => None,
                                         };
-                                        match host.ask_connector_approval(asking, approval).await {
-                                            Ok(ApprovalDecision::Allow) => Ok(Some(true)),
-                                            Ok(ApprovalDecision::Deny) => Ok(Some(false)),
-                                            Err(error @ HostError::QuestionQueueFull) => Err(ReadError {
-                                                code: "question_queue_full",
-                                                why: error.to_string().into(),
-                                                next: "Wait for an open question to be answered before asking again.",
-                                            }),
-                                            Ok(ApprovalDecision::AllowForSession) | Err(_) => Ok(None),
-                                        }
+                                        connector_approval(answer)
                                     })
                                 }),
                                 while_current: Arc::new(move |effect| {
@@ -122,6 +170,8 @@ pub(crate) fn part(broker: Arc<ReadBroker>, chats: Arc<crate::chats::Chats>) -> 
                                 }),
                             }),
                             while_current: Arc::new(move |effect| {
+                                // The worker keeps this admission when its CLI returns Waiting.
+                                let _outstanding = &outstanding;
                                 admission.with_admission(effect).is_ok()
                             }),
                         },
@@ -156,14 +206,7 @@ pub(crate) fn plugin_check_part(
     let agent_broker = broker.clone();
     let agent_registry = registry.clone();
     AppPart::new(CHECK_PART, move |admission, command| {
-        let identity = admission.identity();
-        let caller = ReadCaller {
-            chat_id: identity.chat_id.clone(),
-            participant_id: identity.participant_id.clone(),
-            run_id: identity.run_id.clone(),
-            agent_id: identity.agent_id.clone(),
-            advice_lead_chat_id: admission.advice_lead_chat_id().map(str::to_owned),
-        };
+        let caller = admission.caller();
         let admission = ReadAdmission {
             caller,
             while_current: Arc::new(move |effect| admission.with_admission(effect).is_ok()),

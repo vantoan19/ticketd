@@ -208,6 +208,34 @@ impl Engine {
         scoped
     }
 
+    pub(super) fn with_borrowed_program_sign_in(
+        mut self,
+        provider: &str,
+        current: crate::plugins::programs::BindingCurrent,
+    ) -> Result<Self, SourceError> {
+        let connection = self
+            .sources
+            .iter_mut()
+            .find(|entry| entry.provider == provider)
+            .and_then(|entry| entry.connection.as_mut())
+            .and_then(Arc::get_mut)
+            .ok_or_else(|| {
+                SourceError::Protocol("missing exclusive source setup connection".into())
+            })?;
+        connection.set_borrowed_program_sign_in(current);
+        Ok(self)
+    }
+
+    pub(super) fn borrowed_program_tools(&self, provider: &str) -> Option<Vec<rmcp::model::Tool>> {
+        let borrowed = self
+            .entry(provider)
+            .ok()?
+            .connection
+            .as_ref()?
+            .borrowed_program_sign_in()?;
+        Some(borrowed.trial.get()?.program().tools())
+    }
+
     pub(super) fn with_workflow_credentials(
         &self,
         provider: &str,
@@ -221,7 +249,7 @@ impl Engine {
             .find(|entry| entry.provider == provider)
             .ok_or_else(|| SourceError::UnknownProvider(provider.to_owned()))?;
         let facts = entry.facts();
-        let connection = entry.connection(config);
+        let connection = self.checked_connection(entry, config)?;
         if connection::has_key(&facts.description.descriptor.schema) {
             with_guidance(&facts, connection.keys())?;
         }
@@ -230,6 +258,18 @@ impl Engine {
             entry.github = Some(Arc::new(super::github::Workflow::shared()));
         }
         Ok(scoped)
+    }
+
+    fn checked_connection(
+        &self,
+        entry: &Registered,
+        raw: &ConfigValues,
+    ) -> Result<Arc<SourceConnection>, SourceError> {
+        let connection = entry.connection(raw);
+        if let Some(plugin) = self.plugin_source(&entry.provider) {
+            connection.verify_plugin_binding(plugin)?;
+        }
+        Ok(connection)
     }
 
     pub(super) fn with_key_recheck(&self, revision: Arc<OnceLock<String>>) -> Self {
@@ -368,7 +408,26 @@ impl Engine {
     }
 
     pub fn description(&self, provider: &str) -> Result<SourceDescription, SourceError> {
-        Ok(self.entry(provider)?.facts().description)
+        let entry = self.entry(provider)?;
+        let mut description = entry.facts().description;
+        if let Some(plugin) = self.plugin_source(provider)
+            && let Some(connection) = &entry.connection
+            && let Some(id) = &connection.id
+        {
+            description
+                .descriptor
+                .capabilities
+                .extend(plugin.cached_capabilities(id, &connection.settings));
+        }
+        Ok(description)
+    }
+
+    pub fn saved_description(
+        &self,
+        saved: &super::SavedSource,
+    ) -> Result<SourceDescription, SourceError> {
+        self.for_connection(&saved.provider, &saved.id, &saved.config)
+            .description(&saved.provider)
     }
 
     /// Metadata available for old workspaces and issues synced from another
@@ -430,7 +489,8 @@ impl Engine {
         raw: &ConfigValues,
     ) -> Result<ConfigValues, SourceError> {
         let entry = self.entry(provider)?;
-        with_guidance(&entry.facts(), entry.connection(raw).checked(raw))
+        let connection = self.checked_connection(entry, raw)?;
+        with_guidance(&entry.facts(), connection.checked(raw))
     }
 
     /// Verifies credentials and permissions for validated or unvalidated values.
@@ -849,13 +909,12 @@ impl Engine {
     }
 
     fn require_publication(&self, provider: &str) -> Result<(), SourceError> {
-        if self
-            .descriptor(provider)?
-            .capabilities
-            .contains(&Capability::Publish)
-        {
+        // Plugin reads needed for recovery do not require a create tool. A
+        // plugin send checks the live tool and the original dispatch fence.
+        if self.plugin_source(provider).is_some() || self.can_publish(provider) {
             Ok(())
         } else {
+            self.entry(provider)?;
             Err(SourceError::Unsupported("publishing"))
         }
     }
@@ -867,11 +926,13 @@ impl Engine {
         references: &[&ExternalRef],
         mut visit: impl FnMut(usize, Result<Conversation, SourceError>) -> ControlFlow<()>,
     ) -> Result<(), SourceError> {
+        let is_plugin = self.plugin_source(provider).is_some();
         if references.is_empty()
-            || !self
-                .descriptor(provider)?
-                .capabilities
-                .contains(&Capability::Comments)
+            || (!is_plugin
+                && !self
+                    .descriptor(provider)?
+                    .capabilities
+                    .contains(&Capability::Comments))
         {
             return Ok(());
         }
@@ -883,6 +944,9 @@ impl Engine {
                 let read = reads.next().unwrap_or_else(|| {
                     Err(SourceError::Protocol("a conversation is missing".into()))
                 });
+                if is_plugin && matches!(read, Err(SourceError::Unsupported("comments"))) {
+                    break;
+                }
                 if visit(index, with_guidance(&facts, read).map(in_order)).is_break() {
                     break;
                 }
@@ -950,7 +1014,7 @@ impl Engine {
         self.check_refresh_canceled()?;
         let entry = self.entry(provider)?;
         let facts = entry.facts();
-        let connection = entry.connection(raw);
+        let connection = self.checked_connection(entry, raw)?;
         let settings = if full {
             let normalized = with_guidance(&facts, connection.checked(raw))?;
             connection::split(&facts.description.descriptor.schema, &normalized).0

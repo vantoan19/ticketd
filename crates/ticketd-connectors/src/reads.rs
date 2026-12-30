@@ -49,26 +49,17 @@ const WAIT_FOR_RESULT: Duration = Duration::from_secs(95);
 pub(crate) type Input = Map<String, Value>;
 type OpenWorkspace = dyn Fn() -> Result<WorkspaceGuard, ticketd_core::Error> + Send + Sync;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReadCaller {
-    pub chat_id: String,
-    pub participant_id: Option<String>,
-    pub run_id: Option<String>,
-    pub agent_id: Option<String>,
-    pub advice_lead_chat_id: Option<String>,
-}
+pub use ticketd_core::app_channel::AppCaller as ReadCaller;
 
-impl ReadCaller {
-    fn automation_allowed(
-        &self,
-        workspace: &ticketd_core::Workspace,
-        key: &ConnectorToolKey,
-    ) -> Result<bool, ticketd_core::Error> {
-        let Some((run, agent)) = self.run_id.as_deref().zip(self.agent_id.as_deref()) else {
-            return Ok(false);
-        };
-        workspace.automation_connector_allowed(&self.chat_id, run, agent, key)
-    }
+fn automation_allowed(
+    caller: &ReadCaller,
+    workspace: &ticketd_core::Workspace,
+    key: &ConnectorToolKey,
+) -> Result<bool, ticketd_core::Error> {
+    let Some((run, agent)) = caller.run_id.as_deref().zip(caller.agent_id.as_deref()) else {
+        return Ok(false);
+    };
+    workspace.automation_connector_allowed(&caller.chat_id, run, agent, key)
 }
 
 type WhileCurrent = dyn Fn(&mut dyn FnMut()) -> bool + Send + Sync;
@@ -630,8 +621,9 @@ impl ReadBroker {
     }
 
     pub(crate) fn shutdown_with_grace(&self, grace: Duration) -> Result<(), ticketd_core::Error> {
+        let deadline = self.changes.shutdown_deadline(grace);
         self.shutdown.send_replace(true);
-        self.changes.wait_for_shutdown(grace);
+        self.changes.wait_for_shutdown(deadline);
         // Settling is conditional on the row still being open. An outcome
         // already saved during the grace period takes precedence.
         (self.open_workspace)()?.recover_connector_changes()
@@ -674,6 +666,7 @@ impl ReadBroker {
                     set,
                     again,
                     id: command.id,
+                    step_hint: command.step,
                 };
                 // The original command may print in the background without
                 // the Harness reading it. Only an explicit result can count.
@@ -731,7 +724,7 @@ impl ReadBroker {
                         let Some(tool) = workspace.connector_tool_setting(shape)? else {
                             continue;
                         };
-                        if !caller.automation_allowed(workspace, &tool.key)? {
+                        if !automation_allowed(&caller, workspace, &tool.key)? {
                             continue;
                         }
                         if let Some(shape) = inventory
@@ -842,18 +835,19 @@ impl ReadBroker {
     }
 
     async fn call(self: Arc<Self>, admission: ReadAdmission, request: ReadRequest) -> AppReply {
+        let canonical = self.canonical(&request.connector);
+        if let Some(shape) = self.changes.shape(&canonical, request.tool.trim()) {
+            return self.change(admission, shape, request).await;
+        }
         let ReadRequest {
-            connector,
             tool,
             input,
             set,
             again,
             id,
+            step_hint,
+            ..
         } = request;
-        let canonical = self.canonical(&connector);
-        if let Some(shape) = self.changes.shape(&canonical, tool.trim()) {
-            return self.change(admission, shape, id, input, set, again).await;
-        }
         let Some(server) = self.server(&canonical) else {
             admission.refuse(
                 "Connector",
@@ -920,7 +914,13 @@ impl ReadBroker {
                 };
                 Ok(chat
                     .active_turn
-                    .filter(|_| !chat.trashed)
+                    .filter(|turn| {
+                        !chat.trashed
+                            && caller
+                                .turn_id
+                                .as_deref()
+                                .is_none_or(|admitted| admitted == turn.id)
+                    })
                     .map(|turn| (turn.id, recorded, generation)))
             })
         })
@@ -1019,6 +1019,7 @@ impl ReadBroker {
                             id,
                             turn,
                             generation,
+                            step_hint,
                             prepared,
                             server,
                             shape,
@@ -1032,6 +1033,26 @@ impl ReadBroker {
     }
 
     async fn run_read(self: &Arc<Self>, work: ReadWork) {
+        let started_at = chrono::Utc::now().to_rfc3339();
+        let mut shutdown = self.shutdown.subscribe();
+        let permit = ReadPermit {
+            admission: work.admission.clone(),
+            shutdown: self.shutdown.clone(),
+            policy: None,
+        };
+        let authorization = self
+            .authorize_read(
+                &work.admission,
+                &work.server,
+                &work.shape,
+                &work.prepared,
+                ReadCallContext {
+                    id: work.id,
+                    generation: work.generation.clone(),
+                    step_hint: work.step_hint.clone(),
+                },
+            )
+            .await;
         let ReadWork {
             admission,
             id,
@@ -1040,24 +1061,8 @@ impl ReadBroker {
             prepared,
             server,
             shape,
+            ..
         } = work;
-        let started_at = chrono::Utc::now().to_rfc3339();
-        let mut shutdown = self.shutdown.subscribe();
-        let permit = ReadPermit {
-            admission: admission.clone(),
-            shutdown: self.shutdown.clone(),
-            policy: None,
-        };
-        let authorization = self
-            .authorize_read(
-                &admission,
-                &server,
-                &shape,
-                &prepared,
-                id,
-                generation.clone(),
-            )
-            .await;
         let result = match authorization {
             Ok(policy) => {
                 let slot = self
@@ -1156,10 +1161,14 @@ impl ReadBroker {
         admission: &ReadAdmission,
         server: &Arc<dyn ReadServer>,
         tool: &ReadTool,
-        call: &PreparedRead,
-        id: Uuid,
-        generation: String,
+        prepared: &PreparedRead,
+        context: ReadCallContext,
     ) -> Result<ReadPolicy, ReadError> {
+        let ReadCallContext {
+            id,
+            generation,
+            step_hint,
+        } = context;
         let broker = self.clone();
         let caller = admission.caller.clone();
         let server_snapshot = server.clone();
@@ -1167,7 +1176,7 @@ impl ReadBroker {
         let review_name = name.clone();
         let connector = tool.connector.clone();
         let connector_name = connector.clone();
-        let input = call.input.clone();
+        let input = prepared.input.clone();
         let (setting, shape, asker) = tokio::task::spawn_blocking(move || {
             let mut workspace = (broker.open_workspace)().map_err(|_| ReadError::stopped())?;
             let (setting, shape) = broker
@@ -1178,8 +1187,7 @@ impl ReadBroker {
                 return Err(changed_tool());
             }
             if caller.run_id.is_some()
-                && !caller
-                    .automation_allowed(&workspace, &setting.key)
+                && !automation_allowed(&caller, &workspace, &setting.key)
                     .map_err(|_| ReadError::stopped())?
             {
                 return Err(automation_blocked());
@@ -1187,11 +1195,9 @@ impl ReadBroker {
             if setting.choice != ToolChoice::Block {
                 server_snapshot.validate_policy_input(&workspace, &input, &review_name)?;
             }
-            let asker = caller
-                .agent_id
-                .as_deref()
-                .and_then(|id| workspace.agent(id).ok())
-                .map_or_else(|| "An agent in this Chat".into(), |agent| agent.name);
+            let asker = workspace
+                .connector_asker(&caller, step_hint.as_deref())
+                .map_err(|_| ReadError::stopped())?;
             Ok::<_, ReadError>((setting, shape, asker))
         })
         .await
@@ -1215,10 +1221,10 @@ impl ReadBroker {
                     },
                     action: format!("read with {}", name.replace('_', " ")),
                     tool_label: policy::approval_tool_label(&setting),
-                    place: call.target.clone(),
+                    place: prepared.target.clone(),
                     before: None,
                     preview: None,
-                    exact: Value::Object(call.input.clone()).to_string(),
+                    exact: Value::Object(prepared.input.clone()).to_string(),
                     prior_uncertain: false,
                     prior_uncertain_call: None,
                     tool_review: Some(setting.key.clone()),
@@ -1370,9 +1376,16 @@ struct ReadWork {
     id: Uuid,
     turn: String,
     generation: String,
+    step_hint: Option<String>,
     prepared: PreparedRead,
     server: Arc<dyn ReadServer>,
     shape: ReadTool,
+}
+
+struct ReadCallContext {
+    id: Uuid,
+    generation: String,
+    step_hint: Option<String>,
 }
 
 struct ReadRequest {
@@ -1382,6 +1395,7 @@ struct ReadRequest {
     set: Vec<String>,
     again: bool,
     id: Uuid,
+    step_hint: Option<String>,
 }
 
 fn present_tool(mut tool: ReadTool, aliases: &HashMap<String, String>) -> ReadTool {

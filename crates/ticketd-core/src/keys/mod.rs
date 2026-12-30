@@ -313,17 +313,41 @@ impl Keys {
     }
 
     pub(crate) fn clean_pending(&self, db: &Connection) {
-        if let Err(error) = self.try_clean_pending(db) {
+        self.clean_pending_for_disconnect(db, None);
+    }
+
+    /// Caller holds the key writer lock, and the unlink transaction has committed.
+    /// Capture the final value and delete it under one entry lock. A renewal
+    /// already in flight can still replace the grant after the local unlink.
+    pub(crate) fn clean_pending_for_disconnect(
+        &self,
+        db: &Connection,
+        capture: Option<Uuid>,
+    ) -> Option<Key> {
+        let mut removed = None;
+        if let Err(error) = self.try_clean_pending(db, capture, &mut removed) {
             tracing::warn!(
                 error_kind = error.kind().code(),
                 "could not finish cleaning up pending keychain entries"
             );
         }
+        removed
     }
 
-    fn try_clean_pending(&self, db: &Connection) -> Result<(), Error> {
+    fn try_clean_pending(
+        &self,
+        db: &Connection,
+        capture: Option<Uuid>,
+        removed: &mut Option<Key>,
+    ) -> Result<(), Error> {
         for reference in rows::pending(db)? {
-            let _entry = match self.lock_entry(db, reference) {
+            let capturing = capture == Some(reference);
+            let timeout = if capturing {
+                BROWSER_ENTRY_WAIT
+            } else {
+                Duration::from_secs(2)
+            };
+            let _entry = match lock_entry(&workspace_path(db)?, reference, timeout) {
                 Ok(entry) => entry,
                 Err(error) => {
                     tracing::warn!(
@@ -333,20 +357,17 @@ impl Keys {
                     continue;
                 }
             };
-            if !rows::is_referenced(db, reference)?
-                && !matches!(self.delete(reference), Ok(()) | Err(KeychainError::Missing))
-            {
-                continue;
+            if !rows::is_referenced(db, reference)? {
+                if capturing {
+                    *removed = self.read(reference).ok().map(Key::new);
+                }
+                if !matches!(self.delete(reference), Ok(()) | Err(KeychainError::Missing)) {
+                    continue;
+                }
             }
             crate::write_scope::run(db, |tx| rows::clear(tx, [reference]))?;
         }
         Ok(())
-    }
-
-    fn lock_entry(&self, db: &Connection, reference: Uuid) -> Result<File, Error> {
-        // Source references belong to this Workspace and a restore preserves
-        // the destination's references. Keep its entry locks beside the writer lock.
-        lock_entry(&workspace_path(db)?, reference, Duration::from_secs(2))
     }
 
     pub(crate) fn replace(&self, reference: Uuid, value: String) -> Result<(), KeychainError> {
@@ -371,6 +392,9 @@ impl Keys {
         }
     }
 }
+
+// Allow a bounded grant exchange and its keychain replacement to finish.
+pub(crate) const BROWSER_ENTRY_WAIT: Duration = Duration::from_secs(20);
 
 pub(crate) fn lock_entry(
     workspace: &Path,

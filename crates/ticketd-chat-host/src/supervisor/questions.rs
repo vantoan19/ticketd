@@ -70,6 +70,8 @@ impl Supervisor {
             let _ = reply.send(Err(HostError::InteractionExpired));
             return;
         }
+        // The connector can correlate a Step for display. The question still
+        // belongs to the authenticated Chat and the person answers it there.
         let prompt = format!(
             "{} wants to {} in {}",
             approval.asker, approval.action, approval.service

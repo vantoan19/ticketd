@@ -1,6 +1,6 @@
 //! A change outlives its command. The Workspace grants exactly one dispatch.
 
-use std::sync::Condvar;
+use std::sync::{Condvar, OnceLock};
 
 use ticketd_core::connector_calls::{
     ChangeEnd, ChangeOwner, ChangeRecord, ChangeSignInRefusal, ChangeStart, ConnectorApproval,
@@ -82,6 +82,7 @@ pub(super) struct Changes {
 struct Active {
     count: Mutex<usize>,
     idle: Condvar,
+    shutdown_deadline: OnceLock<Instant>,
 }
 
 struct ActiveChange(Arc<Active>);
@@ -118,16 +119,31 @@ impl Changes {
         ActiveChange(self.active.clone())
     }
 
-    pub(super) fn wait_for_shutdown(&self, grace: Duration) {
+    pub(super) fn shutdown_deadline(&self, grace: Duration) -> Instant {
+        *self
+            .active
+            .shutdown_deadline
+            .get_or_init(|| Instant::now() + grace)
+    }
+
+    fn shutdown_grace_expired(&self) -> bool {
+        self.active
+            .shutdown_deadline
+            .get()
+            .is_some_and(|deadline| Instant::now() >= *deadline)
+    }
+
+    pub(super) fn wait_for_shutdown(&self, deadline: Instant) {
         let count = self
             .active
             .count
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let _idle = self
-            .active
-            .idle
-            .wait_timeout_while(count, grace, |count| *count != 0);
+        let _idle = self.active.idle.wait_timeout_while(
+            count,
+            deadline.saturating_duration_since(Instant::now()),
+            |count| *count != 0,
+        );
     }
 
     pub(super) fn shape(&self, connector: &str, tool: &str) -> Option<ReadTool> {
@@ -303,7 +319,13 @@ impl ReadBroker {
             publication.finish_without_approval(|| (self.open_workspace)(), stopping, failure)?;
             return Err(ticketd_core::Error::Chat(failure.message().into()));
         }
-        publication.publish(|| (self.open_workspace)(), engine, stopping, while_current)
+        publication.publish_with_completion_grace(
+            || (self.open_workspace)(),
+            engine,
+            stopping,
+            || self.changes.shutdown_grace_expired(),
+            while_current,
+        )
     }
 
     pub fn finish_publication_without_approval(
@@ -422,19 +444,38 @@ impl ReadBroker {
         self: Arc<Self>,
         admission: ReadAdmission,
         shape: ReadTool,
-        id: Uuid,
-        input: Input,
-        set: Vec<String>,
-        again: bool,
+        request: super::ReadRequest,
     ) -> AppReply {
+        let super::ReadRequest {
+            id,
+            input,
+            set,
+            again,
+            step_hint,
+            ..
+        } = request;
         let Some(lane) = self.changes.lane(&shape.connector) else {
             return unavailable();
         };
-        let prepared = match fill_input(&shape.input, input, set)
-            .and_then(|input| lane.server.prepare(&shape.tool, input))
+        let input = match fill_input(&shape.input, input, set) {
+            Ok(input) => input,
+            Err(error) => return app_error(error),
+        };
+        // Built-ins may translate public inputs to a different MCP schema.
+        if matches!(lane.server, ChangeServer::Remote(_))
+            && let Err(error) = remote::check_input(shape.input.clone(), input.clone()).await
         {
+            return app_error(error);
+        }
+        let prepared = match lane.server.prepare(&shape.tool, input) {
             Ok(prepared) => prepared,
             Err(error) => return app_error(error),
+        };
+        let Some(turn_id) = admission.caller.turn_id.clone() else {
+            return AppReply::error(
+                "no_active_chat",
+                "An active Chat turn is required to make a connector change.",
+            );
         };
         // Spawn before opening a durable row. Losing this command's waiter cannot
         // strand an admitted change between the commit and worker startup.
@@ -491,14 +532,10 @@ impl ReadBroker {
             let (start, call, asker, tool_label) = tokio::task::spawn_blocking(move || {
                 let mut workspace = store()?;
                 let chat = workspace.chat(&caller.chat_id)?;
-                let Some(turn) = chat.active_turn.filter(|_| !chat.trashed) else {
+                if chat.trashed {
                     return Ok::<_, ticketd_core::Error>(None);
-                };
-                let asker = caller
-                    .agent_id
-                    .as_deref()
-                    .and_then(|id| workspace.agent(id).ok())
-                    .map_or_else(|| "An agent in this Chat".into(), |agent| agent.name);
+                }
+                let asker = workspace.connector_asker(&caller, step_hint.as_deref())?;
                 let (review, tool_label, shape_changed) =
                     match selection.review_selection(&mut workspace, &connector, &tool)? {
                         Some((setting, reviewed)) => {
@@ -523,7 +560,7 @@ impl ReadBroker {
                 let call = NewChange {
                     id,
                     owner: owner(&caller, workspace.chat_change_cursor()?.0),
-                    turn_id: turn.id,
+                    turn_id,
                     participant_id: caller.participant_id,
                     agent_id: caller.agent_id,
                     advice_lead_chat_id: caller.advice_lead_chat_id,
@@ -836,11 +873,11 @@ impl ReadBroker {
         let store = self.changes.completion_workspace.clone().unwrap_or(store);
         let save = tokio::task::spawn_blocking({
             let owner = owner.clone();
-            let shutdown = self.shutdown.clone();
+            let changes = self.changes.clone();
             move || {
                 ticketd_core::connector_calls::save_change_outcome(
                     || store(),
-                    || *shutdown.borrow(),
+                    || changes.shutdown_grace_expired(),
                     id,
                     &owner,
                     end,
@@ -893,8 +930,11 @@ impl ReadBroker {
                 &server,
                 &tool,
                 &read,
-                call.id,
-                call.owner.generation.clone(),
+                super::ReadCallContext {
+                    id: call.id,
+                    generation: call.owner.generation.clone(),
+                    step_hint: None,
+                },
             )
             .await
             .map_err(|error| {

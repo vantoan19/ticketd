@@ -1,7 +1,7 @@
 //! Device-local filesystem operations for folder approvals. Readers and writers
 //! share the existing layout, including records written by older versions.
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -12,12 +12,15 @@ use std::{
 
 use fs2::FileExt;
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 pub(crate) const RECORD_LIMIT: u64 = 1024 * 1024;
 pub(crate) const PACKAGE_PREFIX: &str = ".source-package-";
 pub(crate) const STAGING_PREFIX: &str = ".source-stage-";
 pub(crate) const PACKAGE_DIR: &str = "package";
 pub(crate) const OWNERSHIP_MARKER: &str = ".ticketd-source-install";
+pub(super) const PLUGIN_STAGE_PREFIX: &str = ".plugin-stage-";
+pub(super) const PLUGIN_COPY_MARKER: &str = ".ticketd-plugin-copy";
 const APPROVAL_LOCK_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -127,13 +130,22 @@ impl Store {
         lock_file(&self.folder.join(".approvals.lock"), exclusive)
     }
 
+    pub(super) fn try_lock_approvals(&self) -> io::Result<Option<File>> {
+        let file = open_lock(&self.folder.join(".approvals.lock"))?;
+        match FileExt::try_lock_shared(&file) {
+            Ok(()) => Ok(Some(file)),
+            Err(error) if lock_contended(&error) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     pub(super) fn lock_programs(&self, id: &str, exclusive: bool) -> io::Result<File> {
         lock_file(&self.program_lock_path(id), exclusive)
     }
 
     // The gate blocks new launches while a connection is being removed.
     // The separate lease proves every running program for that connection exited.
-    pub(super) fn ticket_program_gate(&self, id: &str, exclusive: bool) -> io::Result<File> {
+    pub(super) fn connection_program_gate(&self, id: &str, exclusive: bool) -> io::Result<File> {
         let path = self
             .folder
             .join(format!(".source-gate-{:x}.lock", Sha256::digest(id)));
@@ -146,7 +158,7 @@ impl Store {
         }
     }
 
-    pub(super) fn ticket_program_lease(&self, id: &str, exclusive: bool) -> io::Result<File> {
+    pub(super) fn connection_program_lease(&self, id: &str, exclusive: bool) -> io::Result<File> {
         lock_file(
             &self
                 .folder
@@ -207,6 +219,53 @@ impl Store {
         }
     }
 
+    /// Publication takes the exclusive approval lock. Under a shared lock a
+    /// marked UUID with no record reference cannot have been used to start a program.
+    pub(super) fn reap_plugin_copies(
+        &self,
+        references: impl Fn(&str, &mut BTreeSet<Uuid>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if !self.exists()? {
+            return Ok(());
+        }
+        let _approval = self.lock_approvals(false)?;
+        let mut registered = BTreeSet::new();
+        let mut copies = Vec::new();
+        let mut records_readable = true;
+        for entry in fs::read_dir(&self.folder)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if let Some(id) = name.strip_suffix(".json").filter(|id| valid_id(id)) {
+                records_readable &=
+                    entry.file_type()?.is_file() && references(id, &mut registered).is_ok();
+                continue;
+            }
+            let stage = name.strip_prefix(PLUGIN_STAGE_PREFIX);
+            if let Ok(generation) = Uuid::parse_str(stage.unwrap_or(name))
+                && generation.to_string() == stage.unwrap_or(name)
+                && entry.file_type()?.is_dir()
+            {
+                copies.push((entry.path(), generation, stage.is_some()));
+            }
+        }
+        for (path, generation, stage) in copies {
+            if (stage || (records_readable && !registered.contains(&generation)))
+                && let Some(lease) = abandoned_plugin_copy(&path)
+            {
+                // No owner can attach to this stage again. Close its marker
+                // before removing the directory on filesystems that need it.
+                drop(lease);
+                if let Err(error) = remove_unpublished_plugin_copy(&path) {
+                    tracing::debug!(error_kind = ?error.kind(), "could not remove an abandoned plugin copy");
+                } else if records_readable && !registered.contains(&generation) {
+                    let _ = fs::remove_file(plugin_pause_marker(&self.folder, generation));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn remove_legacy_package(&self, id: &str, installed: &Path) {
         if let Ok(folder) = self.folder.canonicalize() {
             let legacy = folder.join(id);
@@ -217,6 +276,50 @@ impl Store {
     }
 }
 
+pub(super) fn plugin_pause_marker(registry: &Path, generation: Uuid) -> PathBuf {
+    registry.join(format!(".paused-{generation}"))
+}
+
+pub(super) fn remove_unpublished_plugin_copy(path: &Path) -> io::Result<()> {
+    // Preserve ownership for retry if deleting any part of the copy fails.
+    let directory = path.symlink_metadata()?;
+    package_entry(&directory)?;
+    if !directory.is_dir() {
+        return Err(io::Error::other("The staged plugin folder was replaced."));
+    }
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if entry.file_name() == PLUGIN_COPY_MARKER {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    fs::remove_file(path.join(PLUGIN_COPY_MARKER))?;
+    fs::remove_dir(path)
+}
+
+fn abandoned_plugin_copy(path: &Path) -> Option<File> {
+    let directory = path.symlink_metadata().ok()?;
+    package_entry(&directory).ok()?;
+    let marker = path.join(PLUGIN_COPY_MARKER);
+    let metadata = marker.symlink_metadata().ok()?;
+    package_entry(&metadata).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let lease = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(marker)
+        .ok()?;
+    FileExt::try_lock_exclusive(&lease).ok()?;
+    Some(lease)
+}
+
 fn open_lock(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .create(true)
@@ -224,6 +327,10 @@ fn open_lock(path: &Path) -> io::Result<File> {
         .read(true)
         .write(true)
         .open(path)
+}
+
+fn lock_contended(error: &io::Error) -> bool {
+    error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
 }
 
 fn lock_file(path: &Path, exclusive: bool) -> io::Result<File> {
@@ -237,7 +344,7 @@ fn lock_file(path: &Path, exclusive: bool) -> io::Result<File> {
         };
         match result {
             Ok(()) => return Ok(file),
-            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+            Err(error) if lock_contended(&error) => {
                 if Instant::now() >= deadline {
                     return Err(io::ErrorKind::TimedOut.into());
                 }
@@ -265,6 +372,7 @@ impl StagedRecord {
 pub(crate) struct PackageCopy {
     source: PathBuf,
     path: PathBuf,
+    plugin_stage: Option<(Uuid, File)>,
     _staging: tempfile::TempDir,
 }
 
@@ -277,12 +385,47 @@ impl PackageCopy {
         path: &Path,
         copy: impl FnOnce(&Path, &Path) -> io::Result<()>,
     ) -> io::Result<Self> {
+        Self::prepare_staged(path, tempfile::tempdir()?, None, copy)
+    }
+
+    pub(super) fn prepare_in(
+        path: &Path,
+        store: &Store,
+        copy: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let registry = store.registry_dir()?;
+        let generation = Uuid::new_v4();
+        let (staging, lease) = {
+            // The sweeper cannot see a marked stage until its owner holds the lease.
+            let _approval = store.lock_approvals(true)?;
+            let staging = tempfile::Builder::new()
+                .prefix(PLUGIN_STAGE_PREFIX)
+                .suffix(&generation.to_string())
+                .rand_bytes(0)
+                .tempdir_in(registry)?;
+            let lease = OpenOptions::new()
+                .create_new(true)
+                .read(true)
+                .write(true)
+                .open(staging.path().join(PLUGIN_COPY_MARKER))?;
+            FileExt::try_lock_exclusive(&lease)?;
+            lease.sync_all()?;
+            (staging, lease)
+        };
+        Self::prepare_staged(path, staging, Some((generation, lease)), copy)
+    }
+
+    fn prepare_staged(
+        path: &Path,
+        staging: tempfile::TempDir,
+        plugin_stage: Option<(Uuid, File)>,
+        copy: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<Self> {
         let source = path.canonicalize()?;
-        let staging = tempfile::tempdir()?;
         let staging_path = staging.path().canonicalize()?;
         if staging_path.starts_with(&source) {
             return Err(io::Error::other(
-                "cannot copy a folder that contains the system temporary directory",
+                "cannot copy a folder that contains its staging directory",
             ));
         }
         let path = staging_path.join(PACKAGE_DIR);
@@ -290,6 +433,7 @@ impl PackageCopy {
         Ok(Self {
             source,
             path,
+            plugin_stage,
             _staging: staging,
         })
     }
@@ -300,6 +444,30 @@ impl PackageCopy {
 
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(super) fn staging(&self) -> &Path {
+        self._staging.path()
+    }
+
+    pub(super) fn plugin_generation(&self) -> io::Result<Uuid> {
+        self.plugin_stage
+            .as_ref()
+            .map(|(generation, _)| *generation)
+            .ok_or_else(|| io::Error::other("The plugin review was not staged."))
+    }
+
+    /// Publish the staged review while the caller holds the exclusive approval lock.
+    pub(super) fn publish(mut self, destination: &Path) -> io::Result<()> {
+        match destination.symlink_metadata() {
+            Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+        drop(self.plugin_stage.take());
+        fs::rename(self.staging(), destination)?;
+        let _ = self._staging.keep();
+        Ok(())
     }
 
     /// Publish the copy with its ownership marker outside the hashed folder.

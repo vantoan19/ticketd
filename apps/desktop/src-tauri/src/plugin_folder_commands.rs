@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, VecDeque},
+    future::Future,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -8,12 +9,13 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use ticketd_connectors::{FolderRemote, reads::ReadBroker};
 use ticketd_core::{
-    connector_setup::{ConnectorId, FolderConnectorView},
+    connector_setup::{ConnectorId, FolderConnectorView, ProgramAccount},
     plugins::{
-        ApprovedPlugin, Folder, FolderError, PluginRegistry, PluginReview, PreparedPlugin, Purpose,
-        ServerEntry, StartError,
+        ApprovedPlugin, Folder, FolderError, PluginRegistry, PluginReview, PreparedPlugin,
+        ProgramTrial, Purpose, ServerEntry, StartError,
     },
 };
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::{BridgeFailure, command_dispatch::blocking, source_commands::SourceRegistry};
@@ -85,7 +87,11 @@ pub(crate) fn connector_views(
             };
             view.program_stopped = entry.program.is_some()
                 && !plugin.changes_pending
-                && registry.program_stopped(&plugin.folder.name, &entry.name, Purpose::Tools);
+                && [Purpose::Tools, Purpose::Tickets]
+                    .into_iter()
+                    .any(|purpose| {
+                        registry.program_stopped(&plugin.folder.name, &entry.name, purpose)
+                    });
             views.push(FolderConnectorStatus {
                 view,
                 refresh_failure,
@@ -128,13 +134,13 @@ pub(crate) fn register_approved(
         }
         for entry in &plugin.folder.servers {
             match crate::open_workspace()
-                .and_then(|workspace| workspace.folder_connector_view(&plugin, entry))
+                .and_then(|workspace| workspace.folder_connector_refresh_revision(&plugin, entry))
             {
-                Ok(view) if view.refresh_pending => {
-                    interrupted.push((plugin.clone(), entry.clone(), view.binding_revision));
+                Ok(Some(binding)) => {
+                    interrupted.push((plugin.clone(), entry.clone(), binding));
                     continue;
                 }
-                Ok(_) => {}
+                Ok(None) => {}
                 Err(error) => {
                     tracing::warn!(
                         error_kind = error.kind().code(),
@@ -160,33 +166,71 @@ pub(crate) fn register_approved(
         }
     }
     if !interrupted.is_empty() {
+        tauri::async_runtime::spawn(refresh_approved_connectors(
+            app.clone(),
+            broker.clone(),
+            registry.clone(),
+            changes_recovered,
+            interrupted,
+        ));
+    }
+    Ok(())
+}
+
+async fn refresh_approved_connectors(
+    app: AppHandle,
+    broker: Arc<ReadBroker>,
+    registry: PluginRegistry,
+    changes_recovered: bool,
+    pending: Vec<(ApprovedPlugin, ServerEntry, Uuid)>,
+) {
+    run_refresh_jobs(pending.into_iter().map(|(plugin, entry, binding)| {
         let app = app.clone();
         let broker = broker.clone();
         let registry = registry.clone();
-        tauri::async_runtime::spawn(async move {
+        async move {
             let operations = app.state::<PluginFolderOperations>();
-            for (plugin, entry, binding) in interrupted {
-                if let Err(error) = refresh_resumed_connector(
-                    &registry,
-                    &plugin,
-                    &entry,
-                    &operations,
-                    &broker,
-                    changes_recovered,
-                    binding,
-                )
-                .await
-                {
-                    tracing::warn!(
-                        error_kind = error.code,
-                        plugin_id = %plugin.folder.name,
-                        "could not resume an approved plugin connector"
-                    );
-                }
+            if let Err(error) = refresh_resumed_connector(
+                &registry,
+                &plugin,
+                &entry,
+                &operations,
+                &broker,
+                changes_recovered,
+                Some(binding),
+            )
+            .await
+            {
+                tracing::warn!(
+                    error_kind = error.code,
+                    plugin_id = %plugin.folder.name,
+                    server = %entry.name,
+                    "could not resume an approved plugin connector"
+                );
             }
-        });
+        }
+    }))
+    .await;
+}
+
+const MAX_CONCURRENT_REFRESHES: usize = 8;
+
+async fn run_refresh_jobs(
+    jobs: impl IntoIterator<Item = impl Future<Output = ()> + Send + 'static>,
+) {
+    let mut running = JoinSet::new();
+    let mut jobs = jobs.into_iter();
+    for job in jobs.by_ref().take(MAX_CONCURRENT_REFRESHES) {
+        running.spawn(job);
     }
-    Ok(())
+    while let Some(result) = running.join_next().await {
+        if let Err(error) = result {
+            tracing::warn!(%error, "plugin connector refresh task did not finish");
+        }
+        if let Some(job) = jobs.next() {
+            running.spawn(job);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -389,6 +433,7 @@ fn plugin_folder_develop(
 #[tauri::command]
 async fn plugin_folder_approve(
     id: Uuid,
+    app: AppHandle,
     sources: State<'_, SourceRegistry>,
     operations: State<'_, PluginFolderOperations>,
     broker: State<'_, Arc<ReadBroker>>,
@@ -418,6 +463,7 @@ async fn plugin_folder_approve(
     if let Some(previous) = &previous {
         broker.unregister_plugin_connectors(&previous.folder.name, &previous.approval_id());
     }
+    let mut pending = Vec::new();
     for entry in &approved.folder.servers {
         let id = ConnectorId::from_plugin(&approved.folder, &entry.name)
             .ok_or("The plugin connector is unavailable.")?;
@@ -425,30 +471,16 @@ async fn plugin_folder_approve(
         if previous.is_some() {
             let updated = approved.clone();
             let server = entry.clone();
-            let pending = blocking(move || {
-                let view = crate::open_workspace()?.folder_connector_view(&updated, &server)?;
-                Ok::<_, BridgeFailure>(view.binding_revision.filter(|_| view.refresh_pending))
+            let current = blocking(move || {
+                Ok::<_, BridgeFailure>(
+                    crate::open_workspace()?
+                        .folder_connector_refresh_revision(&updated, &server)?,
+                )
             })
             .await?;
-            match pending {
+            match current {
                 Ok(Some(binding)) => {
-                    if let Err(error) = refresh_resumed_connector(
-                        &registry,
-                        &approved,
-                        entry,
-                        &operations,
-                        broker.inner(),
-                        changes.0,
-                        Some(binding),
-                    )
-                    .await
-                    {
-                        tracing::warn!(
-                            error_kind = error.code,
-                            connector_id = id.as_str(),
-                            "could not resume an approved plugin connector"
-                        );
-                    }
+                    pending.push((approved.clone(), entry.clone(), binding));
                     continue;
                 }
                 Ok(None) => {}
@@ -477,6 +509,7 @@ async fn plugin_folder_approve(
             );
         }
     }
+    refresh_approved_connectors(app, broker.inner().clone(), registry, changes.0, pending).await;
     Ok(approved.into())
 }
 
@@ -551,6 +584,21 @@ fn program_restart_failure(error: StartError) -> BridgeFailure {
     BridgeFailure::coded(code, error.to_string())
 }
 
+pub(super) async fn check_program_account(
+    entry: &ServerEntry,
+    start: impl Future<Output = Result<ProgramTrial, StartError>>,
+) -> Result<Option<ProgramAccount>, BridgeFailure> {
+    if entry.tickets.is_none() {
+        return Ok(None);
+    }
+    let trial = start.await.map_err(program_restart_failure)?;
+    let account = ProgramAccount::check(trial.program()).await;
+    let closed = trial.end().await;
+    let account = account.map_err(|error| BridgeFailure::rejected(error.to_string()))?;
+    closed.map_err(|error| BridgeFailure::rejected(error.to_string()))?;
+    Ok(Some(account))
+}
+
 async fn refresh_connector(
     registry: &PluginRegistry,
     plugin: &ApprovedPlugin,
@@ -577,7 +625,7 @@ async fn refresh_connector(
             ));
         }
         let program = registry
-            .program_at_approval(&plugin, &entry.name, Purpose::Tools, sign_in.given())
+            .signed_in_program_at_approval(&plugin, &entry.name, &sign_in)
             .await
             .map_err(program_restart_failure)?;
         let tools = adapter
@@ -588,10 +636,20 @@ async fn refresh_connector(
                     "The program returned an invalid tool list.".into(),
                 )
             })?;
-        let revision = sign_in.revision();
+        let account = check_program_account(
+            &entry,
+            registry.try_signed_in_program_at_approval(
+                &plugin,
+                &entry.name,
+                Purpose::Tickets,
+                &sign_in,
+            ),
+        )
+        .await?;
         blocking(move || {
-            Ok(crate::open_workspace()?
-                .refresh_resumed_program_tools(&registry, &plugin, &entry, revision, tools)?)
+            Ok(crate::open_workspace()?.refresh_resumed_program_tools(
+                &registry, &plugin, &entry, &sign_in, tools, account,
+            )?)
         })
         .await?
     } else {
@@ -689,6 +747,33 @@ mod tests {
             reported["message"],
             "The program did not finish starting before the deadline."
         );
+    }
+
+    #[tokio::test]
+    async fn a_stalled_connector_does_not_delay_a_healthy_refresh() {
+        use tokio::sync::oneshot;
+
+        let (release, stalled) = oneshot::channel::<()>();
+        let (available, registered) = oneshot::channel::<()>();
+        let jobs = tokio::spawn(run_refresh_jobs(
+            [(Some(stalled), None), (None, Some(available))]
+                .into_iter()
+                .map(|(stalled, available)| async move {
+                    if let Some(stalled) = stalled {
+                        stalled.await.unwrap();
+                    }
+                    if let Some(available) = available {
+                        available.send(()).unwrap();
+                    }
+                }),
+        ));
+        tokio::time::timeout(std::time::Duration::from_secs(2), registered)
+            .await
+            .expect("the healthy connector registered before the stalled refresh completed")
+            .unwrap();
+        assert!(!jobs.is_finished());
+        release.send(()).unwrap();
+        jobs.await.unwrap();
     }
 
     #[test]

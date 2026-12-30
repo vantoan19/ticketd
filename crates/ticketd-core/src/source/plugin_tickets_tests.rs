@@ -295,6 +295,23 @@ fn refresh_reopens_registry_and_keeps_matching_ids_on_two_installations_separate
         matches!(conversation.as_slice(), [ConversationEntry::Comment { author, url, edited_at: None, .. }]
         if author == "Unknown author" && url == &format!("{ADDRESS}/issues/DOC-42#comment-5"))
     );
+    assert!(
+        workspace
+            .source_conversation(&second_pass.imported[0])
+            .unwrap()
+            .is_empty()
+    );
+    assert!(second_pass.failures.is_empty());
+    let offers_comments = |source| {
+        engine
+            .saved_description(source)
+            .unwrap()
+            .descriptor
+            .capabilities
+            .contains(&crate::source::Capability::Comments)
+    };
+    assert!(offers_comments(&first.source));
+    assert!(!offers_comments(&second.source));
     fs::write(fixture.flag("edited"), "true").unwrap();
     workspace
         .refresh_connection(&engine, &first.source.id, &RefreshOptions::default())
@@ -571,25 +588,23 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
     let reference = crate::keys::Keys::source_references(&workspace.connection, &source.id)
         .unwrap()["TRACKER_KEY"];
 
+    let stale_pending = workspace
+        .begin_program_connector_source_sign_in(
+            plugin.clone(),
+            &server,
+            &source_choice.id,
+            &source_choice.revision,
+        )
+        .unwrap();
     let call_registry = fixture.registry.plugins();
-    let approval = plugin.clone();
-    let trial = plugins::programs::wait(async move {
+    let (trial, pending) = plugins::programs::wait(async move {
         let trial = call_registry
-            .try_program(
-                &approval.folder.name,
-                "tracker",
-                &approval.revision,
-                Purpose::Tickets,
-                Given {
-                    settings: &BTreeMap::from([("TRACKER_URL".into(), ADDRESS.into())]),
-                    secrets: &BTreeMap::from([("TRACKER_KEY".into(), KEY.into())]),
-                },
-            )
+            .try_pending_connector_program(&pending, Purpose::Tickets)
             .await
             .unwrap();
         let account = ProgramAccount::check(trial.program()).await.unwrap();
         trial.end().await.unwrap();
-        account
+        (account, pending)
     })
     .unwrap();
     workspace
@@ -604,6 +619,23 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
         .remove_source_connection_with_registry(&fixture.registry, &source.id)
         .unwrap();
     assert_eq!(fixture.keys.read(reference).unwrap(), KEY);
+    let call_registry = fixture.registry.plugins();
+    let error = plugins::programs::wait(async move {
+        call_registry
+            .try_pending_connector_program(&stale_pending, Purpose::Tools)
+            .await
+            .err()
+    })
+    .unwrap()
+    .unwrap();
+    assert!(
+        matches!(
+            &error,
+            plugins::StartError::NotStarted(reason)
+                if reason == "The saved ticket source changed or was removed."
+        ),
+        "{error}"
+    );
     let revision = engine.plugin_source_revision(PROVIDER).unwrap();
     let connector_choice = workspace
         .plugin_source_connector_choice(&fixture.registry, PROVIDER, revision)
@@ -613,6 +645,7 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
     let mut raw = config(ADDRESS, &["docs"]);
     raw.remove("TRACKER_KEY");
     let chosen = uuid::Uuid::parse_str(&connector_choice.revision).unwrap();
+    fs::write(fixture.flag("observe-source-processes"), "true").unwrap();
     let added = workspace
         .add_plugin_source_with_sign_in(
             &fixture.registry,
@@ -629,9 +662,27 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
         reference
     );
 
-    workspace
-        .disconnect_folder_connector(&plugin, &server)
+    let disconnect = workspace.begin_folder_disconnect(&plugin, &server).unwrap();
+    let registry = fixture.registry.plugins();
+    let retirement = registry
+        .retire_connector_programs(&plugin.folder.name, &server.name)
         .unwrap();
+    #[cfg(unix)]
+    {
+        let pid = fs::read_to_string(fixture.flag("installation-a.pid")).unwrap();
+        assert!(
+            !std::process::Command::new("/bin/kill")
+                .args(["-0", &pid])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    workspace
+        .complete_folder_disconnect(disconnect, &registry)
+        .unwrap();
+    drop(retirement);
     assert!(
         workspace
             .preview_plugin_source_with_sign_in(&fixture.registry, PROVIDER, revision, chosen, &raw)
@@ -642,6 +693,205 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
         .remove_source_connection_with_registry(&fixture.registry, &added.source.id)
         .unwrap();
     assert!(fixture.keys.read(reference).is_err());
+}
+
+#[test]
+fn compatible_program_update_checks_new_ticket_access_and_keeps_the_account_id() {
+    let fixture = Fixture::new(false);
+    let registry = fixture.registry.plugins();
+    let mut workspace = fixture.workspace();
+    let manifest = fixture.approved.origin.join("mcp.json");
+    let with_tickets = fs::read(&manifest).unwrap();
+    let mut tools_only: serde_json::Value = serde_json::from_slice(&with_tickets).unwrap();
+    tools_only["mcpServers"]["tracker"]["extensions"]["dev.ticketd"]
+        .as_object_mut()
+        .unwrap()
+        .remove("tickets");
+    fs::write(&manifest, serde_json::to_vec(&tools_only).unwrap()).unwrap();
+    let (update, _) = registry
+        .prepare_update(&fixture.approved.folder.name)
+        .unwrap();
+    let tools_only = registry.add(update, &workspace).unwrap();
+    let server = &tools_only.folder.servers[0];
+    let pending = workspace
+        .begin_program_connector_sign_in(
+            tools_only.clone(),
+            server,
+            BTreeMap::from([
+                ("TRACKER_URL".into(), ADDRESS.into()),
+                ("TRACKER_KEY".into(), KEY.into()),
+            ]),
+        )
+        .unwrap();
+    workspace
+        .complete_program_connector_sign_in(pending, &registry, vec![], None)
+        .unwrap();
+
+    fs::write(&manifest, with_tickets).unwrap();
+    let (update, _) = registry
+        .prepare_update(&fixture.approved.folder.name)
+        .unwrap();
+    let updated = registry.add(update, &workspace).unwrap();
+    let check = |plugin: &ApprovedPlugin,
+                 sign_in: crate::connector_setup::ProgramConnectorSignIn| {
+        let registry = registry.clone();
+        let plugin = plugin.clone();
+        plugins::programs::wait(async move {
+            let trial = registry
+                .try_signed_in_program_at_approval(&plugin, "tracker", Purpose::Tickets, &sign_in)
+                .await
+                .unwrap();
+            let account = ProgramAccount::check(trial.program()).await.unwrap();
+            trial.end().await.unwrap();
+            (account, sign_in)
+        })
+        .unwrap()
+    };
+    let server = &updated.folder.servers[0];
+    workspace
+        .resume_plugin_connector(&registry, &updated, server)
+        .unwrap()
+        .unwrap();
+    let sign_in = workspace
+        .program_connector_sign_in(&updated, server)
+        .unwrap();
+    assert!(
+        workspace
+            .refresh_resumed_program_tools(&registry, &updated, server, &sign_in, vec![], None)
+            .is_err()
+    );
+    let (account, sign_in) = check(&updated, sign_in);
+    workspace
+        .refresh_resumed_program_tools(&registry, &updated, server, &sign_in, vec![], Some(account))
+        .unwrap();
+
+    let shared_choice = |workspace: &Workspace, plugin: &ApprovedPlugin| {
+        workspace
+            .plugin_source_connector_choice(&fixture.registry, PROVIDER, &plugin.approval_id())
+            .unwrap()
+    };
+    assert_eq!(
+        shared_choice(&workspace, &updated).unwrap().account,
+        "Casey"
+    );
+
+    fs::write(fixture.approved.origin.join("README.md"), "Another update").unwrap();
+    let (update, _) = registry
+        .prepare_update(&fixture.approved.folder.name)
+        .unwrap();
+    let updated = registry.add(update, &workspace).unwrap();
+    let server = &updated.folder.servers[0];
+    workspace
+        .resume_plugin_connector(&registry, &updated, server)
+        .unwrap()
+        .unwrap();
+    let sign_in = workspace
+        .program_connector_sign_in(&updated, server)
+        .unwrap();
+    assert!(shared_choice(&workspace, &updated).is_none());
+
+    fs::write(fixture.flag("different-account"), "true").unwrap();
+    let (account, sign_in) = check(&updated, sign_in);
+    let error = workspace
+        .refresh_resumed_program_tools(&registry, &updated, server, &sign_in, vec![], Some(account))
+        .unwrap_err();
+    assert!(error.to_string().contains("different account"), "{error}");
+    assert!(
+        workspace
+            .folder_connector_view(&updated, server)
+            .unwrap()
+            .refresh_pending
+    );
+    fs::remove_file(fixture.flag("different-account")).unwrap();
+    fs::write(fixture.flag("renamed-account"), "true").unwrap();
+    let (account, sign_in) = check(&updated, sign_in);
+    workspace
+        .refresh_resumed_program_tools(&registry, &updated, server, &sign_in, vec![], Some(account))
+        .unwrap();
+    assert_eq!(
+        shared_choice(&workspace, &updated).unwrap().account,
+        "Casey Updated"
+    );
+}
+
+#[test]
+fn moving_tickets_to_another_server_does_not_reuse_the_saved_sign_in() {
+    let fixture = Fixture::new(false);
+    let registry = fixture.registry.plugins();
+    let mut workspace = fixture.workspace();
+    let saved = workspace
+        .add_source_connection(
+            &fixture.engine(),
+            PROVIDER,
+            None,
+            None,
+            &config(ADDRESS, &["docs"]),
+        )
+        .unwrap()
+        .source;
+    fs::write(
+        fixture.approved.origin.join("README.md"),
+        "A compatible update",
+    )
+    .unwrap();
+    let (update, _) = registry
+        .prepare_update(&fixture.approved.folder.name)
+        .unwrap();
+    let compatible = registry.add(update, &workspace).unwrap();
+    workspace
+        .refresh_connection(&fixture.engine(), &saved.id, &RefreshOptions::default())
+        .unwrap();
+    let server = &compatible.folder.servers[0];
+    assert_eq!(
+        workspace
+            .program_connector_source_choices(&compatible, server)
+            .unwrap()[0]
+            .id,
+        saved.id
+    );
+    let manifest = fixture.approved.origin.join("mcp.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let mut original = json["mcpServers"]["tracker"].clone();
+    json["mcpServers"]["replacement"] = original.clone();
+    original["extensions"]["dev.ticketd"]
+        .as_object_mut()
+        .unwrap()
+        .remove("tickets");
+    json["mcpServers"]["tracker"] = original;
+    fs::write(&manifest, serde_json::to_vec(&json).unwrap()).unwrap();
+
+    let (update, _) = registry
+        .prepare_update(&fixture.approved.folder.name)
+        .unwrap();
+    let updated = registry.add(update, &workspace).unwrap();
+    let replacement = updated
+        .folder
+        .servers
+        .iter()
+        .find(|server| server.name == "replacement")
+        .unwrap();
+    fs::remove_file(fixture.flag("called-me")).unwrap();
+    drop(workspace);
+    let mut workspace = fixture.workspace();
+    assert!(
+        workspace
+            .program_connector_source_choices(&updated, replacement)
+            .unwrap()
+            .is_empty()
+    );
+    let report = workspace
+        .refresh_connection(&fixture.engine(), &saved.id, &RefreshOptions::default())
+        .unwrap();
+    assert!(report.imported.is_empty());
+    assert!(
+        report.failures.iter().any(|failure| {
+            failure.scope == FailureScope::Source && failure.message.contains("connect again")
+        }),
+        "{:?}",
+        report.failures
+    );
+    assert!(!fixture.flag("called-me").exists());
 }
 
 #[test]

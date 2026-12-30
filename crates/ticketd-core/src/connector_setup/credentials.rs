@@ -288,7 +288,7 @@ impl ConnectorCredentials {
         let reference = self
             .reference
             .ok_or(ConnectorCredentialError::SignInAgain)?;
-        let _entry = keys::lock_entry(&self.workspace, reference, Duration::from_secs(20))
+        let _entry = keys::lock_entry(&self.workspace, reference, keys::BROWSER_ENTRY_WAIT)
             .map_err(|_| RETRY_LATER)?;
         self.check_current()?;
         let mut stored = self.stored_browser(reference)?;
@@ -516,7 +516,7 @@ impl ConnectorCredentials {
     ) -> Result<BrowserGrant, ConnectorCredentialError> {
         // Until keychain replacement has been verified on each platform,
         // serialize reads with in-place replacement as well as renewal.
-        let _entry = keys::lock_entry(&self.workspace, reference, Duration::from_secs(20))
+        let _entry = keys::lock_entry(&self.workspace, reference, keys::BROWSER_ENTRY_WAIT)
             .map_err(|_| SIGN_IN_BUSY)?;
         self.check_current()?;
         let mut stored = self.stored_browser(reference)?;

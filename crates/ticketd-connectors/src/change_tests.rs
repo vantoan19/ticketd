@@ -195,7 +195,7 @@ impl Fixture {
     }
 
     fn caller(&self, chat: &str) -> ReadAdmission {
-        let mut admission = caller(chat);
+        let mut admission = caller(&self.workspace(), chat);
         let path = self.path.clone();
         let chat = chat.to_owned();
         admission.change_approval = Some(ChangeApproval {
@@ -271,7 +271,7 @@ fn advance_turn(workspace: &mut Workspace, chat: &str) {
     start_turn(workspace, chat);
 }
 
-fn caller(chat: &str) -> ReadAdmission {
+fn caller(workspace: &Workspace, chat: &str) -> ReadAdmission {
     ReadAdmission {
         change_approval: None,
         unattended_refusal: None,
@@ -280,6 +280,11 @@ fn caller(chat: &str) -> ReadAdmission {
             participant_id: None,
             run_id: None,
             agent_id: None,
+            turn_id: workspace
+                .chat(chat)
+                .unwrap()
+                .active_turn
+                .map(|turn| turn.id),
             advice_lead_chat_id: None,
         },
         while_current: Arc::new(|effect| {
@@ -365,7 +370,7 @@ async fn eight_commands_and_a_lost_waiter_share_one_change() {
 
     let other = new_chat(&fixture.path);
     assert!(matches!(
-        broker.clone().answers(self::caller(&other), result(id)).await,
+        broker.clone().answers(self::caller(&fixture.workspace(), &other), result(id)).await,
         AppReply::Error { code, .. } if code == "result_unavailable"
     ));
     fixture.service.release.add_permits(2);
@@ -382,10 +387,152 @@ async fn eight_commands_and_a_lost_waiter_share_one_change() {
     advance_turn(&mut fixture.workspace(), &fixture.chat);
     let later = page(
         broker
-            .answers(caller, request("development", "one", "hold reply", false))
+            .answers(
+                fixture.caller(&fixture.chat),
+                request("development", "one", "hold reply", false),
+            )
             .await,
     );
     assert_eq!(later.answer.as_deref(), Some("Applied change 3"));
+}
+
+#[tokio::test]
+async fn a_delayed_repeat_recovers_its_original_turns_change() {
+    let fixture = Fixture::new();
+    let session = WorkspaceSession::for_file(&fixture.path).unwrap();
+    let delay = Arc::new(AtomicBool::new(false));
+    let blocked = Arc::new(Notify::new());
+    let (resume, blocked_until) = std::sync::mpsc::channel();
+    let blocked_until = Mutex::new(blocked_until);
+    let broker = Arc::new(
+        ReadBroker::new(
+            Arc::new({
+                let delay = delay.clone();
+                let blocked = blocked.clone();
+                move || {
+                    if delay.swap(false, Ordering::SeqCst) {
+                        blocked.notify_one();
+                        blocked_until
+                            .lock()
+                            .unwrap()
+                            .recv_timeout(Duration::from_secs(10))
+                            .unwrap();
+                    }
+                    session.workspace()
+                }
+            }),
+            Default::default(),
+        )
+        .with_development_changes(fixture.service.clone()),
+    );
+    let admitted_in_first_turn = fixture.caller(&fixture.chat);
+    let first = page(
+        broker
+            .clone()
+            .answers(
+                admitted_in_first_turn.clone(),
+                request("development", "one", "same request", false),
+            )
+            .await,
+    );
+
+    delay.store(true, Ordering::SeqCst);
+    let later = tokio::spawn(broker.clone().answers(
+        admitted_in_first_turn.clone(),
+        request("development", "one", "same request", false),
+    ));
+    tokio::time::timeout(Duration::from_secs(10), blocked.notified())
+        .await
+        .unwrap();
+    advance_turn(&mut fixture.workspace(), &fixture.chat);
+    resume.send(()).unwrap();
+    let repeated = page(later.await.unwrap());
+    assert_eq!(repeated.id, first.id);
+    assert_eq!(fixture.sends(), 1);
+
+    assert!(matches!(
+        broker
+            .answers(
+                admitted_in_first_turn,
+                request("development", "two", "new request", false),
+            )
+            .await,
+        AppReply::Error { .. }
+    ));
+    assert_eq!(fixture.sends(), 1);
+}
+
+#[tokio::test]
+async fn an_approval_names_the_sub_agent_only_when_its_step_is_unique_in_the_chat() {
+    let fixture = Fixture::new();
+    let broker = fixture.broker();
+    let mut workspace = fixture.workspace();
+    let turn_id = workspace
+        .chat(&fixture.chat)
+        .unwrap()
+        .active_turn
+        .unwrap()
+        .id;
+    let agent = workspace
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Main Agent".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let owner = ChatOwner::SubAgent {
+        native_id: "checker".into(),
+    };
+    let step = |tool_id: &str, owner| ChatObservation::Tool {
+        tool_id: tool_id.into(),
+        turn_id: Some(turn_id.clone()),
+        owner,
+        name: "shell".into(),
+        input: "ticketd connector call development update_note".into(),
+        state: ChatToolState::Running,
+        output: None,
+    };
+    workspace
+        .record_chat_observations(
+            &fixture.chat,
+            vec![
+                ChatObservation::SubAgentStarted {
+                    native_id: "checker".into(),
+                    parent: None,
+                    tool_id: None,
+                    turn_id: Some(turn_id.clone()),
+                    native_run_id: None,
+                    background: false,
+                    payload: r#"{"description":"Check the details"}"#.into(),
+                },
+                step("one:unique", owner.clone()),
+                step("one:duplicate", owner.clone()),
+                step("two:duplicate", ChatOwner::Main),
+            ],
+        )
+        .unwrap();
+    drop(workspace);
+
+    let names = Arc::new(Mutex::new(Vec::new()));
+    let mut caller = fixture.caller(&fixture.chat);
+    caller.caller.agent_id = Some(agent.agent.id);
+    caller.change_approval.as_mut().unwrap().ask = Arc::new({
+        let names = names.clone();
+        move |approval| {
+            names.lock().unwrap().push(approval.asker);
+            Box::pin(async { Ok(Some(false)) })
+        }
+    });
+    for hint in ["unique", "duplicate"] {
+        let mut command = request("development", "one", "test approval", true);
+        command.step = Some(hint.into());
+        let answer = page(broker.clone().answers(caller.clone(), command).await);
+        assert_eq!(answer.state, CallState::NotMade);
+    }
+    assert_eq!(
+        *names.lock().unwrap(),
+        ["Check the details", "An agent in this Chat"]
+    );
+    assert_eq!(fixture.sends(), 0);
 }
 
 #[tokio::test]
@@ -445,7 +592,7 @@ async fn uncertain_delivery_requires_its_own_disclosed_approval() {
         broker
             .clone()
             .answers(
-                call.clone(),
+                fixture.caller(chat),
                 request("development", "loop", "different wording", true),
             )
             .await,
@@ -532,7 +679,7 @@ async fn lead_stop_refuses_a_queued_adviser_but_records_the_send_that_left() {
         );
     }
 
-    let later = caller(&advice);
+    let later = caller(&fixture.workspace(), &advice);
     assert_eq!(
         page(
             broker
@@ -617,6 +764,45 @@ async fn a_full_question_queue_keeps_the_reason_on_the_connector_result() {
         Some("This Chat already has eight open questions.")
     );
     assert_eq!(fixture.sends(), 0);
+}
+
+#[tokio::test]
+async fn failed_change_approval_save_reports_workspace_recovery_without_dispatch() {
+    let fixture = Fixture::new();
+    let broker = fixture.broker();
+    let mut caller = fixture.caller(&fixture.chat);
+    let asked = Arc::new(AtomicUsize::new(0));
+    caller.change_approval.as_mut().unwrap().ask = Arc::new({
+        let asked = asked.clone();
+        move |_| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Err(ReadError::APPROVAL_NOT_SAVED) })
+        }
+    });
+    let request = request("development", "one", "update fixture note", false);
+    let id = request.id;
+    let outcome = page(broker.answers(caller, request).await);
+    assert_eq!(outcome.id, id);
+    assert_eq!(outcome.state, CallState::NotMade);
+    assert_eq!(
+        outcome.why.as_deref(),
+        Some("Could not save the approval prompt in the Workspace.")
+    );
+    assert_eq!(
+        outcome.next.as_deref(),
+        Some("Check the Workspace before asking again.")
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.sends(), 0);
+
+    let recorded = fixture
+        .workspace()
+        .connector_change_result(&fixture.owner(&fixture.chat), id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(recorded.state, CallState::NotMade);
+    assert_eq!(recorded.why, outcome.why);
+    assert_eq!(recorded.next, outcome.next);
 }
 
 #[tokio::test]
@@ -1007,7 +1193,7 @@ async fn an_allowed_change_requires_a_separately_allowed_comparison_read() {
         .choose_tools(DEVELOPMENT_CONNECTOR, ToolKind::Read, None, ToolChoice::Ask)
         .unwrap();
 
-    let caller = caller(&fixture.chat);
+    let caller = caller(&fixture.workspace(), &fixture.chat);
     let blocked = page(
         broker
             .clone()
@@ -1368,6 +1554,15 @@ async fn an_unprinted_change_reply_is_available_only_until_the_broker_restarts()
 
 #[tokio::test]
 async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
+    confirm_change_while_workspace_is_busy(false).await;
+}
+
+#[tokio::test]
+async fn shutdown_saves_a_received_confirmation_after_workspace_contention() {
+    confirm_change_while_workspace_is_busy(true).await;
+}
+
+async fn confirm_change_while_workspace_is_busy(quitting: bool) {
     let fixture = Fixture::new();
     let opened = Arc::new(Semaphore::new(0));
     let broker = fixture.broker_with_completion_workspace({
@@ -1424,6 +1619,16 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
         ));
     });
     wait_locked.await.unwrap();
+    let (shutdown, waiting) = if quitting {
+        let broker = broker.clone();
+        let shutdown = tokio::task::spawn_blocking(move || broker.shutdown());
+        assert!(
+            matches!(waiting.await.unwrap(), AppReply::Error { code, .. } if code == "inactive_session")
+        );
+        (Some(shutdown), None)
+    } else {
+        (None, Some(waiting))
+    };
     fixture.service.release.add_permits(1);
     fixture.service.answered.notified().await;
     // Keep the lock through the first completion attempt. A second guard proves a retry.
@@ -1435,14 +1640,19 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
         "completion never retried under Workspace contention"
     );
 
-    let outcome = page(
-        tokio::time::timeout(Duration::from_secs(5), waiting)
-            .await
-            .unwrap()
-            .unwrap(),
-    );
-    assert_eq!(outcome.state, CallState::Made);
-    assert_eq!(outcome.answer.as_deref(), Some("Applied change 1"));
+    if let Some(shutdown) = shutdown {
+        shutdown.await.unwrap().unwrap();
+    }
+    if let Some(waiting) = waiting {
+        let outcome = page(
+            tokio::time::timeout(Duration::from_secs(5), waiting)
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        assert_eq!(outcome.state, CallState::Made);
+        assert_eq!(outcome.answer.as_deref(), Some("Applied change 1"));
+    }
     assert_eq!(fixture.sends(), 1);
     let snapshot = fixture
         .workspace()
@@ -1457,10 +1667,26 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
             .count(),
         1
     );
+    let reopened = fixture.workspace();
     assert_eq!(
-        page(broker.answers(call, result(id)).await).state,
+        reopened
+            .connector_change_result(&fixture.owner(&fixture.chat), id)
+            .unwrap()
+            .unwrap()
+            .state,
         CallState::Made
     );
+    let notes = reopened
+        .pending_connector_change_notes(&fixture.chat)
+        .unwrap();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].1.contains("made."));
+    if !quitting {
+        assert_eq!(
+            page(broker.answers(call, result(id)).await).state,
+            CallState::Made
+        );
+    }
 }
 
 #[tokio::test]
@@ -1535,7 +1761,7 @@ async fn a_chat_grant_can_be_taken_back_and_never_skips_an_uncertain_place() {
     assert_eq!(chosen.choice, ToolChoice::Allow);
     assert!(chosen.always_at.is_some());
 
-    let no_prompt = caller(&fixture.chat);
+    let no_prompt = caller(&fixture.workspace(), &fixture.chat);
     let uncertain = page(
         broker
             .clone()
@@ -1824,7 +2050,7 @@ async fn automation_changes_use_only_the_step_agents_choices_and_review_reruns()
             panic!("the run starts the agent step");
         };
         start_turn(&mut workspace, &step.chat_id);
-        let mut admitted = caller(&step.chat_id);
+        let mut admitted = caller(&workspace, &step.chat_id);
         admitted.caller.run_id = Some(run.id.clone());
         admitted.caller.agent_id = Some(agent.id.clone());
         let refusals = Arc::new(Mutex::new(Vec::new()));
@@ -2069,4 +2295,119 @@ fn an_uncertain_linear_reply_requires_approval_for_the_same_issue_and_tool() {
             matches!(start, ChangeStart::Opened { prior_uncertain, .. } if prior_uncertain == expected)
         );
     }
+}
+
+#[test]
+fn renaming_an_approved_folder_keeps_the_tools_prior_uncertainty() {
+    use std::fs;
+    use ticketd_core::{
+        connector_calls::ReviewedConnectorTool, connector_setup::ConnectorId,
+        source::ExtensionRegistry,
+    };
+
+    let fixture = Fixture::new();
+    let origin = tempfile::tempdir().unwrap();
+    let write_manifest = |name: &str| {
+        fs::write(
+            origin.path().join("plugin.json"),
+            json!({
+                "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+                "name": "acme.notes", "displayName": name,
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    write_manifest("Original name");
+    fs::write(
+        origin.path().join("mcp.json"),
+        json!({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+            "mcpServers": { "local": { "type": "stdio", "command": "unused" } }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let registry = ExtensionRegistry::new(fixture._folder.path().join("extensions")).plugins();
+    let mut workspace = fixture.workspace();
+    let approved = registry
+        .add(registry.prepare(origin.path()).unwrap(), &workspace)
+        .unwrap();
+    let folder = &approved.folder;
+    let connector = ConnectorId::from_plugin(folder, "local").unwrap();
+    let review = ReviewedConnectorTool::new(
+        connector.as_str(),
+        "update_note",
+        "Update note",
+        ToolKind::Change,
+        &json!({}),
+    );
+    let setting = workspace
+        .review_connector_tools(connector.as_str(), &[review])
+        .unwrap()
+        .remove(0);
+    workspace
+        .choose_connector_tools(std::slice::from_ref(&setting.key), true, ToolChoice::Allow)
+        .unwrap();
+
+    let owner = fixture.owner(&fixture.chat);
+    let turn = workspace
+        .chat(&fixture.chat)
+        .unwrap()
+        .active_turn
+        .unwrap()
+        .id;
+    let invocation = |place: String, fingerprint| NewChange {
+        id: Uuid::new_v4(),
+        owner: owner.clone(),
+        turn_id: turn.clone(),
+        participant_id: None,
+        agent_id: None,
+        advice_lead_chat_id: None,
+        connector: connector.as_str().into(),
+        tool: "update_note".into(),
+        review: setting.key.clone(),
+        fingerprint: [fingerprint; 32],
+        place,
+        target: "Fixture note".into(),
+        again: false,
+    };
+
+    let original = invocation(folder.change_place(&folder.servers[0]), 1);
+    assert_eq!(original.place, "Original name");
+    assert!(matches!(
+        workspace
+            .open_connector_change(&original, false, || true)
+            .unwrap(),
+        ChangeStart::Opened {
+            prior_uncertain: None,
+            choice: ToolChoice::Allow
+        }
+    ));
+    workspace
+        .finish_connector_change(
+            original.id,
+            &owner,
+            ChangeEnd::NotConfirmed {
+                why: "The service did not confirm the change.".into(),
+            },
+        )
+        .unwrap();
+
+    write_manifest("New name");
+    let (update, _) = registry.prepare_update("acme.notes").unwrap();
+    let approved = registry.add(update, &workspace).unwrap();
+    let folder = &approved.folder;
+    assert_eq!(
+        ConnectorId::from_plugin(folder, "local").unwrap(),
+        connector
+    );
+    let followup = invocation(folder.change_place(&folder.servers[0]), 2);
+    assert_eq!(followup.place, "New name");
+    assert!(matches!(
+        workspace.open_connector_change(&followup, false, || true).unwrap(),
+        ChangeStart::Opened { prior_uncertain: Some(prior), choice: ToolChoice::Allow }
+        if prior == original.id
+    ));
 }

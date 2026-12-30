@@ -360,7 +360,9 @@ pub(super) fn save_derived_check(
     Ok(connection.execute(
         "UPDATE source_connections
          SET derived_configuration = json_set(?2, '$.ticketd_plugin_owner',
-                 json_extract(derived_configuration, '$.ticketd_plugin_owner')),
+                 json_extract(derived_configuration, '$.ticketd_plugin_owner'),
+                 '$.ticketd_plugin_server',
+                 json_extract(derived_configuration, '$.ticketd_plugin_server')),
              derived_checked_at = ?3,
          account = CASE WHEN provider = 'github' THEN ?4 ELSE account END
          WHERE id = ?1 AND (derived_checked_at IS NULL OR julianday(derived_checked_at) <= julianday(?3))",
@@ -491,16 +493,11 @@ fn configured_row(
     };
     let raw: Option<String> = row.get(6)?;
     let site: String = row.get(8)?;
-    let owner = raw
+    let metadata = raw
         .as_deref()
         .map(serde_json::from_str::<serde_json::Value>)
-        .transpose()?
-        .and_then(|value| {
-            value
-                .get("ticketd_plugin_owner")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        });
+        .transpose()?;
+    let plugin_field = |name| metadata.as_ref()?.get(name)?.as_str().map(str::to_owned);
     let derived = match raw {
         Some(raw) => serde_json::from_str(&raw)?,
         None => github::legacy_derived_configuration(&saved.provider, &site, &saved.config)
@@ -514,7 +511,8 @@ fn configured_row(
         .map(|path| super::credentials::CredentialBinding {
             path: path.into(),
             provider: saved.provider.clone(),
-            plugin_owner: owner,
+            plugin_owner: plugin_field("ticketd_plugin_owner"),
+            plugin_server: plugin_field("ticketd_plugin_server"),
             site: site.clone(),
             account_key: account_key.clone(),
             configuration: config,

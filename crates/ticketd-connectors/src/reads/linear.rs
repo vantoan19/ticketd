@@ -284,33 +284,47 @@ impl RemoteConnector for LinearTools {
         change: &PreparedChange,
         current: ReadAnswer,
     ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
-        let issue: Value = serde_json::from_str(&current.text).map_err(|_| unexpected())?;
-        let id = issue_id(&change.input, "id")?;
-        if !matches_issue(&issue, id) {
-            return Err(unexpected());
+        let observations: Vec<Value> =
+            serde_json::from_str(&current.text).map_err(|_| unexpected())?;
+        let (first, others) = observations.split_first().ok_or_else(unexpected)?;
+        let passages = comparison_passages(change, first)?;
+        for other in others {
+            if first
+                .get("id")
+                .zip(other.get("id"))
+                .is_some_and(|(left, right)| {
+                    let uuid =
+                        |value: &Value| value.as_str().and_then(|id| Uuid::parse_str(id).ok());
+                    uuid(left).is_none() || uuid(left) != uuid(right)
+                })
+                || comparison_passages(change, other)? != passages
+            {
+                return Err(unexpected());
+            }
         }
-        ["title", "description", "state"]
-            .into_iter()
-            .filter_map(|field| {
-                let after = change.input.get(field)?.as_str()?;
-                let before = match field {
-                    "description" if issue.get(field) == Some(&Value::Null) => Some(""),
-                    "state" => issue
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .or_else(|| issue.pointer("/state/name").and_then(Value::as_str)),
-                    _ => issue.get(field).and_then(Value::as_str),
-                };
-                Some(
-                    before
-                        .map(|before| ConnectorChangePassage {
-                            before: before.into(),
-                            after: after.into(),
-                        })
-                        .ok_or_else(unexpected),
-                )
-            })
-            .collect()
+        Ok(passages)
+    }
+
+    fn project_comparison(
+        &self,
+        call: &PreparedRead,
+        result: Value,
+    ) -> Result<ReadAnswer, ReadError> {
+        // An ordinary read chooses a representation to display. Approval needs
+        // evidence from every representation about the fields being changed.
+        let text = text_content(&result);
+        let mut observations = Vec::<Value>::with_capacity(2);
+        if !text.is_empty() {
+            observations.push(serde_json::from_str(&text).map_err(|_| unexpected())?);
+        }
+        if let Some(structured) = result.get("structuredContent") {
+            observations.push(structured.clone());
+        }
+        Ok(ReadAnswer {
+            text: serde_json::to_string(&observations).map_err(|_| unexpected())?,
+            link: None,
+            target: issue_reference(call),
+        })
     }
 
     fn project_read(&self, call: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError> {
@@ -416,6 +430,45 @@ impl RemoteConnector for LinearTools {
             target: identifier.map(str::to_owned),
         })
     }
+}
+
+fn comparison_passages(
+    change: &PreparedChange,
+    issue: &Value,
+) -> Result<Vec<ConnectorChangePassage>, ReadError> {
+    let id = issue_id(&change.input, "id")?;
+    if !matches_issue(issue, id) {
+        return Err(unexpected());
+    }
+    ["title", "description", "state"]
+        .into_iter()
+        .filter_map(|field| {
+            let after = change.input.get(field)?.as_str()?;
+            let before = match field {
+                "description" if issue.get(field) == Some(&Value::Null) => Some(""),
+                "state" => {
+                    let status = issue.get("status").and_then(Value::as_str);
+                    let state = issue.pointer("/state/name").and_then(Value::as_str);
+                    if status
+                        .zip(state)
+                        .is_some_and(|(status, state)| status != state)
+                    {
+                        return Some(Err(unexpected()));
+                    }
+                    status.or(state)
+                }
+                _ => issue.get(field).and_then(Value::as_str),
+            };
+            Some(
+                before
+                    .map(|before| ConnectorChangePassage {
+                        before: before.into(),
+                        after: after.into(),
+                    })
+                    .ok_or_else(unexpected),
+            )
+        })
+        .collect()
 }
 
 fn text_content(result: &Value) -> String {

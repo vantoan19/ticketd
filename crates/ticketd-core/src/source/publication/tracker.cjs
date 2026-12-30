@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const data = (name) => path.join(process.env.PLUGIN_DATA, name);
+const address = process.env.ORBIT_URL ?? "https://orbit.invalid";
 fs.appendFileSync(data("program-starts"), "started\n");
 const mode = () =>
   fs.existsSync(data("mode")) ? fs.readFileSync(data("mode"), "utf8") : "";
@@ -12,6 +13,7 @@ const fields = {
   tickets_get: ["id"],
   tickets_create: ["place", "title", "body", "once"],
 };
+if (address.endsWith("/installation-b")) delete fields.tickets_create;
 const tools = Object.entries(fields).map(([name, required]) => ({
   name,
   inputSchema: {
@@ -35,8 +37,25 @@ function call(name, input) {
         name: "Owner",
       };
     case "tickets_places":
+      if (process.env.ORBIT_URL) {
+        return {
+          items: [
+            { id: "web", name: "Web" },
+            { id: "other", name: "Other" },
+          ],
+        };
+      }
       return { items: [{ id: "web", name: "Web" }] };
     case "tickets_list":
+      if (mode() === "matching-discovery") {
+        const issue = JSON.parse(fs.readFileSync(data("last-issue"), "utf8"));
+        const id = input.place === "web" ? issue.id : "other-issue";
+        return {
+          items: [
+            { ...issue, id, place: input.place, url: `${address}/${id}` },
+          ],
+        };
+      }
       return { items: [] };
     case "tickets_get":
       return JSON.parse(fs.readFileSync(data("last-issue"), "utf8"));
@@ -56,7 +75,7 @@ function call(name, input) {
         name: "WEB-" + n,
         title: input.title,
         body: input.body,
-        url: "https://orbit.invalid/" + n,
+        url: address + "/" + n,
         state: "open",
         created: new Date().toISOString(),
         updated: new Date().toISOString(),

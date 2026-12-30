@@ -4974,6 +4974,11 @@ impl Supervisor {
                     })
             });
         runtime.turns.insert(native.0.clone());
+        if let Some(session) = &runtime.session {
+            self.lifecycle
+                .sessions
+                .turn_started(session.secret, turn_id.clone());
+        }
         if origin.is_none()
             && let Some(unattended) = &self.unattended
         {

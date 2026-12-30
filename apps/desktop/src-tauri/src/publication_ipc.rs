@@ -7,7 +7,7 @@ use ticketd_connectors::reads::ReadBroker;
 use ticketd_core::{
     Error,
     app_channel::{AppCommand, AppReply},
-    source::{PublicationApprovalFailure, PublicationCaller, PublicationCommand, PublicationError},
+    source::{PublicationApprovalFailure, PublicationCommand, PublicationError},
 };
 
 use crate::{
@@ -24,16 +24,24 @@ pub(crate) fn part(
     AppPart::new(PublicationCommand::PART, move |admission, command| {
         let broker = broker.clone();
         let (store, registry, chats) = (store.clone(), registry.clone(), chats.clone());
+        let outstanding = crate::connector_ipc::track_unattended_call(&chats, &admission);
         async move {
+            let outstanding = match outstanding {
+                Ok(outstanding) => outstanding,
+                Err(error) => return AppReply::error(error.code(), error.to_string()),
+            };
             // A disconnected CLI must not strand a waiting change or its receipt.
-            tokio::spawn(answer(store, broker, registry, chats, admission, command))
-                .await
-                .unwrap_or_else(|_| {
-                    AppReply::error(
-                        "publication_interrupted",
-                        "Check the publication in ticketd.",
-                    )
-                })
+            tokio::spawn(async move {
+                let _outstanding = outstanding;
+                answer(store, broker, registry, chats, admission, command).await
+            })
+            .await
+            .unwrap_or_else(|_| {
+                AppReply::error(
+                    "publication_interrupted",
+                    "Check the publication in ticketd.",
+                )
+            })
         }
     })
 }
@@ -46,25 +54,29 @@ async fn answer(
     admission: CallerAdmission,
     command: AppCommand,
 ) -> AppReply {
+    let step_hint = command.step.as_deref().map(str::to_owned);
     let Some(command) = PublicationCommand::from_command(&command) else {
         return AppReply::error("invalid_request", "Malformed publication command.");
     };
     let reference = command.reference.clone();
-    let identity = admission.identity();
-    let caller = PublicationCaller {
-        chat_id: identity.chat_id.clone(),
-        participant_id: identity.participant_id.clone(),
-        advice_lead_chat_id: admission.advice_lead_chat_id().map(str::to_owned),
-        run_id: identity.run_id.clone(),
-        agent_id: identity.agent_id.clone(),
-    };
+    let caller = admission.caller();
     let preparation = tokio::task::spawn_blocking({
         let store = store.clone();
         move || {
             let engine = registry.engine()?;
             let mut workspace = store()?;
-            let start =
-                workspace.prepare_command_publication(&engine, &registry, command, caller)?;
+            let mut start = workspace.prepare_command_publication(
+                &engine,
+                &registry,
+                command,
+                caller.clone(),
+            )?;
+            if let Some(approval) = &mut start.approval {
+                // A display lookup cannot strand the prepared publication.
+                approval.asker = workspace
+                    .connector_asker(&caller, step_hint.as_deref())
+                    .unwrap_or_else(|_| "An agent in this Chat".into());
+            }
             Ok::<_, Error>((engine, start))
         }
     })
@@ -139,19 +151,16 @@ async fn answer(
 fn approval_failure(
     answer: Option<Result<ApprovalDecision, HostError>>,
 ) -> Option<PublicationApprovalFailure> {
-    use PublicationApprovalFailure::{
-        Closing, DeclinedOrExpired, HostUnavailable, PromptNotSaved, QuestionQueueFull,
-    };
-
-    Some(match answer {
-        Some(Ok(ApprovalDecision::Allow)) => return None,
-        Some(Ok(ApprovalDecision::Deny) | Err(HostError::InteractionExpired)) => DeclinedOrExpired,
-        Some(Err(HostError::QuestionQueueFull)) => QuestionQueueFull,
-        Some(Err(HostError::ApprovalPromptNotSaved(_) | HostError::StorageFailed(_))) => {
-            PromptNotSaved
+    use ticketd_chat_host::PromptOutcome;
+    Some(match PromptOutcome::from_host(answer) {
+        PromptOutcome::Allowed => return None,
+        PromptOutcome::Declined | PromptOutcome::Expired => {
+            PublicationApprovalFailure::DeclinedOrExpired
         }
-        Some(Err(HostError::Quitting)) => Closing,
-        Some(Ok(ApprovalDecision::AllowForSession) | Err(_)) | None => HostUnavailable,
+        PromptOutcome::Full => PublicationApprovalFailure::QuestionQueueFull,
+        PromptOutcome::NotSaved => PublicationApprovalFailure::PromptNotSaved,
+        PromptOutcome::Closing => PublicationApprovalFailure::Closing,
+        PromptOutcome::Unavailable => PublicationApprovalFailure::HostUnavailable,
     })
 }
 

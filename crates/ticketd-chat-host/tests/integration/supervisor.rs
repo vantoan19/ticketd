@@ -1922,6 +1922,12 @@ async fn sending_during_a_turn_steers_it_when_the_harness_supports_steering() {
     f.send("first").await;
     assert!(f.live().await.steering.is_some());
 
+    let proof = f.fake.opens()[0].secret;
+    let claims = ticketd_core::app_channel::CallerClaims::default();
+    let admit = || f.host.admit_caller(proof, &claims).unwrap().caller();
+    let initial = admit();
+    assert_eq!(initial.turn_id.as_deref(), Some(f.turns()[0].id.as_str()));
+
     let steer = f.send("also this").await;
 
     assert_eq!(
@@ -1935,6 +1941,7 @@ async fn sending_during_a_turn_steers_it_when_the_harness_supports_steering() {
     assert_eq!(attempt.delivery, ChatDelivery::Acknowledged);
     assert_eq!(f.turns().len(), 1);
     assert_eq!(attempt.turn_id, Some(f.turns()[0].id.clone()));
+    assert_eq!(admit(), initial);
 }
 
 #[tokio::test(start_paused = true)]

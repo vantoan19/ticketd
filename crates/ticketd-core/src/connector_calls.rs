@@ -201,6 +201,55 @@ impl CallPage {
 }
 
 impl Workspace {
+    /// Resolve a Step hint within the authenticated Chat for display only.
+    pub fn connector_asker(
+        &self,
+        caller: &crate::app_channel::AppCaller,
+        step_hint: Option<&str>,
+    ) -> Result<String, Error> {
+        let generic = || "An agent in this Chat".to_owned();
+        if let Some(step) = step_hint.map(str::trim).filter(|step| !step.is_empty()) {
+            let mut query = self.connection.prepare(
+                "SELECT tool.sub_agent_id, agent.payload
+                 FROM chat_tools tool LEFT JOIN chat_sub_agents agent
+                   ON agent.chat_id = tool.chat_id AND agent.native_id = tool.sub_agent_id
+                 WHERE tool.chat_id = ?1 AND tool.state = 'running'
+                   AND (tool.turn_id = ?2 OR tool.turn_id IS NULL)
+                   AND (tool.id = ?3 OR substr(tool.id, -length(?3) - 1) = ':' || ?3)
+                 LIMIT 2",
+            )?;
+            let mut matches = query.query(params![caller.chat_id, caller.turn_id, step])?;
+            let Some(found) = matches.next()? else {
+                return Ok(generic());
+            };
+            let sub_agent: Option<String> = found.get(0)?;
+            let payload: Option<String> = found.get(1)?;
+            if matches.next()?.is_some() {
+                return Ok(generic());
+            }
+            if sub_agent.is_some() {
+                return Ok(payload
+                    .as_deref()
+                    .and_then(|payload| serde_json::from_str(payload).ok())
+                    .as_ref()
+                    .and_then(crate::chats::sub_agents::sub_agent_title)
+                    .unwrap_or_else(generic));
+            }
+        } else if self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chat_sub_agent_runs
+                WHERE chat_id = ?1 AND state = 'running' AND terminal_only = 0)",
+            [&caller.chat_id],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Ok(generic());
+        }
+        Ok(caller
+            .agent_id
+            .as_deref()
+            .and_then(|id| self.agent(id).ok())
+            .map_or_else(generic, |agent| agent.name))
+    }
+
     pub fn connector_call_exists(&self, id: Uuid) -> Result<bool, Error> {
         call_id_exists(&self.connection, id)
     }

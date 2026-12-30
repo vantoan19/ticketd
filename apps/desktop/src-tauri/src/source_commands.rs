@@ -231,24 +231,24 @@ fn list_sources(
         let plugin_name = engine.plugin_source_name(provider).map(str::to_owned);
         let plugin_approval_revision = engine.plugin_source_revision(provider).map(str::to_owned);
         let first = entries.len();
-        entries.extend(
-            saved
-                .iter()
-                .filter(|(source, _, _)| &source.provider == provider)
-                .map(|(source, presentation, revision)| SourceEntry {
-                    development,
-                    unavailable,
-                    source: description.clone(),
-                    saved: Some(source.clone()),
-                    connection_revision: Some(revision.clone()),
-                    connection_presentation: Some(presentation.clone()),
-                    next_id: next_id.clone(),
-                    integration_revision: None,
-                    extension: extension.clone(),
-                    plugin_name: plugin_name.clone(),
-                    plugin_approval_revision: plugin_approval_revision.clone(),
-                }),
-        );
+        for (source, presentation, revision) in saved
+            .iter()
+            .filter(|(source, _, _)| &source.provider == provider)
+        {
+            entries.push(SourceEntry {
+                development,
+                unavailable,
+                source: engine.saved_description(source)?,
+                saved: Some(source.clone()),
+                connection_revision: Some(revision.clone()),
+                connection_presentation: Some(presentation.clone()),
+                next_id: next_id.clone(),
+                integration_revision: None,
+                extension: extension.clone(),
+                plugin_name: plugin_name.clone(),
+                plugin_approval_revision: plugin_approval_revision.clone(),
+            });
+        }
         if entries.len() == first {
             entries.push(SourceEntry {
                 development,

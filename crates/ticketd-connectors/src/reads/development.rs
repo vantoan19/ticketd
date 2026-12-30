@@ -294,6 +294,7 @@ mod tests {
                 participant_id: None,
                 run_id: None,
                 agent_id: None,
+                turn_id: None,
                 advice_lead_chat_id: None,
             },
             while_current: Arc::new(|effect| {

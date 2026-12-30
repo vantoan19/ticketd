@@ -11,7 +11,15 @@ use super::{
 };
 
 pub use crate::keys::Key as SourceKey;
-use crate::keys::{Keys, References};
+use crate::{
+    keys::{Keys, References},
+    plugins::{ProgramTrial, programs::BindingCurrent},
+};
+
+pub(super) struct BorrowedProgramSignIn {
+    pub(super) current: BindingCurrent,
+    pub(super) trial: tokio::sync::OnceCell<ProgramTrial>,
+}
 
 pub struct SourceConnection {
     pub id: Option<String>,
@@ -22,6 +30,7 @@ pub struct SourceConnection {
     permitted_env: Option<CredentialEnvironment>,
     keeper: Keys,
     binding: Option<credentials::CredentialBinding>,
+    borrowed_program: Option<Arc<BorrowedProgramSignIn>>,
     keys: OnceLock<ResolvedKeys>,
     key_replacement_revision: Option<Arc<OnceLock<String>>>,
     rechecked_provider_refusal: OnceLock<()>,
@@ -60,6 +69,7 @@ impl SourceConnection {
             permitted_env,
             keeper,
             binding,
+            borrowed_program: None,
             keys: OnceLock::new(),
             key_replacement_revision: None,
             rechecked_provider_refusal: OnceLock::new(),
@@ -85,13 +95,29 @@ impl SourceConnection {
             self.binding.clone(),
         );
         connection.key_replacement_revision = self.key_replacement_revision.clone();
+        connection.borrowed_program = self.borrowed_program.clone();
         Arc::new(connection)
     }
 
-    pub(super) fn plugin_owner_matches(&self, plugin: &str) -> bool {
-        self.binding
-            .as_ref()
-            .is_none_or(|binding| binding.plugin_owner.as_deref() == Some(plugin))
+    pub(super) fn verify_plugin_binding(
+        &self,
+        plugin: &super::plugin_tickets::PluginSource,
+    ) -> Result<(), SourceError> {
+        if let Some(binding) = &self.binding {
+            binding.verify_plugin(&plugin.plugin, &plugin.sign_in_target)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_borrowed_program_sign_in(&mut self, current: BindingCurrent) {
+        self.borrowed_program = Some(Arc::new(BorrowedProgramSignIn {
+            current,
+            trial: tokio::sync::OnceCell::new(),
+        }));
+    }
+
+    pub(super) fn borrowed_program_sign_in(&self) -> Option<Arc<BorrowedProgramSignIn>> {
+        self.borrowed_program.clone()
     }
 
     pub(super) fn program_binding(&self) -> Option<Arc<dyn Fn() -> bool + Send + Sync>> {
@@ -127,6 +153,15 @@ impl SourceConnection {
     pub fn keys(&self) -> Result<&BTreeMap<String, SourceKey>, SourceError> {
         if let Some(keys) = self.renewed.get().or_else(|| self.keys.get()) {
             return Ok(&keys.values);
+        }
+        if self
+            .borrowed_program
+            .as_ref()
+            .is_some_and(|borrowed| !(borrowed.current)())
+        {
+            return Err(SourceError::Unavailable(
+                "The saved connector changed. Choose the sign-in again.".into(),
+            ));
         }
         let resolved = match self.resolve(&self.references) {
             Err(error) if error.check_replacement => match self.replacement()? {

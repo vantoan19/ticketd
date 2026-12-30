@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use ticketd_core::app_channel::{AppCommand, AppReply};
-use ticketd_core::connector_calls::{CallPage, CallState, CallStep, ConnectorAction, STEP_RECORD};
+use ticketd_core::connector_calls::{
+    CallPage, CallState, CallStep, ConnectorAction, STEP_RECORD, ToolChoice,
+};
+use ticketd_core::connector_setup::ToolKind;
 use ticketd_core::{
     ChatItem, ChatObservation, ChatToolState, NewChat, Workspace, WorkspaceSession,
 };
@@ -16,8 +19,8 @@ use tokio::sync::{Notify, Semaphore};
 use uuid::Uuid;
 
 use super::reads::{
-    PreparedRead, ReadAdmission, ReadAnswer, ReadBroker, ReadCaller, ReadError, ReadPermit,
-    ReadServer, ReadTool,
+    ChangeApproval, PreparedRead, ReadAdmission, ReadAnswer, ReadBroker, ReadCaller, ReadError,
+    ReadPermit, ReadServer, ReadTool,
 };
 
 struct SlowService {
@@ -72,6 +75,7 @@ fn admission(chat: &str) -> ReadAdmission {
             participant_id: None,
             run_id: None,
             agent_id: None,
+            turn_id: None,
             advice_lead_chat_id: None,
         },
         while_current: Arc::new(|effect| {
@@ -334,4 +338,56 @@ async fn blocking_a_read_while_it_waits_prevents_the_transport_effect() {
             .any(|item| matches!(item, ChatItem::Tool(tool)
         if serde_json::from_str::<CallStep>(&tool.input).is_ok_and(|step| step.blocked)))
     );
+}
+
+#[tokio::test]
+async fn failed_read_approval_save_reports_workspace_recovery_without_dispatch() {
+    let (_folder, workspace, chat, service, broker) = setup();
+    broker
+        .choose_tools("fixture", ToolKind::Read, None, ToolChoice::Ask)
+        .unwrap();
+    let mut caller = admission(&chat);
+    caller.caller.turn_id = Some("test-turn".into());
+    let asked = Arc::new(AtomicUsize::new(0));
+    caller.change_approval = Some(ChangeApproval {
+        while_current: caller.while_current.clone(),
+        ask: Arc::new({
+            let asked = asked.clone();
+            move |_| {
+                asked.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Err(ReadError::APPROVAL_NOT_SAVED) })
+            }
+        }),
+    });
+    // Let the fixture finish if the broker unexpectedly invokes the read.
+    service.release.add_permits(1);
+    let request = read_call("fixture");
+    let id = request.id;
+    let outcome = page(broker.answers(caller, request).await);
+    assert_eq!(outcome.id, id);
+    assert_eq!(outcome.state, CallState::NotMade);
+    assert_eq!(
+        outcome.why.as_deref(),
+        Some("Could not save the approval prompt in the Workspace.")
+    );
+    assert_eq!(
+        outcome.next.as_deref(),
+        Some("Check the Workspace before asking again.")
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(service.reads.load(Ordering::SeqCst), 0);
+
+    let items = workspace.chat_snapshot(&chat, 20).unwrap().items;
+    let step = items
+        .iter()
+        .find_map(|item| match item {
+            ChatItem::Tool(tool)
+                if tool.name == STEP_RECORD && tool.id == format!("ticketd:connector:{id}") =>
+            {
+                Some(serde_json::from_str::<CallStep>(&tool.input).unwrap())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(step.why, outcome.why);
 }

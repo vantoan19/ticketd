@@ -668,6 +668,72 @@ fn add_notification_step(f: &Fixture) {
 }
 
 #[tokio::test(start_paused = true)]
+#[allow(clippy::unwrap_used)] // Missing fixture state fails the test.
+async fn a_connector_refusal_after_the_harness_finishes_runs_the_failure_path() {
+    let f = Fixture::new();
+    f.notify_when_the_agent_fails();
+    f.agent_working().await;
+    let chat = f.chat();
+    f.fake
+        .emit(EventKind::TurnStarted {
+            turn: NativeTurnId::new("turn-1"),
+            origin: None,
+        })
+        .await;
+    eventually(|| f.core().chat(&chat).unwrap().active_turn.is_some()).await;
+
+    let admission = f
+        .host
+        .admit_caller(
+            f.fake.opens()[0].secret,
+            &ticketd_core::app_channel::CallerClaims::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        admission.caller().turn_id,
+        f.core()
+            .chat(&chat)
+            .unwrap()
+            .active_turn
+            .map(|turn| turn.id)
+    );
+    let outstanding = f
+        .host
+        .track_unattended_connector(&admission)
+        .unwrap()
+        .unwrap();
+
+    // The CLI has returned Waiting while the broker still owns the call.
+    tokio::time::advance(Duration::from_secs(95)).await;
+    f.end_turn(TurnOutcome::Completed).await;
+    eventually(|| f.first_turn_ending() == Some(TurnEnding::Completed)).await;
+    settle().await;
+    assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
+    assert!(f.notifications.lock().unwrap().is_empty());
+
+    f.host
+        .refuse_unattended_connector(&admission, "Connector sign-in ended.".into());
+    drop(outstanding);
+    eventually(|| {
+        f.runs()[0]
+            .steps
+            .iter()
+            .any(|step| step.step_id == "tell" && step.status == AutomationStepStatus::Completed)
+    })
+    .await;
+    let run = &f.runs()[0];
+    assert_eq!(run.steps[0].status, AutomationStepStatus::Failed);
+    assert!(
+        run.steps[0]
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("Connector sign-in ended.")
+    );
+    assert_eq!(f.notifications.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_turn_finished_before_its_deadline_waits_for_commit_then_runs_the_next_step_once() {
     let f = Fixture::new();
     add_notification_step(&f);

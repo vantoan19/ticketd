@@ -551,7 +551,6 @@ impl RemoteRead {
         tool: &ReadTool,
         call: &PreparedChange,
     ) -> Result<CredentialPin, ReadError> {
-        check_input(tool.input.clone(), call.input.clone()).await?;
         let binding = self.credentials().await?;
         let secret = load_credential(binding.clone(), None).await?;
         let preview = change_preview(call);
@@ -1009,7 +1008,7 @@ async fn complete_call(
     Ok((is_error, value))
 }
 
-async fn check_input(schema: Value, input: Input) -> Result<(), ReadError> {
+pub(super) async fn check_input(schema: Value, input: Input) -> Result<(), ReadError> {
     tokio::task::spawn_blocking(move || validate_input(&schema, &input))
         .await
         .map_err(|_| unavailable())?

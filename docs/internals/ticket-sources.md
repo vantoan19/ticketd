@@ -39,9 +39,11 @@ and shutdown waits use neither lock.
 
 An approved Agent Plugins folder can declare a ticket source on one stdio
 server. The source adapter translates the ticket-only MCP tools into the
-existing source port. It reads the same approved inventory as plugin setup,
-checks live tools before each read, and uses a distinct process for each
-ticket source connection and for the Connector. Each read has 60 seconds
+existing source port. Each ticket source connection and the Connector have
+their own process and cached tool inventory. Offline publication previews use
+the source connection's cached list. A refresh rebuilds the list for a saved
+source that has no scoped inventory yet. Reads and sends check the live
+session's tools. Each read has 60 seconds
 after initialization. Discovery follows the program's continuation even when
 a page is empty. The engine bounds discovery to 200 pages across at most 25
 selected places. A marked refusal for one place leaves other places readable.
@@ -54,11 +56,16 @@ the installation address in a plain sign-in field.
 A person can explicitly select the checked sign-in from the other use of the
 same approved server. The sign-in choice is bound to the approval generation,
 saved connection revision, account and reference set. The two uses link the
-same keychain references and can replace their own sign-ins independently.
-Keys deletes a shared key only after the last reference is removed.
+same keychain references and can replace their own sign-ins independently. A
+setup check using a saved sign-in stays tied to that connection until the
+new connection is saved, so Disconnect can stop the program using it. Keys
+deletes a shared key only after the last reference is removed.
 
-The Workspace records the approved plugin name when it saves a plugin source
-connection. Approval refuses to claim a provider used by another saved source.
+The Workspace records the approved plugin name and server when it saves a
+plugin source connection. Compatible updates keep the saved sign-in. A source
+that moves to another server, or whose server changes its sign-in requirements,
+needs a new connection. A saved connection without a recorded server also needs
+a new check. Approval refuses to claim a provider used by another saved source.
 Older saved rows without a recorded plugin owner stay on the device, including
 their credentials, when a plugin is removed. To reconnect the same account
 through a plugin, remove the old connection in Ticket sources and verify a new
@@ -104,5 +111,5 @@ to prevent reuse by a different connection.
   2. Outside any transaction, the source adapter creates the issue.
   3. A second short write links the confirmed issue (`origin = published`, `ownership = external`) and marks `succeeded`, or marks `failed` **only** on proven provider refusal (`SourceError::ruled_out_creation`). If the extension approval cannot be confirmed at attachment, the known issue stays on the unresolved attempt for explicit reconciliation.
   - Any timeout, crash, or unreadable answer leaves the attempt open/unresolved and blocks a second create until resolved (`ticketd source resolve`), verifying host/port and account identity before attaching a candidate or ruling out creation.
-- **Program publication.** A `tickets_create` call uses the durable attempt ID as `once`. The original source revision, approved program, account, tool and request determine a device-local repeat permission on `publication_connections`. Recovery claims that permission in the same transaction that renews the lease, under the exclusive dispatch lock. A crash after that claim leaves manual attachment available. A repeat requires an explicit request and a matching live tool with `idempotentHint`. A change of permission or an error during the repeat leaves the original attempt unresolved. Restores cannot recreate the repeat permission.
+- **Program publication.** A `tickets_create` call uses the durable attempt ID as `once`. An open attempt holds back matching imports only at its original installation and place, or by exact identity once an issue is known. Its device-local recovery proof survives disconnection and plugin removal. A replacement connection can verify and manually attach the issue after reconnecting the original account, installation and plugin server. The original source revision, approved program, account, tool and request determine a separate device-local repeat permission on `publication_connections`. Recovery claims that permission in the same transaction that renews the lease, under the exclusive dispatch lock. A crash after that claim leaves manual attachment available. A repeat requires an explicit request and a matching live tool with `idempotentHint`. A change of permission or an error during the repeat leaves the original attempt unresolved. Replacements and restores cannot recreate the repeat permission.
 - **One-way ownership takeover (`Workspace::take_ownership`):** Allowed only while a ticket reads _Source unavailable_. Atomically flips `external_ownership` to `local` and clears sync failures while preserving identity, content, status, and Activities. Subsequent refreshes re-read authority under lock and never revert a local ticket to `external`.

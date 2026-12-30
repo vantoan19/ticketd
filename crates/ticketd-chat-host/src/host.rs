@@ -128,6 +128,54 @@ pub enum HostError {
     TurnedOff,
 }
 
+/// Both publication and tool calls use the same one-shot Chat approval.
+pub enum PromptOutcome {
+    Allowed,
+    Declined,
+    Expired,
+    Full,
+    NotSaved,
+    Closing,
+    Unavailable,
+}
+
+impl PromptOutcome {
+    pub fn from_host(answer: Option<Result<crate::ApprovalDecision, HostError>>) -> Self {
+        use crate::ApprovalDecision;
+        match answer {
+            Some(Ok(ApprovalDecision::Allow)) => Self::Allowed,
+            Some(Ok(ApprovalDecision::Deny)) => Self::Declined,
+            Some(Err(HostError::InteractionExpired)) => Self::Expired,
+            Some(Err(HostError::QuestionQueueFull)) => Self::Full,
+            Some(Err(HostError::ApprovalPromptNotSaved(_) | HostError::StorageFailed(_))) => {
+                Self::NotSaved
+            }
+            Some(Err(HostError::Quitting)) => Self::Closing,
+            Some(Ok(ApprovalDecision::AllowForSession))
+            | Some(Err(
+                HostError::Core(_)
+                | HostError::ContactLost
+                | HostError::PermissionRestartCleanupUnconfirmed
+                | HostError::Harness(_)
+                | HostError::HarnessUnavailable(_)
+                | HostError::SubAgentGone
+                | HostError::SubAgentNotStopped(_)
+                | HostError::BackgroundTaskGone
+                | HostError::BackgroundTaskNotStopped(_)
+                | HostError::BackgroundTaskUnconfirmed
+                | HostError::SubAgentInputRefused(_)
+                | HostError::SubAgentInputRejected(_)
+                | HostError::SubAgentInputUnconfirmed
+                | HostError::Busy
+                | HostError::Working
+                | HostError::Restoring
+                | HostError::TurnedOff,
+            ))
+            | None => Self::Unavailable,
+        }
+    }
+}
+
 impl From<Error> for HostError {
     fn from(error: Error) -> Self {
         if is_refusal(&error) || error.kind() == FailureKind::WorkspaceLocked {

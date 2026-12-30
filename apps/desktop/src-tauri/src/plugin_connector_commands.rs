@@ -261,10 +261,10 @@ pub(super) async fn complete_program_connector(
     broker: Arc<ReadBroker>,
     changes_recovered: bool,
 ) -> Result<FolderConnectorView, BridgeFailure> {
-    use ticketd_core::{connector_setup::ProgramAccount, plugins::Purpose};
+    use ticketd_core::plugins::Purpose;
 
     let trial = registry
-        .try_program_at_approval(&plugin, &entry.name, Purpose::Tools, pending.given())
+        .try_pending_connector_program(&pending, Purpose::Tools)
         .await
         .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
     let inventory = trial.program().tools();
@@ -280,22 +280,11 @@ pub(super) async fn complete_program_connector(
         .end()
         .await
         .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
-    let account = if entry.tickets.is_some() {
-        let trial = registry
-            .try_program_at_approval(&plugin, &entry.name, Purpose::Tickets, pending.given())
-            .await
-            .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
-        let account = ProgramAccount::check(trial.program())
-            .await
-            .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
-        trial
-            .end()
-            .await
-            .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
-        Some(account)
-    } else {
-        None
-    };
+    let account = plugin_folder_commands::check_program_account(
+        &entry,
+        registry.try_pending_connector_program(&pending, Purpose::Tickets),
+    )
+    .await?;
     blocking(move || {
         let view = open_workspace()?
             .complete_program_connector_sign_in(pending, &registry, tools, account)?;
@@ -418,21 +407,18 @@ fn disconnect_plugin_connector(
     if connector_id.starts_with("plugin:") {
         let registry = sources.plugins();
         let (plugin, entry) = plugin_folder_commands::find_connector(&registry, &connector_id)?;
-        use ticketd_core::plugins::Purpose;
-        if entry.program().is_some() {
-            registry
-                .end_wait(&plugin.folder.name, &entry.name, Purpose::Tools)
-                .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
-        }
+        let pending = open_workspace()?.begin_folder_disconnect(&plugin, &entry)?;
+        let _retire_programs = entry
+            .program()
+            .map(|_| {
+                registry
+                    .retire_connector_programs(&plugin.folder.name, &entry.name)
+                    .map_err(|error| BridgeFailure::rejected(error.to_string()))
+            })
+            .transpose()?;
         let _retire_hosted = broker.retire_hosted_session(&connector_id);
-        let (view, revoke) =
-            open_workspace()?.disconnect_folder_connector_with_grant(&plugin, &entry)?;
+        let (view, revoke) = open_workspace()?.complete_folder_disconnect(pending, &registry)?;
         revoke_browser_grant(revoke);
-        if entry.program().is_some() {
-            registry
-                .end_wait(&plugin.folder.name, &entry.name, Purpose::Tools)
-                .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
-        }
         plugin_folder_commands::register(&broker, &registry, plugin, entry, changes.0)?;
         return Ok(ConnectorView::Folder(Box::new(view.into())));
     }

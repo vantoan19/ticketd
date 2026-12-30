@@ -1,6 +1,6 @@
 use super::*;
 use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
-use ticketd_connectors::FolderRemote;
+use ticketd_connectors::{FolderRemote, reads::ReadCaller};
 use ticketd_core::{
     ChatObservation, NewChat, Workspace, WorkspaceSession,
     app_channel::AppReply,
@@ -152,6 +152,7 @@ async fn desktop_shutdown_gives_a_dispatched_program_change_time_to_reply() {
                 participant_id: None,
                 run_id: None,
                 agent_id: None,
+                turn_id: Some("test-turn".into()),
                 advice_lead_chat_id: None,
             },
             while_current: Arc::new(|effect| {

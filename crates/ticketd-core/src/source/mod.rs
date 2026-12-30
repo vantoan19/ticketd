@@ -988,6 +988,11 @@ impl Workspace {
                     if saved.saved.provider != provider {
                         return Err(wrong_source_provider(&id, &saved.saved.provider));
                     }
+                    if let (Some(plugin), Some(binding)) =
+                        (engine.plugin_source(provider), &saved.credential_binding)
+                    {
+                        binding.verify_plugin(&plugin.plugin, &plugin.sign_in_target)?;
+                    }
                     if credentials::check_draft_address(
                         &engine.descriptor(provider)?.schema,
                         engine.plugin_source_name(provider).is_some(),
@@ -1407,6 +1412,7 @@ impl Workspace {
         if let Some(origin) = &shared {
             origin.verify_account(&verified)?;
         }
+        let borrowed_inventory = scoped.borrowed_program_tools(provider);
         let (config, keys) = split_saved_keys(&scoped.descriptor(provider)?.schema, config);
         let description = serde_json::to_string(&engine.description(provider)?)?;
         Ok(PreparedSource {
@@ -1422,6 +1428,7 @@ impl Workspace {
             derived,
             verified,
             shared,
+            borrowed_inventory,
         })
     }
 
@@ -1444,6 +1451,7 @@ impl Workspace {
             derived,
             verified,
             shared,
+            borrowed_inventory,
         } = prepared;
         let account_key = verified.account_key();
         // A completed discovery still needs approval at the Workspace commit.
@@ -1484,7 +1492,7 @@ impl Workspace {
                         (id, name, provider, site, configuration, account, account_key, contract_version, saved_at, derived_configuration, revision)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?9, ?10)",
                     params![id, name, provider, verified.site, serde_json::to_string(&config)?, verified.account,
-                        account_key, CONTRACT_VERSION, derived_with_owner(&derived, engine.plugin_source(provider).map(|plugin| plugin.plugin.as_str()))?, uuid::Uuid::new_v4().to_string()],
+                        account_key, CONTRACT_VERSION, derived_with_plugin(&derived, engine.plugin_source(provider))?, uuid::Uuid::new_v4().to_string()],
                 )?;
             } else {
                 let current =
@@ -1516,8 +1524,14 @@ impl Workspace {
             Ok(())
         });
         drop(approval);
-        let _writer = outcome?;
+        let writer = outcome?;
         let source = self.source_connection(id)?;
+        drop(writer);
+        if let (Some(plugin), Some(inventory)) =
+            (engine.plugin_source(provider), borrowed_inventory)
+        {
+            plugin.remember_saved_inventory(&source, &inventory);
+        }
         Ok(SaveOutcome { source, preview })
     }
 }
@@ -1535,6 +1549,7 @@ struct PreparedSource<'a> {
     derived: DerivedConfiguration,
     verified: ConnectionInfo,
     shared: Option<crate::connector_setup::SharedProgramOrigin>,
+    borrowed_inventory: Option<Vec<rmcp::model::Tool>>,
 }
 
 fn update_saved_configuration(
@@ -1555,7 +1570,9 @@ fn update_saved_configuration(
         "UPDATE source_connections SET configuration = ?2, account = ?3, contract_version = ?4,
              saved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
              derived_configuration = json_set(?5, '$.ticketd_plugin_owner',
-                 json_extract(derived_configuration, '$.ticketd_plugin_owner')),
+                 json_extract(derived_configuration, '$.ticketd_plugin_owner'),
+                 '$.ticketd_plugin_server',
+                 json_extract(derived_configuration, '$.ticketd_plugin_server')),
              revision = ?6, derived_checked_at = NULL, credential_namespace = ?7 WHERE id = ?1",
         params![
             current.saved.id,
@@ -1818,9 +1835,9 @@ fn remove_connections(db: &rusqlite::Connection, ids: &[&str]) -> Result<(), Err
 }
 
 // The owner is local Workspace metadata, never supplied by a source program.
-fn derived_with_owner(
+fn derived_with_plugin(
     derived: &DerivedConfiguration,
-    plugin: Option<&str>,
+    plugin: Option<&plugin_tickets::PluginSource>,
 ) -> Result<String, serde_json::Error> {
     #[derive(serde::Serialize)]
     struct SavedDerived<'a> {
@@ -1828,10 +1845,13 @@ fn derived_with_owner(
         derived: &'a DerivedConfiguration,
         #[serde(skip_serializing_if = "Option::is_none")]
         ticketd_plugin_owner: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ticketd_plugin_server: Option<&'a str>,
     }
     serde_json::to_string(&SavedDerived {
         derived,
-        ticketd_plugin_owner: plugin,
+        ticketd_plugin_owner: plugin.map(|plugin| plugin.plugin.as_str()),
+        ticketd_plugin_server: plugin.map(|plugin| plugin.sign_in_target.as_str()),
     })
 }
 
@@ -2110,6 +2130,7 @@ fn same_discovery(previous: &DerivedConfiguration, current: &DerivedConfiguratio
 /// which could otherwise retain deleted credential references.
 pub(crate) fn forget_connections(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch("PRAGMA secure_delete = ON")?;
+    publication::forget_program_recovery(connection)?;
     github_integration::forget_device_settings(connection)?;
     crate::keys::forget_backup_rows(connection)?;
     if crate::backup::table_exists(connection, "source_connection_removals")? {
@@ -2156,6 +2177,7 @@ pub(crate) fn retain_connections(
     restored: &mut Connection,
     current: &Connection,
 ) -> Result<(), Error> {
+    publication::retain_program_recovery(restored, current)?;
     if !crate::backup::table_exists(current, "github_repository_rules")? {
         let has_connections = crate::backup::table_exists(current, "source_connections")?;
         let has_legacy_connections = crate::backup::table_exists(current, "source_configurations")?

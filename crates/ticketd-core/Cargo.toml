@@ -71,7 +71,7 @@ perf-lab = []
 [dev-dependencies]
 ticketd-test-support = { workspace = true, features = ["source", "workspace"] }
 # Turns the fixed device code and the fake storage on for this crate's own tests.
-ticketd-core = { path = ".", features = ["test-device-code", "fake-remote", "test-lock-waits", "test-schema", "test-restore-sync", "test-template-db"] }
+ticketd-core = { path = ".", features = ["test-device-code", "fake-remote", "test-lock-waits", "test-schema", "test-restore-sync", "test-template-db", "test-connector-keys"] }
 rusqlite = { version = "0.37", features = ["hooks", "trace"] }
 serde_json = "1"
 tempfile = "3"

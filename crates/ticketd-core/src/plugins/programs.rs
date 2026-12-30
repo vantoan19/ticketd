@@ -26,7 +26,7 @@ use super::{
     program_wire::{self, Handshake, Line, Wire},
     store::Store,
 };
-use crate::keys::Redactions;
+use crate::{connector_setup::ProgramConnectorSignIn, keys::Redactions};
 
 const START_LIMIT: Duration = Duration::from_secs(60);
 const APPROVAL_POLL: Duration = Duration::from_millis(500);
@@ -321,39 +321,47 @@ struct Key {
     plugin: String,
     server: String,
     purpose: Purpose,
-    trial: Option<Uuid>,
+    trial: Option<(Uuid, TrialCrashes)>,
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum TrialCrashes {
+    Isolated,
+    Shared,
 }
 
 #[derive(Default)]
-struct Slot {
+struct CrashHistory {
     crashes: VecDeque<Instant>,
     paused: bool,
-    running: Option<Running>,
 }
 
-impl Slot {
-    fn record_crash(&mut self, at: Instant) {
-        self.crashes
-            .retain(|previous| at.duration_since(*previous) <= CRASH_WINDOW);
-        self.crashes.push_back(at);
-        self.paused |= self.crashes.len() >= CRASH_LIMIT;
+#[derive(Default)]
+pub(super) struct Crashes(Mutex<CrashHistory>);
+
+impl Crashes {
+    pub(super) fn record(&self, at: Instant) {
+        let mut history = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        if history.paused {
+            return;
+        }
+        history.crashes.push_back(at);
+        let latest = history.crashes.iter().copied().max().unwrap_or(at);
+        history
+            .crashes
+            .retain(|previous| latest.duration_since(*previous) <= CRASH_WINDOW);
+        history.paused = history.crashes.len() >= CRASH_LIMIT;
     }
 
-    fn observe_running_exit(&mut self) {
-        let Some(running) = &mut self.running else {
-            return;
-        };
-        if running.crash_recorded {
-            return;
-        }
-        let wire = &running.program.0.wire;
-        if !wire.alive() {
-            wire.mark_crashed();
-        }
-        if let Some(at) = wire.crashed_at() {
-            running.crash_recorded = true;
-            self.record_crash(at);
-        }
+    pub(super) fn paused(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .paused
+    }
+
+    fn clear(&self) {
+        *self.0.lock().unwrap_or_else(|error| error.into_inner()) = CrashHistory::default();
     }
 }
 
@@ -361,25 +369,57 @@ struct Running {
     binding: Binding,
     fields: Vec<SignInField>,
     program: Program,
-    crash_recorded: bool,
 }
 
-type SourceCurrent = Arc<dyn Fn() -> bool + Send + Sync>;
+impl Running {
+    fn observe_exit(&self) {
+        let wire = &self.program.0.wire;
+        if !wire.alive() {
+            wire.mark_crashed();
+        }
+    }
+}
 
+pub(crate) type BindingCurrent = Arc<dyn Fn() -> bool + Send + Sync>;
+
+#[derive(Clone)]
 struct ExpectedApproval {
     revision: String,
     generation: Option<Uuid>,
-    source_current: Option<SourceCurrent>,
+    binding_current: Option<BindingCurrent>,
+}
+
+impl ExpectedApproval {
+    fn check_binding(&self, purpose: &Purpose) -> Result<(), StartError> {
+        if self
+            .binding_current
+            .as_ref()
+            .is_none_or(|current| current())
+        {
+            return Ok(());
+        }
+        Err(StartError::NotStarted(
+            match purpose {
+                Purpose::Tools | Purpose::Tickets => {
+                    "The saved connector changed or was disconnected."
+                }
+                Purpose::TicketSource(_) => "The saved ticket source changed or was removed.",
+            }
+            .into(),
+        ))
+    }
 }
 
 struct Binding {
     approval: ExpectedApproval,
     values: BTreeMap<String, String>,
+    tool_cache_key: String,
 }
 
 #[derive(Default)]
 struct ProgramSlot {
-    state: AsyncMutex<Slot>,
+    state: AsyncMutex<Option<Running>>,
+    crashes: Arc<Crashes>,
     end: watch::Sender<u64>,
 }
 
@@ -391,6 +431,30 @@ fn slots() -> &'static Slots {
 }
 
 impl Key {
+    fn same_purpose(&self, other: &Self) -> bool {
+        self.store == other.store
+            && self.plugin == other.plugin
+            && self.server == other.server
+            && self.purpose == other.purpose
+    }
+
+    fn is_connector_program(&self, connector: &Self) -> bool {
+        self.store == connector.store
+            && self.plugin == connector.plugin
+            && self.server == connector.server
+            && matches!(self.purpose, Purpose::Tools | Purpose::Tickets)
+    }
+
+    fn connection_gate(&self) -> Option<String> {
+        match &self.purpose {
+            Purpose::Tools | Purpose::Tickets => {
+                Some(connector_gate_id(&self.plugin, &self.server))
+            }
+            Purpose::TicketSource(id) if !id.is_empty() => Some(id.clone()),
+            Purpose::TicketSource(_) => None,
+        }
+    }
+
     fn existing_slot(&self) -> Option<Arc<ProgramSlot>> {
         slots()
             .lock()
@@ -400,14 +464,28 @@ impl Key {
     }
 
     fn slot(&self) -> Arc<ProgramSlot> {
-        Arc::clone(
-            slots()
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .entry(self.clone())
-                .or_default(),
-        )
+        let mut slots = slots().lock().unwrap_or_else(|error| error.into_inner());
+        if !matches!(self.trial, Some((_, TrialCrashes::Shared))) {
+            return Arc::clone(slots.entry(self.clone()).or_default());
+        }
+
+        let purpose = Key {
+            trial: None,
+            ..self.clone()
+        };
+        let crashes = Arc::clone(&slots.entry(purpose).or_default().crashes);
+        Arc::clone(slots.entry(self.clone()).or_insert_with(|| {
+            Arc::new(ProgramSlot {
+                crashes,
+                ..ProgramSlot::default()
+            })
+        }))
     }
+}
+
+fn connector_gate_id(plugin: &str, server: &str) -> String {
+    // Use a separate key from the UUID of an independently saved ticket source.
+    format!("connector:{}:{plugin}:{server}", plugin.len())
 }
 
 fn runtime() -> io::Result<&'static Runtime> {
@@ -520,14 +598,14 @@ impl PluginRegistry {
         connection: String,
         given: Given<'_>,
         deadline: Instant,
-        source_current: Option<SourceCurrent>,
+        binding_current: Option<BindingCurrent>,
     ) -> Result<Program, StartError> {
         self.open_program(
             self.program_key(server.0, server.1, Purpose::TicketSource(connection)),
             (approval.0, Some(approval.1)),
             given,
             deadline,
-            source_current,
+            binding_current,
         )
         .await
     }
@@ -546,6 +624,8 @@ impl PluginRegistry {
             self.program_key(name, server, purpose),
             (revision, None),
             given,
+            None,
+            TrialCrashes::Isolated,
         )
         .await
     }
@@ -561,6 +641,89 @@ impl PluginRegistry {
             self.program_key(&plugin.folder.name, server, purpose),
             (&plugin.revision, Some(plugin.generation)),
             given,
+            None,
+            TrialCrashes::Isolated,
+        )
+        .await
+    }
+
+    /// Start the connector's Tools program with its current saved sign-in.
+    pub async fn signed_in_program_at_approval(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &str,
+        sign_in: &ProgramConnectorSignIn,
+    ) -> Result<Program, StartError> {
+        if !sign_in.matches_approval(plugin, server) {
+            return Err(StartError::NotApproved);
+        }
+        self.open_program(
+            self.program_key(&plugin.folder.name, server, Purpose::Tools),
+            (&plugin.revision, Some(plugin.generation)),
+            sign_in.given(),
+            Instant::now() + START_LIMIT,
+            Some(sign_in.binding_current()),
+        )
+        .await
+    }
+
+    /// Run an isolated check with the saved sign-in. Verify its revision
+    /// again under the connection gate before spawning.
+    pub async fn try_signed_in_program_at_approval(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &str,
+        purpose: Purpose,
+        sign_in: &ProgramConnectorSignIn,
+    ) -> Result<ProgramTrial, StartError> {
+        if !sign_in.matches_approval(plugin, server) {
+            return Err(StartError::NotApproved);
+        }
+        self.trial(
+            self.program_key(&plugin.folder.name, server, purpose),
+            (&plugin.revision, Some(plugin.generation)),
+            sign_in.given(),
+            Some(sign_in.binding_current()),
+            TrialCrashes::Shared,
+        )
+        .await
+    }
+
+    /// Check a Connector sign-in borrowed from a Ticket source under that
+    /// source's gate, so removing the source also stops its setup trials.
+    pub async fn try_pending_connector_program(
+        &self,
+        pending: &crate::connector_setup::PendingProgramSignIn,
+        purpose: Purpose,
+    ) -> Result<ProgramTrial, StartError> {
+        let (plugin, server) = pending.approved_server();
+        let (purpose, current) = match pending.source_binding() {
+            Some((source, current)) => (Purpose::TicketSource(source), Some(current)),
+            None => (purpose, None),
+        };
+        self.trial(
+            self.program_key(&plugin.folder.name, server, purpose),
+            (&plugin.revision, Some(plugin.generation)),
+            pending.given(),
+            current,
+            TrialCrashes::Isolated,
+        )
+        .await
+    }
+
+    pub(crate) async fn try_borrowed_ticket_program(
+        &self,
+        server: (&str, &str),
+        approval: (&str, Uuid),
+        given: Given<'_>,
+        current: BindingCurrent,
+    ) -> Result<ProgramTrial, StartError> {
+        self.trial(
+            self.program_key(server.0, server.1, Purpose::Tickets),
+            (approval.0, Some(approval.1)),
+            given,
+            Some(current),
+            TrialCrashes::Isolated,
         )
         .await
     }
@@ -570,11 +733,19 @@ impl PluginRegistry {
         mut key: Key,
         approval: (&str, Option<Uuid>),
         given: Given<'_>,
+        binding_current: Option<BindingCurrent>,
+        crashes: TrialCrashes,
     ) -> Result<ProgramTrial, StartError> {
-        key.trial = Some(Uuid::new_v4());
+        key.trial = Some((Uuid::new_v4(), crashes));
         let slot = TrialSlot(key.clone());
         let program = self
-            .open_program(key, approval, given, Instant::now() + START_LIMIT, None)
+            .open_program(
+                key,
+                approval,
+                given,
+                Instant::now() + START_LIMIT,
+                binding_current,
+            )
             .await?;
         Ok(ProgramTrial {
             program,
@@ -588,14 +759,14 @@ impl PluginRegistry {
         approval: (&str, Option<Uuid>),
         given: Given<'_>,
         deadline: Instant,
-        source_current: Option<SourceCurrent>,
+        binding_current: Option<BindingCurrent>,
     ) -> Result<Program, StartError> {
         let runtime = runtime().map_err(start_error)?;
         let registry = self.clone();
         let approval = ExpectedApproval {
             revision: approval.0.into(),
             generation: approval.1,
-            source_current,
+            binding_current,
         };
         let settings = given.settings.clone();
         let secrets = given.secrets.clone();
@@ -652,7 +823,7 @@ impl PluginRegistry {
         let approval = ExpectedApproval {
             revision: revision.into(),
             generation: None,
-            source_current: None,
+            binding_current: None,
         };
         let settings = given.settings.clone();
         let secrets = given.secrets.clone();
@@ -673,16 +844,24 @@ impl PluginRegistry {
         .map_err(start_error)?
     }
 
-    /// End one program and clear its crash history for Try again.
+    /// End the selected program and its checks, and clear their crash history.
     pub async fn end(&self, name: &str, server: &str, purpose: Purpose) {
         let key = self.program_key(name, server, purpose);
-        let _ = end_matching(|candidate| candidate == &key, true).await;
+        let _ = end_matching(
+            |candidate| {
+                candidate.same_purpose(&key)
+                    || key.purpose == Purpose::Tools && candidate.is_connector_program(&key)
+            },
+            true,
+        )
+        .await;
     }
 
     /// The explicit Try again action for a blocking caller.
     pub(crate) fn retry_wait(&self, name: &str, server: &str, purpose: Purpose) {
         let key = self.program_key(name, server, purpose);
-        let _ = wait(async move { end_matching(|candidate| candidate == &key, true).await });
+        let _ =
+            wait(async move { end_matching(|candidate| candidate.same_purpose(&key), true).await });
     }
 
     pub fn program_stopped(&self, name: &str, server: &str, purpose: Purpose) -> bool {
@@ -690,11 +869,12 @@ impl PluginRegistry {
         let Some(slot) = key.existing_slot() else {
             return false;
         };
-        let Ok(mut slot) = slot.state.try_lock() else {
-            return false;
-        };
-        slot.observe_running_exit();
-        slot.paused
+        if let Ok(state) = slot.state.try_lock()
+            && let Some(running) = &*state
+        {
+            running.observe_exit();
+        }
+        slot.crashes.paused()
     }
 
     pub fn end_wait(&self, name: &str, server: &str, purpose: Purpose) -> io::Result<()> {
@@ -740,38 +920,57 @@ impl PluginRegistry {
     pub(crate) fn retire_ticket_programs(
         &self,
         connection: &str,
-    ) -> io::Result<Option<TicketProgramRetirement>> {
+    ) -> io::Result<Option<ProgramRetirement>> {
         // A registry that was never created cannot own a running source program.
         if !self.approved.exists()? {
             return Ok(None);
         }
-        let gate = self.approved.ticket_program_gate(connection, true)?;
-        let registry = self.clone();
+        let store = self.approved.clone();
         let purpose = Purpose::TicketSource(connection.to_owned());
-        wait(async move {
-            end_matching(
-                |key| key.store == registry.approved && key.purpose == purpose,
-                false,
-            )
-            .await
-        })??;
+        self.retire_connection(connection, move |key| {
+            key.store == store && key.purpose == purpose
+        })
+        .map(Some)
+    }
+
+    /// Fence launches and confirm the exit of every program using the
+    /// connector, including isolated diagnostics. Hold the returned guard
+    /// while unlinking the sign-in.
+    pub fn retire_connector_programs(
+        &self,
+        plugin: &str,
+        server: &str,
+    ) -> io::Result<ProgramRetirement> {
+        let key = self.program_key(plugin, server, Purpose::Tools);
+        self.retire_connection(&connector_gate_id(plugin, server), move |candidate| {
+            candidate.is_connector_program(&key)
+        })
+    }
+
+    fn retire_connection(
+        &self,
+        id: &str,
+        matches: impl Fn(&Key) -> bool + Send + 'static,
+    ) -> io::Result<ProgramRetirement> {
+        let gate = self.approved.connection_program_gate(id, true)?;
+        wait(async move { end_matching(matches, false).await })??;
         let stopped = self
             .approved
-            .ticket_program_lease(connection, true)
+            .connection_program_lease(id, true)
             .map_err(|error| {
                 if error.kind() == io::ErrorKind::TimedOut {
                     io::Error::new(
                         error.kind(),
-                        "The ticket source program is still stopping. Try again.",
+                        "The plugin program is still stopping. Try again.",
                     )
                 } else {
                     error
                 }
             })?;
-        Ok(Some(TicketProgramRetirement {
+        Ok(ProgramRetirement {
             _gate: gate,
             _stopped: stopped,
-        }))
+        })
     }
 
     fn program_key(&self, name: &str, server: &str, purpose: Purpose) -> Key {
@@ -785,7 +984,8 @@ impl PluginRegistry {
     }
 }
 
-pub(crate) struct TicketProgramRetirement {
+#[must_use = "hold this guard while unlinking the sign-in"]
+pub struct ProgramRetirement {
     _gate: std::fs::File,
     _stopped: std::fs::File,
 }
@@ -820,7 +1020,7 @@ impl Drop for TrialSlot {
             .unwrap_or_else(|error| error.into_inner())
             .remove(&self.0)
             && let Ok(slot) = slot.state.try_lock()
-            && let Some(running) = &slot.running
+            && let Some(running) = &*slot
         {
             request_stop(&running.program);
         }
@@ -847,17 +1047,14 @@ async fn end_matching(matches: impl Fn(&Key) -> bool, reset_crashes: bool) -> io
         slot.end.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
     }
     let mut ending = tokio::task::JoinSet::new();
-    for slot in matched {
+    for slot in &matched {
+        let slot = Arc::clone(slot);
         ending.spawn(async move {
-            let mut slot = slot.state.lock().await;
-            slot.observe_running_exit();
-            if let Some(running) = &slot.running {
+            let mut state = slot.state.lock().await;
+            if let Some(running) = &*state {
+                running.observe_exit();
                 stop(&running.program).await?;
-                slot.running = None;
-            }
-            if reset_crashes {
-                slot.crashes.clear();
-                slot.paused = false;
+                *state = None;
             }
             Ok(())
         });
@@ -869,6 +1066,11 @@ async fn end_matching(matches: impl Fn(&Key) -> bool, reset_crashes: bool) -> io
                 .map_err(io::Error::other)
                 .and_then(std::convert::identity),
         );
+    }
+    if reset_crashes && stopped.is_ok() {
+        for slot in matched {
+            slot.crashes.clear();
+        }
     }
     stopped
 }
@@ -924,27 +1126,29 @@ async fn start_slot(
     deadline: Instant,
     slot: &ProgramSlot,
 ) -> Result<Program, StartError> {
-    let mut slot = tokio::time::timeout_at(deadline.into(), slot.state.lock())
+    let crashes = &slot.crashes;
+    let mut running = tokio::time::timeout_at(deadline.into(), slot.state.lock())
         .await
         .map_err(|_| StartError::Timeout)?;
-    slot.observe_running_exit();
-    // The wire validates the running revision and generation under the approval
-    // lock. A matching warm request needs only that one verification.
-    if !slot.paused
-        && let Some(running) = &slot.running
+    // Reject snapshots that waited behind a newer sign-in before inspecting or
+    // replacing its program.
+    tokio::task::block_in_place(|| approval.check_binding(&key.purpose))?;
+    if let Some(running) = &*running {
+        running.observe_exit();
+    }
+    // Reuse checks the saved generation and pause state. The first write
+    // checks the files under the approval lock before a request can leave.
+    if !crashes.paused()
+        && let Some(running) = &*running
         && running.binding.approval.revision == approval.revision
         && approval
             .generation
             .is_none_or(|generation| generation == running.program.0.generation)
         && running.binding.values == program_launch::values(&running.fields, given)
-        && running.binding.approval.source_current.is_some() == approval.source_current.is_some()
+        && running.binding.approval.binding_current.is_some() == approval.binding_current.is_some()
         && running.program.0.wire.crashed_at().is_none()
         && running.program.0.wire.alive()
-        && running.program.0.wire.approval_current()
-        && approval
-            .source_current
-            .as_ref()
-            .is_none_or(|current| current())
+        && tokio::task::block_in_place(|| running.program.0.wire.approval_generation_current())
     {
         drop(Activity::begin(&running.program.0));
         return Ok(running.program.clone());
@@ -955,7 +1159,7 @@ async fn start_slot(
     }) {
         return Err(StartError::NotApproved);
     }
-    if slot.paused {
+    if crashes.paused() {
         return Err(StartError::Crashed);
     }
     let lookup = registry.clone();
@@ -974,18 +1178,18 @@ async fn start_slot(
     let binding = Binding {
         approval,
         values: program_launch::values(&entry.sign_in_fields, given),
+        tool_cache_key: match &key.purpose {
+            Purpose::TicketSource(connection) => {
+                PluginRegistry::source_tool_cache_key(&key.server, connection, given.settings)
+            }
+            _ => key.server.clone(),
+        },
     };
-    if let Some(running) = &slot.running {
-        stop(&running.program).await.map_err(start_error)?;
-    }
-    if let Some(running) = slot.running.take()
-        && !running.crash_recorded
-        && let Some(at) = running.program.0.wire.crashed_at()
-    {
-        slot.record_crash(at);
-    }
-    if slot.paused {
-        return Err(StartError::Crashed);
+    if let Some(previous) = &*running {
+        tokio::task::block_in_place(|| binding.approval.check_binding(&key.purpose))?;
+        previous.observe_exit();
+        stop(&previous.program).await.map_err(start_error)?;
+        *running = None;
     }
     let redactions = Redactions::default();
     redactions.register(
@@ -995,27 +1199,14 @@ async fn start_slot(
             .filter(|field| field.secret)
             .filter_map(|field| binding.values.get(&field.key).map(String::as_str)),
     );
-    let attempt = start(registry, key, &binding, redactions, deadline).await;
-    match attempt {
-        Ok(program) => {
-            slot.running = Some(Running {
-                binding,
-                fields: entry.sign_in_fields,
-                program: program.clone(),
-                crash_recorded: false,
-            });
-            Ok(program)
-        }
-        Err((error, crashed_at)) => {
-            if let Some(at) = crashed_at {
-                slot.record_crash(at);
-            }
-            Err(error)
-        }
-    }
+    let program = start(registry, key, &binding, redactions, deadline, crashes).await?;
+    *running = Some(Running {
+        binding,
+        fields: entry.sign_in_fields,
+        program: program.clone(),
+    });
+    Ok(program)
 }
-
-type StartFailure = (StartError, Option<Instant>);
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct HandshakeKey {
@@ -1031,7 +1222,8 @@ async fn start(
     binding: &Binding,
     redactions: Redactions,
     deadline: Instant,
-) -> Result<Program, StartFailure> {
+    crashes: &Arc<Crashes>,
+) -> Result<Program, StartError> {
     static HANDSHAKES: OnceLock<Mutex<HashMap<HandshakeKey, Handshake>>> = OnceLock::new();
     let handshakes = HANDSHAKES.get_or_init(Mutex::default);
     let preference = HandshakeKey {
@@ -1046,8 +1238,17 @@ async fn start(
         .get(&preference)
         .copied()
         .unwrap_or_default();
-    let attempt = connect(registry, key, binding, &redactions, deadline, choice).await;
-    let (handshake, line, wire, generation, development) = match attempt {
+    let attempt = connect(
+        registry,
+        key,
+        binding,
+        &redactions,
+        deadline,
+        choice,
+        crashes,
+    )
+    .await;
+    let (handshake, line, mut startup, generation, development) = match attempt {
         Ok((line, wire, generation, development)) => (choice, line, wire, generation, development),
         Err(AttemptError::Handshake { refusal: true, .. })
             if matches!(choice, Handshake::Initialize) =>
@@ -1059,6 +1260,7 @@ async fn start(
                 &redactions,
                 deadline,
                 Handshake::Discover,
+                crashes,
             )
             .await
             .map_err(AttemptError::failure)?;
@@ -1066,34 +1268,28 @@ async fn start(
         }
         Err(error) => return Err(error.failure()),
     };
+    let wire = &startup.wire;
     let inventory_generation = wire.inventory_generation();
-    let tools =
-        tokio::time::timeout_at(deadline.into(), program_wire::list_tools(line.peer())).await;
-    let tools = match tools {
-        Ok(Ok(tools)) => tools,
-        result => {
+    let inventory = while_starting(wire, deadline, program_wire::list_tools(line.peer()))
+        .await
+        .and_then(|tools| tools.map_err(start_error));
+    let tools = match inventory {
+        Ok(tools) => tools,
+        Err(error) => {
             if !wire.alive() {
                 wire.mark_crashed();
             }
-            shutdown_startup(Some(line), &wire)
-                .await
-                .map_err(|error| (error, wire.crashed_at()))?;
-            let error = match result {
-                Ok(Err(error)) => start_error(error),
-                _ => StartError::Timeout,
-            };
-            return Err((error, wire.crashed_at()));
+            shutdown_startup(Some(line), wire).await?;
+            return Err(error);
         }
     };
     if serde_json::to_value(&tools).is_ok_and(|value| redactions.contains_secret(&value)) {
-        shutdown_startup(Some(line), &wire)
-            .await
-            .map_err(|error| (error, wire.crashed_at()))?;
-        return Err((StartError::NotStarted(HIDDEN.into()), None));
+        shutdown_startup(Some(line), wire).await?;
+        return Err(StartError::NotStarted(HIDDEN.into()));
     }
     let run = ApprovedRun {
         registry: registry.clone(),
-        server: key.server.clone(),
+        tool_cache_key: binding.tool_cache_key.clone(),
         generation,
         cache: key.trial.is_none(),
         idle: if development {
@@ -1102,21 +1298,14 @@ async fn start(
             IDLE_LIMIT
         },
     };
-    if !wire.approval_current() {
-        shutdown_startup(Some(line), &wire)
-            .await
-            .map_err(|error| (error, wire.crashed_at()))?;
-        return Err((StartError::NotApproved, None));
+    if !tokio::task::block_in_place(|| wire.approval_current()) {
+        shutdown_startup(Some(line), wire).await?;
+        return Err(StartError::NotApproved);
     }
     if !wire.publish_tools(inventory_generation, tools.clone()) {
-        shutdown_startup(Some(line), &wire)
-            .await
-            .map_err(|error| (error, wire.crashed_at()))?;
-        return Err((
-            StartError::NotStarted(
-                "The program changed its tools during startup. Try again.".into(),
-            ),
-            None,
+        shutdown_startup(Some(line), wire).await?;
+        return Err(StartError::NotStarted(
+            "The program changed its tools during startup. Try again.".into(),
         ));
     }
     run.cache_tools(&tools);
@@ -1127,7 +1316,7 @@ async fn start(
     let (done, receiver) = watch::channel(None);
     let session = Arc::new(Session {
         peer: line.peer().clone(),
-        wire,
+        wire: Arc::clone(wire),
         redactions,
         active: AtomicUsize::new(0),
         used: Mutex::new(Instant::now()),
@@ -1135,26 +1324,38 @@ async fn start(
         done: receiver,
         generation,
     });
+    startup.handed_off = true;
     tokio::spawn(monitor(Arc::clone(&session), line, run, done));
     Ok(Program(session))
 }
 
 enum AttemptError {
     Start(StartError),
-    Handshake {
-        refusal: bool,
-        crashed_at: Option<Instant>,
-    },
+    Handshake { refusal: bool },
 }
 
 impl AttemptError {
-    fn failure(self) -> StartFailure {
+    fn failure(self) -> StartError {
         match self {
-            Self::Start(error) => (error, None),
-            Self::Handshake { crashed_at, .. } => (
-                StartError::NotStarted("The program did not establish an MCP connection.".into()),
-                crashed_at,
-            ),
+            Self::Start(error) => error,
+            Self::Handshake { .. } => {
+                StartError::NotStarted("The program did not establish an MCP connection.".into())
+            }
+        }
+    }
+}
+
+// Cancelling startup can close its transport before the child is reaped.
+// Mark intentional shutdown before that closure can count as a crash.
+struct StartupWire {
+    wire: Arc<Wire>,
+    handed_off: bool,
+}
+
+impl Drop for StartupWire {
+    fn drop(&mut self) {
+        if !self.handed_off {
+            self.wire.stopped.store(true, Ordering::Release);
         }
     }
 }
@@ -1166,24 +1367,31 @@ async fn connect(
     redactions: &Redactions,
     deadline: Instant,
     handshake: Handshake,
-) -> Result<(Line, Arc<Wire>, Uuid, bool), AttemptError> {
+    crashes: &Arc<Crashes>,
+) -> Result<(Line, StartupWire, Uuid, bool), AttemptError> {
     let registry = registry.clone();
     let approval_registry = registry.clone();
     let plugin = key.plugin.clone();
     let approved_plugin = plugin.clone();
     let approved_revision = binding.approval.revision.clone();
+    let monitor_registry = registry.clone();
+    let monitor_plugin = plugin.clone();
+    let monitor_revision = approved_revision.clone();
     let server = key.server.clone();
     let revision = binding.approval.revision.clone();
     let generation = binding.approval.generation;
     let values = binding.values.clone();
     let redactions = redactions.clone();
-    let source_current = binding.approval.source_current.clone();
-    let source_id = match &key.purpose {
-        Purpose::TicketSource(id) if !id.is_empty() => Some(id.clone()),
-        Purpose::TicketSource(_) | Purpose::Tools | Purpose::Tickets => None,
-    };
-    let watch_source = source_id.clone();
-    let watch_binding = source_current.clone();
+    let binding_current = binding.approval.binding_current.clone();
+    let connection_id = key.connection_gate();
+    let watch_connection = connection_id.clone();
+    let watch_binding = binding_current.clone();
+    let monitor_connection = watch_connection.clone();
+    let monitor_binding = watch_binding.clone();
+    let launch_approval = binding.approval.clone();
+    let purpose = key.purpose.clone();
+    let wire_crashes = Arc::clone(crashes);
+    let launch_crashes = Arc::clone(crashes);
     let (mut running, generation, development) = tokio::time::timeout_at(
         deadline.into(),
         tokio::task::spawn_blocking(move || {
@@ -1204,21 +1412,20 @@ async fn connect(
                 &redactions,
             )
             .map_err(|error| StartError::NotStarted(redactions.text(&error.to_string())))?;
-            let _gate = source_id
+            let _gate = connection_id
                 .as_deref()
-                .map(|id| registry.approved.ticket_program_gate(id, false))
+                .map(|id| registry.approved.connection_program_gate(id, false))
                 .transpose()
                 .map_err(start_error)?;
-            if !source_current.as_ref().is_none_or(|current| current()) {
-                return Err(StartError::NotStarted(
-                    "The saved ticket source changed or was removed.".into(),
-                ));
+            launch_approval.check_binding(&purpose)?;
+            let connection_lease = connection_id
+                .as_deref()
+                .map(|id| registry.approved.connection_program_lease(id, false))
+                .transpose()
+                .map_err(start_error)?;
+            if launch_crashes.paused() {
+                return Err(StartError::Crashed);
             }
-            let source_lease = source_id
-                .as_deref()
-                .map(|id| registry.approved.ticket_program_lease(id, false))
-                .transpose()
-                .map_err(start_error)?;
             if Instant::now() >= deadline {
                 return Err(StartError::Timeout);
             }
@@ -1226,7 +1433,7 @@ async fn connect(
                 program_wire::RunningChild::new(
                     launch.spawn().map_err(start_error)?,
                     running,
-                    source_lease,
+                    connection_lease,
                 ),
                 approved.generation,
                 approved.development,
@@ -1244,51 +1451,71 @@ async fn connect(
             "The program's pipes are unavailable.".into(),
         )));
     };
-    let wire = Arc::new(Wire::new(
-        running,
-        Box::new(move || {
-            let _gate = watch_source
-                .as_deref()
-                .map(|id| approval_registry.approved.ticket_program_gate(id, false))
-                .transpose()
-                .ok()?;
-            if !watch_binding.as_ref().is_none_or(|current| current()) {
-                return None;
-            }
-            approval_registry.lock_current_program(&approved_plugin, &approved_revision, generation)
-        }),
-    ));
-    let mut polling = tokio::time::interval(APPROVAL_POLL);
-    let handshake = program_wire::connect(handshake, stdout, stdin, Arc::clone(&wire));
-    let connection = tokio::time::timeout_at(deadline.into(), handshake);
-    tokio::pin!(connection);
-    let attempt = loop {
-        tokio::select! {
-            result = &mut connection => break result,
-            _ = polling.tick() => {
-                if !wire.approval_current() {
-                    shutdown_startup(None, &wire).await.map_err(AttemptError::Start)?;
-                    return Err(AttemptError::Start(StartError::NotApproved));
+    let wire = Arc::new(
+        Wire::new(
+            running,
+            wire_crashes,
+            Box::new(move || {
+                let _gate = watch_connection
+                    .as_deref()
+                    .map(|id| {
+                        approval_registry
+                            .approved
+                            .connection_program_gate(id, false)
+                    })
+                    .transpose()
+                    .ok()?;
+                if !watch_binding.as_ref().is_none_or(|current| current()) {
+                    return None;
                 }
-            }
-        }
+                approval_registry.lock_current_program(
+                    &approved_plugin,
+                    &approved_revision,
+                    generation,
+                    Some(development),
+                )
+            }),
+        )
+        .with_monitor(Box::new(move |verify_files| {
+            let gate = monitor_connection
+                .as_deref()
+                .map(|id| monitor_registry.approved.connection_program_gate(id, false))
+                .transpose();
+            gate.is_ok()
+                && monitor_binding.as_ref().is_none_or(|current| current())
+                && monitor_registry.watch_program(
+                    &monitor_plugin,
+                    &monitor_revision,
+                    generation,
+                    development,
+                    verify_files,
+                )
+        })),
+    );
+    let startup = StartupWire {
+        wire,
+        handed_off: false,
     };
+    let wire = &startup.wire;
+    let handshake = program_wire::connect(handshake, stdout, stdin, Arc::clone(wire));
+    let attempt = while_starting(wire, deadline, handshake)
+        .await
+        .map_err(AttemptError::Start)
+        .and_then(|result| {
+            result.map_err(|error| AttemptError::Handshake {
+                refusal: program_wire::protocol_refusal(&error),
+            })
+        });
     match attempt {
-        Ok(Ok(line)) => Ok((line, wire, generation, development)),
-        result => {
+        Ok(line) => Ok((line, startup, generation, development)),
+        Err(error) => {
             if !wire.alive() {
                 wire.mark_crashed();
             }
-            shutdown_startup(None, &wire)
+            shutdown_startup(None, wire)
                 .await
                 .map_err(AttemptError::Start)?;
-            Err(match result {
-                Ok(Err(error)) => AttemptError::Handshake {
-                    refusal: program_wire::protocol_refusal(&error),
-                    crashed_at: wire.crashed_at(),
-                },
-                _ => AttemptError::Start(StartError::Timeout),
-            })
+            Err(error)
         }
     }
 }
@@ -1296,7 +1523,7 @@ async fn connect(
 #[derive(Clone)]
 struct ApprovedRun {
     registry: PluginRegistry,
-    server: String,
+    tool_cache_key: String,
     generation: Uuid,
     cache: bool,
     idle: Duration,
@@ -1306,12 +1533,37 @@ impl ApprovedRun {
     fn cache_tools(&self, tools: &[Tool]) {
         if self.cache {
             self.registry
-                .save_program_tools(self.generation, &self.server, tools);
+                .save_program_tools(self.generation, &self.tool_cache_key, tools);
         }
     }
 }
 
 type Shutdown = Option<Result<(), Arc<io::Error>>>;
+
+async fn while_starting<T>(
+    wire: &Arc<Wire>,
+    deadline: Instant,
+    startup: impl Future<Output = T>,
+) -> Result<T, StartError> {
+    let retired = async {
+        let mut polls = tokio::time::interval(APPROVAL_POLL);
+        polls.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            polls.tick().await;
+            let wire = Arc::clone(wire);
+            if !tokio::task::spawn_blocking(move || wire.watch_current())
+                .await
+                .unwrap_or(false)
+            {
+                break;
+            }
+        }
+    };
+    tokio::select! {
+        () = retired => Err(StartError::NotApproved),
+        result = tokio::time::timeout_at(deadline.into(), startup) => result.map_err(|_| StartError::Timeout),
+    }
+}
 
 async fn shutdown_startup(line: Option<Line>, wire: &Wire) -> Result<(), StartError> {
     program_wire::shutdown(line, wire)
@@ -1337,7 +1589,7 @@ async fn monitor(
                     break;
                 }
                 let wire = Arc::clone(&session.wire);
-                let current = tokio::task::spawn_blocking(move || wire.approval_current()).await.unwrap_or(false);
+                let current = tokio::task::spawn_blocking(move || wire.watch_current()).await.unwrap_or(false);
                 if !current
                     || (session.active.load(Ordering::Acquire) == 0
                         && session.used.lock().unwrap_or_else(|error| error.into_inner()).elapsed() >= run.idle)
@@ -1393,17 +1645,17 @@ mod tests {
     fn crashes_pause_only_within_the_window_and_expiry_does_not_reset_the_pause() {
         let first = Instant::now();
         let later = first + CRASH_WINDOW * 2;
-        let mut slot = Slot::default();
+        let crashes = Crashes::default();
         for _ in 0..(CRASH_LIMIT - 1) {
-            slot.record_crash(first);
+            crashes.record(first);
         }
-        slot.record_crash(later);
-        assert!(!slot.paused);
+        crashes.record(later);
+        assert!(!crashes.paused());
         for _ in 0..(CRASH_LIMIT - 1) {
-            slot.record_crash(later);
+            crashes.record(later);
         }
-        assert!(slot.paused);
-        slot.record_crash(later + CRASH_WINDOW * 2);
-        assert!(slot.paused);
+        assert!(crashes.paused());
+        crashes.record(later + CRASH_WINDOW * 2);
+        assert!(crashes.paused());
     }
 }

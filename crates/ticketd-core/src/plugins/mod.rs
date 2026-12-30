@@ -19,7 +19,9 @@ pub use check::{CHECK_PART, CheckFinding, CheckReport, CheckState, CheckTarget};
 pub use folder::{
     Folder, FolderError, ProgramPreview, ServerEntry, Tickets, Tool, Transport, read,
 };
-pub use programs::{Answer, Fault, Given, Program, ProgramTrial, Purpose, StartError};
+pub use programs::{
+    Answer, Fault, Given, Program, ProgramRetirement, ProgramTrial, Purpose, StartError,
+};
 pub use registry::{ApprovalLease, ApprovedPlugin, PluginRegistry, PreparedPlugin};
 pub use removal::PluginRemoval;
 pub use review::PluginReview;

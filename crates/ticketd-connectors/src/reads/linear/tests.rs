@@ -84,6 +84,10 @@ const INITIALIZE_TIMEOUT: usize = 24;
 const TOOL_UNSUPPORTED: usize = 25;
 const STATEFUL_OPEN_PAUSED: usize = 26;
 const STATEFUL_READ_PAUSED: usize = 27;
+const LINEAR_CONFLICTING_REREAD: usize = 28;
+const PAGE_CHANGES: usize = 29;
+const PAGE_ID: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
+const SITE: &str = "https://mori.atlassian.net";
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -160,6 +164,7 @@ impl Fixture {
                 participant_id: Some("fixture-participant".into()),
                 run_id: None,
                 agent_id: Some("fixture-agent".into()),
+                turn_id: Some("fixture-turn".into()),
                 advice_lead_chat_id: None,
             },
             while_current: Arc::new(|effect| {
@@ -465,6 +470,7 @@ async fn hosted_session_reuses_the_line_with_each_callers_current_stop_mark() {
             Ok(chat.id)
         })
         .unwrap();
+    second_caller.caller.turn_id = Some("second-fixture-turn".into());
     let second = fixture
         .broker
         .clone()
@@ -829,7 +835,68 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
             };
             ("200 OK", "", rpc(result))
         }
-        "tools/list" if mode == LINEAR_SAVES => (
+        "tools/list" if mode == PAGE_CHANGES => {
+            let tools: Vec<_> = [PluginConnectorId::Notion, PluginConnectorId::Atlassian]
+                .into_iter()
+                .flat_map(page_tools)
+                .map(|tool| json!({"name":tool.name, "inputSchema":tool.input}))
+                .collect();
+            ("200 OK", "", rpc(json!({"tools": tools})))
+        }
+        "tools/call" if mode == PAGE_CHANGES => {
+            let tool = request["params"]["name"].as_str().unwrap();
+            let args = &request["params"]["arguments"];
+            let url = format!("https://www.notion.so/{}", PAGE_ID.replace('-', ""));
+            let result = match tool {
+                "notion-fetch" => json!({
+                    "url":url, "title":"Plan", "text":"Keep this paragraph.\n\nExisting passage",
+                    "metadata":{"type":"page"}
+                }),
+                "getAccessibleAtlassianResources" => page_sites(),
+                "getConfluenceContent" => json!({
+                    "id":"718", "title":"Plan", "version":{"number":4},
+                    "body":{"markdown":{"value":"Existing passage"}}
+                }),
+                "notion-create-pages" => {
+                    service.writes.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(
+                        args,
+                        &json!({"creation_mode":"draft", "pages":[
+                            {"properties":{"title":"Plan"}, "content":"Review text"}
+                        ]})
+                    );
+                    json!({"pages":[{"id":PAGE_ID,"url":url}]})
+                }
+                "notion-update-page" => {
+                    service.writes.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(
+                        args,
+                        &json!({
+                            "page_id":PAGE_ID, "command":"update_content",
+                            "allow_deleting_content":false, "content_updates":[
+                                {"old_str":"Existing passage", "new_str":"New passage"}
+                            ]
+                        })
+                    );
+                    json!({"page_id":PAGE_ID})
+                }
+                "updateConfluenceContent" => {
+                    service.writes.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(
+                        args,
+                        &json!({
+                            "cloudId":SITE, "pageId":"718", "version":4, "contentUpdates":[
+                                {"old":"Existing passage", "new":"New passage"}
+                            ]
+                        })
+                    );
+                    json!({"id":"718", "version":{"number":5}, "appliedPassages":1})
+                }
+                _ => panic!("unexpected tool {tool}"),
+            };
+            ("200 OK", "", rpc(page_reply(result)))
+        }
+        "tools/list" if matches!(mode, LINEAR_SAVES | LINEAR_CONFLICTING_REREAD) => (
             "200 OK",
             "",
             rpc(json!({"tools": [
@@ -857,12 +924,14 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
         }
         "tools/call" if request["params"]["name"] == "save_issue" => {
             service.writes.fetch_add(1, Ordering::SeqCst);
-            assert_eq!(
-                request["params"]["arguments"],
-                json!({
-                    "title": "Approved issue", "team": "Engineering"
-                })
-            );
+            if mode != LINEAR_CONFLICTING_REREAD {
+                assert_eq!(
+                    request["params"]["arguments"],
+                    json!({
+                        "title": "Approved issue", "team": "Engineering"
+                    })
+                );
+            }
             (
                 "200 OK",
                 "",
@@ -934,7 +1003,7 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
             ]})),
         ),
         "tools/call" => {
-            service.called.fetch_add(1, Ordering::SeqCst);
+            let reads = service.called.fetch_add(1, Ordering::SeqCst);
             assert_eq!(request["params"]["name"], "get_issue");
             let issue = request["params"]["arguments"]["id"].as_str().unwrap();
             assert!(matches!(issue, "PROJ-12" | "PROJ-13"));
@@ -949,6 +1018,24 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                     })
                     .to_string(),
                 ),
+                LINEAR_CONFLICTING_REREAD => {
+                    let mut structured = json!({
+                        "id": "550e8400-e29b-41d4-a716-446655440000",
+                        "identifier": "PROJ-12", "title": "Initial title",
+                    });
+                    let text = structured.to_string();
+                    if reads > 0 {
+                        structured["title"] = json!("Concurrent edit");
+                    }
+                    (
+                        "200 OK",
+                        "",
+                        rpc(json!({
+                            "content": [{"type": "text", "text": text}],
+                            "structuredContent": structured
+                        })),
+                    )
+                }
                 LINEAR_SAVES => (
                     "200 OK",
                     "",
@@ -1737,4 +1824,294 @@ async fn fresh_chat_discovers_public_built_ins_before_sign_in() {
         )
         .await;
     assert_eq!(reply, AppReply::Success { output: json!([]) });
+}
+
+#[tokio::test]
+async fn linear_conflicting_comparison_replies_stop_an_edit_before_sending() {
+    let fixture = Fixture::new().await;
+    fixture.connect_key().await;
+    fixture
+        .service
+        .mode
+        .store(LINEAR_CONFLICTING_REREAD, Ordering::SeqCst);
+    fixture
+        .broker
+        .choose_tools(CONNECTOR, ToolKind::Read, None, ToolChoice::Allow)
+        .unwrap();
+    fixture
+        .broker
+        .choose_tools(CONNECTOR, ToolKind::Change, None, ToolChoice::Allow)
+        .unwrap();
+
+    let outcome = fixture
+        .answer(
+            ConnectorAction::Call {
+                connector: CONNECTOR.into(),
+                tool: UPDATE.into(),
+                input: Input::new(),
+                set: vec!["id=PROJ-12".into(), "title=Approved title".into()],
+                again: false,
+            }
+            .command()
+            .unwrap(),
+        )
+        .await;
+
+    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
+    assert_eq!(outcome["state"], "not_made");
+}
+
+// Run the real page adapters with a local HTTP endpoint. Tool shapes and
+// replies below come from the provider-facing contracts, not the adapters.
+struct PageFixture {
+    address: &'static str,
+    adapter: Arc<dyn RemoteConnector>,
+}
+
+impl RemoteConnector for PageFixture {
+    fn id(&self) -> ConnectorId {
+        self.adapter.id()
+    }
+    fn address(&self) -> &str {
+        self.address
+    }
+    fn service(&self) -> &str {
+        self.adapter.service()
+    }
+    fn binding_address(&self) -> &str {
+        self.adapter.binding_address()
+    }
+    fn can_read_back(&self, tool: &str) -> bool {
+        self.adapter.can_read_back(tool)
+    }
+    fn read_tools(&self) -> Vec<crate::reads::ReadTool> {
+        self.adapter.read_tools()
+    }
+    fn change_tools(&self) -> Vec<crate::reads::ReadTool> {
+        self.adapter.change_tools()
+    }
+    fn kind(&self, tool: &str) -> ToolKind {
+        self.adapter.kind(tool)
+    }
+    fn supports(&self, tool: &str, schema: &Value) -> bool {
+        self.adapter.supports(tool, schema)
+    }
+    fn session_probe(&self) -> Option<&'static str> {
+        self.adapter.session_probe()
+    }
+    fn check_session_probe(
+        &self,
+        result: &Value,
+        input: Option<&Input>,
+        scope: Option<&str>,
+    ) -> Result<(), crate::reads::remote::SessionProbeError> {
+        self.adapter.check_session_probe(result, input, scope)
+    }
+    fn prepare_read(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError> {
+        self.adapter.prepare_read(tool, input)
+    }
+    fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
+        self.adapter.prepare_change(tool, input)
+    }
+    fn compare(
+        &self,
+        change: &PreparedChange,
+        current: ReadAnswer,
+    ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
+        self.adapter.compare(change, current)
+    }
+    fn project_read(&self, read: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError> {
+        self.adapter.project_read(read, result)
+    }
+    fn project_change(
+        &self,
+        change: &PreparedChange,
+        approved: &[ConnectorChangePassage],
+        result: Value,
+    ) -> Result<ReadAnswer, ReadError> {
+        self.adapter.project_change(change, approved, result)
+    }
+}
+
+fn page_reply(value: Value) -> Value {
+    json!({"content":[{"type":"text", "text":value.to_string()}]})
+}
+
+fn page_sites() -> Value {
+    json!([{"url": SITE, "id":"2a962466-22df-4b8d-a96e-cc6b91d74cde"}])
+}
+
+fn page_tools(provider: PluginConnectorId) -> Vec<ToolShape> {
+    let tool = |name: &str, kind, properties, required: &[&str]| ToolShape {
+        name: name.into(),
+        kind,
+        input: json!({
+            "type":"object", "properties":properties, "required":required, "additionalProperties":false
+        }),
+        output: None,
+    };
+    let string = json!({"type":"string"});
+    let page = json!({"cloudId":string,"pageId":string});
+    match provider {
+        PluginConnectorId::Notion => vec![
+            tool(
+                "notion-fetch",
+                ToolKind::Read,
+                json!({"id":string}),
+                &["id"],
+            ),
+            tool(
+                "notion-create-pages",
+                ToolKind::Change,
+                json!({
+                    "pages":{"type":"array"}, "parent":{"type":"object"}, "creation_mode":string
+                }),
+                &["pages"],
+            ),
+            tool(
+                "notion-update-page",
+                ToolKind::Change,
+                json!({
+                    "page_id":string, "command":string, "content_updates":{"type":"array"},
+                    "allow_deleting_content":{"type":"boolean"}
+                }),
+                &[
+                    "page_id",
+                    "command",
+                    "content_updates",
+                    "allow_deleting_content",
+                ],
+            ),
+        ],
+        PluginConnectorId::Atlassian => vec![
+            tool(
+                "getAccessibleAtlassianResources",
+                ToolKind::Read,
+                json!({}),
+                &[],
+            ),
+            tool(
+                "getConfluenceContent",
+                ToolKind::Read,
+                page,
+                &["cloudId", "pageId"],
+            ),
+            tool(
+                "updateConfluenceContent",
+                ToolKind::Change,
+                json!({
+                    "cloudId":string, "pageId":string, "version":{"type":"integer"},
+                    "contentUpdates":{"type":"array","items":{"type":"object","properties":{"old":string,"new":string}}}
+                }),
+                &["cloudId", "pageId", "version", "contentUpdates"],
+            ),
+        ],
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test]
+async fn valid_built_in_page_changes_send_the_provider_arguments() {
+    let fixture = Fixture::new().await;
+    fixture.service.mode.store(PAGE_CHANGES, Ordering::SeqCst);
+    let providers: [(PluginConnectorId, Arc<dyn RemoteConnector>); 2] = [
+        (PluginConnectorId::Notion, Arc::new(crate::Notion)),
+        (PluginConnectorId::Atlassian, Arc::new(crate::Atlassian)),
+    ];
+    for (provider, adapter) in providers {
+        let pending = fixture
+            .session
+            .read(|workspace| workspace.begin_plugin_connector_browser_sign_in(provider))
+            .unwrap();
+        let workspace_id = if provider == PluginConnectorId::Atlassian {
+            crate::atlassian::site_binding(
+                &crate::atlassian::sites(&page_reply(page_sites())).unwrap(),
+            )
+        } else {
+            "sample-workspace".into()
+        };
+        let checked = pending
+            .check_with_account(
+                adapter.binding_address(),
+                BrowserGrant {
+                    resource: adapter.binding_address().into(),
+                    token_endpoint: fixture.address.replace("/mcp", "/token"),
+                    revocation_endpoint: None,
+                    client_id: "sample-client".into(),
+                    client_secret: None,
+                    auth_method: BrowserClientAuth::None,
+                    access_token: KEY.into(),
+                    refresh_token: Some(REFRESH.into()),
+                    expires_at: None,
+                },
+                crate::Account {
+                    id: "sample-viewer".into(),
+                    name: "Sample Viewer".into(),
+                    workspace_id,
+                    workspace: "Sample Workspace".into(),
+                },
+                page_tools(provider),
+            )
+            .unwrap();
+        fixture
+            .session
+            .write(move |workspace| workspace.complete_plugin_connector_sign_in(checked))
+            .unwrap();
+        fixture.broker.register_remote_connector(
+            Arc::new(PageFixture {
+                address: fixture.address,
+                adapter,
+            }),
+            true,
+        );
+        for choice in fixture.broker.tool_settings(provider.as_str()).unwrap() {
+            fixture
+                .broker
+                .choose_tools(
+                    provider.as_str(),
+                    choice.key.kind,
+                    Some(choice.key),
+                    ToolChoice::Allow,
+                )
+                .unwrap();
+        }
+    }
+
+    let passages = json!([{"old": "Existing passage", "new": "New passage"}]);
+    for (connector, tool, input) in [
+        (
+            "notion",
+            "notion-create-pages",
+            json!({"title": "Plan", "markdown": "Review text"}),
+        ),
+        (
+            "notion",
+            "notion-update-page",
+            json!({"page_id": PAGE_ID, "passages": passages}),
+        ),
+        (
+            "atlassian",
+            "updateConfluenceContent",
+            json!({
+                "cloudId": SITE, "pageId": "718", "version": 4, "passages": passages,
+            }),
+        ),
+    ] {
+        let output = fixture
+            .answer(
+                ConnectorAction::Call {
+                    connector: connector.into(),
+                    tool: tool.into(),
+                    input: input.as_object().unwrap().clone(),
+                    set: Vec::new(),
+                    again: false,
+                }
+                .command()
+                .unwrap(),
+            )
+            .await;
+        assert_eq!(output["state"], "made", "{tool}: {output}");
+    }
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 3);
 }

@@ -13,8 +13,8 @@ use crate::{
 use super::{
     API_KEY, BROWSER_GRANT, Binding, BrowserGrant, BrowserRevocation, BrowserSignInError,
     ConnectorCredentials, ConnectorFailure, ConnectorId, PluginConnectorAccount,
-    PluginConnectorSignIn, PluginConnectorStatus, Snapshot, ToolShape, connector_workspace_path,
-    contains_key, storage,
+    PluginConnectorSignIn, PluginConnectorStatus, ProgramAccount, ProgramConnectorSignIn, Snapshot,
+    ToolShape, connector_workspace_path, contains_key, storage,
 };
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -63,7 +63,7 @@ impl Snapshot {
         .then_some(binding.revision)
     }
 
-    fn refresh_pending(&self) -> bool {
+    pub(super) fn refresh_pending(&self) -> bool {
         self.binding.as_ref().is_some_and(|binding| {
             binding.folder_state.as_ref().map_or_else(
                 // Earlier hosted bindings signaled a pending review with no
@@ -219,6 +219,16 @@ impl Snapshot {
     }
 }
 
+/// The exact connection selected before stopping its programs. No credentials
+/// or Workspace borrow are held while waiting for retirement.
+pub struct PendingFolderDisconnect<'a> {
+    plugin: &'a ApprovedPlugin,
+    server: &'a ServerEntry,
+    id: ConnectorId,
+    workspace: PathBuf,
+    before: Snapshot,
+}
+
 impl Workspace {
     pub fn folder_connector_view(
         &self,
@@ -328,7 +338,7 @@ impl Workspace {
             if program.generation != plugin.generation {
                 return Ok(PluginConnectorStatus::SignInAgain);
             }
-            self.read_program_snapshot(server, saved)?;
+            self.read_program_secrets(server, saved)?;
             return Ok(
                 if saved
                     .program_keys
@@ -359,6 +369,24 @@ impl Workspace {
         Ok(saved
             .folder_binding_revision(plugin)
             .or_else(|| saved.pending_rebind(plugin, &server.name)))
+    }
+
+    /// Find an interrupted refresh without accessing saved secrets.
+    pub fn folder_connector_refresh_revision(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &ServerEntry,
+    ) -> Result<Option<Uuid>, Error> {
+        let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
+            .ok_or(ConnectorFailure::Damaged)?;
+        let saved = storage::read(&self.connection, &id)?;
+        Ok(saved.pending_rebind(plugin, &server.name).or_else(|| {
+            if saved.refresh_pending() {
+                saved.folder_binding_revision(plugin)
+            } else {
+                None
+            }
+        }))
     }
 
     pub fn folder_connector_tools(
@@ -648,9 +676,9 @@ impl Workspace {
             registry,
             &pending.plugin,
             &pending.server,
-            &pending.id,
             pending.before,
             tools,
+            None,
         )
     }
 
@@ -659,25 +687,32 @@ impl Workspace {
         registry: &PluginRegistry,
         plugin: &ApprovedPlugin,
         server: &ServerEntry,
-        revision: Uuid,
+        sign_in: &ProgramConnectorSignIn,
         tools: Vec<FolderTool>,
+        account: Option<ProgramAccount>,
     ) -> Result<Uuid, Error> {
         let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
         let saved = storage::read(&self.connection, &id)?;
-        if !saved.matches_folder(plugin)
+        let previous = saved.program.as_ref().ok_or(ConnectorFailure::Changed)?;
+        if !sign_in.matches_workspace(&self.connection, &id)?
+            || !saved.matches_folder(plugin)
             || saved
                 .binding
                 .as_ref()
-                .is_none_or(|binding| binding.revision != revision || binding.key_refused)
-            || saved
-                .program
-                .as_ref()
-                .is_none_or(|program| program.generation != plugin.generation)
+                .is_none_or(|binding| binding.revision != sign_in.revision() || binding.key_refused)
+            || previous.generation != plugin.generation
+            || server.tickets.is_some() != account.is_some()
         {
             return Err(ConnectorFailure::Changed.into());
         }
-        self.refresh_resumed_plugin_tools(registry, plugin, &server.name, &id, saved, tools)
+        if let (Some(previous), Some(checked)) = (&previous.account, &account)
+            && previous.id != checked.id
+        {
+            return Err(ConnectorFailure::ProgramAccountChanged.into());
+        }
+        sign_in.verify_projection(&tools, &account)?;
+        self.refresh_resumed_plugin_tools(registry, plugin, &server.name, saved, tools, account)
     }
 
     fn refresh_resumed_plugin_tools(
@@ -685,15 +720,17 @@ impl Workspace {
         registry: &PluginRegistry,
         plugin: &ApprovedPlugin,
         server: &str,
-        id: &ConnectorId,
         saved: Snapshot,
         tools: Vec<FolderTool>,
+        account: Option<ProgramAccount>,
     ) -> Result<Uuid, Error> {
+        let id =
+            ConnectorId::from_plugin(&plugin.folder, server).ok_or(ConnectorFailure::Damaged)?;
         registry
             .with_current(plugin, || {
                 let _writer = keys::lock_writer(&self.connection)?;
                 let tx = crate::write_scope::begin_immediate(&self.connection)?;
-                if storage::read(&tx, id)? != saved {
+                if storage::read(&tx, &id)? != saved {
                     return Err(ConnectorFailure::Changed.into());
                 }
                 let reviewed = tools.iter().map(|tool| {
@@ -703,22 +740,23 @@ impl Workspace {
                 )
             }).collect::<Vec<_>>();
                 let reference = saved.credential_reference();
-                review_folder_permissions(&tx, plugin, server, id, &saved, &reviewed)?;
+                review_folder_permissions(&tx, plugin, server, &id, &saved, &reviewed)?;
                 let mut binding = saved.binding.ok_or(ConnectorFailure::Damaged)?;
                 binding.revision = Uuid::new_v4();
                 binding.folder = Some(tools);
                 binding.folder_state = Some(FolderBindingState::checked(plugin));
-                if let Some(program) = saved.program {
+                if let Some(mut program) = saved.program {
+                    program.account = account.or(program.account);
                     storage::replace_program(
                         &tx,
-                        id,
+                        &id,
                         &plugin.revision,
                         &binding,
                         &program,
                         &saved.program_keys,
                     )?;
                 } else {
-                    storage::replace(&tx, id, &plugin.revision, &binding, reference)?;
+                    storage::replace(&tx, &id, &plugin.revision, &binding, reference)?;
                 }
                 tx.commit()?;
                 Ok(binding.revision)
@@ -727,23 +765,51 @@ impl Workspace {
             .ok_or(ConnectorFailure::Changed)?
     }
 
-    pub fn disconnect_folder_connector(
-        &mut self,
-        plugin: &ApprovedPlugin,
-        server: &ServerEntry,
-    ) -> Result<FolderConnectorView, Error> {
-        self.disconnect_folder_connector_with_grant(plugin, server)
-            .map(|(view, _)| view)
-    }
-
-    pub fn disconnect_folder_connector_with_grant(
-        &mut self,
-        plugin: &ApprovedPlugin,
-        server: &ServerEntry,
-    ) -> Result<(FolderConnectorView, Option<BrowserRevocation>), Error> {
+    pub fn begin_folder_disconnect<'a>(
+        &self,
+        plugin: &'a ApprovedPlugin,
+        server: &'a ServerEntry,
+    ) -> Result<PendingFolderDisconnect<'a>, Error> {
         let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
         let before = storage::read(&self.connection, &id)?;
+        if before
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.folder.is_some())
+            && !before.matches_folder(plugin)
+            && before.pending_rebind(plugin, &server.name).is_none()
+        {
+            return Err(ConnectorFailure::Changed.into());
+        }
+        Ok(PendingFolderDisconnect {
+            plugin,
+            server,
+            id,
+            before,
+            workspace: connector_workspace_path(&self.connection)?,
+        })
+    }
+
+    pub fn complete_folder_disconnect(
+        &mut self,
+        pending: PendingFolderDisconnect<'_>,
+        registry: &PluginRegistry,
+    ) -> Result<(FolderConnectorView, Option<BrowserRevocation>), Error> {
+        let PendingFolderDisconnect {
+            plugin,
+            server,
+            id,
+            workspace,
+            before,
+        } = pending;
+        if connector_workspace_path(&self.connection)? != workspace {
+            return Err(ConnectorFailure::Changed.into());
+        }
+        let approval = registry
+            .approval_lease(plugin)
+            .map_err(|_| ConnectorFailure::Damaged)?
+            .ok_or(ConnectorFailure::Changed)?;
         let _writer = keys::lock_writer(&self.connection)?;
         if storage::read(&self.connection, &id)? != before {
             return Err(ConnectorFailure::Changed.into());
@@ -758,24 +824,6 @@ impl Workspace {
                 before.matches_folder(plugin)
                     || before.pending_rebind(plugin, &server.name).is_some()
             });
-        let workspace = connector_workspace_path(&self.connection)?;
-        let entry = before
-            .reference
-            .filter(|_| before.browser && resource.is_some())
-            .and_then(|reference| {
-                keys::lock_entry(&workspace, reference, std::time::Duration::from_secs(2))
-                    .ok()
-                    .map(|guard| (guard, reference))
-            });
-        let revoke = entry.as_ref().and_then(|(_, reference)| {
-            let resource = resource?;
-            let value = self.keys.read(*reference).ok()?;
-            let grant = super::StoredBrowserGrant::parse(&value).ok()?.grant;
-            grant
-                .valid_for_folder(resource)
-                .then(|| BrowserRevocation::new(resource.to_owned(), grant))
-                .flatten()
-        });
         self.keys.unlink_with(&self.connection, |tx| {
             let current = storage::read(tx, &id)?;
             if current != before {
@@ -796,8 +844,23 @@ impl Workspace {
             policy::forget(tx, id.as_str())?;
             Ok(((), current.into_references()))
         })?;
-        drop(entry);
-        self.keys.clean_pending(&self.connection);
+        drop(approval);
+        let revoke = self
+            .keys
+            .clean_pending_for_disconnect(
+                &self.connection,
+                before
+                    .reference
+                    .filter(|_| before.browser && resource.is_some()),
+            )
+            .and_then(|value| {
+                let resource = resource?;
+                let grant = super::StoredBrowserGrant::parse(value.expose()).ok()?.grant;
+                grant
+                    .valid_for_folder(resource)
+                    .then(|| BrowserRevocation::new(resource.to_owned(), grant))
+                    .flatten()
+            });
         Ok((self.folder_connector_view(plugin, server)?, revoke))
     }
 }
@@ -818,7 +881,15 @@ pub(super) fn review_folder_permissions(
     let (connection, mut tools) = plugin.permission_changes_since(server, previous);
     policy::mark_plugin_changes(db, id.as_str(), connection, &tools)?;
     tools.extend_from_slice(plugin.added_tools(server));
-    policy::review_plugin(db, id.as_str(), reviewed, true, &tools)?;
+    // A prior successful sign-in may have listed zero tools. Its binding
+    // survives a pending refresh even when there are no policy rows.
+    let connected = saved
+        .binding
+        .as_ref()
+        .is_some_and(|binding| binding.folder.is_some());
+    policy::review_plugin(db, id.as_str(), reviewed, true, |name| {
+        connected || tools.iter().any(|added| added == name)
+    })?;
     Ok(())
 }
 

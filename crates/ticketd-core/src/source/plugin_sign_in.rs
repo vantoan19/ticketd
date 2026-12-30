@@ -1,6 +1,8 @@
 //! Explicitly share a checked sign-in with the other side of the same program.
 
-use rusqlite::Connection;
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -8,7 +10,7 @@ use crate::{
     Error, Workspace,
     connector_setup::{ConnectorFailure, PendingProgramSignIn, SharedProgramOrigin},
     keys::{Keys, References},
-    plugins::ApprovedPlugin,
+    plugins::{ApprovedPlugin, programs::BindingCurrent},
 };
 
 use super::{
@@ -30,6 +32,7 @@ pub struct PluginSignInChoice {
     pub secret_fields: Vec<String>,
 }
 
+#[derive(Clone)]
 pub(crate) struct SharedSourceOrigin {
     id: String,
     provider: String,
@@ -40,6 +43,25 @@ pub(crate) struct SharedSourceOrigin {
 }
 
 impl SharedSourceOrigin {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(crate) fn binding_current(&self, workspace: PathBuf) -> BindingCurrent {
+        let origin = self.clone();
+        Arc::new(move || {
+            crate::workspace_storage::try_open_current(
+                &workspace,
+                OpenFlags::SQLITE_OPEN_READ_ONLY,
+                Duration::from_millis(100),
+            )
+            .and_then(|current| {
+                crate::read_scope::run(current.connection(), |db| origin.recheck(db))
+            })
+            .is_ok()
+        })
+    }
+
     pub(crate) fn account_id(&self) -> &str {
         &self.account
     }
@@ -249,7 +271,8 @@ impl Workspace {
                 origin.references(),
                 Some(&CredentialEnvironment::default()),
                 None,
-            ))
+            )
+            .with_borrowed_program_sign_in(provider, origin.binding_current(self)?)?)
     }
 
     pub fn program_connector_source_choices(
@@ -271,10 +294,15 @@ impl Workspace {
         {
             return Ok(vec![]);
         }
+        let target = plugin.ticket_sign_in_target(&server.name);
         Ok(configured_sources(&self.connection)?
             .into_iter()
             .filter(|source| {
                 &source.saved.provider == provider
+                    && source
+                        .credential_binding
+                        .as_ref()
+                        .is_some_and(|binding| binding.matches_plugin(&plugin.folder.name, &target))
                     && !source.account_key.is_empty()
                     && !source.credentials.is_empty()
                     && shareable(&source.credentials)

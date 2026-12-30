@@ -40,7 +40,20 @@
 use crate::format::{ChangeToken::Moves, Storage, Table};
 
 pub(crate) const STORAGE: Storage = Storage {
-    migrations: &[plugin::MIGRATION],
+    migrations: &[
+        plugin::MIGRATION,
+        plugin::RECOVERY_MIGRATION,
+        crate::format::named::Migration {
+            id: "source.program-publication-destination",
+            requires: &[],
+            apply: |db| crate::format::add_column_if_missing(db, "publication_attempts", "destination_partition", "TEXT"),
+            tables: &[Table::exported(
+                "publication_attempts",
+                "id, ticket_id, provider, destination, title, body, status, started_at, lease_expires_at, updated_at, failure_code, failure_message, external_id, locator, display, url, partition, destination_host, destination_site_unconfirmed, destination_partition",
+                Moves,
+            ).legacy_export_order(53)],
+        },
+    ],
     baseline: &[Table::exported(
     "publication_attempts",
     "id, ticket_id, provider, destination, title, body, status, started_at, lease_expires_at, updated_at, failure_code, failure_message, external_id, locator, display, url, partition, destination_host, destination_site_unconfirmed",
@@ -71,6 +84,7 @@ use crate::{Error, Status, Ticket, Workspace, activities, history};
 
 mod command;
 mod plugin;
+pub(super) use plugin::{forget_program_recovery, retain_program_recovery};
 #[cfg(test)]
 mod plugin_tests;
 #[path = "configured_storage/publication.rs"]
@@ -503,7 +517,7 @@ pub struct ResolutionAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublicationReview {
     pub attempt: PublicationAttempt,
-    /// The original connection on this device, when its binding still exists.
+    /// A verified recovery connection on this device, if one can be selected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
     pub provider_name: String,
@@ -1028,9 +1042,9 @@ impl Workspace {
         let provider = target
             .as_ref()
             .map_or(connection_id, |source| source.saved.provider.as_str());
-        let descriptor = engine.descriptor(provider)?;
         let scoped = target.as_ref().map(|source| source.bind(engine));
         let scoped = scoped.as_ref().unwrap_or(engine);
+        let descriptor = scoped.descriptor(provider)?;
         if let Some(source) = &target {
             source.verify_effective_site(scoped)?;
         }
@@ -1194,7 +1208,9 @@ impl Workspace {
                 let provider = configured
                     .as_ref()
                     .map_or(connection_id, |source| source.saved.provider.as_str());
-                let descriptor = engine.descriptor(provider)?;
+                let scoped = configured.as_ref().map(|source| source.bind(engine));
+                let scoped = scoped.as_ref().unwrap_or(engine);
+                let descriptor = scoped.descriptor(provider)?;
                 let can_publish = descriptor.capabilities.contains(&Capability::Publish);
                 let refuse = |reason, message| {
                     Error::Publication(PublicationError::Ineligible {
@@ -1216,11 +1232,10 @@ impl Workspace {
                         Ok(target) => target,
                         Err((reason, message)) => return Err(refuse(reason, message)),
                     };
-                let scoped = target.bind(engine);
-                target.verify_effective_site(&scoped)?;
+                target.verify_effective_site(scoped)?;
                 let rules = &target.derived.publication;
                 let choice = chosen_destination(
-                    &scoped,
+                    scoped,
                     provider,
                     requested,
                     ticket.project_remote.as_deref(),
@@ -1246,7 +1261,7 @@ impl Workspace {
                 if let Some(expected) = &options.expected_fingerprint
                     && *expected
                         != fingerprint(
-                            &scoped,
+                            scoped,
                             provider,
                             publication_basis(Some(target), connection_id),
                             &ticket,
@@ -1287,7 +1302,7 @@ impl Workspace {
                 access.check(transaction, engine, target, &request)?;
                 let destination = &request.destination;
                 let destination_host =
-                    target::required_destination_site(&scoped, provider, destination)?;
+                    target::required_destination_site(scoped, provider, destination)?;
                 let now = clock(transaction, options.now.as_deref())?;
                 let attempt_id = access.attempt_id();
                 let program = engine.plugin_source(provider);
@@ -1318,8 +1333,8 @@ impl Workspace {
                     }
                 } else {
                     transaction.execute(
-                "INSERT INTO publication_attempts (id, ticket_id, provider, destination, title, body, status, started_at, lease_expires_at, updated_at, destination_host) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'in_flight', ?7, strftime('%Y-%m-%dT%H:%M:%fZ', ?7, ?8), ?7, ?9)",
+                "INSERT INTO publication_attempts (id, ticket_id, provider, destination, title, body, status, started_at, lease_expires_at, updated_at, destination_host, destination_partition) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'in_flight', ?7, strftime('%Y-%m-%dT%H:%M:%fZ', ?7, ?8), ?7, ?9, ?10)",
                 params![
                     attempt_id,
                     ticket.id,
@@ -1330,6 +1345,7 @@ impl Workspace {
                     now,
                     format!("+{LEASE_SECONDS} seconds"),
                     destination_host,
+                    program.map(|_| super::plugin_tickets::at_site(&target.site, destination)),
                 ],
             )?;
                     target::record_attempt_binding(
@@ -1339,6 +1355,9 @@ impl Workspace {
                         &attempt_id,
                         destination_host.as_deref(),
                     )?;
+                    if let Some(program) = program {
+                        plugin::record_recovery(transaction, program, target, &attempt_id)?;
+                    }
                 }
                 let started = Started {
                     attempt_id,
@@ -2041,7 +2060,23 @@ impl Workspace {
         let mut other_recent = Vec::new();
         let mut candidates_complete = None;
         let settled = search_settled(&attempt.lease_expires_at, &now);
-        let source = publication_connection(&self.connection, &attempt)?;
+        let program_binding = plugin::recovery_binding(&self.connection, &attempt.id)?;
+        let original = target::bound_resolution_source(
+            &self.connection,
+            engine,
+            &attempt,
+            program_binding.as_ref(),
+        )?;
+        let source = match original {
+            Some(source) => Some(source),
+            None => target::program_recovery_source(
+                &self.connection,
+                engine,
+                &attempt,
+                program_binding.as_ref(),
+                None,
+            )?,
+        };
         let host_failure = source.as_ref().and_then(|source| {
             let scoped = source.bind(engine);
             check_recovery_host(&scoped, &attempt)
@@ -2106,7 +2141,11 @@ impl Workspace {
                 detail: if running {
                     "Wait for the request to finish first.".into()
                 } else if source.is_none() {
-                    unbound_attach_help(&attempt)
+                    if program_binding.is_some() {
+                        "Reconnect the original plugin with the same account and installation to attach the issue.".into()
+                    } else {
+                        unbound_attach_help(&attempt)
+                    }
                 } else if let Some(failure) = &host_failure {
                     failure.message.clone()
                 } else if let Some(conflict) = conflict {
@@ -2277,6 +2316,7 @@ impl Workspace {
         };
         let (source, recovery) = target::resolution_source(
             &self.connection,
+            engine,
             &ticket,
             &attempt,
             &options.resolution,
@@ -2303,7 +2343,7 @@ impl Workspace {
             }
         };
         let found = Self::lookup_publication_issue(&engine, &attempt, &source, issue)?;
-        if recovery {
+        if recovery && attempt.provider == super::github::PROVIDER {
             verify_unbound_issue(&attempt, &found, &account.account).map_err(unverified)?;
         }
         let _approval = engine
@@ -2314,7 +2354,8 @@ impl Workspace {
             &attempt,
             &found,
             options,
-            recovery.then_some((&source, &account)),
+            (recovery || engine.plugin_source(&attempt.provider).is_some())
+                .then_some((&source, &account)),
         )
     }
 

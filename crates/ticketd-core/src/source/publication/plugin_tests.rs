@@ -34,6 +34,7 @@ const ORBIT_KEY: &str = "planted-orbit-fixture-key";
 
 struct Tracker {
     root: tempfile::TempDir,
+    folder: tempfile::TempDir,
     data: PathBuf,
     reference: String,
     connection: String,
@@ -52,6 +53,10 @@ impl Tracker {
     }
 
     fn fixture(keys: Option<crate::keys::Keys>) -> Self {
+        Self::with_address(keys, None)
+    }
+
+    fn with_address(keys: Option<crate::keys::Keys>, address: Option<&str>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let (mut workspace, registry) = open(root.path());
         if let Some(keys) = &keys {
@@ -79,6 +84,12 @@ impl Tracker {
             manifest["mcpServers"]["server"]["extensions"]["dev.ticketd"]["signIn"] =
                 json!({"ORBIT_KEY": {"title": "Fixture credential", "secret": true}});
             config["ORBIT_KEY"] = json!(ORBIT_KEY);
+        }
+        if let Some(address) = address {
+            manifest["mcpServers"]["server"]["extensions"]["dev.ticketd"]["signIn"]["ORBIT_URL"] =
+                json!({"title": "Tracker address"});
+            config["ORBIT_URL"] = json!(address);
+            config["places"] = json!(["web", "other"]);
         }
         fs::write(folder.path().join("mcp.json"), manifest.to_string()).unwrap();
         fs::write(
@@ -111,6 +122,7 @@ impl Tracker {
             .join("plugin-data/orbit");
         Self {
             root,
+            folder,
             data,
             reference,
             connection,
@@ -143,6 +155,26 @@ fn options(connection: &str) -> PublishOptions {
         destination: Some("web".into()),
         ..Default::default()
     }
+}
+
+#[test]
+fn a_reopened_saved_publisher_is_listed_without_starting_the_program() {
+    let tracker = Tracker::new();
+    let before = tracker.requests();
+    let (workspace, registry) = open(tracker.root.path());
+    let engine = registry.engine().unwrap();
+    let saved = workspace.saved_sources().unwrap().pop().unwrap();
+    assert_eq!(saved.id, tracker.connection);
+    assert!(
+        engine
+            .saved_description(&saved)
+            .unwrap()
+            .descriptor
+            .capabilities
+            .contains(&crate::source::Capability::Publish)
+    );
+    assert_eq!(tracker.requests(), before);
+    registry.shutdown();
 }
 
 #[test]
@@ -277,6 +309,198 @@ fn a_missing_live_promise_or_changed_creation_schema_stops_the_second_send() {
 }
 
 #[test]
+fn a_lost_plugin_publication_can_only_attach_after_reinstall_with_the_original_sign_in() {
+    let address = "https://orbit.invalid/installation-a";
+    let tracker = Tracker::with_address(None, Some(address));
+    let (mut workspace, registry) = open(tracker.root.path());
+    let plugins = registry.plugins();
+    let provider = workspace
+        .source_connection(&tracker.connection)
+        .unwrap()
+        .provider;
+    let attempt = tracker.lose_answer();
+    let issue_in_tracker = fs::read(tracker.data.join("last-issue")).unwrap();
+    let preview = workspace.preview_plugin_removal(&plugins, "orbit").unwrap();
+    workspace.remove_plugin(&plugins, &preview).unwrap();
+    assert!(plugins.list().unwrap().is_empty());
+    let disconnected = workspace
+        .review_publication(&registry.engine().unwrap(), &tracker.reference, false)
+        .unwrap();
+    assert!(
+        disconnected
+            .actions
+            .iter()
+            .any(|action| !action.available
+                && action.detail.contains("Reconnect the original plugin"))
+    );
+
+    let backup = tracker.root.path().join("portable.sqlite3");
+    workspace.backup(&backup).unwrap();
+    let other_device = tempfile::tempdir().unwrap();
+    let restored = other_device.path().join("workspace.sqlite3");
+    Workspace::restore(&restored, &backup).unwrap();
+    let portable = Workspace::open(&restored)
+        .unwrap()
+        .review_publication(&registry.engine().unwrap(), &tracker.reference, false)
+        .unwrap();
+    assert!(portable.actions.iter().any(|action| {
+        action.kind == super::ActionKind::Attach
+            && !action.available
+            && action.detail.contains("cannot verify a replacement")
+    }));
+
+    plugins
+        .add(plugins.prepare(tracker.folder.path()).unwrap(), &workspace)
+        .unwrap();
+    // The test program's files stand in for an external tracker, whose issue
+    // survives uninstall. The new program will create a fresh request log.
+    fs::create_dir_all(&tracker.data).unwrap();
+    fs::write(tracker.data.join("last-issue"), issue_in_tracker).unwrap();
+    let engine = registry.engine().unwrap();
+    let reconnect = |workspace: &mut Workspace, address: &str| {
+        workspace
+            .add_source_connection(
+                &engine,
+                &provider,
+                None,
+                None,
+                &serde_json::from_value(json!({"ORBIT_URL": address, "places": ["web"]})).unwrap(),
+            )
+            .unwrap()
+            .source
+    };
+    let other_server = reconnect(&mut workspace, "https://orbit.invalid/installation-b");
+    fs::write(tracker.data.join("mode"), "other-account").unwrap();
+    let other_account = reconnect(&mut workspace, address);
+    fs::remove_file(tracker.data.join("mode")).unwrap();
+    let attach = |connection: &str| super::ResolveOptions {
+        resolution: super::Resolution::AttachUsingConnection {
+            issue: "WEB-1".into(),
+            connection: connection.into(),
+        },
+        now: None,
+        agent: None,
+        accept_different_content: false,
+    };
+    for other in [other_server, other_account] {
+        assert!(
+            workspace
+                .resolve_publication(&engine, &tracker.reference, &attach(&other.id))
+                .is_err()
+        );
+    }
+    let connected = reconnect(&mut workspace, address);
+    let review = workspace
+        .review_publication(&engine, &tracker.reference, false)
+        .unwrap();
+    assert_eq!(review.connection_id.as_deref(), Some(connected.id.as_str()));
+    assert!(
+        review
+            .actions
+            .iter()
+            .any(|action| action.kind == super::ActionKind::Attach && action.available)
+    );
+    assert!(
+        workspace
+            .resolve_publication(&engine, &tracker.reference, &repeat_options(&attempt))
+            .is_err()
+    );
+    assert!(
+        workspace
+            .publish_ticket(&engine, &tracker.reference, &options(&connected.id))
+            .is_err()
+    );
+
+    let outcome = workspace
+        .resolve_publication(
+            &engine,
+            &tracker.reference,
+            &super::ResolveOptions {
+                resolution: super::Resolution::Attach {
+                    issue: Some("WEB-1".into()),
+                },
+                now: None,
+                agent: None,
+                accept_different_content: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(outcome.attempt.id, attempt);
+    assert_eq!(outcome.attempt.state, AttemptState::Succeeded);
+    assert!(tracker.requests().is_empty());
+}
+
+#[test]
+fn an_open_plugin_publication_only_holds_matching_issues_in_its_installation_and_place() {
+    let tracker = Tracker::with_address(None, Some("https://orbit.invalid/installation-a"));
+    let attempt = tracker.lose_answer();
+    fs::write(tracker.data.join("mode"), "matching-discovery").unwrap();
+    let (mut workspace, registry) = open(tracker.root.path());
+    let engine = registry.engine().unwrap();
+    let first = workspace.source_connection(&tracker.connection).unwrap();
+    let second = workspace
+        .add_source_connection(
+            &engine,
+            &first.provider,
+            None,
+            None,
+            &serde_json::from_value(json!({
+                "ORBIT_URL": "https://orbit.invalid/installation-b",
+                "places": ["web"],
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+        .source;
+    let first_pass = workspace
+        .refresh_connection(&engine, &first.id, &Default::default())
+        .unwrap();
+    let second_pass = workspace
+        .refresh_connection(&engine, &second.id, &Default::default())
+        .unwrap();
+    assert_eq!(first_pass.imported.len(), 1, "the other place must import");
+    let imported = workspace.show_ticket(&first_pass.imported[0]).unwrap();
+    assert_eq!(imported.source.unwrap().locator, "other-issue");
+    assert_eq!(
+        second_pass.imported.len(),
+        1,
+        "the other installation must import"
+    );
+    tracker.check_unresolved(&attempt);
+
+    let new = workspace.create_ticket("A new local ticket").unwrap();
+    let preview = |source: &str| {
+        workspace
+            .preview_publication(&engine, &new.reference, source, Some("web"))
+            .unwrap()
+            .eligibility
+    };
+    assert!(matches!(preview(&first.id), super::Eligibility::Eligible));
+    assert!(matches!(
+        preview(&second.id),
+        super::Eligibility::Ineligible { .. }
+    ));
+
+    let outcome = workspace
+        .resolve_publication(
+            &engine,
+            &tracker.reference,
+            &super::ResolveOptions {
+                resolution: super::Resolution::Attach {
+                    issue: Some("WEB-1".into()),
+                },
+                now: None,
+                agent: None,
+                accept_different_content: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(outcome.attempt.id, attempt);
+    assert_eq!(outcome.attempt.state, AttemptState::Succeeded);
+    assert_eq!(tracker.requests().len(), 1);
+}
+
+#[test]
 fn a_refused_repeat_does_not_rule_out_the_first_creation_or_allow_a_third_send() {
     let tracker = Tracker::new();
     let id = tracker.lose_answer();
@@ -353,7 +577,9 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
         destination: Some("web".into()),
         expected_fingerprint: None,
     };
+    let turn_id = workspace.chat(&chat.id).unwrap().active_turn.unwrap().id;
     let caller = || PublicationCaller {
+        turn_id: Some(turn_id.clone()),
         participant_id: None,
         advice_lead_chat_id: None,
         chat_id: chat.id.clone(),
@@ -491,6 +717,11 @@ fn chat_caller(workspace: &mut Workspace, tracker: &Tracker) -> super::Publicati
         )
         .unwrap();
     super::PublicationCaller {
+        turn_id: workspace
+            .chat(&chat.id)
+            .unwrap()
+            .active_turn
+            .map(|turn| turn.id),
         chat_id: chat.id,
         participant_id: None,
         advice_lead_chat_id: None,
@@ -551,20 +782,15 @@ fn equivalent_publications_waiting_for_approval_share_one_tracker_result() {
     let (mut workspace, registry) = open(tracker.root.path());
     let engine = registry.engine().unwrap();
     connect(&mut workspace, &registry, &tracker.connection);
-    let chat_id = chat_caller(&mut workspace, &tracker).chat_id;
+    let caller = chat_caller(&mut workspace, &tracker);
+    let chat_id = caller.chat_id.clone();
     let mut prepare = || {
         workspace
             .prepare_command_publication(
                 &engine,
                 &registry,
                 command(&tracker, &tracker.reference),
-                super::PublicationCaller {
-                    chat_id: chat_id.clone(),
-                    participant_id: None,
-                    advice_lead_chat_id: None,
-                    run_id: None,
-                    agent_id: None,
-                },
+                caller.clone(),
             )
             .unwrap()
     };
@@ -976,6 +1202,7 @@ fn approval_admission_failures_record_why_publication_was_not_sent() {
                 command(&tracker, &tracker.reference),
                 super::PublicationCaller {
                     chat_id: owner.chat_id.clone(),
+                    turn_id: Some(turn.clone()),
                     participant_id: None,
                     advice_lead_chat_id: None,
                     run_id: None,
@@ -1125,11 +1352,13 @@ fn connect(
         )
     }
     .unwrap();
-    let tool = plugins
-        .cached_program_tools("orbit", "server", &plugin.revision)
+    let saved = workspace.source_connection(connection).unwrap();
+    let tool = registry
+        .engine()
         .unwrap()
-        .into_iter()
-        .find(|tool| tool.name == "tickets_create")
+        .plugin_source(&saved.provider)
+        .unwrap()
+        .creation_tool(connection, &saved.config)
         .unwrap();
     workspace
         .complete_program_connector_sign_in(
@@ -1225,6 +1454,12 @@ fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in
             }],
         )
         .unwrap();
+    let turn_id = workspace
+        .chat(&step.chat_id)
+        .unwrap()
+        .active_turn
+        .unwrap()
+        .id;
     let prepare = |workspace: &mut Workspace, reference: &str| {
         workspace.prepare_command_publication(
             &engine,
@@ -1239,6 +1474,7 @@ fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in
                 participant_id: None,
                 advice_lead_chat_id: None,
                 chat_id: step.chat_id.clone(),
+                turn_id: Some(turn_id.clone()),
                 agent_id: Some(agent.id.clone()),
                 run_id: Some(run.id.clone()),
             },
@@ -1249,6 +1485,7 @@ fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in
     let start = prepare(&mut workspace, &tracker.reference).unwrap();
     let mut lock = None;
     let mut saw_contention = false;
+    let quitting = std::cell::Cell::new(false);
     let store = || {
         if lock.take().is_some() {
             saw_contention = true;
@@ -1262,14 +1499,16 @@ fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in
                 .any(|attempt| attempt.state == AttemptState::Succeeded)
         {
             lock = Some(crate::write_scope::begin_immediate(&workspace.connection).unwrap());
+            quitting.set(true);
         }
         Ok(guard)
     };
     let published = start
         .publication
-        .publish(
+        .publish_with_completion_grace(
             store,
             &engine,
+            || quitting.get(),
             || false,
             |write| {
                 write();
@@ -1278,6 +1517,7 @@ fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in
         )
         .unwrap();
     assert!(saw_contention);
+    assert!(quitting.get());
     drop(lock);
     assert_eq!(tracker.requests().len(), 1);
     let fresh = workspace.create_ticket("A second issue").unwrap();

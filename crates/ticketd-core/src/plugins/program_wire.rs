@@ -32,7 +32,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::Fault;
+use super::{Fault, programs::Crashes};
 
 const DISPATCH_MARK: &str = "dev.ticketd/dispatch";
 
@@ -98,8 +98,8 @@ struct Catalogue {
 pub(super) struct RunningChild(Option<(OwnedChild, File, Option<File>)>);
 
 impl RunningChild {
-    pub(super) fn new(child: OwnedChild, lease: File, source_lease: Option<File>) -> Self {
-        Self(Some((child, lease, source_lease)))
+    pub(super) fn new(child: OwnedChild, lease: File, connection_lease: Option<File>) -> Self {
+        Self(Some((child, lease, connection_lease)))
     }
 
     pub(super) fn child(&mut self) -> Option<&mut OwnedChild> {
@@ -109,7 +109,7 @@ impl RunningChild {
 
 impl Drop for RunningChild {
     fn drop(&mut self) {
-        if let Some((mut child, lease, source_lease)) = self.0.take() {
+        if let Some((mut child, lease, connection_lease)) = self.0.take() {
             super::programs::reap_program(async move {
                 let mut failure = None;
                 loop {
@@ -126,7 +126,7 @@ impl Drop for RunningChild {
                 }
                 drop(child);
                 drop(lease);
-                drop(source_lease);
+                drop(connection_lease);
             });
         }
     }
@@ -135,36 +135,66 @@ impl Drop for RunningChild {
 pub(super) struct Wire {
     child: Mutex<RunningChild>,
     approved: Box<dyn Fn() -> Option<File> + Send + Sync>,
+    current: Option<Box<dyn Fn(bool) -> bool + Send + Sync>>,
     catalogue: RwLock<Catalogue>,
     calls: Mutex<HashMap<String, Admitted>>,
     pub list_changed: Notify,
     pub stopped: AtomicBool,
     crashed_at: OnceLock<Instant>,
+    crashes: Arc<Crashes>,
 }
 
 impl Wire {
     pub(super) fn new(
         child: RunningChild,
+        crashes: Arc<Crashes>,
         approved: Box<dyn Fn() -> Option<File> + Send + Sync>,
     ) -> Self {
         Self {
             child: Mutex::new(child),
             approved,
+            current: None,
             catalogue: RwLock::default(),
             calls: Mutex::default(),
             list_changed: Notify::new(),
             stopped: AtomicBool::new(false),
             crashed_at: OnceLock::new(),
+            crashes,
         }
     }
 
+    pub(super) fn with_monitor(mut self, current: Box<dyn Fn(bool) -> bool + Send + Sync>) -> Self {
+        self.current = Some(current);
+        self
+    }
+
     pub(super) fn approval_current(&self) -> bool {
-        (self.approved)().is_some()
+        !self.crashes.paused() && (self.approved)().is_some()
+    }
+
+    pub(super) fn watch_current(&self) -> bool {
+        self.current_state(true)
+    }
+
+    pub(super) fn approval_generation_current(&self) -> bool {
+        self.current_state(false)
+    }
+
+    fn current_state(&self, verify_files: bool) -> bool {
+        !self.crashes.paused()
+            && self
+                .current
+                .as_ref()
+                .map_or_else(|| (self.approved)().is_some(), |check| check(verify_files))
     }
 
     pub(super) fn mark_crashed(&self) {
         if !self.stopped.load(Ordering::Acquire) {
-            self.crashed_at.get_or_init(Instant::now);
+            self.crashed_at.get_or_init(|| {
+                let now = Instant::now();
+                self.crashes.record(now);
+                now
+            });
         }
     }
 
@@ -274,7 +304,7 @@ impl Wire {
             let check = entry.check.take().ok_or_else(cancelled)?;
             (entry.tool.clone(), check, entry.deadline)
         };
-        // Scan the approved package before entering the caller's permission guards.
+        // Check package approval before entering the caller's permission guards.
         let _approval = (Instant::now() < deadline)
             .then(|| (self.approved)())
             .flatten()
@@ -291,6 +321,7 @@ impl Wire {
                 .read()
                 .unwrap_or_else(|error| error.into_inner());
             if !self.alive()
+                || self.crashes.paused()
                 || !catalogue
                     .tools
                     .as_ref()
@@ -770,6 +801,7 @@ mod tests {
         let child = OwnedChild::spawn(command).unwrap();
         let wire = Arc::new(Wire::new(
             RunningChild::new(child, tempfile::tempfile().unwrap(), None),
+            Arc::default(),
             Box::new(|| Some(tempfile::tempfile().unwrap())),
         ));
         let tool = Tool::new("create", "Create a record", Arc::new(JsonObject::new()));
@@ -856,6 +888,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_millis(250);
         let wire = Arc::new(Wire::new(
             RunningChild::new(child, running, None),
+            Arc::default(),
             Box::new(move || {
                 started.store(true, Ordering::Release);
                 std::thread::sleep(deadline.saturating_duration_since(Instant::now()));

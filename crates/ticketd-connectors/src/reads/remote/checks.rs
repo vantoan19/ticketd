@@ -98,7 +98,7 @@ impl RemoteRead {
         let permit = check.permit();
         permit.check()?;
         let trial = folder
-            .check_trial(Purpose::Tools, sign_in.given())
+            .check_trial(Purpose::Tools, &sign_in)
             .await
             .map_err(program::start_error)?;
         let program = trial.program();
@@ -184,7 +184,7 @@ impl RemoteRead {
             permit.check()?;
             binding.check_current().map_err(credential_error)?;
             let trial = folder
-                .check_trial(Purpose::Tickets, sign_in.given())
+                .check_trial(Purpose::Tickets, sign_in)
                 .await
                 .map_err(program::start_error)?;
             let current = binding.clone();
