@@ -545,6 +545,7 @@ pub struct Asking<'a> {
     /// May differ from the connection, e.g. when checking a saved GitHub login.
     pub settings: &'a ConfigValues,
     pub refresh: Option<&'a super::RefreshControl>,
+    pub(super) publication_preflight: Option<&'a super::publication::PublicationSend>,
     pub(super) github: &'a super::github::Workflow,
 }
 

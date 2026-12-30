@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use ticketd_chat_host::{ApprovalDecision, CallerAdmission};
+use ticketd_chat_host::{ApprovalDecision, CallerAdmission, HostError};
 use ticketd_connectors::reads::ReadBroker;
 use ticketd_core::{
     Error,
@@ -81,13 +81,13 @@ async fn answer(
     };
     if let Some(approval) = start.approval {
         let answer = match chats.started_host() {
-            Some(host) => host
-                .ask_connector_approval(admission.clone(), approval)
-                .await
-                .ok(),
+            Some(host) => Some(
+                host.ask_connector_approval(admission.clone(), approval)
+                    .await,
+            ),
             None => None,
         };
-        if answer != Some(ApprovalDecision::Allow) {
+        if !matches!(answer, Some(Ok(ApprovalDecision::Allow))) {
             if !matches!(
                 tokio::task::spawn_blocking(move || {
                     broker.decline_command_publication(start.publication)
@@ -100,10 +100,15 @@ async fn answer(
                     "Could not record the declined publication.",
                 );
             }
-            return AppReply::error(
-                "publication_declined",
-                "Publication was declined or its approval expired.",
-            );
+            return match answer {
+                Some(Err(error @ HostError::QuestionQueueFull)) => {
+                    AppReply::error("question_queue_full", error.to_string())
+                }
+                _ => AppReply::error(
+                    "publication_declined",
+                    "Publication was declined or its approval expired.",
+                ),
+            };
         }
     }
     let asked = start.publication.approval_required();

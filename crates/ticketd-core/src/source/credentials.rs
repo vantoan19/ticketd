@@ -19,7 +19,7 @@ pub(crate) const STORAGE: Storage = Storage {
     }],
 };
 
-use std::{cell::Cell, collections::HashSet, env, path::PathBuf};
+use std::{cell::Cell, collections::HashSet, env, path::PathBuf, time::Duration};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
@@ -48,11 +48,12 @@ impl CredentialBinding {
         &self,
         id: &str,
     ) -> Result<Option<(References, String)>, crate::Error> {
-        let db = Connection::open_with_flags(
+        let current = crate::workspace_storage::try_open_current(
             &self.path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+            Duration::from_millis(100),
         )?;
-        crate::read_scope::run(&db, |db| {
+        crate::read_scope::run(current.connection(), |db| {
             let revision = db
                 .query_row(
                     "SELECT revision FROM source_connections WHERE id = ?1

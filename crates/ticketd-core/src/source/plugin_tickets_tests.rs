@@ -806,3 +806,33 @@ fn public_examples_import_into_workspace() {
         registry.shutdown();
     }
 }
+
+#[test]
+fn a_saved_programs_binding_refuses_workspace_maintenance() {
+    let fixture = Fixture::new(false);
+    let mut workspace = fixture.workspace();
+    let engine = fixture.engine();
+    let saved = workspace
+        .add_source_connection(&engine, PROVIDER, None, None, &config(ADDRESS, &["docs"]))
+        .unwrap()
+        .source;
+    let source = configured_source(&workspace.connection, &saved.id)
+        .unwrap()
+        .unwrap();
+    let current = source
+        .bind(&engine)
+        .ask(PROVIDER, &saved.config, false, |_, by| {
+            Ok(by.connection.program_binding().unwrap())
+        })
+        .unwrap();
+    drop(workspace);
+    assert!(current());
+
+    let maintenance =
+        crate::session::lock_exclusive(&fixture.root.path().join("test.sqlite3"), Duration::ZERO)
+            .unwrap();
+    assert!(!current());
+    drop(maintenance);
+    assert!(current());
+    fixture.registry.shutdown();
+}

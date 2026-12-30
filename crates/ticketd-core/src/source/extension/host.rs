@@ -893,6 +893,9 @@ async fn session(
                         (admission, &child.running),
                     ).await;
                     let sent = control.sent;
+                    // Approval can be retired between two writes of the same
+                    // frame. A late refusal is not proof that nothing escaped.
+                    let incomplete = request.publishing && sent && result.is_err();
                     let result = match result {
                         Err(Fault::Retired) => {
                             child.close.send_replace(Close::Retired);
@@ -939,7 +942,9 @@ async fn session(
                         })
                     } else {
                         result.map_err(|error| {
-                            if request.publishing && !sent && !error.ruled_out_creation() {
+                            if incomplete && error.ruled_out_creation() {
+                                SourceError::PublicationUnconfirmed(Box::new(error))
+                            } else if request.publishing && !sent && !error.ruled_out_creation() {
                                 SourceError::NotSent(error.to_string())
                             } else {
                                 error
@@ -1181,10 +1186,12 @@ async fn serve(
             serde_json::to_vec(&hello).map_err(|error| Fault::Protocol(error.to_string()))?;
         frame.push(b'\n');
         if let Some(process) = active.as_mut() {
+            // Only the work request can consume its transport authorization.
+            let fence = control.fence.take();
             let response = process
                 .exchange(hello.id, &frame, limits.budget(true), control, false)
                 .await;
-            // Sending describe says nothing about sending a later publication.
+            control.fence = fence;
             control.sent = false;
             let response = match response? {
                 Exchange::Response(response) => response,

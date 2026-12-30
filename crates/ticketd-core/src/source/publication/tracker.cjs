@@ -67,7 +67,7 @@ function call(name, input) {
 }
 require("node:readline")
   .createInterface({ input: process.stdin })
-  .on("line", (line) => {
+  .on("line", async (line) => {
     const { id, method, params } = JSON.parse(line);
     if (id == null) return;
     let result;
@@ -79,6 +79,15 @@ require("node:readline")
       };
     if (method === "tools/list") result = { tools };
     if (method === "tools/call") {
+      if (params.name === "tickets_me" || params.name === "tickets_places") {
+        fs.appendFileSync(data("read-requests"), params.name + "\n");
+        if (mode() === "hold-" + params.name.slice("tickets_".length)) {
+          fs.writeFileSync(data("read-held"), "");
+          while (!fs.existsSync(data("release-read"))) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+        }
+      }
       const value = call(params.name, params.arguments);
       result = value
         ? { content: [], structuredContent: value }

@@ -1,5 +1,7 @@
 //! Authorization for publication requested through the command line.
 
+use std::path::Path;
+
 use rusqlite::OpenFlags;
 use serde::{Deserialize, Serialize};
 
@@ -558,8 +560,31 @@ impl CommandPublication {
                 next: "Review the ticket in ticketd.",
             },
         };
-        crate::connector_calls::save_change_outcome(open, stopping, call.id, &call.owner, end)?;
-        result
+        let receipt =
+            crate::connector_calls::save_change_outcome(open, stopping, call.id, &call.owner, end);
+        match (result, receipt) {
+            (
+                Err(Error::Publication(PublicationError::Unresolved {
+                    reference,
+                    attempt_id,
+                    message,
+                    confirmation: Some(confirmation),
+                })),
+                Err(error),
+            ) => Err(PublicationError::Unresolved {
+                reference,
+                attempt_id,
+                message: format!(
+                    "{message} The Workspace could not save the command receipt: {error}"
+                ),
+                confirmation: Some(confirmation),
+            }
+            .into()),
+            (result, receipt) => {
+                receipt?;
+                result
+            }
+        }
     }
 
     fn join_result<W: std::borrow::BorrowMut<Workspace>>(
@@ -599,7 +624,7 @@ impl CommandPublication {
                             return Ok(PublishOutcome {
                                 ticket: workspace.show_ticket(reference)?,
                                 attempt: attempt.clone(),
-                                replayed: false,
+                                replayed: true,
                             });
                         }
 
@@ -750,15 +775,33 @@ impl Access {
         }
     }
 
+    pub(super) fn preflight(
+        &self,
+        db: &Connection,
+        engine: &Engine,
+        started: &Started,
+    ) -> Result<Option<PublicationSend>, Error> {
+        if !matches!(self, Self::Command { .. }) {
+            return Ok(None);
+        }
+        Ok(Some(PublicationSend {
+            fence: self.fence(db, engine, started, None, true)?,
+            deadline: Some(
+                std::time::Instant::now() + std::time::Duration::from_secs(DISPATCH_SECONDS),
+            ),
+        }))
+    }
+
     pub(super) fn fence(
         &self,
         db: &Connection,
         engine: &Engine,
         started: &Started,
         expected: Option<rmcp::model::Tool>,
+        preflight: bool,
     ) -> Result<Option<PublicationFence>, Error> {
         let source = &started.source;
-        if expected.is_none() && !is_bundled_linear(engine, &source.saved.provider)? {
+        if !preflight && expected.is_none() && !is_bundled_linear(engine, &source.saved.provider)? {
             return Ok(None);
         }
         let path = db
@@ -777,20 +820,23 @@ impl Access {
                 publication,
                 while_current,
             } => Some((publication.authority.clone(), while_current.clone())),
-            _ => None,
+            Self::Window | Self::Shell | Self::Repeat(_) => None,
         };
         let window = matches!(self, Self::Window);
         Ok(Some(Arc::new(move |live, write| {
-            if live != expected.as_ref().map(|tool| (tool, account.as_str())) {
+            if !preflight && live != expected.as_ref().map(|tool| (tool, account.as_str())) {
                 return Err(not_sent(
                     "The issue creation tool changed before publication.",
                 ));
             }
             let mut locked = || -> Result<(), Error> {
-                let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-                db.busy_timeout(std::time::Duration::from_millis(100))?;
+                let current = crate::workspace_storage::try_open_current(
+                    Path::new(&path),
+                    OpenFlags::SQLITE_OPEN_READ_WRITE,
+                    std::time::Duration::from_millis(100),
+                )?;
                 crate::dispatch::with_current(
-                    &db,
+                    current.connection(),
                     |db| {
                         let current = subject(db, &reference)?;
                         let exact: bool = db.query_row(
@@ -824,7 +870,8 @@ impl Access {
                         }
                         if let Some((authorized, _)) = &command {
                             authorized.check(db, &id)?;
-                            if let Authorization::Program(tool) = &authorized.tool
+                            if !preflight
+                                && let Authorization::Program(tool) = &authorized.tool
                                 && live.is_none_or(|(live, _)| {
                                     live.name != CREATE
                                         || live.description.as_deref().unwrap_or_default()
@@ -856,9 +903,11 @@ impl Access {
                             let current = while_current(&mut || {
                                 if write() {
                                     accepted = true;
-                                    authorized
-                                        .sent
-                                        .store(true, std::sync::atomic::Ordering::Release);
+                                    if !preflight {
+                                        authorized
+                                            .sent
+                                            .store(true, std::sync::atomic::Ordering::Release);
+                                    }
                                 }
                             });
                             if !current && !accepted {

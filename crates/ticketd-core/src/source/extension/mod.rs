@@ -161,15 +161,20 @@ impl TicketSource for ExtensionSource {
                 return Err(SourceError::InvalidConfiguration(issues));
             }
         }
-        let error = match self.request(by, Call::CheckConnection, None) {
+        let error = match self.request(by, Call::CheckConnection, by.publication_preflight.cloned())
+        {
             Err(error @ SourceError::Unauthenticated(_)) => error,
             result => return result,
         };
         let Some(replacement) = by.connection.after_provider_refusal()? else {
             return Err(error);
         };
-        let checked: ConnectionCheck =
-            self.request_with_keys(by, replacement.values(), Call::CheckConnection, None)?;
+        let checked: ConnectionCheck = self.request_with_keys(
+            by,
+            replacement.values(),
+            Call::CheckConnection,
+            by.publication_preflight.cloned(),
+        )?;
         by.connection
             .accept_replacement(replacement, &checked.connection)?;
         Ok(checked)

@@ -297,9 +297,10 @@ impl Process {
                 written = write_request(
                     stdin,
                     &frame[sent..],
-                    approval.filter(|_| !committed),
+                    approval,
                     deadline,
-                    fence.filter(|_| sent == 0),
+                    fence,
+                    sent,
                 ) => written,
                 _ = watch_for_exit(&mut self.child, &mut polls) => return Err(Fault::Crash),
             };
@@ -493,7 +494,9 @@ pub(super) async fn write_request(
     approval: Option<&Approval>,
     deadline: Instant,
     fence: Option<&super::super::publication::PublicationFence>,
+    sent: usize,
 ) -> Result<usize, Fault> {
+    let fence = fence.filter(|_| sent == 0);
     if approval.is_none() && fence.is_none() {
         return stdin.write(bytes).await.map_err(|_| Fault::Crash);
     }

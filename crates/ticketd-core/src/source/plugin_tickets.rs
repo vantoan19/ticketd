@@ -141,6 +141,7 @@ async fn call_ticket_read(
     program: &Program,
     name: &'static str,
     input: Map<String, Value>,
+    preflight: Option<&super::publication::PublicationSend>,
 ) -> Result<Answer, Fault> {
     let original = program.tools().into_iter().find(|tool| tool.name == name);
     let Some(original) = original else {
@@ -148,9 +149,20 @@ async fn call_ticket_read(
             "The program has no current listing for {name}."
         )));
     };
+    let limit = Instant::now() + CALL_LIMIT;
+    let deadline = preflight
+        .and_then(|send| send.deadline)
+        .map_or(limit, |d| d.min(limit));
+    let fence = preflight.and_then(|send| send.fence.clone());
     program
-        .call_checked(name, input, Instant::now() + CALL_LIMIT, move |live| {
-            check_read_tool(&original, live).map_err(|error| error.to_string())
+        .call_guarded(name, input, deadline, move |live, write| {
+            check_read_tool(&original, live).map_err(|error| error.to_string())?;
+            if let Some(fence) = &fence {
+                fence(None, write).map_err(|error| error.to_string())?;
+            } else {
+                write();
+            }
+            Ok(())
         })
         .await
 }
@@ -394,9 +406,15 @@ impl PluginSource {
     ) -> Result<T, SourceError> {
         let source = self.clone();
         let refresh = by.refresh.cloned();
+        let preflight = by.publication_preflight.cloned();
         let task = async move {
-            let program = source.program(&sign_in, None).await?;
-            decode(tool, call_ticket_read(&program, tool, input).await, read)
+            let until = preflight.as_ref().and_then(|send| send.deadline);
+            let program = source.program(&sign_in, until).await?;
+            decode(
+                tool,
+                call_ticket_read(&program, tool, input, preflight.as_ref()).await,
+                read,
+            )
         };
         plugins::programs::wait(with_cancellation(refresh, task))
             .map_err(|_| SourceError::Unavailable("The plugin runtime is unavailable.".into()))?
@@ -821,20 +839,22 @@ impl TicketSource for PluginSource {
         let sign_in = self.sign_in(by).map_err(not_sent)?;
         let source = self.clone();
         let until = new.until;
+        let preflight = by.publication_preflight.cloned();
         let task = async move {
             let program = source.program(&sign_in, until).await.map_err(not_sent)?;
             let limit = Instant::now() + CALL_LIMIT;
             let deadline = until.map_or(limit, |d| d.min(limit));
             // The program may have restarted since the source preflight.
             // Check the account on the very session that will receive creation.
-            let account = tokio::time::timeout_at(deadline.into(), check_account(&program))
-                .await
-                .map_err(|_| {
-                    SourceError::NotSent(
-                        "Checking the publishing account timed out. Try again.".into(),
-                    )
-                })?
-                .map_err(not_sent)?;
+            let account = tokio::time::timeout_at(
+                deadline.into(),
+                check_account_for_publication(&program, preflight.as_ref()),
+            )
+            .await
+            .map_err(|_| {
+                SourceError::NotSent("Checking the publishing account timed out. Try again.".into())
+            })?
+            .map_err(not_sent)?;
             let preflight_failure = std::sync::Arc::new(std::sync::Mutex::new(None));
             let failure = preflight_failure.clone();
             let result = program
@@ -964,8 +984,15 @@ pub(super) fn start_error(error: StartError) -> SourceError {
 pub(crate) async fn check_account(
     program: &Program,
 ) -> Result<crate::connector_setup::ProgramAccount, SourceError> {
+    check_account_for_publication(program, None).await
+}
+
+async fn check_account_for_publication(
+    program: &Program,
+    preflight: Option<&super::publication::PublicationSend>,
+) -> Result<crate::connector_setup::ProgramAccount, SourceError> {
     check_tools(&program.tools())?;
-    let result = call_ticket_read(program, ME, Map::new()).await;
+    let result = call_ticket_read(program, ME, Map::new(), preflight).await;
     let account: Label = decode(ME, result, Read::Source)?;
     valid_label(ME, &account)?;
     Ok(crate::connector_setup::ProgramAccount {

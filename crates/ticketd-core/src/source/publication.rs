@@ -48,7 +48,12 @@ pub(crate) const STORAGE: Storage = Storage {
 ).legacy_export_order(53)],
 };
 
-use std::{collections::BTreeMap, fs::File, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use fs2::FileExt;
 use pulldown_cmark::{Event, Parser, Tag};
@@ -78,6 +83,7 @@ pub(super) type PublicationFence = Arc<
         + Sync,
 >;
 
+#[derive(Clone)]
 pub(super) struct PublicationSend {
     pub(super) deadline: Option<std::time::Instant>,
     pub(super) fence: Option<PublicationFence>,
@@ -1154,9 +1160,8 @@ impl Workspace {
     ) -> Result<PublishOutcome, Error> {
         // `Err` from the scope's operation is an attempt that already published the
         // ticket: it is replayed.
-        let (started, provider_name, fence, guard, repeat) = match crate::write_scope::run(
-            &self.connection,
-            |transaction| {
+        let (started, provider_name, fence, preflight, guard, repeat) =
+            match crate::write_scope::run(&self.connection, |transaction| {
                 let ticket = subject(transaction, reference)?;
                 if let Some(attempt) =
                     latest_succeeded(transaction, &ticket.id, options.now.as_deref())?
@@ -1336,6 +1341,7 @@ impl Workspace {
                     attempt_id,
                     reference: ticket.reference,
                     ticket_id: ticket.id,
+                    generation: crate::chats::journal::workspace_generation(transaction)?,
                     request,
                     source: target.clone(),
                     agent: options.agent.clone(),
@@ -1352,30 +1358,33 @@ impl Workspace {
                         )
                     })
                     .transpose()?;
-                let fence = access.fence(transaction, engine, &started, tool)?;
+                let fence = access.fence(transaction, engine, &started, tool, false)?;
+                let preflight = access.preflight(transaction, engine, &started)?;
                 Ok(Ok((
                     started,
                     descriptor.name,
                     fence,
+                    preflight,
                     guard,
                     repeat.is_some(),
                 )))
-            },
-        )? {
-            Ok(started) => started,
-            Err(attempt) => {
-                return Ok(PublishOutcome {
-                    ticket: self.show_ticket(reference)?,
-                    attempt,
-                    replayed: true,
-                });
-            }
-        };
+            })? {
+                Ok(started) => started,
+                Err(attempt) => {
+                    return Ok(PublishOutcome {
+                        ticket: self.show_ticket(reference)?,
+                        attempt,
+                        replayed: true,
+                    });
+                }
+            };
 
         // The dispatch guard protects this attempt while other processes can
         // continue reading and writing the Workspace.
         let _dispatch_guard;
-        let (result, sent) = match access.source_for_send(&started.source).check(engine) {
+        let preflight_deadline = preflight.as_ref().and_then(|send| send.deadline);
+        let engine = engine.with_publication_preflight(preflight);
+        let (result, sent) = match access.source_for_send(&started.source).check(&engine) {
             Ok((scoped, checked)) => {
                 let claim = if (engine
                     .plugin_source(&started.source.saved.provider)
@@ -1434,7 +1443,10 @@ impl Workspace {
                                 &started.request,
                                 &started.attempt_id,
                                 PublicationSend {
-                                    deadline: Some(deadline),
+                                    deadline: Some(
+                                        preflight_deadline
+                                            .map_or(deadline, |preflight| deadline.min(preflight)),
+                                    ),
                                     fence,
                                 },
                             ),
@@ -1451,23 +1463,24 @@ impl Workspace {
             plugin_tests::checkpoint(if result.is_ok() { "confirmed" } else { "lost" });
         }
         match result {
-            Ok(issue) => self.finish_created(engine, &started, &provider_name, &issue, options),
+            Ok(issue) => self.finish_created(&engine, &started, &provider_name, &issue, options),
             Err(error @ SourceError::PublicationConfirmedWithheld) => {
+                #[cfg(test)]
+                plugin_tests::checkpoint("withheld");
                 let failure = SourceFailure {
                     code: CONFIRMED_REPLY_WITHHELD.into(),
                     message: error.to_string(),
                 };
-                let _ = self.settle(
-                    &started.attempt_id,
-                    AttemptState::Unresolved,
-                    Some(&failure),
+                let message = self.record_confirmed_publication(
+                    &started,
+                    &failure,
                     None,
                     options.now.as_deref(),
                 );
                 Err(PublicationError::Unresolved {
                     reference: started.reference,
                     attempt_id: started.attempt_id,
-                    message: format!("{}.", failure.message),
+                    message,
                     confirmation: Some(PublicationConfirmation::Withheld),
                 }
                 .into())
@@ -1476,7 +1489,7 @@ impl Workspace {
                 // If this write fails the attempt stays in flight, which is the
                 // safe direction: it blocks until it can be resolved.
                 let _ = self.settle(
-                    &started.attempt_id,
+                    &started,
                     AttemptState::Failed,
                     Some(&failure_of(&error)),
                     None,
@@ -1496,7 +1509,7 @@ impl Workspace {
                 failure.message = without_retry_advice(&failure.message);
                 let message = format!("{}.", failure.message.trim_end_matches('.'));
                 let _ = self.settle(
-                    &started.attempt_id,
+                    &started,
                     AttemptState::Unresolved,
                     Some(&failure),
                     None,
@@ -1577,13 +1590,12 @@ impl Workspace {
         };
         // Keep what we learned: the created issue's identity, so resolving never
         // has to guess. A no-op when the attempt was settled elsewhere.
-        let _ = self.settle(
-            &started.attempt_id,
-            AttemptState::Unresolved,
-            Some(&SourceFailure {
+        let message = self.record_confirmed_publication(
+            started,
+            &SourceFailure {
                 code: code.into(),
-                message: message.clone(),
-            }),
+                message,
+            },
             Some(issue),
             options.now.as_deref(),
         );
@@ -1724,6 +1736,40 @@ impl Workspace {
         }
     }
 
+    fn record_confirmed_publication(
+        &mut self,
+        started: &Started,
+        failure: &SourceFailure,
+        issue: Option<&ExternalIssue>,
+        now: Option<&str>,
+    ) -> String {
+        // A busy writer can delay recording a confirmation. Retry only the
+        // local transaction on the Workspace held by the original dispatch.
+        let deadline = Instant::now() + crate::session::WORKSPACE_BUSY_TIMEOUT;
+        loop {
+            let result = self.try_chat_write_within(Duration::from_millis(100), |workspace| {
+                workspace.settle(started, AttemptState::Unresolved, Some(failure), issue, now)
+            });
+            match result {
+                Ok(()) => return format!("{}.", failure.message.trim_end_matches('.')),
+                Err(error)
+                    if error.kind() == crate::FailureKind::WorkspaceLocked
+                        && Instant::now() < deadline =>
+                {
+                    #[cfg(test)]
+                    plugin_tests::checkpoint("confirmation-busy");
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(error) => {
+                    return format!(
+                        "{}. The Workspace could not save this confirmation: {error}",
+                        failure.message.trim_end_matches('.')
+                    );
+                }
+            }
+        }
+    }
+
     /// Moves an attempt that is still open to `failed` or `unresolved`, keeping
     /// the created issue when one is known. A settled attempt is never
     /// overwritten, with one exception: a creation that arrives after a person
@@ -1731,13 +1777,19 @@ impl Workspace {
     /// attempt as unresolved with the issue recorded, so the issue is not lost.
     fn settle(
         &mut self,
-        attempt_id: &str,
+        started: &Started,
         status: AttemptState,
         failure: Option<&SourceFailure>,
         issue: Option<&ExternalIssue>,
         now: Option<&str>,
     ) -> Result<(), Error> {
+        let attempt_id = &started.attempt_id;
         crate::write_scope::run(&self.connection, |transaction| {
+            if crate::chats::journal::workspace_generation(transaction)? != started.generation {
+                return Err(Error::Chat(
+                    "The Workspace changed after publication started.".into(),
+                ));
+            }
             let now = clock(transaction, now)?;
             crate::dispatch::before_authority_change(transaction)?;
             let first_unknown: Option<(String, String)> = if status == AttemptState::Unresolved {
@@ -2792,6 +2844,7 @@ struct Started {
     attempt_id: String,
     reference: String,
     ticket_id: String,
+    generation: String,
     request: PublishRequest,
     source: super::ConfiguredSource,
     agent: Option<String>,

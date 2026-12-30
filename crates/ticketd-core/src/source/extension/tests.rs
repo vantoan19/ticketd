@@ -2082,7 +2082,7 @@ fn retire_extension_process(folder: &Path, package: Option<&Path>) {
 }
 
 #[tokio::test]
-async fn a_pipe_that_becomes_writable_after_replacement_cannot_accept_an_old_request() {
+async fn a_partial_request_cannot_resume_after_its_extension_approval_is_retired() {
     use std::{
         io,
         pin::Pin,
@@ -2094,8 +2094,8 @@ async fn a_pipe_that_becomes_writable_after_replacement_cannot_accept_an_old_req
         time::{Instant as AsyncInstant, timeout},
     };
 
-    // Signal the first Pending write while holding the reader back. Testing at
-    // the writer boundary rules out the monitor masking a stale send.
+    // Fill the pipe with a prefix and signal the next Pending write. Testing
+    // at the writer boundary rules out the monitor masking a stale send.
     struct ObservedPipe<W>(W, Option<oneshot::Sender<()>>);
 
     impl<W: AsyncWrite + Unpin> AsyncWrite for ObservedPipe<W> {
@@ -2130,10 +2130,10 @@ async fn a_pipe_that_becomes_writable_after_replacement_cannot_accept_an_old_req
     install_fixture(&registry, &fixture_folder());
     let approval = registry.test_approval("scripted").unwrap();
     #[cfg(unix)]
-    let (writer, mut reader) = {
+    let (writer, mut reader, filled) = {
         let (mut writer, reader) = tokio::io::duplex(1);
         writer.write_all(b"x").await.unwrap();
-        (writer, reader)
+        (writer, reader, 1)
     };
     #[cfg(windows)]
     let (writer, filled, drain, reader) = {
@@ -2163,12 +2163,15 @@ async fn a_pipe_that_becomes_writable_after_replacement_cannot_accept_an_old_req
     };
     let (blocked, waiting) = oneshot::channel();
     let request = tokio::spawn(async move {
+        let first_write: super::super::publication::PublicationFence =
+            Arc::new(|_, _| panic!("the first-write fence ran again"));
         process::write_request(
             &mut ObservedPipe(writer, Some(blocked)),
             b"\n",
             Some(&approval),
             AsyncInstant::now() + Duration::from_secs(15),
-            None,
+            Some(&first_write),
+            filled,
         )
         .await
     });
@@ -2834,6 +2837,7 @@ async fn a_revoked_publication_fence_hands_no_bytes_to_the_source_program() {
             None,
             tokio::time::Instant::now() + Duration::from_secs(1),
             Some(&fence),
+            0,
         )
         .await,
         Err(process::Fault::Approval(SourceError::NotSent(_)))

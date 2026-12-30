@@ -135,12 +135,22 @@ impl Registered {
 pub struct Engine {
     sources: Vec<Registered>,
     refresh: Option<super::RefreshControl>,
+    publication_preflight: Option<super::publication::PublicationSend>,
     key_replacement_revision: Option<Arc<OnceLock<String>>>,
     extension_approvals: Option<std::sync::Arc<RegistryApprovals>>,
     keys: crate::keys::Keys,
 }
 
 impl Engine {
+    pub(super) fn with_publication_preflight(
+        &self,
+        preflight: Option<super::publication::PublicationSend>,
+    ) -> Self {
+        let mut scoped = self.clone();
+        scoped.publication_preflight = preflight;
+        scoped
+    }
+
     pub(super) fn using_keys(mut self, keys: crate::keys::Keys) -> Self {
         self.keys = keys;
         self
@@ -961,6 +971,7 @@ impl Engine {
             connection: &connection,
             settings: &settings,
             refresh: self.refresh.as_ref(),
+            publication_preflight: self.publication_preflight.as_ref(),
         };
         with_guidance(&facts, question(entry.source.as_ref(), by))
     }
