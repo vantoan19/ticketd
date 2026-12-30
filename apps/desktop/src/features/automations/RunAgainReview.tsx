@@ -67,11 +67,7 @@ export function RunAgainReview({
     >
       {failure && <FailureAlert failure={failure} size="compact" />}
       {linkFailure && <FailureAlert failure={linkFailure} size="compact" />}
-      <Card
-        asChild
-        variant="summary"
-        className="text-(length:--text-ui) leading-(--text-ui-line)"
-      >
+      <Card asChild variant="summary">
         <section aria-labelledby={headingId}>
           <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
             <h3 id={headingId} className="flex items-center gap-3 font-medium">
