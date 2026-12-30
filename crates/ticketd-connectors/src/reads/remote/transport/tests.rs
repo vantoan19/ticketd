@@ -236,7 +236,16 @@ async fn read_post(socket: &mut (impl tokio::io::AsyncRead + Unpin)) -> Vec<u8> 
         match socket.read(&mut chunk).await {
             Ok(0) => return wire,
             Ok(count) => wire.extend_from_slice(&chunk[..count]),
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return wire,
+            // Dropping the stopped client can reset the loopback socket on macOS.
+            // Preserve even a partial POST for the caller's zero-byte assertion.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+                ) =>
+            {
+                return wire;
+            }
             Err(error) => panic!("{error}"),
         }
         let Some(end) = wire.windows(4).position(|bytes| bytes == b"\r\n\r\n") else {
