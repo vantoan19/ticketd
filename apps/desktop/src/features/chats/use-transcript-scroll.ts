@@ -107,6 +107,13 @@ function restoreAnchor(box: HTMLElement, anchor: NonNullable<Anchor>) {
   return true;
 }
 
+function jumpStripInMotion(box: HTMLElement) {
+  return box.parentElement
+    ?.querySelector(".chat-jump")
+    ?.getAnimations?.()
+    .some((animation) => animation.playState === "running");
+}
+
 function revealDisclosure(
   box: HTMLElement,
   trigger: Element,
@@ -333,16 +340,15 @@ export function useTranscriptScroll(
         if (opened && detail && box.contains(detail)) {
           const rect = detail.getBoundingClientRect();
           // Loading a diff can append content after the first disclosure resize.
-          // Jump to latest can also take space in a second layout. Later dock
-          // changes should preserve the reader's offset without revealing again.
+          // Jump to latest takes space throughout its height transition. Later
+          // dock changes should preserve the offset without revealing again.
           const jumpStripAppeared =
             opened.heightBeforeJumpStrip !== undefined &&
             box.clientHeight < opened.heightBeforeJumpStrip;
           if (rect.height > opened.height || jumpStripAppeared) {
             revealDisclosure(box, opened.trigger, detail);
             opened.height = rect.height;
-            if (jumpStripAppeared) opened.heightBeforeJumpStrip = undefined;
-            // CSS layout can move the body again as the Jump strip settles,
+            // A new layout can move the body again before the next paint,
             // even when the scroller and the column keep the same size.
             cancelRevealFrame();
             revealFrame = requestAnimationFrame(() => {
@@ -353,6 +359,9 @@ export function useTranscriptScroll(
                 lastTop.current = box.scrollTop;
                 read(box);
                 remember(chatId, false, box, anchor.current);
+              }
+              if (jumpStripAppeared && !jumpStripInMotion(box)) {
+                opened.heightBeforeJumpStrip = undefined;
               }
               if (
                 opened.height >= DISCLOSURE_PREVIEW &&

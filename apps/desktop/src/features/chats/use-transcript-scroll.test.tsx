@@ -72,9 +72,11 @@ function Reading({
         Jump to match
       </button>
       <p data-testid="state">{following ? "following" : "stopped"}</p>
-      <button type="button" onClick={follow}>
-        Jump to latest
-      </button>
+      <div className="chat-jump">
+        <button type="button" onClick={follow}>
+          Jump to latest
+        </button>
+      </div>
     </>
   );
 }
@@ -149,6 +151,32 @@ test.each([60, 270])(
     expect(state()).toBe("following");
   },
 );
+
+test("opening a short result reveals its body through every frame of the Jump strip", () => {
+  const { box, column, view } = setup();
+  size(box, 400, 1000);
+  resized(column);
+  const trigger = view.getByRole("button", { name: "Expand Step" });
+  const detail = document.getElementById("step-body")!;
+  const rect = (top: number, height: number) =>
+    ({ top, height, bottom: top + height }) as DOMRect;
+  trigger.getBoundingClientRect = () => rect(960 - box.scrollTop, 20);
+  detail.getBoundingClientRect = () => rect(980 - box.scrollTop, 74);
+  const strip = view.getByRole("button", {
+    name: "Jump to latest",
+  }).parentElement!;
+  let moving = true;
+  strip.getAnimations = () =>
+    moving ? [{ playState: "running" } as Animation] : [];
+
+  fireEvent.click(trigger);
+  for (const height of [400, 379, 368, 360]) {
+    moving = height !== 360;
+    size(box, height, 1130);
+    resized(box);
+    expect(detail.getBoundingClientRect().bottom).toBe(height);
+  }
+});
 
 test("a short disclosure remains fully visible after its layout settles", () => {
   vi.useFakeTimers();
