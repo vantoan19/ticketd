@@ -23,6 +23,50 @@ pub struct FolderTool {
     pub description: String,
 }
 
+/// The approved folder and most recent permission review of a saved connection.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub(super) struct FolderBindingState {
+    pub(super) approval: Uuid,
+    pub(super) permissions: u64,
+    pub(super) refresh_pending: bool,
+}
+
+impl FolderBindingState {
+    pub(super) fn checked(plugin: &ApprovedPlugin) -> Self {
+        Self {
+            approval: plugin.generation,
+            permissions: plugin.permission_generation(),
+            refresh_pending: false,
+        }
+    }
+}
+
+impl Snapshot {
+    pub(super) fn matches_folder(&self, plugin: &ApprovedPlugin) -> bool {
+        self.address.as_deref() == Some(plugin.revision.as_str())
+            && self.binding.as_ref().is_some_and(|binding| {
+                binding.folder.is_some()
+                    && binding
+                        .folder_state
+                        .as_ref()
+                        .map_or(plugin.permission_generation() == 0, |state| {
+                            state.approval == plugin.generation
+                        })
+            })
+    }
+
+    fn refresh_pending(&self) -> bool {
+        self.binding.as_ref().is_some_and(|binding| {
+            binding.folder_state.as_ref().map_or_else(
+                // Earlier hosted bindings signaled a pending review with no
+                // tools. Programs have always allowed an empty inventory.
+                || self.program.is_none() && binding.folder.as_ref().is_some_and(Vec::is_empty),
+                |state| state.refresh_pending,
+            )
+        })
+    }
+}
+
 impl Binding {
     pub(super) fn inventory(self) -> Option<Vec<ToolShape>> {
         self.browser_tools
@@ -167,40 +211,23 @@ impl Workspace {
                 workspace.connector_last_used_at(id.as_str())?,
             ))
         })?;
-        let mut status = PluginConnectorStatus::Disconnected;
-        let mut refresh_pending = false;
-        let current = saved.address.as_deref() == Some(plugin.revision.as_str());
+        let current = saved.matches_folder(plugin);
         let uses_browser = current && saved.browser;
-        if current
-            && let Some(binding) = &saved.binding
-            && let Some(tools) = &binding.folder
+        let refresh_pending = current && saved.refresh_pending();
+        let status = if !current {
+            PluginConnectorStatus::Disconnected
+        } else if saved
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.key_refused)
         {
-            status = if binding.key_refused {
-                PluginConnectorStatus::SignInAgain
-            } else if tools.is_empty() && saved.program.is_none() {
-                // A hosted connection survives an update while its new tool
-                // listing is pending. A successful hosted check has tools.
-                refresh_pending = true;
-                if uses_browser {
-                    match self.connector_status(&saved) {
-                        PluginConnectorStatus::Connected | PluginConnectorStatus::SessionOnly => {
-                            PluginConnectorStatus::Unavailable
-                        }
-                        status => status,
-                    }
-                } else {
-                    PluginConnectorStatus::Unavailable
-                }
-            } else if saved.reference.is_none() {
-                PluginConnectorStatus::Connected
-            } else {
-                self.connector_status(&saved)
-            };
-            if let Some(program) = &saved.program {
-                status = if binding.key_refused || program.generation != plugin.generation {
+            PluginConnectorStatus::SignInAgain
+        } else {
+            let status = if let Some(program) = &saved.program {
+                if program.generation != plugin.generation {
                     PluginConnectorStatus::SignInAgain
                 } else {
-                    match self.program_connector_sign_in(plugin, server) {
+                    match self.read_program_snapshot(server, &saved) {
                         Ok(_)
                             if saved.program_keys.values().any(|reference| {
                                 reference.get_version() == Some(uuid::Version::Custom)
@@ -217,9 +244,21 @@ impl Workspace {
                         }
                         Err(_) => PluginConnectorStatus::Unavailable,
                     }
-                };
+                }
+            } else if saved.reference.is_none() {
+                PluginConnectorStatus::Connected
+            } else {
+                self.connector_status(&saved)
+            };
+            match status {
+                PluginConnectorStatus::Connected | PluginConnectorStatus::SessionOnly
+                    if refresh_pending =>
+                {
+                    PluginConnectorStatus::Unavailable
+                }
+                status => status,
             }
-        }
+        };
         let host = server.hosts.first().cloned();
         let name = plugin.folder.service_name(server).to_owned();
         Ok(FolderConnectorView {
@@ -359,6 +398,7 @@ impl Workspace {
             browser_account: None,
             key_refused: false,
             folder: Some(tools),
+            folder_state: Some(FolderBindingState::checked(&pending.plugin)),
         };
         let _writer = registry
             .with_current(&pending.plugin, || {
@@ -385,12 +425,13 @@ impl Workspace {
                         if browser || current.browser {
                             policy::forget_account_grants(tx, pending.id.as_str())?;
                         }
-                        policy::review_plugin(
+                        review_folder_permissions(
                             tx,
-                            pending.id.as_str(),
+                            &pending.plugin,
+                            &pending.server,
+                            &pending.id,
+                            &current,
                             &reviewed,
-                            true,
-                            pending.plugin.added_tools(&pending.server),
                         )?;
                         Ok(current.into_references())
                     },
@@ -423,13 +464,12 @@ impl Workspace {
             .with_current(updated, || {
                 let _writer = keys::lock_writer(&self.connection)?;
                 let tx = crate::write_scope::begin_immediate(&self.connection)?;
-                policy::mark_plugin_changes(&tx, id.as_str(), updated.changed_tools(&server.name))?;
                 if !updated.can_resume(previous, server) {
                     tx.commit()?;
                     return Ok(false);
                 }
                 let saved = storage::read(&tx, &id)?;
-                if saved.address.as_deref() != Some(previous.revision.as_str()) {
+                if !saved.matches_folder(previous) {
                     tx.commit()?;
                     return Ok(false);
                 }
@@ -444,6 +484,11 @@ impl Workspace {
                 }
                 binding.revision = Uuid::new_v4();
                 binding.folder = Some(Vec::new());
+                binding.folder_state = Some(FolderBindingState {
+                    approval: updated.generation,
+                    permissions: binding.folder_state.map_or(0, |state| state.permissions),
+                    refresh_pending: true,
+                });
                 if let Some(mut program) = saved.program {
                     if program.generation != previous.generation {
                         tx.commit()?;
@@ -477,7 +522,7 @@ impl Workspace {
         let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
         let saved = storage::read(&self.connection, &id)?;
-        if saved.address.as_deref() != Some(plugin.revision.as_str())
+        if !saved.matches_folder(&plugin)
             || saved.program.is_some()
             || saved
                 .binding
@@ -554,10 +599,11 @@ impl Workspace {
         let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
         let saved = storage::read(&self.connection, &id)?;
-        if saved
-            .binding
-            .as_ref()
-            .is_none_or(|binding| binding.revision != revision)
+        if !saved.matches_folder(plugin)
+            || saved
+                .binding
+                .as_ref()
+                .is_none_or(|binding| binding.revision != revision || binding.key_refused)
             || saved
                 .program
                 .as_ref()
@@ -591,8 +637,11 @@ impl Workspace {
                 )
             }).collect::<Vec<_>>();
                 let reference = saved.credential_reference();
+                review_folder_permissions(&tx, plugin, server, id, &saved, &reviewed)?;
                 let mut binding = saved.binding.ok_or(ConnectorFailure::Damaged)?;
+                binding.revision = Uuid::new_v4();
                 binding.folder = Some(tools);
+                binding.folder_state = Some(FolderBindingState::checked(plugin));
                 if let Some(program) = saved.program {
                     storage::replace_program(
                         &tx,
@@ -605,13 +654,6 @@ impl Workspace {
                 } else {
                     storage::replace(&tx, id, &plugin.revision, &binding, reference)?;
                 }
-                policy::review_plugin(
-                    &tx,
-                    id.as_str(),
-                    &reviewed,
-                    true,
-                    plugin.added_tools(server),
-                )?;
                 tx.commit()?;
                 Ok(())
             })
@@ -679,6 +721,7 @@ impl Workspace {
                 browser_account: None,
                 key_refused: false,
                 folder: None,
+                folder_state: None,
             };
             storage::replace(tx, &id, &plugin.revision, &binding, None)?;
             policy::forget(tx, id.as_str())?;
@@ -688,6 +731,26 @@ impl Workspace {
         self.keys.clean_pending(&self.connection);
         Ok((self.folder_connector_view(plugin, server)?, revoke))
     }
+}
+
+pub(super) fn review_folder_permissions(
+    db: &rusqlite::Connection,
+    plugin: &ApprovedPlugin,
+    server: &str,
+    id: &ConnectorId,
+    saved: &Snapshot,
+    reviewed: &[ReviewedConnectorTool],
+) -> Result<(), Error> {
+    let previous = saved
+        .binding
+        .as_ref()
+        .and_then(|binding| binding.folder_state.as_ref())
+        .map_or(0, |state| state.permissions);
+    let (connection, mut tools) = plugin.permission_changes_since(server, previous);
+    policy::mark_plugin_changes(db, id.as_str(), connection, &tools)?;
+    tools.extend_from_slice(plugin.added_tools(server));
+    policy::review_plugin(db, id.as_str(), reviewed, true, &tools)?;
+    Ok(())
 }
 
 fn folder_credential_error(error: super::ConnectorCredentialError) -> ConnectorFailure {

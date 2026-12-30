@@ -130,6 +130,19 @@ pub(super) fn replace(
     Ok(())
 }
 
+pub(super) fn record_refusal(
+    db: &Connection,
+    id: &ConnectorId,
+    binding: &Binding,
+) -> Result<(), Error> {
+    crate::dispatch::before_authority_change(db)?;
+    db.execute(
+        "UPDATE connector_sign_ins SET plain = ?1 WHERE connector = ?2 AND field = 'binding'",
+        params![serde_json::to_string(binding)?, id.as_str()],
+    )?;
+    Ok(())
+}
+
 pub(super) fn replace_program(
     db: &Connection,
     id: &ConnectorId,

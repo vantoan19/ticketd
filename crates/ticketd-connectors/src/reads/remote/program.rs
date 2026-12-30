@@ -6,8 +6,8 @@ use std::{
 use rmcp::model::Tool;
 use ticketd_core::{
     connector_setup::{
-        ConnectorCredentialError, ConnectorCredentials, ConnectorFailure, ProgramConnectorSignIn,
-        ToolShape,
+        ConnectorCredential, ConnectorCredentialError, ConnectorCredentials, ConnectorFailure,
+        ProgramConnectorSignIn, ToolShape,
     },
     plugins::{Answer, Fault, Program, ReadFault, StartError},
 };
@@ -78,6 +78,34 @@ pub(super) fn read_fault(error: Fault) -> ReadError {
         why: why.into(),
         next: "Check the program and the signed-in account in Settings → Plugins.",
     }
+}
+
+pub(super) async fn folder_fault(
+    adapter: &FolderRemote,
+    binding: &Arc<ConnectorCredentials>,
+    previous: Option<&Arc<ConnectorCredential>>,
+    fault: ReadFault,
+) -> ReadError {
+    if fault == ReadFault::SignIn {
+        let Some(approval) = adapter.approval_lease() else {
+            return connection_changed();
+        };
+        let binding = binding.clone();
+        let previous = previous.cloned();
+        match tokio::task::spawn_blocking(move || {
+            let result = binding.record_folder_sign_in_refusal(previous.as_deref());
+            drop(approval);
+            result
+        })
+        .await
+        {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => return connection_changed(),
+            Ok(Err(error)) => return credential_error(error),
+            Err(_) => return unavailable(),
+        }
+    }
+    service_read_fault(fault)
 }
 
 pub(super) fn service_read_fault(fault: ReadFault) -> ReadError {
@@ -188,7 +216,7 @@ impl RemoteRead {
         check_input(shape.input.clone(), call.input.clone()).await?;
         let authorization = permit.clone();
         let credentials = binding.clone();
-        let adapter = self.adapter.clone();
+        let guarded_adapter = self.adapter.clone();
         let fail = Arc::new(Mutex::new(None));
         let failure = Arc::clone(&fail);
         let response = tokio::select! {
@@ -199,7 +227,7 @@ impl RemoteRead {
                 call.input.clone(),
                 Instant::now() + READ_DEADLINE,
                 move |live, send| {
-                    let result = check_shape(adapter.as_ref(), live, &shape).and_then(|()| {
+                    let result = check_shape(guarded_adapter.as_ref(), live, &shape).and_then(|()| {
                         authorization.while_connected(&credentials, || {
                             send();
                         })
@@ -214,12 +242,23 @@ impl RemoteRead {
             .map_err(|_| unavailable())?
             .map_err(credential_error)?;
         permit.check()?;
-        let answer =
-            response.map_err(|error| take_error(&fail).unwrap_or_else(|| read_fault(error)))?;
+        let answer = match response {
+            Ok(answer) => answer,
+            Err(Fault::Error { said, wait, .. }) => {
+                return Err(folder_fault(
+                    adapter,
+                    binding,
+                    None,
+                    ReadFault::from_message(&said, wait),
+                )
+                .await);
+            }
+            Err(error) => return Err(take_error(&fail).unwrap_or_else(|| read_fault(error))),
+        };
         match answer {
             Answer::Withheld { .. } => Err(withheld()),
             Answer::Result(answer) if answer.is_error == Some(true) => {
-                Err(service_read_fault(ReadFault::from_result(&answer)))
+                Err(folder_fault(adapter, binding, None, ReadFault::from_result(&answer)).await)
             }
             Answer::Result(answer) => {
                 let result = serde_json::to_value(answer).map_err(|_| unexpected())?;
@@ -252,7 +291,7 @@ impl RemoteRead {
         if let Err(error) = check_input(shape.input.clone(), call.input.clone()).await {
             return Delivery::Unsent(error);
         }
-        let adapter = self.adapter.clone();
+        let guarded_adapter = self.adapter.clone();
         let fail = Arc::new(Mutex::new(None));
         let failure = Arc::clone(&fail);
         let mut effect = effect;
@@ -262,11 +301,12 @@ impl RemoteRead {
                 call.input.clone(),
                 Instant::now() + READ_DEADLINE,
                 move |live, send| {
-                    let result = check_shape(adapter.as_ref(), live, &shape).and_then(|()| {
-                        effect(&mut || {
-                            send();
-                        })
-                    });
+                    let result =
+                        check_shape(guarded_adapter.as_ref(), live, &shape).and_then(|()| {
+                            effect(&mut || {
+                                send();
+                            })
+                        });
                     store_error(&failure, result)
                 },
             )
@@ -288,10 +328,18 @@ impl RemoteRead {
                     None => Delivery::Unconfirmed,
                 }
             }
-            Err(error @ Fault::Error { .. }) => uncertain_fault(read_fault(error)),
-            Ok(Answer::Result(answer)) => {
-                uncertain_fault(service_read_fault(ReadFault::from_result(&answer)))
-            }
+            Err(Fault::Error { said, wait, .. }) => uncertain_fault(
+                folder_fault(
+                    adapter,
+                    &binding,
+                    None,
+                    ReadFault::from_message(&said, wait),
+                )
+                .await,
+            ),
+            Ok(Answer::Result(answer)) => uncertain_fault(
+                folder_fault(adapter, &binding, None, ReadFault::from_result(&answer)).await,
+            ),
             Err(Fault::NoAnswer)
             | Ok(Answer::Withheld {
                 succeeded: false, ..

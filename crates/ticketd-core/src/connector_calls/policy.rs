@@ -298,8 +298,21 @@ pub(crate) fn review(
 pub(crate) fn mark_plugin_changes(
     db: &Connection,
     connector: &str,
+    connection_retired: bool,
     changed_tools: &[String],
 ) -> Result<(), Error> {
+    if connection_retired {
+        crate::dispatch::before_authority_change(db)?;
+        db.execute(
+            "UPDATE connector_tool_settings SET active = 0 WHERE connector = ?1",
+            [connector],
+        )?;
+        db.execute(
+            "DELETE FROM automation_connector_choices WHERE connector = ?1",
+            [connector],
+        )?;
+        return Ok(());
+    }
     if !changed_tools.is_empty() {
         crate::dispatch::before_authority_change(db)?;
     }

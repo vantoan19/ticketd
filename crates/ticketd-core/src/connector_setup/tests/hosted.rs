@@ -115,6 +115,10 @@ fn hosted_browser_sign_in_fences_replacements_and_preserves_compatible_updates()
         .set_automation_connector(&agent.id, id.as_str(), true)
         .unwrap();
 
+    let original_credentials = workspace
+        .folder_connector_credentials(&approved, entry)
+        .unwrap();
+    let original_token = original_credentials.read_for_check().unwrap();
     let replacement = |workspace: &Workspace| {
         pending(workspace)
             .check_browser(grant(REPLACEMENT), tools())
@@ -134,6 +138,11 @@ fn hosted_browser_sign_in_fences_replacements_and_preserves_compatible_updates()
     workspace
         .complete_folder_connector_sign_in(checked, &registry)
         .unwrap();
+    assert!(
+        !original_credentials
+            .record_folder_sign_in_refusal(Some(&original_token))
+            .unwrap()
+    );
     assert_eq!(setting(&workspace, "edit").choice, ToolChoice::Ask);
     assert_eq!(setting(&workspace, "remove").choice, ToolChoice::Block);
     assert!(
@@ -197,6 +206,25 @@ fn hosted_browser_sign_in_fences_replacements_and_preserves_compatible_updates()
         Some((BROWSER_GRANT, reference))
     );
     assert_eq!(setting(&workspace, "remove").choice, ToolChoice::Block);
+
+    let refused = workspace
+        .folder_connector_credentials(&updated, entry)
+        .unwrap();
+    let rejected_token = refused.read_for_check().unwrap();
+    assert!(
+        refused
+            .record_folder_sign_in_refusal(Some(&rejected_token))
+            .unwrap()
+    );
+    assert_eq!(
+        workspace
+            .folder_connector_view(&updated, entry)
+            .unwrap()
+            .status,
+        PluginConnectorStatus::SignInAgain
+    );
+    assert_eq!(setting(&workspace, "remove").choice, ToolChoice::Block);
+    assert_eq!(keychain.entries.lock().unwrap().len(), 1);
 
     let checked = workspace
         .begin_folder_connector_sign_in(updated.clone(), entry, BTreeMap::new())

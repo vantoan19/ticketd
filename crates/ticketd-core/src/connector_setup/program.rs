@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     Error, Workspace,
-    connector_calls::{ReviewedConnectorTool, policy},
+    connector_calls::ReviewedConnectorTool,
     keys::{Key, KeychainError, References},
     plugins::{ApprovedPlugin, Given, PluginRegistry, Program, ServerEntry},
     source::SourceError,
@@ -127,7 +127,7 @@ pub(super) fn key_error(error: KeychainError) -> Error {
 }
 
 fn current_snapshot(plugin: &ApprovedPlugin, saved: &Snapshot) -> bool {
-    saved.address.as_deref() == Some(plugin.revision.as_str())
+    saved.matches_folder(plugin)
         && saved
             .program
             .as_ref()
@@ -250,6 +250,7 @@ impl Workspace {
             browser_account: None,
             key_refused: false,
             folder: Some(tools),
+            folder_state: Some(super::folder::FolderBindingState::checked(&pending.plugin)),
         };
         let program = ProgramBinding {
             generation: pending.plugin.generation,
@@ -291,12 +292,13 @@ impl Workspace {
                             &program,
                             references,
                         )?;
-                        policy::review_plugin(
+                        super::folder::review_folder_permissions(
                             tx,
-                            pending.id.as_str(),
+                            &pending.plugin,
+                            &pending.server,
+                            &pending.id,
+                            &current,
                             &reviewed,
-                            true,
-                            pending.plugin.added_tools(&pending.server),
                         )?;
                         Ok(current.into_references())
                     },
@@ -337,7 +339,15 @@ impl Workspace {
     ) -> Result<ProgramConnectorSignIn, Error> {
         let (_, saved) =
             self.read(|workspace| workspace.program_connector_snapshot(plugin, server))?;
-        let program = saved.program.ok_or(ConnectorFailure::Damaged)?;
+        self.read_program_snapshot(server, &saved)
+    }
+
+    pub(super) fn read_program_snapshot(
+        &self,
+        server: &ServerEntry,
+        saved: &Snapshot,
+    ) -> Result<ProgramConnectorSignIn, Error> {
+        let program = saved.program.as_ref().ok_or(ConnectorFailure::Damaged)?;
         let mut secrets = BTreeMap::new();
         for field in server.sign_in_fields.iter().filter(|field| field.secret) {
             let reference = saved
@@ -353,9 +363,13 @@ impl Workspace {
             secrets.insert(field.key.clone(), value);
         }
         Ok(ProgramConnectorSignIn {
-            settings: program.settings,
+            settings: program.settings.clone(),
             secrets,
-            revision: saved.binding.ok_or(ConnectorFailure::Damaged)?.revision,
+            revision: saved
+                .binding
+                .as_ref()
+                .ok_or(ConnectorFailure::Damaged)?
+                .revision,
         })
     }
 

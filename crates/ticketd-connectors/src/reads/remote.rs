@@ -789,16 +789,25 @@ impl RemoteRead {
         let response = tokio::select! {
             biased;
             error = watch_binding(&pin.binding, permit) => return Err(error.into()),
-            response = call_tool_once(line, request, authority) => response.map_err(|error| match error {
-                ServiceError::McpError(error) if self.adapter.folder().is_some() => {
-                    let delay = error.data.as_ref()
-                        .and_then(|data| data.get("retryAfter"))
-                        .and_then(Value::as_u64)
-                        .map(Duration::from_secs);
-                    program::service_read_fault(ReadFault::from_message(&error.message, delay)).into()
-                }
-                error => service_fault(error),
-            })?,
+            response = call_tool_once(line, request, authority) => response,
+        };
+        let response = match response {
+            Ok(response) => response,
+            Err(ServiceError::McpError(error)) if let Some(adapter) = self.adapter.folder() => {
+                let delay = error
+                    .data
+                    .as_ref()
+                    .and_then(|data| data.get("retryAfter"))
+                    .and_then(Value::as_u64)
+                    .map(Duration::from_secs);
+                let fault = ReadFault::from_message(&error.message, delay);
+                return Err(
+                    program::folder_fault(adapter, &pin.binding, Some(&pin.secret), fault)
+                        .await
+                        .into(),
+                );
+            }
+            Err(error) => return Err(service_fault(error)),
         };
         if line.service().0.load(Ordering::Acquire) {
             return Err(changed_tool().into());
@@ -813,8 +822,15 @@ impl RemoteRead {
             return Err(unexpected().into());
         };
         let failed = response.is_error == Some(true);
-        if failed && self.adapter.folder().is_some() {
-            return Err(program::service_read_fault(ReadFault::from_result(&response)).into());
+        if failed && let Some(adapter) = self.adapter.folder() {
+            return Err(program::folder_fault(
+                adapter,
+                &pin.binding,
+                Some(&pin.secret),
+                ReadFault::from_result(&response),
+            )
+            .await
+            .into());
         }
         let response = serde_json::to_value(response).map_err(|_| unexpected())?;
         if !safe_value(&response, &pin.secret, previous) || !self.adapter.safe_projection(&response)

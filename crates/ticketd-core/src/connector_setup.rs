@@ -528,6 +528,8 @@ struct Binding {
     key_refused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     folder: Option<Vec<FolderTool>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder_state: Option<folder::FolderBindingState>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -659,6 +661,7 @@ impl PendingBrowserSignIn {
                 browser_account: account,
                 key_refused: false,
                 folder: None,
+                folder_state: None,
             },
             key: Key::new(key),
         })
@@ -674,6 +677,7 @@ impl Binding {
             browser_account: None,
             key_refused: false,
             folder: None,
+            folder_state: None,
         }
     }
 }
@@ -917,6 +921,7 @@ impl Workspace {
                     browser_account: None,
                     key_refused: false,
                     folder: None,
+                    folder_state: None,
                 },
                 None,
             )?;

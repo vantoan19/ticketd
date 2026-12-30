@@ -67,6 +67,10 @@ pub struct ApprovedPlugin {
     #[serde(skip)]
     tool_changes: BTreeMap<String, ToolChanges>,
     #[serde(skip)]
+    permission_generation: u64,
+    #[serde(skip)]
+    permission_changes: BTreeMap<String, PermissionChanges>,
+    #[serde(skip)]
     pub installed: PathBuf,
     #[serde(skip)]
     pub(crate) generation: Uuid,
@@ -110,6 +114,12 @@ struct ToolChanges {
     changed: Vec<String>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct PermissionChanges {
+    connection: u64,
+    tools: BTreeMap<String, u64>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Record {
     package: Uuid,
@@ -130,6 +140,10 @@ struct Record {
     ticket_providers: Vec<String>,
     #[serde(default)]
     tool_changes: BTreeMap<String, ToolChanges>,
+    #[serde(default)]
+    permission_generation: u64,
+    #[serde(default)]
+    permission_changes: BTreeMap<String, PermissionChanges>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -162,10 +176,27 @@ impl ApprovedPlugin {
             .map_or(&[], |change| change.added.as_slice())
     }
 
-    pub(crate) fn changed_tools(&self, server: &str) -> &[String] {
-        self.tool_changes
-            .get(server)
-            .map_or(&[], |change| change.changed.as_slice())
+    pub(crate) fn permission_generation(&self) -> u64 {
+        self.permission_generation
+    }
+
+    pub(crate) fn permission_changes_since(
+        &self,
+        server: &str,
+        reviewed: u64,
+    ) -> (bool, Vec<String>) {
+        let Some(changes) = self.permission_changes.get(server) else {
+            return (false, Vec::new());
+        };
+        (
+            changes.connection > reviewed,
+            changes
+                .tools
+                .iter()
+                .filter(|(_, generation)| **generation > reviewed)
+                .map(|(tool, _)| tool.clone())
+                .collect(),
+        )
     }
 
     pub(crate) fn can_resume(&self, previous: &Self, server: &ServerEntry) -> bool {
@@ -344,6 +375,37 @@ impl PluginRegistry {
             }
         }
         add_ticket_providers(&mut ticket_providers, &folder);
+        let connection_fingerprints = folder
+            .servers
+            .iter()
+            .map(|server| (server.name.clone(), connection_fingerprint(server)))
+            .collect::<BTreeMap<_, _>>();
+        let permission_generation = previous
+            .as_ref()
+            .map_or(Some(1), |record| {
+                record.permission_generation.checked_add(1)
+            })
+            .ok_or_else(|| io::Error::other("This plugin has too many saved approvals."))?;
+        let mut permission_changes = BTreeMap::new();
+        if let Some(previous) = &previous {
+            permission_changes.clone_from(&previous.permission_changes);
+            for (server, changes) in &tool_changes {
+                let retired = &mut permission_changes.entry(server.clone()).or_default().tools;
+                for tool in changes.changed.iter().chain(&changes.added) {
+                    retired.insert(tool.clone(), permission_generation);
+                }
+            }
+            // Reusing a server name after its destination changed or after it
+            // disappeared must not revive grants, even if its old manifest returns.
+            for (server, fingerprint) in &previous.connection_fingerprints {
+                if connection_fingerprints.get(server) != Some(fingerprint) {
+                    permission_changes
+                        .entry(server.clone())
+                        .or_default()
+                        .connection = permission_generation;
+                }
+            }
+        }
         let mut record = Record {
             package: Uuid::new_v4(),
             removing: None,
@@ -354,12 +416,10 @@ impl PluginRegistry {
             files: None,
             review: None,
             development: previous.as_ref().is_some_and(|record| record.development),
-            connection_fingerprints: folder
-                .servers
-                .iter()
-                .map(|server| (server.name.clone(), connection_fingerprint(server)))
-                .collect(),
+            connection_fingerprints,
             tool_changes,
+            permission_generation,
+            permission_changes,
         };
         let destination = registry.join(record.package.to_string());
         copy.install(&registry, &destination)?;
@@ -417,6 +477,8 @@ impl PluginRegistry {
             connection_fingerprints: record.connection_fingerprints,
             removal_pending: false,
             tool_changes: record.tool_changes,
+            permission_generation: record.permission_generation,
+            permission_changes: record.permission_changes,
             generation: record.package,
         }
         .with_launch_paths(&registry))
@@ -1044,6 +1106,8 @@ impl PluginRegistry {
             connection_fingerprints: record.connection_fingerprints,
             removal_pending: record.removing.is_some(),
             tool_changes: record.tool_changes,
+            permission_generation: record.permission_generation,
+            permission_changes: record.permission_changes,
             generation: record.package,
         })
     }

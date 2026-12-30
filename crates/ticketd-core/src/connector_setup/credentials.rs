@@ -185,7 +185,7 @@ impl Workspace {
         connector: impl Into<ConnectorId>,
         address: &str,
     ) -> Result<ConnectorCredentials, ConnectorCredentialError> {
-        self.credentials_for(connector.into(), address, None)
+        self.credentials_for(connector.into(), address, None, None)
     }
 
     pub fn folder_connector_credentials(
@@ -201,7 +201,7 @@ impl Workspace {
             .ok_or(BINDING_UNAVAILABLE)?;
         let id =
             ConnectorId::from_plugin(&plugin.folder, &entry.name).ok_or(BINDING_UNAVAILABLE)?;
-        self.credentials_for(id, &plugin.revision, entry.browser_resource())
+        self.credentials_for(id, &plugin.revision, entry.browser_resource(), Some(plugin))
     }
 
     fn credentials_for(
@@ -209,8 +209,12 @@ impl Workspace {
         connector: ConnectorId,
         address: &str,
         browser_resource: Option<&str>,
+        plugin: Option<&ApprovedPlugin>,
     ) -> Result<ConnectorCredentials, ConnectorCredentialError> {
         let saved = storage::read(&self.connection, &connector).map_err(|_| BINDING_UNAVAILABLE)?;
+        if plugin.is_some_and(|plugin| !saved.matches_folder(plugin)) {
+            return Err(ConnectorCredentialError::Disconnected);
+        }
         let Some(binding) = saved.binding else {
             return Err(ConnectorCredentialError::Disconnected);
         };
@@ -375,7 +379,7 @@ impl ConnectorCredentials {
             return Err(ConnectorCredentialError::SignInAgain);
         }
         if !self.browser {
-            self.refuse_pasted_key()?;
+            self.record_refusal(None)?;
             return Err(ConnectorCredentialError::SignInAgain);
         }
         self.read_after(Some(previous.access_token()))
@@ -390,7 +394,22 @@ impl ConnectorCredentials {
                 .is_some_and(|binding| binding.revision == self.revision && !binding.key_refused)
     }
 
-    fn refuse_pasted_key(&self) -> Result<(), ConnectorCredentialError> {
+    /// Persist an explicit plugin authentication fault for the binding that
+    /// received it. An older browser token cannot retire a rotated token.
+    pub fn record_folder_sign_in_refusal(
+        &self,
+        previous: Option<&ConnectorCredential>,
+    ) -> Result<bool, ConnectorCredentialError> {
+        if !self.folder {
+            return Err(BINDING_UNAVAILABLE);
+        }
+        self.record_refusal(previous)
+    }
+
+    fn record_refusal(
+        &self,
+        previous: Option<&ConnectorCredential>,
+    ) -> Result<bool, ConnectorCredentialError> {
         let guard = crate::MigrationGuard::from_environment();
         let workspace = Workspace::open_within(
             &self.workspace,
@@ -403,23 +422,43 @@ impl ConnectorCredentials {
         .map_err(|_| BINDING_UNAVAILABLE)?;
         let db = &workspace.connection;
         let _writer = keys::lock_writer(db).map_err(|_| BINDING_UNAVAILABLE)?;
+        let _entry = if self.browser {
+            let (Some(reference), Some(previous)) = (self.reference, previous) else {
+                return Err(BINDING_UNAVAILABLE);
+            };
+            if previous.reference != Some(reference) {
+                return Ok(false);
+            }
+            let entry = keys::lock_entry(&self.workspace, reference, Duration::ZERO)
+                .map_err(|_| SIGN_IN_BUSY)?;
+            match self.check_current() {
+                Ok(()) => {}
+                Err(
+                    ConnectorCredentialError::SignInAgain | ConnectorCredentialError::Disconnected,
+                ) => {
+                    return Ok(false);
+                }
+                Err(error) => return Err(error),
+            }
+            if previous.access_token() != self.stored_browser(reference)?.grant.access_token {
+                return Ok(false);
+            }
+            Some(entry)
+        } else {
+            None
+        };
         crate::write_scope::run(db, |tx| {
             let current = storage::read(tx, &self.connector)?;
-            if self.matches(&current) {
-                let mut binding = current.binding.ok_or(super::ConnectorFailure::Damaged)?;
-                binding.key_refused = true;
-                binding.revision = Uuid::new_v4();
-                // The same pasted credential may belong to a ticket source.
-                // Refusal retires the connector's approval, not the entry.
-                storage::replace(
-                    tx,
-                    &self.connector,
-                    &self.address,
-                    &binding,
-                    self.reference.map(|reference| (super::API_KEY, reference)),
-                )?;
+            if !self.matches(&current) {
+                return Ok(false);
             }
-            Ok(())
+            let mut binding = current.binding.ok_or(super::ConnectorFailure::Damaged)?;
+            binding.key_refused = true;
+            binding.revision = Uuid::new_v4();
+            // Ticket sources may own the same references. The connector's
+            // refusal changes only its binding and keeps every owner intact.
+            storage::record_refusal(tx, &self.connector, &binding)?;
+            Ok(true)
         })
         .map_err(|_| BINDING_UNAVAILABLE)
     }

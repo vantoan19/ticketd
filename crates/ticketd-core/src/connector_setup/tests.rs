@@ -246,7 +246,8 @@ fn program_sign_in_distinguishes_locked_and_removed_keys() {
     .unwrap();
     let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
     let keychain = Arc::new(MemoryKeychain::default());
-    let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    let path = root.path().join("workspace.sqlite3");
+    let mut workspace = open(&path, &keychain);
     let plugin = registry
         .add(registry.prepare(&folder).unwrap(), &workspace)
         .unwrap();
@@ -262,6 +263,33 @@ fn program_sign_in_distinguishes_locked_and_removed_keys() {
         .complete_program_connector_sign_in(pending, &registry, Vec::new(), None)
         .unwrap();
     assert_eq!(connected.status, PluginConnectorStatus::Connected);
+    assert!(!connected.refresh_pending);
+
+    std::fs::write(folder.join("README.md"), "Updated documentation").unwrap();
+    let (update, _) = registry.prepare_update("program").unwrap();
+    let updated = registry.add(update, &workspace).unwrap();
+    let server = &updated.folder.servers[0];
+    assert!(
+        workspace
+            .resume_plugin_connector(&registry, &plugin, &updated, server)
+            .unwrap()
+    );
+    drop(workspace);
+    let mut workspace = open(&path, &keychain);
+    let pending = workspace.folder_connector_view(&updated, server).unwrap();
+    assert!(pending.refresh_pending);
+    assert_eq!(pending.status, PluginConnectorStatus::Unavailable);
+    let revision = workspace
+        .program_connector_revision(&updated, server)
+        .unwrap();
+    workspace
+        .refresh_resumed_program_tools(&registry, &updated, server, revision, Vec::new())
+        .unwrap();
+    let refreshed = workspace.folder_connector_view(&updated, server).unwrap();
+    assert!(!refreshed.refresh_pending);
+    assert_eq!(refreshed.status, PluginConnectorStatus::Connected);
+    let plugin = updated;
+    let server = &plugin.folder.servers[0];
 
     *keychain.locked.lock().unwrap() = true;
     assert!(matches!(
@@ -281,6 +309,36 @@ fn program_sign_in_distinguishes_locked_and_removed_keys() {
         .program_connector_sign_in(&plugin, server)
         .unwrap();
     assert_eq!(restored.given().secrets["API_TOKEN"], PLANTED);
+
+    let credentials = workspace
+        .folder_connector_credentials(&plugin, server)
+        .unwrap();
+    assert!(credentials.record_folder_sign_in_refusal(None).unwrap());
+    let refused = workspace.folder_connector_view(&plugin, server).unwrap();
+    assert_eq!(refused.status, PluginConnectorStatus::SignInAgain);
+    assert_eq!(keychain.entries.lock().unwrap().len(), 1);
+    assert!(matches!(
+        workspace.folder_connector_credentials(&plugin, server),
+        Err(ConnectorCredentialError::SignInAgain)
+    ));
+    let pending = workspace
+        .begin_program_connector_sign_in(
+            plugin.clone(),
+            server,
+            BTreeMap::from([("API_TOKEN".into(), REPLACEMENT.into())]),
+        )
+        .unwrap();
+    workspace
+        .complete_program_connector_sign_in(pending, &registry, Vec::new(), None)
+        .unwrap();
+    assert!(!credentials.record_folder_sign_in_refusal(None).unwrap());
+    assert_eq!(
+        workspace
+            .folder_connector_view(&plugin, server)
+            .unwrap()
+            .status,
+        PluginConnectorStatus::Connected
+    );
 
     keychain.entries.lock().unwrap().clear();
     assert!(matches!(
@@ -1251,7 +1309,7 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
 }
 
 #[test]
-fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
+fn reconnect_retires_changed_tools_even_if_approval_was_interrupted() {
     use crate::connector_calls::{ReviewedConnectorTool, ToolChoice};
     use crate::source::ExtensionRegistry;
 
@@ -1340,29 +1398,12 @@ fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
     let (staged, _) = plugins.prepare_update("harbor").unwrap();
     let updated = plugins.add(staged, &workspace).unwrap();
     let entry = &updated.folder.servers[0];
-    assert!(
-        workspace
-            .resume_plugin_connector(&plugins, &approved, &updated, entry)
-            .unwrap()
-    );
-    assert!(
-        workspace
-            .folder_connector_tools(
-                &ConnectorId::from_plugin(&updated.folder, &entry.name).unwrap(),
-                &updated.revision
-            )
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(
-        workspace
-            .folder_connector_view(&updated, entry)
-            .unwrap()
-            .status,
-        PluginConnectorStatus::Unavailable
-    );
+    // Approval reached disk, but the app stopped before it could resume the
+    // saved binding. Reconnecting must still apply the approved changes.
+    drop(workspace);
+    let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
     let checked = workspace
-        .resumed_folder_sign_in(updated.clone(), entry)
+        .begin_folder_connector_sign_in(updated.clone(), entry, BTreeMap::new())
         .unwrap()
         .check(vec![
             tool("find"),
@@ -1372,7 +1413,7 @@ fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
         ])
         .unwrap();
     workspace
-        .refresh_resumed_folder_tools(&plugins, checked)
+        .complete_folder_connector_sign_in(checked, &plugins)
         .unwrap();
     let choices = workspace
         .review_connector_tools(
@@ -1400,6 +1441,38 @@ fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
     assert_eq!(choices[1].review.as_deref(), Some("changed"));
     assert_eq!(choices[2].review.as_deref(), Some("new"));
     assert_eq!(choices[3].review.as_deref(), Some("changed"));
+
+    // Hold an allow while the whole server is removed and restored without
+    // ever reconnecting to the intermediate approved folder.
+    workspace
+        .choose_connector_tools(&[choices[0].key.clone()], true, ToolChoice::Allow)
+        .unwrap();
+    let mut manifest_without_crm: serde_json::Value = serde_json::from_str(original).unwrap();
+    manifest_without_crm["mcpServers"] = serde_json::json!({
+        "other": {"type": "streamable-http", "url": "https://harbor.test/other"}
+    });
+    std::fs::write(&manifest, manifest_without_crm.to_string()).unwrap();
+    let (removed, _) = plugins.prepare_update("harbor").unwrap();
+    plugins.add(removed, &workspace).unwrap();
+    std::fs::write(&manifest, original).unwrap();
+    let (restored, _) = plugins.prepare_update("harbor").unwrap();
+    let updated = plugins.add(restored, &workspace).unwrap();
+    assert_eq!(updated.revision, approved.revision);
+    let entry = &updated.folder.servers[0];
+    let checked = workspace
+        .begin_folder_connector_sign_in(updated.clone(), entry, BTreeMap::new())
+        .unwrap()
+        .check(vec![tool("find")])
+        .unwrap();
+    workspace
+        .complete_folder_connector_sign_in(checked, &plugins)
+        .unwrap();
+    let setting = workspace
+        .connector_tool_setting(&review(tool("find")))
+        .unwrap()
+        .unwrap();
+    assert_eq!(setting.choice, ToolChoice::Block);
+    assert_eq!(setting.review.as_deref(), Some("changed"));
 
     let stale = workspace
         .resumed_folder_sign_in(updated.clone(), entry)
