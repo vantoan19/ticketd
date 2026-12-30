@@ -1223,6 +1223,9 @@ async fn unanswered_read_approvals_do_not_use_service_capacity() {
 async fn the_preview_and_final_comparison_each_occupy_one_of_the_four_read_slots() {
     let fixture = Fixture::new();
     let session = WorkspaceSession::for_file(&fixture.path).unwrap();
+    // The desktop has opened the Workspace before serving tools. Finish
+    // the initial switch to WAL before racing three independent readers.
+    drop(session.workspace().unwrap());
     let service = Arc::new(Development::default());
     let reads = Arc::new(HoldingReads {
         service: service.clone(),
