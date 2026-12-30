@@ -153,15 +153,32 @@ test.each([
   },
 );
 
+test("a removed connector never opens recovery for another connector with the same name", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce([
+    { ...linear, id: "plugin:another:linear", status: "sign_in_again" },
+  ]);
+  render(
+    <ChatConnectorRecovery connectorId="linear" recovery="sign_in_again" />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+
+  expect(await screen.findByText(/This connector is unavailable/)).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("list_plugin_connectors");
+});
+
 test.each([
   ["notion", "Notion", "sign_in_again"],
   ["atlassian", "Jira and Confluence", "sign_in_again"],
+  ["notion", "Notion", "connect"],
   ["notion", "Notion", null],
   ["plugin:harbor-tools:harbor-crm", "Harbor CRM", "sign_in_again"],
 ] as const)(
   "a failed %s Step offers the recovery carried by the connector result (%s, %s)",
   async (connectorId, name, recovery) => {
     const custom = connectorId.startsWith("plugin:");
+    const action = recovery === "connect" ? "Connect" : "Sign in again";
     const connector = {
       id: connectorId,
       name,
@@ -172,7 +189,7 @@ test.each([
       asks: "Changes.",
       sign_in: custom ? "api_key" : "browser",
       uses_browser: !custom,
-      status: "sign_in_again",
+      status: recovery === "connect" ? "disconnected" : "sign_in_again",
       account: null,
     };
     if (custom) {
@@ -276,10 +293,23 @@ test.each([
         ],
       });
     }
+    if (connectorId === "atlassian" && items[1]?.kind === "steps") {
+      items.push({ ...items[1], id: "another-read" });
+    }
+    items.push({
+      id: "reply",
+      at,
+      kind: "response",
+      text: "Here is what happened.",
+      state: "complete",
+    });
     render(
       <ChatClientContext value={createMockChatClient()}>
         <Transcript
-          chat={chatState({ id: "chat", title: "Launch checklist" })}
+          chat={chatState({
+            id: `${connectorId}:${recovery}`,
+            title: "Launch checklist",
+          })}
           items={items}
           parts={turns(items, { activity: "idle", problem: null })}
           actions={{
@@ -288,13 +318,15 @@ test.each([
             openFile: vi.fn(),
             exportAttachment: vi.fn(),
           }}
-          alwaysOpenTurns
         />
       </ChatClientContext>,
     );
-    const commands = screen.getByRole("button", { name: /ran \d+ commands?/i });
-    if (commands.getAttribute("aria-expanded") === "false")
-      fireEvent.click(commands);
+    const commands = screen.getByRole("button", { name: /worked.*steps?/i });
+    expect(commands.getAttribute("aria-expanded")).toBe("false");
+    if (recovery) {
+      expect(screen.getByRole("button", { name: action })).toBeTruthy();
+    }
+    fireEvent.click(commands);
     if (!recovery) {
       expect(
         screen.queryByRole("button", { name: "Sign in again" }),
@@ -305,7 +337,7 @@ test.each([
     }
     expect(
       await screen.findByText(
-        `Agents can use ${name} again after you sign in.`,
+        recovery === "connect" ? `Connect ${name}` : `Sign in to ${name} again`,
       ),
     ).toBeTruthy();
     if (custom) {
@@ -324,9 +356,21 @@ test.each([
         }),
       ).toBeTruthy();
     }
-    fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+    const step = screen.getAllByRole("button", {
+      name: `Read Launch checklist in ${name}, Failed`,
+    })[0]!;
+    fireEvent.click(step);
+    expect(screen.getByText("The sign-in ended.")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: action })).toHaveLength(1);
+    expect(invoke).not.toHaveBeenCalledWith("list_plugin_connectors");
+    fireEvent.click(screen.getByRole("button", { name: action }));
     expect(
-      await screen.findByRole("dialog", { name: `Sign in again to ${name}` }),
+      await screen.findByRole("dialog", {
+        name:
+          recovery === "connect"
+            ? `Connect ${name}`
+            : `Sign in again to ${name}`,
+      }),
     ).toBeTruthy();
     expect(invoke).toHaveBeenCalledWith("list_plugin_connectors");
   },

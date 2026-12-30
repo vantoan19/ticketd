@@ -8,6 +8,7 @@ import {
   useInstalledConnectorNames,
 } from "@/features/chats/connector-names";
 import { ChatConnectorRecovery } from "@/features/chats/ChatConnectorRecovery";
+import type { ConnectorRecovery } from "@/lib/api/bindings/ConnectorRecovery";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import { NoteSentence } from "@/features/chats/note-receipt";
 import { BoardChatContext } from "@/features/chats/board-chat";
@@ -1293,7 +1294,8 @@ export const StepRow = memo(function StepRow({
       Boolean(step.omitted_files && step.targets?.length) ||
       Boolean(
         words.detail ||
-        (step.result && step.ticketd?.[0]?.connector !== "linear") ||
+        (step.result &&
+          (call?.recovery || step.ticketd?.[0]?.connector !== "linear")) ||
         step.truncated,
       ));
   const diffExpandable =
@@ -1483,13 +1485,6 @@ export const StepRow = memo(function StepRow({
         <p className="chat-fine chat-step-alert" role="alert">
           {failure}
         </p>
-      )}
-      {call?.connector && call.recovery && (
-        <ChatConnectorRecovery
-          key={call.connector}
-          connectorId={call.connector}
-          recovery={call.recovery}
-        />
       )}
       {open &&
         (detail || diffExpandable) &&
@@ -1997,6 +1992,39 @@ function connectorReceipt(turn: Turn) {
   return rows.length ? { id: `connector-receipt:${turn.key}`, rows } : null;
 }
 
+type RecoveryAction = { connectorId: string; recovery: ConnectorRecovery };
+
+const noRecoveryActions: readonly RecoveryAction[] = [];
+
+/** Keep the latest reported recovery per connector at its affected turn. */
+function recoveryActionsByTurn(parts: TranscriptPart[]) {
+  const latest = new Map<
+    string,
+    { turn: string; recovery: ConnectorRecovery }
+  >();
+  for (const part of parts) {
+    if (part.kind !== "turn") continue;
+    for (const row of part.turn.rows) {
+      if (row.kind !== "step" || row.step.kind !== "run") continue;
+      for (const call of row.step.ticketd ?? []) {
+        if (call.connector && call.recovery) {
+          latest.set(call.connector, {
+            turn: part.turn.key,
+            recovery: call.recovery,
+          });
+        }
+      }
+    }
+  }
+  const byTurn = new Map<string, RecoveryAction[]>();
+  for (const [connectorId, { turn, recovery }] of latest) {
+    const actions = byTurn.get(turn) ?? [];
+    actions.push({ connectorId, recovery });
+    byTurn.set(turn, actions);
+  }
+  return byTurn;
+}
+
 /**
  * A turn. While it runs its rows show as they come. Once it ends they fold under
  * one muted row, and the final response and end marker stay outside. A turn the
@@ -2014,6 +2042,7 @@ const TurnView = memo(function TurnView({
   searched,
   alwaysOpen = false,
   isLatestAnswer = true,
+  recoveryActions,
 }: {
   turn: Turn;
   chat: ChatState;
@@ -2025,6 +2054,7 @@ const TurnView = memo(function TurnView({
   searched?: ChatSearchMatch | undefined;
   alwaysOpen?: boolean;
   isLatestAnswer?: boolean;
+  recoveryActions: readonly RecoveryAction[];
 }) {
   const outsideChanges = connectorReceipt(turn);
   const density = useTranscriptDetail();
@@ -2383,6 +2413,13 @@ const TurnView = memo(function TurnView({
             </div>
           </div>
         )}
+      {recoveryActions.map(({ connectorId, recovery }) => (
+        <ChatConnectorRecovery
+          key={`${connectorId}:${recovery}`}
+          connectorId={connectorId}
+          recovery={recovery}
+        />
+      ))}
       {turn.plan && (
         <div data-anchor={turn.plan.id}>
           <PlanCard
@@ -2966,6 +3003,7 @@ export function Transcript({
   contentRef?: (element: HTMLDivElement | null) => void;
 }) {
   const harness = chat.harness.name;
+  const recoveryActions = useMemo(() => recoveryActionsByTurn(parts), [parts]);
   const readOnly = readOnlyView || chat.retention === "trashed";
   const client = useChatClient();
   const searchable = useRef<HTMLDivElement>(null);
@@ -3271,6 +3309,10 @@ export function Transcript({
                               actions={actions}
                               live={live}
                               alwaysOpen={alwaysOpenTurns}
+                              recoveryActions={
+                                recoveryActions.get(part.turn.key) ??
+                                noRecoveryActions
+                              }
                               isLatestAnswer={
                                 part.turn.final?.id !== undefined &&
                                 part.turn.final.id === latestAnswerId

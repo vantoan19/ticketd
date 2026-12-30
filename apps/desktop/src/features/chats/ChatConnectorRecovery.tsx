@@ -100,7 +100,7 @@ export function ChatConnectorRecovery({
   }
 
   return (
-    <div className="ms-6">
+    <div>
       {connected && !dialog ? (
         <p
           className="text-sm text-muted-foreground"
