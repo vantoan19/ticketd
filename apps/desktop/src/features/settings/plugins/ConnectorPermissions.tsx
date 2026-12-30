@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -85,6 +85,10 @@ export function ConnectorPermissions({
   const wrote = useWrote();
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const groupTriggers = useRef<Partial<Record<Kind, HTMLButtonElement | null>>>(
+    {},
+  );
   const [openKind, setOpenKind] = useState<Kind | null>(null);
   const prefix = useId();
 
@@ -93,6 +97,8 @@ export function ConnectorPermissions({
     choice: Choice,
     tool?: ConnectorToolSetting,
   ) {
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setFailure(null);
     try {
@@ -108,6 +114,7 @@ export function ConnectorPermissions({
     } catch (reason) {
       setFailure(describeFailure(reason, "save tool settings"));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -121,6 +128,9 @@ export function ConnectorPermissions({
         ) : undefined
       }
     >
+      <p role="status" className="sr-only">
+        {saving ? "Saving tool settings…" : ""}
+      </p>
       {failure && <FailureAlert size="compact" failure={failure} />}
       {readFailure && (
         <FailureAlert size="compact" failure={readFailure} onRetry={retry} />
@@ -130,7 +140,7 @@ export function ConnectorPermissions({
         <p className="text-sm text-muted-foreground">No tools are available.</p>
       )}
       {tools && tools.length > 0 && (
-        <SettingsList>
+        <SettingsList aria-busy={saving || undefined}>
           {(Object.keys(kinds) as Kind[]).map((kind) => {
             const group = tools.filter((tool) => tool.kind === kind);
             const first = group[0];
@@ -166,14 +176,16 @@ export function ConnectorPermissions({
                       : `${group.length} tools`
                   }
                   trailing={
-                    <DropdownMenu>
+                    <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
                           aria-label={`Choose for ${kinds[kind]} tools`}
-                          disabled={saving}
+                          ref={(button) => {
+                            groupTriggers.current[kind] = button;
+                          }}
                         >
                           {choices.find((option) => option.value === selection)
                             ?.label ?? "Mixed"}
@@ -181,17 +193,19 @@ export function ConnectorPermissions({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuRadioGroup
-                          value={selection}
-                          onValueChange={(value) => {
-                            const selected = labelsFor(kind).find(
-                              (option) => option.value === value,
-                            );
-                            if (selected) void choose(kind, selected.value);
-                          }}
-                        >
+                        <DropdownMenuRadioGroup value={selection}>
                           {labelsFor(kind).map(({ value, label }) => (
-                            <DropdownMenuRadioItem key={value} value={value}>
+                            <DropdownMenuRadioItem
+                              key={value}
+                              value={value}
+                              onSelect={() => {
+                                // Keep focus out of the closing menu before it becomes inert.
+                                groupTriggers.current[kind]?.focus({
+                                  preventScroll: true,
+                                });
+                                void choose(kind, value);
+                              }}
+                            >
                               {label}
                             </DropdownMenuRadioItem>
                           ))}
@@ -217,10 +231,7 @@ export function ConnectorPermissions({
                         <SegmentedControl
                           value={tool.choice}
                           aria-label={toolName(tool.tool)}
-                          options={labelsFor(kind).map((option) => ({
-                            ...option,
-                            disabled: saving,
-                          }))}
+                          options={labelsFor(kind)}
                           onValueChange={(choice) =>
                             void choose(kind, choice, tool)
                           }

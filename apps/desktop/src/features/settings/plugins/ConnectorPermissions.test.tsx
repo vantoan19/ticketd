@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render as renderScreen,
@@ -12,6 +13,7 @@ import { ConnectorPermissions } from "./ConnectorPermissions";
 
 import type { ReactElement } from "react";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { deferred } from "@/lib/workspace-reads/test-support";
 
 function render(view: ReactElement) {
   return renderScreen(view, { wrapper: TestReads });
@@ -109,4 +111,64 @@ test("the summary uses singular wording as a single tool changes permission", as
   expect(
     await screen.findByText("In your Chats, 1 is blocked out of 1 tool."),
   ).toBeTruthy();
+});
+
+test("a permission save keeps its focused choice and submits only once while pending", async () => {
+  const tool = {
+    connector: "linear",
+    tool: "list_issues",
+    kind: "read",
+    revision: "f4beea9b-038b-4cd0-a3b6-3591f68b0001",
+    description: "Read issues",
+    choice: "allow",
+    review: null,
+    always_at: null,
+  };
+  const { promise: pending, resolve: finishSave } = deferred<void>();
+  let settings = [tool];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "choose_connector_tool_settings") {
+      const { choice } = args as { choice: string };
+      if (choice === "ask") await pending;
+      settings = [{ ...tool, choice }];
+    }
+    return settings;
+  });
+  const writes = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(
+        ([command]) => command === "choose_connector_tool_settings",
+      );
+
+  render(
+    <>
+      <ConnectorPermissions connectorId="linear" />
+      <button type="button">Another control</button>
+    </>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Read" }));
+  const group = within(screen.getByRole("radiogroup", { name: "List issues" }));
+  const ask = group.getByRole("radio", { name: "Ask" });
+  const block = group.getByRole("radio", { name: "Block" });
+  ask.focus();
+  fireEvent.click(ask);
+  expect(document.activeElement).toBe(ask);
+  expect(ask.hasAttribute("disabled")).toBe(false);
+  expect(screen.getByRole("status").textContent).toBe("Saving tool settings…");
+
+  fireEvent.click(block);
+  expect(writes()).toHaveLength(1);
+  const other = screen.getByRole("button", { name: "Another control" });
+  other.focus();
+  await act(async () => finishSave());
+  expect(ask.getAttribute("aria-checked")).toBe("true");
+  expect(document.activeElement).toBe(other);
+  expect(screen.getByRole("status").textContent).toBe("");
+
+  fireEvent.click(block);
+  expect(
+    await screen.findByText("In your Chats, 1 is blocked out of 1 tool."),
+  ).toBeTruthy();
+  expect(writes()).toHaveLength(2);
 });
