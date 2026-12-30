@@ -35,6 +35,7 @@ import { setPreference } from "@/lib/preferences";
 import { addQuote, clearQuotes, quoteDraft } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
 import * as transcript from "@/features/chats/Transcript";
+import { setTranscriptDetail } from "@/features/chats/transcript-detail";
 import { rememberHarness } from "@/features/chats/harness-selection";
 import {
   createHostChatClient,
@@ -5010,58 +5011,141 @@ test("shows interim commits and a folded stretch before the current Step", async
   ).toBeTruthy();
 });
 
-test("an open live commit keeps its details and focus through new work and settlement", async () => {
-  const chatId = "inspected-commit";
-  const client = await open(
-    one({ id: chatId, title: "Limiter", activity: "working" }, [
-      youSaid,
-      turnTiming("active"),
-      stepItem("build", { kind: "run", target: "npm run build" }),
-      stepItem("commit", {
+test.each(["standard", "summary"] as const)(
+  "an open live commit keeps focus and joins related results after settlement in %s",
+  async (density) => {
+    setTranscriptDetail(density);
+    const chatId = `inspected-commit-${density}`;
+    try {
+      const client = await open(
+        one({ id: chatId, title: "Limiter", activity: "working" }, [
+          youSaid,
+          turnTiming("active"),
+          stepItem("build", { kind: "run", target: "npm run build" }),
+          stepItem("commit", {
+            kind: "run",
+            target:
+              'git commit -m "Add limiter" -m "Keep calls within the quota."',
+            output: "[fix/limiter b12c34d] Add limiter",
+          }),
+          stepItem("test", npmTest, "running"),
+        ]),
+      );
+      const log = conversation();
+      const card = log.getByRole("article", { name: "Commit b12c34d" });
+      fireEvent.click(
+        within(card).getByRole("button", { name: /^Add limiter/ }),
+      );
+      const copy = within(card).getByRole("button", { name: "Copy SHA" });
+      copy.focus();
+      const detailsStay = () => {
+        expect(log.getByRole("article", { name: "Commit b12c34d" })).toBe(card);
+        expect(
+          within(card).getByText("Keep calls within the quota."),
+        ).toBeTruthy();
+        expect(document.activeElement).toBe(copy);
+      };
+
+      act(() =>
+        client.push(
+          chatId,
+          inTurn(reply("progress", "Reviewing the test results.")),
+        ),
+      );
+      act(() => client.push(chatId, stepItem("test", npmTest)));
+      detailsStay();
+
+      const lint: Step = {
         kind: "run",
-        target: 'git commit -m "Add limiter" -m "Keep calls within the quota."',
-        output: "[fix/limiter b12c34d] Add limiter",
-      }),
-      stepItem("test", npmTest, "running"),
-    ]),
-  );
-  const log = conversation();
-  const card = log.getByRole("article", { name: "Commit b12c34d" });
-  fireEvent.click(within(card).getByRole("button", { name: /^Add limiter/ }));
-  const copy = within(card).getByRole("button", { name: "Copy SHA" });
-  copy.focus();
-  const detailsStay = () => {
-    expect(log.getByRole("article", { name: "Commit b12c34d" })).toBe(card);
-    expect(within(card).getByText("Keep calls within the quota.")).toBeTruthy();
-    expect(document.activeElement).toBe(copy);
-  };
+        target: "npm run lint",
+        output: "Checking project files",
+      };
+      act(() => client.push(chatId, stepItem("lint", lint, "running")));
+      expect(button("Running npm run lint")).toBeTruthy();
+      detailsStay();
 
-  act(() =>
-    client.push(
-      chatId,
-      inTurn(reply("progress", "Reviewing the test results.")),
-    ),
-  );
-  act(() => client.push(chatId, stepItem("test", npmTest)));
-  detailsStay();
+      act(() => {
+        client.push(chatId, stepItem("lint", lint));
+        client.push(
+          chatId,
+          inTurn({
+            id: "files",
+            at,
+            kind: "files",
+            state: "ended",
+            files: [
+              {
+                path: "src/auth/limiter.ts",
+                open_path: "/work/src/auth/limiter.ts",
+                kind: "modified",
+                confirmed: true,
+              },
+            ],
+          }),
+        );
+        client.push(
+          chatId,
+          inTurn({
+            id: "records",
+            at,
+            kind: "records",
+            changes: [
+              {
+                kind: "status",
+                reference: "T-12",
+                title: "Rate-limit failed login attempts",
+                from: "In progress",
+                to: "In review",
+              },
+            ],
+          }),
+        );
+        client.push(chatId, inTurn(reply("final", "The limiter is ready.")));
+        client.push(chatId, turnTiming("completed", "2026-11-10T10:00:30Z"));
+      });
+      expect(await screen.findByText("The limiter is ready.")).toBeTruthy();
+      detailsStay();
+      const results = log.getByRole("group", { name: "Turn results" });
+      expect(results.contains(card)).toBe(true);
+      expect(
+        within(results).getByText("Rate-limit failed login attempts"),
+      ).toBeTruthy();
+      expect(
+        within(results).getByRole("button", {
+          name: "Open src/auth/limiter.ts diff",
+        }),
+      ).toBeTruthy();
+      if (density === "summary") {
+        expect(log.queryByRole("button", { name: "Ran npm test" })).toBeNull();
+        expect(log.queryByRole("button", { name: /changed t-12/i })).toBeNull();
+      }
 
-  const lint: Step = {
-    kind: "run",
-    target: "npm run lint",
-    output: "Checking project files",
-  };
-  act(() => client.push(chatId, stepItem("lint", lint, "running")));
-  expect(button("Running npm run lint")).toBeTruthy();
-  detailsStay();
-
-  act(() => {
-    client.push(chatId, stepItem("lint", lint));
-    client.push(chatId, inTurn(reply("final", "The limiter is ready.")));
-    client.push(chatId, turnTiming("completed", "2026-11-10T10:00:30Z"));
-  });
-  expect(await screen.findByText("The limiter is ready.")).toBeTruthy();
-  detailsStay();
-});
+      const disclosure = within(card).getByRole("button", {
+        name: /^Add limiter/,
+      });
+      disclosure.focus();
+      fireEvent.click(disclosure);
+      expect(document.activeElement).toBe(disclosure);
+      expect(log.getByRole("group", { name: "Turn results" })).toBe(results);
+      act(() => composer().focus());
+      const settledResults = log.getByRole("group", { name: "Turn results" });
+      expect(
+        log
+          .getByText("The limiter is ready.")
+          .compareDocumentPosition(settledResults) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        within(settledResults).getByRole("article", { name: "Commit b12c34d" }),
+      ).toBeTruthy();
+      expect(
+        within(settledResults).getByRole("button", { name: "Open T-12" }),
+      ).toBeTruthy();
+    } finally {
+      setTranscriptDetail("standard");
+    }
+  },
+);
 
 test("an answered approval folds into its step row, which says the decision", async () => {
   await open(
