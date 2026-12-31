@@ -113,11 +113,14 @@ fn every_command_and_option_the_design_guide_names_exists() {
         }
     }
     // An option named on its own belongs to one of those commands.
-    for flag in words(&guide.replace(['`', '.', ',', ';', ':', '(', ')'], " "))
-        .into_iter()
+    for flag in guide
+        .split(|c: char| c.is_whitespace() || "`\".,;:()".contains(c))
         .filter(|word| word.starts_with("--"))
     {
-        assert!(named_flags.contains(&flag), "{flag} is named alone");
+        assert!(
+            named_flags.iter().any(|named| named == flag),
+            "{flag} is named alone"
+        );
     }
 }
 

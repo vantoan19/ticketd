@@ -122,8 +122,9 @@ ticketd artifact revise ARTIFACT_ID --expect VERSION_ID \
 ```
 
 Change only what was asked. Keep the person's own edits, the other screens and
-every field of the list you do not know. A new screen needs `--add` for its page
-and `--replace` for the list. On a conflict, show the person both versions.
+every field of the list you do not know. For a new screen,
+`ticketd artifact revise --add` its page and `--replace` the list. On a
+conflict, show the person both versions.
 
 ## Final check
 
