@@ -23,6 +23,10 @@ const workSchema = lazySchema(() =>
         ]),
         turn_id: z.string().nullable(),
         since: z.string().nullable(),
+        turn_state: z
+          .enum(["active", "completed", "failed", "interrupted", "unknown"])
+          .nullable(),
+        comments: z.array(z.string()),
         words: z.array(z.string()),
         screens: z.array(z.string()),
         handed: z.array(z.string()),

@@ -4,13 +4,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{Connection, OptionalExtension as _};
+use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::Serialize;
 
 use super::{DesignPurpose, Sent, sent_rows, states};
-use crate::chats::addressing::continued_turns;
+use crate::chats::addressing::{continued_turns, turns_answering};
 use crate::{
-    AgentRequestState, ArtifactAttemptReason, ArtifactAttemptState, ChatSettledResult, Error,
+    AgentRequestState, ArtifactAttemptReason, ArtifactAttemptState, ChatSettledResult,
+    ChatTurnState, Error,
     FileLocator, Workspace,
 };
 
@@ -29,6 +30,10 @@ pub struct DesignWorkJob {
     pub turn_id: Option<String>,
     /// When that turn started.
     pub since: Option<String>,
+    /// How that turn stands: failed, cut off, or contact with it lost.
+    pub turn_state: Option<ChatTurnState>,
+    /// The comments it carries, by Discussion.
+    pub comments: Vec<String>,
     /// The words of the comments it carries.
     pub words: Vec<String>,
     /// The screens and states it is about. Empty where that cannot be known.
@@ -70,7 +75,10 @@ fn screen_of(locator: &FileLocator) -> Option<String> {
 }
 
 /// The turn that answers a message now, and when it started.
-fn turn_of(conn: &Connection, message_id: &str) -> Result<Option<(String, String)>, Error> {
+fn turn_of(
+    conn: &Connection,
+    message_id: &str,
+) -> Result<Option<(String, String, ChatTurnState)>, Error> {
     let first: Option<String> = conn
         .prepare_cached(
             "SELECT turn_id FROM chat_submission_attempts
@@ -84,13 +92,35 @@ fn turn_of(conn: &Connection, message_id: &str) -> Result<Option<(String, String
     let turn = continued_turns(conn, std::slice::from_ref(&first))?
         .remove(&first)
         .unwrap_or(first);
-    let since = conn
-        .prepare_cached("SELECT started_at FROM chat_turns WHERE id = ?1")?
-        .query_row([&turn], |row| row.get(0))?;
-    Ok(Some((turn, since)))
+    let (since, state) = conn
+        .prepare_cached("SELECT started_at, state FROM chat_turns WHERE id = ?1")?
+        .query_row([&turn], |row| {
+            Ok((row.get(0)?, crate::chats::named(row, 1)?))
+        })?;
+    Ok(Some((turn, since, state)))
 }
 
 impl Workspace {
+    /// Whether this turn answers a request from a Design. The person's Stop then leaves
+    /// Continue on offer: the same request goes on, and nothing is sent again.
+    pub fn chat_turn_serves_a_design(&self, chat_id: &str, turn_id: &str) -> Result<bool, Error> {
+        self.read(|workspace| {
+            let conn = &workspace.connection;
+            let turns = serde_json::to_string(&turns_answering(conn, chat_id, turn_id)?)?;
+            Ok(conn
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM design_messages m
+                     JOIN chat_submission_attempts a ON a.message_id = m.message_id
+                     WHERE m.chat_id = ?1 AND m.purpose <> ?2
+                       AND a.turn_id IN (SELECT value FROM json_each(?3)))",
+                )?
+                .query_row(
+                    params![chat_id, DesignPurpose::Mention.as_str(), turns],
+                    |row| row.get(0),
+                )?)
+        })
+    }
+
     /// What the canvas of a Design shows about the Agents on it.
     pub fn design_work(&self, artifact_id: &str) -> Result<DesignWork, Error> {
         let attempts = self.artifact_attempts(Some(artifact_id))?;
@@ -146,6 +176,7 @@ impl Workspace {
                 continue;
             }
             let turn = turn_of(&self.connection, &sent.message_id)?;
+            let mut comments = Vec::new();
             let mut words = Vec::new();
             let mut screens = Vec::new();
             for (comment, said) in sent.comments(&self.connection)? {
@@ -153,6 +184,7 @@ impl Workspace {
                 let (pinned, _) =
                     self.carried_comment(&sent.request_id, &comment.discussion_id)?;
                 screens.extend(pinned.and_then(|pinned| screen_of(&pinned.locator)));
+                comments.push(comment.discussion_id);
             }
             // What waits has written nothing yet; the unfinished version of its Chat
             // is the earlier request's.
@@ -179,8 +211,10 @@ impl Workspace {
                 message_id: Some(sent.message_id),
                 agent_id: sent.sent_to,
                 state,
-                turn_id: turn.as_ref().map(|(id, _)| id.clone()),
-                since: turn.map(|(_, since)| since),
+                turn_id: turn.as_ref().map(|(id, ..)| id.clone()),
+                turn_state: turn.as_ref().map(|(.., state)| *state),
+                since: turn.map(|(_, since, _)| since),
+                comments,
                 words,
                 screens,
                 handed,
@@ -205,7 +239,9 @@ impl Workspace {
                 agent_id: None,
                 state: AgentRequestState::Working,
                 turn_id: None,
+                turn_state: None,
                 since: Some(attempt.started_at.clone()),
+                comments: Vec::new(),
                 words: Vec::new(),
                 screens: handed.clone(),
                 handed,

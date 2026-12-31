@@ -666,6 +666,27 @@ async fn a_stop_of_the_unfinished_version_alone_holds_for_the_turn_that_writes_i
 }
 
 #[tokio::test]
+async fn continue_after_the_persons_stop_goes_on_with_the_request_and_may_save() {
+    let desk = Desk::sending(Sends::Comments).await;
+    let opened = desk.open().await;
+    fs::write(opened.folder.join("bag.html"), "<p>half</p>").unwrap();
+    let turn = desk.workspace().chat(&desk.chat).unwrap().active_turn.unwrap().id;
+
+    desk.host.stop(&desk.chat).await.unwrap();
+    desk.end_turn("turn-1").await;
+    desk.host
+        .continue_interrupted(&desk.chat, &turn)
+        .await
+        .unwrap();
+    desk.running().await;
+
+    let again = desk.open().await;
+    assert!(again.may_save, "{:?}", again.why_not);
+    fs::write(again.folder.join("bag.html"), "<p>whole</p>").unwrap();
+    assert_eq!(desk.save("s1").await.unwrap().outcome, DesignOutcome::Saved);
+}
+
+#[tokio::test]
 async fn stop_and_trash_end_the_permission() {
     let desk = Desk::new().await;
     desk.open().await;

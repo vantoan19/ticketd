@@ -578,6 +578,8 @@ fn work_on_a_design_names_its_chat_words_and_screens_as_they_are_handed_over() {
     assert_eq!(jobs[0].turn_id.as_deref(), Some("1"));
     assert!(jobs[0].since.is_some());
     assert_eq!(jobs[0].words, ["Make the total bigger"]);
+    assert_eq!(jobs[0].comments, [sent.comment.clone()]);
+    assert_eq!(jobs[0].turn_state, Some(ChatTurnState::Active));
     // The comment is on the whole Design, so no screen is guessed.
     assert_eq!(jobs[0].screens, Vec::<String>::new());
 
