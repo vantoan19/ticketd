@@ -29,6 +29,7 @@ use crate::site::{Server, Still};
 const HEAD_LIMIT: usize = 64 * 1024;
 /// How old the answer to "is it still the same program" may be for a request that only reads.
 const CHECK_AGE: Duration = Duration::from_millis(250);
+/// Of each kind, so that many addresses don't hide that a socket was refused.
 const KEPT_REFUSALS: usize = 20;
 // ponytail: a page that posts in a loop pushes out older changes. Keep a step's own if that happens.
 const KEPT_CHANGES: usize = 500;
@@ -83,7 +84,7 @@ pub(crate) struct Report {
     /// The changing requests, oldest first.
     pub(crate) changes: VecDeque<Change>,
     pub(crate) last: u64,
-    /// The first ones, with the host they were for.
+    /// The first ones of each kind with the host they were for, each once.
     pub(crate) refused: Vec<(Blocked, String)>,
     pub(crate) refused_count: u64,
     /// Anything but `Same` means a request found another program, and sent nothing.
@@ -542,11 +543,17 @@ impl Shared {
     }
 
     fn refuse(&self, kind: Blocked, host: String) -> Response<Body> {
-        self.report.send_modify(|report| {
+        // Only a new entry wakes whoever watches: a page can ask a thousand times.
+        self.report.send_if_modified(|report| {
             report.refused_count += 1;
-            if report.refused.len() < KEPT_REFUSALS {
+            let of_this_kind = report.refused.iter().filter(|(it, _)| *it == kind);
+            let new = !host.is_empty()
+                && of_this_kind.clone().count() < KEPT_REFUSALS
+                && of_this_kind.clone().all(|(_, known)| *known != host);
+            if new {
                 report.refused.push((kind, host));
             }
+            new
         });
         own(StatusCode::FORBIDDEN, "ticketd: this address isn't allowed")
     }
@@ -871,13 +878,23 @@ mod tests {
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
         }
         let report = job.proxy.report().borrow().clone();
-        assert_eq!((report.refused.len(), report.refused_count), (20, 27));
+        // Each address once. The one without a host is only counted.
+        assert_eq!((report.refused.len(), report.refused_count), (6, 27));
         assert_eq!(
             report.refused[0],
             (Blocked::OtherAddress, "127.0.0.1:1".into())
         );
-        assert_eq!(report.refused[6].0, Blocked::ServiceWorker);
-        assert_eq!(report.refused[7].0, Blocked::Tunnel);
+        assert_eq!(report.refused[4].0, Blocked::ServiceWorker);
+        assert_eq!(report.refused[5].0, Blocked::Tunnel);
+        for number in 0..40 {
+            let address = format!("http://made-up-{number}.invalid/");
+            let other = request("GET", &address, &[]);
+            let mut browser = self::browser(&job.proxy).await;
+            browser.send_request(other).await.unwrap();
+        }
+        let report = job.proxy.report().borrow().clone();
+        // Twenty other addresses at most, and the other kinds beside them.
+        assert_eq!((report.refused.len(), report.refused_count), (22, 67));
         assert_eq!(job.seen.lines(), ["GET /"]);
 
         // hyper stops reading at the limit, give or take one read.

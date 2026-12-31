@@ -23,7 +23,7 @@ use crate::{
     outline::{Changes, Named, Numbers, Outline},
     page::{Answers, Input, Page, Picture, Seen},
     programs::Programs,
-    proxy::{Proxy, Writes},
+    proxy::{Blocked, Proxy, Writes},
     secrets::hide_in_addresses,
     site::{NoServer, Server, Site, Still},
 };
@@ -656,7 +656,7 @@ impl Job {
                 job.change(|state| {
                     let view = &mut state.view;
                     if address.starts_with("http") {
-                        view.address = hide_in_addresses(&address);
+                        view.address = shown_address(&address);
                         view.title = title;
                     }
                     view.question = question.map(|question| PageQuestion {
@@ -1130,7 +1130,7 @@ impl Room {
             outline
         };
         Ok(Look {
-            address: hide_in_addresses(&address),
+            address: shown_address(&address),
             title,
             held_back,
         })
@@ -1236,19 +1236,41 @@ impl Room {
                 (_, true) => format!("\nThe page asked {words:?}, and ticketd answered yes."),
             });
         }
-        let blocked: Vec<String> = {
+        let blocked: Vec<(Blocked, String)> = {
             let report = self.proxy.report();
             let report = report.borrow();
             let new = report.refused.iter().skip(self.blocked);
-            new.map(|(_, host)| short(host, 80)).collect()
+            new.cloned().collect()
         };
         self.blocked += blocked.len();
-        if !blocked.is_empty() {
-            said.push_str("\nticketd blocked what the page wanted from other addresses: ");
-            said.push_str(&blocked.join(", "));
-            said.push('.');
+        for (kind, why) in [
+            (
+                Blocked::OtherAddress,
+                "ticketd blocked requests to other addresses",
+            ),
+            (
+                Blocked::Tunnel,
+                "ticketd allows no sockets and nothing encrypted, and blocked these",
+            ),
+            (
+                Blocked::ServiceWorker,
+                "ticketd runs no service workers, and blocked the one of",
+            ),
+        ] {
+            let hosts: Vec<String> = (blocked.iter())
+                .filter(|(it, _)| *it == kind)
+                .map(|(_, host)| short(host, 80))
+                .collect();
+            if !hosts.is_empty() {
+                said.push_str(&format!("\n{why}: {}.", hosts.join(", ")));
+            }
         }
     }
+}
+
+/// A page's address as it is told, also in ticketd's own sentences. A page can make it as long as it likes.
+fn shown_address(address: &str) -> String {
+    short(&hide_in_addresses(address), 500)
 }
 
 /// One line of at most `limit` bytes.
