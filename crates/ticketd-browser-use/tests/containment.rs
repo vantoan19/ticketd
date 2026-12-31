@@ -13,8 +13,8 @@ use std::{
 };
 
 use ticketd_browser_use::{
-    Allowed, AllowedSite, Answer, Asker, BrowserJobs, Control, Ended, Holder, Input, MouseAction,
-    MouseButton, Refused, Setup, Which, Who,
+    Allowed, AllowedSite, Answer, Asker, BrowserJobs, Control, Ended, Holder, Input, May,
+    MouseAction, MouseButton, Refused, Setup, Verdict, Which, Who,
 };
 use ticketd_core::browser_use::BrowserAction;
 use tokio::{
@@ -44,6 +44,11 @@ impl Asker for Agent {
 
     async fn ended(&self) {
         std::future::pending().await
+    }
+
+    /// The person wants no other site.
+    async fn may_use(&self, _: Uuid, _: &str, _: &str) -> Result<Verdict, Refused> {
+        Ok(Verdict::No)
     }
 }
 
@@ -107,6 +112,8 @@ struct Desk {
     jobs: BrowserJobs,
     folder: tempfile::TempDir,
     origin: String,
+    /// Without it, Browser Use counts as off.
+    _allowed: watch::Sender<Allowed>,
 }
 
 fn programs() -> Option<PathBuf> {
@@ -124,6 +131,7 @@ impl Desk {
             on: true,
             sites: vec![AllowedSite {
                 origin: origin.clone(),
+                may: May::Look,
                 throwaway: true,
             }],
         });
@@ -140,6 +148,7 @@ impl Desk {
             jobs,
             folder,
             origin,
+            _allowed: allowed,
         }
     }
 

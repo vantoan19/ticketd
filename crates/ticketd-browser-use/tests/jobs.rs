@@ -239,6 +239,16 @@ impl Desk {
         answer
     }
 
+    fn allow(&self, origin: &str) {
+        self.allowed.send_modify(|allowed| {
+            allowed.sites.push(AllowedSite {
+                origin: origin.to_owned(),
+                may: May::Look,
+                throwaway: false,
+            });
+        });
+    }
+
     /// Nothing is allowed, so the person is asked.
     fn disallow(&self) {
         self.allowed.send_modify(|allowed| allowed.sites.clear());
@@ -701,13 +711,7 @@ async fn a_yes_for_one_task_counts_for_its_turn_and_site_alone() {
     let open = desk.ask(&agent, desk.open("/issues/42")).await;
     assert_eq!(open.code, None);
     // Somebody else's site doesn't close it.
-    desk.allowed.send_modify(|allowed| {
-        allowed.sites.push(AllowedSite {
-            origin: "http://localhost:1".to_owned(),
-            may: May::Look,
-            throwaway: false,
-        });
-    });
+    desk.allow("http://localhost:1");
     desk.ask(&agent, BrowserAction::Close).await;
     assert_eq!(desk.ask(&agent, desk.open("/touch")).await.code, None);
     assert_eq!(agent.questions(), 1);
@@ -847,20 +851,16 @@ async fn what_a_person_holds_stays_theirs() {
     let id = desk.see(|view| view.title == "Issue 42").await.id;
     desk.jobs.control(id, Control::TakeOver).await.unwrap();
 
-    // Neither closing nor opening for another record takes the page from the person.
-    let BrowserAction::Open {
-        address, purpose, ..
-    } = desk.open("/issues/42")
-    else {
-        panic!("an open");
-    };
-    let other_record = BrowserAction::Open {
-        address,
-        purpose,
-        record: Some("7".to_owned()),
+    // Neither closing nor opening another site takes the page from the person.
+    let other = Site::start().await;
+    desk.allow(&other.origin);
+    let elsewhere = BrowserAction::Open {
+        address: other.origin.clone(),
+        purpose: "Read another site".to_owned(),
+        record: None,
         confirm: false,
     };
-    for asked in [BrowserAction::Close, other_record] {
+    for asked in [BrowserAction::Close, elsewhere] {
         assert_eq!(desk.ask(&agent, asked).await.code, Some("taken_over"));
     }
     assert_eq!(desk.stages(), [Stage::Open]);
@@ -909,12 +909,7 @@ async fn a_third_browser_waits_for_a_place_and_says_until_when() {
     let Some(programs) = programs() else { return };
     let desk = Desk::new(Some(programs)).await;
     let other = Site::start().await;
-    desk.allowed.send_modify(|allowed| {
-        allowed.sites.push(AllowedSite {
-            origin: other.origin.clone(),
-            throwaway: false,
-        });
-    });
+    desk.allow(&other.origin);
     let first = Agent::new("first", 1);
     let second = Agent::new("second", 1);
     desk.ask(&first, desk.open("/touch")).await;
@@ -974,12 +969,7 @@ async fn a_third_browser_waits_for_a_place_and_says_until_when() {
         .await,
         Some("not_allowed")
     );
-    desk.allowed.send_modify(|allowed| {
-        allowed.sites.push(AllowedSite {
-            origin: other.origin.clone(),
-            throwaway: false,
-        });
-    });
+    desk.allow(&other.origin);
 
     // None of them keeps its turn in the line: the next one gets the place that is freed.
     let third = Agent::new("third", 1);
