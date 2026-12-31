@@ -653,3 +653,153 @@ fn a_view_says_which_files_were_removed() {
         .unwrap();
     assert!(removed(&workspace));
 }
+
+/// Saves the next version: `files` over the members of `from`, by name.
+fn next_version(
+    workspace: &mut Workspace,
+    folder: &Path,
+    request: &str,
+    from: &Artifact,
+    files: &[(&str, &str)],
+) -> Artifact {
+    let kept = from
+        .version
+        .members
+        .iter()
+        .filter(|member| files.iter().all(|(name, _)| *name != member.name))
+        .map(|member| NewArtifactMember {
+            name: Some(member.name.clone()),
+            role: member.role.clone(),
+            source: ArtifactSource::Member(member.name.clone()),
+        });
+    let written = files.iter().map(|(name, contents)| {
+        let path = folder.join(name);
+        fs::write(&path, contents).unwrap();
+        NewArtifactMember {
+            name: Some((*name).into()),
+            role: "part".into(),
+            source: ArtifactSource::Path(path),
+        }
+    });
+    let members = kept.chain(written).collect();
+    workspace
+        .revise_artifact(
+            request,
+            &from.id,
+            ArtifactRevision {
+                expected_version_id: from.version.id.clone(),
+                members,
+                primary: None,
+                agent: Some("codex".into()),
+                note: Some("Put the total above Pay".into()),
+            },
+        )
+        .unwrap();
+    workspace.artifact(&from.id, None).unwrap()
+}
+
+fn screens(entries: &[(&str, u32)]) -> String {
+    let entries: Vec<_> = entries
+        .iter()
+        .map(|(id, width)| {
+            format!(
+                r#"{{"id":"{id}","title":"{id}","size":{{"width":{width},"height":600}},"file":"{id}.html"}}"#
+            )
+        })
+        .collect();
+    format!(r#"{{"screens":[{}]}}"#, entries.join(","))
+}
+
+#[test]
+fn a_version_says_which_screens_it_added_removed_resized_and_changed() {
+    let (dir, mut workspace) = workspace();
+    let list = screens(&[("bag", 390), ("pay", 390), ("done", 390), ("old", 390)]);
+    let first = save(
+        &mut workspace,
+        dir.path(),
+        "one",
+        &[
+            ("bag.html", "<p>bag</p>"),
+            ("pay.html", "<p>pay</p>"),
+            ("done.html", "<p>done</p>"),
+            ("old.html", "<p>old</p>"),
+            (ARTIFACT_DESIGN_MEMBER, &list),
+        ],
+    );
+    assert_eq!(
+        workspace
+            .design_changes(&first.id, &first.version.id)
+            .unwrap(),
+        None
+    );
+    let list = screens(&[("bag", 800), ("pay", 390), ("done", 390), ("new", 390)]);
+    let second = next_version(
+        &mut workspace,
+        dir.path(),
+        "two",
+        &first,
+        &[
+            ("pay.html", "<p>total</p>"),
+            ("new.html", "<p>new</p>"),
+            (ARTIFACT_DESIGN_MEMBER, &list),
+        ],
+    );
+    let changes = workspace
+        .design_changes(&second.id, &second.version.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(changes.base_version_id, first.version.id);
+    assert_eq!(changes.base_number, 1);
+    assert_eq!(changes.note.as_deref(), Some("Put the total above Pay"));
+    assert_eq!(changes.by.as_deref(), Some("codex"));
+    assert!(changes.comparable);
+    assert_eq!(changes.added, ["new"]);
+    assert_eq!(changes.removed.len(), 1);
+    assert_eq!(changes.removed[0].id, "old");
+    assert_eq!(changes.changed, ["bag", "pay"]);
+    assert_eq!(changes.resized, ["bag"]);
+    assert!(changes.maybe.is_empty(), "{:?}", changes.maybe);
+}
+
+#[test]
+fn screens_that_share_a_changed_file_are_left_to_their_pictures() {
+    let (dir, mut workspace) = workspace();
+    let first = save(
+        &mut workspace,
+        dir.path(),
+        "one",
+        &[
+            ("index.html", "<p>pay</p>"),
+            (ARTIFACT_DESIGN_MEMBER, LIST),
+            ("look.css", "p{}"),
+        ],
+    );
+    let second = next_version(
+        &mut workspace,
+        dir.path(),
+        "two",
+        &first,
+        &[("index.html", "<p>pay now</p>")],
+    );
+    let changes = workspace
+        .design_changes(&second.id, &second.version.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(changes.maybe, ["payment", "declined"]);
+    assert!(changes.changed.is_empty(), "{:?}", changes.changed);
+
+    // Only a flow's name differs: nothing on any screen can have changed.
+    let renamed = LIST.replace("Failed card", "Card failed");
+    let third = next_version(
+        &mut workspace,
+        dir.path(),
+        "three",
+        &second,
+        &[(ARTIFACT_DESIGN_MEMBER, &renamed)],
+    );
+    let changes = workspace
+        .design_changes(&third.id, &third.version.id)
+        .unwrap()
+        .unwrap();
+    assert!(changes.maybe.is_empty() && changes.changed.is_empty());
+}

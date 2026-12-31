@@ -42,8 +42,8 @@ pub use attempts::{
 };
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, CombineChoice, CombineSide,
-    DesignDestination, DesignFlow, DesignList, DesignNote, DesignOmission, DesignPage,
-    DesignPosition, DesignScreen, DesignSection, DesignState,
+    DesignDestination, DesignFlow, DesignGoneScreen, DesignList, DesignNote, DesignOmission,
+    DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState, DesignVersionChanges,
 };
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,

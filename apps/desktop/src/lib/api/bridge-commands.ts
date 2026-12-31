@@ -50,6 +50,7 @@ export type BridgeCommand =
   | "artifact_choose"
   | "artifact_cleanup"
   | "artifact_design"
+  | "design_changes"
   | "artifact_discussion_relocate"
   | "artifact_discussion_start"
   | "artifact_download"
