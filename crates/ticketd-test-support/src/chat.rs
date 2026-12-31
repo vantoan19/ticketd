@@ -84,6 +84,8 @@ struct State {
     stop_task_holds: VecDeque<oneshot::Receiver<()>>,
     close_outcome: CloseOutcome,
     close_holds: VecDeque<oneshot::Receiver<()>>,
+    /// What the next live program still reports while it closes.
+    closing_reports: Vec<EventKind>,
     opens: Vec<OpenRequest>,
     written: Vec<Written>,
     respond_calls: usize,
@@ -161,6 +163,7 @@ impl FakeAdapter {
                 stop_task_holds: VecDeque::new(),
                 close_outcome: CloseOutcome::Confirmed { exit_code: Some(0) },
                 close_holds: VecDeque::new(),
+                closing_reports: Vec::new(),
                 opens: Vec::new(),
                 written: Vec::new(),
                 respond_calls: 0,
@@ -357,6 +360,11 @@ impl FakeAdapter {
         let (sender, receiver) = oneshot::channel();
         self.state().close_holds.push_back(receiver);
         sender
+    }
+
+    /// What the next live program to close still reports on its way out.
+    pub fn report_while_closing(&self, kinds: impl IntoIterator<Item = EventKind>) {
+        self.state().closing_reports.extend(kinds);
     }
 
     /// The next `stop_background_task` is written, then waits for the sender before it answers.
@@ -861,18 +869,31 @@ impl HarnessRuntime for FakeRuntime {
 
     /// Closing a runtime that is no longer live reports the scripted outcome too.
     async fn close(&self) -> CloseOutcome {
-        let (outcome, hold) = {
+        let (outcome, hold, ending) = {
             let mut state = self.fake.state();
-            if state
+            let live = state
                 .live
-                .as_ref()
-                .is_some_and(|live| live.generation == self.generation)
-            {
-                state.live = None;
-            }
+                .take_if(|live| live.generation == self.generation);
+            let ending = live.map(|live| (live, std::mem::take(&mut state.closing_reports)));
             state.written.push(Written::Close(self.generation));
-            (state.close_outcome.clone(), state.close_holds.pop_front())
+            (
+                state.close_outcome.clone(),
+                state.close_holds.pop_front(),
+                ending,
+            )
         };
+        if let Some((live, reports)) = ending {
+            for kind in reports {
+                // A dropped receiver has stopped listening to this program.
+                let _ = live
+                    .events
+                    .send(RuntimeEvent {
+                        generation: live.generation,
+                        kind,
+                    })
+                    .await;
+            }
+        }
         // As with a real process: its event stream has ended before `close` returns.
         tokio::task::yield_now().await;
         if let Some(hold) = hold {

@@ -5,13 +5,14 @@
 use std::sync::{Arc, Mutex};
 
 use ticketd_chat_host::{
-    Capabilities, Capability, ChatHost, ChatUpdate, CloseOutcome, EventKind, NativeSessionId,
-    OutstandingKind, Problem, ProblemKind, SessionStart, SettingKey, SettingOutcome,
-    SteeringBehavior, Submission, TurnOutcome,
+    BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutcome, BackgroundTaskStart,
+    Capabilities, Capability, ChatHost, ChatUpdate, CloseOutcome, EventKind,
+    NativeBackgroundTaskId, NativeSessionId, OpenRequest, OutstandingKind, Problem, ProblemKind,
+    SessionStart, SettingKey, SettingOutcome, SteeringBehavior, Submission, TurnOutcome,
 };
 use ticketd_core::{
-    AgentChanges, BeginHandover, ChatHandover, ContinueHandover, HandoverPhase, HandoverTiming,
-    HandoverTo, RunsWith,
+    AgentChanges, BeginHandover, ChatHandover, ChatItem, ContinueHandover, HandoverPhase,
+    HandoverTiming, HandoverTo, RunsWith,
 };
 use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written, chat_host_with_memory};
 
@@ -153,6 +154,10 @@ impl Handoff {
     }
 
     async fn begin(&self, request: &str) -> String {
+        self.begin_when(request, HandoverTiming::Now).await
+    }
+
+    async fn begin_when(&self, request: &str, timing: HandoverTiming) -> String {
         let handover = self
             .f
             .host
@@ -163,7 +168,7 @@ impl Handoff {
                     agent_id: Some(self.reviewer.clone()),
                     ..HandoverTo::default()
                 },
-                timing: HandoverTiming::Now,
+                timing,
             })
             .await
             .unwrap();
@@ -721,21 +726,35 @@ async fn what_a_trashed_destination_reports_while_closing_is_not_saved_as_the_so
     h.report("builder-1", "full").await;
     h.f.end_turn().await;
     let id = h.begin("handover").await;
-    let (at_write, write) = h.f.fake.hold_next_submit_write();
+    let open = h.f.fake.hold_next_open();
     h.continue_with(&id, "Check duplicate charges.").await;
-    at_write.await.unwrap();
-    let close = h.f.fake.hold_next_close();
+    h.f.fake.report_while_closing([
+        EventKind::SessionIdentified {
+            native_session: NativeSessionId::new("reviewer-1"),
+        },
+        recorded("ask"),
+    ]);
 
     let host = h.f.host.clone();
     let chat = h.f.chat.clone();
     let trashed = tokio::spawn(async move { host.trash(&chat).await });
     settle(&h.f.host).await;
-    let _ = write.send(());
-    settle(&h.f.host).await;
-    h.report("reviewer-1", "ask").await;
-    let _ = close.send(());
+    let _ = open.send(());
     trashed.await.unwrap().unwrap();
     settle(&h.f.host).await;
+    let sessions: Vec<_> =
+        h.f.core()
+            .chat_snapshot(&h.f.chat, 500)
+            .unwrap()
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                ChatItem::Session(session) => Some(session.native_session_id),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(sessions, ["builder-1", "reviewer-1"]);
+
     h.f.core().set_chat_trashed(&h.f.chat, false).unwrap();
     h.f.host.notify_changed(&h.f.chat).await.unwrap();
     h.f.send("Carry on.").await;
@@ -745,7 +764,7 @@ async fn what_a_trashed_destination_reports_while_closing_is_not_saved_as_the_so
         opened.session,
         SessionStart::Resume(NativeSessionId::new("builder-1"))
     );
-    assert_eq!(opened.settings.permission.as_deref(), Some("full"));
+    assert_eq!(allowed(&opened), r#"{"permission":"full"}"#);
 }
 
 #[tokio::test(start_paused = true)]
@@ -764,35 +783,76 @@ async fn trash_then_continue_sends_nothing() {
     assert_eq!(h.f.sent().last().unwrap(), "Carry on.");
 }
 
-/// The source runs with full access, and the person narrows it while the Chat is held.
+/// What a program that is opened again is told it may do.
+fn allowed(opened: &OpenRequest) -> &str {
+    assert_eq!(opened.settings.permission, None);
+    opened.recorded_settings.as_deref().unwrap_or_default()
+}
+
+/// The source runs with full access. A command it left running keeps the held Chat from
+/// being released, and the person narrows the permission, which that program can only
+/// take by opening again.
 async fn narrowed_during_the_hold() -> (Handoff, String) {
     let h = Handoff::new().await;
     h.f.send("Build the refund page.").await;
     h.report("builder-1", "full").await;
-    let id = h.begin("handover").await;
-    let answer = h.f.fake.hold_next_setting();
+    h.f.emit(EventKind::BackgroundTaskStarted(BackgroundTaskStart {
+        task: NativeBackgroundTaskId::new("sh"),
+        run: None,
+        kind: BackgroundTaskKind::Command,
+        owner: None,
+        tool: None,
+        title: Some("Watch the log".into()),
+        command: None,
+        output_file: None,
+    }))
+    .await;
+    h.f.end_turn().await;
+    let id = h.begin_when("handover", HandoverTiming::AfterTurn).await;
+    h.f.fake
+        .hold_next_setting()
+        .send(SettingOutcome::ReopenSession)
+        .unwrap();
     h.f.host
         .change_setting(&h.f.chat, SettingKey::Permission, "ask")
         .await
         .unwrap();
-    answer.send(SettingOutcome::ReopenSession).unwrap();
     settle(&h.f.host).await;
+
+    // Saved while the program still runs, not only once it closes.
+    assert_eq!(h.f.closes(), 0);
+    let chat = h.f.core().chat(&h.f.chat).unwrap();
+    assert_eq!(
+        chat.effective_settings.as_deref(),
+        Some(r#"{"permission":"ask"}"#)
+    );
     (h, id)
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_permission_narrowed_during_the_hold_survives_a_handoff_that_comes_back() {
     let (h, id) = narrowed_during_the_hold().await;
-    h.f.end_turn().await;
+    h.f.emit(EventKind::BackgroundTaskEnded(BackgroundTaskEnd {
+        task: NativeBackgroundTaskId::new("sh"),
+        run: None,
+        outcome: BackgroundTaskOutcome::Completed,
+        summary: None,
+        output_file: None,
+        exit_code: Some(0),
+        detail: None,
+    }))
+    .await;
+    settle(&h.f.host).await;
     h.to.script_submit(SubmitReply::Reject("Not today.".into()));
     h.continue_with(&id, "Check duplicate charges.").await;
     settle(&h.f.host).await;
+    h.assert_given_back(&id, "Not today.").await;
 
     h.f.host.cancel_handover(&id).await.unwrap();
     h.f.send("Carry on.").await;
 
     let opened = h.f.fake.opens().pop().unwrap();
-    assert_eq!(opened.settings.permission.as_deref(), Some("ask"));
+    assert_eq!(allowed(&opened), r#"{"permission":"ask"}"#);
 }
 
 #[tokio::test(start_paused = true)]
@@ -805,5 +865,5 @@ async fn a_permission_narrowed_during_the_hold_survives_a_restart() {
     h.f.send("Carry on.").await;
 
     let opened = h.f.fake.opens().pop().unwrap();
-    assert_eq!(opened.settings.permission.as_deref(), Some("ask"));
+    assert_eq!(allowed(&opened), r#"{"permission":"ask"}"#);
 }
