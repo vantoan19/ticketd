@@ -63,7 +63,7 @@
   --desk: var(--background);
 }
 [data-theme="dark"] .design-canvas[data-open] {
-  --desk: color-mix(in srgb, var(--background) 45%, #000);
+  --desk: var(--desk-lights-out);
 }
 .design-canvas[data-at="screen"] {
   cursor: zoom-in;
@@ -74,8 +74,8 @@
 .design-canvas[data-space] {
   cursor: grab;
 }
-.design-canvas[data-panning] {
-  cursor: grabbing !important;
+.design-canvas[data-panning][data-panning] {
+  cursor: grabbing;
 }
 .design-canvas .react-flow {
   position: absolute;
@@ -106,10 +106,10 @@
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: 14px;
+  border-radius: var(--radius-tray);
   /* The page is paper in both themes. */
-  background: #fff;
-  box-shadow: 0 18px 50px #00000024;
+  background: var(--screen-paper);
+  box-shadow: var(--shadow-screen);
   transition: box-shadow var(--dur-4) var(--ease-out);
 }
 .design-screen-page > :is(img, .design-page, .design-screen-blank) {
@@ -138,12 +138,16 @@
   gap: 16px;
   background: var(--background);
   color: var(--muted-foreground);
-  font-size: calc(13px * var(--k));
+}
+/* Words keep their size on the screen, as names do. */
+.design-screen-words {
+  font-size: var(--text-ui);
+  scale: var(--k);
 }
 .design-screen-blank i {
   width: 210px;
   height: 14px;
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: var(--accent);
 }
 .design-screen-blank i:nth-child(2) {
@@ -158,15 +162,15 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 calc(1px * var(--k)) #0000001a;
+  box-shadow: inset 0 0 0 calc(1px * var(--k)) var(--screen-edge);
   pointer-events: none;
   transition: background-color var(--dur-4) var(--ease-out);
 }
 .design-screen[data-hover] .design-screen-page {
-  box-shadow: 0 26px 64px #0000003d;
+  box-shadow: var(--shadow-screen-hover);
 }
 .design-canvas[data-open] .design-screen[data-here] .design-screen-page {
-  box-shadow: 0 28px 72px #0000003d;
+  box-shadow: var(--shadow-screen-open);
 }
 .design-canvas[data-open]
   .design-screen:not([data-here], [data-hover])
@@ -225,7 +229,7 @@
 }
 .design-screen-number {
   display: none;
-  font-size: 10px;
+  font-size: var(--text-caption);
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
@@ -264,18 +268,20 @@
   pointer-events: none;
 }
 
-/* Section titles never get smaller than 15 px on the screen. */
+/* Canvas text is drawn at a step of the type scale and scaled to size. */
 .design-section-title {
+  --title-scale: max(1.834, calc(var(--k) * 0.75));
   position: absolute;
-  max-width: 1800px;
   margin: 0;
-  transform: translateY(calc(-100% - 32px * var(--k)));
+  translate: 0 calc(-100% - 32px * var(--k));
+  scale: var(--title-scale);
+  transform-origin: 0 100%;
   background: var(--desk);
-  box-shadow: 0 0 0 calc(6px * var(--k)) var(--desk);
+  box-shadow: 0 0 0 calc(6px * var(--k) / var(--title-scale)) var(--desk);
   color: var(--foreground);
-  font-size: max(44px, calc(18px * var(--k)));
+  font-size: var(--text-title);
   font-weight: 500;
-  line-height: 1.35;
+  line-height: var(--text-title-line);
   letter-spacing: -0.02em;
   white-space: nowrap;
 }
@@ -289,10 +295,11 @@
   line-height: var(--text-caption-line);
 }
 .design-canvas[data-small] .design-section-title {
-  transform: translateY(calc(-100% - 19px * var(--k)));
+  translate: 0 calc(-100% - 19px * var(--k));
+  scale: var(--k);
   box-shadow: none;
-  font-size: calc(13px * var(--k));
-  line-height: calc(16px * var(--k));
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   letter-spacing: 0;
 }
 .design-canvas[data-tiny] .design-section-title {
@@ -326,7 +333,7 @@
   left: 16px;
   height: 44px;
   padding: 8px;
-  border-radius: 14px;
+  border-radius: var(--radius-tray);
 }
 
 /* The notice at the top center. */
@@ -343,9 +350,9 @@
   max-width: calc(100% - 32px);
   padding: 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   background: var(--background);
-  box-shadow: 0 6px 22px #00000012;
+  box-shadow: var(--shadow-canvas-notice);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   transform: translateX(-50%);
@@ -380,9 +387,9 @@
   max-height: calc(100% - 142px);
   padding: 14px 16px 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   background: var(--background);
-  box-shadow: 0 6px 22px #00000012;
+  box-shadow: var(--shadow-canvas-notice);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   cursor: auto;
@@ -405,7 +412,7 @@
   width: 100%;
   padding: 7px 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: var(--background);
   color: inherit;
   font: inherit;
@@ -425,7 +432,7 @@
 .design-results button {
   width: 100%;
   padding: 8px 9px;
-  border-radius: 6px;
+  border-radius: var(--radius-segment);
   text-align: left;
 }
 .design-results button:hover {
@@ -493,8 +500,8 @@
   width: 26px;
   height: 26px;
   overflow: hidden;
-  border-radius: 5px;
-  background: #fff;
+  border-radius: var(--radius-segment);
+  background: var(--screen-paper);
   box-shadow: 0 0 0 1px var(--border);
 }
 .design-list-thumb > img {
@@ -515,7 +522,7 @@
   background: var(--track);
 }
 [data-theme="dark"] .design-play-stage {
-  background: color-mix(in srgb, var(--background) 45%, #000);
+  background: var(--desk-lights-out);
 }
 .design-play-bar {
   top: 12px;
@@ -525,9 +532,9 @@
 .design-play-stage .design-frame {
   display: block;
   overflow: hidden;
-  border-radius: 14px;
-  background: #fff;
-  box-shadow: 0 28px 72px #0000003d;
+  border-radius: var(--radius-tray);
+  background: var(--screen-paper);
+  box-shadow: var(--shadow-screen-open);
 }
 .design-play-stage .design-page {
   pointer-events: auto;

@@ -157,6 +157,7 @@
   --well-ring: #0000000f;
   /* The ground of a column of cards: Board, Flow and the Workspace graph. */
   --column: var(--well);
+  --desk-lights-out: var(--background);
   --sheet: var(--popover);
   --sheet-ring: #00000012;
   --track: #e8e8e8;
@@ -206,6 +207,13 @@
   /* The lift of Scratchpad's sheet: paper resting above the desk. */
   --shadow-pad: 0 2px 6px #0000000d, 0 38px 44px -18px #0000004d;
   --shadow-paper-button: 0 0 0 1px #0000001b, 0 1px 2px #0000000a;
+  /* A screen on the Design canvas is paper in both themes, lit from above. */
+  --screen-paper: #fff;
+  --screen-edge: #0000001a;
+  --shadow-screen: 0 18px 50px #00000024;
+  --shadow-screen-hover: 0 26px 64px #0000003d;
+  --shadow-screen-open: 0 28px 72px #0000003d;
+  --shadow-canvas-notice: 0 6px 22px #00000012;
   --hairline: #ededed;
   --spine: var(--border);
   --chip-well: var(--recessed);
@@ -569,6 +577,7 @@
   --well-tray: var(--well);
   --well-ring: #ffffff1d;
   --column: #181818;
+  --desk-lights-out: color-mix(in srgb, var(--background) 45%, #000);
   --sheet: var(--popover);
   --sheet-ring: #ffffff25;
   --track: #343434;

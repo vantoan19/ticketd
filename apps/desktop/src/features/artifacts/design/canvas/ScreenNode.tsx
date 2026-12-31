@@ -178,7 +178,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
                 ) : (
                   <DesktopIcon name="Frame" />
                 )}
-                <span>{words(state)}</span>
+                <span className="design-screen-words">{words(state)}</span>
               </>
             )}
           </span>

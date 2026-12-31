@@ -118,7 +118,9 @@ describe("a Design on its canvas", () => {
       </TestReads>,
     );
     await screen.findByText("Plain");
-    expect(asked).toEqual(["artifact_design"]);
+    expect(asked.filter((command) => !command.startsWith("plugin:"))).toEqual([
+      "artifact_design",
+    ]);
   });
 
   it("stands every screen and state as a picture, and runs only the one opened", async () => {
@@ -273,6 +275,8 @@ function previewBackend(shown: typeof design = design) {
     const { token } = (args ?? {}) as { token?: string };
     if (command === "artifact_design")
       return { status: "ready", design: shown };
+    if (command === "design_picture")
+      return { status: "ready", url: "data:image/png;base64,AAAA" };
     if (command === "open_artifact_preview") {
       if (desktop.removed)
         throw { code: "failed", message: "its File was removed" };
@@ -386,10 +390,13 @@ describe("an open DesignViewer", () => {
 
   it("drops its pages as soon as the Workspace says their File is gone", async () => {
     const desktop = previewBackend();
+    // Inside the reads, which would otherwise say what has changed.
     const changed = (change: number) => (
-      <WorkspaceChangeProvider value={change}>
-        {viewer()}
-      </WorkspaceChangeProvider>
+      <TestReads>
+        <WorkspaceChangeProvider value={change}>
+          <DesignViewer artifactId="a" versionId="v" />
+        </WorkspaceChangeProvider>
+      </TestReads>
     );
     const view = render(changed(0));
     fireEvent.click(await screen.findByRole("button", { name: "Bag" }));

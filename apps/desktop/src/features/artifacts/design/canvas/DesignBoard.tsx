@@ -55,6 +55,8 @@ import type { PictureSource } from "./use-screen-picture";
 import "./canvas.css";
 
 /** Pictures come in these widths, so zooming does not ask for new ones all the time. */
+/** Narrower than this on the glass, a screen's number would run into the next. */
+const NUMBERED = 18;
 const WIDTHS = [200, 400, 800] as const;
 /** Live pages where there are no pictures to show instead. */
 const MOST_LIVE = 4;
@@ -221,7 +223,10 @@ export function DesignBoard({
     return {
       item,
       here: id === here,
-      number: large ? String(order.get(id)! + 1).padStart(3, "0") : null,
+      number:
+        large && item.screen.width * (rest?.z ?? 1) >= NUMBERED
+          ? String(order.get(id)! + 1).padStart(3, "0")
+          : null,
       width: widthOf(id, item.screen.width),
       live: live.has(id),
       liveKey: frameKeyOf?.(id) ?? session?.token ?? "",
