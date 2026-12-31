@@ -328,7 +328,10 @@ fn verify_attempt_check(
         }
         AttemptCheck::Unregistered => {
             let missing = |reason: String| {
-                invalid(format!("member '{}' is unavailable: {reason}", member.name))
+                invalid(format!(
+                    "member '{}' is unavailable: {reason}",
+                    member.known_as()
+                ))
             };
             let path = root.join(locator(
                 &member.file_id,
@@ -721,8 +724,12 @@ impl Workspace {
         if is_registered(&self.connection, &member.file_id)? {
             return self.open_member(member);
         }
-        let missing =
-            |reason: String| invalid(format!("member '{}' is unavailable: {reason}", member.name));
+        let missing = |reason: String| {
+            invalid(format!(
+                "member '{}' is unavailable: {reason}",
+                member.known_as()
+            ))
+        };
         let path = self.attachment_directory()?.join(locator(
             &member.file_id,
             &member.payload_id,

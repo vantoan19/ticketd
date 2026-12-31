@@ -139,3 +139,35 @@ fn a_primary_of_another_format_takes_its_own_filename() {
     // `coast.png` is already a member, whatever its case.
     assert_eq!(names, [("Coast (2).PNG", true), ("coast.png", false)]);
 }
+
+#[test]
+fn a_note_without_a_title_is_listed_by_its_heading_or_first_words() {
+    let (_dir, mut workspace, artifact) = saved();
+    let notes = [
+        ("# Retry rules\n\nOnce a day.", "Retry rules"),
+        (
+            "Ask about declined cards\n\nLater.",
+            "Ask about declined cards",
+        ),
+    ];
+    for (body, words) in notes {
+        let note = workspace.create_document(None, body).unwrap().id;
+        let owner = ArtifactOwner::Document(note.clone());
+        for pin in [ArtifactPin::Default, ArtifactPin::Current] {
+            workspace
+                .link_artifact(&artifact.id, &owner, &pin, None)
+                .unwrap();
+        }
+
+        let links = workspace.artifact_view(&artifact.id, None).unwrap().links;
+        let shown: Vec<_> = links
+            .iter()
+            .filter(|link| link.record == note)
+            .map(|link| (link.label.as_str(), link.pinned.is_some()))
+            .collect();
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(shown.contains(&(words, false)) && shown.contains(&(words, true)));
+        let read = workspace.show_document(&note).unwrap();
+        assert_eq!((read.title.as_deref(), read.body.as_str()), (None, body));
+    }
+}

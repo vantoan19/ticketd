@@ -503,6 +503,7 @@ export type BridgeCommand =
   | "rename_group"
   | "rename_source_connection"
   | "rename_ticket_tag_group"
+  | "renew_html_preview"
   | "replace_ticket_attachment"
   | "report_webview_error"
   | "request_notification_permission"

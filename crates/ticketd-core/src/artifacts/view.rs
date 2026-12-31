@@ -13,6 +13,7 @@ use crate::{
 };
 
 use super::suggest;
+use crate::documents::HEADING;
 
 /// One File of the shown version.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -260,7 +261,8 @@ impl Workspace {
                 let mut links: Vec<ArtifactViewLink> = Vec::new();
                 let mut link_index: HashMap<LinkKey, usize> = HashMap::new();
                 {
-                    let mut stmt = tx.prepare_cached(
+                    // A note without a title is listed by the words it shows elsewhere.
+                    let mut stmt = tx.prepare_cached(&format!(
                         "SELECT r.owner_kind,
                                 CASE r.owner_kind
                                     WHEN 'ticket' THEN t.reference
@@ -270,7 +272,7 @@ impl Workspace {
                                 CASE r.owner_kind
                                     WHEN 'ticket' THEN t.reference
                                     WHEN 'plan' THEN p.name
-                                    ELSE d.title
+                                    ELSE {HEADING}
                                 END AS owner_label,
                                 r.version_id,
                                 r.via,
@@ -283,8 +285,8 @@ impl Workspace {
                            ON r.version_id != '' AND v.artifact_id = r.artifact_id AND v.id = r.version_id
                          WHERE r.artifact_id = ?1
                            AND r.owner_kind IN ('ticket', 'plan', 'document')
-                         ORDER BY r.rowid",
-                    )?;
+                         ORDER BY r.rowid"
+                    ))?;
                     let mut rows = stmt.query([&artifact.id])?;
                     while let Some(row) = rows.next()? {
                         let Some(record) = row.get::<_, Option<String>>(1)? else {

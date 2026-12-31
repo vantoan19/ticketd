@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { keepPreviewAlive } from "@/features/attachments/html-preview-session";
 import { artifactAttempts } from "@/lib/api/artifact-attempts";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 
@@ -49,6 +50,10 @@ export function useAttemptPreview(id: string, delivered: DeliveredScreens) {
       cancelled = true;
     };
   }, [id, contents, retry]);
+  const token = opened?.session.token;
+  useEffect(() => {
+    if (token) return keepPreviewAlive(token, () => setRetry((n) => n + 1));
+  }, [token]);
   useEffect(
     () => () => {
       if (open.current) close(open.current);

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import { keepPreviewAlive } from "@/features/attachments/html-preview-session";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import {
   artifactDesign,
@@ -19,7 +20,10 @@ export type DesignPreview =
       session: HtmlPreviewSession | null;
     };
 
-/** The list of screens and the preview session of exactly one version. */
+/**
+ * The list of screens and the preview session of exactly one version. The session
+ * is kept alive while this is mounted, and replaced if the desktop ended it.
+ */
 export function useDesignPreview(artifactId: string, versionId: string) {
   const [attempt, setAttempt] = useState(0);
   const key = `${artifactId}/${versionId}/${attempt}`;
@@ -27,35 +31,59 @@ export function useDesignPreview(artifactId: string, versionId: string) {
   useEffect(() => {
     let cancelled = false;
     let token: string | undefined;
+    let stopKeeping: (() => void) | undefined;
     const close = (opened: string) =>
       void artifactDesign.closePreview(opened).catch(() => {});
+    const release = () => {
+      stopKeeping?.();
+      if (token) close(token);
+      token = undefined;
+    };
+    const fail = (error: unknown, sentence?: string) => {
+      if (cancelled) return;
+      const failure = describeFailure(error, "open this Design");
+      setLoaded({
+        key,
+        value: {
+          state: "failed",
+          failure: sentence ? { ...failure, sentence } : failure,
+        },
+      });
+    };
+    const open = async (status: ArtifactDesignStatus) => {
+      const session = await artifactDesign.openPreview(artifactId, versionId);
+      if (cancelled) return close(session.token);
+      token = session.token;
+      stopKeeping = keepPreviewAlive(session.token, () => {
+        release();
+        // The old screens stay up until the new session is there.
+        open(status).catch((error: unknown) =>
+          fail(
+            error,
+            "It is no longer available here. Its Files may have been removed.",
+          ),
+        );
+      });
+      setLoaded({ key, value: { state: "open", status, session } });
+    };
     void (async () => {
       try {
         const status = await artifactDesign.status(artifactId, versionId);
         if (cancelled) return;
-        const session =
-          status.status === "ready" && status.design.screens.length > 0
-            ? await artifactDesign.openPreview(artifactId, versionId)
-            : null;
-        if (session) {
-          if (cancelled) return close(session.token);
-          token = session.token;
-        }
-        setLoaded({ key, value: { state: "open", status, session } });
+        if (status.status === "ready" && status.design.screens.length > 0)
+          await open(status);
+        else
+          setLoaded({
+            key,
+            value: { state: "open", status, session: null },
+          });
       } catch (error) {
-        if (cancelled) return;
-        setLoaded({
-          key,
-          value: {
-            state: "failed",
-            failure: describeFailure(error, "Couldn’t open this Design"),
-          },
-        });
+        fail(error);
       }
     })();
     return () => {
       cancelled = true;
-      if (token) close(token);
+      release();
     };
   }, [artifactId, versionId, key]);
   const preview: DesignPreview =

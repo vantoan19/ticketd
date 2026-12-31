@@ -4,10 +4,13 @@ use tokio::{
 };
 
 use super::{
-    MAX_CONNECTIONS_PER_ORIGIN, PreviewHost, PreviewSession, authorize_attachment,
-    connection_permit,
+    MAX_CONNECTIONS_PER_ORIGIN, Network, PreviewHost, PreviewSession, authorize_artifact,
+    authorize_attachment, connection_permit,
 };
-use ticketd_core::{AttachmentHtmlBundle, AttachmentHtmlPreview, PreviewStatus, Workspace};
+use ticketd_core::{
+    ArtifactSource, ArtifactType, AttachmentHtmlBundle, AttachmentHtmlPreview, NewArtifact,
+    NewArtifactMember, PreviewStatus, Workspace,
+};
 
 const FIRST: &[u8] = b"\xEF\xBB\xBF<!-- header -->\n<!DOCTYPE html><main>First report</main>";
 const SECOND: &[u8] = b"<!doctype html><main>Second report</main>";
@@ -40,9 +43,12 @@ async fn external_links_require_a_live_preview() {
                         default_entry: "index.html".into(),
                         pages: Vec::new(),
                     },
-                    std::sync::Arc::new(|_| {
-                        unreachable!("link authorization does not read attachments")
-                    }),
+                    super::PreviewSource {
+                        read: std::sync::Arc::new(|_| {
+                            unreachable!("link authorization does not read attachments")
+                        }),
+                        available: std::sync::Arc::new(|| Ok(())),
+                    },
                 )))
             },
             "tauri://localhost".into(),
@@ -592,6 +598,139 @@ async fn restoring_while_a_report_is_open_releases_the_snapshot_and_retires_the_
     );
 }
 
+async fn open_version(
+    host: &PreviewHost,
+    db: &std::path::Path,
+    artifact: &str,
+    version: &str,
+) -> PreviewSession {
+    let (db, artifact, version) = (db.to_owned(), artifact.to_owned(), version.to_owned());
+    host.open_with_network(
+        move || {
+            authorize_artifact(
+                move || Workspace::open(&db).map(Box::new),
+                &artifact,
+                &version,
+            )
+        },
+        "tauri://localhost".into(),
+        Network::None,
+    )
+    .await
+    .map(expect_session)
+    .unwrap()
+}
+
+/// Passes time for the server without letting it pass during any read.
+async fn idle(minutes: u64) {
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(minutes * 60)).await;
+    tokio::task::yield_now().await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn a_design_zip_serves_its_folders_and_lasts_while_it_is_shown() {
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in [
+        ("index.html", FIRST),
+        ("pages/pay.html", SECOND),
+        ("assets/site.css", b"main { color: navy }".as_slice()),
+    ] {
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(bytes).unwrap();
+    }
+    let zip = dir.path().join("checkout.zip");
+    std::fs::write(&zip, writer.finish().unwrap().into_inner()).unwrap();
+    let mut workspace = Workspace::open(&db).unwrap();
+    let first = workspace
+        .save_artifact(
+            "save",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![NewArtifactMember {
+                    name: None,
+                    role: "primary".into(),
+                    source: ArtifactSource::Path(zip),
+                }],
+                primary: Some("checkout.zip".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+
+    let host = PreviewHost::default();
+    let session = open_version(&host, &db, &first.id, &first.version.id).await;
+    let base = format!("/p/{}", session.token);
+    for (path, kind) in [
+        ("pages/pay.html", "text/html"),
+        ("assets/site.css", "text/css"),
+    ] {
+        let (headers, _) = fetch(&session, "GET", &format!("{base}/{path}"), "").await;
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"), "{path}");
+        assert!(headers.contains(&format!("Content-Type: {kind}")), "{path}");
+    }
+    for escape in [
+        "pages%2Fpay.html",
+        "pages%5Cpay.html",
+        "%2e%2e/index.html",
+        "C%3A/index.html",
+    ] {
+        let (headers, _) = fetch(&session, "GET", &format!("{base}/{escape}"), "").await;
+        assert!(headers.starts_with("HTTP/1.1 404"), "{escape}");
+    }
+
+    let page = format!("{base}/pages/pay.html");
+    for _ in 0..2 {
+        idle(29).await;
+        assert!(host.renew(&session.token).await);
+    }
+    assert!(
+        fetch(&session, "GET", &page, "")
+            .await
+            .0
+            .starts_with("HTTP/1.1 200")
+    );
+    idle(31).await;
+    assert!(!host.renew(&session.token).await);
+
+    // A removed version ends the preview that still shows it.
+    let shown = open_version(&host, &db, &first.id, &first.version.id).await;
+    let next = dir.path().join("next.zip");
+    std::fs::write(&next, zip_with_css(b"next")).unwrap();
+    workspace
+        .replace_artifact_primary(
+            "next",
+            &first.id,
+            &first.version.id,
+            ArtifactSource::Path(next),
+            None,
+        )
+        .unwrap();
+    assert!(host.renew(&shown.token).await);
+    workspace
+        .release_artifact_versions(
+            "release",
+            &first.id,
+            std::slice::from_ref(&first.version.id),
+            None,
+        )
+        .unwrap();
+    assert!(!host.renew(&shown.token).await);
+    host.shutdown();
+}
+
 #[tokio::test]
 async fn a_live_zip_cannot_serve_a_replacement() {
     let dir = tempfile::tempdir().unwrap();
@@ -821,7 +960,7 @@ async fn a_preview_held_before_delivery_obeys_workspace_file_and_session_revocat
         let session = host
             .open(
                 move || {
-                    let AttachmentHtmlPreview::Session((manifest, read)) = authorize_attachment(
+                    let AttachmentHtmlPreview::Session((manifest, source)) = authorize_attachment(
                         move || Workspace::open(open_db.lock().unwrap().as_path()).map(Box::new),
                         &identity,
                         &file_id,
@@ -830,7 +969,7 @@ async fn a_preview_held_before_delivery_obeys_workspace_file_and_session_revocat
                         panic!("the report should open a live session");
                     };
                     let held = std::sync::Arc::new(move |path: &str| {
-                        let payload = read(path)?;
+                        let payload = (source.read)(path)?;
                         if let Some(ready) = read_finished.lock().unwrap().take() {
                             ready.send(()).unwrap();
                             delivery_resumed
@@ -843,6 +982,10 @@ async fn a_preview_held_before_delivery_obeys_workspace_file_and_session_revocat
                         }
                         Ok(payload)
                     });
+                    let held = super::PreviewSource {
+                        read: held,
+                        available: std::sync::Arc::new(|| Ok(())),
+                    };
                     Ok(AttachmentHtmlPreview::Session((manifest, held)))
                 },
                 "tauri://localhost".into(),
