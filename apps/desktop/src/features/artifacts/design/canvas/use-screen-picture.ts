@@ -17,12 +17,15 @@ export function useScreenPicture(
   screen: string,
   width: number | null,
 ) {
-  const { url, unavailable, missing } = useDesignPicture(width ? source : null, {
-    screen,
-    width: width ?? 0,
-    // Pictures of screens out of sight are not kept in memory.
-    discardWhenUnused: true,
-  });
+  const { url, unavailable, missing } = useDesignPicture(
+    width ? source : null,
+    {
+      screen,
+      width: width ?? 0,
+      // Pictures of screens out of sight are not kept in memory.
+      discardWhenUnused: true,
+    },
+  );
   const [decoded, setDecoded] = useState<string | null>(null);
   useEffect(() => {
     if (!url) return;

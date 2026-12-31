@@ -630,9 +630,7 @@ export function useArtifactDiscussions({
                 type="button"
                 variant="edge"
                 size="compact"
-                onClick={() =>
-                  onOpenVersion(view.id, view.current_version_id)
-                }
+                onClick={() => onOpenVersion(view.id, view.current_version_id)}
               >
                 Back to v{view.current_number}
               </Button>

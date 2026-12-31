@@ -207,9 +207,7 @@ describe("the time line of a Design", () => {
     await arrived("Restore v2");
     screen.getByText("Added the declined card");
     screen.getByRole("button", { name: "Version 2" });
-    screen.getByText(
-      "You are looking at v2. Press Escape to go back to v3.",
-    );
+    screen.getByText("You are looking at v2. Press Escape to go back to v3.");
     expect(screen.queryByText("Earlier version · v2")).toBeNull();
     expect(canvas()).toBe(shown);
     expect(canvas().dataset.zoom).toBe(zoom);
@@ -288,7 +286,9 @@ describe("the time line of a Design", () => {
     const desk = backend();
     page();
     await openLine();
-    await waitFor(() => expect(desk.of("open_artifact_preview")).toHaveLength(1));
+    await waitFor(() =>
+      expect(desk.of("open_artifact_preview")).toHaveLength(1),
+    );
     press("ArrowLeft");
     press("ArrowLeft");
     await arrived("Restore v1");
@@ -316,7 +316,9 @@ describe("the time line of a Design", () => {
     await openLine();
     press("ArrowLeft");
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Restore v2" })).not.toBeNull(),
+      expect(
+        screen.queryByRole("button", { name: "Restore v2" }),
+      ).not.toBeNull(),
     );
     press("End");
     await arrived("Approve v3");
@@ -333,9 +335,7 @@ describe("the time line of a Design", () => {
     await openLine();
     fireEvent.click(screen.getByRole("button", { name: "Approve v3" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Approve v3" }),
-    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Approve v3" }));
     await waitFor(() =>
       expect(desk.of("artifact_approve")).toMatchObject([{ versionId: "v3" }]),
     );
@@ -405,11 +405,7 @@ describe("the time line of a Design", () => {
     const onVersion = vi.fn();
     render(
       <TestReads signal={fakeChangeSignal()}>
-        <ArtifactTabStage
-          id={artifactView.id}
-          active
-          onVersion={onVersion}
-        />
+        <ArtifactTabStage id={artifactView.id} active onVersion={onVersion} />
       </TestReads>,
     );
     await openLine();

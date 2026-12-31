@@ -296,12 +296,7 @@ export function HistoryDialogs({
         action="restore this version"
         label={`Restore as v${next}`}
         change={(request) =>
-          artifacts.restore(
-            request,
-            view.id,
-            version.id,
-            expected,
-          )
+          artifacts.restore(request, view.id, version.id, expected)
         }
         onDone={done(null)}
         onClose={onClose}

@@ -31,15 +31,11 @@ export type DesignVersion = {
 };
 
 /** A draft that a newer version overtook is no version: it is not on the line. */
-export function designVersions(
-  all: ArtifactVersionSummary[],
-): DesignVersion[] {
+export function designVersions(all: ArtifactVersionSummary[]): DesignVersion[] {
   const passed = new Set(all.find((each) => each.current)?.passed_over);
   return all
     .filter((each) => each.draft_base === null)
-    .sort(
-      (a, b) => a.number - b.number || a.saved_at.localeCompare(b.saved_at),
-    )
+    .sort((a, b) => a.number - b.number || a.saved_at.localeCompare(b.saved_at))
     .map((each) => {
       const apart = tellApart(each, all);
       return {
@@ -66,7 +62,10 @@ export function designVersions(
 
 export function useDesignVersions(artifactId: string | null) {
   const read = useRead(artifactVersionsRead, artifactId ?? skip);
-  const versions = useMemo(() => designVersions(read.value ?? []), [read.value]);
+  const versions = useMemo(
+    () => designVersions(read.value ?? []),
+    [read.value],
+  );
   return {
     versions,
     all: read.value,
