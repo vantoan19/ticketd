@@ -4,7 +4,10 @@
 use std::{
     collections::{BTreeSet, HashMap},
     slice::from_ref,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -109,6 +112,8 @@ pub(crate) struct Job {
     pictures: watch::Sender<Option<Arc<Picture>>>,
     /// Whether all of it is gone, once that is known.
     gone: watch::Sender<Option<bool>>,
+    /// The picture was lost and the agent hasn't looked at the page since.
+    unsure: AtomicBool,
 }
 
 /// Never take the registry's lock before this one, and never ask a permit while holding it: a step takes
@@ -219,6 +224,7 @@ impl Job {
             requests,
             pictures: watch::Sender::default(),
             gone: watch::Sender::default(),
+            unsure: AtomicBool::new(false),
             state: Mutex::new(State {
                 permit: permit.clone(),
                 kept_out: None,
@@ -809,6 +815,10 @@ impl Job {
                 }
                 let was = job.state().view.live;
                 if live != was {
+                    // Nobody knows what happened to the page meanwhile.
+                    if !live {
+                        job.unsure.store(true, Ordering::Relaxed);
+                    }
                     job.change(|state| state.view.live = live);
                     if let Some(ways) = &job.state().ways {
                         // Off takes the last picture away, on brings a fresh one.
@@ -1399,6 +1409,13 @@ impl Room {
                 "ticketd held the picture back: it could not tell for sure where the page shows passwords or other secrets, for example because it keeps moving. Try again in a moment. If it stays like this, tell the person that you did not check how the page looks.",
             )
         };
+        // A control is named by the latest look, which is too old then.
+        if part.is_some() && job.unsure.load(Ordering::Relaxed) {
+            return Err(Refused::new(
+                "old_reference",
+                "The picture of the page was lost meanwhile, so old references don't count any more. Look at the page again.",
+            ));
+        }
         let mut control = match part {
             None => None,
             Some(part) => Some(self.boxed(job, permit, part).await?),
@@ -1618,6 +1635,7 @@ impl Room {
         }
         outline.hide(&fields, &mut self.secrets);
         self.page.refresh().await;
+        job.unsure.store(false, Ordering::Relaxed);
         let Seen { address, title, .. } = self.page.seen().borrow().clone();
         // Its references must not work when nobody could see them.
         self.look = if held_back {

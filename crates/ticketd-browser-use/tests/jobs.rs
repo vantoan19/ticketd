@@ -106,6 +106,16 @@ new Worker(URL.createObjectURL(new Blob(['postMessage("Worker answered")'])))
   .onmessage = (message) => said.textContent = message.data;
 }, 1000);</script>"#;
 
+const OTHER_ISSUE: &str = r#"<!doctype html><title>Issue 43</title><h1>Issue 43</h1>"#;
+
+/// Asks its site every few milliseconds.
+const POLLING: &str = r#"<!doctype html><title>Polling</title><h1>Polling</h1>
+<script>setInterval(() => fetch("/beat"), 5);</script>"#;
+
+/// Saves by itself, a moment after it has said so.
+const SAVING: &str = r#"<!doctype html><title>Saving</title><h1>Saving</h1><img src="/never">
+<script>fetch("/armed"); setTimeout(() => fetch("/saved", { method: "POST" }), 200);</script>"#;
+
 /// A small site. It keeps the first line of every request.
 struct Site {
     origin: String,
@@ -137,6 +147,9 @@ impl Site {
                             ("200 OK", "application/json", CONTRACT)
                         }
                         "/issues/42" => ("200 OK", "text/html", ISSUE),
+                        "/issues/43" => ("200 OK", "text/html", OTHER_ISSUE),
+                        "/polling" => ("200 OK", "text/html", POLLING),
+                        "/saving" => ("200 OK", "text/html", SAVING),
                         "/asking" => ("200 OK", "text/html", ASKING),
                         "/touch" => ("200 OK", "text/html", TOUCH),
                         "/typed" => ("200 OK", "text/html", TYPED),
@@ -408,6 +421,11 @@ impl Desk {
 /// Stops the browser's processes where they are, so that it answers nothing. Their end still works.
 #[cfg(windows)]
 fn hang(folder: &std::path::Path) {
+    tell_processes(folder, "NtSuspendProcess");
+}
+
+#[cfg(windows)]
+fn tell_processes(folder: &std::path::Path, tell: &str) {
     let mut system = sysinfo::System::new().unwrap();
     system.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
@@ -430,9 +448,9 @@ fn hang(folder: &std::path::Path) {
     assert!(!ids.is_empty());
     let script = format!(
         "$n = Add-Type -PassThru -Name N -Namespace T -MemberDefinition \
-         '[DllImport(\"ntdll.dll\")] public static extern int NtSuspendProcess(IntPtr h);'; \
+         '[DllImport(\"ntdll.dll\")] public static extern int {tell}(IntPtr h);'; \
          Get-Process -Id {} -ErrorAction SilentlyContinue | \
-         ForEach-Object {{ [void]$n::NtSuspendProcess($_.Handle) }}",
+         ForEach-Object {{ [void]$n::{tell}($_.Handle) }}",
         ids.join(",")
     );
     let done = std::process::Command::new("powershell")
@@ -448,8 +466,16 @@ fn hang(folder: &std::path::Path) {
 async fn a_lost_picture_stays_lost_while_nobody_watches() {
     let programs = programs();
     let desk = Desk::new(Some(programs)).await;
+    desk.allowed
+        .send_modify(|allowed| allowed.sites[0].pictures = true);
     let agent = Agent::new("chat", 1);
-    desk.ask(&agent, desk.open("/touch")).await;
+    let open = desk.ask(&agent, desk.open("/issues/42")).await;
+    let noted = reference(&open.text, "button \"Save\"");
+    let picture = BrowserAction::Screenshot {
+        part: Some(noted),
+        scale: 1,
+    };
+    assert_eq!(desk.ask(&agent, picture.clone()).await.code, None);
     let id = desk.see(|view| view.live).await.id;
     let watching = desk.jobs.pictures(id).unwrap();
     let job = std::fs::read_dir(desk.folder.path()).unwrap().next();
@@ -463,7 +489,21 @@ async fn a_lost_picture_stays_lost_while_nobody_watches() {
     // Longer than the wait between two looks at the browser.
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert!(!desk.views()[0].live);
+
+    // The page answers again. What the agent noted before is not used until it has looked again.
+    let job = std::fs::read_dir(desk.folder.path()).unwrap().next();
+    tell_processes(&job.unwrap().unwrap().path(), "NtResumeProcess");
+    let old = desk.ask(&agent, picture.clone()).await;
+    assert_eq!(old.code, Some("old_reference"));
+    assert_eq!(desk.ask(&agent, snapshot(None)).await.code, None);
+    assert_eq!(desk.ask(&agent, picture).await.code, None);
     desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+/// The reference of the first line that starts like this.
+fn reference(text: &str, line: &str) -> Reference {
+    let (_, after) = text.split_once(&format!("{line} [")).unwrap();
+    after.split_once(']').unwrap().0.parse().unwrap()
 }
 
 fn snapshot(find: Option<&str>) -> BrowserAction {
@@ -1300,6 +1340,332 @@ async fn a_pause_that_is_taken_back_at_once_still_stops_the_step() {
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_pause_outlasts_the_command_that_it_ended() {
+    let programs = programs();
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/touch")).await;
+    let wait = BrowserAction::Wait {
+        expect: Some("never".to_owned()),
+        seconds: 8,
+    };
+    let pause = async {
+        let id = desk.see(|view| view.doing.is_some()).await.id;
+        desk.jobs.control(id, Control::Pause).await.unwrap();
+        id
+    };
+    let (ended, id) = tokio::join!(desk.ask(&agent, wait), pause);
+    assert!(ended.text.contains("paused"), "{}", ended.text);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let view = desk.views().pop().unwrap();
+    assert_eq!((view.stage, view.holder), (Stage::Open, Holder::Nobody));
+    assert_eq!(view.title, "Touch");
+
+    desk.jobs.control(id, Control::GiveBack).await.unwrap();
+    let read = desk.ask(&agent, snapshot(None)).await;
+    assert!(read.text.contains("textbox \"Name\""));
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_paused_browser_leaves_the_other_one_working() {
+    let programs = programs();
+    let desk = Desk::new(Some(programs)).await;
+    let first = Agent::new("first", 1);
+    let second = Agent::new("second", 1);
+    desk.ask(&first, desk.open("/touch")).await;
+    let paused = desk.see(|view| view.title == "Touch").await.id;
+    desk.jobs.control(paused, Control::Pause).await.unwrap();
+
+    let open = desk.ask(&second, desk.open("/ticking")).await;
+    assert_eq!(open.code, None);
+    // Once more, now that there is another one.
+    desk.jobs.control(paused, Control::GiveBack).await.unwrap();
+    desk.jobs.control(paused, Control::Pause).await.unwrap();
+    assert_eq!(desk.ask(&second, snapshot(None)).await.code, None);
+    let wait = BrowserAction::Wait {
+        expect: None,
+        seconds: 5,
+    };
+    let waited = desk.ask(&second, wait).await;
+    assert_eq!(waited.code, None);
+    assert!(waited.text.contains("The page changed"), "{}", waited.text);
+    let id = desk.see(|view| view.chat == "second").await.id;
+    changes(&mut desk.jobs.pictures(id).unwrap()).await;
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+/// Stops the browser and counts what the site is asked from 100 ms after the call on.
+async fn stop_and_listen(desk: &Desk, id: Uuid) {
+    let called = tokio::time::Instant::now();
+    let asked = || desk.site.asked.lock().unwrap().len();
+    let soon = async {
+        tokio::time::sleep_until(called + Duration::from_millis(100)).await;
+        asked()
+    };
+    let (stopped, then) = tokio::join!(desk.jobs.control(id, Control::Stop), soon);
+    stopped.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let asked = desk.site.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), then, "{:?}", &asked[then..]);
+}
+
+/// Until the site was asked for this often.
+async fn asked_for(desk: &Desk, path: &str, times: usize) {
+    let start = Instant::now();
+    while (desk.site.asked.lock().unwrap().iter())
+        .filter(|line| line.contains(path))
+        .count()
+        < times
+    {
+        assert!(start.elapsed() < HANGS, "{path} was not asked for");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Nothing of the page, neither for the command that ran nor for a later one.
+async fn nothing_is_told(desk: &Desk, agent: &Agent, running: Answer) {
+    let later = desk.ask(agent, snapshot(None)).await;
+    for answer in [running, later] {
+        assert_eq!(answer.code, Some("stopped"));
+        assert!(!answer.text.contains("heading"), "{}", answer.text);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn after_stop_the_site_gets_nothing_more() {
+    // A page that asks all the time, also while its next address hangs, and while the driver hangs.
+    for hangs in ["page", "driver"] {
+        let programs = programs();
+        let desk = Desk::new(Some(programs)).await;
+        let agent = Agent::new("chat", 1);
+        assert_eq!(desk.ask(&agent, desk.open("/polling")).await.code, None);
+        let id = desk.see(|view| view.title == "Polling").await.id;
+        let running = if hangs == "page" {
+            desk.open("/never")
+        } else {
+            for port in driver_files(&desk, "port") {
+                let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                std::fs::write(&port, relay.local_addr().unwrap().port().to_string()).unwrap();
+                tokio::spawn(async move {
+                    let mut held = Vec::new();
+                    while let Ok((stream, _)) = relay.accept().await {
+                        held.push(stream);
+                    }
+                });
+            }
+            snapshot(None)
+        };
+        let stop = async {
+            desk.see(|view| view.doing.is_some()).await;
+            let beats = (desk.site.asked.lock().unwrap().iter())
+                .filter(|line| line.contains("/beat"))
+                .count();
+            asked_for(&desk, "/beat", beats + 20).await;
+            stop_and_listen(&desk, id).await;
+        };
+        let (running, ()) = tokio::join!(desk.ask(&agent, running), stop);
+        nothing_is_told(&desk, &agent, running).await;
+    }
+
+    // A page that would save 200 ms from now.
+    let programs = programs();
+    let desk = Desk::new(Some(programs)).await;
+    desk.allowed
+        .send_modify(|allowed| allowed.sites[0].throwaway = true);
+    let agent = Agent::new("chat", 1);
+    let stop = async {
+        let id = desk.see(|view| view.live).await.id;
+        asked_for(&desk, "/armed", 1).await;
+        stop_and_listen(&desk, id).await;
+    };
+    let (running, ()) = tokio::join!(desk.ask(&agent, desk.open("/saving")), stop);
+    let asked = desk.site.asked.lock().unwrap().clone();
+    assert!(
+        !asked.iter().any(|line| line.starts_with("POST")),
+        "{asked:?}"
+    );
+    nothing_is_told(&desk, &agent, running).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn the_window_gets_no_way_into_the_browser_and_an_unchanged_page_stays_live() {
+    let programs = programs();
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/touch")).await;
+    let view = desk.see(|view| view.title == "Touch").await;
+    let mut pictures = desk.jobs.pictures(view.id).unwrap();
+    let picture = loop {
+        let next = tokio::time::timeout(HANGS, pictures.next()).await;
+        if let Some(picture) = next.unwrap().unwrap() {
+            break picture;
+        }
+    };
+    // Only a number and a JPEG. A new field doesn't compile here until somebody has looked at it.
+    let ticketd_browser_use::Picture { number: _, jpeg } = &*picture;
+    assert!(jpeg.starts_with("/9j/"));
+
+    let json = serde_json::to_value(&view).unwrap();
+    let mut fields: Vec<&str> = (json.as_object().unwrap().keys())
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        [
+            "address",
+            "agent",
+            "build",
+            "chat",
+            "closes_at",
+            "doing",
+            "holder",
+            "id",
+            "live",
+            "number",
+            "purpose",
+            "question",
+            "read_only",
+            "record",
+            "returning",
+            "stage",
+            "title",
+        ]
+    );
+    let text = json.to_string();
+    let job = std::fs::read_dir(desk.folder.path()).unwrap().next();
+    let job = job.unwrap().unwrap().file_name().into_string().unwrap();
+    let mut hidden = vec![job, "ws://".to_owned(), "devtools".to_owned()];
+    for file in driver_files(&desk, "port") {
+        hidden.push(file.file_stem().unwrap().to_str().unwrap().to_owned());
+        hidden.push(std::fs::read_to_string(&file).unwrap().trim().to_owned());
+    }
+    assert_eq!(hidden.len(), 5, "{hidden:?}");
+    for word in hidden {
+        assert!(!text.contains(&word), "{word} in {text}");
+    }
+
+    // Longer than the two seconds between two looks and the four that an answer may take, twice.
+    let mut views = desk.jobs.browsers();
+    let lost = views.wait_for(|views| views.iter().any(|view| !view.live));
+    let lost = tokio::time::timeout(Duration::from_secs(13), lost).await;
+    assert!(lost.is_err(), "the picture was called lost");
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn two_chats_get_only_what_is_their_own() {
+    let programs = programs();
+    let desk = Desk::new(Some(programs)).await;
+    desk.allowed
+        .send_modify(|allowed| allowed.sites[0].pictures = true);
+    let chats = [
+        ("first", "Issue 42", "/issues/42"),
+        ("second", "Issue 43", "/issues/43"),
+    ];
+    let mut opened = Vec::new();
+    for (chat, title, path) in chats {
+        let agent = Agent::new(chat, 1);
+        let receipt = Uuid::new_v4();
+        let open = (desk.jobs.answer(agent.clone(), receipt, desk.open(path))).await;
+        assert!(open.text.contains(title), "{}", open.text);
+        opened.push((agent, receipt, open));
+    }
+    let mut files = Vec::new();
+    for (index, (chat, title, path)) in chats.into_iter().enumerate() {
+        let (agent, receipt, open) = &opened[index];
+        let (other_agent, other_receipt, _) = &opened[1 - index];
+        let other_title = chats[1 - index].1;
+        assert!(!open.text.contains(other_title));
+        let read = desk
+            .ask(agent, BrowserAction::Result { id: *receipt })
+            .await;
+        assert_eq!(read, *open);
+        let refused = desk
+            .ask(agent, BrowserAction::Result { id: *other_receipt })
+            .await;
+        assert_eq!(refused.code, Some("unknown_request"));
+        assert_ne!(agent.who.chat, other_agent.who.chat);
+        let view = desk.views().into_iter().find(|view| view.chat == chat);
+        let view = view.unwrap();
+        assert_eq!(view.title, title);
+        assert!(view.address.ends_with(path), "{}", view.address);
+        let picture = BrowserAction::Screenshot {
+            part: None,
+            scale: 1,
+        };
+        let picture = desk.ask(agent, picture).await;
+        let page = picture.text;
+        assert!(
+            page.contains(title) && !page.contains(other_title),
+            "{page}"
+        );
+        files.push(PathBuf::from(page.split_once("File: ").unwrap().1.trim()));
+    }
+    assert_ne!(files[0], files[1]);
+    assert_ne!(
+        std::fs::read(&files[0]).unwrap(),
+        std::fs::read(&files[1]).unwrap()
+    );
+
+    let (first, ..) = &opened[0];
+    let (second, ..) = &opened[1];
+    let id = desk.views().into_iter().find(|view| view.chat == "second");
+    desk.jobs
+        .control(id.unwrap().id, Control::Stop)
+        .await
+        .unwrap();
+    assert!(
+        desk.ask(first, snapshot(None))
+            .await
+            .text
+            .contains("Issue 42")
+    );
+    assert!(files[0].exists() && !files[1].exists());
+
+    let third = Agent::new("third", 1);
+    assert_eq!(desk.ask(&third, desk.open("/issues/43")).await.code, None);
+    assert_eq!(desk.ask(&third, BrowserAction::Close).await.code, None);
+    assert!(
+        desk.ask(first, snapshot(None))
+            .await
+            .text
+            .contains("Issue 42")
+    );
+    assert_eq!(desk.ask(second, snapshot(None)).await.code, Some("stopped"));
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_slow_viewer_gets_the_newest_picture_and_none_of_the_old_ones() {
+    let programs = programs();
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/ticking")).await;
+    let id = desk.see(|view| view.title == "Ticking").await.id;
+    let mut pictures = desk.jobs.pictures(id).unwrap();
+    let mut next = async || loop {
+        let next = tokio::time::timeout(HANGS, pictures.next()).await;
+        if let Some(picture) = next.unwrap().unwrap() {
+            break picture.number;
+        }
+    };
+    let first = next().await;
+    // The page changes five times a second.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let newest = next().await;
+    assert!(newest > first + 3, "{first} {newest}");
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
 /// The launcher here is none, so starting a browser would be told as a failure. This shows that no start
 /// is tried after a Stop. A Stop during the start itself is covered by `engine.rs`.
 #[tokio::test(flavor = "multi_thread")]
@@ -1792,22 +2158,23 @@ async fn a_reference_from_before_a_hand_back_is_refused_as_old() {
     let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     let agent = Agent::new("chat", 1);
-    let open = desk.ask(&agent, desk.open("/touch")).await;
-    let (_, after) = open.text.split_once("textbox \"Name\" [").unwrap();
-    let noted: Reference = after.split_once(']').unwrap().0.parse().unwrap();
-    let part = BrowserAction::Snapshot {
-        part: Some(noted),
-        find: None,
-    };
-    assert_eq!(desk.ask(&agent, part.clone()).await.code, None);
-
+    let mut look = desk.ask(&agent, desk.open("/touch")).await;
     let id = desk.see(|view| view.title == "Touch").await.id;
-    desk.jobs.control(id, Control::TakeOver).await.unwrap();
-    desk.jobs.control(id, Control::GiveBack).await.unwrap();
-    let old = desk.ask(&agent, part).await;
-    assert_eq!(old.code, Some("old_reference"));
-    assert!(!old.text.contains("textbox"));
-    assert!(!old.text.contains("button"));
+    for hold in [Control::TakeOver, Control::Pause] {
+        let part = BrowserAction::Snapshot {
+            part: Some(reference(&look.text, "textbox \"Name\"")),
+            find: None,
+        };
+        assert_eq!(desk.ask(&agent, part.clone()).await.code, None);
+
+        desk.jobs.control(id, hold).await.unwrap();
+        desk.jobs.control(id, Control::GiveBack).await.unwrap();
+        let old = desk.ask(&agent, part).await;
+        assert_eq!(old.code, Some("old_reference"));
+        assert!(!old.text.contains("textbox"));
+        assert!(!old.text.contains("button"));
+        look = desk.ask(&agent, snapshot(None)).await;
+    }
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 
