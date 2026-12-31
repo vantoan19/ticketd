@@ -244,7 +244,7 @@ A **tick** records completion of a to-do on a particular day.
 
 ### Native Chats, Automations, and navigation
 
-**Chat** is a standalone conversation with optional links to Projects, tickets, Documents and Plans. A Chat can span separate Harness sessions for different participants or a fresh session for the same participant.
+**Chat** is a standalone conversation with optional links to Projects, tickets, Documents and Plans. A Chat can span separate Harness sessions for different participants or a fresh session for the same participant. Each Turn keeps the Harness that ran it, also after the Chat moves to another.
 
 **Chat file** means a private snapshot supplied with a draft, queued or sent message in one **Chat**. A deliberate save creates a separate **Workspace** copy.
 
