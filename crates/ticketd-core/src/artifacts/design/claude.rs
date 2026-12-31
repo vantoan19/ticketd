@@ -324,13 +324,15 @@ impl Canvas {
         self.boards.iter().any(|board| board == path)
     }
 
-    /// The list of screens, each naming its page by `file`.
+    /// The list of screens, each naming its page by `file`; one that gives none is
+    /// not listed.
     pub(crate) fn list(&self, file: impl Fn(&str) -> Option<String>) -> Vec<u8> {
         let mut list = self.list.clone();
-        for screen in list["screens"].as_array_mut().into_iter().flatten() {
-            if let Some(renamed) = screen["file"].as_str().and_then(&file) {
-                screen["file"] = renamed.into();
-            }
+        if let Some(screens) = list["screens"].as_array_mut() {
+            screens.retain_mut(|screen| {
+                let renamed = screen["file"].as_str().and_then(&file);
+                renamed.map(|renamed| screen["file"] = renamed.into()).is_some()
+            });
         }
         serde_json::to_vec_pretty(&list).unwrap_or_default()
     }

@@ -3,7 +3,7 @@ use std::{io::Write, path::PathBuf};
 use clap::{Args, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    Artifact, ArtifactDesignStatus, ArtifactEdit, ArtifactGroupingPlan, ArtifactLibraryQuery,
+    Artifact, ArtifactDesignStatus, DesignMissing, ArtifactEdit, ArtifactGroupingPlan, ArtifactLibraryQuery,
     ArtifactLibraryView, ArtifactLookup, ArtifactPlanLink, ArtifactProject, ArtifactProposal,
     ArtifactReference, ArtifactReview, ArtifactRevision, ArtifactSave, ArtifactSaveStatus,
     ArtifactSource, ArtifactStart, ArtifactSuggestionScope, ArtifactTicketLink, ArtifactType,
@@ -413,6 +413,9 @@ struct Shown {
     review: ArtifactReview,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     references: Vec<ArtifactReference>,
+    /// What screens of an imported canvas ask for and do not get.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    design_missing: Option<Vec<DesignMissing>>,
 }
 
 /// The output of `suggest`, possibly edited.
@@ -582,6 +585,20 @@ fn changed_set(
     Ok(members)
 }
 
+/// What the screens of a Design ask for and do not get, by their original names.
+fn missing_parts(
+    workspace: &Workspace,
+    id: &str,
+    version: Option<&str>,
+) -> Result<Option<Vec<DesignMissing>>, Failure> {
+    Ok(
+        match workspace.artifact_design_check(&workspace.artifact(id, version)?) {
+            ArtifactDesignStatus::Ready { design } => design.missing,
+            _ => None,
+        },
+    )
+}
+
 /// A version's JSON. A Design says why its list of destinations cannot be used, or
 /// what of it is not used.
 fn saved(
@@ -589,17 +606,27 @@ fn saved(
     artifact: &Artifact,
     value: &impl Serialize,
 ) -> Result<String, Failure> {
-    let (key, said) = match workspace.artifact_design_check(artifact) {
-        ArtifactDesignStatus::Invalid { problem } => ("design_problem", problem.into()),
-        ArtifactDesignStatus::Ready { design } if !design.omitted.is_empty() => {
-            ("design_left_out", serde_json::to_value(design.omitted)?)
+    let said = match workspace.artifact_design_check(artifact) {
+        ArtifactDesignStatus::Invalid { problem } => vec![("design_problem", problem.into())],
+        ArtifactDesignStatus::Ready { design } => {
+            let mut said = Vec::new();
+            if !design.omitted.is_empty() {
+                said.push(("design_left_out", serde_json::to_value(design.omitted)?));
+            }
+            if let Some(missing) = design.missing {
+                said.push(("design_missing", serde_json::to_value(missing)?));
+            }
+            said
         }
-        ArtifactDesignStatus::None | ArtifactDesignStatus::Ready { .. } => {
-            return Ok(serde_json::to_string(value)?);
-        }
+        ArtifactDesignStatus::None => Vec::new(),
     };
+    if said.is_empty() {
+        return Ok(serde_json::to_string(value)?);
+    }
     let mut value = serde_json::to_value(value)?;
-    value[key] = said;
+    for (key, said) in said {
+        value[key] = said;
+    }
     Ok(value.to_string())
 }
 
@@ -792,6 +819,7 @@ pub fn run(
         ArtifactCommand::Show { id, version } => serde_json::to_string(&Shown {
             review: workspace.artifact_review(&id, version.as_deref())?,
             references: workspace.artifact_references(&id)?,
+            design_missing: missing_parts(workspace, &id, version.as_deref())?,
         })?,
         ArtifactCommand::List(args) => list(workspace, *args)?,
         ArtifactCommand::Archive { id } => {

@@ -9,6 +9,7 @@ mod argument_validation;
 mod artifact_command;
 mod attachment_command;
 mod board_command;
+mod claude_canvas;
 mod connector_command;
 mod design_command;
 mod design_copy;
