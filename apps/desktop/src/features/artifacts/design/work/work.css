@@ -54,11 +54,30 @@
   text-overflow: ellipsis;
   vertical-align: bottom;
 }
-.design-card {
+.design-asks {
+  width: min(620px, calc(100vw - 48px));
+  max-width: 100%;
   border-bottom: 1px solid var(--hairline);
 }
-.design-card-stop {
+/* The card is the field's own: the Chat's dock frame goes. */
+.design-asks .chat-activity {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.design-asks .chat-activity > :not(.sr-only) {
+  box-shadow: none;
+}
+.design-asks-stop {
   display: flex;
   justify-content: flex-end;
   padding: 0 8px 8px;
+}
+/* Far out, the mark takes the name's room, not the comment count's. */
+.design-canvas[data-small]
+  .design-screen-name[data-counted]:has(.design-agent) {
+  padding-right: 58px;
 }

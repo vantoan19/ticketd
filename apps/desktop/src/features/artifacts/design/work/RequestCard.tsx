@@ -19,7 +19,7 @@ export default function RequestCard({
   const answerDrafts = useSyncExternalStore(drafts.subscribe, drafts.snapshot);
   if (!job.chat) return null;
   return (
-    <div className="design-card">
+    <div className="design-asks">
       <ActivityDock
         chat={job.chat}
         requests={job.pending}
@@ -32,7 +32,7 @@ export default function RequestCard({
         }
         onLeave={() => {}}
       />
-      <div className="design-card-stop">{stop}</div>
+      <div className="design-asks-stop">{stop}</div>
     </div>
   );
 }

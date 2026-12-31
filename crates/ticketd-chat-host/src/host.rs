@@ -214,6 +214,8 @@ pub enum SendMode {
     Auto,
     /// Save to the visible queue without steering.
     Queue,
+    /// Start a turn when idle; otherwise wait in the queue until the turn ends.
+    AfterTurn,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

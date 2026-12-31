@@ -1907,7 +1907,7 @@ impl Supervisor {
                 && has_images
                 && self.images_refused(false)
                 && !model_changing
-                && (mode != SendMode::Auto
+                && (mode == SendMode::Queue
                     || !self.can_steer_input(has_images)
                     || self.linked_input_waits_for_new_turn(input.clone()).await?)
             {
@@ -1937,7 +1937,7 @@ impl Supervisor {
         }
         let chat = self.chat_id.clone();
         let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
-        let auto = mode == SendMode::Auto;
+        let auto = mode != SendMode::Queue;
         let (receipt, linked, older) = self
             .write_user_input(move |core| {
                 let (receipt, linked) = if let Some(check) = admission {
@@ -1980,7 +1980,9 @@ impl Supervisor {
             self.discard_held_direct();
             // Use the turn that is live now. A loss during the write leaves
             // the input saved for explicit recovery.
-            let steers = self.can_steer_input(has_images) && !is_slash_command(&message.text);
+            let steers = mode == SendMode::Auto
+                && self.can_steer_input(has_images)
+                && !is_slash_command(&message.text);
             self.schedule_saved(message, self.active.is_none() || steers, older);
         }
         Ok(receipt)

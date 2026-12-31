@@ -177,7 +177,8 @@ impl Chats {
                     &chat_id,
                     &input.request_id,
                     &words,
-                    SendMode::Auto,
+                    // A request made during work waits as "Next".
+                    SendMode::AfterTurn,
                     Vec::new(),
                     Vec::new(),
                 )

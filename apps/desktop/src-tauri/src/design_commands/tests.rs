@@ -1023,6 +1023,28 @@ async fn a_comment_on_its_way_is_not_sent_twice_and_a_send_taken_back_is_gone() 
 }
 
 #[tokio::test]
+async fn a_request_made_during_the_work_waits_in_the_queue() {
+    let desk = Desk::sending(Sends::Comments).await;
+    desk.running().await;
+
+    let later = desk
+        .host
+        .send_identified(
+            &desk.chat,
+            "later",
+            "Let people pay later",
+            SendMode::AfterTurn,
+            Vec::new(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+
+    let queue = desk.workspace().chat_queue(&desk.chat).unwrap();
+    assert!(queue.iter().any(|input| input.id == later.id));
+}
+
+#[tokio::test]
 async fn a_send_into_a_saved_agents_chat_is_that_agents_to_save() {
     let desk = Desk::new().await;
     desk.say_and_end("turn-1", "I would rather not.").await;
