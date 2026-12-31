@@ -946,7 +946,8 @@ impl Workspace {
             text.push_str(&format!(
                 "\n\nAnswer like this: run `ticketd design open {id}` and make the changes in the \
                  folder it names, run `ticketd design save {id}` once, then run `ticketd design \
-                 reply {id} --comment COMMENT_ID --text \"…\"` once for each comment."
+                 reply {id} --comment COMMENT_ID --text \"…\"` once for each comment. {}",
+                crate::artifacts::DESIGN_TOOL_HINT
             ));
             told.push(text);
         }

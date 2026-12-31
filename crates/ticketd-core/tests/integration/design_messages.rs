@@ -177,13 +177,15 @@ fn a_send_keeps_its_comments_through_an_edit_and_gives_no_right_after_a_restore(
     assert_eq!(requests[0].message_id, edited.id);
     assert_eq!(requests[0].state, AgentRequestState::Waiting);
     assert_eq!(requests[0].comments[0].discussion_id, comment);
-    assert!(
-        desk.workspace
-            .design_message_context(&desk.chat, &edited.id)
-            .unwrap()
-            .unwrap()
-            .contains("Make the total bigger")
-    );
+    let told = desk
+        .workspace
+        .design_message_context(&desk.chat, &edited.id)
+        .unwrap()
+        .unwrap();
+    assert!(told.contains("Make the total bigger"));
+    // An Agent with the tool saves without a question; one without runs the command.
+    assert!(told.contains("Use the `ticketd_design` tool when you have it"));
+    assert!(told.contains("else run the command"));
 
     let backup = desk.dir.path().join("backup.sqlite3");
     let restored = desk.dir.path().join("restored.sqlite3");

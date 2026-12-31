@@ -41,7 +41,22 @@ pub enum DesignCommand {
     },
 }
 
+/// The name of the Agent's tool that runs Design commands without a question for each.
+pub const DESIGN_TOOL: &str = "ticketd_design";
+
+/// Said wherever a request tells an Agent which Design command to run.
+pub(crate) const DESIGN_TOOL_HINT: &str = "Use the `ticketd_design` tool when you have it (its \
+arguments are what follows `ticketd design`); else run the command.";
+
 impl DesignCommand {
+    /// Every verb of the family, as serde knows the variants: a new command is in this
+    /// list, and so in the Agent's tool, as soon as it is added here.
+    pub fn verbs() -> &'static [&'static str] {
+        let mut verbs: &'static [&'static str] = &[];
+        let _ = Self::deserialize(VariantNames(&mut verbs));
+        verbs
+    }
+
     /// The command as the app channel carries it: the verb, then one JSON word.
     pub fn words(&self) -> Result<Vec<String>, Error> {
         match serde_json::to_value(self)? {
@@ -60,6 +75,33 @@ impl DesignCommand {
         let rest: serde_json::Value = serde_json::from_str(rest)?;
         let command = serde_json::Map::from_iter([(verb.clone(), rest)]);
         Ok(serde_json::from_value(command.into())?)
+    }
+}
+
+/// Reads the variant names serde hands a deserializer, and nothing else.
+struct VariantNames<'a>(&'a mut &'static [&'static str]);
+
+impl<'de> serde::Deserializer<'de> for VariantNames<'_> {
+    type Error = serde::de::value::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+        Err(serde::de::Error::custom("only the names are read"))
+    }
+
+    fn deserialize_enum<V: serde::de::Visitor<'de>>(
+        self,
+        _: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        *self.0 = variants;
+        self.deserialize_any(visitor)
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+        option unit unit_struct newtype_struct seq tuple tuple_struct map struct identifier
+        ignored_any
     }
 }
 
@@ -1245,6 +1287,19 @@ fn person_decides(artifact_id: &str) -> DesignSaved {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_agents_tool_knows_every_design_command_by_its_word() {
+        let verbs = DesignCommand::verbs();
+        assert!(verbs.starts_with(&["open", "save"]), "{verbs:?}");
+        assert!(verbs.contains(&"reply"), "{verbs:?}");
+        let save = DesignCommand::Save {
+            design: "a".into(),
+            note: None,
+            request_id: "r".into(),
+        };
+        assert!(verbs.contains(&save.words().unwrap()[0].as_str()));
+    }
 
     fn message(sent_to: Option<&str>, stopped: bool, answered: bool, waiting: bool) -> FromDesign {
         FromDesign {

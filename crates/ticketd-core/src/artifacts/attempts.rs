@@ -20,8 +20,9 @@ mod combine;
 mod design_commands;
 mod working_copy;
 pub use combine::{ArtifactCombined, ArtifactCombinedSave};
+pub(crate) use design_commands::DESIGN_TOOL_HINT;
 pub use design_commands::{
-    DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
+    DESIGN_TOOL, DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
     DesignSaved, DesignScreenFile, DesignVersion,
 };
 pub use working_copy::{DesignCopy, DesignCopySkip, has_design_copy};

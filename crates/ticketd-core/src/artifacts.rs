@@ -33,10 +33,11 @@ pub(crate) mod release;
 mod review;
 pub(crate) mod view;
 mod view_history;
+pub(crate) use attempts::DESIGN_TOOL_HINT;
 pub use attempts::{
     ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
-    ArtifactCombined, ArtifactCombinedSave, DesignAnswer, DesignCommand, DesignComment, DesignCopy,
+    ArtifactCombined, ArtifactCombinedSave, DESIGN_TOOL, DesignAnswer, DesignCommand, DesignComment, DesignCopy,
     DesignCopySkip, DesignOpened, DesignOutcome, DesignReplied, DesignSaved, DesignScreenFile,
     DesignVersion, NewArtifactAttempt, has_design_copy,
 };

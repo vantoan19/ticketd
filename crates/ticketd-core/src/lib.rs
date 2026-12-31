@@ -56,7 +56,7 @@ pub use artifacts::{
     MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
 pub use artifacts::{
-    DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
+    DESIGN_TOOL, DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
     DesignSaved, DesignScreenFile, DesignVersion,
 };
 pub use artifacts::{DesignCopy, DesignCopySkip, has_design_copy};
