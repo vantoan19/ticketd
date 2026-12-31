@@ -112,6 +112,10 @@ pub(crate) async fn read_contract(server: &Server) -> Result<Option<Contract>, C
 }
 
 /// `path` comes from [`Contract::record_path`].
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "a save is settled with it, T-AX809")
+)]
 pub(crate) async fn read_record(server: &Server, path: &str) -> Result<Record, ContractError> {
     let io = connect(server).await?;
     record_over(io, server.site().authority(), path).await

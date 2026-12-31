@@ -1520,6 +1520,8 @@ pub async fn restore_workspace(
     let desktop = app.clone();
     let restored = chats
         .restore(PathBuf::from(path), move |backup| {
+            // The Chats have stopped. A page that a person held outlives its Chat's Turn.
+            crate::browser_use::close_all(&desktop);
             // Sync is held off while the Workspace file is replaced, and the desktop's
             // session lets go of it.
             let _no_run = scheduler.hold();

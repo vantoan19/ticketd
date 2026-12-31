@@ -171,6 +171,10 @@ impl Proxy {
     }
 
     /// The job found out what happened to a lost save.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "a lost save is settled with it, T-AX809")
+    )]
     pub(crate) fn settle(&self) {
         self.shared.state().lost = false;
     }

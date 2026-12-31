@@ -23,16 +23,16 @@ use crate::{
     advice_commands, agent_commands, agent_memory_commands, agent_skills,
     artifact_attempt_commands, artifact_commands, artifact_organize_commands,
     artifact_view_commands, attachment_commands, automation_commands, browser_commands,
-    chat_commands, chat_drop, cli_status, codex_install_commands, codex_sign_in_commands,
-    diagnostics_commands, discussion_commands, document_commands, drive_commands, github_commands,
-    graph_commands, html_preview, inbox_commands, instruction_commands, notification_permission,
-    participation_commands, plan_commands, plan_record_commands, plugin_connector_commands,
-    plugin_folder_commands, project_commands, project_field_commands, project_status_commands,
-    proposal_commands, pull_request_refresh, quick_capture, quick_capture_prefs, restore_points,
-    review_commands, s3_commands, screen_capture, source_commands, sync_commands,
-    tag_group_organizing_commands, terminal, ticket_commands, ticket_record_commands,
-    today_commands, updates, upgrade_progress, webview_report, whiteboard_commands,
-    workspace_commands, worktree_storage_commands,
+    browser_use, chat_commands, chat_drop, cli_status, codex_install_commands,
+    codex_sign_in_commands, diagnostics_commands, discussion_commands, document_commands,
+    drive_commands, github_commands, graph_commands, html_preview, inbox_commands,
+    instruction_commands, notification_permission, participation_commands, plan_commands,
+    plan_record_commands, plugin_connector_commands, plugin_folder_commands, project_commands,
+    project_field_commands, project_status_commands, proposal_commands, pull_request_refresh,
+    quick_capture, quick_capture_prefs, restore_points, review_commands, s3_commands,
+    screen_capture, source_commands, sync_commands, tag_group_organizing_commands, terminal,
+    ticket_commands, ticket_record_commands, today_commands, updates, upgrade_progress,
+    webview_report, whiteboard_commands, workspace_commands, worktree_storage_commands,
 };
 
 const COMMAND_FAMILIES: &[CommandFamily] = &[
@@ -48,6 +48,7 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     automation_commands::COMMAND_FAMILY,
     proposal_commands::COMMAND_FAMILY,
     browser_commands::COMMAND_FAMILY,
+    browser_use::COMMAND_FAMILY,
     chat_commands::COMMAND_FAMILY,
     chat_drop::COMMAND_FAMILY,
     cli_status::COMMAND_FAMILY,
@@ -194,6 +195,12 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
             | "open_plugin_connector_browser"
             | "finish_plugin_connector_browser"
             | "cancel_plugin_connector_browser"
+            | "agent_browsers"
+            | "agent_browser_watch"
+            | "agent_browser_drawn"
+            | "agent_browser_unwatch"
+            | "agent_browser_control"
+            | "agent_browser_input"
     ) {
         return label == "main";
     }

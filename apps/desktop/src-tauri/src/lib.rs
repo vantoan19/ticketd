@@ -19,6 +19,7 @@ mod automation_runner;
 mod background_task_output;
 mod browser;
 mod browser_commands;
+mod browser_use;
 #[cfg(target_os = "linux")]
 mod chat_clipboard;
 mod chat_commands;
@@ -794,6 +795,7 @@ pub(crate) fn with_main_browser_args<'a>(
 }
 
 pub fn run() -> Result<(), tauri::Error> {
+    ticketd_browser_use::launch_if_asked();
     let started = std::time::Instant::now();
     let sync = std::sync::Arc::new(sync_scheduler::Scheduler::new(
         Box::new(open_workspace),
@@ -989,6 +991,8 @@ pub fn run() -> Result<(), tauri::Error> {
                     "could not recover unfinished connector changes"
                 );
             }
+            let agent_browsers = browser_use::start(app.handle())?;
+            tauri::Manager::manage(app, agent_browsers.clone());
             match ticketd_core::default_workspace_path() {
                 Ok(workspace_path) => {
                     let tauri::async_runtime::RuntimeHandle::Tokio(runtime_handle) =
@@ -1022,6 +1026,7 @@ pub fn run() -> Result<(), tauri::Error> {
                                 chat.chats(),
                             ),
                             advice_commands::part(terminal_registry.open_workspace_fn()),
+                            browser_use::part(agent_browsers),
                         ],
                     ) {
                         Ok(server) => {
@@ -1160,6 +1165,7 @@ pub fn run() -> Result<(), tauri::Error> {
             }
             terminal::shutdown(app);
             browser::shutdown(app);
+            browser_use::shutdown(app);
             chat_commands::shutdown(app);
             updates::install_on_quit(app);
             drop(logs);

@@ -45,6 +45,7 @@ tauri-plugin-autostart.workspace = true
 tauri-plugin-global-shortcut.workspace = true
 tauri-plugin-updater.workspace = true
 base64 = "0.22"
+ticketd-browser-use.workspace = true
 ticketd-chat-host.workspace = true
 ticketd-automation-runner.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
@@ -81,6 +82,7 @@ tempfile = "3"
 webkit2gtk = "2"
 
 [dev-dependencies]
+ticketd-browser-use = { workspace = true, features = ["desktop-bindings"] }
 ticketd-connectors = { workspace = true, features = ["desktop-bindings"] }
 ticketd-test-support = { workspace = true, features = ["chat", "workspace"] }
 tauri = { workspace = true, features = ["test"] }

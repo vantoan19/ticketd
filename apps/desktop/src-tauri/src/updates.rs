@@ -853,8 +853,14 @@ fn install(app: &AppHandle, requested_version: Option<&str>) -> Result<(), Strin
         requested_version,
         std::env::consts::OS,
         |snapshot| emit_snapshot(app, snapshot),
-        || crate::chat_commands::shutdown(app),
-        || crate::chat_commands::cancel_shutdown(app),
+        || {
+            crate::browser_use::shutdown(app);
+            crate::chat_commands::shutdown(app);
+        },
+        || {
+            crate::chat_commands::cancel_shutdown(app);
+            crate::browser_use::cancel_shutdown(app);
+        },
         |ready, restart| {
             let started = Instant::now();
             #[cfg(windows)]
