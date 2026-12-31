@@ -1,0 +1,840 @@
+//! The working copy of a Design: an attempt's files as ordinary files in an Agent's
+//! scratchpad. The attempt is the copy that counts; the folder may vanish at any time.
+//!
+//! `<scratchpad>/design-<id>/` holds the files. Beside it `design-<id>.copy.json` keeps
+//! the digests ticketd last saw saved, which tells a file the Agent changed from one that
+//! is only behind the saved work. There are no rules here about who may do what.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
+
+use super::*;
+
+const PREFIX: &str = "design-";
+const RECORD: &str = ".copy.json";
+/// The saved contents of a file that the folder holds differently.
+const SAVED: &str = ".saved";
+const FILE_LIMIT: usize = 2_000;
+/// Files whose text may name another file of the Design.
+const NAMING: [&str; 5] = ["html", "htm", "css", "js", "json"];
+/// New files of these kinds are part of the Design once a page names them.
+const ASSETS: [&str; 16] = [
+    "html", "htm", "css", "js", "json", "svg", "png", "jpg", "jpeg", "gif", "webp", "avif", "woff",
+    "woff2", "ttf", "otf",
+];
+
+/// Whether a scratchpad holds any working copy at all, without opening the Workspace.
+pub fn has_design_copy(scratchpad: &Path) -> bool {
+    fs::read_dir(scratchpad).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            name.to_str()
+                .is_some_and(|name| name.starts_with(PREFIX) && name.ends_with(RECORD))
+        })
+    })
+}
+
+/// What a fill or a take-over found and did. Names are files in `folder`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct DesignCopy {
+    pub attempt_id: String,
+    pub folder: PathBuf,
+    /// When the unfinished version last got work.
+    pub saved_at: String,
+    /// The screens that have unfinished work.
+    pub screens: Vec<String>,
+    /// Put into the folder by this fill.
+    pub restored: Vec<String>,
+    /// Saved from the folder into the unfinished version by this call.
+    pub saved: Vec<String>,
+    /// Changed both in the folder and in the saved work. Neither was overwritten.
+    pub differing: Vec<String>,
+    /// Not saved, and why.
+    pub skipped: Vec<DesignCopySkip>,
+    /// Files ticketd does not know. They stay in the folder and are not saved.
+    pub unknown: Vec<String>,
+    /// The same in plain words, for the Agent.
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DesignCopySkip {
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Record {
+    attempt: String,
+    /// Digests of the files as ticketd last saw them saved.
+    files: BTreeMap<String, String>,
+    /// Digests of files ticketd does not know, so that they count as seen.
+    #[serde(default)]
+    ignored: BTreeMap<String, String>,
+    /// Differences the Agent was told of and has not settled.
+    #[serde(default)]
+    disputed: BTreeMap<String, Dispute>,
+}
+
+/// Both sides of a difference as they were when it was reported.
+#[derive(Serialize, Deserialize)]
+struct Dispute {
+    folder: String,
+    saved: String,
+}
+
+/// One regular file of the folder, copied where nothing else writes.
+struct Found {
+    staged: PathBuf,
+    sha256: String,
+}
+
+#[derive(Default)]
+struct Scan {
+    files: BTreeMap<String, Found>,
+    folders: Vec<String>,
+    skipped: Vec<DesignCopySkip>,
+}
+
+fn skip(name: &str, reason: impl Into<String>) -> DesignCopySkip {
+    DesignCopySkip {
+        name: name.to_owned(),
+        reason: reason.into(),
+    }
+}
+
+fn extension(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .and_then(|found| found.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+/// A folder's name for one Design: its Artifact, or the attempt that will make one.
+fn key(attempt: &ArtifactAttempt) -> &str {
+    attempt.artifact_id.as_deref().unwrap_or(&attempt.id)
+}
+
+fn copy_folder(scratchpad: &Path, key: &str) -> PathBuf {
+    scratchpad.join(format!("{PREFIX}{key}"))
+}
+
+fn record_path(scratchpad: &Path, key: &str) -> PathBuf {
+    scratchpad.join(format!("{PREFIX}{key}{RECORD}"))
+}
+
+/// A record that is missing or unreadable is none: nothing is then taken as the Agent's
+/// change unless ticketd never had the file.
+fn read_copy_record(scratchpad: &Path, key: &str) -> Option<Record> {
+    let path = record_path(scratchpad, key);
+    if !fs::symlink_metadata(&path).is_ok_and(|found| found.is_file()) {
+        return None;
+    }
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+/// Put `bytes` at `folder/name`, replacing a link itself and never writing through one.
+fn put(folder: &Path, name: &str, bytes: &mut impl Read) -> io::Result<()> {
+    let mut file = tempfile::Builder::new()
+        .prefix(".ticketd-")
+        .tempfile_in(folder)?;
+    io::copy(bytes, &mut file)?;
+    file.flush()?;
+    file.persist(folder.join(name))
+        .map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn write_record(scratchpad: &Path, key: &str, record: &Record) -> Result<(), Error> {
+    let bytes = serde_json::to_vec(record)?;
+    put(
+        scratchpad,
+        &format!("{PREFIX}{key}{RECORD}"),
+        &mut bytes.as_slice(),
+    )?;
+    Ok(())
+}
+
+/// The same file, unchanged, so what was copied from it is what it held.
+fn unchanged(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
+            return false;
+        }
+    }
+    before.len() == after.len() && before.modified().ok() == after.modified().ok()
+}
+
+/// Copy one file of the folder into `staging`, without following a link.
+fn stage_copy(path: &Path, staging: &Path, name: &str, limit: u64) -> Result<Found, String> {
+    let told = |error: io::Error| format!("could not be read: {}", error.kind());
+    let listed = fs::symlink_metadata(path).map_err(told)?;
+    if !listed.is_file() {
+        return Err("is a link or not an ordinary file, so it was not followed".into());
+    }
+    if listed.len() > limit {
+        return Err(format!("is larger than the upload limit of {limit} bytes"));
+    }
+    let file = File::open(path).map_err(told)?;
+    // What was opened is what was listed: a link put there in between is refused.
+    if !unchanged(&listed, &file.metadata().map_err(told)?) {
+        return Err("changed while it was read; it is saved next time".into());
+    }
+    let staged = staging.join(name);
+    let mut copy = File::create_new(&staged).map_err(told)?;
+    io::copy(&mut (&file).take(limit + 1), &mut copy).map_err(told)?;
+    if !unchanged(&listed, &file.metadata().map_err(told)?) {
+        return Err("was being written; it is saved next time".into());
+    }
+    let mut copied = File::open(&staged).map_err(told)?;
+    let sha256 = backup_archive::digest(&mut copied).map_err(|error| error.to_string())?;
+    Ok(Found { staged, sha256 })
+}
+
+/// Whether a page or stylesheet asks for something in `folder`.
+fn names_a_file_in(texts: &[String], folder: &str) -> bool {
+    ["\"", "'", "(", "=", "./"]
+        .iter()
+        .map(|before| format!("{before}{folder}/"))
+        .any(|named| texts.iter().any(|text| text.contains(&named)))
+}
+
+/// The files of one copy. Hidden files and folders are the Agent's own.
+fn scan(folder: &Path, staging: &Path, limit: u64) -> Result<Scan, Error> {
+    let mut scan = Scan::default();
+    let mut entries = fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    if entries.len() > FILE_LIMIT {
+        return Err(invalid(format!(
+            "the working copy holds more than {FILE_LIMIT} files; remove what is not part of the Design"
+        )));
+    }
+    for entry in entries {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if name.starts_with('.') || name.ends_with(SAVED) {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            scan.folders.push(name);
+            continue;
+        }
+        if !attachments::valid_filename(&name) || name.chars().any(char::is_control) {
+            scan.skipped.push(skip(&name, "is not a plain filename"));
+            continue;
+        }
+        match stage_copy(&entry.path(), staging, &name, limit) {
+            Ok(found) => {
+                scan.files.insert(name, found);
+            }
+            Err(reason) => scan.skipped.push(skip(&name, reason)),
+        }
+    }
+    Ok(scan)
+}
+
+/// The words the Agent reads about one fill or take-over.
+fn told(copy: &DesignCopy) -> String {
+    let mut lines = Vec::new();
+    if !copy.screens.is_empty() {
+        lines.push(format!(
+            "Unfinished work, last saved {}, covers these screens: {}. Check them before you go on.",
+            copy.saved_at,
+            copy.screens.join(", ")
+        ));
+    }
+    if !copy.restored.is_empty() {
+        lines.push(format!(
+            "Put into the folder: {}.",
+            copy.restored.join(", ")
+        ));
+    }
+    if !copy.saved.is_empty() {
+        lines.push(format!(
+            "Saved from the folder into the unfinished version: {}.",
+            copy.saved.join(", ")
+        ));
+    }
+    if !copy.differing.is_empty() {
+        lines.push(format!(
+            "The folder and the saved work differ in {}. Nothing was overwritten: the saved \
+             contents are beside each as NAME{SAVED}. Neither is saved until you change NAME, \
+             remove NAME{SAVED} to keep yours, or hand its screen over by name.",
+            copy.differing.join(", ")
+        ));
+    }
+    if !copy.skipped.is_empty() {
+        let skipped: Vec<String> = copy
+            .skipped
+            .iter()
+            .map(|skipped| format!("{} {}", skipped.name, skipped.reason))
+            .collect();
+        lines.push(format!("Not saved: {}.", skipped.join("; ")));
+    }
+    if !copy.unknown.is_empty() {
+        lines.push(format!(
+            "Kept in the folder and not part of the Design: {}.",
+            copy.unknown.join(", ")
+        ));
+    }
+    lines.join(" ")
+}
+
+fn delivered_screens(design: &ArtifactDesign, delivered: &HashSet<String>) -> Vec<String> {
+    design
+        .screens
+        .iter()
+        .filter(|screen| delivered.contains(&screen.id))
+        .map(|screen| screen.id.clone())
+        .collect()
+}
+
+/// The saved contents by name: the starting version under what the attempt holds.
+fn saved_members<'a>(
+    base: Option<&'a ArtifactVersion>,
+    held: &'a [ArtifactMember],
+) -> BTreeMap<&'a str, &'a ArtifactMember> {
+    base.map_or(&[][..], |version| &version.members)
+        .iter()
+        .chain(held)
+        .map(|member| (member.name.as_str(), member))
+        .collect()
+}
+
+impl Workspace {
+    /// Put the saved contents beside a file that differs from them, and remember both, so
+    /// that nothing is saved over either until the Agent settles it.
+    fn dispute(
+        &self,
+        folder: &Path,
+        member: &ArtifactMember,
+        found: &str,
+        record: &mut Record,
+    ) -> Result<(), Error> {
+        put(
+            folder,
+            &format!("{}{SAVED}", member.name),
+            &mut self.open_attempt_member(member)?,
+        )?;
+        record.disputed.insert(
+            member.name.clone(),
+            Dispute {
+                folder: found.to_owned(),
+                saved: member.sha256.clone(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Fill, or fill again, the working copy of one unfinished Design attempt in an
+    /// Agent's scratchpad. What the folder holds that is not saved is saved first, and
+    /// no file the Agent changed is overwritten. No version is made.
+    pub fn fill_design_copy(
+        &mut self,
+        attempt_id: &str,
+        scratchpad: &Path,
+    ) -> Result<DesignCopy, Error> {
+        let record = read_record(&self.connection, attempt_id)?;
+        require_open(&record.attempt)?;
+        if record.design.is_none() {
+            return Err(invalid("only a Design has a working copy"));
+        }
+        let key = key(&record.attempt).to_owned();
+        // What another attempt on this Design left in the folder stays with that one.
+        if let Some(other) = read_copy_record(scratchpad, &key)
+            && other.attempt != attempt_id
+            && read_record(&self.connection, &other.attempt).is_ok()
+        {
+            self.take_over_design_copy(&other.attempt, scratchpad, &[])?;
+        }
+        let mut copy = self.take_over_design_copy(attempt_id, scratchpad, &[])?;
+        let folder = copy_folder(scratchpad, &key);
+        match fs::symlink_metadata(&folder) {
+            Ok(found) if !found.is_dir() => {
+                fs::remove_file(&folder).or_else(|_| fs::remove_dir(&folder))?;
+            }
+            _ => {}
+        }
+        fs::create_dir_all(&folder)?;
+
+        let _files = self.attachment_backup_lock()?;
+        let record = read_record(&self.connection, attempt_id)?;
+        let base = self.attempt_base(&record.attempt)?;
+        let held = files(&self.connection, attempt_id)?;
+        let mut kept = read_copy_record(scratchpad, &key).unwrap_or_default();
+        if kept.attempt != attempt_id {
+            // Differences with another attempt's work are not this one's.
+            kept.disputed.clear();
+        }
+        kept.attempt = attempt_id.to_owned();
+        if let Some(design) = &record.design {
+            copy.screens =
+                delivered_screens(design, &delivered_parts(&self.connection, attempt_id)?);
+        }
+        for (name, member) in saved_members(base.as_ref(), &held) {
+            let path = folder.join(name);
+            let replace = match fs::symlink_metadata(&path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+                Err(error) => return Err(error.into()),
+                Ok(found) if !found.is_file() => {
+                    if !copy.skipped.iter().any(|skipped| skipped.name == name) {
+                        copy.skipped.push(skip(
+                            name,
+                            "is a link or not an ordinary file, so it was not followed",
+                        ));
+                    }
+                    continue;
+                }
+                Ok(_) => {
+                    let found = path_digest(&path);
+                    if found.as_ref() == Some(&member.sha256) {
+                        false
+                    } else if found.is_some()
+                        && found.as_ref() == kept.files.get(name)
+                        && !kept.disputed.contains_key(name)
+                    {
+                        // Behind the saved work and untouched since.
+                        true
+                    } else {
+                        if !kept.disputed.contains_key(name) {
+                            let found = found.unwrap_or_default();
+                            self.dispute(&folder, member, &found, &mut kept)?;
+                        }
+                        if !copy.differing.iter().any(|differing| differing == name) {
+                            copy.differing.push(name.to_owned());
+                        }
+                        continue;
+                    }
+                }
+            };
+            if replace {
+                put(&folder, name, &mut self.open_attempt_member(member)?)?;
+                copy.restored.push(name.to_owned());
+            }
+            kept.disputed.remove(name);
+            kept.files.insert(name.to_owned(), member.sha256.clone());
+        }
+        write_record(scratchpad, &key, &kept)?;
+        copy.folder = folder;
+        copy.note = told(&copy);
+        Ok(copy)
+    }
+
+    /// Save what changed in the working copy into the unfinished version, and also hand
+    /// over the screens in `hand_over` as they are. The attempt keeps its state: a
+    /// stopped one stays stopped. Every caller that saves a folder comes here.
+    pub fn take_over_design_copy(
+        &mut self,
+        attempt_id: &str,
+        scratchpad: &Path,
+        hand_over: &[String],
+    ) -> Result<DesignCopy, Error> {
+        let _files = self.attachment_backup_lock()?;
+        let record = read_record(&self.connection, attempt_id)?;
+        let key = key(&record.attempt).to_owned();
+        let folder = copy_folder(scratchpad, &key);
+        let mut copy = DesignCopy {
+            attempt_id: attempt_id.to_owned(),
+            folder: folder.clone(),
+            saved_at: record.attempt.last_activity_at.clone(),
+            ..DesignCopy::default()
+        };
+        let Some(mut design) = record.design.clone() else {
+            return Ok(copy);
+        };
+        if let Some(unknown) = hand_over
+            .iter()
+            .find(|id| !design.screens.iter().any(|screen| screen.id == **id))
+        {
+            return Err(invalid(format!("the Design plans no screen '{unknown}'")));
+        }
+        let kept = read_copy_record(scratchpad, &key);
+        // A finished attempt takes nothing, and a folder filled from another is its own.
+        if record.attempt.state == ArtifactAttemptState::Finished
+            || kept.as_ref().is_some_and(|kept| kept.attempt != attempt_id)
+            || !fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir())
+        {
+            return Ok(copy);
+        }
+        let mut kept = kept.unwrap_or_else(|| Record {
+            attempt: attempt_id.to_owned(),
+            ..Record::default()
+        });
+        let base = self.attempt_base(&record.attempt)?;
+        let held = files(&self.connection, attempt_id)?;
+        let saved = saved_members(base.as_ref(), &held);
+        let staging = TempDir::new()?;
+        let mut scan = scan(&folder, staging.path(), self.attachment_upload_limit()?)?;
+        copy.skipped = std::mem::take(&mut scan.skipped);
+
+        // Only the Agent's change: not what is saved already, not what is only behind,
+        // and not a difference, which the files below report.
+        let only_the_agent_changed = |name: &str, found: &Found, kept: &Record| {
+            saved.get(name).is_some_and(|member| {
+                member.sha256 != found.sha256 && kept.files.get(name) == Some(&member.sha256)
+            })
+        };
+        // A new list of screens decides which files are pages.
+        let mut relisted = false;
+        if let Some(found) = scan.files.get(ARTIFACT_DESIGN_MEMBER)
+            && only_the_agent_changed(ARTIFACT_DESIGN_MEMBER, found, &kept)
+        {
+            let mut bytes = Vec::new();
+            File::open(&found.staged)?
+                .take(design::MANIFEST_BYTES + 1)
+                .read_to_end(&mut bytes)?;
+            // A screen the list would lose takes its handed-over page along, so a
+            // list with a bad screen, state or flow changes nothing until mended.
+            let parsed = design::parse(&bytes, None, &Default::default()).and_then(|next| {
+                let lost = next.omitted.iter().find(|omission| {
+                    omission.left_out
+                        && matches!(
+                            omission.list,
+                            design::DesignList::Screens
+                                | design::DesignList::States
+                                | design::DesignList::Flows
+                        )
+                });
+                match lost {
+                    Some(lost) => Err(invalid(format!("{} {}", lost.problem, lost.fix))),
+                    None => Ok(next),
+                }
+            });
+            match parsed {
+                Ok(next) if bytes.len() as u64 <= design::MANIFEST_BYTES => {
+                    design = next;
+                    relisted = true;
+                }
+                result => {
+                    let reason = result.err().map_or_else(
+                        || "is larger than 256 KiB".into(),
+                        |error| error.to_string(),
+                    );
+                    copy.skipped.push(skip(ARTIFACT_DESIGN_MEMBER, reason));
+                    scan.files.remove(ARTIFACT_DESIGN_MEMBER);
+                }
+            }
+        }
+        let pages: BTreeSet<&str> = design
+            .screens
+            .iter()
+            .map(|screen| screen.destination.file.as_str())
+            .collect();
+        let texts: Vec<String> = scan
+            .files
+            .iter()
+            .filter(|(name, _)| NAMING.contains(&extension(name).as_str()))
+            .filter_map(|(_, found)| fs::read_to_string(&found.staged).ok())
+            .collect();
+
+        for named in &scan.folders {
+            if names_a_file_in(&texts, named) {
+                copy.skipped.push(skip(
+                    &format!("{named}/"),
+                    "is a folder that a page names: files of a Design lie beside the pages",
+                ));
+            }
+        }
+
+        // Handing a screen over by name settles a difference in its page and in the
+        // files every screen shares.
+        let asked_pages: BTreeSet<&str> = design
+            .screens
+            .iter()
+            .filter(|screen| hand_over.contains(&screen.id))
+            .map(|screen| screen.destination.file.as_str())
+            .collect();
+        // A file the Agent removed is no longer a difference.
+        kept.disputed.retain(|name, _| {
+            scan.files.contains_key(name)
+                || copy.skipped.iter().any(|skipped| skipped.name == *name)
+        });
+
+        let mut changed: BTreeSet<&str> = BTreeSet::new();
+        for (name, found) in &scan.files {
+            let member = saved.get(name.as_str());
+            if member.is_some_and(|member| member.sha256 == found.sha256) {
+                kept.files.insert(name.clone(), found.sha256.clone());
+                kept.disputed.remove(name);
+                continue;
+            }
+            if let (Some(member), Some(dispute)) = (member, kept.disputed.get(name)) {
+                let handed_over = !asked_pages.is_empty()
+                    && (asked_pages.contains(name.as_str()) || !pages.contains(name.as_str()));
+                let beside = folder.join(format!("{name}{SAVED}"));
+                // Saved work that moved again is shown before anything counts.
+                let settled = dispute.saved == member.sha256
+                    && (dispute.folder != found.sha256
+                        || handed_over
+                        || fs::symlink_metadata(beside)
+                            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound));
+                if settled {
+                    kept.disputed.remove(name);
+                    changed.insert(name);
+                } else {
+                    if dispute.saved != member.sha256 {
+                        self.dispute(&folder, member, &found.sha256, &mut kept)?;
+                    }
+                    copy.differing.push(name.clone());
+                }
+                continue;
+            }
+            let last = kept.files.get(name);
+            if last == Some(&found.sha256) {
+                // The Agent did not touch it; the saved work moved on.
+                continue;
+            }
+            if let Some(member) = member {
+                if last == Some(&member.sha256) {
+                    changed.insert(name);
+                } else {
+                    self.dispute(&folder, member, &found.sha256, &mut kept)?;
+                    copy.differing.push(name.clone());
+                }
+            } else if pages.contains(name.as_str())
+                || ASSETS.contains(&extension(name).as_str())
+                    && texts.iter().any(|text| text.contains(name.as_str()))
+            {
+                changed.insert(name);
+            } else {
+                kept.ignored.insert(name.clone(), found.sha256.clone());
+                copy.unknown.push(name.clone());
+            }
+        }
+
+        let has = |name: &str| changed.contains(name) || saved.contains_key(name);
+        let shared: BTreeSet<&str> = saved
+            .keys()
+            .copied()
+            .chain(changed.iter().copied())
+            .filter(|name| *name != ARTIFACT_DESIGN_MEMBER && !pages.contains(name))
+            .collect();
+        let delivered = delivered_parts(&self.connection, attempt_id)?;
+        let mut parts: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for screen in &design.screens {
+            let page = screen.destination.file.as_str();
+            let asked = hand_over.contains(&screen.id) && !delivered.contains(&screen.id);
+            if has(page) && (asked || changed.contains(page)) {
+                let names = parts.entry(&screen.id).or_default();
+                names.insert(page);
+                names.extend(&shared);
+            }
+        }
+        // A changed file that no screen opens, such as a stylesheet.
+        let loose: BTreeSet<&str> = changed
+            .iter()
+            .copied()
+            .filter(|name| shared.contains(name))
+            .collect();
+        if !loose.is_empty() {
+            parts.entry(COUNTED_PART).or_default().extend(loose);
+        }
+
+        if !parts.is_empty() || relisted {
+            let root = self.attachment_directory()?;
+            let mut names: BTreeSet<&str> = parts.values().flatten().copied().collect();
+            if relisted {
+                names.insert(ARTIFACT_DESIGN_MEMBER);
+            }
+            let mut incoming = Vec::with_capacity(names.len());
+            for name in names {
+                incoming.push(
+                    match (changed.contains(name) || relisted && name == ARTIFACT_DESIGN_MEMBER)
+                        .then(|| scan.files.get(name))
+                        .flatten()
+                    {
+                        Some(found) => {
+                            let role = saved.get(name).map_or_else(
+                                || {
+                                    if matches!(extension(name).as_str(), "html" | "htm") {
+                                        "page".to_owned()
+                                    } else {
+                                        "asset".to_owned()
+                                    }
+                                },
+                                |member| member.role.clone(),
+                            );
+                            let member = NewArtifactMember {
+                                name: Some(name.to_owned()),
+                                role,
+                                source: ArtifactSource::Path(found.staged.clone()),
+                            };
+                            self.hold(&root, &member, &held, base.as_ref())?
+                        }
+                        None => Incoming {
+                            member: (*saved.get(name).ok_or_else(|| {
+                                invalid(format!("the unfinished version holds no '{name}'"))
+                            })?)
+                            .clone(),
+                            folder: None,
+                            existing: false,
+                        },
+                    },
+                );
+            }
+            let mut published = Vec::new();
+            let written = write_scope::run(&self.connection, |tx| {
+                let now = read_record(tx, attempt_id)?;
+                require_open(&now.attempt)?;
+                let mut moved = false;
+                for next in &incoming {
+                    moved |= Self::keep(tx, &root, attempt_id, next, &mut published)?;
+                }
+                if moved {
+                    attachments::sync_directory(&root)?;
+                }
+                if relisted {
+                    tx.execute(
+                        "UPDATE artifact_attempts SET design = ?2, total = NULL WHERE id = ?1",
+                        params![attempt_id, serde_json::to_string(&design)?],
+                    )?;
+                    for gone in delivered_parts(tx, attempt_id)? {
+                        if gone != COUNTED_PART
+                            && !design.screens.iter().any(|screen| screen.id == gone)
+                        {
+                            tx.execute(
+                                "DELETE FROM artifact_attempt_parts WHERE attempt_id=?1 AND part=?2",
+                                params![attempt_id, gone],
+                            )?;
+                        }
+                    }
+                }
+                for (part, names) in &parts {
+                    for name in names {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO artifact_attempt_parts(attempt_id, part, name)
+                             VALUES (?1, ?2, ?3)",
+                            params![attempt_id, part, name],
+                        )?;
+                    }
+                }
+                // Stopped work stays stopped; only work being written counts as activity.
+                tx.execute(
+                    "UPDATE artifact_attempts
+                     SET last_activity_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE id = ?1 AND state = 'writing'",
+                    [attempt_id],
+                )?;
+                Ok::<_, Error>(read_record(tx, attempt_id)?.attempt.last_activity_at)
+            });
+            match written {
+                Ok(at) => copy.saved_at = at,
+                Err(error) => {
+                    for folder in published {
+                        if let Err(error) = fs::remove_dir_all(folder) {
+                            tracing::warn!(%error, "Could not remove an unsaved attempt file");
+                        }
+                    }
+                    return Err(error);
+                }
+            }
+            self.drop_folders(&root, held.iter().map(|member| member.file_id.clone()));
+        }
+        for name in &changed {
+            if let Some(found) = scan.files.get(*name) {
+                kept.files.insert((*name).to_owned(), found.sha256.clone());
+            }
+            copy.saved.push((*name).to_owned());
+        }
+        write_record(scratchpad, &key, &kept)?;
+        copy.screens = delivered_screens(&design, &delivered_parts(&self.connection, attempt_id)?);
+        copy.note = told(&copy);
+        Ok(copy)
+    }
+
+    /// The attempts that have a working copy in this scratchpad and can still take work.
+    fn design_copies(&self, scratchpad: &Path) -> Vec<(String, Record)> {
+        let Ok(entries) = fs::read_dir(scratchpad) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let key = name.to_str()?.strip_prefix(PREFIX)?.strip_suffix(RECORD)?;
+                let record = read_copy_record(scratchpad, key)?;
+                let attempt = read_record(&self.connection, &record.attempt).ok()?.attempt;
+                (attempt.state != ArtifactAttemptState::Finished && self::key(&attempt) == key)
+                    .then(|| (key.to_owned(), record))
+            })
+            .collect()
+    }
+
+    /// Take every working copy of a scratchpad over, as at the end of a turn. One that
+    /// cannot be saved stays in its folder and does not stop the others.
+    pub fn take_over_design_copies(&mut self, scratchpad: &Path) {
+        for (_, record) in self.design_copies(scratchpad) {
+            if let Err(error) = self.take_over_design_copy(&record.attempt, scratchpad, &[]) {
+                tracing::warn!(
+                    attempt_id = record.attempt,
+                    error_kind = error.kind().code(),
+                    "could not save a working copy"
+                );
+            }
+        }
+    }
+
+    /// Whether a working copy holds something that is saved nowhere else.
+    pub fn design_copies_hold_unsaved_work(&self, scratchpad: &Path) -> bool {
+        self.design_copies(scratchpad).iter().any(|(key, record)| {
+            let Ok(entries) = fs::read_dir(copy_folder(scratchpad, key)) else {
+                // Cleared already, or unreadable: then removing it could lose work.
+                return copy_folder(scratchpad, key).exists();
+            };
+            entries.flatten().any(|entry| {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    return false;
+                };
+                if name.starts_with('.') || name.ends_with(SAVED) {
+                    return false;
+                }
+                if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                    return false;
+                }
+                let found = path_digest(&entry.path());
+                found.is_none()
+                    || record.disputed.contains_key(name)
+                    || found.as_ref() != record.files.get(name)
+                        && found.as_ref() != record.ignored.get(name)
+            })
+        })
+    }
+
+    /// What a Chat's Agent is told about the Design work it left unfinished.
+    pub fn design_copy_reminder(&self, chat_id: &str) -> Result<Option<String>, Error> {
+        let mut lines = Vec::new();
+        for attempt in self.artifact_attempts(None)? {
+            if attempt.chat_id.as_deref() != Some(chat_id)
+                || attempt.artifact_type != ArtifactType::Design
+                || attempt.done == 0
+            {
+                continue;
+            }
+            let screens: Vec<String> = self
+                .artifact_attempt(&attempt.id)?
+                .parts
+                .into_iter()
+                .filter(|part| part.delivered)
+                .map(|part| part.screen.id)
+                .collect();
+            lines.push(format!(
+                "Design work of this Chat is saved and unfinished: attempt {id}, screens {screens}, \
+                 last saved {at}. To go on, run `ticketd artifact attempt continue {id}`: it puts \
+                 your copy back in your scratchpad. Check those screens before you change more.",
+                id = attempt.id,
+                screens = screens.join(", "),
+                at = attempt.last_activity_at,
+            ));
+        }
+        Ok((!lines.is_empty()).then(|| lines.join("\n")))
+    }
+}

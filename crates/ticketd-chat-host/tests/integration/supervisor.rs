@@ -30,11 +30,12 @@ use ticketd_chat_host::{
     SettingOption, SettingOutcome, StartSettings,
 };
 use ticketd_core::{
-    AgentChanges, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
-    CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision,
-    ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord,
-    ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState,
-    Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
+    AgentChanges, ArtifactAttemptTarget, ArtifactType, AutomationAgentSettings,
+    AutomationAgentTools, AutomationDefinition, CHAT_TOOL_OUTPUT_LIMIT, Chat,
+    ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision, ChatInteractionState, ChatItem,
+    ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord, ChatRole, ChatSessionOrigin,
+    ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState, Error, NewArtifactAttempt,
+    NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
 };
 use ticketd_test_support::chat::{
     FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
@@ -4220,6 +4221,76 @@ async fn a_cleared_scratchpad_is_made_again_and_goes_with_its_chat() {
 
     f.host.trash(&f.chat.id).await.unwrap();
     assert!(!folder.exists());
+}
+
+/// A Design attempt of one screen whose working copy is in `folder`.
+fn design_copy_in(core: &mut Workspace, folder: &std::path::Path, dir: &std::path::Path) -> String {
+    let manifest = dir.join("ticketd-design.json");
+    std::fs::write(
+        &manifest,
+        r#"{"screens":[{"id":"bag","title":"Bag","size":{"width":390,"height":844},"file":"bag.html"}]}"#,
+    )
+    .unwrap();
+    let attempt = core
+        .start_artifact_attempt(
+            "attempt",
+            NewArtifactAttempt {
+                target: ArtifactAttemptTarget::New {
+                    title: "Checkout".into(),
+                    summary: None,
+                    artifact_type: ArtifactType::Design,
+                },
+                design: Some(manifest),
+                unit: None,
+                total: None,
+                primary: None,
+                note: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    core.fill_design_copy(&attempt.id, folder).unwrap();
+    attempt.id
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stopped_turn_and_a_trashed_chat_save_the_working_copy_first() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("draw it").await;
+    f.wait_for_submissions(1).await;
+    let folder = f.fake.opens()[0].scratchpad.clone().unwrap();
+    let id = design_copy_in(&mut f.core(), &folder, f._dir.path());
+    let copy = folder.join(format!("design-{id}"));
+    std::fs::write(copy.join("bag.html"), "<p>bag</p>").unwrap();
+
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-1"),
+        outcome: TurnOutcome::Interrupted,
+        submissions: Vec::new(),
+    })
+    .await;
+    // The folder is read off the async threads, which the paused clock does not wait for.
+    let mut done = 0;
+    for _ in 0..1_000 {
+        done = f.core().artifact_attempt(&id).unwrap().attempt.done;
+        if done == 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(done, 1);
+
+    // What was written since is saved before the folder goes with its Chat.
+    std::fs::write(copy.join("bag.html"), "<p>bag, last words</p>").unwrap();
+    f.host.trash(&f.chat.id).await.unwrap();
+    assert!(!folder.exists());
+    let core = f.core();
+    let (_, preview) = core.open_artifact_attempt_html_preview(&id).unwrap();
+    assert_eq!(
+        preview.read(&core, "bag.html").unwrap().bytes,
+        b"<p>bag, last words</p>"
+    );
 }
 
 #[tokio::test(start_paused = true)]

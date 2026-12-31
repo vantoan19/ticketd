@@ -54,6 +54,7 @@ pub use artifacts::{
     ArtifactViewApproval, ArtifactViewFile, ArtifactViewLink, ArtifactViewPin, ArtifactViewVersion,
     MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
+pub use artifacts::{DesignCopy, DesignCopySkip, has_design_copy};
 pub use office::{
     Deck, DeckCrop, DeckFill, DeckLine, DeckParagraph, DeckPicture, DeckRun, DeckShape, DeckSlide,
     DeckStop, DeckText, PresentationContent, Sheet, SpreadsheetContent, read_presentation,
@@ -431,10 +432,10 @@ pub use chats::{
     ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
     ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWorkflowGuideView, ChatWriteCredit,
     CliChatLinkResult, CliChatLinksResult, CodexAccount, FolderChat, NewBranchChat, NewChat,
-    PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable, RewrittenNote, SelectedChatFile,
-    SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction, TicketWorkAttempt,
-    TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits, TicketWritingAgent,
-    sub_agent_title,
+    PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable, RewrittenNote, SCRATCHPAD_VARIABLE,
+    SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction,
+    TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits,
+    TicketWritingAgent, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};

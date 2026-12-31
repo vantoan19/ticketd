@@ -207,7 +207,9 @@ pub(crate) fn instruction(target: &ChangeTarget) -> String {
                  `{version_id}`. Read it with `ticketd artifact show {id} --version {version_id}`, \
                  then save the complete result in this turn with `ticketd artifact revise {id} \
                  --expect {version_id}`. Only that save answers the request, and it answers it \
-                 once. Keep `--expect {version_id}` even if a newer version is current: your \
+                 once. For a Design, `ticketd artifact attempt start --artifact {id} --expect \
+                 {version_id}` puts its files in your scratchpad to work on, and `ticketd artifact \
+                 attempt finish` of that attempt is the save. Keep `--expect {version_id}` even if a newer version is current: your \
                  save is then kept aside for the person to decide. If the saved Files already \
                  contain the change, run the same command without changing them; no version is \
                  added. If you cannot make the change, say why and save nothing."

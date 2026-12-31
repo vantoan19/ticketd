@@ -140,6 +140,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Design page**, **section** and **note** order a large **Design** on its canvas. A page holds part of the screens, a section is a titled group of screens in reading order, and a note is short plain text beside them. All three are part of an **Artifact version**.
 
+**Working copy** is the files of a **Design** attempt as ordinary files in one Chat's Agent scratchpad. ticketd saves what changes there into the attempt; the folder itself keeps nothing.
+
 **Design picture** is a still picture of one screen of one **Artifact version**, taken on this computer and kept there as a cache. It stands in wherever the screen is not running.
 
 **Version note** is one optional line saved with an **Artifact version**, saying what it changes. It never changes.

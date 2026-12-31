@@ -224,12 +224,6 @@ export function DesignBoard({
     if (at) report.current?.(at);
   }, [at]);
 
-  // The keys work at once when nothing else holds them.
-  useEffect(() => {
-    if (document.activeElement === document.body)
-      root?.focus({ preventScroll: true });
-  }, [root]);
-
   useBackLayer(!!here, camera.allScreens);
   useBackLayer(!!play, stop);
   useBackLayer(commenting, leaveComment);
@@ -397,6 +391,14 @@ export function DesignBoard({
       setSlow(false);
     };
   }, [waiting]);
+
+  // The keys work whenever nothing else holds them: at first, and after a
+  // panel, the notice or Play took the focused control with it.
+  const playingNow = !!play;
+  useEffect(() => {
+    if (document.activeElement === document.body)
+      root?.focus({ preventScroll: true });
+  }, [root, searchOpen, playingNow, quiet]);
 
   const goAll = () => {
     stop();

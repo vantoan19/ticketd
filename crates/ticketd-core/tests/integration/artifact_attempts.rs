@@ -468,6 +468,101 @@ fn a_restored_workspace_keeps_the_screens_and_calls_the_attempt_unfinished() {
 }
 
 #[test]
+fn a_working_copy_is_kept_in_backups_without_the_right_to_save_and_left_out_of_exports() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    let scratchpad = desk.dir.path().join("scratchpad");
+    let copy = workspace.fill_design_copy(&id, &scratchpad).unwrap();
+    assert!(!workspace.design_copies_hold_unsaved_work(&scratchpad));
+    fs::write(copy.folder.join("s1.html"), "<p>drawn in the copy</p>").unwrap();
+    assert!(workspace.design_copies_hold_unsaved_work(&scratchpad));
+
+    // As at the end of a turn.
+    workspace.take_over_design_copies(&scratchpad);
+    assert!(!workspace.design_copies_hold_unsaved_work(&scratchpad));
+    assert_eq!(read(&workspace, &id).done, 1);
+
+    // Sync and export hold no unfinished work.
+    let export = workspace.export().unwrap().to_string();
+    assert!(!export.contains(&id), "{export}");
+
+    let backup = desk.dir.path().join("backup.sqlite3");
+    workspace.backup(&backup).unwrap();
+    let target = desk.dir.path().join("copy/workspace.sqlite3");
+    fs::create_dir(target.parent().unwrap()).unwrap();
+    Workspace::restore(&target, &backup).unwrap();
+    let mut restored = Workspace::open(target).unwrap();
+    let (_, session) = restored.open_artifact_attempt_html_preview(&id).unwrap();
+    assert_eq!(
+        session.read(&restored, "s1.html").unwrap().bytes,
+        b"<p>drawn in the copy</p>"
+    );
+    assert!(finish(&mut restored, &id).is_err());
+    assert_eq!(restored.artifact(&artifact.id, None).unwrap(), artifact);
+}
+
+#[test]
+fn an_open_difference_counts_as_unsaved_and_shows_the_newest_saved_work() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    let (first, second) = (
+        desk.dir.path().join("first"),
+        desk.dir.path().join("second"),
+    );
+    let one = workspace.fill_design_copy(&id, &first).unwrap().folder;
+    let two = workspace.fill_design_copy(&id, &second).unwrap().folder;
+    let mut draw = |folder: &Path, scratchpad: &Path, text: &str| {
+        fs::write(folder.join("s1.html"), text).unwrap();
+        workspace.take_over_design_copies(scratchpad);
+    };
+    draw(&one, &first, "first");
+    draw(&two, &second, "second");
+    draw(&one, &first, "first again");
+
+    // As at the end of a turn, twice, with nothing done in between.
+    workspace.take_over_design_copies(&second);
+    workspace.take_over_design_copies(&second);
+
+    assert_eq!(fs::read_to_string(two.join("s1.html")).unwrap(), "second");
+    assert_eq!(
+        fs::read_to_string(two.join("s1.html.saved")).unwrap(),
+        "first again"
+    );
+    assert!(workspace.design_copies_hold_unsaved_work(&second));
+    let (_, preview) = workspace.open_artifact_attempt_html_preview(&id).unwrap();
+    assert_eq!(
+        preview.read(&workspace, "s1.html").unwrap().bytes,
+        b"first again"
+    );
+}
+
+#[test]
+fn a_bad_screen_in_the_working_copys_list_drops_no_handed_over_screen() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    desk.add(&mut workspace, &id, 1).unwrap();
+    let scratchpad = desk.dir.path().join("scratch");
+    let folder = workspace
+        .fill_design_copy(&id, &scratchpad)
+        .unwrap()
+        .folder;
+    let list = folder.join("ticketd-design.json");
+    let broken = fs::read_to_string(&list)
+        .unwrap()
+        .replace(r#""title":"Screen 1","#, "");
+    fs::write(&list, broken).unwrap();
+
+    let copy = workspace
+        .take_over_design_copy(&id, &scratchpad, &[])
+        .unwrap();
+
+    assert_eq!(copy.skipped.len(), 1, "{:?}", copy.skipped);
+    assert_eq!(copy.skipped[0].name, "ticketd-design.json");
+    let attempt = read(&workspace, &id);
+    assert_eq!((attempt.planned, attempt.done), (SCREENS as u32, 1));
+}
+
+#[test]
 fn the_library_lists_an_attempt_by_the_query_its_artifact_matches() {
     let (desk, mut workspace, artifact) = Desk::new();
     let id = desk.eight(&mut workspace, &artifact);

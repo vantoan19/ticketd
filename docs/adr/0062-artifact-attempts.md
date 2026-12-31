@@ -31,3 +31,12 @@ activity when an attempt is read, so no timer has to run.
 - A preview of an attempt authorizes exactly the members delivered when it opens
   (ADR 0066); a later screen needs a new session.
 - An attempt cannot be continued on another desktop.
+
+## Amendment, 31 December 2026: working copies
+
+An Agent in a Chat may change a Design as files in its scratchpad (ADR 0079). The
+attempt stays the copy that counts. One core function saves the folder into it, also
+while the attempt is unfinished, without changing its state, so a stop keeps the work
+and grants nothing. What ticketd last saw saved is noted beside the folder, not in
+the Workspace: losing it can only make ticketd report a difference instead of taking
+a file.

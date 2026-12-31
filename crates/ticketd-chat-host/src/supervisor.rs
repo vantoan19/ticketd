@@ -983,6 +983,10 @@ impl Supervisor {
                         } else {
                             self.stop_runtime(why).await
                         };
+                        // The app may be closing: wait, but not forever.
+                        if let Some(saving) = self.keep_design_copies() {
+                            let _ = timeout(CLOSE_TIMEOUT, saving).await;
+                        }
                         if self.saving() {
                             let _ = self.wait_for_save_bounded().await;
                         }
@@ -1599,6 +1603,20 @@ impl Supervisor {
             Command::BeforeNextNoteWrite(hook) => self.journal.before_note_write = Some(hook),
             Command::Shutdown(..) => {}
         }
+    }
+
+    /// Saves what this Chat's working copies of Designs hold into their unfinished
+    /// versions, off the async threads. `None` when it has none.
+    fn keep_design_copies(&self) -> Option<tokio::task::JoinHandle<()>> {
+        let folder = crate::scratchpad::with_design_copy(&self.chat_id)?;
+        let open = self.open_workspace.clone();
+        Some(tokio::task::spawn_blocking(move || match open() {
+            Ok(mut core) => core.take_over_design_copies(&folder),
+            Err(error) => tracing::warn!(
+                error_kind = error.kind().code(),
+                "could not save the working copies"
+            ),
+        }))
     }
 
     /// Reads the ticketd context again for the live session. Without one there is nothing
@@ -3062,7 +3080,7 @@ impl Supervisor {
             async move {
                 let ordinary_chat = request.unattended.is_none();
                 let admission_fut = tokio::task::spawn_blocking(move || {
-                    let workspace = open_workspace()?;
+                    let mut workspace = open_workspace()?;
                     if workspace.chat_worktree_id(&admission_chat.id)?.is_some()
                         && !workspace.chat_execution_folder_available(&admission_chat)?
                     {
@@ -3112,6 +3130,8 @@ impl Supervisor {
                     let task_runs = workspace
                         .chat_background_task_runs(&admission_chat.id)
                         .unwrap_or_default();
+                    // After a restart the folder may hold work nobody saved yet.
+                    crate::scratchpad::keep_work(&mut workspace, &admission_chat.id);
                     crate::scratchpad::sweep(&workspace);
                     let scratchpad = may_use_scratchpad
                         .then(|| crate::scratchpad::ensure(&workspace, &admission_chat.id))
@@ -3585,6 +3605,7 @@ impl Supervisor {
                 && !self.setting_on_its_way());
         self.keep_unanswered_permission();
         self.record(Vec::new());
+        drop(self.keep_design_copies());
         let taken_runtime = self.runtime.take();
         if taken_runtime.is_some() {
             self.bump_all_live_revisions();
@@ -5751,6 +5772,8 @@ impl Supervisor {
                 } else {
                     self.settle_turn_steers("the turn ended", &turn, true);
                 }
+                // Completed, stopped, failed or at a limit: the folder is saved.
+                drop(self.keep_design_copies());
                 if is_active {
                     // A sub-agent in the foreground ended with its turn. When the person
                     // stopped the turn, every sub-agent still running was stopped with it.

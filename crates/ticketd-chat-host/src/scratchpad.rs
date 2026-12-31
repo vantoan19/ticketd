@@ -15,10 +15,10 @@ use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use ticketd_core::{FailureKind, Workspace};
+use ticketd_core::{FailureKind, SCRATCHPAD_VARIABLE, Workspace};
 
 /// Holds the folder's path for the commands an Agent runs.
-pub(crate) const VARIABLE: &str = "TICKETD_SCRATCHPAD";
+pub(crate) const VARIABLE: &str = SCRATCHPAD_VARIABLE;
 
 /// A folder nothing was written in for this long is removed.
 const QUIET: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -125,27 +125,44 @@ fn private_folder(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the folder holds work that is saved nowhere else, which keeps it from
-/// being removed. Temporary files are not work. T-AX740 answers here for the working
-/// copy of a Design.
-fn holds_unsaved_work(_folder: &Path) -> bool {
-    false
+/// The Chat's folder, if ticketd made one and it is still there.
+pub(crate) fn find(chat_id: &str) -> Option<PathBuf> {
+    let root = root().ok()?;
+    let folder = folder_in(&root, chat_id).ok()?;
+    let real = fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir());
+    (real && folder.with_extension(MARKER).exists() && private_folder(&root).is_ok())
+        .then_some(folder)
 }
 
-/// Removes the Chat's folder, with its Chat.
-pub(crate) fn remove(chat_id: &str) {
-    if let Ok(root) = root() {
-        remove_in(&root, chat_id);
+/// Saves what the Chat's working copies of Designs hold, as at the end of a turn.
+pub(crate) fn keep_work(core: &mut Workspace, chat_id: &str) {
+    if let Some(folder) = find(chat_id) {
+        core.take_over_design_copies(&folder);
     }
 }
 
-fn remove_in(root: &Path, chat_id: &str) {
+/// The Chat's folder, when it holds a working copy of a Design.
+pub(crate) fn with_design_copy(chat_id: &str) -> Option<PathBuf> {
+    find(chat_id).filter(|folder| ticketd_core::has_design_copy(folder))
+}
+
+/// Removes the Chat's folder, with its Chat, unless it holds work saved nowhere else.
+/// Temporary files are not work; the working copy of a Design is.
+pub(crate) fn remove(core: &Workspace, chat_id: &str) {
+    if let Ok(root) = root() {
+        remove_in(&root, chat_id, &|folder| {
+            core.design_copies_hold_unsaved_work(folder)
+        });
+    }
+}
+
+fn remove_in(root: &Path, chat_id: &str, unsaved: &dyn Fn(&Path) -> bool) {
     let Ok(folder) = folder_in(root, chat_id) else {
         return;
     };
     let marker = folder.with_extension(MARKER);
     // Only what ticketd made, and only through a root that is still its own.
-    if !marker.exists() || private_folder(root).is_err() || holds_unsaved_work(&folder) {
+    if !marker.exists() || private_folder(root).is_err() || unsaved(&folder) {
         return;
     }
     let removed = match fs::symlink_metadata(&folder) {
@@ -171,15 +188,25 @@ pub(crate) fn sweep(core: &Workspace) {
     let (Ok(root), Ok(workspace)) = (root(), core.attachment_workspace_id()) else {
         return;
     };
-    sweep_in(&root, &workspace, SystemTime::now(), |chat_id| {
-        match core.chat(chat_id) {
+    sweep_in(
+        &root,
+        &workspace,
+        SystemTime::now(),
+        |chat_id| match core.chat(chat_id) {
             Ok(chat) => chat.trashed,
             Err(error) => error.kind() == FailureKind::NotFound,
-        }
-    });
+        },
+        &|folder| core.design_copies_hold_unsaved_work(folder),
+    );
 }
 
-fn sweep_in(root: &Path, workspace: &str, now: SystemTime, gone: impl Fn(&str) -> bool) {
+fn sweep_in(
+    root: &Path,
+    workspace: &str,
+    now: SystemTime,
+    gone: impl Fn(&str) -> bool,
+    unsaved: &dyn Fn(&Path) -> bool,
+) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
@@ -199,7 +226,7 @@ fn sweep_in(root: &Path, workspace: &str, now: SystemTime, gone: impl Fn(&str) -
             || !(changed_since(&marker, cutoff)
                 || changed_since(&marker.with_extension(""), cutoff))
         {
-            remove_in(root, chat_id);
+            remove_in(root, chat_id, unsaved);
         }
     }
 }
@@ -368,18 +395,27 @@ mod tests {
         let other = root.join("someone-elses");
         fs::create_dir(&other).unwrap();
 
-        sweep_in(&root, "mine", later(6), |_| false);
+        sweep_in(&root, "mine", later(6), |_| false, &|_| false);
         assert!(folder.is_dir(), "six quiet days are not seven");
         // Another Workspace does not know this Chat.
-        sweep_in(&root, "theirs", later(0), |_| true);
+        sweep_in(&root, "theirs", later(0), |_| true, &|_| false);
         assert!(folder.is_dir());
-        sweep_in(&root, "mine", later(0), |_| true);
+        sweep_in(&root, "mine", later(0), |_| true, &|_| false);
         assert!(!folder.exists(), "its Chat is gone");
 
         let folder = ensure_in(&root, CHAT, "mine").unwrap();
-        sweep_in(&root, "theirs", later(8), |_| false);
+        sweep_in(&root, "theirs", later(8), |_| false, &|_| false);
         assert!(!folder.exists(), "quiet for more than seven days");
         assert!(other.is_dir());
+    }
+
+    #[test]
+    fn a_folder_with_unsaved_work_stays() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        let folder = ensure_in(&root, CHAT, "mine").unwrap();
+        sweep_in(&root, "mine", later(8), |_| true, &|_| true);
+        assert!(folder.is_dir());
     }
 
     #[test]
@@ -389,7 +425,7 @@ mod tests {
         let folder = ensure_in(&root, CHAT, "mine").unwrap();
         let file = fs::File::create(folder.join("draft")).unwrap();
         file.set_modified(later(5)).unwrap();
-        sweep_in(&root, "mine", later(8), |_| false);
+        sweep_in(&root, "mine", later(8), |_| false, &|_| false);
         assert!(folder.is_dir());
     }
 
