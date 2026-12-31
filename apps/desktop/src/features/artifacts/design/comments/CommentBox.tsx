@@ -19,6 +19,7 @@ export type BoxSide = {
 };
 
 export function CommentBox({
+  inSheet,
   name,
   draft,
   at,
@@ -32,6 +33,7 @@ export function CommentBox({
   onDelete,
   onClose,
 }: {
+  inSheet: boolean;
   /** What the part is called, such as "Pay button". */
   name: string;
   draft: Draft;
@@ -75,7 +77,8 @@ export function CommentBox({
       className="design-box"
       data-float=""
       data-box-part=""
-      data-keep-size=""
+      // A sheet is not on the canvas, so it has no size to keep.
+      data-keep-size={inSheet ? undefined : ""}
       data-side-x={side.x}
       data-side-y={side.y}
       style={{ left: at.x, top: at.y }}

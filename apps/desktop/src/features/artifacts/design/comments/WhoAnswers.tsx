@@ -27,7 +27,7 @@ export function AnswererMark({
   agentId: string | null;
   name: string;
 }) {
-  const agents = useAgents();
+  const agents = useAgents(!!agentId);
   const agent = agentId && agents?.find((each) => each.id === agentId);
   return agent ? (
     <AgentFace agent={agent} size={18} />

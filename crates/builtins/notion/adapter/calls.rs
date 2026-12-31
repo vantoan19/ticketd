@@ -812,6 +812,7 @@ fn update(input: Input) -> Result<PreparedChange, ReadError> {
         action: UPDATE_ACTION.into(),
         comparison: Some(ComparisonSource {
             snapshot_fields: Vec::new(),
+            names_only: false,
             tool: comparison_tool(UPDATE)
                 .ok_or_else(comparison_missing)?
                 .into(),
