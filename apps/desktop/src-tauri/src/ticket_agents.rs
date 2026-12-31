@@ -20,15 +20,14 @@ use std::sync::Arc;
 use serde::Serialize;
 use ticketd_chat_host::{Activity, ChatLive};
 use ticketd_core::{
-    TurnHarnesses,
     Chat, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLinkKind, ChatOwner,
     ChatSnapshot, ChatSubAgent, ChatSubAgentState, ChatToolState, TicketWorkAttempt,
-    TicketWorkState, TicketWorkWorker, TicketWritingAgent, Workspace,
+    TicketWorkState, TicketWorkWorker, TicketWritingAgent, TurnHarnesses, Workspace,
 };
 
 use crate::chat_view::{
-    Item, Summary, Tracker, harness_name, items, main_agent_model, retention, running_words, sub_agent_harness,
-    sub_agent_model,
+    Item, Summary, Tracker, harness_name, items, main_agent_model, retention, running_words,
+    sub_agent_harness, sub_agent_model,
 };
 use crate::chats::{Outcome, SUMMARY_ITEMS, live_requests_outside};
 
@@ -144,9 +143,12 @@ impl Facts {
         let harnesses = self.harnesses();
         let harness = match sub_agent {
             Some(record) => sub_agent_harness(&harnesses, record, chat),
-            None => chat.active_turn.as_ref().map_or(chat.harness.as_str(), |turn| {
-                harnesses.of(Some(&turn.id), turn.position, &chat.harness)
-            }),
+            None => chat
+                .active_turn
+                .as_ref()
+                .map_or(chat.harness.as_str(), |turn| {
+                    harnesses.of(Some(&turn.id), turn.position, &chat.harness)
+                }),
         };
         let (started_at, model, title, doing) = match sub_agent {
             None => (

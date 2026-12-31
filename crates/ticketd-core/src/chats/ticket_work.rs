@@ -335,13 +335,8 @@ fn record(
         )
         .optional()?;
     let harness = harness.as_deref().unwrap_or(&chat.harness);
-    let activity = activities::add_with_work_action(
-        scope,
-        ticket_id,
-        &brief,
-        Some(harness),
-        Some(action),
-    )?;
+    let activity =
+        activities::add_with_work_action(scope, ticket_id, &brief, Some(harness), Some(action))?;
     // Keep the established worker on the ordinary Activity receipt. A stored
     // tool ID resolves exact credit even when a different kind of write in an
     // overlapping shell Step could otherwise match this Activity.

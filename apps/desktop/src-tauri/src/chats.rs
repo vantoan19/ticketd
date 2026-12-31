@@ -6936,7 +6936,11 @@ impl Chats {
             .into_iter()
             .find(|task| task.id == task_id)
             .ok_or_else(|| stale("This background task no longer exists."))?;
-        Ok((task, chat.harness))
+        let harness = workspace
+            .chat_turn_harnesses(chat_id)?
+            .of(task.turn_id.as_deref(), task.position, &chat.harness)
+            .to_owned();
+        Ok((task, harness))
     }
 
     /// One read of a task's log: the text ticketd stored, or for a Claude Code task that
@@ -7858,7 +7862,8 @@ impl Chats {
                     .chat_steps_for_report(chat_id, &tool)?
                     .iter()
                     .flat_map(|step| {
-                        let harness = harnesses.of(step.turn_id.as_deref(), step.position, &chat.harness);
+                        let harness =
+                            harnesses.of(step.turn_id.as_deref(), step.position, &chat.harness);
                         ticketd_chat_host::read_tool_patches(harness, step)
                     })
                     .collect()

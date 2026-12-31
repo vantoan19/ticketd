@@ -3611,7 +3611,12 @@ pub(crate) fn observe(
                     "UPDATE chat_turns SET native_session_id = ?2
                      WHERE chat_id = ?1 AND harness = ?3 AND native_session_id IS NULL
                        AND id IN (SELECT value FROM json_each(?4))",
-                    params![chat_id, native_session_id, harness, serde_json::to_string(turns)?],
+                    params![
+                        chat_id,
+                        native_session_id,
+                        harness,
+                        serde_json::to_string(turns)?
+                    ],
                 )?;
             }
             record_session(connection, chat_id, native_session_id, *origin, &harness)
@@ -4729,9 +4734,8 @@ impl Workspace {
             if chat.trashed {
                 return Ok(HashMap::new());
             }
-            let can_branch = |harness: &str| {
-                crate::harnesses::descriptor(harness).filter(|d| d.can_branch)
-            };
+            let can_branch =
+                |harness: &str| crate::harnesses::descriptor(harness).filter(|d| d.can_branch);
             let fresh_pos: Option<i64> = connection.query_row(
                 "SELECT MAX(position) FROM chat_sessions WHERE chat_id = ?1 AND origin = 'fresh_session'",
                 [chat_id],
@@ -4770,22 +4774,23 @@ impl Workspace {
                   WHERE chat_id = ?1 AND harness = ?2 AND (?3 IS NULL OR native_session_id = ?3)
                   ORDER BY position DESC LIMIT 1",
             )?;
-            let mut home = |harness: &str, session: Option<&str>| -> Result<ChatBranchHome, Error> {
-                let stored: Option<Option<String>> = account_stmt
-                    .query_row(params![chat_id, harness, session], |row| row.get(0))
-                    .optional()?;
-                let codex_account = match stored {
-                    Some(stored) => stored
-                        .map(|account| serde_json::from_str(&account))
-                        .transpose()?,
-                    None if harness == chat.harness => chat.codex_account.clone(),
-                    None => None,
+            let mut home =
+                |harness: &str, session: Option<&str>| -> Result<ChatBranchHome, Error> {
+                    let stored: Option<Option<String>> = account_stmt
+                        .query_row(params![chat_id, harness, session], |row| row.get(0))
+                        .optional()?;
+                    let codex_account = match stored {
+                        Some(stored) => stored
+                            .map(|account| serde_json::from_str(&account))
+                            .transpose()?,
+                        None if harness == chat.harness => chat.codex_account.clone(),
+                        None => None,
+                    };
+                    Ok(ChatBranchHome {
+                        harness: harness.to_owned(),
+                        codex_account,
+                    })
                 };
-                Ok(ChatBranchHome {
-                    harness: harness.to_owned(),
-                    codex_account,
-                })
-            };
             let turn_by_id: HashMap<&str, &TurnPoint> =
                 turns.iter().map(|turn| (turn.id.as_str(), turn)).collect();
             let mut prev_by_turn: HashMap<&str, Option<&TurnPoint>> = HashMap::new();

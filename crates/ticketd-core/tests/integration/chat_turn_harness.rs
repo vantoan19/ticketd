@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use ticketd_core::{
-    ChatBranchHome, ChatBranchTarget, ChatItem, CodexAccount, ChatObservation, ChatSessionOrigin, ChatSubmissionIntent,
-    ChatTurnState, NewChat, Workspace,
+    ChatBranchHome, ChatBranchTarget, ChatItem, ChatObservation, ChatSessionOrigin,
+    ChatSubmissionIntent, ChatTurnState, CodexAccount, NewChat, Workspace,
 };
 
 fn on(harness: &str) -> ChatBranchHome {
@@ -215,11 +215,11 @@ fn something_outside_a_turn_belongs_to_the_harness_of_the_last_turn_before_it() 
 fn a_journal_entry_saved_by_an_older_version_is_applied_with_the_chats_harness() {
     let mut f = Fixture::new();
     let turn: ChatObservation = serde_json::from_value(serde_json::json!({
-        "kind": "turn_started", "turn_id": "old", "native_turn_id": "t", "origin": null
+        "observation": "turn_started", "turn_id": "old", "native_turn_id": "t", "origin": null
     }))
     .unwrap();
     let identified: ChatObservation = serde_json::from_value(serde_json::json!({
-        "kind": "session_identified", "native_session_id": "thread-1", "origin": "new"
+        "observation": "session_identified", "native_session_id": "thread-1", "origin": "new"
     }))
     .unwrap();
     f.observe(vec![turn, identified]);

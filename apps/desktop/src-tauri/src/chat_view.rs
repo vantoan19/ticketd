@@ -16,13 +16,12 @@ use ticketd_chat_host::{
 pub use ticketd_core::SubAgentLinkedTicket;
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
 use ticketd_core::{
-    TurnHarnesses,
     BackgroundTaskState, BackgroundTaskStopper, Chat, ChatAgentChange, ChatAttachment,
     ChatBackgroundTask, ChatDelivery, ChatInputStanding, ChatInteraction, ChatInteractionKind,
     ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatOwner, ChatRole,
     ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
     ChatSubmissionIntent, ChatSuggestion, ChatTool, ChatToolState, ChatTurn, ChatTurnStarter,
-    ChatTurnState, SuggestedTicket,
+    ChatTurnState, SuggestedTicket, TurnHarnesses,
 };
 
 use crate::background_task_output;
@@ -1606,12 +1605,7 @@ impl Tracker {
     }
 
     /// The Harness that did what stands at `position` of the Chat's history.
-    fn harness_at<'a>(
-        &'a self,
-        turn_id: Option<&str>,
-        position: i64,
-        chat: &'a Chat,
-    ) -> &'a str {
+    fn harness_at<'a>(&'a self, turn_id: Option<&str>, position: i64, chat: &'a Chat) -> &'a str {
         self.harnesses.of(turn_id, position, &chat.harness)
     }
 
@@ -3318,10 +3312,7 @@ fn steps_while(
         .collect::<Vec<_>>()
         .join("\n\n");
         return vec![Step {
-            target: format!(
-                "ticketd gave {} this Chat's context",
-                harness_name(harness)
-            ),
+            target: format!("ticketd gave {} this Chat's context", harness_name(harness)),
             targets: Vec::new(),
             result: None,
             output: Some(output),
@@ -3578,13 +3569,13 @@ pub fn item(
                     home_folder().as_deref(),
                     running,
                 )
-                    .into_iter()
-                    .map(|step| Step {
-                        decision: tracker.decided().get(&tool.id).cloned(),
-                        awaiting: tracker.awaits(&tool.id),
-                        ..step
-                    })
-                    .collect(),
+                .into_iter()
+                .map(|step| Step {
+                    decision: tracker.decided().get(&tool.id).cloned(),
+                    awaiting: tracker.awaits(&tool.id),
+                    ..step
+                })
+                .collect(),
                 turn_id: Some(run_id(native_id, run)),
                 owner: Some(native_id.clone()),
             }
@@ -4100,8 +4091,7 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
         origin: None,
     });
     if run.state == ChatSubAgentState::Failed {
-        let harness =
-            harness_name(tracker.harness_at(run.turn_id.as_deref(), run.position, chat));
+        let harness = harness_name(tracker.harness_at(run.turn_id.as_deref(), run.position, chat));
         items.push(Item::Marker {
             id: format!("{this_run}:end"),
             at: run
@@ -8767,7 +8757,10 @@ mod tests {
         tracker.steps_unread_before = Some(12);
         let waiting = &tracker.sub_agent_views(&chat, &live)[0];
         assert_eq!((waiting.steps_count, waiting.files_changed), (None, None));
-        tracker.include_older_steps(OlderSteps::read(vec![first], &chat, &TurnHarnesses::default()), Some(12));
+        tracker.include_older_steps(
+            OlderSteps::read(vec![first], &chat, &TurnHarnesses::default()),
+            Some(12),
+        );
         let agent = &tracker.sub_agent_views(&chat, &live)[0];
         assert_eq!(agent.current_step.as_deref(), Some("Reading src/limit.rs"));
         assert_eq!(agent.steps_count, Some(4));

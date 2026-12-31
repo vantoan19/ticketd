@@ -83,6 +83,17 @@ fn moved_chat() -> (tempfile::TempDir, ChatSnapshot) {
                     command: Some("npm test".into()),
                     output_file: Some("/work/log".into()),
                 },
+                ChatObservation::BackgroundTaskEnded {
+                    native_id: "watch".into(),
+                    run_id: None,
+                    state: BackgroundTaskState::Completed,
+                    stopped_by: None,
+                    stop_reason: None,
+                    summary: None,
+                    detail: None,
+                    exit_code: Some(0),
+                    output_file: None,
+                },
                 TurnEnding::ContactLost(Some("pipe closed".into())).observation("first".into()),
                 started("second"),
                 TurnEnding::Failed {
@@ -126,21 +137,22 @@ fn each_part_of_the_history_is_read_and_named_by_the_harness_that_did_it() {
     assert_eq!(steps[0]["target"], "ticketd gave Codex this Chat's context");
     // Only Codex's reader knows this record as a file edit.
     assert_eq!(steps[1]["kind"], "edit");
-    let said: Vec<&str> = rows.iter().filter_map(|row| row["message"].as_str()).collect();
-    assert!(said.contains(&"Continued in a fresh Codex session."), "{said:?}");
+    let said: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| row["message"].as_str())
+        .collect();
+    assert!(
+        said.contains(&"Continued in a fresh Codex session."),
+        "{said:?}"
+    );
     assert!(
         said.iter()
             .any(|message| message.starts_with("Contact with Codex was lost")),
         "{said:?}"
     );
 
-    let state = serde_json::to_value(chat_state(
-        chat,
-        &live,
-        &tracker,
-        &Surroundings::default(),
-    ))
-    .unwrap();
+    let state =
+        serde_json::to_value(chat_state(chat, &live, &tracker, &Surroundings::default())).unwrap();
     assert_eq!(state["harness"]["name"], "Claude Code");
     let problem = state["problem"]["title"].as_str().unwrap();
     assert!(problem.starts_with("Codex "), "{problem}");
@@ -148,7 +160,10 @@ fn each_part_of_the_history_is_read_and_named_by_the_harness_that_did_it() {
     // Codex cannot resume a sub-agent and names no log file; Claude Code does both.
     let sub_agent = serde_json::to_value(tracker.sub_agent_views(chat, &live)).unwrap();
     assert_eq!(sub_agent[0]["capabilities"]["resume"], false);
-    assert_ne!(snapshot.background_tasks[0].state, BackgroundTaskState::Running);
+    assert_ne!(
+        snapshot.background_tasks[0].state,
+        BackgroundTaskState::Running
+    );
     let tasks = serde_json::to_value(tracker.background_task_views(chat)).unwrap();
     assert_eq!(tasks[0]["output_source"], "none");
 }
