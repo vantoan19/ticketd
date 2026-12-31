@@ -86,3 +86,33 @@ impl SnapshotStamp {
         Ok(false)
     }
 }
+
+/// What tells that a retained file checked earlier is still the one at its path. Unlike
+/// [`SnapshotStamp`] it holds no handle, so a preview of many files blocks nothing, and it
+/// ignores the change time, which a restore point moves by linking a kept file.
+#[derive(PartialEq, Eq)]
+pub(super) struct FileStamp {
+    length: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64),
+    #[cfg(windows)]
+    identity: fs_id::FileID,
+}
+
+impl FileStamp {
+    pub(super) fn read(file: &File) -> std::io::Result<Self> {
+        let metadata = file.metadata()?;
+        Ok(Self {
+            length: metadata.len(),
+            modified: metadata.modified()?,
+            #[cfg(unix)]
+            identity: {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.dev(), metadata.ino())
+            },
+            #[cfg(windows)]
+            identity: fs_id::FileID::new(file)?,
+        })
+    }
+}

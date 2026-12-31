@@ -8,8 +8,8 @@ use super::{
     authorize_attachment, connection_permit,
 };
 use ticketd_core::{
-    ArtifactSource, ArtifactType, AttachmentHtmlBundle, AttachmentHtmlPreview, NewArtifact,
-    NewArtifactMember, PreviewStatus, Workspace,
+    ArtifactRevision, ArtifactSource, ArtifactType, AttachmentHtmlBundle, AttachmentHtmlPreview,
+    NewArtifact, NewArtifactMember, PreviewStatus, Workspace,
 };
 
 const FIRST: &[u8] = b"\xEF\xBB\xBF<!-- header -->\n<!DOCTYPE html><main>First report</main>";
@@ -48,6 +48,7 @@ async fn external_links_require_a_live_preview() {
                             unreachable!("link authorization does not read attachments")
                         }),
                         available: std::sync::Arc::new(|| Ok(())),
+                        ended: std::sync::Arc::new(|| false),
                     },
                 )))
             },
@@ -985,6 +986,7 @@ async fn a_preview_held_before_delivery_obeys_workspace_file_and_session_revocat
                     let held = super::PreviewSource {
                         read: held,
                         available: std::sync::Arc::new(|| Ok(())),
+                        ended: source.ended,
                     };
                     Ok(AttachmentHtmlPreview::Session((manifest, held)))
                 },
@@ -1125,6 +1127,286 @@ async fn a_damaged_zip_marker_store_leaves_file_recovery_usable() {
         fetch(&fresh, "GET", &asset(&fresh), "").await.1,
         b"only while authorized"
     );
+}
+
+/// Saves a Design of one page and two assets, each in its own File.
+fn saved_design(dir: &std::path::Path, workspace: &mut Workspace) -> ticketd_core::Artifact {
+    let members = [
+        ("index.html", FIRST),
+        ("app.js", b"export const ready = true;".as_slice()),
+        ("style.css", b"main { color: navy }".as_slice()),
+    ]
+    .map(|(name, contents)| {
+        let path = dir.join(name);
+        std::fs::write(&path, contents).unwrap();
+        NewArtifactMember {
+            name: None,
+            role: "part".into(),
+            source: ArtifactSource::Path(path),
+        }
+    });
+    workspace
+        .save_artifact(
+            "save",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: members.into(),
+                primary: Some("index.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap()
+}
+
+// Its timings are printed on every system (.config/nextest.toml).
+#[tokio::test]
+async fn pages_load_while_another_part_of_ticketd_holds_a_long_write() {
+    use std::time::{Duration, Instant};
+
+    const HELD: Duration = Duration::from_secs(3);
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let saved = saved_design(dir.path(), &mut workspace);
+    drop(workspace);
+    let host = PreviewHost::default();
+    let session = open_version(&host, &db, &saved.id, &saved.version.id).await;
+    let load = |name: &'static str| {
+        let session = &session;
+        async move {
+            let started = Instant::now();
+            let target = format!("/p/{}/{name}", session.token);
+            let (headers, _) = fetch(session, "GET", &target, IFRAME_NAVIGATION).await;
+            assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"), "{headers}");
+            assert!(
+                headers.contains("Cache-Control: private, max-age=1800\r\n"),
+                "{headers}"
+            );
+            (name, started.elapsed())
+        }
+    };
+    let pages = || async {
+        let (page, script, style) =
+            tokio::join!(load("index.html"), load("app.js"), load("style.css"));
+        [page, script, style]
+    };
+    let idle = pages().await;
+
+    let writer = rusqlite::Connection::open(&db).unwrap();
+    writer
+        .execute_batch("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE")
+        .unwrap();
+    let held = tokio::task::spawn_blocking(move || {
+        std::thread::sleep(HELD);
+        writer.execute_batch("COMMIT").unwrap();
+    });
+    let during = pages().await;
+    held.await.unwrap();
+
+    println!("PAGE-LOAD idle: {idle:?}");
+    println!("PAGE-LOAD while a write was held for {HELD:?}: {during:?}");
+    for (name, took) in during {
+        assert!(
+            took < HELD / 2,
+            "{name} waited for the write; idle {idle:?}, held {during:?}"
+        );
+    }
+}
+
+const REMOVAL: &str = "TICKETD_PREVIEW_REMOVAL";
+
+/// Releases a version and quarantines one of its Files in another process.
+fn remove_from_another_process(removal: &[&str; 4]) {
+    let test = format!(
+        "{}::a_removal_stops_a_design_page_in_the_middle_of_its_request",
+        module_path!().split_once("::").unwrap().1
+    );
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test.as_str(), "--exact", "--nocapture"])
+        .env(REMOVAL, removal.join("\n"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+fn release_and_quarantine(db: &str, artifact: &str, version: &str, file: &str) {
+    let mut workspace = Workspace::open(db).unwrap();
+    workspace
+        .release_artifact_versions("release", artifact, &[version.to_owned()], None)
+        .unwrap();
+    workspace.quarantine_attachment(file).unwrap();
+}
+
+#[tokio::test]
+async fn a_removal_stops_a_design_page_in_the_middle_of_its_request() {
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::oneshot;
+
+    // The other process: this same test, told what to remove.
+    if let Ok(removal) = std::env::var(REMOVAL) {
+        let [db, artifact, version, file] = removal.lines().collect::<Vec<_>>()[..] else {
+            panic!("{removal}");
+        };
+        return release_and_quarantine(db, artifact, version, file);
+    }
+
+    for change in [
+        "quarantine in another process",
+        "quarantine and restore",
+        "purge",
+        "revision expiry",
+        "Workspace restore",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&db).unwrap();
+        // A File of its own, whose kept revision can expire once nothing holds it.
+        let page = workspace
+            .import_attachment_bytes("page", "index.html", FIRST, |_, _| true)
+            .unwrap();
+        let first = workspace
+            .save_artifact(
+                "save",
+                NewArtifact {
+                    title: "Checkout".into(),
+                    summary: None,
+                    artifact_type: ArtifactType::Design,
+                    members: vec![NewArtifactMember {
+                        name: Some("index.html".into()),
+                        role: "part".into(),
+                        source: ArtifactSource::File {
+                            id: page.id.clone(),
+                            revision: None,
+                        },
+                    }],
+                    primary: Some("index.html".into()),
+                    agent: None,
+                    alternative_of: None,
+                    note: None,
+                },
+            )
+            .unwrap();
+        let replacement = dir.path().join("index.html");
+        std::fs::write(&replacement, SECOND).unwrap();
+        workspace
+            .update_attachment_content(&page.id, &replacement, None)
+            .unwrap();
+        workspace
+            .revise_artifact(
+                "revise",
+                &first.id,
+                ArtifactRevision {
+                    expected_version_id: first.version.id.clone(),
+                    members: vec![NewArtifactMember {
+                        name: Some("index.html".into()),
+                        role: "part".into(),
+                        source: ArtifactSource::Path(replacement),
+                    }],
+                    primary: None,
+                    agent: None,
+                    note: None,
+                },
+            )
+            .unwrap();
+        let backup = dir.path().join("before.ticketd-backup");
+        workspace.backup(&backup).unwrap();
+
+        let open_db = db.clone();
+        let (artifact, version) = (first.id.clone(), first.version.id.clone());
+        let (read_finished, finished_read) = oneshot::channel();
+        let (resume_delivery, delivery_resumed) = oneshot::channel();
+        let held_once = Mutex::new(Some((read_finished, delivery_resumed)));
+        let held_once = Arc::new(held_once);
+        let host = PreviewHost::default();
+        let session = host
+            .open_with_network(
+                move || {
+                    let AttachmentHtmlPreview::Session((manifest, source)) = authorize_artifact(
+                        move || Workspace::open(&open_db).map(Box::new),
+                        &artifact,
+                        &version,
+                    )?
+                    else {
+                        panic!("the version should open a live session");
+                    };
+                    let read = source.read.clone();
+                    let held = super::PreviewSource {
+                        read: Arc::new(move |path: &str| {
+                            let payload = (read)(path)?;
+                            let hold = held_once.lock().unwrap().take();
+                            if let Some((ready, resume)) = hold {
+                                ready.send(()).unwrap();
+                                resume.blocking_recv().unwrap();
+                            }
+                            Ok(payload)
+                        }),
+                        ..source
+                    };
+                    Ok(AttachmentHtmlPreview::Session((manifest, held)))
+                },
+                "tauri://localhost".into(),
+                Network::None,
+            )
+            .await
+            .map(expect_session)
+            .unwrap();
+        let target = path(&session.token);
+        let fetched = fetch(&session, "GET", &target, "");
+        let remove = async {
+            tokio::time::timeout(super::REQUEST_TIMEOUT, finished_read)
+                .await
+                .unwrap()
+                .unwrap();
+            let removal = [db.to_str().unwrap(), &first.id, &first.version.id, &page.id];
+            match change {
+                "quarantine in another process" => remove_from_another_process(&removal),
+                "revision expiry" => {
+                    workspace
+                        .release_artifact_versions(
+                            "release",
+                            &first.id,
+                            std::slice::from_ref(&first.version.id),
+                            None,
+                        )
+                        .unwrap();
+                    workspace
+                        .expire_attachment_revisions(None, Some("2099-01-01T00:00:00Z"))
+                        .unwrap();
+                }
+                "Workspace restore" => {
+                    drop(workspace);
+                    Workspace::restore(&db, &backup).unwrap();
+                }
+                _ => {
+                    release_and_quarantine(removal[0], removal[1], removal[2], removal[3]);
+                    if change == "purge" {
+                        workspace.purge_attachment(&page.id).unwrap();
+                    } else {
+                        workspace.restore_attachment(&page.id).unwrap();
+                    }
+                }
+            }
+            resume_delivery.send(()).unwrap();
+        };
+        let ((headers, payload), ()) = tokio::join!(fetched, remove);
+        assert!(
+            headers.starts_with("HTTP/1.1 404 Not Found\r\n"),
+            "{change}: {headers}"
+        );
+        assert!(payload.is_empty(), "{change}");
+        // The address answers nothing from then on, and the viewer is told so.
+        let (headers, payload) = fetch(&session, "GET", &target, IFRAME_NAVIGATION).await;
+        assert!(
+            headers.starts_with("HTTP/1.1 404 Not Found\r\n"),
+            "{change}: {headers}"
+        );
+        assert!(payload.is_empty(), "{change}");
+        assert!(!host.renew(&session.token).await, "{change}");
+    }
 }
 
 #[tokio::test]

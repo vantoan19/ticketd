@@ -43,6 +43,7 @@ import {
   previewPageBase,
   previewPageUrl,
 } from "./html-preview-session";
+import { useOnWorkspaceChange } from "@/lib/workspace-change";
 import { stepZoom } from "./pdf-layout";
 
 // Wait for the local response and first layout, without waiting on authored assets.
@@ -221,9 +222,14 @@ function HtmlReport({
   const keepToken = session?.token;
   // A preview the desktop ended is opened again, at the same page.
   const reopen = useEffectEvent(() => renewPage());
+  const kept = useRef<ReturnType<typeof keepPreviewAlive>>(undefined);
   useEffect(() => {
-    if (keepToken) return keepPreviewAlive(keepToken, () => reopen());
+    if (!keepToken) return;
+    kept.current = keepPreviewAlive(keepToken, () => reopen());
+    return kept.current;
   }, [keepToken]);
+  // A removed File ends its preview, so ask as soon as anything changed.
+  useOnWorkspaceChange(() => kept.current?.check());
   const start = manifest
     ? decodeURIComponent(
         new URL(manifest.url).pathname.slice(previewPageBase(manifest).length),

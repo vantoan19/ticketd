@@ -2,6 +2,7 @@ import { useContext, useState } from "react";
 import { ArtifactFilePreview } from "./ArtifactFilePreview";
 import { keepPlace, lastPlace } from "./last-place";
 import { MissingFilesNotice } from "./MissingFiles";
+import { RemovedArtifact } from "./RemovedArtifact";
 import { primaryFile } from "./primary-file";
 import { MissingFilesContext, missingIn } from "./use-missing-files";
 import { artifactViewers, type ArtifactViewerProps } from "./viewers";
@@ -28,10 +29,18 @@ function OpenedStage(props: ArtifactViewerProps) {
 }
 
 /** Opens at the place a link names, else where this version was left. */
-export function ArtifactStage(props: ArtifactViewerProps) {
-  const { view, entry } = props;
+export function ArtifactStage(
+  props: ArtifactViewerProps & { onBack?: (() => void) | undefined },
+) {
+  const { view, entry, onBack } = props;
   const files = useContext(MissingFilesContext);
   const missing = missingIn(view);
+  // Removed is final: nothing of the Design is drawn, and nothing offers a retry.
+  if (
+    view.artifact_type === "design" &&
+    view.files.some((file) => file.removed)
+  )
+    return <RemovedArtifact title={view.title} onBack={onBack} />;
   // A Design shows the screens it has; any other type is its primary File.
   const nothing =
     view.artifact_type === "design"
