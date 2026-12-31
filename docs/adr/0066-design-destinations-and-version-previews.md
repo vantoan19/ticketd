@@ -150,7 +150,9 @@ sections and 200 notes of 2,000 characters in 256 KiB; what is over is left out
 from the end and named once.
 
 A screen whose File was removed is named the same way, and the preview of a Design
-holds the Files that are left.
+holds the Files that are left. A version that cleanup released has no preview at all,
+so its page says the File was removed. Cleanup removes no File that a kept version
+holds, so only a record from elsewhere leaves a kept Design with screens to name.
 
 An older ticketd ignores the fields it does not know and arranges the screens
 itself. Whoever writes a list later changes the text that is there and never writes

@@ -425,3 +425,54 @@ test("a Design with screens left keeps its canvas and names the one whose File w
   expect(screen.queryByText("This File was removed")).toBeNull();
   expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
 });
+
+// A released version refuses its preview, so a canvas could show nothing.
+test("a released Design with screens left says its File was removed", async () => {
+  const file = (name: string, removed: boolean) => ({
+    name,
+    role: "part",
+    primary: name === "pay.html",
+    file_id: `file-${name}`,
+    filename: name,
+    size_bytes: 1,
+    locator: `file-${name}/${name}`,
+    target: null,
+    missing: removed ? "its File was removed" : null,
+    removed,
+  });
+  const view = {
+    ...artifactView,
+    artifact_type: "design",
+    title: "Checkout",
+    links: [],
+    files: [
+      file("pay.html", false),
+      file("bag.html", true),
+      file("ticketd-design.json", false),
+    ],
+  };
+  mockIPC((command) => {
+    if (command === "artifact_open") return view;
+    if (command === "artifact_versions")
+      return [{ ...version(1, true), removed: true }];
+    if (command === "artifact_library") return { entries: [], total: 0 };
+    return undefined;
+  });
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <ArtifactsPage
+        places={{
+          recall: <T,>() =>
+            ({
+              ...freshArtifactsPlace,
+              open: { id: view.id, version: null },
+            }) as T,
+          remember: () => {},
+        }}
+        onOpenChat={() => {}}
+        links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
+      />
+    </TestReads>,
+  );
+  await screen.findByText("This File was removed");
+});

@@ -388,10 +388,37 @@ fn a_screen_whose_file_was_removed_is_named_and_the_others_stay() {
         design.omitted[0].problem,
         "bag cannot be shown: its File was removed."
     );
-    // And it can still be shown: the preview holds the Files that are left.
+}
+
+/// Cleanup cannot remove a File that a kept version holds, so only a record from
+/// elsewhere leaves one behind. The test writes that record itself.
+#[test]
+fn a_kept_design_with_a_removed_file_still_previews_the_others() {
+    let (dir, mut workspace) = workspace();
+    let saved = save(
+        &mut workspace,
+        dir.path(),
+        "one",
+        &[("index.html", "<p>pay</p>"), ("bag.html", "<p>bag</p>")],
+    );
+    let bag = saved
+        .version
+        .members
+        .iter()
+        .find(|member| member.name == "bag.html")
+        .unwrap();
+    rusqlite::Connection::open(dir.path().join("workspace.sqlite3"))
+        .unwrap()
+        .execute(
+            "UPDATE attachments SET quarantined=1 WHERE id=?1",
+            [&bag.file_id],
+        )
+        .unwrap();
+
     let (_, session) = workspace
         .open_artifact_html_preview(&saved.id, &saved.version.id)
         .unwrap();
+
     assert_eq!(session.read("index.html").unwrap().bytes, b"<p>pay</p>");
     assert!(session.read("bag.html").is_err());
     session.ensure_available(&workspace).unwrap();

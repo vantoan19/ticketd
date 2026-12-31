@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Spinner } from "@/components/ui/spinner";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { PlaceMarks } from "../../preview-discussion";
 import { CommentSurface, type Target } from "../CommentSurface";
@@ -115,7 +116,9 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
             {data.number}
           </span>
         )}
-        <b>{item.title}</b>
+        <Tooltip content={item.title} overflowOnly>
+          <b>{item.title}</b>
+        </Tooltip>
         {canvas.slots.besideName?.(item.id)}
         {comments > 0 && (
           <span
