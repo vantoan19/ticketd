@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
+import { AgentFace } from "@/features/agents/AgentFace";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useSend } from "../comments/use-send";
 import type { Work, WorkJob } from "./context";
@@ -16,7 +17,9 @@ import type { Work, WorkJob } from "./context";
 /** The Chat's own card, loaded when something asks. */
 export const RequestCard = lazy(() => import("./RequestCard"));
 
+/** The Agent's face, or its harness's mark. */
 export function Mark({ job }: { job: WorkJob }) {
+  if (job.agent) return <AgentFace agent={job.agent} size={18} />;
   return (
     <HarnessMark
       harness={job.chat?.harness.id}

@@ -81,3 +81,7 @@
   .design-screen-name[data-counted]:has(.design-agent) {
   padding-right: 58px;
 }
+/* The mark is a span too; only the actions go to the end of the line. */
+.design-line > :is(.harness-mark, .agent-face) {
+  margin-left: 0;
+}

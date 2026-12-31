@@ -1,7 +1,7 @@
 /** The mark of the Agent at work, beside the name of each screen it is on. */
 import { useContext } from "react";
-import { HarnessMark } from "@/features/chats/HarnessMark";
 import { WorkContext } from "./context";
+import { Mark } from "./parts";
 import { busy, phaseOf } from "./phase";
 
 export function WorkMarks({ screen }: { screen: string }) {
@@ -19,12 +19,7 @@ export function WorkMarks({ screen }: { screen: string }) {
           role="img"
           aria-label={`${job.name} is working on this screen`}
         >
-          <HarnessMark
-            harness={job.chat?.harness.id}
-            markId={job.chat?.harness.mark_id}
-            name={job.name}
-            decorative
-          />
+          <Mark job={job} />
         </span>
       ))}
     </>

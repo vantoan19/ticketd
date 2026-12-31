@@ -9,6 +9,8 @@ export type WorkJob = DesignWorkJob & {
   pending: PendingRequest[];
   /** Who answers: the saved Agent, or the harness. */
   name: string;
+  /** The saved Agent, for its face. */
+  agent: { id: string; avatar: string } | undefined;
 };
 
 export type Work = {

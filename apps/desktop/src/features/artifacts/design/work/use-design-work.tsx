@@ -105,6 +105,7 @@ export function DesignWorkProvider({
         ...job,
         chat: found?.chat,
         pending: found?.pending ?? [],
+        agent: agents?.find((agent) => agent.id === job.agent_id),
         name:
           agents?.find((agent) => agent.id === job.agent_id)?.name ??
           found?.chat.harness.name ??
