@@ -102,6 +102,8 @@ struct State {
     permit: Permit,
     /// The latest later Turn that heard the page is still held.
     kept_out: Option<u64>,
+    /// The secrets of the latest look, so that what the page changes by itself stays hidden too.
+    secrets: BTreeSet<String>,
     holding: Holding,
     view: BrowserView,
     /// The ways to the page and from it. Gone as soon as the browser has lost its access.
@@ -197,6 +199,7 @@ impl Job {
             state: Mutex::new(State {
                 permit: permit.clone(),
                 kept_out: None,
+                secrets: BTreeSet::new(),
                 view: BrowserView {
                     id: Uuid::nil(),
                     chat: who.chat.clone(),
@@ -378,9 +381,10 @@ impl Job {
             return Err(self.why().told());
         }
         state.holding.hold(holder, Instant::now());
-        // What the agent read before isn't read again: `result` would give it now, or after the hand back.
-        self.inner.forget_pages(&self.who);
         self.hand_over(&mut state);
+        // What the agent read before isn't read again: `result` would give it now, or after the hand back.
+        // After the hand over: an answer that is stored from now on sees the new holder and drops its text.
+        self.inner.forget_pages(&self.who);
         Ok(())
     }
 
@@ -725,10 +729,10 @@ impl Job {
                     job.cut(Ended::SiteChanged);
                 }
                 job.change(|state| {
-                    let view = &mut state.view;
+                    let State { view, secrets, .. } = state;
                     if address.starts_with("http") {
-                        view.address = shown_address(&address);
-                        view.title = hide_in_addresses(&title);
+                        view.address = shown_address(&hide_secrets(&address, secrets));
+                        view.title = hide_secrets(&title, secrets);
                     }
                     view.question = question.map(|question| PageQuestion {
                         kind: question.kind,
@@ -1250,11 +1254,19 @@ impl Room {
         } else {
             outline
         };
-        Ok(Look {
-            address: shown_address(&address),
+        let look = Look {
+            address: shown_address(&self.hidden(&address)),
             title: self.hidden(&title),
             held_back,
-        })
+        };
+        job.change(|state| {
+            state.secrets.clone_from(&self.secrets);
+            if address.starts_with("http") {
+                state.view.address.clone_from(&look.address);
+                state.view.title.clone_from(&look.title);
+            }
+        });
+        Ok(look)
     }
 
     /// The page's words outside its outline, without what nobody may read.
@@ -1353,7 +1365,8 @@ impl Room {
 
     /// What the page asked and what ticketd kept from it since the last answer.
     fn add_events(&mut self, said: &mut String) {
-        for (question, yes) in self.page.answered() {
+        let (answered, unlisted) = self.page.answered();
+        for (question, yes) in answered {
             let words = short(&self.hidden(&question.words), 200);
             said.push_str(&match (question.kind.as_str(), yes) {
                 ("alert", _) => format!("\nThe page showed a message: {words:?}."),
@@ -1366,6 +1379,11 @@ impl Room {
                 ),
                 (_, true) => format!("\nThe page asked {words:?}, and ticketd answered yes."),
             });
+        }
+        if unlisted > 0 {
+            said.push_str(&format!(
+                "\nThe page asked or showed {unlisted} more dialogs, which ticketd doesn't list."
+            ));
         }
         let blocked: Vec<(Blocked, String)> = {
             let report = self.proxy.report();

@@ -57,6 +57,14 @@ const TOUCH: &str = r#"<!doctype html><title>Touch</title><style>input, button {
 width: 100vw; height: 50vh } input { top: 0 } button { top: 50vh }</style><p role="status" id="said"></p>
 <input aria-label="Name"><button onclick="said.textContent = 'Pressed by hand'">Press</button>"#;
 
+/// Its address ends in the token that its hidden field holds. Its address changes later, on its own.
+const RESET: &str = r##"<!doctype html><title>Reset</title><h1>Reset</h1>
+<input type="hidden" name="token" value="made-up-reset-7">
+<script>setTimeout(() => history.replaceState(null, "", location.pathname + "#again"), 1500);</script>"##;
+
+const ALERTS: &str = r#"<!doctype html><title>Alerts</title>
+<script>for (let i = 0; i < 30; i++) alert("Notice " + i);</script><p>Done</p>"#;
+
 const SLOW: &str = "<!doctype html><title>Slow</title><p>Too late</p>";
 
 /// Its title changes without a navigation, which Chromium tells nobody.
@@ -108,6 +116,8 @@ impl Site {
                         "/worker" => ("200 OK", "text/html", WORKER),
                         "/renamed" => ("200 OK", "text/html", RENAMED),
                         "/private" => ("200 OK", "text/html", PRIVATE),
+                        "/alerts" => ("200 OK", "text/html", ALERTS),
+                        "/reset-password/made-up-reset-7" => ("200 OK", "text/html", RESET),
                         "/reset?token=made-up-token" => ("200 OK", "text/html", UNTITLED),
                         _ => ("404 Not Found", "text/plain", "nothing here"),
                     };
@@ -1124,6 +1134,71 @@ async fn a_third_browser_waits_for_a_place_and_says_until_when() {
     assert!(began.elapsed() >= Duration::from_secs(30));
     let again = desk.ask(&fourth, BrowserAction::Result { id }).await;
     assert_eq!(again, answer);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+/// On one thread, so that the test hears of the step's end before the answer is stored.
+#[tokio::test]
+async fn text_read_just_before_a_takeover_is_not_told() {
+    let Some(programs) = programs() else { return };
+    let desk = Arc::new(Desk::new(Some(programs)).await);
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/touch")).await;
+    let take_over = tokio::spawn({
+        let desk = Arc::clone(&desk);
+        let mut views = desk.jobs.browsers();
+        async move {
+            let id = {
+                let busy = views.wait_for(|views| views[0].doing.is_some()).await;
+                busy.unwrap()[0].id
+            };
+            views
+                .wait_for(|views| views[0].doing.is_none())
+                .await
+                .unwrap();
+            desk.jobs.control(id, Control::TakeOver).await.unwrap();
+        }
+    });
+    let id = Uuid::new_v4();
+    let answer = desk.jobs.answer(agent.clone(), id, snapshot(None)).await;
+    take_over.await.unwrap();
+    assert!(!answer.text.contains("textbox"), "{}", answer.text);
+    let later = desk.ask(&agent, BrowserAction::Result { id }).await;
+    assert!(!later.text.contains("textbox"));
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_in_the_address_is_hidden_like_one_on_the_page() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    let open = desk
+        .ask(&agent, desk.open("/reset-password/made-up-reset-7"))
+        .await;
+    assert!(open.text.contains("/reset-password/[hidden]"));
+    assert!(!open.text.contains("made-up-reset-7"));
+    let status = desk.ask(&agent, BrowserAction::Status).await;
+    assert!(!status.text.contains("made-up-reset-7"), "{}", status.text);
+    // What the page changes by itself keeps it hidden too.
+    let view = desk.see(|view| view.address.ends_with("#again")).await;
+    assert!(
+        !view.address.contains("made-up-reset-7"),
+        "{}",
+        view.address
+    );
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_keeps_asking_is_told_of_the_first_twenty() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    let open = desk.ask(&agent, desk.open("/alerts")).await;
+    assert!(open.text.contains("\"Notice 19\""));
+    assert!(!open.text.contains("\"Notice 20\""));
+    assert!(open.text.contains("10 more"));
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 

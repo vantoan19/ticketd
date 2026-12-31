@@ -325,8 +325,13 @@ impl Outline {
                 *role == line.role && one_line(name) == one_line(&line.name)
             };
             let labelled = names_a_secret(&line.name);
+            // Only what was typed: what a list or a switch shows is a word of the page, such as "Read".
+            let typed = matches!(line.role.as_str(), "textbox" | "searchbox" | "spinbutton");
             if !line.value.is_empty() && (labelled || fields.iter().any(is_secret)) {
-                if labelled && line.value != HIDDEN && line.value.chars().count() >= SHORTEST_SECRET
+                if labelled
+                    && typed
+                    && line.value != HIDDEN
+                    && line.value.chars().count() >= SHORTEST_SECRET
                 {
                     secrets.insert(line.value.clone());
                 }
@@ -755,6 +760,18 @@ contentinfo: Build 82"#
         let mut later = read("- StaticText \"made-up-key-7 was used\"", &names);
         later.hide(&[], &mut secrets);
         assert_eq!(later.show(4096).text, "text: [hidden] was used");
+    }
+
+    #[test]
+    fn only_a_typed_value_is_hidden_wherever_else_it_stands() {
+        let page = "- combobox \"Token scope\" [ref=e1]: Read\n- StaticText \"Read the docs\"";
+        let mut secrets = BTreeSet::new();
+        let mut outline = read(page, &named(&[("e1", "combobox", "Token scope")]));
+        outline.hide(&[], &mut secrets);
+        assert_eq!(
+            outline.show(4096).text,
+            "combobox \"Token scope\" = \"[hidden]\" [e1]\ntext: Read the docs"
+        );
     }
 
     #[test]

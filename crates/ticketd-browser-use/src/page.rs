@@ -16,6 +16,9 @@ use crate::{
     secrets::names_a_secret,
 };
 
+/// Dialogs that an answer tells one by one.
+const LISTED: usize = 20;
+
 /// A page counts as settled when nothing on it changed for this long, or after the longer time.
 const QUIET: Duration = Duration::from_millis(200);
 const LONGEST: Duration = Duration::from_millis(1500);
@@ -159,6 +162,8 @@ struct State {
     current: Option<String>,
     answers: Answers,
     answered: Vec<(Question, bool)>,
+    /// Answered beyond [`LISTED`]. A page can ask without end.
+    unlisted: usize,
     watched: bool,
     number: u64,
     /// Width and height of the page behind the latest picture.
@@ -240,9 +245,11 @@ impl Page {
         }
     }
 
-    /// The questions that were answered since the last call, and how.
-    pub(crate) fn answered(&self) -> Vec<(Question, bool)> {
-        std::mem::take(&mut self.shared.state().answered)
+    /// The first questions that were answered since the last call and how, and how many came after them.
+    pub(crate) fn answered(&self) -> (Vec<(Question, bool)>, usize) {
+        let mut state = self.shared.state();
+        let answered = std::mem::take(&mut state.answered);
+        (answered, std::mem::take(&mut state.unlisted))
     }
 
     /// A page that loads its next address, or whose script is busy, holds every question back.
@@ -437,7 +444,11 @@ impl Shared {
         );
         self.seen.send_modify(|seen| {
             if let Some(question) = seen.question.take() {
-                state.answered.push((question, yes));
+                if state.answered.len() < LISTED {
+                    state.answered.push((question, yes));
+                } else {
+                    state.unlisted += 1;
+                }
             }
         });
     }

@@ -487,9 +487,11 @@ impl BrowserJobs {
                         let performing = Arc::clone(&inner);
                         let mut told = performing.perform(permit, action, &answer.asking).await;
                         // Under the lock that a browser's end also takes: the page's text isn't kept
-                        // when it comes just after that.
+                        // when it comes just after that, or after somebody took the page from the agent.
+                        // The holder comes from `now`: the state's lock comes before this one.
                         let registry = inner.registry();
-                        if registry.jobs.get(&owner).is_none_or(|job| job.is_over()) {
+                        let job = registry.jobs.get(&owner);
+                        if job.is_none_or(|job| job.is_over() || job.holder() != Holder::Agent) {
                             told.page = None;
                         }
                         answer.told.send_replace(Some(told));
