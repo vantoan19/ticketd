@@ -88,12 +88,23 @@ function neighbors(screen: Rect, screens: readonly Rect[]) {
   return { left, right };
 }
 
-/** A screen whole, with the edges of the ones beside it. */
-export const openView = (
+/**
+ * A screen whole, with the edges of the ones beside it, and out from under a
+ * `panel` at the right.
+ */
+export function openView(
   screen: Rect,
   size: Size,
   screens: readonly Rect[] = [],
-) => showRect(screen, size, 1, neighbors(screen, screens));
+  panel = 0,
+) {
+  const beside = neighbors(screen, screens);
+  const view = showRect(screen, size, 1, beside);
+  const covered = view.x + (screen.x + screen.width) * view.z;
+  return panel && covered > size.width - panel
+    ? showRect(screen, { ...size, width: size.width - panel }, 1, beside)
+    : view;
+}
 
 /** From here on a screen is big enough to read, and you can be at it. */
 export function openZoom(screens: readonly Rect[], size: Size) {

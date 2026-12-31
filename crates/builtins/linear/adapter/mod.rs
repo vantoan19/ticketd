@@ -7,8 +7,8 @@ use serde::Deserialize;
 use serde_json::json;
 use ticketd_core::connector_setup::{
     BrowserGrant, BrowserSignInError, CheckedConnectorSignIn, CheckedLinearSourceSignIn,
-    LINEAR_CHANGES, LINEAR_MCP_ADDRESS as MCP, PendingBrowserSignIn, PendingLinearSourceSignIn,
-    PluginConnectorId, validate_pasted_api_key,
+    LINEAR_CHANGES, LINEAR_MCP_ADDRESS as MCP, LINEAR_RETRIEVE, PendingBrowserSignIn,
+    PendingLinearSourceSignIn, PluginConnectorId, validate_pasted_api_key,
 };
 
 use crate::{Account, BrowserSignIn, Server, SignIn, SignInError, ToolKind, ToolShape, setup_mcp};
@@ -94,6 +94,9 @@ async fn discover(
         let tools: Vec<_> = checked
             .iter()
             .filter(|shape| {
+                if shape.name == LINEAR_RETRIEVE {
+                    return calls::offers_issue_reads(&shape.input);
+                }
                 let mut actions = LINEAR_CHANGES
                     .iter()
                     .filter(|action| action.wire == shape.name)

@@ -1,6 +1,8 @@
 //! Pictures of a Design's screens (ADR 0080). A screen is asked for once, answered
 //! from the store on this computer, or drawn in a window nobody sees and then kept.
+//! What an Agent looks at is drawn by the same windows, after what a person waits for.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -10,7 +12,7 @@ use tauri::{AppHandle, Manager, Url};
 use ticketd_core::{
     ArtifactDesignStatus, ArtifactHtmlSession, DesignDestination, DesignPictureKey,
 };
-use ticketd_webview_snapshot::{PictureWindow, Shot};
+use ticketd_webview_snapshot::{Looked, Missed, PictureWindow, Shot};
 use tokio::sync::{Notify, oneshot};
 
 use crate::{
@@ -59,6 +61,18 @@ struct Job {
 
 type Answer = oneshot::Sender<DesignPicture>;
 
+/// One screen an Agent looks at.
+struct AgentShot {
+    shot: Shot,
+    answer: oneshot::Sender<Result<Looked, Missed>>,
+}
+
+/// What a window draws next.
+enum Work {
+    Screen(Job),
+    Agent(AgentShot),
+}
+
 /// What waits to be drawn. The picture asked for last is drawn first, since it is
 /// the one somebody is looking at now.
 #[derive(Default)]
@@ -68,6 +82,10 @@ struct Queue {
     asked: Vec<((String, DesignPictureKey), Vec<Answer>)>,
     windows: usize,
     closed: bool,
+    /// What Agents look at, in the order asked. Only one window draws it at a time,
+    /// so it never keeps a person's canvas waiting.
+    agent: VecDeque<AgentShot>,
+    agent_drawing: bool,
 }
 
 impl Queue {
@@ -86,8 +104,25 @@ impl Queue {
         self.waiting.push(job);
     }
 
-    fn take(&mut self) -> Option<Job> {
-        self.waiting.pop()
+    fn take(&mut self) -> Option<Work> {
+        if let Some(job) = self.waiting.pop() {
+            return Some(Work::Screen(job));
+        }
+        if self.agent_drawing {
+            return None;
+        }
+        // One nobody waits for any more is not drawn.
+        while let Some(asked) = self.agent.pop_front() {
+            if !asked.answer.is_closed() {
+                self.agent_drawing = true;
+                return Some(Work::Agent(asked));
+            }
+        }
+        None
+    }
+
+    fn has_work(&self) -> bool {
+        !self.waiting.is_empty() || (!self.agent_drawing && !self.agent.is_empty())
     }
 
     /// The number of the window to open beside window `number`, when one would help.
@@ -136,6 +171,7 @@ impl Pictures {
         queue.closed = true;
         queue.waiting.clear();
         queue.asked.clear();
+        queue.agent.clear();
         drop(queue);
         self.more.notify_waiters();
         self.previews.shutdown();
@@ -229,7 +265,7 @@ fn screen_id(design: &ticketd_core::ArtifactDesign, at: &DesignDestination) -> O
         .map(|(id, _)| id.clone())
 }
 
-fn address(session: &PreviewSession, at: &DesignDestination) -> Option<Url> {
+pub(crate) fn address(session: &PreviewSession, at: &DesignDestination) -> Option<Url> {
     let mut url = Url::parse(&session.url).ok()?;
     url.path_segments_mut()
         .ok()?
@@ -247,7 +283,6 @@ fn address(session: &PreviewSession, at: &DesignDestination) -> Option<Url> {
 #[tauri::command]
 pub(crate) async fn design_picture(
     app: AppHandle,
-    pictures: tauri::State<'_, Pictures>,
     artifact_id: String,
     version_id: String,
     screen: Option<String>,
@@ -287,21 +322,52 @@ pub(crate) async fn design_picture(
         (None, None) => return Ok(DesignPicture::Unavailable),
     };
     let (answer, drawn) = oneshot::channel();
+    if !add_work(&app, |queue| queue.ask(job, answer)) {
+        return Ok(DesignPicture::Later);
+    }
+    Ok(drawn.await.unwrap_or(DesignPicture::Later))
+}
+
+/// Puts work into the queue and sees that a window draws it. `false` as ticketd quits.
+fn add_work(app: &AppHandle, add: impl FnOnce(&mut Queue)) -> bool {
+    let pictures = app.state::<Pictures>();
     let start = {
         let mut queue = pictures.queue();
         if queue.closed {
-            return Ok(DesignPicture::Later);
+            return false;
         }
-        queue.ask(job, answer);
+        add(&mut queue);
         let start = queue.windows == 0;
         queue.windows += usize::from(start);
         start
     };
     if start {
-        tauri::async_runtime::spawn(draw(app, 0));
+        tauri::async_runtime::spawn(draw(app.clone(), 0));
     }
     pictures.more.notify_one();
-    Ok(drawn.await.unwrap_or(DesignPicture::Later))
+    true
+}
+
+/// Draws one screen an Agent looks at, behind everything a person waits for. None
+/// where no window can draw.
+pub(crate) fn camera(app: &AppHandle) -> Option<crate::design_look::Camera> {
+    if !cfg!(any(target_os = "macos", windows)) {
+        return None;
+    }
+    let app = app.clone();
+    Some(Arc::new(move |shot| {
+        let (answer, drawn) = oneshot::channel();
+        let asked = add_work(&app, |queue| {
+            queue.agent.push_back(AgentShot { shot, answer });
+        });
+        Box::pin(async move {
+            let closing = || Missed::Failed("ticketd is closing.".to_owned());
+            if !asked {
+                return Err(closing());
+            }
+            drawn.await.unwrap_or_else(|_| Err(closing()))
+        })
+    }))
 }
 
 /// One window's work, until nothing has waited for a while.
@@ -310,14 +376,14 @@ async fn draw(app: AppHandle, number: usize) {
     let mut window = None;
     let mut versions: Vec<(String, PreviewSession, Arc<ArtifactHtmlSession>)> = Vec::new();
     loop {
-        let job = {
+        let work = {
             let mut queue = pictures.queue();
             if queue.closed {
                 break;
             }
             queue.take()
         };
-        let Some(job) = job else {
+        let Some(work) = work else {
             if tokio::time::timeout(IDLE, pictures.more.notified())
                 .await
                 .is_ok()
@@ -325,7 +391,7 @@ async fn draw(app: AppHandle, number: usize) {
                 continue;
             }
             let mut queue = pictures.queue();
-            if !queue.waiting.is_empty() {
+            if queue.has_work() {
                 continue;
             }
             queue.windows -= 1;
@@ -339,14 +405,28 @@ async fn draw(app: AppHandle, number: usize) {
                 .inspect_err(|error| tracing::warn!(%error, "could not open the picture window"))
                 .ok();
         }
-        let picture = match &window {
-            Some(window) => take(&pictures.previews, window, &mut versions, &job).await,
-            None => DesignPicture::Later,
-        };
-        let second = {
-            let mut queue = pictures.queue();
-            queue.answer(&job, &picture);
-            queue.second_window(number, started.elapsed())
+        let second = match work {
+            Work::Screen(job) => {
+                let picture = match &window {
+                    Some(window) => take(&pictures.previews, window, &mut versions, &job).await,
+                    None => DesignPicture::Later,
+                };
+                let mut queue = pictures.queue();
+                queue.answer(&job, &picture);
+                queue.second_window(number, started.elapsed())
+            }
+            Work::Agent(AgentShot { shot, answer }) => {
+                let looked = match &window {
+                    Some(window) => window.look(&shot).await,
+                    None => Err(Missed::Failed(
+                        "The window that draws could not be opened.".to_owned(),
+                    )),
+                };
+                let _ = answer.send(looked);
+                pictures.queue().agent_drawing = false;
+                pictures.more.notify_one();
+                None
+            }
         };
         if let Some(number) = second {
             tauri::async_runtime::spawn(draw_second(app.clone(), number));
@@ -443,7 +523,7 @@ command_family![design_picture];
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::panic)]
 
     use super::*;
 
@@ -536,12 +616,55 @@ mod tests {
         queue.ask(wanted("pay"), second);
         queue.ask(wanted("bag"), again);
 
-        let next = queue.take().unwrap();
+        let next = taken(&mut queue);
         assert_eq!(next.key.screen, "bag");
         queue.answer(&next, &DesignPicture::Later);
         assert_eq!(bag_drawn.try_recv(), Ok(DesignPicture::Later));
         assert_eq!(bag_drawn_again.try_recv(), Ok(DesignPicture::Later));
-        assert_eq!(queue.take().unwrap().key.screen, "pay");
-        assert_eq!(queue.take(), None);
+        assert_eq!(taken(&mut queue).key.screen, "pay");
+        assert!(queue.take().is_none());
+    }
+
+    fn taken(queue: &mut Queue) -> Job {
+        match queue.take() {
+            Some(Work::Screen(job)) => job,
+            _ => panic!("expected a person's picture"),
+        }
+    }
+
+    #[test]
+    fn what_an_agent_looks_at_waits_for_the_person_and_takes_one_window() {
+        let shot = || Shot {
+            url: Url::parse("http://127.0.0.1:1/p").unwrap(),
+            viewport: (390, 844),
+            width: 390,
+            dark: false,
+        };
+        let mut queue = Queue::default();
+        let (answer, _first) = oneshot::channel();
+        queue.agent.push_back(AgentShot {
+            shot: shot(),
+            answer,
+        });
+        // One nobody waits for any more.
+        queue.agent.push_back(AgentShot {
+            shot: shot(),
+            answer: oneshot::channel().0,
+        });
+        let (answer, _third) = oneshot::channel();
+        queue.agent.push_back(AgentShot {
+            shot: shot(),
+            answer,
+        });
+        queue.ask(wanted("bag"), oneshot::channel().0);
+
+        assert_eq!(taken(&mut queue).key.screen, "bag");
+        assert!(matches!(queue.take(), Some(Work::Agent(_))));
+        // The other window stays free for the person.
+        assert!(queue.take().is_none());
+        assert!(!queue.has_work());
+        queue.agent_drawing = false;
+        assert!(matches!(queue.take(), Some(Work::Agent(_))));
+        assert!(queue.agent.is_empty());
     }
 }
