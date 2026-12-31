@@ -2279,6 +2279,10 @@ fn a_waiting_change_can_be_named_once_a_fresh_read_has_named_its_item() {
         target: target.into(),
         again: true,
     };
+    let not_sent = || ChangeEnd::NotMade {
+        why: "The person said no.".into(),
+        next: "",
+    };
     let (waiting, ended) = (change("an issue"), change("a note"));
     for call in [&waiting, &ended] {
         workspace
@@ -2286,7 +2290,7 @@ fn a_waiting_change_can_be_named_once_a_fresh_read_has_named_its_item() {
             .unwrap();
     }
     workspace
-        .finish_connector_change(ended.id, &owner, ChangeEnd::Made { link: None })
+        .finish_connector_change(ended.id, &owner, not_sent())
         .unwrap();
 
     workspace
@@ -2297,7 +2301,7 @@ fn a_waiting_change_can_be_named_once_a_fresh_read_has_named_its_item() {
         .name_connector_change(&owner, ended.id, "MOR-121 to Done")
         .unwrap();
     workspace
-        .finish_connector_change(waiting.id, &owner, ChangeEnd::Made { link: None })
+        .finish_connector_change(waiting.id, &owner, not_sent())
         .unwrap();
     let target = |id| {
         workspace
