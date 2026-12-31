@@ -40,6 +40,17 @@ const attachment = z.discriminatedUnion("type", [
   }),
 ]);
 /**
+ * The tool a person's own Chat has for the Design commands (ADR 0081): the ticketd CLI
+ * it runs, the commands it takes and what the Agent is told it is for.
+ */
+const designTool = z.strictObject({
+  cli: absolutePath,
+  verbs: z.array(z.string().min(1)).min(1),
+  description: z.string().min(1),
+});
+export type DesignTool = z.infer<typeof designTool>;
+
+/**
  * The modes a person's Chat can be in. `bypassPermissions` is Full access: Claude
  * Code runs every tool without asking. It is only ever the person's own pick; an
  * unattended session runs in "don't ask" whatever is sent.
@@ -94,6 +105,8 @@ export const commandSchema = z.discriminatedUnion("cmd", [
       isolate_memory: z.boolean().optional(),
       /** The Agent's scratchpad, which exists: writing there needs no approval. */
       scratchpad: z.string().min(1).optional(),
+      /** Set for a person's own lead Chat: never with `unattended`. */
+      design_tool: designTool.optional(),
       /**
        * Set for the Chat of an Automation run, where nobody can approve. The session
        * runs in the "don't ask" permission mode: a tool on `allowed_tools` runs and

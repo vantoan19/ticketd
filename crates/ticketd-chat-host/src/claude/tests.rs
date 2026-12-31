@@ -961,6 +961,64 @@ async fn a_new_session_opens_with_new_chats_picks() {
     assert!(opened.is_ok(), "the session opens");
 }
 
+/// A person's own Chat is given the Design tool: the CLI by its path, the commands and
+/// what the Agent is told (ADR 0081). The other open fixtures name no tool.
+#[tokio::test(start_paused = true)]
+async fn a_persons_chat_opens_with_the_design_tool() {
+    let (mut peer, io) = pipes();
+    let script = fixture!("design_tool_open")
+        .replace(
+            "$VERBS",
+            &json!(ticketd_core::DesignCommand::verbs()).to_string(),
+        )
+        .replace(
+            "$DESCRIPTION",
+            &json!(crate::codex::design_description()).to_string(),
+        );
+    peer.load(&script);
+    let request = OpenRequest {
+        secret: None,
+        generation: GENERATION,
+        chat_id: "chat-1".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::New,
+        unattended: None,
+        ticketd_cli: Some(PathBuf::from("/opt/ticketd/ticketd")),
+        codex_account: None,
+        taken_over: false,
+        isolate_memory: false,
+        scratchpad: None,
+        recorded_settings: None,
+        settings: StartSettings::default(),
+        design_tool: true,
+    };
+    let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
+    let (opened, ()) = tokio::join!(opening, peer.play());
+
+    assert!(opened.is_ok(), "the session opens");
+}
+
+/// A Design tool call reads in the Chat like the command it stands for.
+#[test]
+fn a_design_tool_call_shows_as_the_design_command() {
+    use crate::{StepAction, ToolEvidence, read_claude_steps};
+    use ticketd_core::ChatToolState;
+
+    let steps = read_claude_steps(ToolEvidence {
+        name: "mcp__ticketd_design__ticketd_design",
+        input: r#"{"arguments":["save","artifact-1"]}"#,
+        output: None,
+        state: ChatToolState::Completed,
+        working_directory: "/demo",
+    });
+    assert_eq!(
+        steps[0].action,
+        StepAction::Other {
+            name: "ticketd design save artifact-1".into()
+        }
+    );
+}
+
 /// #387 M1, D11: a Chat taken over from a run resumes the agent's session with what
 /// an untouched New Chat sends ("Ask before edits" on Claude Code's default model),
 /// never the agent's "don't ask" nor whatever Claude Code's own `defaultMode` says.
