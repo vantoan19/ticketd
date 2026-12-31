@@ -443,15 +443,19 @@ async fn a_screen_that_leaves_the_list_takes_its_page_along() {
 }
 
 #[tokio::test]
-async fn a_follow_up_keeps_the_permission_and_a_later_turn_has_none() {
+async fn a_message_meanwhile_keeps_the_permission_and_a_later_turn_has_none() {
     let desk = Desk::new().await;
     let opened = desk.open().await;
 
+    // The rule looks at the running turn, not at the last thing the person wrote. This
+    // message would carry other context than the request, so it waits for its own turn.
     desk.send("follow-up", "And the button").await;
-    tokio::time::timeout(Duration::from_secs(5), desk.harness.wait_for_submissions(2))
-        .await
-        .unwrap();
     assert!(desk.open().await.may_save);
+    let queued = desk.workspace().chat_queue(&desk.chat).unwrap();
+    assert_eq!(queued.len(), 1);
+    desk.workspace()
+        .withdraw_chat_input(&desk.chat, &queued[0].id)
+        .unwrap();
 
     desk.end_turn("turn-1").await;
     // A turn that changed nothing leaves no unfinished version behind.
@@ -512,6 +516,8 @@ async fn stop_and_trash_end_the_permission() {
             .await,
         AppReply::Error { .. }
     ));
+    // A turn ends only when the harness says so.
+    desk.end_turn("turn-1").await;
 
     desk.send("after-stop", "Go on").await;
     desk.running().await;
@@ -585,9 +591,10 @@ async fn a_newer_current_version_keeps_both_and_the_person_chooses() {
         ChangeCheck::ArtifactSaved {
             artifact_id: desk.artifact.clone(),
             version_id: chosen.artifact.version.id,
-            number: 3,
+            number: chosen.artifact.version.number,
         }
     );
+    assert_eq!(desk.versions(), 3);
 }
 
 #[tokio::test]
