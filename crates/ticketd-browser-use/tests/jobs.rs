@@ -22,7 +22,7 @@ use ticketd_core::browser_use::BrowserAction;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
-    sync::watch,
+    sync::{Semaphore, SemaphorePermit, watch},
 };
 use uuid::Uuid;
 
@@ -232,7 +232,11 @@ impl Asker for Agent {
 /// computer.
 const HANGS: Duration = Duration::from_secs(60);
 
+/// Every desk can start two browsers, and dozens at once only make each other late.
+static DESKS: Semaphore = Semaphore::const_new(4);
+
 struct Desk {
+    _place: SemaphorePermit<'static>,
     jobs: BrowserJobs,
     allowed: watch::Sender<Allowed>,
     locked: Arc<AtomicBool>,
@@ -255,6 +259,7 @@ impl Desk {
     }
 
     async fn launching(programs: Option<Source>, launcher: PathBuf) -> Self {
+        let place = DESKS.acquire().await.unwrap();
         let site = Site::start().await;
         let allowed = watch::Sender::new(Allowed {
             on: true,
@@ -278,6 +283,7 @@ impl Desk {
             }),
         });
         Self {
+            _place: place,
             jobs,
             allowed,
             locked,
@@ -422,7 +428,7 @@ async fn a_lost_picture_stays_lost_while_nobody_watches() {
     hang(&job.unwrap().unwrap().path());
     let mut views = desk.jobs.browsers();
     let lost = views.wait_for(|views| views.iter().any(|view| !view.live));
-    let lost = tokio::time::timeout(Duration::from_secs(20), lost).await;
+    let lost = tokio::time::timeout(HANGS, lost).await;
     drop(lost.unwrap().unwrap());
 
     drop(watching);
@@ -781,7 +787,7 @@ async fn a_person_takes_over_and_only_their_hand_back_lets_the_agent_in() {
     let mut pictures = desk.jobs.pictures(id).unwrap();
     let mut first = pictures.next().await.unwrap();
     while first.is_none() {
-        first = tokio::time::timeout(Duration::from_secs(5), pictures.next())
+        first = tokio::time::timeout(HANGS, pictures.next())
             .await
             .unwrap()
             .unwrap();
@@ -1277,10 +1283,7 @@ async fn a_third_browser_waits_for_a_place_and_says_until_when() {
             end(&agent, view.id);
         };
         let both = async { tokio::join!(wait, end).0 };
-        tokio::time::timeout(Duration::from_secs(10), both)
-            .await
-            .unwrap()
-            .code
+        tokio::time::timeout(HANGS, both).await.unwrap().code
     };
 
     // Paused too: a Turn that ends gives up its place, there is no page to keep.
@@ -1455,7 +1458,7 @@ async fn a_question_ends_when_the_site_is_allowed_elsewhere() {
             always
         )
     };
-    let (first, second, ()) = tokio::time::timeout(Duration::from_secs(10), both)
+    let (first, second, ()) = tokio::time::timeout(HANGS, both)
         .await
         .expect("the second question stayed open");
     // Both went on to open. Only the programs here are none.
@@ -1483,7 +1486,7 @@ async fn a_question_ends_when_the_person_stops_the_browser_opened_meanwhile() {
         desk.jobs.control(id, Control::Stop).await.unwrap();
     };
     let both = async { tokio::join!(desk.ask(&agent, elsewhere), stop).0 };
-    let asked = tokio::time::timeout(Duration::from_secs(20), both)
+    let asked = tokio::time::timeout(HANGS, both)
         .await
         .expect("the question stayed open");
     assert_eq!(asked.code, Some("stopped"));
