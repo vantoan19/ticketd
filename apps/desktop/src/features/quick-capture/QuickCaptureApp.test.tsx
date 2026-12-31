@@ -289,8 +289,9 @@ describe("QuickCaptureApp", () => {
     // What makes WebKit draw the first frame.
     expect(video.getAttribute("preload")).toBe("auto");
     expect(video.getAttribute("src")).toBe("blob:recording#t=0.001");
-    // jsdom paints nothing, so only the order that puts the words underneath.
-    expect(video.previousElementSibling?.textContent).toBe("No preview");
+    // The words wait, so a video that is still loading does not flash them.
+    expect(card.textContent).toBe("");
+    await waitFor(() => expect(card.textContent).toBe("No preview"));
   });
 
   it("offers Record only where the page can capture the screen", async () => {

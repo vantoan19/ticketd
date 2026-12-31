@@ -269,6 +269,8 @@ html.qc-window body {
 
 .qc-file-preview-btn {
   position: relative;
+  /* Keeps the words behind the video above the button's own fill. */
+  isolation: isolate;
   display: block;
   width: 100%;
   height: 66px;
@@ -291,25 +293,14 @@ html.qc-window body {
   object-fit: cover;
 }
 
-.qc-file-preview-video {
-  position: relative;
-}
-
-/* Seen through a video that draws nothing. It waits, so a loading one does not flash it. */
+/* Behind the video, so it is seen only when the video draws nothing. */
 .qc-file-preview-none {
   position: absolute;
   inset: 0;
+  z-index: -1;
   display: grid;
   place-items: center;
   color: var(--muted-foreground);
-  animation: qc-file-preview-none var(--dur-instant) var(--dur-loading-delay)
-    both;
-}
-
-@keyframes qc-file-preview-none {
-  from {
-    visibility: hidden;
-  }
 }
 
 .qc-file-meta {

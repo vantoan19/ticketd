@@ -24,6 +24,7 @@ import type { Project } from "@/lib/api/client";
 import { describeFailure, failureText } from "@/lib/api/describe-failure";
 import type { Plan } from "@/lib/api/plans";
 import { loadPreferences } from "@/lib/preferences";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   defaultQuickCaptureClient,
   formatByteSize,
@@ -94,13 +95,15 @@ function captureFailure(reason: unknown, action: string): string {
  * whenever the engine draws none, whatever the reason.
  */
 function VideoThumbnail({ src }: { src: string }) {
+  // Held back, so a video that is still loading does not flash the words.
+  const waited = useWaitingDelay(true);
   return (
     <>
-      <span className="qc-file-preview-none">No preview</span>
+      {waited && <span className="qc-file-preview-none">No preview</span>}
       <video
         // WebKit draws no frame until it has loaded data and been asked for a time.
         src={`${src}#t=0.001`}
-        className="qc-file-preview-img qc-file-preview-video"
+        className="qc-file-preview-img"
         preload="auto"
         muted
       />
