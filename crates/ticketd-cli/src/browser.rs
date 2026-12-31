@@ -262,3 +262,12 @@ pub fn run(
         Err(PrintedOutcome.into())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Only the app fetches the browser: the command has no way to, without this crate.
+    #[test]
+    fn the_command_cannot_download_a_browser() {
+        assert!(!include_str!("../Cargo.toml").contains("ticketd-browser-use"));
+    }
+}

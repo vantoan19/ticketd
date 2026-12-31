@@ -195,3 +195,32 @@ fn flags(profile: &Path, proxy_port: u16) -> Vec<std::ffi::OsString> {
         .chain(rest.into_iter().map(Into::into))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_browser_starts_without_its_network_limit_or_with_sound() {
+        let flags: Vec<String> = flags(Path::new("data"), 4711)
+            .iter()
+            .map(|flag| flag.to_string_lossy().into_owned())
+            .collect();
+        // Every word about a proxy: the job's own, and this computer's addresses through it too.
+        let proxy: Vec<&String> = flags.iter().filter(|it| it.contains("proxy")).collect();
+        assert_eq!(
+            proxy,
+            [
+                "--proxy-server=http://127.0.0.1:4711",
+                "--proxy-bypass-list=<-loopback>"
+            ]
+        );
+        assert!(flags.iter().any(|it| it == "--mute-audio"));
+        for way_around in ["sandbox", "--remote-debugging", "--disable-web-security"] {
+            assert!(
+                !flags.iter().any(|it| it.contains(way_around)),
+                "{way_around}"
+            );
+        }
+    }
+}

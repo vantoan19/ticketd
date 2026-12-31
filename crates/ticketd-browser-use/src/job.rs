@@ -1693,14 +1693,9 @@ impl Room {
 
     /// ticketd's words, and below them what came of the page: what it asked and tried, then its lines. A line
     /// of the page always starts with a role, so no page can write a line that looks like ticketd's.
-    fn tell(&mut self, mut said: String, look: &Look, shown: crate::outline::Shown) -> Told {
+    fn tell(&mut self, said: String, look: &Look, shown: crate::outline::Shown) -> Told {
         if look.held_back {
-            said.push_str("\nticketd could not check every part of this page for passwords, so it shows nothing of it. Look again in a moment. If it stays like this, tell the person.");
-            return Told {
-                code: Some("held_back"),
-                said,
-                page: None,
-            };
+            return held_back(said);
         }
         self.looks += 1;
         let mut events = String::new();
@@ -1811,6 +1806,16 @@ impl Room {
     }
 }
 
+/// The answer when a part of the page could not be checked for passwords: nothing of the page.
+fn held_back(mut said: String) -> Told {
+    said.push_str("\nticketd could not check every part of this page for passwords, so it shows nothing of it. Look again in a moment. If it stays like this, tell the person.");
+    Told {
+        code: Some("held_back"),
+        said,
+        page: None,
+    }
+}
+
 /// A page's address as it is told, also in ticketd's own sentences. A page can make it as long as it likes.
 fn shown_address(address: &str) -> String {
     short(&hide_secrets(address, &BTreeSet::new()), 500)
@@ -1824,4 +1829,20 @@ fn short(text: &str, limit: usize) -> String {
         text.push('…');
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_that_could_not_be_checked_for_passwords_is_held_back_and_says_so() {
+        let answer = held_back("This is the page now.".to_owned());
+        assert_eq!((answer.code, answer.page), (Some("held_back"), None));
+        assert!(
+            answer
+                .said
+                .contains("for passwords, so it shows nothing of it")
+        );
+    }
 }

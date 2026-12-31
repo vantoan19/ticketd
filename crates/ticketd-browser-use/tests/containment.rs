@@ -16,7 +16,7 @@ use ticketd_browser_use::{
     Allowed, AllowedSite, Answer, Asker, BrowserJobs, Control, Ended, Holder, Input, May,
     MouseAction, MouseButton, Refused, Setup, Source, Verdict, Which, Who,
 };
-use ticketd_core::browser_use::BrowserAction;
+use ticketd_core::browser_use::{BrowserAction, Reference};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, UdpSocket},
@@ -125,6 +125,10 @@ fn programs() -> PathBuf {
 impl Desk {
     /// Throwaway, so that nothing but the address decides what may leave.
     fn new(programs: PathBuf, origin: String, never: Option<u32>) -> Self {
+        Self::with(Some(Source::Folder(programs)), origin, never)
+    }
+
+    fn with(programs: Option<Source>, origin: String, never: Option<u32>) -> Self {
         let allowed = watch::Sender::new(Allowed {
             on: true,
             sites: vec![AllowedSite {
@@ -136,7 +140,7 @@ impl Desk {
         });
         let folder = tempfile::tempdir().unwrap();
         let jobs = BrowserJobs::start(Setup {
-            programs: Some(Source::Folder(programs)),
+            programs,
             launcher: env!("CARGO_BIN_EXE_ticketd-browser-launcher").into(),
             folder: folder.path().to_owned(),
             allowed: allowed.subscribe(),
@@ -803,4 +807,148 @@ async fn no_agent_opens_an_address_that_ticketd_serves() {
     assert_eq!(answer.code, Some("not_allowed"));
     assert!(answer.text.contains("ticketd itself"));
     assert!(asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_browser_for_this_system_ticketd_says_why_and_opens_nothing() {
+    let nowhere = tempfile::tempdir().unwrap();
+    for (programs, code, why) in [
+        (
+            None,
+            "off",
+            "this build or system has no browser for agents",
+        ),
+        (
+            Some(Source::Folder(nowhere.path().to_owned())),
+            "no_programs",
+            "A program of the agent browser is missing.",
+        ),
+    ] {
+        let desk = Desk::with(programs, "http://127.0.0.1:1".to_owned(), None);
+        let open = desk.open("/").await;
+        assert_eq!(open.code, Some(code));
+        assert!(open.text.contains(why), "{}", open.text);
+        let status = desk.ask(BrowserAction::Status).await;
+        assert!(status.text.contains(why), "{}", status.text);
+        assert!(desk.jobs.browsers().borrow().is_empty());
+        assert_eq!(std::fs::read_dir(desk.folder.path()).unwrap().count(), 0);
+    }
+}
+
+/// Goes elsewhere when the site says so: by script, or by a meta refresh that it adds.
+const GOES: &str = r#"<!doctype html><title>Goes</title><button>Same</button>
+<script>const ask = async () => {
+  const how = await (await fetch("/how")).text();
+  if (how === "script") location = "/went-by-script";
+  else if (how === "meta") document.head.insertAdjacentHTML("beforeend", '<meta http-equiv="refresh" content="0; url=/went-by-meta">');
+  else setTimeout(ask, 100);
+}; ask();</script>"#;
+
+/// The same button as before, so that only the page tells the two apart.
+const WENT: &str = r#"<!doctype html><title>Went</title><button>Same</button>
+<script>onload = () => fetch("/said?arrived-at" + location.pathname);</script>"#;
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_page_that_leaves_by_itself_is_named_anew_and_its_references_are_old() {
+    let programs = programs();
+    for way in ["script", "meta"] {
+        let site = listener().await;
+        let origin = format!("http://{}", site.local_addr().unwrap());
+        let asked = Heard::default();
+        let how = Arc::new(Mutex::new("stay"));
+        let told = Arc::clone(&how);
+        serve(site, Arc::clone(&asked), move |path| match path {
+            "/goes" => page(GOES),
+            "/how" => reply("200 OK", "text/plain", *told.lock().unwrap()),
+            path if path.starts_with("/went-by-") => page(WENT),
+            _ => reply("200 OK", "text/plain", "heard"),
+        });
+        let desk = Desk::new(programs.clone(), origin.clone(), None);
+        let open = desk.open("/goes").await;
+        let (_, after) = open.text.split_once("button \"Same\" [").unwrap();
+        let noted: Reference = after.split_once(']').unwrap().0.parse().unwrap();
+
+        *how.lock().unwrap() = way;
+        heard(&asked, &format!("arrived-at/went-by-{way}")).await;
+        let now = desk.look().await;
+        let address = format!("at {origin}/went-by-{way} \"Went\"");
+        assert!(now.text.contains(&address), "{}", now.text);
+        let part = BrowserAction::Snapshot {
+            part: Some(noted),
+            find: None,
+        };
+        assert_eq!(desk.ask(part).await.code, Some("old_reference"), "{way}");
+        desk.quit().await;
+    }
+}
+
+/// More than an answer holds, and what blocks the work at its end.
+const LONG: &str = r#"<!doctype html><title>Long</title><div id="rows"></div>
+<div role="alertdialog" aria-label="Session ended"><p>Nothing is saved</p><p>Sign in again</p></div>
+<script>for (let i = 0; i < 400; i++)
+  rows.insertAdjacentHTML("beforeend", `<p>Row ${i} with words that fill the answer</p>`);</script>"#;
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_long_page_keeps_its_dialog_and_says_how_to_ask_for_less() {
+    let programs = programs();
+    let site = listener().await;
+    let origin = format!("http://{}", site.local_addr().unwrap());
+    serve(site, Heard::default(), |_| page(LONG));
+    let desk = Desk::new(programs, origin, None);
+    let text = desk.open("/").await.text;
+    for kept in [
+        "Session ended",
+        "Nothing is saved",
+        "Sign in again",
+        "lines left out. Ask for one part with `ticketd browser snapshot e12`, or for some words with `--find \"Save\"`.",
+    ] {
+        assert!(text.contains(kept), "{kept}: {text}");
+    }
+    desk.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_redirect_a_frame_and_a_socket_that_leave_are_each_named() {
+    let programs = programs();
+    let site = listener().await;
+    let origin = format!("http://{}", site.local_addr().unwrap());
+    let asked = Heard::default();
+    serve(site, Arc::clone(&asked), |path| match path {
+        "/redirect" => (
+            "302 Found",
+            "location: http://redirected.invalid/\r\n".to_owned(),
+            String::new(),
+        ),
+        "/frame" => page("<iframe src='http://framed.invalid/'></iframe>"),
+        "/socket" => page("<script>new WebSocket('ws://socket.invalid/')</script>"),
+        _ => missing(),
+    });
+    let desk = Desk::new(programs, origin, None);
+    for (path, told) in [
+        (
+            "/redirect",
+            "requests to other addresses: redirected.invalid",
+        ),
+        ("/frame", "requests to other addresses: framed.invalid"),
+        (
+            "/socket",
+            "no sockets and nothing encrypted, and blocked these: socket.invalid",
+        ),
+    ] {
+        let open = desk.open(path).await;
+        // A page may try only after it has loaded.
+        let mut said = open.text;
+        for _ in 0..20 {
+            if said.contains(told) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            said = desk.look().await.text;
+        }
+        assert!(said.contains(told), "{path}: {said}");
+    }
+    desk.quit().await;
 }

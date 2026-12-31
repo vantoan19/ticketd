@@ -741,6 +741,16 @@ async fn ending_the_driver_leaves_the_page_for_the_next_one() {
     end(job).await;
 }
 
+/// The driver's name for its session: its background program leaves a `.port` file under it.
+fn session(job: &Job) -> String {
+    let files = std::fs::read_dir(job.browser.folder()).unwrap();
+    let port = files
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|it| it == "port"))
+        .unwrap();
+    port.file_stem().unwrap().to_string_lossy().into_owned()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn two_browsers_share_no_cookies_and_no_storage() {
@@ -760,7 +770,18 @@ async fn two_browsers_share_no_cookies_and_no_storage() {
     let kept = "localStorage.getItem('who')";
     assert_eq!(page(&first.browser, kept).await, json!("first"));
     assert_eq!(page(&second.browser, kept).await, json!(null));
+    let mut folders = HashSet::from([first.browser.folder().to_owned()]);
+    let mut sessions = HashSet::from([session(&first)]);
+    folders.insert(second.browser.folder().to_owned());
+    sessions.insert(session(&second));
     end(first).await;
+    // Also one that comes after another has gone.
+    let mut third = setup.job().await;
+    run(&mut third, &[&["open", &url]]).await;
+    folders.insert(third.browser.folder().to_owned());
+    sessions.insert(session(&third));
+    assert_eq!((folders.len(), sessions.len()), (3, 3), "{sessions:?}");
+    end(third).await;
     end(second).await;
 }
 
@@ -800,4 +821,12 @@ async fn a_browser_that_windows_does_not_start_is_told_apart() {
     .await;
     assert!(matches!(started, Err(browser::StartError::Refused)));
     assert_eq!(std::fs::read_dir(jobs.path()).unwrap().count(), 0);
+
+    // Where no profile can be prepared, nothing is even tried: Windows would have refused it.
+    let file = jobs.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+    let launcher = Path::new(env!("CARGO_BIN_EXE_ticketd-browser-launcher"));
+    let started = Browser::start(&programs, launcher, &file, 1, std::future::pending()).await;
+    assert!(matches!(started, Err(browser::StartError::Io(_))));
+    assert_eq!(std::fs::read_dir(jobs.path()).unwrap().count(), 1);
 }
