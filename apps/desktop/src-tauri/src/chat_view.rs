@@ -558,7 +558,7 @@ pub enum Item {
         /// An agent asks to use this site in a browser, so the window can show its own card.
         #[cfg_attr(test, ts(optional))]
         #[serde(skip_serializing_if = "Option::is_none")]
-        browser_site: Option<BrowserSiteView>,
+        browser_site: Option<Box<BrowserSiteView>>,
         /// An agent asks to keep pictures of its browser as Files.
         #[cfg_attr(test, ts(optional))]
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -3073,9 +3073,11 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         browser_keep: keep.map(|(request, _)| BrowserKeepView {
             request: request.to_string(),
         }),
-        browser_site: site.map(|question| BrowserSiteView {
-            origin: question.origin,
-            asker: question.asker,
+        browser_site: site.map(|question| {
+            Box::new(BrowserSiteView {
+                origin: question.origin,
+                asker: question.asker,
+            })
         }),
         connector_approval: connector.map(|approval| Box::new(approval.into())),
         options,
