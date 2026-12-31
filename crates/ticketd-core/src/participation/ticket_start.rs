@@ -225,7 +225,7 @@ impl Workspace {
             .prepare_cached(
                 "SELECT a.id, a.name FROM chat_messages m
                  JOIN design_messages d ON d.message_id = m.id AND d.purpose IN ('change', 'ask')
-                 JOIN agents a ON a.id = d.sent_to AND a.trashed = 0
+                 JOIN automation_agents a ON a.id = d.sent_to AND a.trashed = 0
                  WHERE m.chat_id = ?1 AND m.position =
                      (SELECT min(position) FROM chat_messages WHERE chat_id = ?1)",
             )?

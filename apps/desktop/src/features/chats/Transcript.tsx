@@ -3568,7 +3568,7 @@ export const Transcript = memo(function Transcript({
     () => new Map(shared?.map((each) => [each.message_id, each.notes])),
     [shared],
   );
-  const sentDesigns = useSentDesigns(chat.id, userIds);
+  const sentDesigns = useSentDesigns(client, chat.id, userIds);
   const designs = useMemo(
     () => new Map(sentDesigns?.map((each) => [each.message_id, each])),
     [sentDesigns],
