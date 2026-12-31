@@ -23,6 +23,8 @@ export function Picture({
   watching,
   live,
   label,
+  actual,
+  onShown,
   children,
 }: {
   id: string;
@@ -30,6 +32,10 @@ export function Picture({
   /** False clears at once: the last picture no longer counts. */
   live: boolean;
   label: string;
+  /** At the page's own size, for the pane to scroll, and not fitted to it. */
+  actual: boolean;
+  /** Says whether a picture is on the screen. */
+  onShown: (shown: boolean) => void;
   /** Lies over the picture, in its box. */
   children?: ReactNode;
 }) {
@@ -50,8 +56,10 @@ export function Picture({
       const show = async ({ number, jpeg }: AgentBrowserPicture) => {
         if (closed) return;
         latest = number;
-        if (jpeg === null) clear(canvas);
-        else {
+        if (jpeg === null) {
+          clear(canvas);
+          onShown(false);
+        } else {
           const bitmap = await decode(jpeg).catch(() => null);
           if (bitmap && !closed && latest === number) {
             canvas.width = bitmap.width;
@@ -64,9 +72,13 @@ export function Picture({
                 ? was
                 : { width, height },
             );
+            onShown(true);
           }
           // One that can't be shown must not leave the old one standing.
-          if (!bitmap && !closed && latest === number) clear(canvas);
+          if (!bitmap && !closed && latest === number) {
+            clear(canvas);
+            onShown(false);
+          }
           bitmap?.close();
         }
         requestAnimationFrame(() => {
@@ -83,20 +95,27 @@ export function Picture({
       closed = true;
       window.clearTimeout(again);
       clear(canvas);
+      onShown(false);
       void loadAgentBrowserClient(given)
         .then((client) => client.unwatch(viewer))
         .catch(() => {});
     };
-  }, [attempt, given, id, watching]);
+  }, [attempt, given, id, onShown, watching]);
 
   useEffect(() => {
-    if (!live && canvasRef.current) clear(canvasRef.current);
-  }, [live]);
+    if (live || !canvasRef.current) return;
+    clear(canvasRef.current);
+    onShown(false);
+  }, [live, onShown]);
 
   return (
     <div
       className="ab-picture"
-      style={{ width: `min(100cqw, 100cqh * ${size.width / size.height})` }}
+      style={{
+        width: actual
+          ? size.width
+          : `min(100cqw, 100cqh * ${size.width / size.height})`,
+      }}
     >
       {/* Its size is set where it is drawn: a size from React would clear it. */}
       <canvas ref={canvasRef} role="img" aria-label={label} />

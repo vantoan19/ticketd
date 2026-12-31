@@ -247,3 +247,30 @@ describe("an agent's browser", () => {
     );
   });
 });
+
+describe("actual size", () => {
+  const zoom = () => screen.queryByRole("button", { name: "Actual size" });
+  const frame = () => screen.getByRole("img").parentElement!;
+
+  it("is offered only over a picture, and changes the view alone", async () => {
+    const pane = await open();
+    await vi.waitFor(() => expect(pane.client.watch).toHaveBeenCalled());
+    expect(zoom()).toBeNull();
+
+    await act(async () => pane.picture({ number: 1, jpeg: btoa("jpeg") }));
+    expect(screen.queryByRole("group", { name: /actual size/ })).toBeNull();
+    await pane.user.click(zoom()!);
+    expect(zoom()!.getAttribute("aria-pressed")).toBe("true");
+    expect(frame().style.width).toBe("800px");
+    const view = screen.getByRole("group", { name: "Page at actual size" });
+    expect(view.tabIndex).toBe(0);
+    expect(pane.client.input).not.toHaveBeenCalled();
+    expect(pane.client.control).not.toHaveBeenCalled();
+
+    await act(async () => pane.picture({ number: 2, jpeg: null }));
+    expect(zoom()).toBeNull();
+    await act(async () => pane.picture({ number: 3, jpeg: btoa("jpeg") }));
+    await pane.change({ live: false });
+    expect(zoom()).toBeNull();
+  });
+});

@@ -247,3 +247,37 @@ describe("taking over", () => {
     expect(sent).toEqual([text, move(2), wheel(7), text, text]);
   });
 });
+
+describe("at actual size", () => {
+  it("lands a click where it is seen in a scrolled view", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    vi.stubGlobal("createImageBitmap", async () => ({
+      width: 1280,
+      height: 720,
+      close() {},
+    }));
+    const pane = await open(browser({ holder: "person" }));
+    await vi.waitFor(() => expect(pane.client.watch).toHaveBeenCalled());
+    await act(async () => pane.picture({ number: 1, jpeg: btoa("jpeg") }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Actual size" }),
+    );
+    // What takes the pointer is part of what scrolls, so its box moves along.
+    const surface = page()!.parentElement!;
+    expect(surface.parentElement!.style.width).toBe("1280px");
+    vi.spyOn(surface, "getBoundingClientRect").mockReturnValue({
+      left: -600,
+      top: -300,
+      width: 1280,
+      height: 720,
+    } as DOMRect);
+    fireEvent.mouseDown(surface, { button: 0, clientX: 40, clientY: 60 });
+    await vi.waitFor(() =>
+      expect(pane.sent()).toEqual([
+        expect.objectContaining({ x: 640 / 1280, y: 360 / 720 }),
+      ]),
+    );
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+});

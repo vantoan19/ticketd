@@ -12,6 +12,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { AgentBrowser } from "@/lib/api/agent-browsers";
 import type { AgentBrowserControl } from "@/lib/api/bindings/AgentBrowserControl";
 import type { AgentBrowserEnded } from "@/lib/api/bindings/AgentBrowserEnded";
@@ -81,7 +82,8 @@ function useKeptFocus(active: boolean) {
     if (!last || last.element.isConnected || !active) return;
     held.current = null;
     if (document.activeElement !== document.body) return;
-    if (last.element.matches("textarea")) return section.current!.focus();
+    if (last.element.matches("textarea, .ab-stage"))
+      return section.current!.focus();
     const all = controls();
     let at = Math.min(last.at, all.length - 1);
     if (all[at]?.hasAttribute("data-stop") && all.length > 1)
@@ -212,6 +214,8 @@ function Pane({
   const [holder, setHolder] = useState(browser.holder);
   const [handedBack, setHandedBack] = useState(false);
   const [asText, setAsText] = useState(false);
+  const [actual, setActual] = useState(false);
+  const [drawn, setDrawn] = useState(false);
   const takeFocus = useRef(false);
   const keptFocus = useKeptFocus(active);
   const handBack = useRef<HTMLButtonElement>(null);
@@ -488,6 +492,17 @@ function Pane({
             <FileText aria-hidden />
           </IconButton>
         )}
+        {drawn && open && !lost && !pair?.folded && (
+          <IconButton
+            type="button"
+            size="icon-compact"
+            label="Actual size"
+            aria-pressed={actual}
+            onClick={() => setActual(!actual)}
+          >
+            <DesktopIcon name="ZoomIn" />
+          </IconButton>
+        )}
         {pair && (
           <IconButton
             type="button"
@@ -530,12 +545,24 @@ function Pane({
         hidden={pair?.folded}
       >
         {!ended && !waiting && !pair?.folded && (
-          <div className="ab-stage" hidden={Boolean(body)}>
+          <div
+            className="ab-stage"
+            hidden={Boolean(body)}
+            // Scrolls only the view. It takes the focus so that keys can too.
+            {...(actual && {
+              role: "group",
+              "aria-label": "Page at actual size",
+              tabIndex: 0,
+              "data-actual": "",
+            })}
+          >
             <Picture
               id={browser.id}
               watching={open && active && visible}
               live={browser.live}
               label={`Picture of ${browser.title || site}.${acting ? ` ${name} is using it.` : ""}`}
+              actual={actual}
+              onShown={setDrawn}
             >
               {person && active && !lost && (
                 <PageInput

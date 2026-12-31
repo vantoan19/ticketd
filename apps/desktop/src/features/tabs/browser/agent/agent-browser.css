@@ -111,6 +111,19 @@
 .ab-picture {
   position: relative;
 }
+/* At actual size the stage scrolls. Auto margins center a picture that fits
+   and leave all of a wider one in reach. */
+.ab-stage[data-actual] {
+  overflow: auto;
+  justify-content: flex-start;
+}
+.ab-stage[data-actual] .ab-picture {
+  flex: none;
+  margin-inline: auto;
+}
+.ab-stage:focus-visible {
+  outline-offset: var(--focus-outline-inset);
+}
 .ab-picture canvas {
   display: block;
   width: 100%;
@@ -131,7 +144,9 @@
 }
 /* Holds the focus and takes what an input method writes; never seen. */
 .ab-keys {
-  position: absolute;
+  /* Stays in the view: an input method writes here, and a box scrolled out of
+     sight would pull the view back to it. */
+  position: sticky;
   top: 0;
   left: 0;
   width: 1px;
