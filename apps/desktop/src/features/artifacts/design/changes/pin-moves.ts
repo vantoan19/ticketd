@@ -7,8 +7,7 @@ import type { PlaceMarks } from "../../preview-discussion";
 import type { DesignPlace } from "../design-comments";
 
 /** The place on this version, or null when it has none. */
-const found = new Map<string, DesignPlace | null>();
-let changed = 0;
+let found: ReadonlyMap<string, DesignPlace | null> = new Map();
 const listeners = new Set<() => void>();
 
 const keyOf = (versionId: string, id: string) => `${versionId}/${id}`;
@@ -21,8 +20,8 @@ export function keepPlace(
   id: string,
   place: DesignPlace | null,
 ) {
-  found.set(keyOf(versionId, id), place);
-  changed++;
+  // A new map, so that whoever reads it draws again.
+  found = new Map(found).set(keyOf(versionId, id), place);
   for (const listener of listeners) listener();
 }
 
@@ -33,19 +32,18 @@ export const useMoves = () =>
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    () => changed,
+    () => found,
   );
 
 /** The marks of a version with the earlier pins that found their part on it. */
 export function useMovedPins(versionId: string, marks: PlaceMarks | undefined) {
-  const at = useMoves();
+  const moves = useMoves();
   return useMemo(() => {
     if (!marks?.older?.length) return marks;
     const moved = marks.older.flatMap((pin) => {
-      const place = placeOn(versionId, pin.id);
+      const place = moves.get(keyOf(versionId, pin.id));
       return place ? [{ ...pin, locator: place }] : [];
     });
     return moved.length ? { ...marks, pins: [...marks.pins, ...moved] } : marks;
-    // `at` changes when a place was worked out.
-  }, [marks, versionId, at]);
+  }, [marks, versionId, moves]);
 }

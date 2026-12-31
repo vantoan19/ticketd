@@ -90,8 +90,7 @@ function backend(
     if (command === "design_picture")
       return picture(payload as { versionId: string; screen: string });
     if (command === "design_waiting") return [];
-    if (command === "design_requests")
-      return { requests: [], maker: null };
+    if (command === "design_requests") return { requests: [], maker: null };
     if (command === "agent_list") return [];
     return null;
   });
@@ -142,10 +141,12 @@ async function answer(
   const post = vi.spyOn(page.contentWindow!, "postMessage");
   fireEvent.load(page);
   const sent = await waitFor(() => {
-    const call = post.mock.calls.findLast(
-      ([message]) =>
-        (message as { type: string }).type === `${request}-request`,
-    );
+    const call = [...post.mock.calls]
+      .reverse()
+      .find(
+        ([message]) =>
+          (message as { type: string }).type === `${request}-request`,
+      );
     expect(call).toBeDefined();
     return call![0] as { requestId: number };
   });
@@ -185,12 +186,12 @@ describe("what a new version changed", () => {
       await screen.findByRole("button", { name: "Show Payment" }),
     );
     // Both pages of the open screen stay loaded, one over the other.
-    const before = await screen.findByTitle("Payment, before");
+    const before = await screen.findByLabelText("Payment, before");
     expect(before.hasAttribute("data-shown")).toBe(false);
     fireEvent.click(screen.getByRole("radio", { name: "Before" }));
     expect(before.hasAttribute("data-shown")).toBe(true);
     fireEvent.click(screen.getByRole("radio", { name: "Now" }));
-    expect(screen.getByTitle("Payment, before")).toBe(before);
+    expect(screen.getByLabelText("Payment, before")).toBe(before);
     expect(before.hasAttribute("data-shown")).toBe(false);
   });
 
@@ -199,15 +200,14 @@ describe("what a new version changed", () => {
     open(marks(), "payment");
     await line(changes.note);
     await answer(
-      () => document.querySelector('[title="Payment, before"]'),
+      () => document.querySelector('[aria-label="Payment, before"]'),
       "parts",
       [part("Pay", 500)],
     );
-    await answer(
-      () => document.querySelector("iframe.design-page"),
-      "parts",
-      [part("Total $76", 400), part("Pay", 500)],
-    );
+    await answer(() => document.querySelector("iframe.design-page"), "parts", [
+      part("Total $76", 400),
+      part("Pay", 500),
+    ]);
     const outlines = () => document.querySelectorAll(".design-change-new");
     await waitFor(() => expect(outlines()).toHaveLength(1));
     fireEvent.keyDown(document.body, { key: "a" });
@@ -288,21 +288,23 @@ describe("what a new version changed", () => {
       },
     });
     open(marks([pinned("one", 1, "Pay button"), pinned("two", 2, "Gone")]));
-    await answer(() => document.querySelector("iframe.design-probe"), "elements", [
-      {
-        selector: "#app > button",
-        words: "Pay",
-        name: "Pay button",
-        control: true,
-        x: 20,
-        y: 560,
-        width: 300,
-        height: 48,
-      },
-    ]);
+    await answer(
+      () => document.querySelector("iframe.design-probe"),
+      "elements",
+      [
+        {
+          selector: "#app > button",
+          words: "Pay",
+          name: "Pay button",
+          control: true,
+          x: 20,
+          y: 560,
+          width: 300,
+          height: 48,
+        },
+      ],
+    );
     await screen.findByRole("button", { name: "Comment 1 on Pay button" });
-    expect(
-      screen.queryByRole("button", { name: /^Comment 2 on/ }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Comment 2 on/ })).toBeNull();
   });
 });

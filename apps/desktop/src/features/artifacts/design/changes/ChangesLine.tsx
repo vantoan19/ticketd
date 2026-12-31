@@ -12,7 +12,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { CanvasContext } from "../canvas/canvas-context";
 import { BroughtLine } from "./BroughtLine";
-import { ChangesContext, type Changes } from "./context";
+import type { Changes } from "./context";
 import { changeWords } from "./words";
 
 /** A press held longer than this shows the version before only while it lasts. */
@@ -91,7 +91,7 @@ function BeforeNow({ changes }: { changes: Changes }) {
   );
 }
 
-function Line({ changes }: { changes: Changes }) {
+export function ChangesLine({ changes }: { changes: Changes }) {
   const comparable = changes.old && changes.different.length > 0;
   return (
     <BroughtLine
@@ -111,10 +111,4 @@ function Line({ changes }: { changes: Changes }) {
       }
     />
   );
-}
-
-/** For FieldSlot: nothing unless a new version has something to say. */
-export function useChangesLine() {
-  const changes = useContext(ChangesContext);
-  return changes && <Line key={changes.changes.base_version_id} changes={changes} />;
 }

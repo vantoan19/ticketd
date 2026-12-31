@@ -1,6 +1,6 @@
 /** The field's place at the bottom of the canvas, and the sheet above it. */
 import { useContext, useEffect } from "react";
-import { useChangesLine } from "../changes/ChangesLine";
+import { useChangesLine } from "../changes/use-changes-line";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";

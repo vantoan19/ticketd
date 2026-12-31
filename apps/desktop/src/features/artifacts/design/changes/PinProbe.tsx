@@ -73,7 +73,6 @@ function Probe({
         height: destination.screen.height,
       }}
       src={source}
-      title=""
       sandbox="allow-scripts allow-same-origin"
       allow="autoplay 'none'"
       referrerPolicy="no-referrer"
@@ -109,8 +108,7 @@ export function PinProbe({
     .map((each) => each.id)
     .join("\n");
   useEffect(() => {
-    if (lost)
-      for (const id of lost.split("\n")) keepPlace(versionId, id, null);
+    if (lost) for (const id of lost.split("\n")) keepPlace(versionId, id, null);
   }, [lost, versionId]);
   if (!next) return null;
   const destination = destinations.get(next.on)!;

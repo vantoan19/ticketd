@@ -69,7 +69,7 @@ function OldPage({
       data-shown={shown || undefined}
       style={{ width: item.screen.width, height: item.screen.height }}
       src={source}
-      title={`${item.title}, before`}
+      aria-label={`${item.title}, before`}
       sandbox="allow-scripts allow-same-origin"
       allow="autoplay 'none'"
       referrerPolicy="no-referrer"
@@ -172,19 +172,12 @@ export function ChangesMarks({
   if (!before)
     return changes.before ? (
       <span className="design-change-blank">
-        <span data-keep-size="">
-          Not in v{changes.changes.base_number}
-        </span>
+        <span data-keep-size="">Not in v{changes.changes.base_number}</span>
       </span>
     ) : null;
   if (here && changes.old.session)
     return (
-      <Compared
-        changes={changes}
-        item={item}
-        before={before}
-        frame={frame}
-      />
+      <Compared changes={changes} item={item} before={before} frame={frame} />
     );
   return changes.before ? <OldPicture changes={changes} item={item} /> : null;
 }

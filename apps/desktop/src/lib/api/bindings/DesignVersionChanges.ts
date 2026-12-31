@@ -4,27 +4,27 @@ import type { DesignGoneScreen } from "./DesignGoneScreen";
 /**
  * What a version changed from the one before it. Screens and states go by ID.
  */
-export type DesignVersionChanges = { base_version_id: string, base_number: number,
+export type DesignVersionChanges = { base_version_id: string, base_number: number, 
 /**
  * The change note saved with the version.
  */
-note: string | null,
+note: string | null, 
 /**
  * Who made the version; absent for the person.
  */
-by: string | null,
+by: string | null, 
 /**
  * False when the version before can no longer be read.
  */
-comparable: boolean, added: Array<string>, removed: Array<DesignGoneScreen>,
+comparable: boolean, added: Array<string>, removed: Array<DesignGoneScreen>, 
 /**
  * Certainly different: another size, another place, or its own page.
  */
-changed: Array<string>,
+changed: Array<string>, 
 /**
  * Another size than before, a part of `changed`.
  */
-resized: Array<string>,
+resized: Array<string>, 
 /**
  * Shares a File that differs, so only its picture can tell.
  */
