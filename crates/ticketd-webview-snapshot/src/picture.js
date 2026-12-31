@@ -28,6 +28,7 @@
   // draw never gets them, and its picture is refused.
   const frame = window.requestAnimationFrame.bind(window);
   const next = () => new Promise((done) => frame(() => done()));
+  const media = window.matchMedia.bind(window);
   let state = "loading";
   const draw = async () => {
     if (document.readyState !== "complete")
@@ -47,7 +48,10 @@
     state = document.visibilityState === "visible" ? "drawn" : "hidden";
   };
   Object.defineProperty(window, "__ticketdDrawn", {
-    value: () => {
+    value: (dark) => {
+      // A theme change reaches the page a moment after it is set.
+      if (media("(prefers-color-scheme: dark)").matches !== dark)
+        return "theme";
       if (state === "loading" && location.protocol !== "about:") {
         state = "drawing";
         draw();

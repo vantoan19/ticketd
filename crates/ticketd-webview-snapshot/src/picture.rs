@@ -140,13 +140,12 @@ impl<R: Runtime> PictureWindow<R> {
         *self.allowed.lock().unwrap_or_else(PoisonError::into_inner) =
             format!("{}/", shot.url.origin().ascii_serialization());
         self.go(shot.url.as_str())?;
-        self.wait_for(
-            "location.protocol === 'about:' ? '' : (window.__ticketdDrawn?.() ?? '')",
-            "drawn",
-            shot.url.as_str(),
-            started,
-        )
-        .await?;
+        let drawn = format!(
+            "location.protocol === 'about:' ? '' : (window.__ticketdDrawn?.({}) ?? '')",
+            shot.dark
+        );
+        self.wait_for(&drawn, "drawn", shot.url.as_str(), started)
+            .await?;
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let reply: Reply = Arc::new(Mutex::new(Some(sender)));
         platform::snapshot(&self.window, shot, reply).map_err(Missed::Failed)?;
@@ -215,6 +214,7 @@ fn stage_named(answer: &str) -> &'static str {
     match answer.trim_matches('"') {
         "loading" => "loading",
         "drawing" => "drawing",
+        "theme" => "theme",
         "hidden" => "hidden",
         _ => "blank",
     }
