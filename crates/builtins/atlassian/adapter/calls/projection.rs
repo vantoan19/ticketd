@@ -161,11 +161,13 @@ fn jira_issue(source: &Value, issue: &str) -> Result<Value, ReadError> {
     Ok(projected)
 }
 
-/// A change saved as a draft is not the change a person approved.
+/// A page change saved as a draft is not the change a person approved.
+/// A live doc is never published, so its status always says draft.
 fn published(payload: &Value) -> bool {
-    payload
-        .pointer("/content/status")
-        .is_none_or(|status| status == "current")
+    payload.pointer("/content/type") == Some(&json!("live_doc"))
+        || payload
+            .pointer("/content/status")
+            .is_none_or(|status| status == "current")
 }
 
 fn page(source: &Value, call: &PreparedRead) -> Result<Value, ReadError> {

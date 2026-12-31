@@ -167,13 +167,16 @@ fn confluence_shows_each_changed_block_and_requires_the_same_snapshot() {
     let sent = |value| connector.project_change(&approved, &[], reply(value));
     let content = |id: &str, status: &str| {
         json!({
-            "ok":true,"content":{"id":id,"title":"Keyboard launch","status":status,"version":{"number":5}},
+            "ok":true,"content":{"id":id,"type":"page","title":"Keyboard launch","status":status,"version":{"number":5}},
             "snapshot":{"token":"v:5"}
         })
     };
     let made = sent(content("718", "current")).unwrap();
     assert!(made.text.contains(r#""snapshot": "v:5""#));
     assert_eq!(made.link, Some(approved.place.clone()));
+    let mut live_doc = content("718", "draft");
+    live_doc["content"]["type"] = json!("live_doc");
+    assert!(sent(live_doc).is_ok());
     for wrong in [
         content("719", "current"),
         content("718", "draft"),
