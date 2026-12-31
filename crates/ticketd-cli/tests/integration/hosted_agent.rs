@@ -113,7 +113,7 @@ fn the_commands_a_chat_offers_return_records_as_they_are_now() {
             },
         )
         .unwrap();
-    let block = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    let block = context::for_chat(&workspace, &chat.id, &cli(), false).unwrap();
 
     // A person changes the linked records after the Chat was created.
     workspace
@@ -257,7 +257,7 @@ fn an_unlinked_chat_names_commands_for_the_latest_topic_instructions() {
             },
         )
         .unwrap();
-    let block = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    let block = context::for_chat(&workspace, &chat.id, &cli(), false).unwrap();
     let commands = offered_commands(&block);
     assert_eq!(commands, [vec!["instructions", "updates", "--workspace"]]);
     assert!(!block.contains("Two sentences:"));

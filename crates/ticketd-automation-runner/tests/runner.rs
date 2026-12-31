@@ -146,9 +146,14 @@ impl Fixture {
             let workspace = opener(&path);
             let source: ticketd_chat_host::ContextSource = Arc::new(move |chat_id| {
                 let workspace = workspace().map_err(|error| error.to_string())?;
-                ticketd_chat_host::context::for_chat(&workspace, chat_id, &support::ready_cli())
-                    .map(Some)
-                    .map_err(|error| error.to_string())
+                ticketd_chat_host::context::for_chat(
+                    &workspace,
+                    chat_id,
+                    &support::ready_cli(),
+                    false,
+                )
+                .map(Some)
+                .map_err(|error| error.to_string())
             });
             source
         });
