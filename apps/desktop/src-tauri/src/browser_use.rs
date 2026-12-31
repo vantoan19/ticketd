@@ -27,7 +27,7 @@ use ticketd_connectors::reads::ReadError;
 use ticketd_core::{
     Workspace,
     app_channel::{AppCaller, AppReply},
-    browser_use::{BrowserAction, PART, SiteQuestion, Unreadable},
+    browser_use::{BrowserAction, PART, SiteQuestion, Unreadable, offered_in},
 };
 use tokio::{sync::watch, time::Interval};
 use uuid::Uuid;
@@ -389,6 +389,19 @@ pub(crate) fn part(browsers: Arc<AgentBrowsers>, chats: Arc<Chats>) -> AppPart {
                     return AppReply::error("invalid_request", "Malformed browser request.");
                 }
             };
+            let chat = caller.identity().chat_id.clone();
+            let harness = tokio::task::spawn_blocking(move || {
+                Ok::<_, ticketd_core::Error>(crate::open_workspace()?.chat(&chat)?.harness)
+            });
+            let Ok(Ok(harness)) = harness.await else {
+                return AppReply::error(
+                    "unavailable",
+                    "ticketd could not read this Chat, so nothing was opened.",
+                );
+            };
+            if let Some(refusal) = not_offered(&harness, !cfg!(debug_assertions)) {
+                return refusal;
+            }
             let turn = match caller.person_turn().await {
                 Ok(turn) => turn,
                 Err(error) => return AppReply::error(error.code(), error.to_string()),
@@ -412,6 +425,19 @@ pub(crate) fn part(browsers: Arc<AgentBrowsers>, chats: Arc<Chats>) -> AppPart {
                 Some(code) => AppReply::error(code, answer.text),
             }
         }
+    })
+}
+
+/// The answer to every browser command of an agent app that this build doesn't offer the browser to.
+fn not_offered(harness: &str, release: bool) -> Option<AppReply> {
+    (!offered_in(harness, release)).then(|| {
+        let name = crate::chat_view::harness_name(harness);
+        AppReply::error(
+            "not_offered",
+            format!(
+                "ticketd doesn't offer its browser in {name} yet, so nothing was opened. Use the project's own tools."
+            ),
+        )
     })
 }
 
@@ -801,6 +827,17 @@ mod tests {
             got.try_recv().is_err(),
             "sent to a viewer that draws nothing"
         );
+    }
+
+    #[test]
+    fn a_release_refuses_an_agent_app_that_has_not_passed_and_names_it() {
+        assert_eq!(not_offered("codex", false), None);
+        let Some(AppReply::Error { code, message }) = not_offered("codex", true) else {
+            panic!("a release offered the browser to an agent app that has not passed");
+        };
+        assert_eq!(code, "not_offered");
+        assert!(message.contains("in Codex yet"), "{message}");
+        assert!(message.contains("project's own tools"), "{message}");
     }
 
     #[test]

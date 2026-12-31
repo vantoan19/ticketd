@@ -2,7 +2,7 @@
 
 An agent in a Chat can open a temporary, headless Chromium that the person watches in a tab beside the Chat. `crates/ticketd-browser-use` owns it from the first request to the last file. The crate knows neither the window nor the Chat. Read [ADR 0079](../adr/0079-agent-browsers-behind-a-gate-and-a-proxy.md), [ADR 0080](../adr/0080-agent-browsers-belong-to-a-persons-turn.md) and [ADR 0081](../adr/0081-fetch-one-pinned-browser-for-agents.md) before changing it.
 
-It runs on Windows only. Agents can open, read, wait, take pictures and close; clicking and typing are the person's. A release build doesn't offer it yet.
+It runs on Windows only. Agents can open, read, wait, take pictures and close; clicking and typing are the person's. A release build doesn't offer it yet. Once it does, it will offer it only in the Harnesses listed in `ticketd_core::browser_use`: the agent apps that passed their trials. The list is empty until then, and a development build offers it in every Harness.
 
 ## From the command to the page
 

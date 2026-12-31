@@ -6,6 +6,7 @@
 //! Nothing here writes harness settings, skills, hooks or permissions.
 use std::fmt::Write;
 
+use ticketd_core::browser_use::offered_in;
 use ticketd_core::{ChatBoard, ChatLinkKind, ChatLinkedRecord, Error, InstructionTopic, Workspace};
 
 use crate::cli::CliStatus;
@@ -16,12 +17,23 @@ const BROWSER_HINT: &str = "For a website interaction, a rendered defect or a la
     command is better for anything it can answer, and for preparing data.";
 
 /// The current linked records and available instructions for one Chat. `browser` says that
-/// Browser Use is available and on.
+/// Browser Use is available and on. A release build says so only to the agent apps that passed.
 pub fn for_chat(
     workspace: &Workspace,
     chat_id: &str,
     cli: &CliStatus,
     browser: bool,
+) -> Result<String, Error> {
+    let release = !cfg!(debug_assertions);
+    for_build(workspace, chat_id, cli, browser, release)
+}
+
+fn for_build(
+    workspace: &Workspace,
+    chat_id: &str,
+    cli: &CliStatus,
+    browser: bool,
+    release: bool,
 ) -> Result<String, Error> {
     workspace.read(|workspace| {
         let chat = workspace.chat(chat_id)?;
@@ -30,6 +42,7 @@ pub fn for_chat(
         }
         // Only a Turn that a person started gets a browser.
         let browser = browser
+            && offered_in(&chat.harness, release)
             && workspace.automation_chat_run_id(chat_id)?.is_none()
             && workspace.advice_lead_chat(chat_id)?.is_none();
         let records = workspace.chat_linked_records_for(&chat)?;
@@ -200,8 +213,11 @@ mod tests {
             app_workspace_path: None,
             suggested_directory: "bin".into(),
         };
-        let text = |browser| for_chat(&workspace, &chat.id, &cli, browser).unwrap();
-        assert!(text(true).contains(BROWSER_HINT));
-        assert!(!text(false).contains("browser"));
+        let text =
+            |browser, release| for_build(&workspace, &chat.id, &cli, browser, release).unwrap();
+        assert!(text(true, false).contains(BROWSER_HINT));
+        assert!(!text(false, false).contains("browser"));
+        // No agent app has passed yet.
+        assert!(!text(true, true).contains("browser"));
     }
 }

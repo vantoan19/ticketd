@@ -12,6 +12,16 @@ use crate::{ChatInteraction, ChatInteractionKind};
 
 pub const PART: &str = "browser";
 
+/// The Harnesses in which a release offers the browser: the agent apps that passed the trials with
+/// it (T-AX815). Empty, because those trials have not been run.
+const PASSED: &[&str] = &[];
+
+/// Whether agents of this Harness get the browser. A development build offers it in every one, so
+/// that they can be tried. A Personal Agent counts by the Harness it runs with.
+pub fn offered_in(harness: &str, release: bool) -> bool {
+    !release || PASSED.contains(&harness)
+}
+
 /// Goes up whenever a request changes its meaning. The app refuses any other version before it acts.
 pub const VERSION: u32 = 1;
 
@@ -325,6 +335,14 @@ mod tests {
         assert!(question.purpose.starts_with("Check the save x"));
         assert_eq!(question.purpose.chars().count(), LONGEST_PURPOSE);
         assert_eq!(question.site(), "localhost:5173");
+    }
+
+    #[test]
+    fn a_release_offers_the_browser_only_to_agent_apps_that_passed() {
+        for harness in ["claude_code", "codex", "antigravity"] {
+            assert!(offered_in(harness, false), "{harness}");
+            assert_eq!(offered_in(harness, true), PASSED.contains(&harness));
+        }
     }
 
     #[test]
