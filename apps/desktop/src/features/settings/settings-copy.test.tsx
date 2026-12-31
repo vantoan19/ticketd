@@ -77,6 +77,21 @@ vi.mock("@/lib/api/cli", () => ({ cliClient: { check: vi.fn() } }));
 vi.mock("@/lib/api/agent-skills", () => ({
   agentSkillsClient: { list: vi.fn(), install: vi.fn() },
 }));
+vi.mock("@/lib/api/agent-browser-settings", () => ({
+  agentBrowserSettingsClient: {
+    listen: vi.fn(async () => () => {}),
+    read: vi.fn(async () => ({
+      available: true,
+      on: false,
+      sites: [],
+      program: {
+        version: "160.0.0.0",
+        size: 1,
+        state: { state: "ready" },
+      },
+    })),
+  },
+}));
 vi.mock("@/lib/api/notifications", () => ({
   notificationClient: {
     permission: vi.fn(async () => ({

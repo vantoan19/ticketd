@@ -194,6 +194,14 @@ test("experimental finds the Automations page", () => {
   expect(sections).toEqual(["automations"]);
 });
 
+test("the words for an agent's browser find its switch", () => {
+  for (const query of ["agent browser", "allowed sites", "chromium"])
+    expect(searchSettings(query, SETTINGS_ENTRIES)[0], query).toMatchObject({
+      title: "Let agents use a browser",
+      section: "browser",
+    });
+});
+
 test("a description from the page finds its row", () => {
   const [first] = searchSettings("existing attachments", SETTINGS_ENTRIES);
   expect(first).toMatchObject({ title: "New attachments" });

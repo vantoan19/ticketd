@@ -1,4 +1,4 @@
-import { isMacPlatform } from "@/lib/platform";
+import { isMacPlatform, isWindowsPlatform } from "@/lib/platform";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { SourceIcon } from "../sources/SourceIcon";
 import { emptyCopy } from "@/lib/empty-copy-views";
@@ -84,6 +84,7 @@ export function SettingsSearchResults() {
   const { entries: sources, github } = useSources();
   const { status: syncStatus } = useSyncStatus();
   const mac = isMacPlatform();
+  const windows = isWindowsPlatform();
   const syncConnected = isSyncConnectedView(syncStatus);
   const resultId = useId();
 
@@ -98,6 +99,7 @@ export function SettingsSearchResults() {
         (entry) =>
           (entry.section !== "browser" || browserSupported) &&
           (!entry.macOnly || mac) &&
+          (!entry.windowsOnly || windows) &&
           (!entry.syncConnectedOnly || syncConnected),
       ),
       ...supportEntries(),
@@ -131,7 +133,7 @@ export function SettingsSearchResults() {
       );
     }
     return { pages, entries };
-  }, [sources, github, browserSupported, mac, syncConnected]);
+  }, [sources, github, browserSupported, mac, windows, syncConnected]);
 
   // Clearing the field sends the person back to their page, which takes a
   // moment to fade this one out: keep showing the last results until it has.

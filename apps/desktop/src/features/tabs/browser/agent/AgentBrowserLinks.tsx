@@ -9,7 +9,8 @@ import { isEnded, useAgentBrowsers, useSelectedAgentBrowsers } from "./store";
 /** In the list of Chats: this one has a browser open. */
 export function ChatRowBrowser({ chatId }: { chatId: string }) {
   const open = useSelectedAgentBrowsers((list) =>
-    list.some((one) => one.chat === chatId && !isEnded(one)),
+    // One that waits for its place, or starts, has no page yet.
+    list.some((one) => one.chat === chatId && one.stage === "open"),
   );
   return (
     open && (
