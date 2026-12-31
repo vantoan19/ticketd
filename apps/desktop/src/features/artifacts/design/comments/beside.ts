@@ -38,3 +38,16 @@ export function showBeside(box: ComposerDraft, design: BesideDesign) {
 
 export const useBesideDesign = (box: ComposerDraft) =>
   useSyncExternalStore(subscribe, () => shown.get(box));
+
+type Take = (words: string) => Promise<void>;
+const takers = new WeakMap<ComposerDraft, Take>();
+
+/** While comments wait beside a Chat, its box's Send hands them its words. */
+export function takeWithWords(box: ComposerDraft, take: Take) {
+  takers.set(box, take);
+  return () => {
+    if (takers.get(box) === take) takers.delete(box);
+  };
+}
+
+export const takerOf = (box: ComposerDraft) => takers.get(box);

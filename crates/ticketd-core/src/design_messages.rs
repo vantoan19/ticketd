@@ -21,8 +21,9 @@ use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::participation::answered_by;
 use crate::{
-    AgentRequestState, ArtifactDesignStatus, ArtifactOriginChat, ArtifactType, ChatSettledResult, ChatTurnState,
-    DiscussionEntry, Error, FileLocator, FileRevisionRef, Workspace, artifact_links, write_scope,
+    AgentRequestState, ArtifactDesignStatus, ArtifactOriginChat, ArtifactType, ChatSettledResult,
+    ChatTurnState, DiscussionEntry, Error, FileLocator, FileRevisionRef, Workspace, artifact_links,
+    write_scope,
 };
 
 /// The entry of a turn that answered a comment with its last words is cut here.
@@ -32,12 +33,13 @@ const EARLIER_ENTRIES: u32 = 20;
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "artifacts.design_messages",
-        requires: &["artifacts.versions", "discussions.create"],
-        apply: |tx| {
-            Ok(tx.execute_batch(
-                "CREATE TABLE design_messages (
+    migrations: &[
+        Migration {
+            id: "artifacts.design_messages",
+            requires: &["artifacts.versions", "discussions.create"],
+            apply: |tx| {
+                Ok(tx.execute_batch(
+                    "CREATE TABLE design_messages (
                      request_id TEXT NOT NULL,
                      artifact_id TEXT NOT NULL,
                      chat_id TEXT NOT NULL,
@@ -71,28 +73,31 @@ pub(crate) const STORAGE: Storage = Storage {
                    ON design_message_comments(discussion_id);
                  CREATE INDEX design_message_comments_unanswered
                    ON design_message_comments(request_id) WHERE reply_entry_id IS NULL;",
-            )?)
+                )?)
+            },
+            tables: &[
+                Table::omitted(
+                    "design_messages",
+                    "device-local record of what each Chat message carries for a Design",
+                    Unchanged,
+                ),
+                Table::omitted(
+                    "design_message_comments",
+                    "device-local comments each Chat message carries for a Design",
+                    Unchanged,
+                ),
+            ],
         },
-        tables: &[
-            Table::omitted(
-                "design_messages",
-                "device-local record of what each Chat message carries for a Design",
-                Unchanged,
-            ),
-            Table::omitted(
-                "design_message_comments",
-                "device-local comments each Chat message carries for a Design",
-                Unchanged,
-            ),
-        ],
-    },
-    Migration {
-        id: "artifacts.design_ask",
-        requires: &["artifacts.design_messages"],
-        // What the person looked at when they asked, as JSON; none for a Send of comments.
-        apply: |tx| Ok(tx.execute_batch("ALTER TABLE design_messages ADD COLUMN looking TEXT;")?),
-        tables: &[],
-    }],
+        Migration {
+            id: "artifacts.design_ask",
+            requires: &["artifacts.design_messages"],
+            // What the person looked at when they asked, as JSON; none for a Send of comments.
+            apply: |tx| {
+                Ok(tx.execute_batch("ALTER TABLE design_messages ADD COLUMN looking TEXT;")?)
+            },
+            tables: &[],
+        },
+    ],
 };
 
 /// Why a message carries a Design.
@@ -378,6 +383,23 @@ pub(crate) fn sends_of_turn(
 }
 
 impl Sent {
+    /// The version a turn answering this message works on: the one the person looked
+    /// at. What an Ask leads to is not linked, so its turn goes on from the version it
+    /// has saved itself. Somebody else's newer version still leaves the choice to the
+    /// person.
+    pub(crate) fn base(&self, conn: &Connection, turn_id: Option<&str>) -> Result<String, Error> {
+        let saved = match turn_id.filter(|_| self.ask) {
+            Some(turn) => saved_in_turns(
+                conn,
+                &self.artifact_id,
+                &self.chat_id,
+                &turns_answering(conn, &self.chat_id, turn)?,
+            )?,
+            None => None,
+        };
+        Ok(saved.unwrap_or_else(|| self.version_id.clone()))
+    }
+
     /// It came back from a backup, so it gives no right any more.
     pub(crate) fn withdrawn(&self, conn: &Connection) -> Result<bool, Error> {
         Ok(self.generation != workspace_generation(conn)?)
@@ -463,6 +485,27 @@ impl Sent {
         }
         Ok(())
     }
+}
+
+/// The newest version of the Design that one of these turns of the Chat saved.
+fn saved_in_turns(
+    conn: &Connection,
+    artifact_id: &str,
+    chat_id: &str,
+    turns: &[String],
+) -> Result<Option<String>, Error> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT c.version_id FROM chat_artifact_versions c
+             JOIN artifact_versions v ON v.id = c.version_id AND v.artifact_id = ?1
+             WHERE c.chat_id = ?2 AND c.turn_id IN (SELECT value FROM json_each(?3))
+             ORDER BY v.number DESC LIMIT 1",
+        )?
+        .query_row(
+            params![artifact_id, chat_id, serde_json::to_string(turns)?],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// The person's choice about an unfinished version a Send waits on is its result.
@@ -1000,7 +1043,12 @@ impl Workspace {
         if let Some(agent) = sent.filter(|agent| self.agent(agent).is_ok()) {
             return Ok((Some(agent), true));
         }
-        let started_for = self.chat_started_for(chat_id)?.map(|to| to.agent_id);
+        // Else the one it was started for, else the Agent whose Home it is: that is who
+        // answers typed words there.
+        let started_for = match self.chat_started_for(chat_id)? {
+            Some(to) => Some(to.agent_id),
+            None => self.home_chat_agent(chat_id)?,
+        };
         Ok((started_for, false))
     }
 
@@ -1112,73 +1160,46 @@ impl Workspace {
         Ok(lines)
     }
 
-    /// The version that the turn answering this message saved, if it saved one.
+    /// The version that answering this message saved, also in a turn that went on with
+    /// it.
     fn saved_by_answer(&self, sent: &Sent) -> Result<Option<String>, Error> {
-        Ok(self
+        let mut turns: Vec<String> = self
             .connection
             .prepare_cached(
-                "SELECT c.version_id FROM chat_submission_attempts s
-                 JOIN chat_artifact_versions c ON c.chat_id = ?2 AND c.turn_id = s.turn_id
-                 JOIN artifact_versions v ON v.id = c.version_id AND v.artifact_id = ?3
-                 WHERE s.message_id = ?1 ORDER BY v.number DESC LIMIT 1",
+                "SELECT turn_id FROM chat_submission_attempts
+                 WHERE message_id = ?1 AND turn_id IS NOT NULL",
             )?
-            .query_row(
-                [&sent.message_id, &sent.chat_id, &sent.artifact_id],
-                |row| row.get(0),
-            )
-            .optional()?)
+            .query_map([&sent.message_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        turns.extend(
+            crate::chats::addressing::continued_turns(&self.connection, &turns)?.into_values(),
+        );
+        saved_in_turns(&self.connection, &sent.artifact_id, &sent.chat_id, &turns)
     }
 
-    /// The screens that `version` shows differently from `before`, or adds.
+    /// The screens a version added or changed, with their names.
     fn changed_screens(
         &self,
         artifact_id: &str,
-        before: &str,
-        version: &str,
-    ) -> Result<Vec<DesignChangedScreen>, Error> {
-        let (old, new) = (
-            self.screen_contents(artifact_id, before)?,
-            self.screen_contents(artifact_id, version)?,
-        );
-        Ok(new
-            .into_iter()
-            .filter(|(screen, content)| {
-                old.iter()
-                    .find(|(was, _)| was.id == screen.id)
-                    .is_none_or(|(_, before)| before != content)
-            })
-            .map(|(screen, _)| screen)
-            .collect())
-    }
-
-    /// Each screen of a version and the contents of the page it opens.
-    fn screen_contents(
-        &self,
-        artifact_id: &str,
         version_id: &str,
-    ) -> Result<Vec<(DesignChangedScreen, String)>, Error> {
-        let artifact = self.artifact(artifact_id, Some(version_id))?;
-        let ArtifactDesignStatus::Ready { design } = self.artifact_design_check(&artifact) else {
+    ) -> Result<Vec<DesignChangedScreen>, Error> {
+        let Some(changes) = self.design_changes(artifact_id, version_id)? else {
             return Ok(Vec::new());
         };
-        let held: HashMap<String, String> = artifact
-            .version
-            .members
-            .into_iter()
-            .map(|member| (member.name, member.sha256))
-            .collect();
+        let ArtifactDesignStatus::Ready { design } =
+            self.artifact_design(artifact_id, Some(version_id))?
+        else {
+            return Ok(Vec::new());
+        };
         Ok(design
             .screens
             .into_iter()
-            .map(|screen| {
-                let content = held.get(&screen.destination.file).cloned();
-                (
-                    DesignChangedScreen {
-                        id: screen.id,
-                        title: screen.title,
-                    },
-                    content.unwrap_or_default(),
-                )
+            .filter(|screen| {
+                changes.added.contains(&screen.id) || changes.changed.contains(&screen.id)
+            })
+            .map(|screen| DesignChangedScreen {
+                id: screen.id,
+                title: screen.title,
             })
             .collect())
     }
@@ -1312,8 +1333,7 @@ impl Workspace {
                         .artifact(artifact_id, Some(&version))?
                         .version
                         .note;
-                    request.changed =
-                        workspace.changed_screens(artifact_id, &sent.version_id, &version)?;
+                    request.changed = workspace.changed_screens(artifact_id, &version)?;
                 }
             }
             Ok(DesignRequests {

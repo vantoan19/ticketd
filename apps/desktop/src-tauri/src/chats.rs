@@ -43,6 +43,7 @@ use crate::folder_probe;
 mod advice;
 pub(crate) use advice::tend_advice;
 mod design_answerers;
+pub use design_answerers::DesignAnswerersView;
 mod participation;
 mod planning;
 mod today;
@@ -4448,7 +4449,7 @@ impl Chats {
                 first,
                 chat_id,
                 &earlier_chat_id,
-                &agent_id,
+                Some(&agent_id),
                 &excluded,
             )?,
             Some(participation::Follows::Ticket {

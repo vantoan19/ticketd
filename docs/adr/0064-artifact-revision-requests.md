@@ -22,3 +22,9 @@ One rule in the core says who may save: the caller's Chat was sent a request fro
 When current has advanced, nothing is published: the work is kept as an [unfinished version](0062-artifact-attempts.md) and the request waits for the person, who saves it again or discards it. A repeated command with the same request ID returns the recorded result.
 
 A caller without permission may look. It gets the files to read, and nothing is started or woken for it.
+
+## Amendment, 2027-01-01: words typed on the canvas are permission
+
+The amendment above says a Personal Agent is not needed, and the decision above it authorizes "one linked outcome from the designated Agent". A request from a Design needs neither a saved Agent nor a designated one: whoever answers in the Chat that got it, a harness with or without a Personal Agent, may save. What the person sends from the canvas is the permission for that turn. That covers the words typed there and the answers to its questions, as well as comments. Words typed in a Chat that no Design sent still carry none.
+
+A turn that answers words typed on the canvas may save more than once; each save after the first starts from the version this answer saved. A version someone else saved still leads to the person's choice.

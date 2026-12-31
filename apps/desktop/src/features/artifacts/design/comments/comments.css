@@ -165,12 +165,12 @@
 .design-foot {
   position: absolute;
   left: 50%;
-  bottom: 12px;
+  bottom: 16px;
   z-index: 5;
   display: grid;
-  justify-items: center;
+  justify-items: stretch;
   gap: 8px;
-  width: max-content;
+  width: 620px;
   max-width: calc(100% - 24px);
   translate: -50% 0;
   pointer-events: none;
@@ -215,10 +215,31 @@
   margin-left: auto;
 }
 .design-field-row {
-  padding: 8px;
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 7px 8px;
+}
+.design-field-row textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 120px;
+  field-sizing: content;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  padding: 4px 8px;
+}
+.design-field:has(textarea:focus) {
+  outline: 1px solid var(--control-boundary);
+  outline-offset: -1px;
+}
+.design-field-row [data-comments] > svg {
+  color: var(--tag-purple-glyph);
 }
 .design-tray {
   display: grid;
@@ -260,13 +281,33 @@
 @media (max-width: 640px) {
   .design-foot {
     width: calc(100% - 24px);
-    justify-items: stretch;
   }
   .design-field-row {
     flex-wrap: wrap;
     justify-content: flex-end;
   }
-  .design-field-row > :first-child {
-    margin-right: auto;
+  .design-field-row textarea {
+    flex: 1 0 100%;
+    order: -1;
   }
+  .design-field-row > [data-field-send] {
+    margin-left: auto;
+  }
+}
+[data-who] > span:not(.harness-mark, .agent-face) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-who-list] {
+  min-width: 296px;
+}
+.design-who-row {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.design-who-row small {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
 }

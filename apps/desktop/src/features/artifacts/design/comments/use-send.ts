@@ -1,70 +1,159 @@
-/** Who answers, and the one Send that takes every waiting comment along. */
-import { useContext, useRef, useState } from "react";
-import { useAgents } from "@/features/discussions/use-agents";
-import { designRequests } from "@/lib/api/design-requests";
+/** Who answers, and the one Send that takes the words and every waiting comment along. */
+import { useContext, useEffect, useRef, useState } from "react";
+import {
+  rememberedHarness,
+  rememberedPick,
+} from "@/features/chats/harness-selection";
+import {
+  designRequests,
+  type Answerer,
+  type DesignAnswerers,
+  type DesignLooking,
+} from "@/lib/api/design-requests";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
+import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useDesignRequests } from "../../discussion/design-states";
 import { BesideChatContext } from "./beside";
-
-const CHAT = "chat:";
-const AGENT = "agent:";
-
-export type Recipient = { value: string; label: string };
 
 /** What a Send takes: not notes, and nothing gone or already on its way. */
 export const toSend = (waiting: DesignWaiting[]) =>
   waiting.filter((each) => !each.note && !each.gone && !each.sending);
 
+const CHAT = "chat:";
+const key = (artifactId: string) => `ticketd.design-who.${artifactId}`;
+
+/** The choice made for this Design on this computer. */
+function kept(artifactId: string | null) {
+  try {
+    return artifactId && localStorage.getItem(key(artifactId));
+  } catch {
+    return null;
+  }
+}
+
+function keep(artifactId: string, value: string) {
+  try {
+    localStorage.setItem(key(artifactId), value);
+  } catch {
+    // Remembering is a convenience; the choice itself still applies.
+  }
+}
+
+function useAnswerers(artifactId: string | null, again: unknown) {
+  const change = useWorkspaceChange();
+  const [read, setRead] = useState<{ id: string; found: DesignAnswerers }>();
+  useEffect(() => {
+    if (!artifactId) return;
+    let stale = false;
+    designRequests.answerers(artifactId).then(
+      (found) => !stale && setRead({ id: artifactId, found }),
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [artifactId, change, again]);
+  return read?.id === artifactId ? read?.found : undefined;
+}
+
+/** Who is asked unless the person picks: core's choice, else a harness in a new Chat. */
+function usual(found: DesignAnswerers): Answerer | null {
+  if (found.default)
+    return found.list.find((row) => row.value === found.default) ?? null;
+  // The person chooses where the Chat that made it cannot be asked.
+  if (found.away) return null;
+  const usable = found.list.filter((row) => row.kind === "harness" && !row.off);
+  const last = rememberedHarness();
+  return usable.find((row) => row.harness === last) ?? usable[0] ?? null;
+}
+
 export function useSend(artifactId: string | null, versionId: string) {
-  const agents = useAgents(!!artifactId);
-  const { found } = useDesignRequests(artifactId, !!artifactId);
+  const [menu, setMenu] = useState(false);
+  const found = useAnswerers(artifactId, menu);
+  const { found: sent } = useDesignRequests(artifactId, !!artifactId);
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const maker = found?.maker;
-  // Beside a Chat, that Chat is asked unless the person picks another.
+  // Beside a Chat, its own box is the field, and it answers.
   const beside = useContext(BesideChatContext)?.chatId;
-  const recipients: Recipient[] = [
-    ...(beside ? [{ value: CHAT + beside, label: "This Chat" }] : []),
-    ...(maker && maker.chat_id !== beside
-      ? [{ value: CHAT + maker.chat_id, label: "The Chat that made it" }]
-      : []),
-    ...(agents ?? []).map((agent) => ({
-      value: AGENT + agent.id,
-      label: agent.name,
-    })),
-  ];
-  const chosen = picked ?? recipients[0]?.value ?? null;
+  const list = found?.list ?? [];
+  const stored = kept(artifactId);
+  // A choice made just now holds even when it is gone: nothing goes elsewhere unsaid.
+  const row = picked
+    ? (list.find((each) => each.value === picked) ?? null)
+    : (list.find((each) => each.value === stored) ??
+      (found ? usual(found) : null));
+  const chosen = beside ? CHAT + beside : row && !row.off ? row.value : null;
   // A retry of the same Send keeps its request, so it is not sent twice.
   const request = useRef<{ key: string; id: string } | null>(null);
+  const sending = useRef(false);
 
-  const send = async (ids: string[]) => {
-    if (!artifactId || !chosen || !ids.length || busy) return false;
-    const key = JSON.stringify([versionId, ids, chosen]);
-    if (request.current?.key !== key)
-      request.current = { key, id: crypto.randomUUID() };
+  const choose = (value: string) => {
+    setPicked(value);
+    setFailed(false);
+    if (artifactId) keep(artifactId, value);
+  };
+
+  const send = async (
+    ids: string[],
+    words?: string,
+    looking?: DesignLooking,
+  ) => {
+    if (!artifactId || !chosen || sending.current) return false;
+    if (!ids.length && !words) return false;
+    const [kind, id] = chosen.split(/:(.*)/s) as [string, string];
+    const same = JSON.stringify([versionId, ids, chosen, words ?? null]);
+    if (request.current?.key !== same)
+      request.current = { key: same, id: crypto.randomUUID() };
+    const pick = kind === "harness" ? rememberedPick(id) : null;
+    sending.current = true;
     setBusy(true);
     try {
-      await designRequests.send({
+      const done = await designRequests.send({
         request_id: request.current.id,
         artifact_id: artifactId,
         version_id: versionId,
         discussion_ids: ids,
-        chat_id: chosen.startsWith(CHAT) ? chosen.slice(CHAT.length) : null,
-        agent_id: chosen.startsWith(AGENT) ? chosen.slice(AGENT.length) : null,
+        chat_id: kind === "chat" ? id : null,
+        agent_id: kind === "agent" ? id : null,
+        ...(kind === "harness" && { harness_id: id }),
+        ...(kind !== "chat" && {
+          continues: found?.continues?.chat_id ?? null,
+        }),
+        ...(words && { words }),
+        ...(looking && { looking }),
+        ...(pick?.model && { model: pick.model }),
+        ...(pick?.effort && { effort: pick.effort }),
+        ...(pick?.permission && { permission: pick.permission }),
       });
       request.current = null;
       setFailed(false);
+      // The new Chat answers from now on, not one more new one.
+      if (!beside && kind !== "chat") choose(CHAT + done.chat_id);
       return true;
     } catch {
       setFailed(true);
       return false;
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
 
-  return { recipients, chosen, choose: setPicked, send, busy, failed };
+  return {
+    found,
+    /** The row on the chooser, also one that cannot answer now. */
+    row,
+    /** Who a Send goes to; none while that is not known or cannot answer. */
+    chosen,
+    choose,
+    menu,
+    setMenu,
+    requests: sent?.requests ?? [],
+    send,
+    busy,
+    failed,
+  };
 }
 
 export type Send = ReturnType<typeof useSend>;

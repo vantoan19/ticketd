@@ -349,11 +349,11 @@ impl Asking {
         }
     }
 
-    /// The version the person asked to start from.
-    fn base(&self) -> &str {
+    /// The version the work of this turn starts from.
+    fn base(&self, conn: &Connection, turn_id: Option<&str>) -> Result<String, Error> {
         match self {
-            Self::Request(request) => request.asked.base(),
-            Self::Send(sent) => &sent.version_id,
+            Self::Request(request) => Ok(request.asked.base().to_owned()),
+            Self::Send(sent) => sent.base(conn, turn_id),
         }
     }
 
@@ -632,7 +632,10 @@ impl Workspace {
         };
         // Work starts from the version the person asked about.
         let asked_base = match &may {
-            Ok(MaySave::Save(at)) => at.first().map(|&at| requests[at].base().to_owned()),
+            Ok(MaySave::Save(at)) => match at.first() {
+                Some(&at) => Some(requests[at].base(&self.connection, caller.turn_id.as_deref())?),
+                None => None,
+            },
             _ => None,
         };
         // Only a caller that may save starts an unfinished version or takes one up. Any
@@ -1065,7 +1068,7 @@ impl Workspace {
             }
         };
         let first = &verdict.requests[to_save[0]];
-        let base_id = first.base().to_owned();
+        let base_id = first.base(&self.connection, caller.turn_id.as_deref())?;
         let writer = match first {
             Asking::Request(request) => request.asked.agent().to_owned(),
             Asking::Send(_) => self.writer_name(caller)?,
