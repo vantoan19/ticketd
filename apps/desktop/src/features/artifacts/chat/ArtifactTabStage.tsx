@@ -27,6 +27,7 @@ import { followsCurrent, typeIcons } from "../artifact-words";
 import { useArtifactDiscussions } from "../discussion/use-artifact-discussions";
 import { MissingFilesContext, useMissingFiles } from "../use-missing-files";
 import { useShownPlace } from "../use-shown-place";
+import { BesideChatContext, showBeside } from "../design/comments/beside";
 import { CanvasHeaderContext } from "../design/canvas/header";
 import { useCanvasHeader } from "../design/canvas/use-header";
 import { EarlierVersion } from "../history/EarlierVersion";
@@ -184,6 +185,22 @@ export function ArtifactTabStage({
   });
   const missingFiles = useMissingFiles(shown);
   const canvas = useCanvasHeader();
+
+  // Beside a Chat, this Design's comments wait in the Chat's box.
+  const beside = useContext(BesideChatContext);
+  const design =
+    active && shown?.artifact_type === "design" ? shown : undefined;
+  const designVersion = design?.version_id;
+  const designTitle = design?.title;
+  useEffect(() => {
+    if (!beside || !designVersion) return;
+    return showBeside(beside.box, {
+      chatId: beside.chatId,
+      artifactId: id,
+      versionId: designVersion,
+      title: designTitle ?? "this Design",
+    });
+  }, [beside, id, designVersion, designTitle]);
 
   const name = shown?.title;
   useEffect(() => {

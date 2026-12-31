@@ -1,10 +1,12 @@
 /** The field's place at the bottom of the canvas, and the sheet above it. */
 import { useContext, useEffect } from "react";
+import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
 
 export function FieldSlot() {
   const comments = useContext(CommentsContext);
+  const inChat = !!useContext(BesideChatContext);
   const sendAll = comments?.sendAll;
   const sheet = comments?.setSheet;
   // Ctrl and Enter send what waits, from anywhere on the canvas.
@@ -26,6 +28,7 @@ export function FieldSlot() {
     <div className="design-foot">
       <div className="design-sheet" ref={sheet} />
       <CommentField
+        inChat={inChat}
         waiting={comments.waiting}
         send={comments.send}
         removed={!!comments.removed}

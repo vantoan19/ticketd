@@ -18,6 +18,7 @@ import { sendingWords } from "./part";
 import { toSend, type Send } from "./use-send";
 
 export function CommentField({
+  inChat,
   waiting,
   send,
   removed,
@@ -26,6 +27,8 @@ export function CommentField({
   onDelete,
   onUndo,
 }: {
+  /** The comments wait in the Chat's box, so there is no second field here. */
+  inChat: boolean;
   waiting: DesignWaiting[];
   send: Send;
   /** A comment was just deleted and can come back. */
@@ -38,7 +41,7 @@ export function CommentField({
   const [listed, setListed] = useState(false);
   const count = toSend(waiting).length;
   const onTheWay = waiting.find((each) => each.sending)?.sending;
-  if (!waiting.length && !removed) return null;
+  if (inChat ? !removed : !waiting.length && !removed) return null;
   return (
     <div className="design-field" data-float="" data-box-part="">
       {removed && (
@@ -49,12 +52,12 @@ export function CommentField({
           </Button>
         </p>
       )}
-      {onTheWay && (
+      {!inChat && onTheWay && (
         <p role="status" className="design-field-line">
           {sendingWords(onTheWay)}
         </p>
       )}
-      {send.failed && (
+      {!inChat && send.failed && (
         <p role="alert" className="design-field-line">
           Not sent. Your comments still wait.
         </p>
@@ -85,7 +88,7 @@ export function CommentField({
           ))}
         </ul>
       )}
-      {waiting.length > 0 && (
+      {!inChat && waiting.length > 0 && (
         <div
           className="design-field-row"
           onKeyDown={(event) => {

@@ -14,7 +14,10 @@ import {
   PreviewDiscussionContext,
   type PlaceMarks,
 } from "../preview-discussion";
+import { NO_ATTACHMENTS } from "@/features/chats/composer-attachments";
+import { ComposerDraft } from "@/features/chats/drafts";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { ComposerDesignComments } from "./comments/ComposerDesignComments";
 import { DesignViewer } from "./DesignViewer";
 
 window.ResizeObserver = class {
@@ -316,6 +319,41 @@ describe("comments on a Design", () => {
         discussion_ids: ["w1", "w2"],
         chat_id: "maker",
         agent_id: null,
+      }),
+    });
+  });
+
+  it("sends what waits from the box of the Chat beside the Design", async () => {
+    const at = backend([waits({})]);
+    mocked = true;
+    render(
+      <TestReads>
+        <ComposerDesignComments
+          box={new ComposerDraft(NO_ATTACHMENTS)}
+          design={{
+            chatId: "beside",
+            artifactId: "a",
+            versionId: "v",
+            title: "Checkout",
+          }}
+        />
+      </TestReads>,
+    );
+    const tray = await screen.findByRole("group", {
+      name: "Comments on Checkout",
+    });
+    expect(tray.textContent).toContain("Make it wider");
+    const send = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Send comment",
+    });
+    await waitFor(() => expect(send.disabled).toBe(false));
+    fireEvent.click(send);
+
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toEqual({
+      send: expect.objectContaining({
+        discussion_ids: ["w1"],
+        chat_id: "beside",
       }),
     });
   });

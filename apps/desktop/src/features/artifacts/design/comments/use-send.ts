@@ -1,9 +1,10 @@
 /** Who answers, and the one Send that takes every waiting comment along. */
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { useAgents } from "@/features/discussions/use-agents";
 import { designRequests } from "@/lib/api/design-requests";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
 import { useDesignRequests } from "../../discussion/design-states";
+import { BesideChatContext } from "./beside";
 
 const CHAT = "chat:";
 const AGENT = "agent:";
@@ -21,8 +22,11 @@ export function useSend(artifactId: string | null, versionId: string) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const maker = found?.maker;
+  // Beside a Chat, that Chat is asked unless the person picks another.
+  const beside = useContext(BesideChatContext)?.chatId;
   const recipients: Recipient[] = [
-    ...(maker
+    ...(beside ? [{ value: CHAT + beside, label: "This Chat" }] : []),
+    ...(maker && maker.chat_id !== beside
       ? [{ value: CHAT + maker.chat_id, label: "The Chat that made it" }]
       : []),
     ...(agents ?? []).map((agent) => ({
