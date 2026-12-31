@@ -736,7 +736,7 @@ async fn ending_the_driver_leaves_the_page_for_the_next_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn two_browsers_share_no_cookies() {
+async fn two_browsers_share_no_cookies_and_no_storage() {
     let Some(setup) = setup().await else { return };
     let mut first = setup.job().await;
     let mut second = setup.job().await;
@@ -749,6 +749,10 @@ async fn two_browsers_share_no_cookies() {
         json!("who=first")
     );
     assert_eq!(page(&second.browser, "document.cookie").await, json!(""));
+    page(&first.browser, "localStorage.setItem('who', 'first')").await;
+    let kept = "localStorage.getItem('who')";
+    assert_eq!(page(&first.browser, kept).await, json!("first"));
+    assert_eq!(page(&second.browser, kept).await, json!(null));
     end(first).await;
     end(second).await;
 }

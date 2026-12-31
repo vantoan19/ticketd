@@ -257,6 +257,53 @@ mod tests {
         assert!(matches!(look(), Err(ProgramsError::Changed)));
     }
 
+    /// A real program says what it was given: the test's own environment is full of cargo's variables.
+    #[tokio::test]
+    async fn a_program_gets_nothing_of_the_persons_environment() {
+        let folder = tempfile::tempdir().unwrap();
+        let shell = PathBuf::from(std::env::var_os("ComSpec").unwrap());
+        let mut command = contained(&shell, folder.path());
+        let output = command.args(["/d", "/c", "set"]).output().await.unwrap();
+        let listed = [
+            "PATH",
+            "WINDIR",
+            "SYSTEMROOT",
+            "COMSPEC",
+            "PATHEXT",
+            "SYSTEMDRIVE",
+            "PROGRAMFILES",
+            "PROGRAMFILES(X86)",
+            "PROGRAMW6432",
+            "PROCESSOR_ARCHITECTURE",
+            "NUMBER_OF_PROCESSORS",
+            "OS",
+        ];
+        let own = [
+            "USERPROFILE",
+            "HOME",
+            "LOCALAPPDATA",
+            "APPDATA",
+            "TEMP",
+            "TMP",
+        ];
+        let mut homes = 0;
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            let (name, value) = line.split_once('=').unwrap();
+            let name = name.to_ascii_uppercase();
+            if own.contains(&name.as_str()) {
+                assert_eq!(Path::new(value), folder.path(), "{name}");
+                homes += 1;
+            } else {
+                // The shell makes itself a prompt.
+                assert!(
+                    listed.contains(&name.as_str()) || name == "PROMPT",
+                    "{name}"
+                );
+            }
+        }
+        assert_eq!(homes, own.len());
+    }
+
     #[test]
     fn a_missing_and_a_changed_program_are_told_apart() {
         let folder = tempfile::tempdir().unwrap();

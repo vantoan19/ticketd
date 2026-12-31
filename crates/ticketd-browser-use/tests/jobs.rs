@@ -15,10 +15,10 @@ use std::{
 use sysinfo::{Pid, ProcessesToUpdate, System};
 use ticketd_browser_use::{
     Allowed, AllowedSite, Answer, Asker, BrowserJobs, BrowserView, Control, Ended, Holder, Input,
-    Install, InstallState, May, MouseAction, MouseButton, Refused, Setup, Source, Stage, Verdict,
-    Which, Who,
+    Install, InstallState, May, MouseAction, MouseButton, Pictures, Refused, Setup, Source, Stage,
+    Verdict, Which, Who,
 };
-use ticketd_core::browser_use::BrowserAction;
+use ticketd_core::browser_use::{BrowserAction, LONGEST_WAIT_SECONDS, Reference};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
@@ -74,6 +74,21 @@ const ALERTS: &str = r#"<!doctype html><title>Alerts</title>
 const TYPED: &str = r#"<!doctype html><title>Typed</title><input aria-label="Name" value="Oak">
 <script>setTimeout(() => { document.querySelector("input").value = "Birch"; }, 3000);</script>"#;
 
+/// Changes by itself, all the time.
+const TICKING: &str = r#"<!doctype html><title>Ticking</title><h1 id="time"></h1>
+<script>setInterval(() => time.textContent = performance.now(), 200);</script>"#;
+
+/// Everything that can make an answer long: a title, fields and their labels, dialogs whose words grow
+/// when they are quoted, and addresses that ticketd refuses.
+const LONG_PAGE: &str = r#"<!doctype html><body><script>
+const long = "long ".repeat(60);
+document.title = long.repeat(10);
+for (let i = 0; i < 30; i++) alert("\u0001".repeat(300) + i);
+for (let i = 0; i < 200; i++)
+  document.body.insertAdjacentHTML("beforeend", `<label>Field ${i} ${long}<input value="${long}"></label>`);
+for (let i = 0; i < 40; i++) new Image().src = `http://${"a".repeat(60)}.host${i}.example/`;
+</script>"#;
+
 const SLOW: &str = "<!doctype html><title>Slow</title><p>Too late</p>";
 
 /// Its title changes without a navigation, which Chromium tells nobody.
@@ -122,6 +137,8 @@ impl Site {
                         "/touch" => ("200 OK", "text/html", TOUCH),
                         "/typed" => ("200 OK", "text/html", TYPED),
                         "/slow" => ("200 OK", "text/html", SLOW),
+                        "/ticking" => ("200 OK", "text/html", TICKING),
+                        "/long" => ("200 OK", "text/html", LONG_PAGE),
                         "/unfinished" => ("200 OK", "text/html", UNFINISHED),
                         "/worker" => ("200 OK", "text/html", WORKER),
                         "/renamed" => ("200 OK", "text/html", RENAMED),
@@ -1653,4 +1670,202 @@ async fn status_names_only_an_address_that_was_looked_at() {
     assert!(status.text.contains("/moves."), "{}", status.text);
     assert!(!status.text.contains("made-up-later-9"));
     desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reference_from_before_a_hand_back_is_refused_as_old() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    let open = desk.ask(&agent, desk.open("/touch")).await;
+    let (_, after) = open.text.split_once("textbox \"Name\" [").unwrap();
+    let noted: Reference = after.split_once(']').unwrap().0.parse().unwrap();
+    let part = BrowserAction::Snapshot {
+        part: Some(noted),
+        find: None,
+    };
+    assert_eq!(desk.ask(&agent, part.clone()).await.code, None);
+
+    let id = desk.see(|view| view.title == "Touch").await.id;
+    desk.jobs.control(id, Control::TakeOver).await.unwrap();
+    desk.jobs.control(id, Control::GiveBack).await.unwrap();
+    let old = desk.ask(&agent, part).await;
+    assert_eq!(old.code, Some("old_reference"));
+    assert!(!old.text.contains("textbox"));
+    assert!(!old.text.contains("button"));
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_taken_back_while_its_page_is_held_leaves_the_agent_nothing() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    for (chat, hold) in [("paused", Control::Pause), ("taken", Control::TakeOver)] {
+        let agent = Agent::new(chat, 1);
+        desk.ask(&agent, desk.open("/issues/42")).await;
+        let id = desk.see(|view| view.title == "Issue 42").await.id;
+        desk.jobs.control(id, hold).await.unwrap();
+        desk.disallow();
+        desk.see(|view| view.stage == Stage::Ended(Ended::NotAllowed))
+            .await;
+        assert!(desk.jobs.control(id, Control::GiveBack).await.is_err());
+        let after = desk.ask(&agent, snapshot(None)).await;
+        assert_eq!(after.code, Some("not_allowed"));
+        assert!(!after.text.contains("Issue 42"));
+        assert!(!after.text.contains("textbox"));
+        desk.allow(&desk.site.origin);
+    }
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+    assert_eq!(desk.left(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_while_the_page_does_not_answer_ends_the_command_and_takes_its_text() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    let first = Uuid::new_v4();
+    let look = desk
+        .jobs
+        .answer(agent.clone(), first, desk.open("/issues/42"))
+        .await;
+    assert!(look.text.contains("textbox"));
+    let id = desk.see(|view| view.title == "Issue 42").await.id;
+    let stop = async {
+        while !(desk.site.asked.lock().unwrap().iter()).any(|line| line.contains("/never")) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        desk.jobs.control(id, Control::Stop).await.unwrap();
+        assert_eq!(desk.stages(), [Stage::Ended(Ended::Stopped)]);
+    };
+    let (running, ()) = tokio::join!(desk.ask(&agent, desk.open("/never")), stop);
+    assert_eq!(running.code, Some("stopped"));
+    let receipt = desk.ask(&agent, BrowserAction::Result { id: first }).await;
+    assert!(receipt.text.contains("Build 82"));
+    assert!(!receipt.text.contains("Issue 42"));
+    assert!(!receipt.text.contains("textbox"));
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+/// Until the picture has changed twice.
+async fn changes(pictures: &mut Pictures) {
+    let mut seen = Vec::new();
+    while seen.len() < 3 {
+        let next = tokio::time::timeout(HANGS, pictures.next()).await;
+        if let Some(picture) = next.unwrap().unwrap()
+            && seen.last() != Some(&picture.jpeg)
+        {
+            seen.push(picture.jpeg.clone());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_browser_that_hangs_or_is_paused_leaves_the_other_alone() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let first = Agent::new("first", 1);
+    let second = Agent::new("second", 1);
+    desk.ask(&first, desk.open("/issues/42")).await;
+    // Stands before the first driver, before there is a second one, and never answers.
+    let port = driver_files(&desk, "port").remove(0);
+    let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    std::fs::write(&port, relay.local_addr().unwrap().port().to_string()).unwrap();
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let heard = Arc::clone(&asked);
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = relay.accept().await {
+            held.push(stream);
+            heard.notify_one();
+        }
+    });
+    let other = async {
+        asked.notified().await;
+        let open = desk.ask(&second, desk.open("/ticking")).await;
+        assert_eq!(open.code, None);
+        assert_eq!(desk.ask(&second, snapshot(None)).await.code, None);
+        let id = desk.see(|view| view.chat == "second").await.id;
+        let mut pictures = desk.jobs.pictures(id).unwrap();
+        changes(&mut pictures).await;
+        // Paused, its page still changes by itself, and the person still sees it.
+        desk.jobs.control(id, Control::Pause).await.unwrap();
+        changes(&mut pictures).await;
+    };
+    // Loading has the longest deadline of all steps.
+    tokio::select! {
+        biased;
+        () = other => {}
+        hung = desk.ask(&first, desk.open("/touch")) => panic!("the first one answered: {hung:?}"),
+    }
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+    assert_eq!(desk.left(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_answer_passes_16_kib() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    let words = "z".repeat(20_000);
+    for action in [
+        desk.open("/long"),
+        snapshot(None),
+        snapshot(Some("long")),
+        snapshot(Some(&words)),
+        BrowserAction::Wait {
+            expect: Some(words.clone()),
+            seconds: 1,
+        },
+    ] {
+        let answer = desk.ask(&agent, action).await;
+        assert!(answer.text.len() <= 16 * 1024, "{}", answer.text.len());
+    }
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_for_one_task_is_gone_after_a_restart() {
+    let programs = no_browser();
+    let mut desk = Desk::new(Some(programs.path().to_owned())).await;
+    desk.disallow();
+    let agent = Agent::new("chat", 1)
+        .will_hear(Verdict::ThisTask { pictures: false })
+        .will_hear(Verdict::No);
+    for _ in 0..2 {
+        desk.ask(&agent, desk.open("/issues/42")).await;
+    }
+    assert_eq!(agent.questions(), 1);
+
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+    desk.jobs = BrowserJobs::start(Setup {
+        programs: Some(Source::Folder(programs.path().to_owned())),
+        launcher: env!("CARGO_BIN_EXE_ticketd-browser-launcher").into(),
+        folder: desk.folder.path().to_owned(),
+        allowed: desk.allowed.subscribe(),
+        never: None,
+        is_locked: Box::new(|| false),
+    });
+    let again = desk.ask(&agent, desk.open("/issues/42")).await;
+    assert_eq!((again.code, agent.questions()), (Some("not_allowed"), 2));
+}
+
+/// The longest wait and a longer one are one request, so the limit holds from where a request comes in.
+#[tokio::test]
+async fn a_wait_takes_15_seconds_at_most_whatever_the_command_says() {
+    let desk = Desk::new(None).await;
+    let agent = Agent::new("chat", 1);
+    let id = Uuid::new_v4();
+    let wait = |seconds| BrowserAction::Wait {
+        expect: None,
+        seconds,
+    };
+    let ask = async |seconds| desk.jobs.answer(agent.clone(), id, wait(seconds)).await;
+    let longer = ask(u8::MAX).await;
+    assert_eq!(longer.code, Some("no_browser"));
+    assert_eq!(ask(LONGEST_WAIT_SECONDS).await, longer);
+    assert_eq!(
+        ask(LONGEST_WAIT_SECONDS - 1).await.code,
+        Some("other_request")
+    );
 }

@@ -13,7 +13,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use ticketd_core::browser_use::BrowserAction;
+use ticketd_core::browser_use::{BrowserAction, LONGEST_WAIT_SECONDS};
 use tokio::sync::{OnceCell, Semaphore, watch};
 use uuid::Uuid;
 
@@ -190,6 +190,9 @@ impl Permit {
     }
 }
 
+/// No answer to an agent is longer, whatever a page or a request puts into it.
+const LONGEST_TEXT: usize = 16 * 1024;
+
 /// What goes back to the agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
@@ -229,10 +232,19 @@ impl From<Refused> for Told {
 
 impl From<Told> for Answer {
     fn from(Told { code, said, page }: Told) -> Self {
-        let text = match page {
+        let mut text = match page {
             Some(page) => format!("{said}\n\n{page}"),
             None => said,
         };
+        if text.len() > LONGEST_TEXT {
+            const CUT: &str = "\n(The rest is cut off. `ticketd browser snapshot --find \"Save\"` reads only some lines.)";
+            text.truncate(text.floor_char_boundary(LONGEST_TEXT - CUT.len()));
+            // At the end of a line, so that no half line stands for a whole one.
+            if let Some(end) = text.rfind('\n') {
+                text.truncate(end);
+            }
+            text.push_str(CUT);
+        }
         Self { code, text }
     }
 }
@@ -463,7 +475,11 @@ impl BrowserJobs {
 
     /// Does what an agent asks. `id` names the request: the same one again gets the same answer, and
     /// nothing is done twice.
-    pub async fn answer(&self, asker: impl Asker, id: Uuid, action: BrowserAction) -> Answer {
+    pub async fn answer(&self, asker: impl Asker, id: Uuid, mut action: BrowserAction) -> Answer {
+        // The command takes no longer wait. Another program can ask for one.
+        if let BrowserAction::Wait { seconds, .. } = &mut action {
+            *seconds = (*seconds).min(LONGEST_WAIT_SECONDS);
+        }
         let permit = Permit::new(asker);
         let owner = owner(&permit.who);
         let mut asked_as = id;

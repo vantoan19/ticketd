@@ -166,6 +166,16 @@ mod tests {
     }
 
     #[test]
+    fn a_page_the_agent_holds_closes_two_minutes_after_its_last_use() {
+        let now = Instant::now();
+        let mut holding = Holding::new(now);
+        assert_eq!(holding.closes_at(), now + Duration::from_secs(120));
+        let later = now + Duration::from_secs(90);
+        holding.touch(later);
+        assert_eq!(holding.closes_at(), later + Duration::from_secs(120));
+    }
+
+    #[test]
     fn a_page_outlives_the_turn_only_in_a_persons_hands() {
         let now = Instant::now();
         assert!(!Holding::new(now).turn_ended());
