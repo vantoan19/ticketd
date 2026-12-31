@@ -7,6 +7,8 @@ const VOID: &[&str] = &[
     "area", "br", "col", "embed", "hr", "img", "input", "source", "track", "wbr",
 ];
 
+const ID_MARK: &str = " data-local-id=\"";
+
 struct Element<'a> {
     name: &'a str,
     /// The opening tag, then the whole element.
@@ -81,7 +83,7 @@ impl<'a> Page<'a> {
 
     /// Where the one block with this ID stands.
     pub(super) fn block(&self, id: &str) -> Option<Range<usize>> {
-        let mark = format!(" data-local-id=\"{id}\"");
+        let mark = format!("{ID_MARK}{id}\"");
         let mut matches = self
             .elements
             .iter()
@@ -134,19 +136,29 @@ fn inside(html: &str) -> Option<(&str, &str)> {
     Some((&html[whole.tag.clone()], &html[whole.tag.end..end]))
 }
 
+/// Removes real block IDs from tags only, so nothing written to look like one is hidden.
 fn without_ids(html: &str) -> String {
-    let mark = " data-local-id=\"";
+    let Some(mut elements) = elements(html) else {
+        return html.to_owned();
+    };
+    elements.sort_by_key(|element| element.tag.start);
     let mut kept = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(start) = rest.find(mark) {
-        let value = start + mark.len();
-        let Some(end) = rest[value..].find('"') else {
-            break;
+    let mut at = 0;
+    for Element { tag, .. } in elements {
+        let Some((before, rest)) = html[tag.clone()].split_once(ID_MARK) else {
+            continue;
         };
-        kept.push_str(&rest[..start]);
-        rest = &rest[value + end + 1..];
+        let Some((id, _)) = rest.split_once('"') else {
+            continue;
+        };
+        if id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            continue;
+        }
+        let start = tag.start + before.len();
+        kept.push_str(&html[at..start]);
+        at = start + ID_MARK.len() + id.len() + 1;
     }
-    kept + rest
+    kept + &html[at..]
 }
 
 fn text(html: &str) -> String {
@@ -225,6 +237,15 @@ mod tests {
         assert_eq!(
             shown(june, "<h2>Release</h2>"),
             ["<p>We&#39;ll release in June.</p>", "<h2>Release</h2>"]
+        );
+        // Words written like an ID must not disappear from the approval.
+        assert_eq!(
+            shown("<p>a</p>", r#"<p>a data-local-id="hidden"</p>"#)[1],
+            r#"a data-local-id="hidden""#
+        );
+        assert!(
+            shown("<p>a</p>", r#"<p data-local-id="hidden words">a</p>"#)[1]
+                .contains("hidden words")
         );
         // Typed angle brackets must not look like markup, nor differ from the other side.
         assert_eq!(
