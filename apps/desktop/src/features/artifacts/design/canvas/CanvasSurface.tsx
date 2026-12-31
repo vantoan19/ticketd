@@ -36,6 +36,7 @@ import {
 import type { CanvasSlots } from "./canvas-context";
 import { ScreenNode, type ScreenData } from "./ScreenNode";
 import type { Camera } from "./use-camera";
+import { useKeepSize } from "./use-keep-size";
 import "@/features/whiteboards/whiteboards.css";
 
 /** A press that moves this far is a drag. */
@@ -46,16 +47,23 @@ const TINY = 0.064;
 /** The room a screen's number needs between two rows, on the glass. */
 const NUMBER_ROOM = 13;
 /**
- * How far the zoom runs before names and edges are sized again while it moves:
- * sizing them restyles every screen, which is too much for each frame.
+ * How far the zoom runs before edges are sized again while it moves: sizing them
+ * restyles every screen, which is too much for each frame. What must keep its
+ * exact size says so (`useKeepSize`).
  */
-const RESIZE = 2.5;
+const RESIZE = 1.25;
+/** A screen narrower than this has no room for its count beside its number. */
+const CRAMPED = 64;
 
 type TitleData = { title: string };
 type TitleNodeType = Node<TitleData, "title">;
 
 function TitleNode({ data }: NodeProps<TitleNodeType>) {
-  return <h3 className="design-section-title">{data.title}</h3>;
+  return (
+    <h3 className="design-section-title" data-keep-size="k">
+      {data.title}
+    </h3>
+  );
 }
 
 type NoteNodeType = Node<{ text: string }, "note">;
@@ -65,6 +73,7 @@ function NoteNode({ data }: NodeProps<NoteNodeType>) {
   return (
     <div
       className="design-note"
+      data-keep-size="k"
       role="note"
       aria-label={`Note: ${data.text}`}
       tabIndex={0}
@@ -226,11 +235,13 @@ export function CanvasSurface({
   let dot = 24 * z;
   while (dot < 16) dot *= 2;
   while (dot > 34) dot /= 2;
-  const small = z * (screens[0]?.width ?? 390) < SMALL;
+  const drawn = z * (screens[0]?.width ?? 390);
+  const small = drawn < SMALL;
   const moving = camera.rest !== view;
   const [sized, setSized] = useState(z);
   if (sized !== z && (!moving || z > sized * RESIZE || z * RESIZE < sized))
     setSized(z);
+  useKeepSize(root, z);
 
   const nodes: (Node<ScreenData, "screen"> | TitleNodeType | NoteNodeType)[] =
     view
@@ -271,6 +282,7 @@ export function CanvasSurface({
       className="design-canvas"
       data-open={here ? "" : undefined}
       data-small={small ? "" : undefined}
+      data-cramped={drawn < CRAMPED ? "" : undefined}
       // So far out that section titles would lie over the screens.
       data-tiny={z < TINY ? "" : undefined}
       data-packed={ROW_GAP * z < NUMBER_ROOM ? "" : undefined}

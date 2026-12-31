@@ -183,6 +183,16 @@ describe("a Design on its canvas", () => {
     expect(zoom()).toBe(all);
   });
 
+  it("keeps a name's size while a zoom is still moving", async () => {
+    backend();
+    render(viewer());
+    await screen.findByRole("button", { name: "Screens: All screens" });
+    fireEvent.wheel(canvas(), { deltaY: -300, ctrlKey: true });
+    const name = canvas().querySelector<HTMLElement>(".design-screen-name")!;
+    expect(canvas().dataset.moving).toBe("");
+    expect((Number(name.style.scale) * zoom()) / 100).toBeCloseTo(1, 1);
+  });
+
   it("opens at the screen a link names", async () => {
     backend();
     render(viewer({ screen: "declined" }));
@@ -236,6 +246,10 @@ describe("a Design on its canvas", () => {
     backend(many, { status: "unavailable" });
     render(viewer());
     await waitFor(() => expect(pages()).toHaveLength(4));
+    // A scroll bar would take room that the picture does not.
+    expect(
+      document.querySelector("iframe.design-page")?.getAttribute("scrolling"),
+    ).toBe("no");
   });
 
   it("searches a large Design and opens what was found", async () => {
