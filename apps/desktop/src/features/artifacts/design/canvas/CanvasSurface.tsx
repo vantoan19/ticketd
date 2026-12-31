@@ -44,7 +44,7 @@ const NUMBER_ROOM = 13;
  * How far the zoom runs before names and edges are sized again while it moves:
  * sizing them restyles every screen, which is too much for each frame.
  */
-const RESIZE = 1.5;
+const RESIZE = 2.5;
 
 type TitleData = { title: string };
 type TitleNodeType = Node<TitleData, "title">;
