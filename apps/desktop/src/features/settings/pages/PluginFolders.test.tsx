@@ -1310,6 +1310,55 @@ test("a queued CLI request shows program facts and cancels without approving", a
   expect(onAdded).not.toHaveBeenCalled();
 });
 
+test.each([
+  {
+    refusal: {
+      code: "plugin_already_added",
+      message:
+        "Sentry already uses this folder, and nothing changed. Open it in Plugins to review changes to its files.",
+    },
+    title: "This plugin is already added",
+    sentence: /^Sentry already uses this folder, and nothing changed\./,
+  },
+  {
+    refusal: {
+      code: "rejected",
+      message: "plugin.json: expected value at line 1 column 1",
+    },
+    title: "Couldn't read the plugin",
+    sentence: "Nothing was added. Open Details to see why.",
+  },
+])(
+  "a requested folder that can’t be added says $title",
+  async ({ refusal, title, sentence }) => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    vi.mocked(listen).mockResolvedValue(vi.fn());
+    const requests = ["/fixtures/sentry"];
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "take_plugin_folder_request")
+        return requests.shift() ?? null;
+      if (command === "plugin_folder_prepare") throw refusal;
+      throw new Error(command);
+    });
+
+    const onAdded = vi.fn();
+    render(<PluginFolderRequest onAdded={onAdded} />);
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Add a plugin" }),
+    );
+    expect(await dialog.findByText(title)).toBeTruthy();
+    expect(dialog.getByText(sentence)).toBeTruthy();
+    expect(dialog.queryByText(/result couldn't be confirmed/i)).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onAdded).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "plugin_folder_approve",
+      expect.anything(),
+    );
+  },
+);
+
 test("search leaves Retry available and reveals a plugin added from empty results", async () => {
   const user = userEvent.setup();
   let loaded = false;
