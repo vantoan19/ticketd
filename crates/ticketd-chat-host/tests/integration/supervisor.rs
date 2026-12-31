@@ -2811,7 +2811,16 @@ async fn an_approval_and_a_stop_from_before_a_replacement_runtime_cannot_reach_i
     f.host.stop(&f.chat.id).await.unwrap();
     settle(&f.host).await;
 
-    assert_eq!(f.fake.written().len(), 1, "only the first submission");
+    // Beside the first submission, only the lost program was closed.
+    let lost = f.fake.opens()[0].generation;
+    assert!(
+        matches!(
+            f.fake.written().as_slice(),
+            [Written::Submit(_), Written::Close(closed)] if *closed == lost
+        ),
+        "{:?}",
+        f.fake.written()
+    );
     assert!(f.items().iter().any(|item| matches!(
         item,
         ChatItem::Interaction(stored) if stored.state == ChatInteractionState::Expired
