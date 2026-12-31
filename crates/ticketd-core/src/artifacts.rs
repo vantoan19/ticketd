@@ -44,7 +44,7 @@ pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, CombineChoice, CombineSide,
     DesignDestination, DesignEdit, DesignFlow, DesignHand, DesignHandSave, DesignList, DesignNote,
     DesignOmission, DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState,
-    DesignThing,
+    DesignThing, WordsRefused,
 };
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,

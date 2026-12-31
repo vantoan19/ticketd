@@ -11,9 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{ARTIFACT_DESIGN_MEMBER, DesignPosition, MANIFEST_BYTES, list, parse};
-use crate::artifacts::{
-    ArtifactRevision, ArtifactSaveStatus, ArtifactSource, NewArtifactMember,
-};
+use crate::artifacts::{ArtifactRevision, ArtifactSaveStatus, ArtifactSource, NewArtifactMember};
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{Error, Workspace, write_scope};
 
@@ -118,7 +116,10 @@ pub struct DesignHand {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum DesignHandSave {
-    Saved { version_id: String, number: u32 },
+    Saved {
+        version_id: String,
+        number: u32,
+    },
     /// Somebody saved a newer version first. The draft stays and nothing was written.
     Newer,
 }

@@ -125,13 +125,11 @@ fn saving_changes_only_the_list_and_only_what_was_edited_in_it() {
         moved("pay", Some(at(470, 0)), at(940, 80)),
         moved("shop", None, at(0, 0)),
     ]);
-    desk.keep(vec![
-        DesignEdit::SectionTitle {
-            id: "buy".into(),
-            from: "Buy a print".into(),
-            to: "Checkout".into(),
-        },
-    ]);
+    desk.keep(vec![DesignEdit::SectionTitle {
+        id: "buy".into(),
+        from: "Buy a print".into(),
+        to: "Checkout".into(),
+    }]);
     desk.keep(vec![DesignEdit::AddNote {
         id: "n1".into(),
         text: "Ask \"five\" shoppers".into(),
@@ -202,12 +200,19 @@ fn a_draft_survives_a_restart_and_undo_and_redo_walk_through_it() {
         .step_design_hand(&desk.design.id, false)
         .unwrap()
         .unwrap();
-    assert_eq!(hand.steps, [vec![moved("pay", Some(at(470, 0)), at(470, 0))]]);
+    assert_eq!(
+        hand.steps,
+        [vec![moved("pay", Some(at(470, 0)), at(470, 0))]]
+    );
     assert!(hand.redo);
 
     // A new edit forgets what was undone.
     desk.keep(vec![moved("pay", Some(at(470, 0)), at(7, 7))]);
-    let hand = desk.workspace.design_hand(&desk.design.id).unwrap().unwrap();
+    let hand = desk
+        .workspace
+        .design_hand(&desk.design.id)
+        .unwrap()
+        .unwrap();
     assert_eq!(hand.steps.len(), 2);
     assert!(!hand.redo);
 }
@@ -269,10 +274,17 @@ fn a_newer_version_keeps_the_draft_and_nothing_is_overwritten() {
     );
     assert_eq!(desk.current().version.id, newer.version.id);
     assert_eq!(
-        desk.workspace.artifact_history(&desk.design.id).unwrap().len(),
+        desk.workspace
+            .artifact_history(&desk.design.id)
+            .unwrap()
+            .len(),
         2
     );
-    let hand = desk.workspace.design_hand(&desk.design.id).unwrap().unwrap();
+    let hand = desk
+        .workspace
+        .design_hand(&desk.design.id)
+        .unwrap()
+        .unwrap();
     assert!(!hand.current);
     assert_eq!(hand.version_number, Some(1));
     assert_eq!(hand.steps.len(), 1);
