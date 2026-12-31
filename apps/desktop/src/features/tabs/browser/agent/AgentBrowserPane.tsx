@@ -20,6 +20,7 @@ import {
   CircleStop,
   Clock,
   Columns2,
+  FileText,
   Maximize2,
   Minimize2,
   TriangleAlert,
@@ -208,6 +209,7 @@ function Pane({
   const [retries, setRetries] = useState(0);
   const [holder, setHolder] = useState(browser.holder);
   const [handedBack, setHandedBack] = useState(false);
+  const [asText, setAsText] = useState(false);
   const takeFocus = useRef(false);
   const keptFocus = useKeptFocus(active);
   const handBack = useRef<HTMLButtonElement>(null);
@@ -363,6 +365,8 @@ function Pane({
     spoken = body.title;
   }
 
+  const readable = acting || (paused && !lost);
+
   const { site, path } = place(browser.address);
   const label = `${name}’s browser`;
   return (
@@ -467,6 +471,17 @@ function Pane({
             Live
           </span>
         )}
+        {readable && (
+          <IconButton
+            type="button"
+            size="icon-compact"
+            label="Page as text"
+            aria-pressed={asText}
+            onClick={() => setAsText(!asText)}
+          >
+            <FileText aria-hidden />
+          </IconButton>
+        )}
         {pair && (
           <IconButton
             type="button"
@@ -536,6 +551,22 @@ function Pane({
           />
         )}
       </div>
+      {asText && readable && !pair?.folded && (
+        <div className="ab-text" role="group" aria-label="Page as text">
+          <dl>
+            <dt>Page</dt>
+            <dd>{browser.title || browser.address}</dd>
+            <dt>State</dt>
+            <dd>{paused ? spoken : "Live"}</dd>
+            {acting && browser.doing && (
+              <>
+                <dt>Now</dt>
+                <dd>{browser.doing}…</dd>
+              </>
+            )}
+          </dl>
+        </div>
+      )}
     </section>
   );
 }

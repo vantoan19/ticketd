@@ -53,7 +53,7 @@ async function open(first: AgentBrowser = browser(), active = true) {
 }
 
 const names = () =>
-  screen.queryAllByRole("button").map((button) => button.textContent);
+  screen.queryAllByRole("button").flatMap((button) => button.textContent || []);
 
 describe("an agent's browser", () => {
   it("says each state in its own words and offers what can be done then", async () => {
@@ -113,6 +113,26 @@ describe("an agent's browser", () => {
     );
     await pane.user.click(screen.getByRole("button", { name: "Close tab" }));
     expect(pane.onClose).toHaveBeenCalled();
+  });
+
+  it("says the page in words for whoever asks", async () => {
+    const pane = await open(browser({ doing: "Typing in Title" }));
+    const toggle = screen.getByRole("button", { name: "Page as text" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    await pane.user.click(toggle);
+    const text = () =>
+      screen.queryByRole("group", { name: "Page as text" })?.textContent;
+    expect(text()).toBe("PageAcme TrackerStateLiveNowTyping in Title…");
+
+    await pane.change({ holder: "nobody" });
+    expect(text()).toBe(
+      "PageAcme TrackerStatePaused. Codex can’t act until you resume.",
+    );
+
+    // While the person holds the page, nothing of it is said here.
+    await pane.change({ holder: "person" });
+    expect(text()).toBeUndefined();
+    expect(screen.queryByRole("button", { name: "Page as text" })).toBeNull();
   });
 
   it("stops by keyboard without asking, and shows why a control failed", async () => {
