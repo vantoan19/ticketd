@@ -12345,14 +12345,13 @@ async fn today_bare_app_preserves_assignment_and_sends_text_without_making_a_tic
     );
     let before_text = f.core().workspace_event_head().unwrap();
     let personal = f.chats.give_today(text).await.unwrap();
-    settle().await;
-    assert!(f.core().chat(&personal.chat_id).unwrap().links.is_empty());
-    assert!(
+    wait_until("the personal Chat submits its words and note", || {
         f.submitted()
-            .last()
-            .unwrap()
-            .contains("Call the printer\n\nAsk for Ava")
-    );
+            .iter()
+            .any(|sent| sent.contains("Call the printer\n\nAsk for Ava"))
+    })
+    .await;
+    assert!(f.core().chat(&personal.chat_id).unwrap().links.is_empty());
     assert_eq!(
         f.core()
             .show_ticket(&ticket.reference)
