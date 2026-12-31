@@ -457,7 +457,7 @@ impl BrowserJobs {
         let owner = owner(&permit.who);
         let mut asked_as = id;
         let pending = match action {
-            BrowserAction::Status => return Told::done(self.inner.status(&owner)).into(),
+            BrowserAction::Status => return Told::done(self.inner.status(&permit.who)).into(),
             BrowserAction::Result { id } => match self.inner.registry().earlier(&owner, id) {
                 Some(pending) => {
                     asked_as = id;
@@ -800,7 +800,7 @@ impl Inner {
         }
     }
 
-    fn status(&self, owner: &Owner) -> String {
+    fn status(&self, who: &Who) -> String {
         if let Some(why) = self.unavailable() {
             return why.to_owned();
         }
@@ -819,15 +819,11 @@ impl Inner {
             }
         }
         // The registry is free again before the browser is asked.
-        let job = self.registry().jobs.get(owner).cloned();
-        let open = job.filter(|job| !job.is_over()).map(|job| job.view());
-        match open {
-            Some(view) => {
-                said.push_str("\nYours shows ");
-                said.push_str(&view.address);
-                said.push('.');
-            }
-            None => said.push_str("\nYou have no browser open."),
+        let job = self.registry().jobs.get(&owner(who)).cloned();
+        said.push('\n');
+        match job.filter(|job| !job.is_over()) {
+            Some(job) => said.push_str(&job.status(who.turn)),
+            None => said.push_str("You have no browser open."),
         }
         said.push_str("\nIt is a fresh Chromium without the person's sign-ins, tabs or settings. It can't reach other addresses, download or upload. At most two agent browsers run at once.");
         said
@@ -847,7 +843,9 @@ impl Inner {
         match (action, found) {
             (BrowserAction::Close, Found::None) => Told::done("No browser is open."),
             (BrowserAction::Close, Found::Job(job)) => {
-                job.cut(Ended::Closed);
+                if let Err(refused) = job.close(&permit) {
+                    return refused.into();
+                }
                 if job.gone().await {
                     Told::done("Closed. The browser and its files are gone.")
                 } else {
@@ -916,10 +914,9 @@ impl Inner {
                         if job.takes(&task.site, task.record.as_deref()) {
                             return job.ask(permit, task.again()).await;
                         }
-                        if job.holder() != Holder::Agent {
-                            return held(job.holder()).into();
+                        if let Err(refused) = job.close(&permit) {
+                            return refused.into();
                         }
-                        job.cut(Ended::Closed);
                         job.gone().await;
                     }
                     Ok(Found::None) => {}
@@ -1090,6 +1087,10 @@ impl Inner {
         let mut registry = self.registry();
         registry.ends.insert(owner.clone(), (who.turn, why));
         registry.forget_pages(&owner);
+    }
+
+    pub(crate) fn forget_pages(&self, who: &Who) {
+        self.registry().forget_pages(&owner(who));
     }
 
     /// Nothing of a browser is left.

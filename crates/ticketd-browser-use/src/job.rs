@@ -98,6 +98,8 @@ pub(crate) struct Job {
 struct State {
     /// Of the Turn that has the browser now.
     permit: Permit,
+    /// The latest later Turn that heard the page is still held.
+    kept_out: Option<u64>,
     holding: Holding,
     view: BrowserView,
     /// The ways to the page and from it. Gone as soon as the browser has lost its access.
@@ -190,6 +192,7 @@ impl Job {
             gone: watch::Sender::default(),
             state: Mutex::new(State {
                 permit: permit.clone(),
+                kept_out: None,
                 view: BrowserView {
                     id: Uuid::nil(),
                     chat: who.chat.clone(),
@@ -249,8 +252,17 @@ impl Job {
         self.inner.show(view.clone());
     }
 
-    pub(crate) fn view(&self) -> BrowserView {
-        self.state().view.clone()
+    /// What `status` says of this browser. The address is only for the Turn whose agent holds the page.
+    pub(crate) fn status(&self, turn: u64) -> String {
+        let state = self.state();
+        match state.holding.holder() {
+            Holder::Agent if state.permit.who.turn == turn => {
+                format!("Yours shows {}.", state.view.address)
+            }
+            Holder::Agent => "Yours belongs to another Turn.".to_owned(),
+            Holder::Nobody => "The person has paused your browser.".to_owned(),
+            Holder::Person => "The person has taken over your browser's page.".to_owned(),
+        }
     }
 
     pub(crate) fn is_over(&self) -> bool {
@@ -291,6 +303,7 @@ impl Job {
         }
         let message = permit.who.message;
         if !message.is_some_and(|message| state.holding.take_up(message, Instant::now())) {
+            state.kept_out = Some(permit.who.turn);
             return Err(Refused::new(
                 "held",
                 "The person still holds the page of an earlier Turn. You get it back when they press Hand back.",
@@ -357,6 +370,8 @@ impl Job {
             return Err(self.why().told());
         }
         state.holding.hold(holder, Instant::now());
+        // What the agent read before isn't read again: `result` would give it now, or after the hand back.
+        self.inner.forget_pages(&self.who);
         self.hand_over(&mut state);
         Ok(())
     }
@@ -411,6 +426,21 @@ impl Job {
         }
     }
 
+    /// Closes the browser for its agent, which only works while the page is the agent's.
+    pub(crate) fn close(&self, permit: &Permit) -> Result<(), Refused> {
+        // Under both locks, so that nobody takes the page between the look and the end.
+        permit.run(|| {
+            let mut state = self.state();
+            match state.holding.holder() {
+                Holder::Agent => {
+                    self.cut_with(&mut state, Ended::Closed);
+                    Ok(())
+                }
+                holder => Err(held(holder)),
+            }
+        })?
+    }
+
     /// Takes all access away and waits for nothing. The programs and files go right after.
     pub(crate) fn cut(&self, why: Ended) {
         self.cut_with(&mut self.state(), why);
@@ -435,7 +465,12 @@ impl Job {
         view.closes_at = None;
         view.live = false;
         self.inner.show(view.clone());
-        self.inner.ended(&state.permit.who, why);
+        let mut who = state.permit.who.clone();
+        // A Stop is also meant for the Turn that asked for the page meanwhile: it gets no other browser.
+        if why == Ended::Stopped {
+            who.turn = state.kept_out.map_or(who.turn, |turn| turn.max(who.turn));
+        }
+        self.inner.ended(&who, why);
     }
 
     /// Returns when the programs and files are gone, and whether all of them are.

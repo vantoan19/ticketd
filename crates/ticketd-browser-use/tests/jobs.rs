@@ -832,3 +832,74 @@ async fn a_stop_before_the_browser_runs_starts_none() {
     assert_eq!(answer.code, Some("stopped"));
     assert_eq!(desk.left(), 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_person_holds_stays_theirs() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    let first = Uuid::new_v4();
+    desk.jobs
+        .answer(agent.clone(), first, desk.open("/issues/42"))
+        .await;
+    let status = desk.ask(&agent, BrowserAction::Status).await;
+    assert!(status.text.contains("/issues/42"));
+    let id = desk.see(|view| view.title == "Issue 42").await.id;
+    desk.jobs.control(id, Control::TakeOver).await.unwrap();
+
+    // Neither closing nor opening for another record takes the page from the person.
+    let BrowserAction::Open {
+        address, purpose, ..
+    } = desk.open("/issues/42")
+    else {
+        panic!("an open");
+    };
+    let other_record = BrowserAction::Open {
+        address,
+        purpose,
+        record: Some("7".to_owned()),
+        confirm: false,
+    };
+    for asked in [BrowserAction::Close, other_record] {
+        assert_eq!(desk.ask(&agent, asked).await.code, Some("taken_over"));
+    }
+    assert_eq!(desk.stages(), [Stage::Open]);
+
+    // Nothing says where the person is, or what was on the page, also after the hand back.
+    for _ in 0..2 {
+        let status = desk.ask(&agent, BrowserAction::Status).await;
+        let result = desk.ask(&agent, BrowserAction::Result { id: first }).await;
+        assert!(result.text.contains("Build 82"));
+        assert!(!result.text.contains("Issue 42"));
+        if desk.views()[0].holder == Holder::Person {
+            assert!(!status.text.contains("/issues/42"));
+            assert!(status.text.contains("taken over"));
+            desk.jobs.control(id, Control::GiveBack).await.unwrap();
+        }
+    }
+
+    // A later Turn hears nothing of where an earlier one's page is.
+    desk.jobs.control(id, Control::Pause).await.unwrap();
+    agent.turn.send_replace(false);
+    let next = Agent::new("chat", 2);
+    let status = desk.ask(&next, BrowserAction::Status).await;
+    assert!(!status.text.contains("/issues/42"));
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_counts_for_the_turn_that_waited_for_the_page() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/touch")).await;
+    let id = desk.see(|view| view.title == "Touch").await.id;
+    desk.jobs.control(id, Control::TakeOver).await.unwrap();
+    agent.turn.send_replace(false);
+    let next = Agent::new("chat", 2);
+    assert_eq!(desk.ask(&next, snapshot(None)).await.code, Some("held"));
+    desk.jobs.control(id, Control::Stop).await.unwrap();
+    let again = desk.ask(&next, desk.open("/touch")).await;
+    assert_eq!(again.code, Some("stopped"));
+    assert_eq!(desk.left(), 0);
+}
