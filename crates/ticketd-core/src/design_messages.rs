@@ -20,7 +20,7 @@ use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::participation::answered_by;
 use crate::{
     AgentRequestState, ArtifactOriginChat, ArtifactType, ChatSettledResult, ChatTurnState,
-    DiscussionEntry, DiscussionThread, Error, FileLocator, Workspace, artifact_links, write_scope,
+    DiscussionEntry, Error, FileLocator, FileRevisionRef, Workspace, artifact_links, write_scope,
 };
 
 /// The entry of a turn that answered a comment with its last words is cut here.
@@ -112,6 +112,10 @@ impl DesignPurpose {
             Self::Mention => "mention",
         }
     }
+}
+
+fn one_each() -> Error {
+    Error::Artifact("each comment must be a different one of this Design".into())
 }
 
 /// Comments of one Design that the person sends together.
@@ -397,6 +401,27 @@ fn states(conn: &Connection, sent: &[Sent]) -> Result<Vec<Option<AgentRequestSta
 }
 
 /// Whether a comment of this request is in a Send that nothing has settled yet.
+/// The Send of `request_id` while it has not settled either way, so that its comments
+/// cannot be changed.
+pub(crate) fn on_its_way(
+    conn: &Connection,
+    request_id: &str,
+) -> Result<Option<crate::DesignSending>, Error> {
+    let sent = read_sent(conn, "request_id = ?1", &[&request_id])?;
+    for (sent, state) in sent.iter().zip(states(conn, &sent)?) {
+        let unconfirmed = match state {
+            Some(AgentRequestState::Waiting | AgentRequestState::Working) => false,
+            Some(AgentRequestState::Unconfirmed) => true,
+            _ => continue,
+        };
+        return Ok(Some(crate::DesignSending {
+            chat_id: sent.chat_id.clone(),
+            unconfirmed,
+        }));
+    }
+    Ok(None)
+}
+
 fn refuse_if_on_its_way(
     conn: &Connection,
     request_id: &str,
@@ -469,6 +494,7 @@ pub(crate) fn input_saved(conn: &Connection, input: &SavedInput<'_>) -> Result<(
             .query_map([original], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?;
         for (old, artifact_id) in carried {
+            crate::design_waiting::moved_request(conn, &old, input.request_id)?;
             conn.execute(
                 "UPDATE OR IGNORE design_message_comments SET request_id = ?2,
                      position = position + (SELECT count(*) FROM design_message_comments
@@ -547,8 +573,7 @@ fn by(entry: &DiscussionEntry) -> &str {
 }
 
 /// Where on the Design a comment sits, in words.
-fn place(thread: &DiscussionThread) -> Option<String> {
-    let pinned = &thread.discussion.file.as_ref()?.pinned;
+fn place(pinned: &FileRevisionRef) -> Option<String> {
     Some(match &pinned.locator {
         FileLocator::Design {
             screen,
@@ -651,6 +676,7 @@ impl Workspace {
                      VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![request_id, chat_id, position, discussion_id, words],
                 )?;
+                crate::design_waiting::sent_with(tx, request_id, discussion_id)?;
             }
             Ok(())
         })
@@ -710,34 +736,58 @@ impl Workspace {
         }
         let mut comments: Vec<(String, String)> = Vec::new();
         for id in &changes.discussion_ids {
+            if comments.iter().any(|(known, _)| known == id) {
+                return Err(one_each());
+            }
+            let waiting =
+                crate::design_waiting::to_send(&self.connection, &changes.artifact_id, id)?;
+            // A new comment that waits has no Discussion yet.
+            if let Some((words, false)) = &waiting {
+                comments.push((id.clone(), words.clone()));
+                continue;
+            }
             let thread = self.discussion(id, 1, 0)?;
             let source = &thread.discussion.source;
-            if *source != crate::DiscussionSource::artifact(&changes.artifact_id)
-                || comments.iter().any(|(known, _)| known == id)
-            {
-                return Err(Error::Artifact(
-                    "each comment must be a different one of this Design".into(),
-                ));
+            if *source != crate::DiscussionSource::artifact(&changes.artifact_id) {
+                return Err(one_each());
             }
             if thread.discussion.resolved_at.is_some() {
                 return Err(Error::Artifact(
                     "reopen a closed comment before you send it".into(),
                 ));
             }
-            let words = thread
-                .entries
-                .first()
-                .map(|entry| entry.body.clone())
-                .ok_or(Error::EmptyComment)?;
+            let words = match waiting {
+                Some((reply, _)) => reply,
+                None => thread
+                    .entries
+                    .first()
+                    .map(|entry| entry.body.clone())
+                    .ok_or(Error::EmptyComment)?,
+            };
             comments.push((id.clone(), words));
         }
         Ok(comments)
     }
 
     /// The words of the Chat message that carries these comments: what a person reads in
-    /// the Chat.
-    pub fn design_changes_message(&self, changes: &DesignChanges) -> Result<String, Error> {
-        let comments = self.design_changes_comments(changes)?;
+    /// the Chat. A repeated request keeps the words it was prepared with, which may have
+    /// become shared entries since.
+    pub fn design_changes_message(
+        &self,
+        request_id: &str,
+        changes: &DesignChanges,
+    ) -> Result<String, Error> {
+        let mut comments: Vec<(String, String)> = self
+            .connection
+            .prepare_cached(
+                "SELECT discussion_id, words FROM design_message_comments
+                 WHERE request_id = ?1 ORDER BY position",
+            )?
+            .query_map([request_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        if comments.is_empty() {
+            comments = self.design_changes_comments(changes)?;
+        }
         let artifact = self.artifact(&changes.artifact_id, Some(&changes.version_id))?;
         let count = match comments.len() {
             1 => "this change".to_owned(),
@@ -867,16 +917,29 @@ impl Workspace {
             );
             for (comment, words) in sent.comments(&self.connection)? {
                 let discussion = &comment.discussion_id;
-                if !crate::discussions::exists(&self.connection, discussion)? {
-                    continue;
-                }
-                let thread = self.discussion(discussion, EARLIER_ENTRIES, 0)?;
+                let waiting = crate::design_waiting::carried_place(
+                    &self.connection,
+                    &sent.request_id,
+                    discussion,
+                )?;
+                let thread = if crate::discussions::exists(&self.connection, discussion)? {
+                    Some(self.discussion(discussion, EARLIER_ENTRIES, 0)?)
+                } else {
+                    None
+                };
+                let pinned = waiting.or_else(|| {
+                    let file = thread.as_ref()?.discussion.file.as_ref()?;
+                    Some(file.pinned.clone())
+                });
+                let Some(pinned) = pinned else { continue };
                 text.push_str(&format!("\n\nComment {discussion}"));
-                if let Some(place) = place(&thread) {
+                if let Some(place) = place(&pinned) {
                     text.push_str(&format!(" on {place}"));
                 }
                 text.push_str(&format!(":\n{words}"));
-                for entry in thread.entries.iter().skip(1) {
+                let entries = thread.map(|thread| thread.entries).unwrap_or_default();
+                // The words themselves are an entry once the message arrived.
+                for entry in entries.iter().filter(|entry| entry.body != words) {
                     text.push_str(&format!("\nEarlier, {}: {}", by(entry), entry.body));
                 }
             }
@@ -893,6 +956,11 @@ impl Workspace {
     /// Give every comment that got no reply of its own the last words of the turn that
     /// answered its Send. Safe to call after any change or restart.
     pub fn publish_design_answers(&mut self) -> Result<(), Error> {
+        // A comment whose message arrived is shared in that write. This repairs one
+        // that a crash left waiting.
+        self.in_immediate_write(|workspace| {
+            crate::design_waiting::publish_confirmed(&workspace.connection, None)
+        })?;
         let sent = read_sent(
             &self.connection,
             "request_id IN (SELECT request_id FROM design_message_comments

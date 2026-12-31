@@ -169,7 +169,7 @@ impl Chats {
                 let words = blocking(move || -> Outcome<_> {
                     let mut workspace = chats.workspace()?;
                     workspace.prepare_design_changes(&request_id, &target, &changes)?;
-                    Ok(workspace.design_changes_message(&changes)?)
+                    Ok(workspace.design_changes_message(&request_id, &changes)?)
                 })
                 .await
                 .map_err(|error| failed(error.to_string()))??;
@@ -189,6 +189,7 @@ impl Chats {
                 })
             }
             None => {
+                let request_id = input.request_id.clone();
                 let new = blocking(move || -> Outcome<_> {
                     let workspace = chats.workspace()?;
                     let agent_id = changes
@@ -196,7 +197,7 @@ impl Chats {
                         .as_deref()
                         .ok_or_else(|| failed("choose who to ask"))?;
                     let agent = workspace.agent(agent_id)?;
-                    let message = workspace.design_changes_message(&changes)?;
+                    let message = workspace.design_changes_message(&request_id, &changes)?;
                     let new = NewChatInput {
                         home: None,
                         command_id: input.request_id,

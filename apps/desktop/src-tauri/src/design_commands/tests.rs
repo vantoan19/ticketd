@@ -180,7 +180,7 @@ impl Desk {
                 workspace
                     .prepare_design_changes("send", &chat_id, &changes)
                     .unwrap();
-                let words = workspace.design_changes_message(&changes).unwrap();
+                let words = workspace.design_changes_message("send", &changes).unwrap();
                 (chat_id, "send", words)
             }
         };

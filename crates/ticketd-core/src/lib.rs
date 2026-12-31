@@ -131,6 +131,7 @@ pub use participation::{
     MessageReference, MessageReferences, NewAgentRequest, TicketStart,
 };
 mod design_messages;
+mod design_waiting;
 mod documents;
 mod note_links;
 mod note_tags;
@@ -144,6 +145,7 @@ pub use design_messages::{
     DesignChanges, DesignMention, DesignPurpose, DesignRequest, DesignRequestComment,
     DesignRequestResult, DesignRequests,
 };
+pub use design_waiting::{DesignDraft, DesignSending, DesignSpot, DesignWaiting};
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,
