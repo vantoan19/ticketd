@@ -143,8 +143,8 @@ describe("QuickCaptureApp", () => {
         finished: new Promise<{ file: File; reachedLimit: boolean }>((done) => {
           finish = (reachedLimit) =>
             done({
-              file: new File(["film"], "recording-1.mp4", {
-                type: "video/mp4",
+              file: new File(["film"], "recording-1.webm", {
+                type: "video/webm",
               }),
               reachedLimit,
             });
@@ -166,7 +166,7 @@ describe("QuickCaptureApp", () => {
     expect(fireEvent.contextMenu(stopButton)).toBe(false);
     expect(fireEvent.keyDown(stopButton, { key: "Enter" })).toBe(true);
     await user.click(stopButton);
-    await screen.findByRole("button", { name: "Preview recording-1.mp4" });
+    await screen.findByRole("button", { name: "Preview recording-1.webm" });
     // Blank space offers no engine menu, and so no Refresh; a text field does.
     expect(fireEvent.contextMenu(document.body)).toBe(false);
     expect(
@@ -182,7 +182,7 @@ describe("QuickCaptureApp", () => {
     await waitFor(() => expect(client.submit).toHaveBeenCalled());
     expect(vi.mocked(client.submit).mock.calls[0]![0]).toMatchObject({
       body: "It jumps",
-      images: [{ filename: "recording-1.mp4", dataBase64: btoa("film") }],
+      images: [{ filename: "recording-1.webm", dataBase64: btoa("film") }],
     });
     await waitFor(() =>
       expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:recording"),
@@ -197,7 +197,7 @@ describe("QuickCaptureApp", () => {
       recordDisplay: vi.fn(async () => ({
         stop: vi.fn(),
         finished: Promise.resolve({
-          file: new File(["film"], "recording-1.mp4", { type: "video/mp4" }),
+          file: new File(["film"], "recording-1.webm", { type: "video/webm" }),
           reachedLimit: true,
         }),
       })),
@@ -205,7 +205,7 @@ describe("QuickCaptureApp", () => {
     render(<QuickCaptureApp client={client} />);
     await user.click(await screen.findByRole("button", { name: "Record" }));
     expect((await screen.findByRole("status")).textContent).toContain("limit");
-    screen.getByText("recording-1.mp4");
+    screen.getByText("recording-1.webm");
   });
 
   it.each(["Screenshot", "Record"])(
@@ -253,7 +253,9 @@ describe("QuickCaptureApp", () => {
     render(<QuickCaptureApp client={client} />);
     await user.click(await screen.findByRole("button", { name: "Record" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Couldn't record the screen.");
+    expect(alert.textContent).toContain(
+      "The system could not start the capture.",
+    );
     expect(alert.textContent).not.toContain("Could not start source");
   });
 
@@ -272,11 +274,7 @@ describe("QuickCaptureApp", () => {
     expect(screen.queryByText("clip.mkv")).toBeNull();
   });
 
-  it.each([
-    ["does not load", fireEvent.error],
-    // jsdom gives every video a width of 0, as an unknown codec does.
-    ["has no picture", fireEvent.loadedMetadata],
-  ])("says when a staged video %s", async (_, happen) => {
+  it("lays No preview under a staged video, for when the engine draws nothing", async () => {
     stubObjectUrls();
     render(<QuickCaptureApp client={makeClient()} />);
     fireEvent.change(screen.getByLabelText("Attach images or videos"), {
@@ -291,8 +289,8 @@ describe("QuickCaptureApp", () => {
     // What makes WebKit draw the first frame.
     expect(video.getAttribute("preload")).toBe("auto");
     expect(video.getAttribute("src")).toBe("blob:recording#t=0.001");
-    happen(video);
-    expect(card.textContent).toBe("No preview");
+    // jsdom paints nothing, so only the order that puts the words underneath.
+    expect(video.previousElementSibling?.textContent).toBe("No preview");
   });
 
   it("offers Record only where the page can capture the screen", async () => {

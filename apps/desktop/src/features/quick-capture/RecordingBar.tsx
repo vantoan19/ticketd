@@ -26,7 +26,7 @@ export function RecordingBar({ onStop }: { onStop: () => void }) {
       aria-label="Screen recording"
       data-tauri-drag-region=""
     >
-      <StatusDot tone="blocked" size={8} />
+      <StatusDot tone="recording" size={8} />
       <span role="status">Recording</span>
       <span className="qc-recording-time" role="timer">
         {clock(seconds)}

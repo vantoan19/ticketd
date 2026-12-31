@@ -1046,10 +1046,14 @@ mod tests {
                 "Recording.MP4".to_owned(),
                 "ticketd://attachment/ws/a2".to_owned(),
             ),
+            (
+                "recording-1.webm".to_owned(),
+                "ticketd://attachment/ws/a3".to_owned(),
+            ),
         ];
         assert_eq!(
             compose_markdown_body("Steps", &embeds),
-            "Steps\n\n![shot.png](ticketd://attachment/ws/a1)\n\n[Recording.MP4](ticketd://attachment/ws/a2)"
+            "Steps\n\n![shot.png](ticketd://attachment/ws/a1)\n\n[Recording.MP4](ticketd://attachment/ws/a2)\n\n[recording-1.webm](ticketd://attachment/ws/a3)"
         );
     }
 

@@ -76,32 +76,35 @@ function countWords(files: StagedImage[]): string {
 
 /**
  * The page's own capture says in plain words what stopped it. The web engine's
- * errors do not, so they get the usual sentence.
+ * errors do not, so they are said for it.
  */
 function captureFailure(reason: unknown, action: string): string {
-  const { title, sentence } = describeFailure(reason, action, {
-    readable: !(reason instanceof DOMException),
-  });
+  const { title, sentence } = describeFailure(
+    reason instanceof DOMException
+      ? new Error("The system could not start the capture. Your draft is kept.")
+      : reason,
+    action,
+    { readable: true },
+  );
   return `${title}. ${sentence}`;
 }
 
-/** A staged recording's first frame, or that it cannot be shown. */
+/**
+ * A staged recording's first frame. The words lie under it, so they show
+ * whenever the engine draws none, whatever the reason.
+ */
 function VideoThumbnail({ src }: { src: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return <span className="qc-file-preview-failed">No preview</span>;
   return (
-    <video
-      // WebKit draws no frame until it has loaded data and been asked for a time.
-      src={`${src}#t=0.001`}
-      className="qc-file-preview-img"
-      preload="auto"
-      muted
-      onError={() => setFailed(true)}
-      // A codec the system lacks can fail silently: sound, and no picture size.
-      onLoadedMetadata={(event) => {
-        if (!event.currentTarget.videoWidth) setFailed(true);
-      }}
-    />
+    <>
+      <span className="qc-file-preview-none">No preview</span>
+      <video
+        // WebKit draws no frame until it has loaded data and been asked for a time.
+        src={`${src}#t=0.001`}
+        className="qc-file-preview-img qc-file-preview-video"
+        preload="auto"
+        muted
+      />
+    </>
   );
 }
 
