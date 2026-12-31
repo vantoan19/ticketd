@@ -253,6 +253,9 @@ describe("a Design on its canvas", () => {
     fireEvent.keyDown(find, { key: "Enter" });
     expect(openScreens()).toEqual(["s37"]);
     expect(screen.queryByRole("searchbox")).toBeNull();
+    // The panel took the focused field with it; the keys still work.
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(openScreens()).toEqual([]);
   });
 });
 
