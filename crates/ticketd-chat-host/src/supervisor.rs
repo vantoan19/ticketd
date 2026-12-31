@@ -1949,7 +1949,7 @@ impl Supervisor {
         let chat = self.chat_id.clone();
         let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
         let sends = mode != SendMode::Queue;
-        let (receipt, linked, older) = self
+        let (receipt, linked, older, paused) = self
             .write_user_input(move |core| {
                 let (receipt, linked) = if let Some(check) = admission {
                     core.save_chat_input_checked(
@@ -1976,7 +1976,8 @@ impl Supervisor {
                     && receipt.message.as_ref().is_some_and(|message| {
                         Self::older_input_waits(core, &chat, &message.id).unwrap_or(false)
                     });
-                Ok((receipt, linked, older))
+                let paused = mode == SendMode::Start && core.chat(&chat)?.queue_paused;
+                Ok((receipt, linked, older, paused))
             })
             .await?;
         if linked {
@@ -1998,7 +1999,9 @@ impl Supervisor {
             let steers = intent == DirectSend::Auto
                 && self.can_steer_input(has_images)
                 && !is_slash_command(&message.text);
-            self.schedule_saved(message, self.active.is_none() || steers, older, intent);
+            // Nothing takes it from a paused queue, so it has to wait for the end of the turn by itself.
+            let immediate = self.active.is_none() || steers || paused;
+            self.schedule_saved(message, immediate, older, intent);
         }
         Ok(receipt)
     }

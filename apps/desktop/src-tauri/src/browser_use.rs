@@ -18,8 +18,9 @@ use std::{
 
 use tauri::{AppHandle, Emitter, Manager, State, Window, ipc::Channel};
 use ticketd_browser_use::{
-    Allowed, Asker, BROWSER_VERSION, BrowserJobs, BrowserView, Control, Ended, Input, InstallState,
-    May, Picture, Pictures, Refused, Setup, Source, Verdict, Which, Who, download_size,
+    Allowed, Asker, BROWSER_VERSION, BrowserJobs, BrowserView, Control, Ended, Holder, Input,
+    InstallState, May, Picture, Pictures, Refused, Setup, Source, Verdict, Which, Who,
+    download_size,
 };
 use ticketd_chat_host::{CallerAdmission, HostError, PersonTurn, SiteAnswer};
 use ticketd_connectors::reads::ReadError;
@@ -549,9 +550,10 @@ impl Watched {
         loop {
             tokio::select! {
                 () = closed(&mut self.open) => return None,
-                // WebView2 doesn't tell a page that its window is minimized.
+                // WebView2 doesn't tell a page that its window is minimized. A person who holds the page keeps
+                // it meanwhile: without a picture it would count as let go.
                 _ = self.look.tick() => {
-                    if !is_in_view(&self.window).await {
+                    if !is_in_view(&self.window).await && !self.is_held() {
                         self.pictures = None;
                     } else if self.pictures.is_none() {
                         self.pictures = Some(self.browsers.jobs.pictures(self.id)?);
@@ -562,6 +564,13 @@ impl Watched {
                 }
             }
         }
+    }
+
+    /// By the person.
+    fn is_held(&self) -> bool {
+        let views = self.browsers.jobs.browsers();
+        let views = views.borrow();
+        (views.iter()).any(|view| view.id == self.id && view.holder == Holder::Person)
     }
 }
 

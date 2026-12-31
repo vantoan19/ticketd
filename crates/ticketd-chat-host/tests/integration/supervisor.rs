@@ -4965,6 +4965,20 @@ async fn a_message_for_a_click_starts_a_turn_after_a_stop_and_never_joins_one() 
     click("again").await;
     assert_eq!(f.fake.written().len(), written);
     assert_eq!(f.queued(), ["held", "again"]);
+
+    // It opens the next one, although the queue is still paused.
+    let ended = |number, outcome| {
+        let turn = NativeTurnId::new(format!("turn-{number}"));
+        f.emit(turn_ended(turn, outcome))
+    };
+    ended(2, TurnOutcome::Completed).await;
+    assert_eq!(texts(&f), ["first", "click", "again"]);
+    // Not after a Stop meanwhile: then the person decides.
+    click("late").await;
+    f.host.stop(&f.chat.id).await.unwrap();
+    ended(3, TurnOutcome::Interrupted).await;
+    assert_eq!(texts(&f), ["first", "click", "again"]);
+    assert_eq!(f.queued(), ["held", "late"]);
 }
 
 /// L6: a message sent while older input waits in a queue that is not paused goes after
