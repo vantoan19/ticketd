@@ -1837,18 +1837,19 @@ test("Plans initial read stays unknown, retries its own failure and recovers its
     await screen.findByRole("button", { name: "Search or jump to…" }),
   );
   fireEvent.click(await screen.findByRole("option", { name: /^Plans/ }));
-  expect(screen.queryByText("No Plans yet")).toBeNull();
-  expect(screen.queryByRole("status", { name: "Loading Plans" })).toBeNull();
+  const plans = within(screen.getByRole("main"));
+  expect(plans.queryByText("No Plans yet")).toBeNull();
+  expect(plans.queryByRole("status", { name: "Loading Plans" })).toBeNull();
   expect(
-    await screen.findByRole("status", { name: "Loading Plans" }),
+    await plans.findByRole("status", { name: "Loading Plans" }),
   ).toBeTruthy();
   await act(async () => rejectRead?.(new Error("Plans unavailable")));
-  const retry = await screen.findByRole("button", { name: "Retry" });
-  expect(screen.queryByText("No Plans yet")).toBeNull();
+  const retry = await plans.findByRole("button", { name: "Retry" });
+  expect(plans.queryByText("No Plans yet")).toBeNull();
   fail = false;
   fireEvent.click(retry);
   expect(
-    await screen.findByRole("button", { name: "Open Plan Known Plan" }),
+    await plans.findByRole("button", { name: "Open Plan Known Plan" }),
   ).toBeTruthy();
 });
 
