@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, future::Future, pin::Pin};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::tools::{LINEAR_CREATE_ISSUE, LINEAR_MCP_ADDRESS, linear_change_tool};
+use super::tools::{LINEAR_CHANGES, LINEAR_MCP_ADDRESS, LinearAction};
 use crate::{
     Error, Workspace,
     connector_setup::{
@@ -126,13 +126,10 @@ pub(crate) fn linear_publication_tool_on(
             signed.account.id == source.account_id && signed.account.workspace_id == source.site
         })
         .ok_or(ConnectorFailure::LinearSourceAccount)?;
-    let tool = linear_change_tool(LINEAR_CREATE_ISSUE).ok_or(ConnectorFailure::Damaged)?;
-    let shape = sign_in
-        .tools
+    let (tool, shape) = LINEAR_CHANGES
         .iter()
-        .find(|shape| {
-            shape.name == tool.wire && shape.kind == tool.kind && tool.supports(&shape.input)
-        })
+        .filter(|tool| tool.action == LinearAction::CreateIssue)
+        .find_map(|tool| Some((tool, tool.checked_shape(&sign_in.tools)?)))
         .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;
     let setting = crate::connector_calls::policy::setting_for_review(db, &tool.reviewed(shape))?
         .ok_or(ConnectorFailure::LinearPublicationUnavailable)?;

@@ -236,6 +236,7 @@ impl DevelopmentChanges for Development {
                 tool: "read_note".into(),
                 input: Input::from_iter([("id".into(), json!(NOTE_ID))]),
                 snapshot_fields: Vec::new(),
+                names_only: false,
             }),
             preview: Some(ConnectorApprovalPreview::Change {
                 replacement: update.text,

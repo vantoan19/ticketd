@@ -107,6 +107,13 @@ pub enum FolderError {
     Bundle(String),
     #[error("plugin.json: {0}")]
     Refused(String),
+    #[error("plugin.json: A plugin or ticket source already uses {0:?}. Choose another name.")]
+    NameTaken(String),
+    /// The folder is valid and is the one this plugin, named here for people, was added from.
+    #[error(
+        "{0} already uses this folder, and nothing changed. Open it in Plugins to review changes to its files."
+    )]
+    AlreadyAdded(String),
     #[error("No usable server in mcp.json. {0}")]
     NothingToUse(String),
     #[error("Could not access the plugin folder approval. {0}")]
@@ -176,9 +183,7 @@ pub(super) fn inspect(
                 "Cannot check name {name:?} in the registry. {error}"
             ))
         })? {
-            return Err(FolderError::Refused(format!(
-                "A plugin or ticket source already uses {name:?}. Choose another name."
-            )));
+            return Err(FolderError::NameTaken(name.into()));
         }
         Ok(())
     })

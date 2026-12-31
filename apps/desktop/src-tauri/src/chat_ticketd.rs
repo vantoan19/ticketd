@@ -142,11 +142,14 @@ pub fn connector_call(step: ticketd_core::connector_calls::CallStep, change: boo
         tool if step.connector.starts_with("plugin:") => {
             ("run", within(vec![text(&tool.replace('_', " "))]))
         }
-        "notion-create-pages" | "create_issue" | "createJiraIssue" | "createConfluenceContent" => {
-            ("create", within(vec![target()]))
-        }
+        "notion-create-pages"
+        | "create_issue"
+        | "CreateIssue"
+        | "createJiraIssue"
+        | "createConfluenceContent" => ("create", within(vec![target()])),
         "notion-create-comment"
         | "create_comment"
+        | "PostComment"
         | "addOrEditJiraIssueComment"
         | "createConfluenceComment" => ("comment", within(vec![text("on"), target()])),
         "notion-search" | "search_notes" | "search_issues" if step.target.starts_with('“') => {
@@ -154,6 +157,7 @@ pub fn connector_call(step: ticketd_core::connector_calls::CallStep, change: boo
         }
         "search_notes"
         | "list_issues"
+        | "ListIssues"
         | "search_issues"
         | "searchJiraIssuesUsingJql"
         | "searchConfluence" => ("search", within(vec![target()])),
@@ -428,6 +432,27 @@ mod tests {
                 "“Checkout brief”",
                 true,
                 "create “Checkout brief” in Linear",
+            ),
+            (
+                "linear",
+                "CreateIssue",
+                "“Checkout brief”",
+                true,
+                "create “Checkout brief” in Linear",
+            ),
+            (
+                "linear",
+                "PostComment",
+                "MOR-128",
+                true,
+                "comment on MOR-128 in Linear",
+            ),
+            (
+                "linear",
+                "ReadIssueComments",
+                "comments on MOR-128",
+                false,
+                "read comments on MOR-128 in Linear",
             ),
             (
                 "atlassian",

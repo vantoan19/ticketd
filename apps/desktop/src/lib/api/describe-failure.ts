@@ -174,6 +174,8 @@ function plainCause(
       return "Configure the source before using it.";
     case "extension_crash_limit":
       return "The source extension stopped after repeated crashes.";
+    case "plugin_already_added":
+      return sentence(message);
     case "program_not_found":
       return "Install the program that this plugin runs, then try again.";
     case "program_unavailable":

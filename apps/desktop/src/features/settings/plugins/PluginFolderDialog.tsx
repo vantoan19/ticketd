@@ -26,6 +26,22 @@ import { droppedPlugin } from "./plugin-drop";
 import { PluginFolderReview } from "./PluginFolderContents";
 import "./plugins.css";
 
+/** Reading a plugin saves nothing, whatever stopped it. */
+function describeReadFailure(reason: unknown): FailureDescription {
+  const failure = describeFailure(reason, "read the plugin");
+  switch (failure.code) {
+    case "plugin_already_added":
+      return { ...failure, title: "This plugin is already added" };
+    case "rejected":
+      return {
+        ...failure,
+        sentence: "Nothing was added. Open Details to see why.",
+      };
+    default:
+      return failure;
+  }
+}
+
 type Choice = "bundle" | "folder";
 type Request = { folder: string } | { choice: Choice };
 
@@ -157,7 +173,10 @@ export function PluginFolderDialog({
     }
   }, [busy, open]);
 
-  async function run(action: string, perform: () => Promise<void>) {
+  async function run(
+    describe: (reason: unknown) => FailureDescription,
+    perform: () => Promise<void>,
+  ) {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -165,7 +184,7 @@ export function PluginFolderDialog({
     try {
       await perform();
     } catch (reason) {
-      if (mounted.current) setFailure(describeFailure(reason, action));
+      if (mounted.current) setFailure(describe(reason));
     } finally {
       busyRef.current = false;
       if (mounted.current) setBusy(false);
@@ -173,7 +192,7 @@ export function PluginFolderDialog({
   }
 
   async function prepare(next: Request) {
-    await run("read the plugin", async () => {
+    await run(describeReadFailure, async () => {
       const button =
         "choice" in next && next.choice === "folder" && !preview
           ? folderChooser.current
@@ -220,16 +239,20 @@ export function PluginFolderDialog({
   }
 
   async function close() {
-    await run("cancel the plugin review", async () => {
-      if (staged.current) await pluginFoldersClient.cancel(staged.current.id);
-      staged.current = null;
-      if (mounted.current) setOpen(false);
-    });
+    await run(
+      (reason) => describeFailure(reason, "cancel the plugin review"),
+      async () => {
+        if (staged.current) await pluginFoldersClient.cancel(staged.current.id);
+        staged.current = null;
+        if (mounted.current) setOpen(false);
+      },
+    );
   }
 
   async function approve() {
+    const action = preview?.update ? "update the plugin" : "add the plugin";
     await run(
-      preview?.update ? "update the plugin" : "add the plugin",
+      (reason) => describeFailure(reason, action),
       async () => {
         const pending = staged.current;
         if (!pending) return;

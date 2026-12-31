@@ -192,9 +192,7 @@ export function PluginsPage({
     return () => onFolderReviewChange?.(false);
   }, [modalPending, onFolderReviewChange]);
   const dialogVersion = useRef(0);
-  const afterDialogExit = useRef<((updated?: PluginConnector) => void) | null>(
-    null,
-  );
+  const afterDialogExit = useRef<(() => void) | null>(null);
   const directoryOpener = useRef<RowAction | null>(null);
   const componentOpener = useRef<HTMLButtonElement | null>(null);
   const lastFolderRevision = useRef(folderRevision);
@@ -348,12 +346,14 @@ export function PluginsPage({
     connector: PluginConnector,
     run: (current: PluginConnector) => void,
   ) {
-    if (!dialog) {
-      run(connector);
-    } else if (!dialog.open) {
-      afterDialogExit.current = (updated) =>
-        run(updated?.id === connector.id ? updated : connector);
-    }
+    if (dialog?.open) return;
+    const updated = dialog?.updated;
+    const start = () => run(updated?.id === connector.id ? updated : connector);
+    // The exit can finish before React draws it. Waiting then would hold this action until some
+    // later dialog closes.
+    const exiting = dialog?.id === dialogVersion.current;
+    if (exiting) afterDialogExit.current = start;
+    else start();
   }
 
   function startDialog(
@@ -512,7 +512,7 @@ export function PluginsPage({
       void wrote({ fills: [updateConnectorDirectory(updated)] });
       if (!nextAction) setDetailId(updated.id);
     }
-    nextAction?.(updated);
+    nextAction?.();
   }
 
   function showDisconnected(updated: PluginConnector) {

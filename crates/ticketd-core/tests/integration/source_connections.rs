@@ -649,6 +649,7 @@ fn canceling_during_the_second_connections_conversation_leaves_both_unapplied() 
     let control = RefreshControl::default();
     let remote = fake_source::FakeSource::default();
     {
+        let calls = remote.clone();
         let mut remote = remote.0.lock().unwrap();
         let first = "owner/first";
         let second = "owner/second";
@@ -662,9 +663,21 @@ fn canceling_during_the_second_connections_conversation_leaves_both_unapplied() 
         remote.matching_by_repository.insert(first.into(), vec![1]);
         remote.matching_by_repository.insert(second.into(), vec![2]);
         let control = control.clone();
-        remote
-            .before_conversation
-            .insert(2, std::sync::Arc::new(move || control.cancel()));
+        // Both connections refresh at the same time, so wait for the first before canceling.
+        remote.before_conversation.insert(
+            2,
+            std::sync::Arc::new(move || {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while calls.0.lock().unwrap().conversation_calls != [1] {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the first conversation was never read"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                control.cancel();
+            }),
+        );
     }
     let mut engine = Engine::new();
     engine.register_source(Box::new(remote.clone())).unwrap();

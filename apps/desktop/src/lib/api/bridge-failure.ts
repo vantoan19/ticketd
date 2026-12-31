@@ -96,6 +96,8 @@ export const failureCodes = [
   "sign_in_again",
   "connector_changed",
   "connector_damaged",
+  // A valid folder that an installed plugin was already added from.
+  "plugin_already_added",
   "program_not_found",
   "program_unavailable",
   "linear_source_changed",

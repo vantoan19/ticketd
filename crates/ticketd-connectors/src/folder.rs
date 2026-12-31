@@ -382,6 +382,7 @@ impl FolderRemote {
             tool: source.clone().into(),
             input: args,
             snapshot_fields,
+            names_only: false,
         }))
     }
 }
