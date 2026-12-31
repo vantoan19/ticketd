@@ -10,6 +10,7 @@ mod antigravity;
 mod chat_guests;
 mod context;
 mod fake_adapter;
+mod handover;
 mod live_steer;
 mod settle;
 mod supervisor;
