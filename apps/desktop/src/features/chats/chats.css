@@ -702,7 +702,8 @@
     padding-top: 2px;
   }
 }
-.chat-dock > * {
+/* A spoken-only line keeps its own size, or it widens the dock when it scrolls. */
+.chat-dock > :where(:not(.sr-only)) {
   width: 100%;
   max-width: var(--chat-column);
   margin: 0 auto;
