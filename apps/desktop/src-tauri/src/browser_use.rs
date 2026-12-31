@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use tauri::{AppHandle, Emitter, Manager, State, ipc::Channel};
+use tauri::{AppHandle, Emitter, Manager, State, Window, ipc::Channel};
 use ticketd_browser_use::{
     Allowed, Asker, BROWSER_VERSION, BrowserJobs, BrowserView, Control, Ended, Input, InstallState,
     May, Refused, Setup, Source, Verdict, Which, Who, download_size,
@@ -28,7 +28,7 @@ use ticketd_core::{
     app_channel::{AppCaller, AppReply},
     browser_use::{BrowserAction, PART, SiteQuestion, Unreadable},
 };
-use tokio::sync::watch;
+use tokio::{sync::watch, time::MissedTickBehavior};
 use uuid::Uuid;
 
 use self::sites::Sites;
@@ -46,6 +46,9 @@ pub(crate) fn is_offered() -> bool {
 
 /// A viewer that draws nothing for this long is gone: the window was reloaded, or it hangs.
 const DRAWN: Duration = Duration::from_secs(5);
+
+/// How often a watched browser looks whether its window is still in view.
+const LOOK: Duration = Duration::from_millis(500);
 
 /// Quitting waits this long for the browsers. What is left ends with ticketd, and its files at the next
 /// start.
@@ -497,24 +500,41 @@ fn agent_browsers(browsers: State<'_, Arc<AgentBrowsers>>) -> Vec<BrowserView> {
 #[tauri::command]
 async fn agent_browser_watch(
     browsers: State<'_, Arc<AgentBrowsers>>,
+    window: Window,
     id: Uuid,
     viewer: Uuid,
     on_picture: Channel<AgentBrowserPicture>,
 ) -> Result<(), BridgeFailure> {
-    let mut pictures = browsers
-        .jobs
-        .pictures(id)
-        .ok_or_else(|| BridgeFailure::not_found("This browser is closed."))?;
+    let mut pictures = browsers.jobs.pictures(id);
+    if pictures.is_none() {
+        return Err(BridgeFailure::not_found("This browser is closed."));
+    }
     let drawn = watch::Sender::new(0);
     let mut last_drawn = drawn.subscribe();
     let browsers = Arc::clone(&browsers);
     browsers.viewers().insert(viewer, drawn);
+    let mut look = tokio::time::interval(LOOK);
+    look.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut number = 0;
-    while let Some(picture) = tokio::select! {
-        picture = pictures.next() => picture,
-        // The viewer was closed.
-        _ = closed(&mut last_drawn) => None,
-    } {
+    loop {
+        let picture = tokio::select! {
+            // The viewer was closed.
+            () = closed(&mut last_drawn) => None,
+            _ = look.tick() => {
+                // WebView2 doesn't tell a page that its window is minimized. No picture is taken meanwhile.
+                if !is_in_view(&window).await {
+                    pictures = None;
+                } else if pictures.is_none() {
+                    pictures = browsers.jobs.pictures(id);
+                    if pictures.is_none() {
+                        break;
+                    }
+                }
+                continue;
+            }
+            picture = async { pictures.as_mut()?.next().await }, if pictures.is_some() => picture,
+        };
+        let Some(picture) = picture else { break };
         number += 1;
         let jpeg = picture.map(|picture| picture.jpeg.clone());
         if on_picture
@@ -534,6 +554,14 @@ async fn agent_browser_watch(
 
 async fn closed(drawn: &mut watch::Receiver<u64>) {
     while drawn.changed().await.is_ok() {}
+}
+
+/// The main thread answers, so no thread of the runtime waits for it.
+async fn is_in_view(window: &Window) -> bool {
+    let window = window.clone();
+    let look =
+        move || window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false);
+    tokio::task::spawn_blocking(look).await.unwrap_or(true)
 }
 
 #[tauri::command]
