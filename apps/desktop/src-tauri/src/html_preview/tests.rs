@@ -1126,3 +1126,87 @@ async fn a_damaged_zip_marker_store_leaves_file_recovery_usable() {
         b"only while authorized"
     );
 }
+
+/// Saves a Design of one page and two assets, each in its own File.
+fn saved_design(dir: &std::path::Path, workspace: &mut Workspace) -> ticketd_core::Artifact {
+    let members = [
+        ("index.html", FIRST),
+        ("app.js", b"export const ready = true;".as_slice()),
+        ("style.css", b"main { color: navy }".as_slice()),
+    ]
+    .map(|(name, contents)| {
+        let path = dir.join(name);
+        std::fs::write(&path, contents).unwrap();
+        NewArtifactMember {
+            name: None,
+            role: "part".into(),
+            source: ArtifactSource::Path(path),
+        }
+    });
+    workspace
+        .save_artifact(
+            "save",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: members.into(),
+                primary: Some("index.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap()
+}
+
+// Its timings are printed on every system (.config/nextest.toml).
+#[tokio::test]
+async fn pages_load_while_another_part_of_ticketd_holds_a_long_write() {
+    use std::time::{Duration, Instant};
+
+    const HELD: Duration = Duration::from_secs(3);
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let saved = saved_design(dir.path(), &mut workspace);
+    drop(workspace);
+    let host = PreviewHost::default();
+    let session = open_version(&host, &db, &saved.id, &saved.version.id).await;
+    let load = |name: &'static str| {
+        let session = &session;
+        async move {
+            let started = Instant::now();
+            let target = format!("/p/{}/{name}", session.token);
+            let (headers, _) = fetch(session, "GET", &target, IFRAME_NAVIGATION).await;
+            assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"), "{headers}");
+            (name, started.elapsed())
+        }
+    };
+    let pages = || async {
+        let (page, script, style) =
+            tokio::join!(load("index.html"), load("app.js"), load("style.css"));
+        [page, script, style]
+    };
+    let idle = pages().await;
+
+    let writer = rusqlite::Connection::open(&db).unwrap();
+    writer
+        .execute_batch("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE")
+        .unwrap();
+    let held = tokio::task::spawn_blocking(move || {
+        std::thread::sleep(HELD);
+        writer.execute_batch("COMMIT").unwrap();
+    });
+    let during = pages().await;
+    held.await.unwrap();
+
+    println!("PAGE-LOAD idle: {idle:?}");
+    println!("PAGE-LOAD while a write was held for {HELD:?}: {during:?}");
+    for (name, took) in during {
+        assert!(
+            took < HELD / 2,
+            "{name} waited for the write; idle {idle:?}, held {during:?}"
+        );
+    }
+}
