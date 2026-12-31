@@ -3180,6 +3180,7 @@ async fn an_automation_command_identifies_the_saved_agent_and_run() {
     assert_eq!(caller.identity().chat_id, chat_id);
     assert_eq!(caller.identity().run_id, claims.run_id);
     assert_eq!(caller.identity().agent_id, claims.agent_id);
+    assert_eq!(caller.person_turn().await, Err(CallerError::NotPersonTurn));
     assert!(matches!(
         fixture.host.admit_caller(
             proof,

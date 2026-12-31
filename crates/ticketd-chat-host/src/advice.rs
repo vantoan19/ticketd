@@ -8,6 +8,7 @@ use std::sync::{Arc, Weak};
 
 use ticketd_core::{ADVICE_TIMEOUT_MS, Addressing, Workspace};
 
+use crate::caller::PersonInput;
 use crate::host::HostLifecycle;
 use crate::{AddressSource, ChatHost, HostError, SendMode, WorkspaceOpener};
 
@@ -84,6 +85,8 @@ impl AdviceStops {
 
 #[derive(Clone)]
 pub(crate) struct DispatchMarks {
+    /// Set when this input opens a Turn that a person released.
+    pub(crate) person: Option<Arc<PersonInput>>,
     epoch: u64,
     lead: Option<(String, u64)>,
 }
@@ -124,6 +127,7 @@ impl ChatPromptAdmission {
         starts_turn: bool,
         session: Option<ticketd_core::app_channel::SessionSecret>,
         expected_epoch: Option<u64>,
+        person: Option<PersonInput>,
     ) -> Option<Arc<Self>> {
         let mut stops = lifecycle.advice_stops();
         let epoch = stops.epoch(chat);
@@ -136,6 +140,7 @@ impl ChatPromptAdmission {
             lifecycle: lifecycle.clone(),
             chat: chat.to_owned(),
             marks: DispatchMarks {
+                person: person.map(Arc::new),
                 epoch,
                 lead: lead.map(|lead| {
                     let epoch = stops.epoch(&lead);
@@ -334,7 +339,8 @@ impl AdviceCoordinator {
         self.save_stops().await?;
         let lead = lead_chat_id.to_owned();
         let inputs = self.core(move |core| core.resume_advice(&lead)).await?;
-        self.host.resume_queue(lead_chat_id).await?;
+        // Their click releases what waits in the queue; what follows is ticketd's.
+        self.host.from_person().resume_queue(lead_chat_id).await?;
         for input in inputs {
             self.host
                 .send(
@@ -408,9 +414,16 @@ async fn a_stop_while_the_first_byte_waits_for_capacity_keeps_the_question_unsen
     use tokio::io::AsyncWriteExt;
 
     let lifecycle = Arc::new(HostLifecycle::default());
-    let admission =
-        ChatPromptAdmission::register(&lifecycle, "helper", Some("lead".into()), true, None, None)
-            .unwrap();
+    let admission = ChatPromptAdmission::register(
+        &lifecycle,
+        "helper",
+        Some("lead".into()),
+        true,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     let (mut peer, mut io) = crate::scripted::pipes_with_input_capacity(2);
     io.stdin.write_all(b"0\n").await.unwrap();
     let (connection, _) =

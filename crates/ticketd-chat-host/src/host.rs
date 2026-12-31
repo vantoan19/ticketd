@@ -418,6 +418,8 @@ pub(crate) struct OwnedClose {
 #[derive(Clone)]
 pub struct ChatHost {
     inner: Arc<Inner>,
+    /// What this handle releases to the Harness counts as a person's.
+    from_person: bool,
 }
 
 /// What every Chat's supervisor last reported, for readers that have no view attached:
@@ -798,6 +800,16 @@ struct SendWithChange<'a> {
 }
 
 impl ChatHost {
+    /// The same host, for a person's click or Enter in the window: the messages it sends,
+    /// queues or releases may open a Turn that is theirs. Nothing ticketd does on its own
+    /// may use it.
+    pub fn from_person(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            from_person: true,
+        }
+    }
+
     pub fn admit_caller(
         &self,
         proof: Option<ticketd_core::app_channel::SessionSecret>,
@@ -935,6 +947,7 @@ impl ChatHost {
         );
         let monitor = Arc::new(HarnessMonitor::new(adapters.clone(), locator));
         Ok(Self {
+            from_person: false,
             inner: Arc::new(Inner {
                 open_workspace,
                 persistence,
@@ -2013,11 +2026,13 @@ impl ChatHost {
             && !self.journal_needs_rebind()?
             && let Some(sender) = self.cached_sender_for(chat_id, current, takeover)?
         {
-            return Ok(sender);
+            return Ok(sender.sending_for_person(self.from_person));
         }
         let chat_id = chat_id.to_owned();
+        let by_person = self.from_person;
         self.route_io(move |host| host.sender_for(&chat_id, generation, takeover))
             .await
+            .map(|sender| sender.sending_for_person(by_person))
     }
 
     pub(crate) async fn route_io<T: Send + 'static>(
@@ -2077,6 +2092,7 @@ impl ChatHost {
                 .lifecycle
                 .workspace_generation
                 .fetch_add(1, Ordering::SeqCst);
+            self.inner.lifecycle.sessions.changed.notify_waiters();
             chats.clear();
             // An old unattended waiter still holds a sender for its supervisor.
             // Wake it to observe the replaced ownership and release that sender.
@@ -2105,7 +2121,7 @@ impl ChatHost {
             return Ok(None);
         };
         self.check_agent_cleanup(chat_id)?;
-        Ok(Some(sender.clone()))
+        Ok(Some(sender.clone().sending_for_person(self.from_person)))
     }
 
     fn has_live_route(&self, chat_id: &str) -> bool {

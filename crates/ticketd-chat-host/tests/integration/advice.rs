@@ -418,6 +418,15 @@ async fn the_adviser_gets_the_question_in_its_own_chat_without_the_leads_private
         .admit_caller(f.adviser.opens()[0].secret, &claims)
         .unwrap()
         .caller();
+    // Another agent asked the adviser, so no person started its Turn.
+    let asked = f
+        .host
+        .admit_caller(f.adviser.opens()[0].secret, &claims)
+        .unwrap();
+    assert_eq!(
+        asked.person_turn().await,
+        Err(ticketd_chat_host::CallerError::NotPersonTurn)
+    );
     assert_eq!(lead.chat_id, f.chat);
     assert!(lead.advice_lead_chat_id.is_none());
     assert_eq!(adviser.chat_id, exchange);
