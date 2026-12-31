@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -185,6 +186,13 @@ describe("Play", () => {
       await screen.findByRole("menuitem", { name: "Give a print" }),
     );
     expect(bar()).toBe("Empty1 of 2");
+    // The menu does not take the keys back to its button.
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(
+      screen
+        .getByRole("dialog", { name: "Play" })
+        .contains(document.activeElement),
+    ).toBe(true);
     click("Stop");
     fireEvent.keyDown(screen.getByRole("button", { name: "Play" }), {
       key: "Enter",

@@ -1,4 +1,5 @@
 /** Play in the header: pressed while it plays, and a choice where there are flows. */
+import { useRef } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,6 +29,12 @@ export function PlayButton({
   onStop: () => void;
 }) {
   const offers = !playing && flows.length > 1;
+  // What was chosen plays: the keys go to Play, not back to this button.
+  const chose = useRef(false);
+  const play = (flow: string) => {
+    chose.current = true;
+    onPlay(flow);
+  };
   const button = (
     <Button
       variant="outline"
@@ -46,14 +53,20 @@ export function PlayButton({
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent
+        align="end"
+        onCloseAutoFocus={(event) => {
+          if (chose.current) event.preventDefault();
+          chose.current = false;
+        }}
+      >
         {flows.map((flow) => (
-          <DropdownMenuItem key={flow.id} onSelect={() => onPlay(flow.id)}>
+          <DropdownMenuItem key={flow.id} onSelect={() => play(flow.id)}>
             {flow.title}
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => onPlay("")}>
+        <DropdownMenuItem onSelect={() => play("")}>
           All screens
         </DropdownMenuItem>
       </DropdownMenuContent>
