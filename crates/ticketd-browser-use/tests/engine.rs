@@ -771,3 +771,25 @@ async fn a_browser_that_nobody_wants_any_more_leaves_nothing() {
     assert!(matches!(started, Err(browser::StartError::Unwanted)));
     assert_eq!(std::fs::read_dir(setup.jobs.path()).unwrap().count(), 0);
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_browser_that_windows_does_not_start_is_told_apart() {
+    // Windows starts no folder, and says the same as for a program without the right to run.
+    let folder = tempfile::tempdir().unwrap();
+    let jobs = tempfile::tempdir().unwrap();
+    let programs = Programs {
+        driver: folder.path().to_owned(),
+        browser: folder.path().to_owned(),
+    };
+    let started = Browser::start(
+        &programs,
+        Path::new(env!("CARGO_BIN_EXE_ticketd-browser-launcher")),
+        jobs.path(),
+        1,
+        std::future::pending(),
+    )
+    .await;
+    assert!(matches!(started, Err(browser::StartError::Refused)));
+    assert_eq!(std::fs::read_dir(jobs.path()).unwrap().count(), 0);
+}

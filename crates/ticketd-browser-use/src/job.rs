@@ -677,6 +677,9 @@ impl Job {
         .await
         .map_err(|error| match error {
             StartError::Unwanted => self.why().told(),
+            StartError::Refused => {
+                failed("Windows didn't let the browser start. A company policy or a virus scanner may block it. Tell the person")(&error)
+            }
             error => failed("the browser did not start")(&error),
         })?;
         let watched = tokio::select! {

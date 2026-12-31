@@ -6,13 +6,21 @@
 /// The first argument that turns this program into the launcher. The browser and its arguments follow.
 pub(crate) const WORD: &str = "--ticketd-browser-launcher";
 
+/// How the launcher ends when Windows refused to start the browser.
+pub(crate) const REFUSED: i32 = 77;
+
 /// Call this first in `main`. In a process that was started as the launcher it never returns.
 pub fn launch_if_asked() {
     #[cfg(windows)]
     {
         let mut args = std::env::args_os().skip(1);
         if args.next().is_some_and(|word| word == WORD) {
-            std::process::exit(launch(args).unwrap_or(1));
+            let code = launch(args).unwrap_or_else(|error| match error.raw_os_error() {
+                // Access denied, found by a virus scanner, a group policy, an application control policy.
+                Some(5 | 225 | 1260 | 4551) => REFUSED,
+                _ => 1,
+            });
+            std::process::exit(code);
         }
     }
 }

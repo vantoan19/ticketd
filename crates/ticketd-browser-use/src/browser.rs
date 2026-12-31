@@ -7,7 +7,7 @@ use ticketd_process::{GroupChild, OwnedGroup};
 
 use crate::{
     folder::JobFolder,
-    launcher::WORD,
+    launcher::{REFUSED, WORD},
     line::{Line, LineError},
     programs::{Programs, contained},
 };
@@ -19,7 +19,7 @@ pub struct Browser {
     line: Line,
     // Declared before the folder: the programs end before anything lets go of it.
     group: OwnedGroup,
-    _launcher: GroupChild,
+    launcher: GroupChild,
     folder: JobFolder,
 }
 
@@ -28,6 +28,8 @@ pub enum StartError {
     Io(io::Error),
     Line(LineError),
     TooSlow,
+    /// Windows didn't let it start: a company policy, a virus scanner, or missing rights.
+    Refused,
     /// Nobody wants it any more.
     Unwanted,
 }
@@ -38,6 +40,9 @@ impl std::fmt::Display for StartError {
             Self::Io(_) => "the browser could not be started",
             Self::Line(_) => "the browser did not start properly",
             Self::TooSlow => "the browser did not answer in time",
+            Self::Refused => {
+                "Windows didn't let the browser start. A company policy or a virus scanner may block it"
+            }
             Self::Unwanted => "the browser was not wanted any more",
         })
     }
@@ -48,7 +53,7 @@ impl std::error::Error for StartError {
         match self {
             Self::Io(error) => Some(error),
             Self::Line(error) => Some(error),
-            Self::TooSlow | Self::Unwanted => None,
+            Self::TooSlow | Self::Refused | Self::Unwanted => None,
         }
     }
 }
@@ -85,10 +90,10 @@ impl Browser {
         let (Some(write), Some(read)) = (launcher.stdin(), launcher.stdout()) else {
             return Err(io::Error::other("the browser has no pipes").into());
         };
-        let browser = Self {
+        let mut browser = Self {
             line: Line::new(read, write),
             group,
-            _launcher: launcher,
+            launcher,
             folder,
         };
         let ready = async {
@@ -110,14 +115,22 @@ impl Browser {
         match outcome {
             Some(Ok(Ok(_))) => Ok(browser),
             outcome => {
+                let refused = matches!(outcome, Some(Ok(Err(_)))) && browser.was_refused().await;
                 browser.end().await;
                 Err(match outcome {
                     None => StartError::Unwanted,
+                    _ if refused => StartError::Refused,
                     Some(Ok(Err(error))) => StartError::Line(error),
                     Some(_) => StartError::TooSlow,
                 })
             }
         }
+    }
+
+    /// Whether that is why its line is gone: the launcher ends as soon as it knows.
+    async fn was_refused(&mut self) -> bool {
+        let ended = tokio::time::timeout(Duration::from_secs(1), self.launcher.wait()).await;
+        matches!(ended, Ok(Ok(status)) if status.code() == Some(REFUSED))
     }
 
     pub fn line(&self) -> &Line {
