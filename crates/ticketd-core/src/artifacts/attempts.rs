@@ -50,6 +50,17 @@ const UNIT_LIMIT: usize = 40;
 /// The part of a type that is counted rather than named.
 const COUNTED_PART: &str = "";
 
+/// The turn that was writing when the person stopped an unfinished version, so that the
+/// same turn cannot take it up again.
+pub(super) const ATTEMPT_STOPS: Migration = Migration {
+    id: "artifacts.attempt_stops",
+    requires: &["artifacts.attempts"],
+    apply: |tx| {
+        Ok(tx.execute_batch("ALTER TABLE artifact_attempts ADD COLUMN stopped_turn TEXT")?)
+    },
+    tables: &[],
+};
+
 pub(super) const ATTEMPTS: Migration = Migration {
     id: "artifacts.attempts",
     requires: &["artifacts.versions"],
@@ -666,6 +677,23 @@ pub(super) fn is_being_written(connection: &Connection, artifact_id: &str) -> Re
 }
 
 /// A Chat ended: what it was writing is unfinished. Runs inside the caller's write.
+/// Whether the person stopped, in one of these turns, the unfinished version that this
+/// Chat writes of an Artifact.
+pub(crate) fn stopped_in(
+    connection: &Connection,
+    artifact_id: &str,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM artifact_attempts
+             WHERE artifact_id = ?1 AND chat_id = ?2 AND reason = 'stopped'
+               AND stopped_turn = ?3)",
+        )?
+        .query_row(params![artifact_id, chat_id, turn_id], |row| row.get(0))?)
+}
+
 pub(crate) fn end_for_chat(connection: &Connection, chat_id: &str) -> Result<usize, Error> {
     if !backup::table_exists(connection, "artifact_attempts")? {
         return Ok(0);
@@ -1848,10 +1876,15 @@ impl Workspace {
             let record = read_record(tx, id)?;
             require_open(&record.attempt)?;
             if record.attempt.state == ArtifactAttemptState::Writing {
+                // A Chat that stops its own writing may take it up again at once.
+                let by_the_person = crate::chats::writer_chat(tx)?.is_none();
                 tx.execute(
-                    "UPDATE artifact_attempts SET state = 'unfinished', reason = 'stopped'
+                    "UPDATE artifact_attempts SET state = 'unfinished', reason = 'stopped',
+                         stopped_turn = CASE WHEN ?2 THEN (SELECT id FROM chat_turns
+                             WHERE chat_turns.chat_id = artifact_attempts.chat_id
+                               AND chat_turns.state = 'active') END
                      WHERE id = ?1",
-                    [id],
+                    params![id, by_the_person],
                 )?;
             }
             Ok(read_record(tx, id)?.attempt)
@@ -1864,7 +1897,7 @@ impl Workspace {
             require_open(&read_record(tx, id)?.attempt)?;
             tx.execute(
                 "UPDATE artifact_attempts SET state = 'writing', reason = NULL, error = NULL, error_code = NULL,
-                     pending = NULL, chat_id = COALESCE(?2, chat_id),
+                     pending = NULL, stopped_turn = NULL, chat_id = COALESCE(?2, chat_id),
                      last_activity_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  WHERE id = ?1",
                 params![id, crate::chats::writer_chat(tx)?],

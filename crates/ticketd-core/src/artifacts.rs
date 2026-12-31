@@ -151,6 +151,7 @@ pub(crate) const STORAGE: Storage = Storage {
         review::ACCEPTANCES,
         release::RELEASES,
         attempts::ATTEMPTS,
+        attempts::ATTEMPT_STOPS,
     ],
 };
 
