@@ -632,7 +632,11 @@ export function AgentForm({
             )}
           </div>
           {agent.id && !isSheet && (
-            <AgentConnectors key={agent.id} agentId={agent.id} />
+            <AgentConnectors
+              key={agent.id}
+              agentId={agent.id}
+              agentName={title}
+            />
           )}
           <div className="auto-agent-field">
             <span className="auto-agent-label">

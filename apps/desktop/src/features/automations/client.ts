@@ -398,6 +398,8 @@ const automationConnectorsSchema = z.array(
   z.object({
     id: z.string(),
     name: z.string(),
+    /** The plugin it came with, sent only when this computer has no such connector. */
+    plugin: z.string().optional(),
     status: z.enum([
       "disconnected",
       "connected",

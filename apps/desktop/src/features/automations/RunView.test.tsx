@@ -139,15 +139,15 @@ const connectorEffects = [
   {
     id: "call-1",
     connector: "notion",
-    tool: "create_page",
-    target: "Confirm delivery",
+    tool: "notion-create-pages",
+    target: "“Confirm delivery”",
     link: "https://notion.example/confirm-delivery",
     confirmed: true,
   },
   {
     id: "call-2",
     connector: "linear",
-    tool: "add_comment",
+    tool: "create_comment",
     target: "MOR-119",
     link: null,
     confirmed: false,
@@ -180,6 +180,8 @@ beforeEach(() => {
         return projects;
       case "automation_agent_list":
         return [VERIFIER];
+      case "automation_agent_connectors":
+        return [];
       case "automation_run_list":
         return runs;
       case "automation_run_get": {
@@ -364,6 +366,31 @@ test("a run that needs attention opens on the canvas with each step's status and
   });
 });
 
+test("a run whose agent failed opens that agent to change it", async () => {
+  runs = [
+    run({
+      status: "needs_attention",
+      ended_at: new Date().toISOString(),
+      steps: [
+        reached(
+          "verify",
+          "failed",
+          "Verifier tried to create an issue in Linear. This agent can only read Linear, so nothing was sent.",
+        ),
+      ],
+    }),
+  ];
+  await openRun();
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit agent" }));
+
+  const name = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "Name",
+  });
+  expect(name.value).toBe("Verifier");
+  expect(screen.queryByRole("application", { name: "Steps" })).toBeNull();
+});
+
 test("Run again lets the person review earlier changes and cancel before confirming", async () => {
   reviewConnectorEffects = true;
   runs = [
@@ -385,17 +412,17 @@ test("Run again lets the person review earlier changes and cancel before confirm
     within(earlierRun).getByText("1 change made · 1 not confirmed"),
   ).toBeTruthy();
   const [made, unconfirmed] = within(earlierRun).getAllByRole("listitem");
-  expect(made?.textContent).toContain("Confirm delivery");
-  expect(made?.textContent).toContain("Notion · create page");
-  expect(unconfirmed?.textContent).toContain("MOR-119");
-  expect(unconfirmed?.textContent).toContain("Linear · add comment");
+  expect(made?.textContent).toContain("New page “Confirm delivery”");
+  expect(made?.textContent).toContain("Notion");
+  expect(unconfirmed?.textContent).toContain("Comment on MOR-119");
+  expect(unconfirmed?.textContent).toContain("Linear");
   expect(unconfirmed?.textContent).toContain("Not confirmed");
 
   const open = within(review).getByRole("button", {
-    name: "Open Confirm delivery",
+    name: "Open New page “Confirm delivery”",
   });
   expect(
-    within(review).queryByRole("button", { name: "Open MOR-119" }),
+    within(review).queryByRole("button", { name: "Open Comment on MOR-119" }),
   ).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(open));
   vi.mocked(openUrl).mockResolvedValueOnce(undefined);

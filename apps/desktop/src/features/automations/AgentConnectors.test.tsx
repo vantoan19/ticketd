@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
@@ -45,23 +46,31 @@ const linear = {
   tools: [tool],
 };
 const missing = {
-  id: "custom-tickets",
-  name: "custom-tickets",
+  id: "plugin:local-print-shop:print-queue",
+  name: "print-queue",
+  plugin: "local-print-shop",
   status: "unavailable",
   selected: true,
   allowed_here: false,
-  unavailable_tools: ["create_ticket"],
+  unavailable_tools: ["add_job"],
   tools: [],
 };
 function renderEditor() {
   const signal = fakeChangeSignal();
   render(
     <TestReads signal={signal}>
-      <AgentConnectors agentId="agent-id" />
+      <AgentConnectors agentId="agent-id" agentName="Triage" />
     </TestReads>,
   );
   return signal;
 }
+
+const openLinear = async () =>
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "What Triage can do in Linear",
+    }),
+  );
 
 function connectorBridge(initial: unknown, ...writes: unknown[]) {
   let current = initial;
@@ -89,29 +98,28 @@ test("synced choices ask here before reading or making a change", async () => {
 
   const signal = renderEditor();
   expect(await screen.findByText("Not allowed on this computer")).toBeTruthy();
-  expect(screen.getByText("custom-tickets")).toBeTruthy();
-  expect(screen.getByText("create_ticket")).toBeTruthy();
+  expect(
+    screen.getByText("Triage can’t use a connector on this computer yet."),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("local-print-shop isn’t on this computer"),
+  ).toBeTruthy();
   expect(
     screen.getByText(
-      "Anything off is blocked. A step that needs it fails without asking.",
+      "Anything off is blocked. A step that needs it fails; it never asks.",
     ),
   ).toBeTruthy();
   expect(
-    screen.queryByRole("button", {
-      name: "Allow here for custom-tickets reads",
-    }),
+    screen.queryByRole("button", { name: "Allow here for print-queue reads" }),
   ).toBeNull();
-  const allowComment = () =>
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: "Allow here for Add a comment",
-    });
-  expect(allowComment().disabled).toBe(true);
+  const allowComment = "Allow here for Add a comment in Linear";
+  expect(screen.queryByRole("button", { name: allowComment })).toBeNull();
 
   fireEvent.click(
     screen.getByRole("button", { name: "Allow here for Linear reads" }),
   );
-  expect(await screen.findByText("Reading is on")).toBeTruthy();
-  expect(allowComment().disabled).toBe(false);
+  // Reading is allowed, and the row opens for the change that still waits.
+  const allow = await screen.findByRole("button", { name: allowComment });
   expect(invoke).toHaveBeenCalledWith("automation_agent_choose_connector", {
     id: "agent-id",
     connector: "linear",
@@ -119,8 +127,9 @@ test("synced choices ask here before reading or making a change", async () => {
     hereOnly: true,
   });
 
-  fireEvent.click(allowComment());
-  expect(await screen.findByText("Runs without asking.")).toBeTruthy();
+  fireEvent.click(allow);
+  expect(await screen.findByText("Runs without asking")).toBeTruthy();
+  expect(screen.getByText("Triage can add a comment in Linear.")).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("automation_agent_choose_connector", {
     id: "agent-id",
     connector: "linear",
@@ -131,12 +140,54 @@ test("synced choices ask here before reading or making a change", async () => {
 
   change([{ ...withReads, tools: [{ ...tool, requested: false }] }, missing]);
   await act(async () => signal.change());
-  expect(await screen.findByText("Blocked.")).toBeTruthy();
+  expect(await screen.findByText("Blocked")).toBeTruthy();
   expect(
     screen
-      .getByRole("switch", { name: "Add a comment" })
+      .getByRole("switch", { name: "Add a comment in Linear" })
       .getAttribute("aria-checked"),
   ).toBe("false");
+});
+
+test("turning Read off removes the connector and moves focus to Add connector", async () => {
+  const search = {
+    connector: "linear",
+    tool: "list_issues",
+    kind: "read",
+    revision: "local-review",
+    description: "Search issues",
+    enabled: true,
+    requested: true,
+    blocked: false,
+    can_read_back: false,
+  };
+  connectorBridge(
+    [{ ...linear, allowed_here: true, tools: [search] }],
+    [{ ...linear, selected: false, tools: [search] }],
+  );
+
+  renderEditor();
+  expect(
+    await screen.findByText(
+      "Triage can read Linear. It can’t change anything there.",
+    ),
+  ).toBeTruthy();
+  const user = userEvent.setup();
+  await user.click(
+    screen.getByRole("button", { name: "What Triage can do in Linear" }),
+  );
+  await user.click(screen.getByRole("switch", { name: "Read in Linear" }));
+
+  expect(await screen.findByText("Triage has no connectors yet.")).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "Linear" })).toBeNull();
+  expect(invoke).toHaveBeenCalledWith("automation_agent_choose_connector", {
+    id: "agent-id",
+    connector: "linear",
+    enabled: false,
+    hereOnly: false,
+  });
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Add connector" }),
+  );
 });
 
 test("a save supersedes a read that started before it", async () => {
@@ -166,17 +217,20 @@ test("a save supersedes a read that started before it", async () => {
   });
 
   const signal = renderEditor();
-  await screen.findByText("Runs without asking.");
+  await openLinear();
+  await screen.findByText("Runs without asking");
   late = true;
   await act(async () => signal.change());
   expect(readStarted).toBe(true);
-  fireEvent.click(screen.getByRole("switch", { name: "Add a comment" }));
-  await screen.findByText("Blocked.");
+  fireEvent.click(
+    screen.getByRole("switch", { name: "Add a comment in Linear" }),
+  );
+  await screen.findByText("Blocked");
   await act(async () => resolveRead([enabled]));
 
   expect(
     screen
-      .getByRole("switch", { name: "Add a comment" })
+      .getByRole("switch", { name: "Add a comment in Linear" })
       .getAttribute("aria-checked"),
   ).toBe("false");
 });
@@ -193,22 +247,28 @@ test("a successful refresh clears a load failure", async () => {
 });
 
 test("turning off a blocked tool keeps it off when the block is lifted", async () => {
-  const ready = { ...linear, allowed_here: true };
+  const ready = {
+    ...linear,
+    allowed_here: true,
+    unavailable_tools: ["archive_issue"],
+  };
   const disabled = { ...ready, tools: [{ ...tool, requested: false }] };
   const change = connectorBridge(
-    [{ ...ready, tools: [{ ...tool, enabled: true, blocked: true }] }, missing],
-    [
-      { ...ready, tools: [{ ...tool, requested: false, blocked: true }] },
-      missing,
-    ],
-    [disabled, { ...missing, unavailable_tools: [] }],
+    [{ ...ready, tools: [{ ...tool, enabled: true, blocked: true }] }],
+    [{ ...ready, tools: [{ ...tool, requested: false, blocked: true }] }],
+    [{ ...disabled, unavailable_tools: [] }],
   );
 
   const signal = renderEditor();
-  const toggle = await screen.findByRole("switch", { name: "Add a comment" });
+  const toggle = await screen.findByRole("switch", {
+    name: "Add a comment in Linear",
+  });
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(toggle);
-  await screen.findByText("Blocked in Settings → Plugins.");
+  await waitFor(() =>
+    expect(toggle.getAttribute("aria-checked")).toBe("false"),
+  );
+  expect(screen.getByText("Blocked in Settings → Plugins")).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("automation_agent_choose_connector", {
     id: "agent-id",
     connector: "linear",
@@ -217,25 +277,21 @@ test("turning off a blocked tool keeps it off when the block is lifted", async (
     tool: key,
   });
 
-  change([disabled, missing]);
+  change([disabled]);
   await act(async () => signal.change());
-  await screen.findByText("Blocked.");
-  expect(
-    screen
-      .getByRole("switch", { name: "Add a comment" })
-      .getAttribute("aria-checked"),
-  ).toBe("false");
+  await screen.findByText("Blocked");
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
 
   fireEvent.click(
-    screen.getByRole("button", { name: "Turn off create_ticket" }),
+    screen.getByRole("button", { name: "Turn off archive_issue" }),
   );
-  await waitFor(() => expect(screen.queryByText("create_ticket")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("archive_issue")).toBeNull());
   expect(invoke).toHaveBeenCalledWith("automation_agent_choose_connector", {
     id: "agent-id",
-    connector: "custom-tickets",
+    connector: "linear",
     enabled: false,
     hereOnly: false,
-    removeTool: "create_ticket",
+    removeTool: "archive_issue",
   });
 });
 
@@ -266,10 +322,10 @@ test("local-only approval refreshes both editors even when an older save respons
   render(
     <TestReads signal={signal}>
       <div role="group" aria-label="First editor">
-        <AgentConnectors agentId="agent-id" />
+        <AgentConnectors agentId="agent-id" agentName="Triage" />
       </div>
       <div role="group" aria-label="Second editor">
-        <AgentConnectors agentId="agent-id" />
+        <AgentConnectors agentId="agent-id" agentName="Triage" />
       </div>
     </TestReads>,
   );
@@ -280,18 +336,19 @@ test("local-only approval refreshes both editors even when an older save respons
   });
   fireEvent.click(allow);
   await act(async () => respond([withReads]));
-  expect(await second.findByText("Reading is on")).toBeTruthy();
+  const allowComment = {
+    name: "Allow here for Add a comment in Linear",
+  };
+  expect(await second.findByRole("button", allowComment)).toBeTruthy();
 
-  fireEvent.click(
-    first.getByRole("button", { name: "Allow here for Add a comment" }),
-  );
+  fireEvent.click(await first.findByRole("button", allowComment));
   saved = withComment;
   await act(async () => signal.change());
-  expect(await second.findByText("Runs without asking.")).toBeTruthy();
+  expect(await second.findByText("Runs without asking")).toBeTruthy();
   failRead = true;
   await act(async () => respond([withReads]));
   await first.findByText(/another ticketd operation/i);
-  expect(first.getByText("Runs without asking.")).toBeTruthy();
-  expect(await second.findByText("Runs without asking.")).toBeTruthy();
+  expect(first.getByText("Runs without asking")).toBeTruthy();
+  expect(await second.findByText("Runs without asking")).toBeTruthy();
   expect(signal.catchUps).toBe(2);
 });

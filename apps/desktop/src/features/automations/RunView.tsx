@@ -115,6 +115,7 @@ export function RunView({
   onClose,
   onBack,
   onOpenRun,
+  onEditAgent,
   onRead,
 }: {
   id: string;
@@ -128,6 +129,8 @@ export function RunView({
   /** Back to the Automation's runs. */
   onBack: () => void;
   onOpenRun: (id: string) => void;
+  /** Opens an agent's settings, offered where its step failed. */
+  onEditAgent?: ((agentId: string) => void) | undefined;
   /** How the reads this view makes by itself went. */
   onRead: ReportRead;
 }) {
@@ -539,6 +542,7 @@ export function RunView({
                 focusCard(id);
               }}
               onOpenChat={openChat}
+              onEditAgent={onEditAgent}
               onClose={closeTimeline}
             />
           )}

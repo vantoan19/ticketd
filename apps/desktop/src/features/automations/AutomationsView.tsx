@@ -601,6 +601,13 @@ export function AutomationsView({
       },
       failed("new-agent", "The agent could not be made."),
     );
+  /** From a run whose agent failed, to that agent in the Agents list. */
+  const editAgent = (id: string) => {
+    setTab("agents");
+    setRun(null);
+    setFailure(null);
+    setOpenIds((current) => ({ ...current, agents: id }));
+  };
   /** Saves the agent and resolves to it as it is then stored. */
   const saveAgent = (id: string, settings: AutomationAgentSettings) => {
     const save = ++saves.current;
@@ -1013,6 +1020,7 @@ export function AutomationsView({
       needsYou={runsByAutomation.get(openAutomation.id)?.needsYou ?? false}
       openRun={run}
       onOpenRun={setRun}
+      onEditAgent={editAgent}
       onChange={(definition, typing) =>
         saveAutomation(openAutomation.id, definition, typing)
       }
@@ -1040,6 +1048,7 @@ export function AutomationsView({
       {...paneProps}
       onBack={close}
       onOpenRun={openListedRun}
+      onEditAgent={editAgent}
       onRead={read}
     />
   ) : (

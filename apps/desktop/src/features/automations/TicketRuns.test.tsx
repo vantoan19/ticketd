@@ -202,7 +202,7 @@ test("a reviewed run from a ticket replays its save even when checking saved run
   const receipt = {
     id: "call-1",
     connector: "linear",
-    tool: "add_comment",
+    tool: "create_comment",
     target: "MOR-119",
     confirmed: true,
     link: null,

@@ -58,6 +58,7 @@ export function RunTimeline({
   selected,
   onSelect,
   onOpenChat,
+  onEditAgent,
   onClose,
 }: {
   run: AutomationRunDetail;
@@ -67,6 +68,8 @@ export function RunTimeline({
   selected: string | null;
   onSelect: (id: string) => void;
   onOpenChat: (chatId: string) => void;
+  /** Opens the settings of the agent whose step failed. */
+  onEditAgent?: ((agentId: string) => void) | undefined;
   onClose: () => void;
 }) {
   const catalog = useHarnessCatalog();
@@ -218,6 +221,10 @@ export function RunTimeline({
                 ? "Taken over"
                 : STEP_STATE_LABELS[record.status];
               const time = took(record.started_at, record.ended_at);
+              const failedAgent =
+                record.status === "failed" && step.kind === "run_agent"
+                  ? agents.find((agent) => agent.id === step.agent_id)
+                  : undefined;
               return (
                 <li key={id} data-inspected={chosen || undefined}>
                   <button
@@ -265,16 +272,28 @@ export function RunTimeline({
                       {!record.reason && !branch && shown.detail && (
                         <p>{shown.detail}</p>
                       )}
-                      {record.chat_id && (
-                        <Button
-                          variant="outline"
-                          size="compact"
-                          onClick={() => onOpenChat(record.chat_id ?? "")}
-                        >
-                          <DesktopIcon name="MessageSquareText" size={14} />
-                          Open Chat
-                        </Button>
-                      )}
+                      <div className="flex flex-wrap gap-2 empty:hidden">
+                        {record.chat_id && (
+                          <Button
+                            variant="outline"
+                            size="compact"
+                            onClick={() => onOpenChat(record.chat_id ?? "")}
+                          >
+                            <DesktopIcon name="MessageSquareText" size={14} />
+                            Open Chat
+                          </Button>
+                        )}
+                        {failedAgent && onEditAgent && (
+                          <Button
+                            variant="outline"
+                            size="compact"
+                            onClick={() => onEditAgent(failedAgent.id)}
+                          >
+                            <DesktopIcon name="Pencil" size={14} />
+                            Edit agent
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   )}
                 </li>

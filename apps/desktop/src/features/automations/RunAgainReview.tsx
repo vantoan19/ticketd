@@ -4,6 +4,7 @@ import { Card } from "@/components/ui/card";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { connectorToolName } from "@/features/settings/plugins/connector-tools";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import { connectorName } from "@/lib/api/connector-call";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -14,6 +15,31 @@ import {
 import { plural } from "@/lib/format";
 import "./automations.css";
 import type { AutomationConnectorEffect } from "./client";
+
+/** What a built-in tool did, said before its target: "Comment on MOR-119". */
+const CHANGES: Record<string, string> = {
+  "linear/create_issue": "New issue",
+  "linear/update_issue": "Change to",
+  "linear/create_comment": "Comment on",
+  "notion/notion-create-pages": "New page",
+  "notion/notion-update-page": "Change to",
+  "notion/notion-create-comment": "Comment on",
+  "atlassian/createJiraIssue": "New issue",
+  "atlassian/editJiraIssue": "Change to",
+  "atlassian/transitionJiraIssue": "New status for",
+  "atlassian/addOrEditJiraIssueComment": "Comment on",
+  "atlassian/createConfluenceContent": "New page",
+  "atlassian/updateConfluenceContent": "Change to",
+  "atlassian/createConfluenceComment": "Comment on",
+};
+
+function said({ connector, tool, target }: AutomationConnectorEffect) {
+  const known = CHANGES[`${connector}/${tool}`];
+  // The target of a plugin’s own tool is the service it called.
+  return known
+    ? { change: `${known} ${target}`, service: connectorName(connector) }
+    : { change: connectorToolName(tool), service: target };
+}
 
 export function RunAgainReview({
   effects,
@@ -67,66 +93,63 @@ export function RunAgainReview({
     >
       {failure && <FailureAlert failure={failure} size="compact" />}
       {linkFailure && <FailureAlert failure={linkFailure} size="compact" />}
-      <Card asChild variant="summary">
-        <section aria-labelledby={headingId}>
-          <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 py-2">
-            <h3 id={headingId} className="flex items-center gap-3 font-medium">
-              <DesktopIcon name="ArrowUpRight" />
+      <Card asChild>
+        <section className="run-again-receipt" aria-labelledby={headingId}>
+          <header className="run-again-receipt-head">
+            <DesktopIcon name="ArrowUpRight" />
+            <h3 id={headingId} className="flex-1 font-medium">
               The earlier run
             </h3>
             <span className="text-muted-foreground">{summary}</span>
           </header>
           <ul role="list">
-            {effects?.map(
-              ({ id, connector, tool, target, link, confirmed }) => (
+            {effects?.map((effect) => {
+              const { id, connector, link, confirmed } = effect;
+              const { change, service } = said(effect);
+              return (
                 <li
                   key={id}
-                  className="run-again-receipt-row border-t border-(--group-hairline)"
+                  className="run-again-receipt-row"
+                  data-unconfirmed={confirmed ? undefined : ""}
                 >
-                  <div className="flex items-center gap-3">
-                    <span className="shrink-0 [&_svg]:size-4">
-                      <ConnectorMark id={connector} />
+                  <ConnectorMark id={connector} />
+                  <span className="min-w-0 flex-1 wrap-anywhere">
+                    <span className="me-2">{change}</span>
+                    <span className="inline-block text-muted-foreground">
+                      {service}
                     </span>
-                    <div className="min-w-0 wrap-anywhere">
-                      <div className="font-medium">{target}</div>
-                      <div className="text-muted-foreground">
-                        {connectorName(connector)} · {tool.replaceAll("_", " ")}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-                    <span
-                      className={
-                        confirmed ? "sr-only" : "text-muted-foreground"
-                      }
+                  </span>
+                  <span className={confirmed ? "sr-only" : "shrink-0"}>
+                    {confirmed ? "Made" : "Not confirmed"}
+                  </span>
+                  {link?.startsWith("https://") && (
+                    <Button
+                      type="button"
+                      size="inline"
+                      variant="link"
+                      aria-label={`Open ${change}`}
+                      onClick={() => {
+                        setLinkFailure(null);
+                        void workspaceClient
+                          .openLink(link)
+                          .catch((reason: unknown) => {
+                            setLinkFailure(
+                              describeFailure(reason, "open the item"),
+                            );
+                          });
+                      }}
                     >
-                      {confirmed ? "Made" : "Not confirmed"}
-                    </span>
-                    {link?.startsWith("https://") && (
-                      <Button
-                        type="button"
-                        size="inline"
-                        variant="link"
-                        aria-label={`Open ${target}`}
-                        onClick={() => {
-                          setLinkFailure(null);
-                          void workspaceClient
-                            .openLink(link)
-                            .catch((reason: unknown) => {
-                              setLinkFailure(
-                                describeFailure(reason, "open the item"),
-                              );
-                            });
-                        }}
-                      >
-                        Open
-                        <DesktopIcon name="ExternalLink" />
-                      </Button>
-                    )}
-                  </div>
+                      Open
+                      <DesktopIcon
+                        name="ExternalLink"
+                        size={14}
+                        data-icon="inline-end"
+                      />
+                    </Button>
+                  )}
                 </li>
-              ),
-            )}
+              );
+            })}
           </ul>
         </section>
       </Card>
