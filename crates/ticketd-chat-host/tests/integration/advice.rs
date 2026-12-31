@@ -40,14 +40,6 @@ async fn settle() {
     tokio::time::sleep(Duration::from_millis(200)).await;
 }
 
-/// A resumed request is sent from the queue, whose read can be put off for longer than
-/// [`settle`] waits.
-async fn second_submission(fake: &FakeAdapter) {
-    tokio::time::timeout(Duration::from_secs(10), fake.wait_for_submissions(2))
-        .await
-        .unwrap_or_else(|_| panic!("the resumed request is not sent"));
-}
-
 fn agent(workspace: &mut Workspace, name: &str, harness: AgentHarness, private: &str) -> String {
     workspace
         .create_agent(AgentChanges {
@@ -95,6 +87,11 @@ async fn say(fake: &FakeAdapter, turn: &str, text: &str) {
 }
 
 async fn begin(fake: &FakeAdapter, turn: &str) {
+    start_turn(fake, turn).await;
+    report_processing(fake, turn).await;
+}
+
+async fn start_turn(fake: &FakeAdapter, turn: &str) {
     assert!(
         fake.emit(EventKind::TurnStarted {
             turn: NativeTurnId::new(turn),
@@ -102,6 +99,9 @@ async fn begin(fake: &FakeAdapter, turn: &str) {
         })
         .await
     );
+}
+
+async fn report_processing(fake: &FakeAdapter, turn: &str) {
     // Claude Code acknowledges nothing: processing is what ties the input to its turn.
     let submission = submits(fake).pop().unwrap().submission;
     assert!(
@@ -219,6 +219,12 @@ impl Fixture {
     /// Makes the lead's Chat one of a Document discussion: the person invites Reviewer
     /// from a selected passage, and its turn is running.
     async fn invite_lead(&mut self, request_id: &str, turn: &str) -> AgentRequest {
+        let request = self.queue_invitation(request_id).await;
+        begin(&self.lead, turn).await;
+        request
+    }
+
+    async fn queue_invitation(&mut self, request_id: &str) -> AgentRequest {
         let mut core = self.core();
         let discussion = match &self.discussion {
             Some(discussion) => discussion.clone(),
@@ -272,8 +278,17 @@ impl Fixture {
             .await
             .unwrap();
         settle().await;
-        begin(&self.lead, turn).await;
         request
+    }
+
+    async fn wait_for_lead_submissions(&self, count: usize) {
+        // Preparing input and retrying a queue read can outlast settle().
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            self.lead.wait_for_submissions(count),
+        )
+        .await
+        .unwrap();
     }
 
     async fn lead_answers(&self, turn: &str, text: &str) {
@@ -392,6 +407,28 @@ async fn the_adviser_gets_the_question_in_its_own_chat_without_the_leads_private
     assert_eq!(advice.state, AdviceState::Asking);
     let exchange = advice.chat_id.unwrap();
     assert_ne!(exchange, f.chat);
+    let claims = ticketd_core::app_channel::CallerClaims::default();
+    let lead = f
+        .host
+        .admit_caller(f.lead.opens()[0].secret, &claims)
+        .unwrap()
+        .caller();
+    let adviser = f
+        .host
+        .admit_caller(f.adviser.opens()[0].secret, &claims)
+        .unwrap()
+        .caller();
+    assert_eq!(lead.chat_id, f.chat);
+    assert!(lead.advice_lead_chat_id.is_none());
+    assert_eq!(adviser.chat_id, exchange);
+    assert_eq!(adviser.agent_id.as_deref(), Some(f.payments.as_str()));
+    assert_eq!(
+        adviser.advice_lead_chat_id.as_deref(),
+        Some(lead.chat_id.as_str())
+    );
+    assert!(lead.turn_id.is_some());
+    assert!(adviser.turn_id.is_some());
+    assert_ne!(lead.turn_id, adviser.turn_id);
     let sent = submits(&f.adviser);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].text, "Is the retry idempotent?");
@@ -654,7 +691,7 @@ async fn advice_asked_again_after_the_lead_replied_goes_with_the_next_message_on
         .send(&f.chat, None, "Go on.", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    f.wait_for_lead_submissions(2).await;
     let context = submits(&f.lead)[1].context.join("\n");
     assert!(context.contains("No idempotency key."), "{context}");
     assert!(
@@ -670,9 +707,71 @@ async fn advice_asked_again_after_the_lead_replied_goes_with_the_next_message_on
         .send(&f.chat, None, "And then?", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    f.wait_for_lead_submissions(3).await;
     let context = submits(&f.lead)[2].context.join("\n");
     assert!(!context.contains("No idempotency key."), "{context}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_advisers_app_command_keeps_the_original_lead_stop_mark() {
+    use ticketd_chat_host::CallerError;
+    use ticketd_core::app_channel::CallerClaims;
+
+    let fixture = Fixture::new();
+    fixture.ask_lead().await;
+    fixture.request("a1").unwrap();
+    fixture.dispatch("turn-1").await;
+    let adviser_chat = fixture.core().advice("a1").unwrap().chat_id.unwrap();
+    let adviser_participant = fixture
+        .core()
+        .chat_participant(&adviser_chat)
+        .unwrap()
+        .unwrap();
+    let claims = CallerClaims {
+        chat_id: Some(adviser_chat.clone()),
+        participant_id: Some(adviser_participant.clone()),
+        agent_id: Some(fixture.payments.clone()),
+        ..Default::default()
+    };
+    let proof = fixture.adviser.opens()[0].secret;
+    let caller = fixture.host.admit_caller(proof, &claims).unwrap();
+    assert_eq!(caller.advice_lead_chat_id(), Some(fixture.chat.as_str()));
+    assert_eq!(
+        caller.identity().participant_id.as_deref(),
+        Some(adviser_participant.as_str())
+    );
+    assert_ne!(fixture.lead.opens()[0].secret, proof);
+    assert!(matches!(
+        fixture.host.admit_caller(
+            proof,
+            &CallerClaims {
+                participant_id: Some("other-participant".into()),
+                ..claims.clone()
+            }
+        ),
+        Err(CallerError::IdentityMismatch)
+    ));
+
+    fixture.advice.stop(&fixture.chat).await.unwrap();
+    assert_eq!(caller.check(), Err(CallerError::Inactive));
+
+    end(&fixture.lead, "turn-1", TurnOutcome::Interrupted).await;
+    fixture
+        .host
+        .send(
+            &fixture.chat,
+            None,
+            "A new message to the lead",
+            SendMode::Auto,
+        )
+        .await
+        .unwrap();
+    fixture.wait_for_lead_submissions(2).await;
+    assert_eq!(caller.check(), Err(CallerError::Inactive));
+    assert!(matches!(
+        fixture.host.admit_caller(proof, &claims),
+        Err(CallerError::Inactive)
+    ));
 }
 
 #[tokio::test(start_paused = true)]
@@ -714,7 +813,7 @@ async fn after_a_quit_a_manual_resume_reuses_saved_advice_once() {
         .send(&f.chat, None, "Go on.", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    f.wait_for_lead_submissions(2).await;
     let context = submits(&f.lead)[1].context.join("\n");
     assert!(context.contains("Keys are missing."), "{context}");
     assert_eq!(
@@ -729,7 +828,7 @@ async fn after_a_quit_a_manual_resume_reuses_saved_advice_once() {
         .send(&f.chat, None, "And then?", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    f.wait_for_lead_submissions(3).await;
     let context = submits(&f.lead)[2].context.join("\n");
     assert!(!context.contains("Keys are missing."), "{context}");
 }
@@ -797,6 +896,45 @@ async fn a_stop_just_before_publication_stops_the_helper_and_publishes_nothing()
 }
 
 #[tokio::test(start_paused = true)]
+async fn stopping_a_discussion_request_interrupts_the_turn_before_processing_evidence() {
+    let mut f = Fixture::new();
+    f.queue_invitation("r1").await;
+    f.wait_for_lead_submissions(1).await;
+    start_turn(&f.lead, "turn-1").await;
+    settle().await;
+
+    f.advice.stop_agent_request("r1").await.unwrap();
+    report_processing(&f.lead, "turn-1").await;
+    assert_eq!(interrupts(&f.lead), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_one_discussion_request_preserves_a_queued_sibling() {
+    let mut f = Fixture::new();
+    let active = f.invite_lead("r1", "turn-1").await;
+    let queued = f.queue_invitation("r2").await;
+    assert_eq!(active.chat_id, queued.chat_id);
+    f.advice.stop_agent_request("r1").await.unwrap();
+    settle().await;
+    assert_eq!(interrupts(&f.lead), 1);
+    end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
+    f.host.resume_queue(&f.chat).await.unwrap();
+    f.wait_for_lead_submissions(2).await;
+    begin(&f.lead, "turn-2").await;
+    let stopped = interrupts(&f.lead);
+    f.advice.stop_agent_request("r1").await.unwrap();
+    settle().await;
+    assert_eq!(
+        interrupts(&f.lead),
+        stopped,
+        "a repeated Stop interrupted the sibling"
+    );
+    f.lead_answers("turn-2", "Second answer.").await;
+    f.core().publish_agent_answers().unwrap();
+    assert_eq!(f.replies(), ["Second answer."]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_late_stop_of_an_earlier_question_leaves_the_later_one_alone() {
     let mut f = Fixture::new();
     f.invite_lead("r1", "turn-1").await;
@@ -826,7 +964,7 @@ async fn a_resumed_request_publishes_one_answer_that_uses_the_saved_advice() {
     assert!(f.replies().is_empty());
 
     f.advice.resume(&f.chat).await.unwrap();
-    second_submission(&f.lead).await;
+    f.wait_for_lead_submissions(2).await;
     let again = &submits(&f.lead)[1];
     assert_eq!(again.text, "Can a retry charge twice?");
     assert!(again.context.join("\n").contains("Keys are missing."));
@@ -928,7 +1066,7 @@ async fn an_interrupted_request_that_asked_no_advice_is_sent_again_only_on_resum
 
     f.advice.resume(&f.chat).await.unwrap();
     f.advice.resume(&f.chat).await.unwrap();
-    second_submission(&f.lead).await;
+    f.wait_for_lead_submissions(2).await;
     settle().await;
     let sent = submits(&f.lead);
     assert_eq!(sent.len(), 2, "once");
@@ -939,6 +1077,7 @@ async fn an_interrupted_request_that_asked_no_advice_is_sent_again_only_on_resum
     f.lead_answers("turn-2", "Yes, twice.").await;
     assert_eq!(f.core().publish_agent_answers().unwrap().len(), 1);
     assert_eq!(f.replies(), ["Yes, twice."]);
+    assert_eq!(submits(&f.lead).len(), 2, "no duplicate after the reply");
 }
 
 #[tokio::test(start_paused = true)]
@@ -957,7 +1096,7 @@ async fn a_stopped_or_overtaken_request_is_not_sent_again_on_resume() {
                 .send(&f.chat, None, "Never mind.", SendMode::Auto)
                 .await
                 .unwrap();
-            settle().await;
+            f.wait_for_lead_submissions(2).await;
             begin(&f.lead, "turn-2").await;
             f.lead_answers("turn-2", "All right.").await;
         }
@@ -982,7 +1121,7 @@ async fn a_resume_that_never_reached_the_chat_can_be_repeated_and_is_sent_once()
 
     f.advice.resume(&f.chat).await.unwrap();
     f.advice.resume(&f.chat).await.unwrap();
-    second_submission(&f.lead).await;
+    f.wait_for_lead_submissions(2).await;
     settle().await;
     assert_eq!(submits(&f.lead).len(), 2);
     assert_eq!(f.resumable(), [false]);
@@ -1025,7 +1164,7 @@ async fn a_resume_that_never_left_is_dropped_once_the_person_carried_on() {
         .send(&f.chat, None, "Never mind.", SendMode::Auto)
         .await
         .unwrap();
-    second_submission(&f.lead).await;
+    f.wait_for_lead_submissions(2).await;
     begin(&f.lead, "turn-2").await;
     // This one is cut off too, which does not bring the old question back.
     end(&f.lead, "turn-2", TurnOutcome::Interrupted).await;
@@ -1042,4 +1181,103 @@ async fn a_resume_that_never_left_is_dropped_once_the_person_carried_on() {
     f.advice.resume(&f.chat).await.unwrap();
     settle().await;
     assert_eq!(submits(&f.lead).len(), before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_prevents_a_question_from_reaching_an_adviser_at_the_write_boundary() {
+    for trash in [false, true] {
+        let f = Fixture::new();
+        f.ask_lead().await;
+        let (reached, release) = f.adviser.hold_next_submit_write();
+        f.request("a1").unwrap();
+        f.tick().await;
+        tokio::time::timeout(Duration::from_secs(10), reached)
+            .await
+            .unwrap()
+            .unwrap();
+
+        if trash {
+            assert_eq!(f.host.trash(&f.chat).await.unwrap(), None);
+            assert!(f.core().chat(&f.chat).unwrap().trashed);
+        } else {
+            f.advice.stop(&f.chat).await.unwrap();
+        }
+        release.send(()).unwrap();
+        settle().await;
+        assert_eq!(
+            submits(&f.adviser).len(),
+            0,
+            "a question left after Stop, trash: {trash}"
+        );
+        assert_eq!(f.state("a1"), AdviceState::Cancelled);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_and_trash_reach_both_harnesses_before_the_workspace_can_save() {
+    for trash in [false, true] {
+        let f = Fixture::new();
+        f.ask_lead().await;
+        f.request("a1").unwrap();
+        f.dispatch("turn-1").await;
+
+        f.locked.store(true, Ordering::SeqCst);
+        if trash {
+            assert!(
+                f.host.trash(&f.chat).await.is_err(),
+                "Trash cannot be saved yet"
+            );
+        } else {
+            f.advice.stop(&f.chat).await.unwrap();
+        }
+        settle().await;
+        assert_eq!(
+            (interrupts(&f.lead), interrupts(&f.adviser)),
+            (1, 1),
+            "trash: {trash}"
+        );
+
+        f.locked.store(false, Ordering::SeqCst);
+        f.advice.tend().await.unwrap();
+        assert_eq!(f.state("a1"), AdviceState::Cancelled);
+        assert_eq!(interrupts(&f.adviser), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_keeps_finished_advice_and_allows_new_advice_only_on_the_next_message() {
+    let f = Fixture::new();
+    f.ask_lead().await;
+    f.request("answered").unwrap();
+    f.dispatch("turn-1").await;
+    f.advise("turn-1", "Already saved.").await;
+
+    f.advice.stop(&f.chat).await.unwrap();
+    // The harness has not reported the Turn ending yet. A late command
+    // still sees an active Turn in the Workspace.
+    f.request("late").unwrap();
+    f.tick().await;
+    assert_eq!(submits(&f.adviser).len(), 1);
+    assert_eq!(f.state("late"), AdviceState::Cancelled);
+    assert_eq!(
+        f.core().advice("answered").unwrap().answer.as_deref(),
+        Some("Already saved.")
+    );
+
+    end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
+    f.host
+        .send(&f.chat, None, "Check the next payment.", SendMode::Auto)
+        .await
+        .unwrap();
+    f.wait_for_lead_submissions(2).await;
+    begin(&f.lead, "turn-2").await;
+    f.request("new").unwrap();
+    f.tick().await;
+    tokio::time::timeout(Duration::from_secs(10), f.adviser.wait_for_submissions(2))
+        .await
+        .unwrap();
+    begin(&f.adviser, "turn-2").await;
+    f.advise("turn-2", "New answer.").await;
+    assert_eq!(f.state("new"), AdviceState::Answered);
+    assert_eq!(submits(&f.adviser).len(), 2);
 }

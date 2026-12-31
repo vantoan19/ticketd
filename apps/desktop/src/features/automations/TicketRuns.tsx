@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { ArrowUpRight, RotateCw } from "@/lib/icons";
 import {
   Alert,
@@ -15,7 +15,9 @@ import { Button } from "@/components/ui/button";
 import {
   automationsClient,
   type TicketRun,
+  type AutomationConnectorEffect,
 } from "@/features/automations/client";
+import { RunAgainReview } from "@/features/automations/RunAgainReview";
 import { RunNavigation } from "@/features/automations/navigation";
 import { RunMark } from "@/features/automations/RunsList";
 import { runStatusText } from "@/features/automations/runs-model";
@@ -51,6 +53,13 @@ export function RunNotices({
     retry?: () => void;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<{
+    id: string;
+    requestId: string;
+    effects: AutomationConnectorEffect[];
+  } | null>(null);
+  const reviewedRun = runs.find((run) => run.id === review?.id);
+  const runAgainButton = useRef<HTMLButtonElement | null>(null);
   const [checking, setChecking] = useState(false);
   const [needsCheck, setNeedsCheck] = useState(false);
   const [all, setAll] = useState(false);
@@ -67,12 +76,10 @@ export function RunNotices({
   ) => {
     setBusy(true);
     void (async () => {
-      let failed = false;
       try {
         await action();
         setFailure(null);
       } catch (reason) {
-        failed = true;
         if (!retryable) setNeedsCheck(true);
         setFailure({
           description: describeFailure(reason, verb),
@@ -83,10 +90,30 @@ export function RunNotices({
       // read establishes whether the earlier request already queued that run.
       const known = await reload();
       if (known && !retryable) setNeedsCheck(false);
-      if (known && failed && !retryable) setFailure(null);
       setBusy(false);
     })();
   };
+  const runAgain = (
+    id: string,
+    requestId: string,
+    reviewed?: AutomationConnectorEffect[],
+  ) =>
+    act(
+      async () => {
+        const result = await automationsClient.runAgain(
+          id,
+          requestId,
+          reviewed,
+        );
+        setReview(
+          "connector_effects" in result
+            ? { id, requestId, effects: result.connector_effects }
+            : null,
+        );
+      },
+      "run this Automation again",
+      false,
+    );
   const checkRuns = async () => {
     setChecking(true);
     if (await reload()) {
@@ -156,13 +183,10 @@ export function RunNotices({
                       variant={isPrimary ? "default" : "paper"}
                       size="compact"
                       disabled={busy || needsCheck}
-                      onClick={() =>
-                        act(
-                          () => automationsClient.runAgain(run.id),
-                          "run this Automation again",
-                          false,
-                        )
-                      }
+                      onClick={(event) => {
+                        runAgainButton.current = event.currentTarget;
+                        runAgain(run.id, crypto.randomUUID());
+                      }}
                     >
                       <RotateCw aria-hidden="true" />
                       Run again
@@ -174,6 +198,17 @@ export function RunNotices({
           </Alert>
         );
       })}
+      <RunAgainReview
+        automationName={reviewedRun && nameOf(reviewedRun)}
+        effects={review?.effects ?? null}
+        busy={busy}
+        onClose={() => setReview(null)}
+        onRunAgain={() =>
+          review && runAgain(review.id, review.requestId, review.effects)
+        }
+        returnFocus={runAgainButton}
+        failure={failure?.description ?? null}
+      />
       {visibleCount === undefined && folded > 0 && (
         <Button
           variant="ghost"
@@ -186,7 +221,7 @@ export function RunNotices({
             : `Show ${folded} more runs that need attention`}
         </Button>
       )}
-      {failure && (
+      {failure && !review && (
         <FailureAlert
           failure={failure.description}
           {...(failure.retry && { onRetry: failure.retry })}

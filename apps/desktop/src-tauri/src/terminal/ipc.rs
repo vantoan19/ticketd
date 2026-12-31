@@ -1,221 +1,52 @@
-//! Desktop-owned loopback IPC server for read-only agent terminal access (`T-UB766`).
-//!
-//! Runs only while the desktop process is active for an open Workspace (no background daemon).
-//! Every request is authenticated with a per-run bearer token stored in a `0600` endpoint file
-//! beside the Workspace database, and authorized by re-reading the calling Chat's current links
-//! from SQLite on every request.
+//! Terminal reads dispatched through the authenticated app channel.
 
-use std::net::{Ipv4Addr, TcpListener as StdTcpListener};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::Arc;
 
 use ticketd_core::ChatLinkKind;
-use ticketd_core::terminal_ipc::{
-    MAX_REQUEST_BYTES, PROTOCOL_VERSION, TerminalEndpointMetadata, TerminalIpcAction,
-    TerminalIpcRequest, TerminalIpcResponse, TerminalSummary, endpoint_path_for_workspace,
-    generate_token, remove_endpoint_metadata_if_matches, tokens_equal, write_endpoint_metadata,
-};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use ticketd_core::app_channel::{AppCommand, AppReply};
+use ticketd_core::terminal_ipc::{TerminalIpcAction, TerminalSummary};
 
 use super::registry::{
     MainObjectOwner, OpenWorkspaceFn, TerminalInfo, TerminalRegistry, to_ipc_owner, to_ipc_status,
 };
+use crate::app_channel::AppPart;
 
-const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
-
-struct RunningServer {
-    endpoint_path: PathBuf,
-    metadata: TerminalEndpointMetadata,
-    shutdown_tx: Option<oneshot::Sender<()>>,
-    accept_task: tokio::task::JoinHandle<()>,
-}
-
-impl RunningServer {
-    fn stop(mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
-        }
-        self.accept_task.abort();
-        remove_endpoint_metadata_if_matches(&self.endpoint_path, &self.metadata);
-        tracing::info!(port = self.metadata.port, "stopped terminal IPC server");
-    }
-}
-
-pub struct TerminalIpcServer {
-    state: Mutex<Option<RunningServer>>,
-}
-
-impl TerminalIpcServer {
-    /// Starts the local loopback IPC server for `workspace_path` on the given Tokio runtime.
-    /// The socket is bound and its `0600` metadata file is written before this returns.
-    pub fn start(
-        handle: &tokio::runtime::Handle,
-        workspace_path: &Path,
-        registry: Arc<TerminalRegistry>,
-    ) -> Result<Self, String> {
-        let std_listener = StdTcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .map_err(|error| format!("binding loopback terminal IPC listener: {error}"))?;
-        std_listener
-            .set_nonblocking(true)
-            .map_err(|error| format!("configuring terminal IPC listener: {error}"))?;
-        let port = std_listener
-            .local_addr()
-            .map_err(|error| format!("reading terminal IPC port: {error}"))?
-            .port();
-
-        let _runtime_guard = handle.enter();
-        let listener = TcpListener::from_std(std_listener)
-            .map_err(|error| format!("adopting terminal IPC listener: {error}"))?;
-
-        let metadata = TerminalEndpointMetadata {
-            version: PROTOCOL_VERSION,
-            port,
-            token: generate_token(),
-            pid: std::process::id(),
-        };
-        let endpoint_path = endpoint_path_for_workspace(workspace_path);
-        write_endpoint_metadata(&endpoint_path, &metadata).map_err(|error| error.to_string())?;
-
-        let expected_token = Arc::new(metadata.token.clone());
-        let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
-        let accept_task = handle.spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = &mut shutdown_rx => break,
-                    accepted = listener.accept() => {
-                        match accepted {
-                            Ok((stream, _peer)) => {
-                                let registry = Arc::clone(&registry);
-                                let token = Arc::clone(&expected_token);
-                                tokio::spawn(async move {
-                                    handle_connection(stream, registry, token).await;
-                                });
-                            }
-                            Err(error) => {
-                                tracing::debug!(%error, "terminal IPC accept failed");
-                            }
-                        }
-                    }
-                }
-            }
-        });
-
-        tracing::info!(port, "started terminal IPC server");
-        Ok(Self {
-            state: Mutex::new(Some(RunningServer {
-                endpoint_path,
-                metadata,
-                shutdown_tx: Some(shutdown_tx),
-                accept_task,
-            })),
-        })
-    }
-
-    pub fn shutdown(&self) {
-        let running = self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(server) = running {
-            server.stop();
-        }
-    }
-}
-
-impl Drop for TerminalIpcServer {
-    fn drop(&mut self) {
-        self.shutdown();
-    }
-}
-
-fn ipc_error(code: &str, message: impl Into<String>) -> TerminalIpcResponse {
-    TerminalIpcResponse::Error {
-        code: code.to_owned(),
-        message: message.into(),
-    }
-}
-
-async fn handle_connection(
-    stream: TcpStream,
-    registry: Arc<TerminalRegistry>,
-    expected_token: Arc<String>,
-) {
-    let _ = tokio::time::timeout(CONNECTION_TIMEOUT, async move {
-        let (reader, mut writer) = stream.into_split();
-        let mut line = String::new();
-        let mut buf = BufReader::new(reader.take((MAX_REQUEST_BYTES + 1) as u64));
-        let response = match buf.read_line(&mut line).await {
-            Ok(0) => return,
-            Ok(n) if n > MAX_REQUEST_BYTES => ipc_error(
-                "invalid_request",
-                "Terminal IPC request exceeded size limit.",
-            ),
-            Ok(_) => match serde_json::from_str::<TerminalIpcRequest>(line.trim_end()) {
-                Ok(request) => process_request(request, &registry, &expected_token).await,
-                Err(_) => ipc_error("invalid_request", "Malformed terminal IPC request."),
-            },
-            Err(error) => {
-                tracing::debug!(%error, "terminal IPC read failed");
-                return;
-            }
-        };
-
-        if let Ok(mut encoded) = serde_json::to_vec(&response) {
-            encoded.push(b'\n');
-            let _ = writer.write_all(&encoded).await;
-            let _ = writer.flush().await;
-        }
+pub(crate) fn part(registry: Arc<TerminalRegistry>) -> AppPart {
+    AppPart::new("terminal", move |caller, command| {
+        process_request(registry.clone(), caller, command)
     })
-    .await;
 }
 
 async fn process_request(
-    request: TerminalIpcRequest,
-    registry: &Arc<TerminalRegistry>,
-    expected_token: &str,
-) -> TerminalIpcResponse {
-    if !tokens_equal(&request.token, expected_token) {
-        tracing::debug!("rejected terminal IPC request with invalid token");
-        return ipc_error("unauthorized", "Unauthorized terminal IPC request.");
-    }
-
-    let chat_id = request.chat_id.trim();
-    if chat_id.is_empty() {
-        return ipc_error(
-            "missing_chat_id",
-            format!(
-                "A ticketd Chat identity ({}) is required to read terminals.",
-                ticketd_core::CHAT_ID_VARIABLE
-            ),
+    registry: Arc<TerminalRegistry>,
+    caller: ticketd_chat_host::CallerAdmission,
+    command: AppCommand,
+) -> AppReply {
+    let Some(action) = TerminalIpcAction::from_words(&command.words) else {
+        return AppReply::error(
+            "invalid_request",
+            "Expected terminal list or a paged terminal read.",
         );
-    }
+    };
+    tokio::task::spawn_blocking(move || answer(&registry, &caller, action))
+        .await
+        .unwrap_or_else(|_| AppReply::error("internal_error", "Could not read terminal output."))
+}
 
-    let open_workspace = registry.open_workspace_fn();
-    let chat_id_owned = chat_id.to_owned();
-    let owners_result = tokio::task::spawn_blocking(move || {
-        resolve_allowed_owners(&open_workspace, &chat_id_owned)
-    })
-    .await;
-
-    let allowed_owners = match owners_result {
-        Ok(Ok(owners)) => owners,
-        Ok(Err((code, message))) => {
+fn answer(
+    registry: &TerminalRegistry,
+    caller: &ticketd_chat_host::CallerAdmission,
+    action: TerminalIpcAction,
+) -> AppReply {
+    let chat_id = &caller.identity().chat_id;
+    let allowed_owners = match resolve_allowed_owners(&registry.open_workspace_fn(), chat_id) {
+        Ok(owners) => owners,
+        Err((code, message)) => {
             tracing::debug!(chat_id = %chat_id, error_kind = %code, "denied terminal IPC request");
-            return TerminalIpcResponse::Error { code, message };
-        }
-        Err(_) => {
-            return ipc_error(
-                "internal_error",
-                "Could not resolve Chat links for terminal access.",
-            );
+            return AppReply::error(code, message);
         }
     };
-
-    match request.action {
+    answer_while_admitted(caller, || match action {
         TerminalIpcAction::List => {
             let terminals: Vec<TerminalSummary> = registry
                 .list_for_owners(&allowed_owners)
@@ -228,26 +59,20 @@ async fn process_request(
                 count = terminals.len(),
                 "served terminal IPC list"
             );
-            TerminalIpcResponse::List { terminals }
+            reply(terminals)
         }
         TerminalIpcAction::Read {
             terminal_id,
             offset,
             limit,
         } => {
-            let trimmed_id = terminal_id.trim().to_owned();
-            let registry = Arc::clone(registry);
-            let read_result = tokio::task::spawn_blocking(move || {
-                registry.read_agent_output_paged_for_owners(
-                    &trimmed_id,
-                    &allowed_owners,
-                    offset,
-                    limit,
-                )
-            })
-            .await;
-            match read_result {
-                Ok(Ok(page)) => {
+            match registry.read_agent_output_paged_for_owners(
+                terminal_id.trim(),
+                &allowed_owners,
+                offset,
+                limit,
+            ) {
+                Ok(page) => {
                     tracing::debug!(
                         chat_id = %chat_id,
                         action = "read",
@@ -257,9 +82,9 @@ async fn process_request(
                         has_more = page.has_more,
                         "served terminal IPC read"
                     );
-                    TerminalIpcResponse::Read { page }
+                    reply(page)
                 }
-                Ok(Err(failure)) => {
+                Err(failure) => {
                     tracing::debug!(
                         chat_id = %chat_id,
                         action = "read",
@@ -267,14 +92,33 @@ async fn process_request(
                         error_kind = %failure.code,
                         "denied terminal IPC read"
                     );
-                    TerminalIpcResponse::Error {
-                        code: failure.code.to_owned(),
-                        message: failure.message,
-                    }
+                    AppReply::error(failure.code, failure.message)
                 }
-                Err(_) => ipc_error("internal_error", "Could not read terminal output."),
             }
         }
+    })
+}
+
+fn answer_while_admitted(
+    caller: &ticketd_chat_host::CallerAdmission,
+    lookup: impl FnOnce() -> AppReply,
+) -> AppReply {
+    if let Err(error) = caller.check() {
+        return AppReply::error(error.code(), error.to_string());
+    }
+    let response = lookup();
+    // Registry and session locks may have blocked while the person pressed Stop.
+    // Return the output only if the admission for this request still holds.
+    match caller.check() {
+        Ok(()) => response,
+        Err(error) => AppReply::error(error.code(), error.to_string()),
+    }
+}
+
+fn reply(output: impl serde::Serialize) -> AppReply {
+    match serde_json::to_value(output) {
+        Ok(output) => AppReply::Success { output },
+        Err(_) => AppReply::error("internal_error", "Could not encode terminal output."),
     }
 }
 
@@ -337,4 +181,70 @@ fn resolve_allowed_owners(
         }
     }
     Ok(owners)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use std::time::Duration;
+    use ticketd_chat_host::{ChatHost, SendMode};
+    use ticketd_core::{NewChat, Workspace, WorkspaceSession, app_channel::CallerClaims};
+    use ticketd_test_support::chat::FakeAdapter;
+    use tokio::sync::oneshot;
+    use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn a_terminal_reply_cannot_leave_after_stop_during_its_registry_read() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("workspace.sqlite3");
+        let chat = Workspace::open(&path)
+            .unwrap()
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: root.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let workspace = WorkspaceSession::for_file(&path).unwrap();
+        let fake = FakeAdapter::codex();
+        let host = ChatHost::new(
+            Arc::new(move || workspace.workspace()),
+            vec![Arc::new(fake.clone())],
+        )
+        .unwrap();
+        host.send(&chat.id, None, "Read terminal output", SendMode::Auto)
+            .await
+            .unwrap();
+        let limit = Duration::from_secs(5);
+        timeout(limit, fake.wait_for_submissions(1)).await.unwrap();
+        let admission = host
+            .admit_caller(fake.opens()[0].secret, &CallerClaims::default())
+            .unwrap();
+
+        let (started, lookup_started) = oneshot::channel();
+        let (release, resume_lookup) = oneshot::channel();
+        let reply = tokio::task::spawn_blocking(move || {
+            answer_while_admitted(&admission, || {
+                started.send(()).unwrap();
+                resume_lookup.blocking_recv().unwrap();
+                AppReply::Success {
+                    output: serde_json::json!("read output belongs only to the initial caller"),
+                }
+            })
+        });
+        timeout(limit, lookup_started).await.unwrap().unwrap();
+        timeout(limit, host.stop(&chat.id)).await.unwrap().unwrap();
+        release.send(()).unwrap();
+
+        assert!(matches!(
+            timeout(limit, reply).await.unwrap().unwrap(),
+            AppReply::Error { code, .. } if code == "inactive_session"
+        ));
+    }
 }

@@ -7,10 +7,15 @@ import {
   CustomTag,
   ProgramSection,
 } from "@/features/settings/sources/CustomSource";
+import { LinearAgentsSection } from "@/features/settings/sources/LinearAgentsSection";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
+import { MissingSourceRecovery } from "@/features/settings/sources/MissingSourceRecovery";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
-import { sourceConnectionPageId } from "@/features/settings/sources/source-rows";
+import {
+  afterSourceWrite,
+  sourceConnectionPageId,
+} from "@/features/settings/sources/source-rows";
 import { CircleDot } from "@/features/settings/icons";
 import "@/features/settings/sources/sources.css";
 
@@ -21,6 +26,7 @@ import "@/features/settings/sources/sources.css";
  */
 export function SourcePage({
   entry,
+  catalogMissing = false,
   active,
   onBack,
   onChanged,
@@ -28,6 +34,7 @@ export function SourcePage({
   onProjectLinked,
 }: {
   entry: SourceEntry;
+  catalogMissing?: boolean;
   active: boolean;
   /** Returns to the Ticket sources list. */
   onBack: () => void;
@@ -43,7 +50,7 @@ export function SourcePage({
   if (active && !visited) setVisited(true);
   if (!visited) return null;
   const openCreated = (source: NonNullable<SourceEntry["saved"]>) => {
-    if (onChanged) void onChanged({ ...entry, saved: source });
+    if (onChanged) void onChanged(afterSourceWrite(entry, source));
     else schedule.readCatalog?.();
     if (source.id) onOpen?.(sourceConnectionPageId(source.id));
   };
@@ -51,8 +58,8 @@ export function SourcePage({
   const manage = connection ? (
     <SourceManage
       id={connection}
-      name={entry.saved?.name ?? entry.connector.name}
-      sourceName={entry.connector.name}
+      name={entry.saved?.name ?? entry.source.name}
+      sourceName={entry.source.name}
       {...(entry.next_id &&
         !entry.unavailable && { onAdd: () => setAdding(true) })}
       onRemoved={() => {
@@ -66,6 +73,10 @@ export function SourcePage({
   ) : null;
   // A source a person added (not a development link, which keeps its own page).
   const custom = entry.extension !== undefined && !entry.extension.development;
+  const linearAgents = connection &&
+    entry.source.provider === "linear" &&
+    entry.extension?.bundled !== false &&
+    onOpen && <LinearAgentsSection onOpen={() => onOpen("plugin-linear")} />;
   const program = (
     <ProgramSection
       entry={entry}
@@ -101,7 +112,7 @@ export function SourcePage({
       <SettingsDrillIn
         parent="ticket-sources"
         onBack={onBack}
-        label={entry.saved?.name ?? entry.connector.name}
+        label={entry.saved?.name ?? entry.source.name}
         icon={CircleDot}
         titleAccessory={custom && <CustomTag />}
         lede="The program for this source is missing or has changed, so ticketd can't read it. Its tickets keep their last synced content."
@@ -114,6 +125,7 @@ export function SourcePage({
     return (
       <CustomSourceEmpty
         entry={entry}
+        catalogMissing={catalogMissing}
         hidden={!active}
         onBack={onBack}
         onRemoved={() => {
@@ -131,16 +143,16 @@ export function SourcePage({
       entry={entry}
       hidden={!active}
       onBack={onBack}
+      {...(catalogMissing && {
+        missingProgramRecovery: <MissingSourceRecovery entry={entry} />,
+      })}
       {...(!entry.saved && entry.next_id && { onCreated: openCreated })}
       manage={
-        custom ? (
-          <>
-            {manage}
-            {program}
-          </>
-        ) : (
-          manage
-        )
+        <>
+          {linearAgents}
+          {manage}
+          {custom && program}
+        </>
       }
       {...(custom && { tag: <CustomTag /> })}
       {...(onProjectLinked && { onProjectLinked })}

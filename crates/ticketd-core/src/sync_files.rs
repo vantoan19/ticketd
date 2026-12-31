@@ -20,6 +20,7 @@ use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, descriptor};
 use crate::provenance::{self, OriginChannel};
 use crate::{
     DocumentRole, Error, InstructionMode, InstructionTopic, Status, TicketTagIcon, Workspace,
+    connector_calls::automation::{self as automation_connectors, REQUESTS_FIELD},
     document_links, history,
     inbox::LOCAL_PERSON,
     instructions, source, statuses,
@@ -211,14 +212,16 @@ const FILE_FORMAT_WITH_WHITEBOARD_INSTRUCTIONS: i64 = 19;
 /// A ticket file that carries `project_status`, `assigned_agent` or `fields`.
 pub(crate) const FILE_FORMAT_WITH_TICKET_ENTRIES: i64 = 20;
 pub(crate) const FILE_FORMAT_WITH_WORKSPACE_STATUS: i64 = 21;
-pub(crate) const PROJECT_STATUS_SOURCE: &str = "status_source";
 /// The Today instructions Document, protected from readers that do not know its role.
 const FILE_FORMAT_WITH_TODAY_INSTRUCTIONS: i64 = 22;
 const FILE_FORMAT_WITH_STATUS_DAY: i64 = 23;
+/// Automation agents with connector requests must be left alone by older readers.
+const FILE_FORMAT_WITH_AUTOMATION_CONNECTORS: i64 = 24;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_STATUS_DAY;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_AUTOMATION_CONNECTORS;
 
+pub(crate) const PROJECT_STATUS_SOURCE: &str = "status_source";
 pub(crate) const PROJECT_STATUS: &str = "project_status";
 pub(crate) const DUPLICATE_RESTORE_PROJECT_STATUS: &str = "duplicate_restore_project_status";
 const ASSIGNED_AGENT: &str = "assigned_agent";
@@ -1068,11 +1071,20 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
+    let agent_connectors: &[Field] = match block {
+        Block::Record(SyncKind::AutomationAgent)
+            if format >= FILE_FORMAT_WITH_AUTOMATION_CONNECTORS =>
+        {
+            &[(REQUESTS_FIELD, Type::Texts, false)]
+        }
+        _ => &[],
+    };
     (
         fields
             .iter()
             .chain(agent_profile)
             .chain(agent_advisers)
+            .chain(agent_connectors)
             .chain(versioned_fields)
             .chain(status_day)
             .chain(presentation)
@@ -1667,6 +1679,9 @@ fn write_block(
         }
         Block::Record(SyncKind::Document) if fields.contains_key("summary") => {
             FILE_FORMAT_WITH_DOCUMENT_SUMMARY
+        }
+        Block::Record(SyncKind::AutomationAgent) if fields.contains_key(REQUESTS_FIELD) => {
+            FILE_FORMAT_WITH_AUTOMATION_CONNECTORS
         }
         Block::Record(SyncKind::AutomationAgent) if fields.contains_key("advisers") => {
             FILE_FORMAT_WITH_AGENT_ADVISERS
@@ -2390,7 +2405,17 @@ impl SyncRecord {
                     let marked_scoped = kind == SyncKind::Ticket
                         && format >= FILE_FORMAT_WITH_TICKET_ENTRIES
                         && matches!(take(SCOPED_TAGS_LINE), Some(Raw::Flag(true)));
-                    let (id, mut fields) = typed(block, format, entries, body)?;
+                    // Plugins previews used formats 21 and 22 for connector requests.
+                    // Only interpret those agent files as format 24 when the field is present.
+                    let schema_format = if kind == SyncKind::AutomationAgent
+                        && matches!(format, 21 | 22)
+                        && entries.iter().any(|(name, _)| name == REQUESTS_FIELD)
+                    {
+                        FILE_FORMAT_WITH_AUTOMATION_CONNECTORS
+                    } else {
+                        format
+                    };
+                    let (id, mut fields) = typed(block, schema_format, entries, body)?;
                     if kind == SyncKind::ProjectStatus
                         && fields.get(WORKSPACE_STATUS_OWNER) == Some(&SyncValue::Flag(false))
                     {
@@ -2606,6 +2631,14 @@ impl SyncRecord {
             &self.id,
             &self.fields,
         )?;
+        if self.kind == SyncKind::AutomationAgent
+            && let Some(SyncValue::Set(requests)) = self.fields.get(REQUESTS_FIELD)
+            && !automation_connectors::valid_requests(requests)
+        {
+            return Err(bad(
+                "'connector_requests' must list connector IDs and connector/tool pairs whose connector is listed",
+            ));
+        }
         if self.kind == SyncKind::Document {
             if self.fields.contains_key("origin_activity")
                 && self.fields.contains_key("origin_plan_update")
@@ -3408,7 +3441,7 @@ fn read_record_inner(
                 &["agent", "project", "all_projects", "source", "created_at", "forgotten", "body"],
             ),
             SyncKind::AutomationAgent => (
-                "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed, NULLIF(handle, ''), NULLIF(avatar, ''), NULLIF(description, ''), NULLIF(preferences, ''), chat_harness, chat_model, NULLIF(advisers, '[]') FROM automation_agents WHERE id = ?1",
+                "SELECT name, harness, model, CAST(turn_limit AS TEXT), CAST(time_limit_minutes AS TEXT), read_files, edit_files, run_commands, any_command, allowed_commands, use_web, instructions, trashed, NULLIF(handle, ''), NULLIF(avatar, ''), NULLIF(description, ''), NULLIF(preferences, ''), chat_harness, chat_model, NULLIF(advisers, '[]'), connector_requests FROM automation_agents WHERE id = ?1",
                 &[
                     "name",
                     "harness",
@@ -3430,6 +3463,7 @@ fn read_record_inner(
                     "chat_harness",
                     "chat_model",
                     "advisers",
+                    REQUESTS_FIELD,
                 ],
             ),
             SyncKind::Automation => (
@@ -3488,6 +3522,7 @@ fn read_record_inner(
             }
         }
         SyncKind::AutomationAgent => {
+            stored_set(&mut fields, REQUESTS_FIELD)?;
             let commands: BTreeSet<String> =
                 serde_json::from_str(text(&fields, "allowed_commands").unwrap_or("[]"))
                     .map_err(|error| Error::InvalidAutomationAgent(error.to_string()))?;
@@ -4112,6 +4147,9 @@ impl Apply<'_> {
             };
         }
         let shown = statuses::of_ticket(c, id)?.1;
+        if old_kind != new_kind {
+            crate::dispatch::before_ticket_change(c, id)?;
+        }
         c.prepare_cached(
             "UPDATE tickets SET project_id = ?2, status = ?3, project_status_id = ?4 WHERE id = ?1",
         )?
@@ -4158,6 +4196,37 @@ impl Apply<'_> {
                 self.write_edge_times()?;
             }
             return Ok(());
+        }
+        if field == "trashed" {
+            match record.kind {
+                SyncKind::Ticket => crate::dispatch::before_ticket_change(c, id)?,
+                SyncKind::AutomationAgent => {
+                    if flag {
+                        crate::dispatch::before_authority_change(c)?;
+                    }
+                }
+                SyncKind::TicketTagLayout
+                | SyncKind::TicketTagAppearance
+                | SyncKind::AttachmentTags
+                | SyncKind::Artifact
+                | SyncKind::Project
+                | SyncKind::ProjectStatus
+                | SyncKind::TicketField
+                | SyncKind::TicketFieldOption
+                | SyncKind::ProjectField
+                | SyncKind::Document
+                | SyncKind::Board
+                | SyncKind::Note
+                | SyncKind::WorkspaceInstructions
+                | SyncKind::Plan
+                | SyncKind::Automation
+                | SyncKind::AgentMemory
+                | SyncKind::RecordOrigin
+                | SyncKind::Discussion
+                | SyncKind::TodayTodo
+                | SyncKind::TodayTick
+                | SyncKind::ReviewDecision => {}
+            }
         }
         match (record.kind, field) {
             // Stored as it is, whether or not the Agent has arrived: no foreign key.
@@ -4340,6 +4409,9 @@ impl Apply<'_> {
             ) => {
                 put(c, table, field, id, &flag)?;
             }
+            (SyncKind::AutomationAgent, REQUESTS_FIELD) => {
+                automation_connectors::store_requests(c, id, &set(fields, field))?;
+            }
             (SyncKind::AutomationAgent, "allowed_commands" | "advisers") => {
                 let commands = serde_json::to_string(&set(fields, field))
                     .map_err(|error| bad(error.to_string()))?;
@@ -4354,7 +4426,14 @@ impl Apply<'_> {
             (SyncKind::AutomationAgent | SyncKind::Automation, "name") => {
                 put(c, table, field, id, &value.unwrap_or(""))?;
             }
-            (SyncKind::Ticket, "body") => put(c, table, field, id, &value.unwrap_or(""))?,
+            (SyncKind::Ticket, "body") => {
+                crate::dispatch::before_ticket_change(c, id)?;
+                put(c, table, field, id, &value.unwrap_or(""))?;
+            }
+            (SyncKind::Ticket, "title") => {
+                crate::dispatch::before_ticket_change(c, id)?;
+                put(c, table, field, id, &value)?;
+            }
             (SyncKind::Plan, "body") => put(c, table, "purpose", id, &value.unwrap_or(""))?,
             (SyncKind::ProjectStatus, "project" | WORKSPACE_STATUS_OWNER) => {
                 put(c, table, "project_id", id, &status_owner(fields))?;
@@ -5904,7 +5983,13 @@ review_decision: dismissed changed_at deferred_until
             "to_status_id\n",
             "to_status_id today_day today_order today_wall_day today_predecessor\n",
         );
-        assert_eq!(LATEST_FILE_FORMAT, 23);
+        let format_24 = format_23.replace(
+            "chat_model advisers",
+            "chat_model advisers connector_requests",
+        );
+        assert_ne!(format_21, format_20);
+        assert_ne!(format_24, format_23);
+        assert_eq!(LATEST_FILE_FORMAT, 24);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -5929,6 +6014,7 @@ review_decision: dismissed changed_at deferred_until
             (21, format_21.as_str()),
             (22, format_21.as_str()),
             (23, format_23.as_str()),
+            (24, format_24.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,

@@ -1082,6 +1082,12 @@ async fn stop_at_rest_closes_the_harness_with_an_unconfirmed_direct_start() {
     assert_eq!(latest(&h), ChatSubAgentState::Stopped);
     assert_eq!(h.turns()[0].state, ChatTurnState::Completed);
 
+    let proof = h.opens()[0].secret;
+    let claims = ticketd_core::app_channel::CallerClaims::default();
+    let original = h.host().admit_caller(proof, &claims).unwrap();
+    h.stop().await;
+    assert_eq!(original.check(), Err(crate::CallerError::Inactive));
+
     let host = h.host().clone();
     let chat = h.chat_id().to_owned();
     let child = only_sub_agent(&h).native_id;
@@ -1106,6 +1112,8 @@ async fn stop_at_rest_closes_the_harness_with_an_unconfirmed_direct_start() {
     h.play_to("the child start is written without a reply")
         .await;
     assert!(!sent.is_finished());
+    assert!(h.host().admit_caller(proof, &claims).is_ok());
+    assert_eq!(original.check(), Err(crate::CallerError::Inactive));
     let live = h.live().await;
     assert_eq!(live.activity, crate::Activity::Working);
     assert!(live.sub_agent_starting);
@@ -1120,5 +1128,42 @@ async fn stop_at_rest_closes_the_harness_with_an_unconfirmed_direct_start() {
     assert_eq!(latest(&h), ChatSubAgentState::Stopped);
     assert_eq!(h.turns()[0].state, ChatTurnState::Completed);
     assert!(!h.live().await.running);
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_codex_open_revokes_the_proof_it_supplied_to_the_process() {
+    let mut h = HostScript::codex()
+        .process([super::Fixture {
+            name: "codex/failed_initialize.jsonl",
+            text: concat!(
+                r#"{"client":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ticketd","title":"ticketd","version":"0.0.0-test"},"capabilities":{"experimentalApi":true}}}}"#,
+                "\n",
+                r#"{"server":{"id":1,"error":{"code":-32603,"message":"Could not initialize"}}}"#,
+                "\n",
+            ),
+        }])
+        .start();
+
+    assert!(matches!(
+        h.host()
+            .resume(
+                h.chat_id(),
+                crate::ResumeMode::FreshSession {
+                    history: String::new()
+                }
+            )
+            .await,
+        Err(crate::HostError::Harness(_))
+    ));
+    let proof = h.opens()[0].secret.unwrap();
+    let wrong_chat = ticketd_core::app_channel::CallerClaims {
+        chat_id: Some("another-chat".into()),
+        ..Default::default()
+    };
+    assert!(matches!(
+        h.host().admit_caller(Some(proof), &wrong_chat),
+        Err(crate::CallerError::Inactive)
+    ));
     h.finish().await;
 }

@@ -1,0 +1,121 @@
+---
+title: Plugin format
+description: Reference for Plugin bundles, Agent Plugins folders, ticketd extension fields, MCP tools and issue identity.
+---
+
+A Plugin bundle is a ZIP file with the extension `.ticketd-plugin` or `.zip`. It contains one [Agent Plugins 1.1](https://agent-plugins.org/specification) Plugin. Hosted Connectors, local programs and Ticket sources use the same format.
+
+## Bundle contents
+
+Place `plugin.json` and `mcp.json` at the root of the archive. If you create a ZIP yourself, compress the contents of the folder so both files appear at the top level. Include any programs or assets the Plugin needs. Use regular files and directories only. Avoid names that differ only in case or Unicode normalization.
+
+- Keep each relative path within 64 components and 1,024 UTF-8 bytes.
+- Include up to 20,000 entries, counting the root and all other directories.
+- Keep the ZIP file within 550 MB, its unpacked contents within 500 MB and each manifest within 1 MiB.
+
+Use [`ticketd plugin pack`](/docs/reference/cli#plugins) with a clean release folder. It skips `.git`, `.env`, `.env.*`, `.DS_Store`, existing `.ticketd-plugin` files and the top-level `skills` and `hooks.json` entries. Other hidden files and `node_modules` can be included. Inspect the bundle before sharing it. Keep keys and private configuration out of the folder and request credentials through [sign-in fields](#sign-in-fields).
+
+## Manifests
+
+The manifests work the same way when you link the folder directly. In `plugin.json`, use the [manifest schema](https://agent-plugins.org/schemas/1.1.0/plugin.schema.json) and choose a permanent `name` of up to 64 lowercase letters and digits with single dots or hyphens as separators. If the Plugin brings tickets in, start with a letter. ticketd changes dots to hyphens for the source provider ID. Choose a name whose provider ID does not collide with a built-in service, Plugin, source or reserved command. Set `displayName` and `author.name` to identify the Plugin and publisher to the person approving it. For a Plugin with one Connector, add a `description` that starts with a verb, such as "See and change print jobs". Its page then reads "Agents can see and change print jobs".
+
+In `mcp.json`, use the [MCP schema](https://agent-plugins.org/schemas/1.1.0/mcp.schema.json) and put named entries in `mcpServers`. The supported transports are `streamable-http` with an HTTPS `url`, and `stdio` with a `command` and optional `args`, `env` and `cwd`. Pass arguments as a list of strings. Use a bare executable name on the computer's search path or a bundled executable starting with `./`. The working folder defaults to the Plugin folder. Use `${PLUGIN_ROOT}` or `${PLUGIN_DATA}` in arguments, environment values or the working folder when you need an explicit path. Write persistent data in `PLUGIN_DATA`. The Connector and each Ticket source connection use separate processes and can restart independently.
+
+## ticketd fields
+
+Put optional ticketd settings under the server entry's `extensions["dev.ticketd"]`. Each of the following four fields is optional:
+
+```json
+{
+  "signIn": {
+    "ACME_URL": { "title": "Installation address", "secret": false },
+    "ACME_KEY": { "title": "API key", "secret": true }
+  },
+  "hosts": ["tracker.acme.example"],
+  "tools": {
+    "find_issues": { "kind": "read" },
+    "set_status": { "kind": "change", "now": "issue_now" }
+  },
+  "tickets": { "place": "Project" }
+}
+```
+
+- `signIn` declares required inputs for Connect. See [sign-in fields](#sign-in-fields).
+- `hosts` lists fixed destinations shown in the review. Use bare host names or IP addresses, without a scheme or path. The remote MCP endpoint host is shown automatically. For a configurable destination, ask for the URL in `signIn`.
+- `tools` supplies action kinds and optional preview helpers by actual MCP tool name. See [tool permissions and previews](#tool-permissions-and-previews).
+- `tickets.place` supplies the singular label for a place that holds issues, such as `Project` or `Board`. Only one `stdio` server per Plugin can offer a Ticket source. Its `tickets_…` tools are reserved for the source. Include them in the MCP tool list.
+
+## Sign-in fields
+
+Use uppercase environment-style names with a service prefix. Start with a letter. Avoid reserved names such as `PATH`, proxy, locale or certificate variables, `PLUGIN_ROOT`, `PLUGIN_DATA`, and `TICKETD_…`. Each field needs a `title` and can include `help`. Set `"secret": true` explicitly for a key. Omitted `secret` means ordinary text.
+
+For a program, ticketd puts the values in its environment. For a hosted server expecting a key in a header, set `header` on the field, for example `"Authorization: Bearer {value}"`.
+
+Omit `signIn` for an anonymous or OAuth-only hosted MCP server. For OAuth, leave static headers and URL query parameters out of the server declaration. When you select **Connect**, ticketd first tries anonymous MCP. An HTTP 401 starts OAuth discovery and shows the sign-in host before you open the browser. The OAuth resource must match the approved MCP address. ticketd verifies the connector's tools before saving the sign-in on this computer.
+
+Ask for the installation address once in a plain field such as `ACME_URL` if both the Connector and Ticket source use it. Use the full HTTPS base URL including any installation path and nonstandard port, with no credentials, query or fragment. Give a fixed service without an address field one permanent tracker-wide namespace for its IDs. Keep credentials out of source code, manifests, arguments, responses and logs. Send a key only to the configured destination, including when handling redirects. Changing a plain sign-in field can require fresh keys. The person can explicitly share an existing checked sign-in between the Connector and a Ticket source from the same server.
+
+## Tool permissions and previews
+
+Set a tool's `kind` to `read`, `send` for adding something, `change` for replacing something, or `delete`. When the Plugin omits a kind, ticketd reads MCP annotations in this order:
+
+1. `readOnlyHint: true` is a read.
+2. Otherwise, `destructiveHint: false` is a send.
+3. Otherwise, the tool is a change.
+
+Declare `delete` explicitly. A declared read cannot override `readOnlyHint: false`. Set an accurate description and declare an object `inputSchema` for every tool. For tools with no inputs use an empty schema properties object and an empty `required` array.
+
+For a change such as `set_status(issue, status)`, set `now` to a read tool such as `issue_now(issue)`. Its input schema must use a subset of the action's fields. Return the item's `title` and existing values under the same field names as the action, for example `{"title":"DOC-7 Write the release notes","status":"Open"}`. For an addition the preview can just name the item. A tool used solely as a preview helper stays hidden from direct tool discovery. ticketd checks permission for the preview and reads again before sending. A change in the displayed current values stops the send. Without a helper, the request shows only the proposed input.
+
+## Speak MCP on standard input and output
+
+For a small stdio server, read one UTF-8 JSON-RPC object per line and write one compact JSON reply per line. Copy the request `id` unchanged, including `0`. Skip replies to notifications such as `notifications/initialized`. Stop on end of input. Use standard error only for safe diagnostics.
+
+1. In `initialize`, read `params.protocolVersion`. If your program supports that version, return it as `result.protocolVersion`. Otherwise return a version you do support so the client can accept it or end the session. The example only implements `2025-11-25` and always returns that version. Advertise `"capabilities": {"tools": {}}` and give a `serverInfo` name and version.
+2. In `tools/list`, return the `tools` array with names, descriptions, schemas and annotations.
+3. In `tools/call`, use `params.name` and `params.arguments`, which defaults to an empty object. For a structured answer return `{"content":[],"structuredContent":{…}}`. The Ticket source accepts a JSON object encoded in one text item too. Return tool failures with `isError: true` and a text item.
+4. Reply to `ping` with an empty result. Unknown methods get a JSON-RPC error with code `-32601`.
+
+For a complete program see [Write a Plugin](/docs/plugins/author). See [MCP stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#stdio).
+
+## Ticket source tools
+
+List the four required tools and mark reads with `readOnlyHint: true`. The source calls the tool names below with the fields shown. Required fields are strings. `page` is optional and can be any JSON cursor.
+
+| Tool                          | Arguments                        | Expected object                                                                    |
+| ----------------------------- | -------------------------------- | ---------------------------------------------------------------------------------- |
+| `tickets_me`                  | None                             | `{"id":"ac-9","name":"Mira Sol"}`                                                  |
+| `tickets_places`              | None                             | `{"items":[{"id":"docs","name":"Documentation"}]}`                                 |
+| `tickets_list`                | `place`, optional `page`         | `{"items":[…],"next":…}` with whole open issues on this page                       |
+| `tickets_get`                 | `id`                             | A whole issue in any state, looked up by permanent ID, exact name or exact web URL |
+| `tickets_comments` (optional) | `id`                             | `{"items":[{"id":"c-1","body":"Looking.","created":"2026-01-02T12:00:00Z"}]}`      |
+| `tickets_create` (optional)   | `place`, `title`, `body`, `once` | The whole new issue after creating it                                              |
+
+Use an account display name in `tickets_me.name`. For comments, you can also return the author's name, the web `url` and an `updated` timestamp. Only resolve issue names and URLs within the configured service. A typed URL is a lookup key. Retrieve the issue through the configured API and verify that its exact name or web URL matches the input.
+
+For discovery, return a continuation in `next` even when an intermediate page is empty. ticketd sends it back unchanged as `page`. Omit `next` or return null only on the final page. A refresh can select up to 25 places and read up to 200 list pages total. Each source call gets 60 seconds after startup, subject to a shorter existing deadline. For a large board, combine upstream pages within that budget or give the person a way to narrow the results. Report incomplete discovery as a failure instead of claiming a partial list finished.
+
+### Issue identity
+
+```json
+{
+  "id": "issue-73",
+  "place": "docs",
+  "name": "DOC-7",
+  "title": "Write the release notes",
+  "url": "https://tracker.acme.example/issues/DOC-7",
+  "state": "open",
+  "created": "2026-01-01T12:00:00Z",
+  "updated": "2026-01-02T12:00:00Z"
+}
+```
+
+All fields shown are required. Use RFC 3339 timestamps. Advance `updated` on edits and when a new comment arrives. Use the issue's web page for `url`. States are `open`, `done`, `not_planned` and `duplicate`. Use `unknown` when the tracker state cannot be mapped. Optional fields are `body`, `author`, `assignees`, `labels`, `duplicateOf` and `repository`. Assignees and labels are arrays of strings. Supply the other issue's permanent ID for `duplicateOf` when the tracker marks an issue as a duplicate. Use `host/owner/name` for a repository hint.
+
+ticketd identifies an issue by the source provider, the normalized installation address (including its path), and the issue's permanent ID. Keep that ID when an issue changes its name, URL or place. If the same issue is listed in two boards, use the same ID in both listings so ticketd imports one ticket. If a move or copy creates a distinct record with a new permanent ID, return the new ID for that record and keep the old ID for the original. If tenants on one server can reuse IDs, include the tenant's permanent ID in each issue ID.
+
+### Publication and failures
+
+A Plugin that supports publication offers `tickets_create` as a change. If the tracker guarantees that reusing `once` in the same destination returns the original issue without a second creation, set `idempotentHint: true` and pass the value through as the tracker's idempotency key. ticketd can offer one repeat with the same `once` and renewed authorization. The program should send one request per call. A failed repeat does not settle an earlier unconfirmed result. See [Publish a local ticket](/docs/concepts/ticket-sources#publish-a-local-ticket).
+
+For read errors, begin the first error text with `[sign in]` for a refused credential, `[not found]` for a missing item, `[refused]` for denied access or `[wait 60]` for a rate limit, using the actual number of seconds. A missing or refused place can be skipped while others continue. After sending a change with an uncertain outcome, report the uncertainty without a refusal mark. An HTTP status or error prefix alone cannot establish that a change did not happen.

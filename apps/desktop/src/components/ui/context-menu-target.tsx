@@ -42,6 +42,7 @@ export type ContextMenuTargetProps = {
   /** Optional async preload (e.g. lazy menu chunk) awaited before opening; return void when already loaded. */
   preload?: () => Promise<unknown> | void;
   onOpenChange?: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 };
 
 /** Monotonic open sequence so stale async opens abort if superseded or dismissed. */
@@ -152,6 +153,7 @@ function MountedContextMenu({
   menu,
   openedByKey,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   runtime: ContextMenuRuntime;
   triggerRef: React.RefObject<HTMLSpanElement | null>;
@@ -161,6 +163,7 @@ function MountedContextMenu({
   menu: () => React.ReactNode;
   openedByKey: React.RefObject<boolean>;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const {
     ContextMenu,
@@ -185,6 +188,7 @@ function MountedContextMenu({
           ref={placeMenu}
           aria-label={label}
           indicators={indicators}
+          {...(onCloseAutoFocus && { onCloseAutoFocus })}
           onOpenAutoFocus={(event) => {
             // From the keyboard the first row is ready; a pointer leaves focus on the menu.
             if (!openedByKey.current) return;
@@ -230,6 +234,7 @@ export function ContextMenuTarget({
   eager = false,
   preload,
   onOpenChange,
+  onCloseAutoFocus,
 }: ContextMenuTargetProps) {
   const [open, setOpen] = React.useState(false);
   const [runtime, setRuntime] = React.useState<ContextMenuRuntime | null>(() =>
@@ -437,6 +442,7 @@ export function ContextMenuTarget({
             menu={menu}
             openedByKey={openedByKey}
             onOpenChange={handleOpenChange}
+            {...(onCloseAutoFocus && { onCloseAutoFocus })}
           />,
           document.body,
         )}

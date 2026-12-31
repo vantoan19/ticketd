@@ -251,6 +251,7 @@ pub(crate) enum Serving<'a> {
         /// Set for the Chat of an Automation run.
         run_id: Option<&'a str>,
         ticketd_cli: Option<&'a Path>,
+        secret: Option<ticketd_core::app_channel::SessionSecret>,
     },
 }
 
@@ -260,6 +261,7 @@ impl<'a> Serving<'a> {
             chat_id: &request.chat_id,
             run_id: request.unattended.as_ref().map(|run| run.run_id.as_str()),
             ticketd_cli: request.ticketd_cli.as_deref(),
+            secret: request.secret,
         }
     }
 }
@@ -267,8 +269,8 @@ impl<'a> Serving<'a> {
 /// Starts `executable` on piped stdio with the launch environment unchanged, so the
 /// harness finds its own configuration and sign-in. A runtime for a Chat also gets
 /// that Chat's ID in `CHAT_ID_VARIABLE`, one for an Automation run the run's ID in
-/// `AUTOMATION_RUN_ID_VARIABLE`, and the ticketd CLI's folder first on `PATH`, and
-/// nothing else; the commands the harness runs inherit them.
+/// `AUTOMATION_RUN_ID_VARIABLE`, and the ticketd CLI's folder first on `PATH`.
+/// Only an admitted open has session proof to pass to the Harness.
 pub(crate) fn spawn(
     executable: &Path,
     arguments: &[&str],
@@ -335,21 +337,41 @@ pub(crate) fn command(executable: &Path, arguments: &[&str], serving: Serving) -
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let (chat_id, run_id, cli) = match serving {
-        Serving::Nothing => (None, None, None),
+    let (chat_id, run_id, cli, secret) = match serving {
+        Serving::Nothing => (None, None, None, None),
         Serving::Chat {
             chat_id,
             run_id,
             ticketd_cli,
-        } => (Some(chat_id), run_id, ticketd_cli),
+            secret,
+        } => (
+            Some(chat_id),
+            run_id,
+            ticketd_cli,
+            secret.map(|secret| secret.expose()),
+        ),
     };
     if let Some(path) = cli.and_then(|cli| path_with(cli.parent()?)) {
         command.env("PATH", path);
+    }
+    #[cfg(windows)]
+    if chat_id.is_some() {
+        let previous = std::env::var_os("MSYS2_ARG_CONV_EXCL").unwrap_or_default();
+        let mut patterns = previous;
+        if !patterns.is_empty() {
+            patterns.push(";");
+        }
+        patterns.push("--set=");
+        command.env("MSYS2_ARG_CONV_EXCL", patterns);
     }
     // What is not served is removed: an ID ticketd itself inherited must not pass on.
     for (variable, value) in [
         (ticketd_core::CHAT_ID_VARIABLE, chat_id),
         (ticketd_core::AUTOMATION_RUN_ID_VARIABLE, run_id),
+        (
+            ticketd_core::app_channel::SESSION_VARIABLE,
+            secret.as_deref(),
+        ),
     ] {
         match value {
             Some(value) => command.env(variable, value),
@@ -559,20 +581,34 @@ pub(crate) async fn write_bounded(
     child: &AsyncMutex<Box<dyn ChildProcess>>,
     bytes: &[u8],
     bound: Duration,
-) -> io::Result<()> {
-    let Some(writer) = stdin.as_mut() else {
-        return Err(io::ErrorKind::BrokenPipe.into());
-    };
+    admission: Option<&crate::advice::ChatPromptAdmission>,
+) -> Result<(), crate::connection::WriteFailure> {
+    use crate::connection::WriteFailure;
+    let writer = stdin.as_mut().ok_or(WriteFailure::Lost)?;
     let written = timeout(bound, async {
-        writer.write_all(bytes).await?;
-        writer.flush().await
+        let sent = if let Some(input) = admission {
+            input.write_first(writer, bytes).await?
+        } else {
+            0
+        };
+        writer
+            .write_all(&bytes[sent..])
+            .await
+            .map_err(|_| WriteFailure::Lost)?;
+        writer.flush().await.map_err(|_| WriteFailure::Lost)
     });
     match written.await {
+        Ok(Err(WriteFailure::Refused(reason))) => {
+            // Preparation can already have advanced the protocol's Turn and
+            // allocated a pending reply. Never reuse that session for a retry.
+            *stdin = None;
+            Err(WriteFailure::Refused(reason))
+        }
         Ok(result) => result,
         Err(_) => {
             *stdin = None;
             child.lock().await.kill().await;
-            Err(io::ErrorKind::TimedOut.into())
+            Err(WriteFailure::Lost)
         }
     }
 }
@@ -670,6 +706,7 @@ mod tests {
             chat_id: "chat-1",
             run_id,
             ticketd_cli: None,
+            secret: None,
         }
     }
 
@@ -694,6 +731,24 @@ mod tests {
         assert_eq!(variable(chat(None), id), Some(None));
     }
 
+    #[test]
+    fn session_proof_is_passed_only_to_the_served_process() {
+        use ticketd_core::app_channel::{SESSION_VARIABLE, SessionSecret};
+
+        let proof = SessionSecret::generate();
+        let serving = Serving::Chat {
+            chat_id: "chat-1",
+            run_id: None,
+            ticketd_cli: None,
+            secret: Some(proof),
+        };
+        let value = variable(serving, SESSION_VARIABLE).flatten();
+        assert!(value.as_deref().and_then(OsStr::to_str) == Some(&proof.expose()));
+        assert_eq!(variable(chat(None), SESSION_VARIABLE), Some(None));
+        assert_eq!(variable(Serving::Nothing, SESSION_VARIABLE), Some(None));
+        assert!(!format!("{serving:?}").contains(&proof.expose()));
+    }
+
     /// L1: the agent runs the ticketd CLI by its name, because its folder comes first
     /// on the harness's `PATH`; the rest of `PATH` is kept. A probe's is unchanged.
     #[test]
@@ -704,6 +759,7 @@ mod tests {
             chat_id: "chat-1",
             run_id: Some("run-1"),
             ticketd_cli: Some(&cli),
+            secret: None,
         };
         let path = variable(serving, "PATH").flatten().expect("PATH is set");
         let entries: Vec<_> = std::env::split_paths(&path).collect();

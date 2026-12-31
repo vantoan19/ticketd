@@ -245,7 +245,7 @@ impl Workspace {
         saved.verify_effective_site(&scoped)?;
         let scoped = scoped.with_workflow_credentials(&effect.provider, &saved.saved.config)?;
         let config = only_repository(saved.saved.config.clone(), effect.repository);
-        let config = scoped.validate_configuration(&effect.provider, &config)?;
+        let config = scoped.normalize_draft(&effect.provider, &config)?;
         let (preview, _, verified) = self.preview_source_with_config(
             &scoped,
             &effect.provider,
@@ -305,7 +305,7 @@ impl Workspace {
                         "configuring discovery repositories",
                     ))?
                     .push(Value::String(initial.repository.clone()));
-                let config = scoped.validate_configuration(&initial.provider, &config)?;
+                let config = scoped.normalize_draft(&initial.provider, &config)?;
                 let (preview, derived, verified) = self.preview_source_with_config(
                     &scoped,
                     &initial.provider,
@@ -356,6 +356,7 @@ impl Workspace {
                     &update.config,
                     &update.derived,
                     &update.verified,
+                    saved.permitted_env.namespace.as_deref(),
                 )?;
                 clear_source_auth_error(transaction, &saved.saved.id)?;
             }
@@ -538,6 +539,7 @@ fn read_effect(
             // The Project remote omits the port. The selected connection
             // supplies the site boundary for backfill.
             let Some(site) = github_site
+                .as_deref()
                 .filter(|site| super::github::issue_id_site(&external_id) == Some(*site))
             else {
                 continue;

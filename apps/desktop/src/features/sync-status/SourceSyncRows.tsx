@@ -12,6 +12,7 @@ import { useSourceActivity } from "@/features/tickets/source-activity";
 import { ago } from "@/features/tickets/ticket-source";
 import {
   describeFailure,
+  describeSourceRefreshFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -22,7 +23,7 @@ import { SyncStatusIndicator } from "./SyncStatusParts";
 import type { SyncStatusLink, SyncStatusRow } from "./sync-status-model";
 
 function targetFact(entry: SourceEntry) {
-  const target = entry.connector.presentation?.target;
+  const target = entry.source.presentation?.target;
   if (!target || !entry.saved) return null;
   const value = entry.saved.config[target.field];
   const selected = (Array.isArray(value) ? value : [value]).filter(
@@ -65,9 +66,9 @@ export function useSourceSyncRows(): SyncStatusRow[] {
   const github = activity.github;
   const githubRow = github ? githubSourceRow(github, now) : undefined;
   const rows = (activity.entries ?? []).flatMap((entry): SyncStatusRow[] => {
-    const { saved, connector } = entry;
+    const { saved, source } = entry;
     const builtInGithub =
-      connector.provider === "github" && !saved ? github : null;
+      source.provider === "github" && !saved ? github : null;
     const id = builtInGithub?.id ?? saved?.id;
     if (!id) return [];
     const health = activity.sources.find((status) =>
@@ -82,7 +83,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
       !(health?.tracked_tickets || health?.last_attempt_at)
     )
       return [];
-    const name = saved?.name ?? connector.name;
+    const name = saved?.name ?? source.name;
     const refreshing = activity.connectionRefreshes?.active.get(id);
     const running = activity.connectionRefreshes?.running[id];
     const result = activity.connectionRefreshes?.outcomes.get(id);
@@ -101,30 +102,40 @@ export function useSourceSyncRows(): SyncStatusRow[] {
     const verifiedSinceFailure = !!verified && authFailure;
     const error = verifiedSinceFailure ? null : lastError;
     const signedOut = authFailure && !verifiedSinceFailure;
+    const lifecycleFailure =
+      error?.code === "extension_approval_retired" ||
+      error?.code === "extension_shutdown_unconfirmed";
     const offline =
-      !online || error?.code === "network" || error?.code === "offline";
+      !lifecycleFailure &&
+      (!online || error?.code === "network" || error?.code === "offline");
     const openSettings = () => activity.openSettings(id);
     const canRefresh =
       !signedOut && !unavailable && !!activity.connectionRefreshes;
+    const programPaused =
+      activity.pausedProgramConnections?.includes(id) ||
+      (!!entry.plugin_name && result?.error?.code === "extension_crash_limit");
     const refresh = () =>
       void activity.connectionRefreshes?.start(
         id,
-        isExtensionLatched(error?.code),
+        programPaused ||
+          (!entry.plugin_name && isExtensionLatched(error?.code)),
       );
     const state = unavailable
       ? "Unavailable"
-      : signedOut
-        ? "Signed out"
-        : offline
-          ? "Offline"
-          : health?.health === "delayed"
-            ? "Delayed"
-            : health?.health === "partial"
-              ? "Partly refreshed"
-              : !verifiedSinceFailure &&
-                  (result?.error || health?.health === "unavailable")
-                ? "Unavailable"
-                : null;
+      : programPaused
+        ? "Stopped"
+        : signedOut
+          ? "Signed out"
+          : offline
+            ? "Offline"
+            : health?.health === "delayed"
+              ? "Delayed"
+              : health?.health === "partial"
+                ? "Partly refreshed"
+                : !verifiedSinceFailure &&
+                    (result?.error || health?.health === "unavailable")
+                  ? "Unavailable"
+                  : null;
     const issueCount = health?.unavailable_tickets ?? 0;
     const refreshingLabel = refreshing?.stopping
       ? "Canceling…"
@@ -201,7 +212,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
     const refreshFailure =
       state && !signedOut
         ? error
-          ? describeFailure(
+          ? describeSourceRefreshFailure(
               { ...error, ...(offline && { code: "offline" }) },
               `refresh ${name}`,
             )
@@ -265,13 +276,13 @@ export function useSourceSyncRows(): SyncStatusRow[] {
             canRefresh &&
             !busy &&
             (!refreshFailure || refreshFailure.action === "retry")
-          ? { label: "Retry", onClick: refresh }
+          ? { label: programPaused ? "Try again" : "Retry", onClick: refresh }
           : undefined;
     return [
       {
         id: `source-${id}`,
         name,
-        icon: <SourceIcon size={16} svg={connector.presentation?.icon_svg} />,
+        icon: <SourceIcon size={16} svg={source.presentation?.icon_svg} />,
         detail: busy
           ? refreshingLabel
           : (state ??

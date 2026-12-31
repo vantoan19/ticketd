@@ -7,6 +7,7 @@ pub(super) enum PreparedSubAgentInput {
     Ready {
         handle: Arc<dyn HarnessRuntime>,
         request: SendSubAgentRequest,
+        admission: PromptAdmission,
     },
     Stale {
         request: SendSubAgentRequest,
@@ -916,9 +917,25 @@ impl Supervisor {
         if let Some(detail) = shared_failure {
             return Err(HostError::StorageFailed(detail));
         }
+        let epoch = self.lifecycle.advice_stops().epoch(&self.chat_id);
         self.recover_storage().await?;
         let (runtime, kind) = self.sub_agent_input_target(&native_id)?;
         let handle = runtime.handle.clone();
+        let admission = match &self.chat_admission {
+            Some(active) => Some(active.clone()),
+            None => crate::advice::ChatPromptAdmission::register(
+                &self.lifecycle,
+                &self.chat_id,
+                None,
+                matches!(kind, SubmissionKind::StartTurn),
+                runtime.session.as_ref().map(|session| session.secret),
+                Some(epoch),
+            ),
+        }
+        .ok_or(HostError::SubAgentInputRefused(Refusal::UnknownRequest))?;
+        admission
+            .before_prepare()
+            .map_err(HostError::SubAgentInputRefused)?;
         let intent = match &kind {
             SubmissionKind::StartTurn => ChatSubmissionIntent::NewTurn,
             SubmissionKind::Steer { .. } => ChatSubmissionIntent::Steer,
@@ -990,7 +1007,11 @@ impl Supervisor {
                 .starts
                 .insert(request.sub_agent.0.clone(), request.submission.clone());
         }
-        Ok(PreparedSubAgentInput::Ready { handle, request })
+        Ok(PreparedSubAgentInput::Ready {
+            handle,
+            request,
+            admission: PromptAdmission::Chat(admission),
+        })
     }
 
     pub(super) fn has_pending_sub_agent_start(&self) -> bool {

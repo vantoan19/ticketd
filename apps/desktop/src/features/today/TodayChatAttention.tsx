@@ -54,7 +54,7 @@ export function TodayChatAttention({
   const currentTurn = items.filter((item) => item.kind === "turn").at(-1);
   const open = (
     <Button type="button" size="sm" variant="ghost" onClick={openChat}>
-      Open Chat
+      {first?.connector_approval ? "Review in Chat" : "Open Chat"}
     </Button>
   );
 
@@ -74,24 +74,28 @@ export function TodayChatAttention({
             {answered + 1} of {requests.length + answered}
           </p>
         )}
-        <TodayRequest
-          request={first}
-          key={first.id}
-          disabled={disabled}
-          shortcutsAfter={shortcutsAfter}
-          onAnswer={(answer, label) =>
-            perform({
-              message: label
-                ? `${chat.title} goes on with “${label}”`
-                : `${chat.title} goes on`,
-              delayed: true,
-              send: async () => {
-                await chats.answer(chat.id, first.id, answer);
-                setAnswered((count) => count + 1);
-              },
-            })
-          }
-        />
+        {first.connector_approval ? (
+          <p className="my-1.5 text-sm wrap-anywhere">{first.title}</p>
+        ) : (
+          <TodayRequest
+            request={first}
+            key={first.id}
+            disabled={disabled}
+            shortcutsAfter={shortcutsAfter}
+            onAnswer={(answer, label) =>
+              perform({
+                message: label
+                  ? `${chat.title} goes on with “${label}”`
+                  : `${chat.title} goes on`,
+                delayed: true,
+                send: async () => {
+                  await chats.answer(chat.id, first.id, answer);
+                  setAnswered((count) => count + 1);
+                },
+              })
+            }
+          />
+        )}
         {open}
       </>
     );

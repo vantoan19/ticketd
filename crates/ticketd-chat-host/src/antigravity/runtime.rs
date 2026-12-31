@@ -2825,6 +2825,14 @@ impl HarnessRuntime for AcpRuntime {
     }
 
     async fn submit(&self, submission: Submission) -> DispatchOutcome {
+        self.submit_with_admission(submission, None).await
+    }
+
+    async fn submit_with_admission(
+        &self,
+        submission: Submission,
+        admission: Option<crate::PromptAdmission>,
+    ) -> DispatchOutcome {
         let Submission {
             submission,
             generation,
@@ -2863,51 +2871,52 @@ impl HarnessRuntime for AcpRuntime {
             };
             prepared
         };
-        let result = rpc
-            .send_request("session/prompt", |session| {
-                session.runtime.check_submission(&kind, true)?;
-                let id = session.id.clone().ok_or(Refusal::RuntimeClosed)?;
-                if let crate::SubmissionKind::Steer { expected_turn } = &kind {
-                    // A stopped turn takes no more work.
-                    if session.runtime.interrupted(expected_turn) {
-                        return Err(Refusal::TurnMismatch {
-                            active: Some(expected_turn.clone()),
-                        });
-                    }
-                    if !session
-                        .prompt
-                        .as_ref()
-                        .is_some_and(|prompt| prompt.turn == *expected_turn)
-                    {
-                        return Err(Refusal::TurnMismatch { active: None });
-                    }
+        let prepare = |session: &mut Session| {
+            session.runtime.check_submission(&kind, true)?;
+            let id = session.id.clone().ok_or(Refusal::RuntimeClosed)?;
+            if let crate::SubmissionKind::Steer { expected_turn } = &kind {
+                // A stopped turn takes no more work.
+                if session.runtime.interrupted(expected_turn) {
+                    return Err(Refusal::TurnMismatch {
+                        active: Some(expected_turn.clone()),
+                    });
                 }
-                let request = acp::PromptRequest::new(id, prompt);
-                let params = params(request).map_err(|_| Refusal::Unsupported)?;
-                if let Some(files) = files {
-                    session.attachment_files.push(files);
+                if !session
+                    .prompt
+                    .as_ref()
+                    .is_some_and(|prompt| prompt.turn == *expected_turn)
+                {
+                    return Err(Refusal::TurnMismatch { active: None });
                 }
-                if let crate::SubmissionKind::Steer { expected_turn } = kind {
-                    // The steer is another Prompt of the running Turn: nothing is cancelled.
-                    session.runtime.submission_written(&submission);
-                    let held = session.runtime.request_count();
-                    let mut flushed = Vec::new();
-                    let Some(prompt) = session.prompt.as_mut() else {
-                        return Err(Refusal::TurnMismatch { active: None });
-                    };
-                    let seq = prompt.begin_steer(submission, held, &mut flushed);
-                    session.pending_brain_events.extend(flushed);
-                    session.brain_wake.notify_one();
-                    return Ok((params, Call::Prompt(expected_turn, seq)));
-                }
-                let turn = NativeTurnId::new(uuid::Uuid::new_v4().to_string());
-                session.runtime.turn_started(&turn);
+            }
+            let request = acp::PromptRequest::new(id, prompt);
+            let params = params(request).map_err(|_| Refusal::Unsupported)?;
+            if let Some(files) = files {
+                session.attachment_files.push(files);
+            }
+            if let crate::SubmissionKind::Steer { expected_turn } = kind {
+                // The steer is another Prompt of the running Turn: nothing is cancelled.
                 session.runtime.submission_written(&submission);
-                let model = settings::select(&session.configs, SettingKey::Model)
-                    .map(|(_, select)| select.current_value.0.to_string());
-                session.prompt = Some(Prompt::new(turn.clone(), submission, model));
-                Ok((params, Call::Prompt(turn, 0)))
-            })
+                let held = session.runtime.request_count();
+                let mut flushed = Vec::new();
+                let Some(prompt) = session.prompt.as_mut() else {
+                    return Err(Refusal::TurnMismatch { active: None });
+                };
+                let seq = prompt.begin_steer(submission, held, &mut flushed);
+                session.pending_brain_events.extend(flushed);
+                session.brain_wake.notify_one();
+                return Ok((params, Call::Prompt(expected_turn, seq)));
+            }
+            let turn = NativeTurnId::new(uuid::Uuid::new_v4().to_string());
+            session.runtime.turn_started(&turn);
+            session.runtime.submission_written(&submission);
+            let model = settings::select(&session.configs, SettingKey::Model)
+                .map(|(_, select)| select.current_value.0.to_string());
+            session.prompt = Some(Prompt::new(turn.clone(), submission, model));
+            Ok((params, Call::Prompt(turn, 0)))
+        };
+        let result = rpc
+            .send_request_with_admission("session/prompt", prepare, admission)
             .await;
         if result.is_ok() && is_steer {
             // What the steer closed reaches the Chat now, ahead of anything the steer starts.
@@ -2929,6 +2938,13 @@ impl HarnessRuntime for AcpRuntime {
                 return Err(Refusal::UnknownRequest);
             }
             let (frame, deny) = session.runtime.answer(&response.request, |request| {
+                if let InteractionAnswer::Refuse(reason) = &response.answer {
+                    let frame = json!({
+                        "id": request.rpc_id.as_ref(),
+                        "error": {"code": -32000, "message": reason}
+                    });
+                    return Ok((frame, Some(request.tool.clone())));
+                }
                 let InteractionAnswer::NativeApproval(selected) = response.answer else {
                     return Err(Refusal::Unsupported);
                 };

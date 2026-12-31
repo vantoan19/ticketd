@@ -1,15 +1,15 @@
-import { useState, type ReactNode } from "react";
-import { Plug } from "@/features/settings/icons";
-import { DialogShell } from "@/components/ui/dialog-shell";
-import { SettingsList } from "@/features/settings/layout/SettingsList";
-import { ProgramFacts } from "@/features/settings/sources/custom-source";
+import {
+  useStatusLine,
+  type StatusLine,
+} from "@/components/ui/use-status-line";
+import { ExtensionApproval } from "./ExtensionRequest";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import { nameOfId } from "@/features/settings/sources/source-rows";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
   sourcesClient,
   toSourceFailure,
   type ExtensionConsent,
-  type RegisteredExtension,
 } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
 
@@ -20,6 +20,44 @@ const REFUSALS: readonly string[] = [
   "needs_newer_ticketd",
   "invalid_manifest",
 ];
+
+// Settings and the CLI share one pending request. Retry its token even after
+// the page or the status line goes away. Cancel is idempotent and token-scoped.
+function cancelUnused(token: string, line: StatusLine) {
+  let delay = 1_000;
+  let timer: number | undefined;
+  let dismiss: (() => void) | void;
+
+  async function cancel(report: boolean) {
+    window.clearTimeout(timer);
+    timer = undefined;
+    try {
+      await sourcesClient.cancelExtension(token);
+      dismiss?.();
+    } catch (reason) {
+      timer = window.setTimeout(() => void cancel(false), delay);
+      delay = Math.min(delay * 2, 30_000);
+      if (!report) return;
+      const failure = describeFailure(
+        reason,
+        "cancel the ticket source request",
+      );
+      dismiss = line.show({
+        tone: "error",
+        message: failure.title,
+        details: failure.details,
+        action: {
+          label: "Retry",
+          run: () => {
+            if (timer !== undefined) return cancel(true);
+          },
+        },
+      });
+    }
+  }
+
+  void cancel(true);
+}
 
 /**
  * Picks a folder, reads it without running it, and asks once. Adding approves
@@ -32,7 +70,7 @@ export function useAddCustomSource({
 }: {
   /** Adding again: only this source's folder is accepted. */
   expectId?: string;
-  onAdded: (extension: RegisteredExtension) => void;
+  onAdded: (id: string) => void;
 }): {
   choose: () => void;
   busy: boolean;
@@ -42,8 +80,17 @@ export function useAddCustomSource({
   const [consent, setConsent] = useState<ExtensionConsent | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+
+  const statusLine = useStatusLine();
+  const mounted = useRef(false);
+  const active = useRef<string | null>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (active.current) cancelUnused(active.current, statusLine);
+    };
+  }, [statusLine]);
 
   async function choose() {
     setRefusal(null);
@@ -56,14 +103,18 @@ export function useAddCustomSource({
       });
       if (path === null) return;
       const prepared = await sourcesClient.prepareExtension(path);
+      if (!mounted.current) {
+        cancelUnused(prepared.token, statusLine);
+        return;
+      }
       if (expectId && prepared.extension.id !== expectId) {
-        void sourcesClient.cancelExtension(prepared.token).catch(() => {});
+        cancelUnused(prepared.token, statusLine);
         setRefusal(
           `This folder is ${prepared.extension.id}, not ${expectId}. Choose the folder of ${nameOfId(expectId)}.`,
         );
         return;
       }
-      setFailure(null);
+      active.current = prepared.token;
       setConsent(prepared);
     } catch (reason) {
       const problem = toSourceFailure(reason);
@@ -78,52 +129,24 @@ export function useAddCustomSource({
   }
 
   function close() {
-    if (adding) return;
-    if (consent)
-      void sourcesClient.cancelExtension(consent.token).catch(() => {});
+    active.current = null;
     setConsent(null);
   }
 
-  async function add(current: ExtensionConsent) {
-    setAdding(true);
-    setFailure(null);
-    try {
-      const added = await sourcesClient.addExtension(current.token);
-      setConsent(null);
-      onAdded(added);
-    } catch (reason) {
-      setFailure(describeFailure(reason, "add this source").sentence);
-    } finally {
-      setAdding(false);
-    }
-  }
-
   const dialog = consent && (
-    <DialogShell
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
+    <ExtensionApproval
+      consent={consent}
+      onClose={close}
+      onAdded={(id) => {
+        close();
+        onAdded(id);
       }}
-      title={`Add ${nameOfId(consent.extension.id)} as a ticket source?`}
-      description="It runs on this computer as you, with access to your files and the network."
-      size="sm"
-      primaryLabel={adding ? "Adding…" : "Add source"}
-      primaryIcon={<Plug size={14} />}
-      blockedReason={adding ? "Adding…" : null}
-      footerNote="Add only programs you trust."
-      busy={adding}
-      error={failure}
-      onSubmit={() => void add(consent)}
-    >
-      <SettingsList>
-        <ProgramFacts extension={consent.extension} fromLabel="From" />
-      </SettingsList>
-    </DialogShell>
+    />
   );
 
   return {
     choose: () => void choose(),
-    busy: reading || adding,
+    busy: reading || consent !== null,
     refusal,
     dialog,
   };

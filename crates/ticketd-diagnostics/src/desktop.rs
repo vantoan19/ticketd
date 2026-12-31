@@ -10,7 +10,7 @@ use chrono::{SecondsFormat, Utc};
 use serde::Serialize;
 use tracing::Dispatch;
 use tracing_subscriber::fmt::format::FmtSpan;
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
 
 use crate::crash::{SessionMarker, UncleanExit};
@@ -131,6 +131,7 @@ impl DesktopLogs {
                 .with_timer(Timestamp)
                 .with_ansi(false)
                 .with_writer(SinkWriter(sink))
+                .with_filter(super::excludes_mcp())
         });
         let readable = (config.stderr || file.is_none()).then(|| {
             fmt::layer()
@@ -138,6 +139,7 @@ impl DesktopLogs {
                 .with_timer(Timestamp)
                 .with_ansi(false)
                 .with_writer(io::stderr)
+                .with_filter(super::excludes_mcp())
         });
         let subscriber = Registry::default()
             .with(filter_layer)

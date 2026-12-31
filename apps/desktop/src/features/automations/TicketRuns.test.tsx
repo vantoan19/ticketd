@@ -184,13 +184,93 @@ test.each([
         }),
       ).toBeNull(),
     );
-    expect(invoke).toHaveBeenCalledWith(command, { id: "run-1" });
+    expect(invoke).toHaveBeenCalledWith(command, {
+      id: "run-1",
+      ...(command === "automation_run_again" && {
+        requestId: expect.any(String),
+      }),
+    });
     expect(
       within(screen.getByRole("region", { name: "Runs" })).getByRole("button")
         .textContent,
     ).toBe(`Triage new ticketsNeeds attention · ${how}now`);
   },
 );
+
+test("a reviewed run from a ticket replays its save even when checking saved runs fails", async () => {
+  runs = [FAILED];
+  const receipt = {
+    id: "call-1",
+    connector: "linear",
+    tool: "create_comment",
+    target: "MOR-119",
+    confirmed: true,
+    link: null,
+  };
+  const again = {
+    ...ticketRun({ id: "run-2" }),
+    started_at: new Date().toISOString(),
+    ended_at: new Date().toISOString(),
+    definition: {
+      name: FAILED.automation_name,
+      trigger: { kind: "by_hand" },
+      conditions: [],
+      steps: [],
+    },
+    steps: [],
+  };
+  let requestId: string | undefined;
+  let readFailed = false;
+  let unfinished = true;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const input = (args ?? {}) as { requestId?: string; reviewed?: unknown };
+    switch (command) {
+      case "automation_run_list_for_ticket":
+        if (readFailed) throw new Error("synthetic saved runs read failure");
+        return runs;
+      case "automation_run_again":
+        if (!input.reviewed) return { connector_effects: [receipt] };
+        if (unfinished) {
+          unfinished = false;
+          throw {
+            code: "automation_unfinished",
+            message: "synthetic bridge diagnostic",
+          };
+        }
+        if (requestId === input.requestId) {
+          readFailed = false;
+          return again;
+        }
+        runs = [again, ...runs.map((item) => ({ ...item, needs_you: false }))];
+        requestId = input.requestId;
+        readFailed = true;
+        throw { code: "failed", message: "synthetic lost reply" };
+      default:
+        throw new Error(`unexpected command ${command}`);
+    }
+  });
+
+  ticket();
+  fireEvent.click(await screen.findByRole("button", { name: "Run again" }));
+  const review = await screen.findByRole("dialog", {
+    name: "Run “Triage new tickets” again?",
+  });
+  expect(within(review).getByText("1 change made")).toBeTruthy();
+  const confirm = within(review).getByRole("button", { name: "Run again" });
+  await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
+  fireEvent.click(confirm);
+
+  await within(review).findByText(/finish setting it up/i);
+  await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
+  expect(runs).toHaveLength(1);
+  fireEvent.click(confirm);
+  await within(review).findByText(/result couldn't be confirmed/i);
+  await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
+  expect(runs[0]?.status).toBe("completed");
+  fireEvent.click(confirm);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(runs.map(({ id }) => id)).toEqual(["run-2", "run-1"]);
+});
 
 test("each notice says when its run started, and past two the rest fold into one line", async () => {
   const minutesAgo = (minutes: number) =>

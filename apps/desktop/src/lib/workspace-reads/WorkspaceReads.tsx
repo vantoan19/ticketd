@@ -6,6 +6,7 @@ import {
 import {
   pollWorkspaceChanges,
   sampling,
+  watchConnectorDirectory,
   type ChangeSignal,
 } from "./change-signal";
 import { createReads } from "./engine";
@@ -40,6 +41,9 @@ export function WorkspaceReads({
   const [ready, setReady] = useState(!source[sampling]);
   useEffect(() => {
     let attached = true;
+    const stopWatching = watchConnectorDirectory(() =>
+      reads.changedRead(["read", "connector-directory", null]),
+    );
     const stop = source.subscribe(
       reads.changed,
       reads.unchanged,
@@ -54,6 +58,7 @@ export function WorkspaceReads({
     return () => {
       attached = false;
       stop();
+      stopWatching();
     };
   }, [source, reads]);
   if (!ready) return null;

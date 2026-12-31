@@ -2,7 +2,7 @@
 import type { FieldIssue } from "./FieldIssue";
 
 /**
- * A source operation that failed. `code` is the core's stable kind, and
- * `fields` carries per-field validation problems when the settings were invalid.
+ * A source operation that failed. The desktop distinguishes host lifecycle
+ * outcomes from other source errors and passes through per-field validation.
  */
 export type DesktopSourceFailure = { code: string, message: string, fields: Array<FieldIssue>, };

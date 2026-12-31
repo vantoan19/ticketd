@@ -120,7 +120,7 @@ pub(crate) const STORAGE: Storage = Storage {
     }],
 };
 
-use super::configured_storage::{self, RefreshRoutes, Tracked, tracked};
+use super::configured_storage::{self, RefreshRoutes, SourceRouter, Tracked, tracked};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::ControlFlow,
@@ -131,10 +131,11 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    ConnectionCheck, Conversation, Engine, ExternalIdentity, ExternalIssue, ExternalRef,
-    ExternalState, SourceError, StateCategory,
+    ConnectionCheck, Conversation, Engine, ExtensionLifecycleFailure, ExternalIdentity,
+    ExternalIssue, ExternalRef, ExternalState, SourceError, StateCategory,
     contract::FailureCode,
     conversation,
+    extension::ApprovalRejection,
     freshness::{self, ProviderRun, SourceUnavailable},
 };
 use crate::{Error, Status, Ticket, Workspace, duplicates, history, statuses};
@@ -217,7 +218,7 @@ pub enum TargetProblem {
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The external side of a ticket, as the clients see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TicketSource {
+pub struct ExternalSource {
     pub provider: String,
     /// What people call the provider, as shown in settings.
     pub provider_name: String,
@@ -1044,7 +1045,7 @@ pub(crate) fn populate_batch(
             }
             _ => None,
         };
-        ticket.source = Some(TicketSource {
+        ticket.source = Some(ExternalSource {
             provider_name: row.provider_name.unwrap_or(provider_name),
             provider_icon_svg: row.provider_icon_svg.or_else(|| {
                 description.and_then(|description| description.presentation.icon_svg.clone())
@@ -1207,7 +1208,23 @@ struct Found {
     reference: Option<String>,
     conversation_of: Option<ExternalIdentity>,
     provider: String,
-    failure: SourceFailure,
+    failure: ObservedFailure,
+}
+
+#[derive(Clone)]
+struct ObservedFailure {
+    stable: SourceFailure,
+    /// Kept for the desktop report; Workspace records use the stable failure.
+    lifecycle: Option<ExtensionLifecycleFailure>,
+}
+
+impl From<SourceFailure> for ObservedFailure {
+    fn from(stable: SourceFailure) -> Self {
+        Self {
+            stable,
+            lifecycle: None,
+        }
+    }
 }
 
 struct DiscoveryMembership {
@@ -1232,7 +1249,7 @@ struct RefreshTransfers {
 struct DiscoveryRead {
     gathered: Gathered,
     scoped: Option<Engine>,
-    blocked: Option<SourceFailure>,
+    blocked: Option<ObservedFailure>,
     discovery_failed: Option<SourceFailure>,
     skipped: Vec<String>,
     read_partitions: Vec<String>,
@@ -1241,7 +1258,7 @@ struct DiscoveryRead {
     full_refresh: bool,
 }
 
-/// An issue found by the connector, or the reason a tracked one could not be read.
+/// An issue found by the adapter, or the reason a tracked one could not be read.
 #[derive(Default)]
 struct Gathered {
     conversation_engine: Option<Engine>,
@@ -1266,6 +1283,7 @@ struct Gathered {
 
 struct CheckedConfiguration {
     revision: String,
+    key_revision: std::sync::Arc<std::sync::OnceLock<String>>,
     verified: Option<ConnectionCheck>,
 }
 
@@ -1282,21 +1300,31 @@ fn refresh_failure(
     error: &SourceError,
     retry_limit: &mut Option<freshness::RateLimitHold>,
     received_at: &dyn Fn() -> Option<String>,
-) -> SourceFailure {
+) -> ObservedFailure {
     let SourceError::RateLimited { retry_after_secs } = error else {
-        return failure_of(error);
+        return ObservedFailure {
+            stable: failure_of(error),
+            lifecycle: error.lifecycle_failure(),
+        };
     };
     let hold = freshness::RateLimitHold::new(received_at().as_deref(), *retry_after_secs);
     let failure = failure_of(&SourceError::RateLimited {
         retry_after_secs: retry_after_secs.map(|_| hold.seconds),
     });
     *retry_limit = Some(hold);
-    failure
+    failure.into()
 }
 
 pub(super) struct RefreshRun {
     pub(super) report: RefreshReport,
     pub(super) connections: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum RefreshReporting {
+    Workspace,
+    DesktopManual,
+    Scheduled,
 }
 
 #[derive(Default)]
@@ -1371,7 +1399,7 @@ impl Workspace {
     /// Imports issues matching each saved source's discovery rules and refreshes
     /// every externally owned ticket, whether or not it still matches them.
     ///
-    /// Connectors are called first, with no database transaction open. Everything
+    /// Source adapters are called first, with no database transaction open. Everything
     /// they returned is then applied in one short atomic write, which re-reads
     /// each ticket's ownership: a concurrent refresh, local edit or takeover
     /// changes what is applied, never the identity of a ticket. A provider that
@@ -1425,8 +1453,15 @@ impl Workspace {
         options: &RefreshOptions,
         selected: Option<&[String]>,
     ) -> Result<RefreshReport, Error> {
-        self.refresh_selected_with_clock(engine, options, selected, &|| options.now.clone(), None)
-            .map(|run| run.report.for_client())
+        self.refresh_selected_with_clock(
+            engine,
+            options,
+            selected,
+            &|| options.now.clone(),
+            None,
+            RefreshReporting::Workspace,
+        )
+        .map(|run| run.report.for_client())
     }
 
     pub(super) fn refresh_selected_with_clock(
@@ -1436,6 +1471,7 @@ impl Workspace {
         selected: Option<&[String]>,
         received_at: &(dyn Fn() -> Option<String> + Sync),
         activity: Option<&super::refresh_activity::RefreshActivity>,
+        reporting: RefreshReporting,
     ) -> Result<RefreshRun, Error> {
         engine.check_refresh_canceled()?;
         let (seq, started, explicit_clock) =
@@ -1444,13 +1480,15 @@ impl Workspace {
             seq,
             started_at: &started,
             explicit_clock,
+            reporting,
         };
         let tracked = tracked(&self.connection, options.ticket.as_deref())?;
         configured_storage::reconcile_selected(self, engine, selected)?;
         let sources = super::refresh_sources_configuration(&self.connection)?;
+        let router = SourceRouter::new(&sources);
         let routed = |ticket: &Tracked| {
-            ticket
-                .connection(&sources)
+            router
+                .connection(ticket)
                 .map(|source| source.saved.id.as_str())
         };
         if let (Some(selected), Some(ticket)) = (selected, tracked.first())
@@ -1524,7 +1562,7 @@ impl Workspace {
                 observed.as_ref().unwrap_or(engine),
                 options,
                 &tracked_by_identity,
-                &sources,
+                &router,
                 &source.saved.provider,
                 Some(source),
                 Some(&check_cache),
@@ -1543,7 +1581,7 @@ impl Workspace {
                     engine,
                     options,
                     &tracked_by_identity,
-                    &sources,
+                    &router,
                     provider,
                     None,
                     None,
@@ -1559,7 +1597,7 @@ impl Workspace {
             let batch = gather_tracked(
                 batch,
                 &tracked,
-                &sources,
+                &router,
                 provider,
                 source,
                 &rechecks,
@@ -1587,11 +1625,11 @@ impl Workspace {
             let work = if let (Some(source_ref), Some(scoped)) =
                 (source, batch.conversation_engine.take())
             {
-                let supports_comments = scoped
-                    .connector(&source_ref.saved.provider)?
-                    .descriptor()
-                    .capabilities
-                    .contains(&super::Capability::Comments);
+                let supports_comments = scoped.plugin_source(&source_ref.saved.provider).is_some()
+                    || scoped
+                        .descriptor(&source_ref.saved.provider)?
+                        .capabilities
+                        .contains(&super::Capability::Comments);
                 if supports_comments {
                     let eligible = select_eligible_conversations(
                         &self.connection,
@@ -1628,8 +1666,82 @@ impl Workspace {
                 gathered_slots[job.slot] = Some((Some(job.source), job.batch));
             }
         }
-        let gathered: Vec<(Option<&super::ConfiguredSource>, Gathered)> =
+        let mut gathered: Vec<(Option<&super::ConfiguredSource>, Gathered)> =
             gathered_slots.into_iter().flatten().collect();
+        engine.check_refresh_canceled()?;
+        // Each batch belongs to a single provider. Drop the whole batch if its
+        // approval changed, including failures, coverage and retry deadlines.
+        // Acquire the approval gate after all adapter work and before SQLite.
+        let approvals = engine.lock_extension_approvals_for(
+            gathered
+                .iter()
+                .flat_map(|(_, batch)| batch.configurations.keys().map(String::as_str)),
+        );
+        let mut approval_failures = Vec::new();
+        let mut connections = Vec::new();
+        gathered.retain(|(source, batch)| {
+            let connection_id = source.map(|source| source.saved.id.as_str());
+            let accepted = batch.configurations.keys().all(|provider| {
+                let rejection = match approvals.accept(provider, connection_id) {
+                    Ok(()) => return true,
+                    Err(rejection) => rejection,
+                };
+                let error = rejection.error();
+                let retired = match rejection {
+                    ApprovalRejection::Retired(_) => true,
+                    ApprovalRejection::Unreadable(_) | ApprovalRejection::LockFailed(_) => false,
+                };
+                if retired {
+                    tracing::info!(
+                        source_id = connection_id.unwrap_or(provider),
+                        error_kind = error.code(),
+                        error = %error,
+                        "discarded refresh from a retired extension"
+                    );
+                } else {
+                    // Retry registry failures without recording a source attempt in the Workspace.
+                    connections.extend(connection_id.map(str::to_owned));
+                }
+                let silent_retirement = matches!(
+                    (reporting, error),
+                    (
+                        RefreshReporting::Scheduled,
+                        SourceError::ExtensionLifecycle {
+                            failure: ExtensionLifecycleFailure::ApprovalRetired,
+                            ..
+                        }
+                    )
+                );
+                if !silent_retirement {
+                    approval_failures.push(RefreshFailure {
+                        provider: provider.clone(),
+                        connection_id: connection_id.map(str::to_owned),
+                        reference: None,
+                        scope: FailureScope::Source,
+                        code: match reporting {
+                            RefreshReporting::Workspace => error.code(),
+                            RefreshReporting::DesktopManual | RefreshReporting::Scheduled => {
+                                error.desktop_code()
+                            }
+                        }
+                        .to_owned(),
+                        message: if retired {
+                            error.to_string()
+                        } else {
+                            format!(
+                                "Could not confirm the source extension’s approval. Retry the refresh or check Settings › Ticket sources. {error}"
+                            )
+                        },
+                        retry_after_secs: None,
+                    });
+                }
+                false
+            });
+            if accepted {
+                connections.extend(connection_id.map(str::to_owned));
+            }
+            accepted
+        });
         engine.check_refresh_canceled()?;
         let report = self.in_write_scope(|workspace| {
             let connection = &workspace.connection;
@@ -1661,7 +1773,7 @@ impl Workspace {
                     ..Applied::default()
                 },
                 pending_discovery: HashMap::new(),
-                failures: Vec::new(),
+                failures: approval_failures,
             };
             for (source, batch) in gathered {
                 engine.check_refresh_canceled()?;
@@ -1695,7 +1807,7 @@ impl Workspace {
         })?;
         Ok(RefreshRun {
             report,
-            connections: jobs.iter().map(|source| source.saved.id.clone()).collect(),
+            connections,
         })
     }
 }
@@ -1706,7 +1818,7 @@ type CheckSlot = std::sync::Arc<std::sync::OnceLock<CachedCheck>>;
 enum CachedCheck {
     Ok(Engine, super::ConnectionInfo),
     Err {
-        failure: SourceFailure,
+        failure: ObservedFailure,
         rate_limited: bool,
         retry_after_secs: Option<u64>,
     },
@@ -1724,7 +1836,7 @@ impl CheckCache {
         engine: &Engine,
         retry_limit: &mut Option<freshness::RateLimitHold>,
         received_at: &dyn Fn() -> Option<String>,
-    ) -> Result<(Engine, ConnectionCheck), SourceFailure> {
+    ) -> Result<(Engine, ConnectionCheck), ObservedFailure> {
         if !(source.github_integration && source.saved.provider == super::github::PROVIDER) {
             return source
                 .check(engine)
@@ -1762,7 +1874,10 @@ impl CheckCache {
                     _ => (false, None),
                 };
                 CachedCheck::Err {
-                    failure: failure_of(&error),
+                    failure: ObservedFailure {
+                        stable: failure_of(&error),
+                        lifecycle: error.lifecycle_failure(),
+                    },
                     rate_limited,
                     retry_after_secs,
                 }
@@ -1770,10 +1885,7 @@ impl CheckCache {
         });
         match cached {
             CachedCheck::Ok(scoped, connection) => {
-                let scoped = match engine.refresh_control() {
-                    Some(control) => scoped.clone().with_refresh_control(control.clone()),
-                    None => scoped.clone(),
-                };
+                let scoped = source.bind(engine).sharing_github_workflow(scoped);
                 let derived = super::github::legacy_derived_configuration(
                     &source.saved.provider,
                     &source.site,
@@ -1892,7 +2004,7 @@ fn gather_discovery(
     engine: &Engine,
     options: &RefreshOptions,
     tracked: &TrackedIdentities<'_>,
-    sources: &[super::ConfiguredSource],
+    router: &SourceRouter<'_>,
     provider: &str,
     configured: Option<&super::ConfiguredSource>,
     check_cache: Option<&CheckCache>,
@@ -1902,8 +2014,8 @@ fn gather_discovery(
     let source_id = configured.map(|source| source.saved.id.as_str());
     let assigned = |ticket: &Tracked| {
         !ticket.removed
-            && ticket
-                .connection(sources)
+            && router
+                .connection(ticket)
                 .map(|source| source.saved.id.as_str())
                 == source_id
     };
@@ -1915,17 +2027,19 @@ fn gather_discovery(
     let mut seen = HashSet::new();
     // Set when the source as a whole cannot be read, so asking for more
     // tickets would only repeat the failure.
-    let mut blocked: Option<SourceFailure> = None;
+    let mut blocked = None;
     let mut discovery_failed: Option<SourceFailure> = None;
     let mut skipped: Vec<String> = Vec::new();
     let mut read_partitions: Vec<String> = Vec::new();
     let mut skipped_partitions: Vec<String> = Vec::new();
     let mut scoped = None;
     let checked = configured.map(|source| {
+        let key_revision = std::sync::Arc::new(std::sync::OnceLock::new());
+        let engine = engine.with_key_recheck(key_revision.clone());
         let result = match check_cache {
-            Some(cache) => cache.check(source, engine, &mut gathered.retry_limit, received_at),
+            Some(cache) => cache.check(source, &engine, &mut gathered.retry_limit, received_at),
             None => source
-                .check(engine)
+                .check(&engine)
                 .map_err(|error| refresh_failure(&error, &mut gathered.retry_limit, received_at)),
         };
         let verified = match result {
@@ -1947,6 +2061,7 @@ fn gather_discovery(
         };
         CheckedConfiguration {
             revision: source.revision.clone(),
+            key_revision,
             verified,
         }
     });
@@ -2009,7 +2124,7 @@ fn gather_discovery(
                 if summary.complete && summary.skipped.is_empty() {
                     gathered.discovery.push(DiscoveryMembership {
                         provider: provider.clone(),
-                        site: engine.issue_site(&provider)?.map(str::to_owned),
+                        site: engine.issue_site(&provider)?,
                         seen: seen.clone(),
                     });
                 }
@@ -2030,7 +2145,8 @@ fn gather_discovery(
                         failure: SourceFailure {
                             code: part.code,
                             message: part.message,
-                        },
+                        }
+                        .into(),
                     });
                 }
             }
@@ -2043,7 +2159,7 @@ fn gather_discovery(
                     provider: provider.clone(),
                     failure: failure.clone(),
                 });
-                discovery_failed = Some(failure.clone());
+                discovery_failed = Some(failure.stable.clone());
                 if error.failure_code().interrupts_source() {
                     blocked = Some(failure);
                 }
@@ -2067,7 +2183,7 @@ fn gather_discovery(
 fn gather_tracked(
     discovery: DiscoveryRead,
     tracked: &[Tracked],
-    sources: &[super::ConfiguredSource],
+    router: &SourceRouter<'_>,
     provider: &str,
     configured: Option<&super::ConfiguredSource>,
     rechecks: &HashMap<String, Vec<String>>,
@@ -2103,8 +2219,8 @@ fn gather_tracked(
         .filter(|ticket| {
             ticket.provider == provider
                 && !ticket.removed
-                && ticket
-                    .connection(sources)
+                && router
+                    .connection(ticket)
                     .map(|source| source.saved.id.as_str())
                     == source_id
         })
@@ -2218,12 +2334,15 @@ fn gather_tracked(
                 reference,
                 conversation_of: None,
                 provider: provider.clone(),
-                failure: SourceFailure {
-                    code: cause.code.clone(),
-                    message: format!(
-                        "not refreshed because the source could not be read: {}",
-                        cause.message
-                    ),
+                failure: ObservedFailure {
+                    stable: SourceFailure {
+                        code: cause.stable.code.clone(),
+                        message: format!(
+                            "not refreshed because the source could not be read: {}",
+                            cause.stable.message
+                        ),
+                    },
+                    lifecycle: cause.lifecycle,
                 },
             });
             continue;
@@ -2242,7 +2361,8 @@ fn gather_tracked(
                 failure: SourceFailure {
                     code: FailureCode::NotConfigured.as_str().into(),
                     message: format!("{provider} is not connected on this desktop for this ticket; connect it in Settings › Ticket sources"),
-                },
+                }
+                .into(),
             });
             continue;
         };
@@ -2337,7 +2457,7 @@ fn gather_tracked(
         gathered.runs.push(ProviderRun {
             provider: provider.clone(),
             connection_id: configured.saved.id.clone(),
-            failure: discovery_failed.or(blocked),
+            failure: discovery_failed.or_else(|| blocked.map(|failure| failure.stable)),
             skipped,
             read_partitions,
             skipped_partitions,
@@ -2506,7 +2626,7 @@ fn preload_identities(
 
 fn apply_conversation_read(
     issue: &ExternalIssue,
-    read: Result<Option<Conversation>, SourceError>,
+    read: Result<Conversation, SourceError>,
     tracked: &[Tracked],
     gathered: &mut Gathered,
     received_at: &dyn Fn() -> Option<String>,
@@ -2514,7 +2634,7 @@ fn apply_conversation_read(
     let identity = &issue.reference.identity;
     let key = (identity.provider.clone(), identity.id.clone());
     match read {
-        Ok(Some(mut read)) => {
+        Ok(mut read) => {
             // REST timeline closes may omit a reason. Only the latest
             // state event can borrow the issue's currently observed closure.
             // An unreadable time makes the latest event unknown, and
@@ -2557,9 +2677,12 @@ fn apply_conversation_read(
             gathered.conversations.insert(key, read);
             ControlFlow::Continue(())
         }
-        Ok(None) => ControlFlow::Break(()),
         Err(error) => {
-            let failure = refresh_failure(&error, &mut gathered.retry_limit, received_at);
+            let mut failure = refresh_failure(&error, &mut gathered.retry_limit, received_at);
+            failure.stable.message = format!(
+                "comments of {} could not be read: {}",
+                issue.display, failure.stable.message
+            );
             let known = tracked
                 .iter()
                 .find(|t| t.provider == identity.provider && t.external_id == identity.id)
@@ -2575,13 +2698,7 @@ fn apply_conversation_read(
                 reference: known.map(|t| t.reference.clone()),
                 conversation_of: Some(identity.clone()),
                 provider: identity.provider.clone(),
-                failure: SourceFailure {
-                    code: failure.code,
-                    message: format!(
-                        "comments of {} could not be read: {}",
-                        issue.display, failure.message
-                    ),
-                },
+                failure,
             });
             if error.failure_code().interrupts_source() {
                 ControlFlow::Break(())
@@ -2680,265 +2797,41 @@ struct ConversationJob<'a> {
     batch: Gathered,
 }
 
-/// Reads conversations across all eligible connection jobs using a single shared
-/// 4-worker pool. Runs `empty_conversations` probes first, probes one non-empty
-/// issue per job so source-interrupting failures stop that job before fan-out,
-/// and flattens all remaining work across jobs into the shared pool. Results are
-/// applied back in deterministic `(job_idx, eligible_pos)` order.
+/// Read each connection's conversations in order. Other connections can
+/// progress independently while a plugin program handles its next request.
 fn fetch_conversations_batch(
     engine: &Engine,
     conv_jobs: &mut [ConversationJob<'_>],
     tracked: &[Tracked],
     received_at: &(dyn Fn() -> Option<String> + Sync),
 ) -> Result<(), Error> {
-    const MAX_WORKERS: usize = 4;
-    type ConversationRead = Result<Option<Conversation>, SourceError>;
-    type ConversationSlot = std::sync::Mutex<Option<ConversationRead>>;
-
-    let empty_sets: Vec<HashSet<ExternalIdentity>> = if conv_jobs.len() == 1 {
-        let job = &conv_jobs[0];
-        let refs: Vec<&ExternalRef> = job
+    gather_jobs(conv_jobs.iter_mut().collect(), |job| {
+        engine.check_refresh_canceled()?;
+        let issues = std::mem::take(&mut job.batch.issues);
+        let references: Vec<_> = job
             .eligible
             .iter()
-            .map(|&idx| &job.batch.issues[idx].reference)
+            .map(|&index| &issues[index].reference)
             .collect();
-        vec![
-            job.engine
-                .empty_conversations(&job.source.saved.provider, &refs)?,
-        ]
-    } else {
-        type EmptySlot = std::sync::Mutex<Option<Result<HashSet<ExternalIdentity>, Error>>>;
-        let jobs: &[ConversationJob<'_>] = conv_jobs;
-        let workers = jobs.len().min(MAX_WORKERS);
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let failed = std::sync::atomic::AtomicBool::new(false);
-        let slots: Vec<EmptySlot> = (0..jobs.len())
-            .map(|_| std::sync::Mutex::new(None))
-            .collect();
-        let run_empty_worker = || {
-            loop {
-                if failed.load(std::sync::atomic::Ordering::Acquire) {
-                    break;
-                }
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(job) = jobs.get(index) else {
-                    break;
-                };
-                let refs: Vec<&ExternalRef> = job
-                    .eligible
-                    .iter()
-                    .map(|&idx| &job.batch.issues[idx].reference)
-                    .collect();
-                let outcome = job
-                    .engine
-                    .empty_conversations(&job.source.saved.provider, &refs)
-                    .map_err(Error::from);
-                if outcome.is_err() {
-                    failed.store(true, std::sync::atomic::Ordering::Release);
-                }
-                if let Ok(mut slot) = slots[index].lock() {
-                    *slot = Some(outcome);
-                }
-            }
-        };
-        std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(workers.saturating_sub(1));
-            for _ in 1..workers {
-                handles.push(scope.spawn(run_empty_worker));
-            }
-            run_empty_worker();
-            for handle in handles {
-                if handle.join().is_err() {
-                    return Err(Error::Source(SourceError::Protocol(
-                        "a conversation probe worker stopped".into(),
-                    )));
-                }
-            }
-            Ok::<_, Error>(())
-        })?;
-        let mut sets = Vec::with_capacity(conv_jobs.len());
-        for slot in slots {
-            let entry = slot
-                .into_inner()
-                .map_err(|_| {
-                    Error::Source(SourceError::Protocol(
-                        "a conversation probe worker stopped".into(),
-                    ))
-                })?
-                .ok_or_else(|| {
-                    Error::Source(SourceError::Protocol(
-                        "a conversation probe worker stopped".into(),
-                    ))
-                })?;
-            sets.push(entry?);
-        }
-        sets
-    };
-
-    let mut results: Vec<Vec<ConversationSlot>> = Vec::with_capacity(conv_jobs.len());
-    let mut probes: Vec<(usize, usize, usize)> = Vec::new();
-    let mut per_job_rest: Vec<Vec<(usize, usize)>> = Vec::with_capacity(conv_jobs.len());
-    for (job_idx, (job, empty)) in conv_jobs.iter().zip(&empty_sets).enumerate() {
-        let mut slots = Vec::with_capacity(job.eligible.len());
-        let mut probed = false;
-        let mut rest = Vec::new();
-        for (eligible_pos, &issue_idx) in job.eligible.iter().enumerate() {
-            let issue = &job.batch.issues[issue_idx];
-            if empty.contains(&issue.reference.identity) {
-                slots.push(std::sync::Mutex::new(Some(Ok(Some(
-                    super::Conversation::default(),
-                )))));
-            } else {
-                slots.push(std::sync::Mutex::new(None));
-                if !probed {
-                    probes.push((job_idx, eligible_pos, issue_idx));
-                    probed = true;
-                } else {
-                    rest.push((eligible_pos, issue_idx));
-                }
-            }
-        }
-        results.push(slots);
-        per_job_rest.push(rest);
-    }
-
-    let job_stops: Vec<std::sync::atomic::AtomicBool> = (0..conv_jobs.len())
-        .map(|_| std::sync::atomic::AtomicBool::new(false))
-        .collect();
-    let canceled = std::sync::atomic::AtomicBool::new(false);
-
-    let jobs: &[ConversationJob<'_>] = conv_jobs;
-    let run_pool = |work: &[(usize, usize, usize)]| -> Result<(), Error> {
-        if work.is_empty() {
-            return Ok(());
-        }
-        if work.len() == 1 {
-            let (job_idx, eligible_pos, issue_idx) = work[0];
-            if job_stops[job_idx].load(std::sync::atomic::Ordering::Acquire) {
-                return Ok(());
-            }
-            let job = &jobs[job_idx];
-            job.engine.check_refresh_canceled()?;
-            let issue = &job.batch.issues[issue_idx];
-            let read = job.engine.conversation(
-                &issue.reference.identity.provider,
-                &job.source.saved.config,
-                &issue.reference,
-            );
-            match &read {
-                Ok(None) => {
-                    job_stops[job_idx].store(true, std::sync::atomic::Ordering::Release);
-                }
-                Err(SourceError::RefreshCanceled) => {
-                    canceled.store(true, std::sync::atomic::Ordering::Release);
-                }
-                Err(error) if error.failure_code().interrupts_source() => {
-                    job_stops[job_idx].store(true, std::sync::atomic::Ordering::Release);
-                }
-                _ => {}
-            }
-            if let Ok(mut slot) = results[job_idx][eligible_pos].lock() {
-                *slot = Some(read);
-            }
-            return Ok(());
-        }
-        let workers = work.len().min(MAX_WORKERS);
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let run_worker = || {
-            loop {
-                if canceled.load(std::sync::atomic::Ordering::Acquire) {
-                    break;
-                }
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(&(job_idx, eligible_pos, issue_idx)) = work.get(index) else {
-                    break;
-                };
-                if job_stops[job_idx].load(std::sync::atomic::Ordering::Acquire) {
-                    continue;
-                }
-                let job = &jobs[job_idx];
-                if job.engine.check_refresh_canceled().is_err() {
-                    canceled.store(true, std::sync::atomic::Ordering::Release);
-                    break;
-                }
-                let issue = &job.batch.issues[issue_idx];
-                let read = job.engine.conversation(
-                    &issue.reference.identity.provider,
-                    &job.source.saved.config,
-                    &issue.reference,
-                );
-                match &read {
-                    Ok(None) => {
-                        job_stops[job_idx].store(true, std::sync::atomic::Ordering::Release);
-                    }
-                    Err(SourceError::RefreshCanceled) => {
-                        canceled.store(true, std::sync::atomic::Ordering::Release);
-                    }
-                    Err(error) if error.failure_code().interrupts_source() => {
-                        job_stops[job_idx].store(true, std::sync::atomic::Ordering::Release);
-                    }
-                    _ => {}
-                }
-                if let Ok(mut slot) = results[job_idx][eligible_pos].lock() {
-                    *slot = Some(read);
-                }
-            }
-        };
-        std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(workers.saturating_sub(1));
-            for _ in 1..workers {
-                handles.push(scope.spawn(run_worker));
-            }
-            run_worker();
-            for handle in handles {
-                if handle.join().is_err() {
-                    return Err(Error::Source(SourceError::Protocol(
-                        "a conversation refresh worker stopped".into(),
-                    )));
-                }
-            }
-            Ok::<_, Error>(())
-        })
-    };
-
-    run_pool(&probes)?;
-    if canceled.load(std::sync::atomic::Ordering::Acquire) {
+        let result = job.engine.conversations(
+            &job.source.saved.provider,
+            &job.source.saved.config,
+            &references,
+            |index, read| {
+                apply_conversation_read(
+                    &issues[job.eligible[index]],
+                    read,
+                    tracked,
+                    &mut job.batch,
+                    received_at,
+                )
+            },
+        );
+        job.batch.issues = issues;
+        result?;
         engine.check_refresh_canceled()?;
-        return Err(SourceError::RefreshCanceled.into());
-    }
-    let mut remaining: Vec<(usize, usize, usize)> = Vec::new();
-    for (job_idx, rest) in per_job_rest.into_iter().enumerate() {
-        if job_stops[job_idx].load(std::sync::atomic::Ordering::Acquire) {
-            continue;
-        }
-        for (eligible_pos, issue_idx) in rest {
-            remaining.push((job_idx, eligible_pos, issue_idx));
-        }
-    }
-    run_pool(&remaining)?;
-    if canceled.load(std::sync::atomic::Ordering::Acquire) {
-        engine.check_refresh_canceled()?;
-        return Err(SourceError::RefreshCanceled.into());
-    }
-
-    for (job, slots) in conv_jobs.iter_mut().zip(results) {
-        for (&issue_idx, slot) in job.eligible.iter().zip(slots) {
-            let read = slot.into_inner().map_err(|_| {
-                Error::Source(SourceError::Protocol(
-                    "a conversation refresh worker stopped".into(),
-                ))
-            })?;
-            let Some(read) = read else {
-                break;
-            };
-            let issue = job.batch.issues[issue_idx].clone();
-            if apply_conversation_read(&issue, read, tracked, &mut job.batch, received_at)
-                .is_break()
-            {
-                break;
-            }
-        }
-    }
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -3033,7 +2926,9 @@ fn apply_refresh_batch(
             .transpose()?
             .flatten();
         if current.as_ref().map(|source| &source.revision)
-            != checked.as_ref().map(|check| &check.revision)
+            != checked
+                .as_ref()
+                .map(|check| check.key_revision.get().unwrap_or(&check.revision))
         {
             replaced.insert(provider.clone());
             continue;
@@ -3316,6 +3211,7 @@ fn apply_refresh_batch(
             .insert(source_id.map(str::to_owned), (site, seen));
     }
     for found in &gathered.failures {
+        let stable = &found.failure.stable;
         if replaced.contains(&found.provider) {
             continue;
         }
@@ -3365,8 +3261,8 @@ fn apply_refresh_batch(
                             )?
                             .execute(params![
                                 ticket.ticket_id,
-                                found.failure.code,
-                                found.failure.message
+                                stable.code,
+                                stable.message
                             ])?;
                     }
                 }
@@ -3375,8 +3271,7 @@ fn apply_refresh_batch(
                     // the last successful refresh and saved content are not touched.
                     // An attempt older than the newest recorded observation records nothing.
                     if attempt_permitted(transaction, &ticket.ticket_id, attempt)? {
-                        if FailureCode::parse(&found.failure.code)
-                            .is_some_and(FailureCode::is_unavailable)
+                        if FailureCode::parse(&stable.code).is_some_and(FailureCode::is_unavailable)
                         {
                             let first: bool = transaction
                                 .prepare_cached(
@@ -3391,7 +3286,7 @@ fn apply_refresh_batch(
                                     &ticket.ticket_id,
                                     "source_unavailable",
                                     "",
-                                    &found.failure.code,
+                                    &stable.code,
                                     Some(&found.provider),
                                 )?;
                             }
@@ -3405,8 +3300,8 @@ fn apply_refresh_batch(
                             .execute(params![
                                 ticket.ticket_id,
                                 now,
-                                found.failure.code,
-                                found.failure.message
+                                stable.code,
+                                stable.message
                             ])?;
                         if updated != 0 {
                             ctx.applied.recorded.insert(ticket.ticket_id.clone());
@@ -3416,13 +3311,30 @@ fn apply_refresh_batch(
                 FailureScope::Partition => {}
             }
         }
+        let code = match (attempt.reporting, found.failure.lifecycle) {
+            (RefreshReporting::Workspace, _) => stable.code.as_str(),
+            (RefreshReporting::DesktopManual | RefreshReporting::Scheduled, Some(lifecycle)) => {
+                lifecycle.desktop_code()
+            }
+            (RefreshReporting::DesktopManual | RefreshReporting::Scheduled, None)
+                if found.scope == FailureScope::Partition
+                    && ExtensionLifecycleFailure::is_desktop_code(&stable.code) =>
+            {
+                // The provider can choose the partition code, but only the host
+                // can report a lifecycle outcome.
+                FailureCode::Unavailable.as_str()
+            }
+            (RefreshReporting::DesktopManual | RefreshReporting::Scheduled, None) => {
+                stable.code.as_str()
+            }
+        };
         ctx.failures.push(RefreshFailure {
             provider: found.provider.clone(),
             connection_id: source_id.map(str::to_owned),
             reference: found.reference.clone(),
-            code: found.failure.code.clone(),
-            message: found.failure.message.clone(),
-            retry_after_secs: (found.failure.code == FailureCode::RateLimited.as_str())
+            code: code.to_owned(),
+            message: stable.message.clone(),
+            retry_after_secs: (stable.code == FailureCode::RateLimited.as_str())
                 .then(|| gathered.retry_limit.as_ref().map(|hold| hold.seconds))
                 .flatten(),
             scope: found.scope,
@@ -3560,6 +3472,7 @@ pub(super) struct RefreshAttempt<'a> {
     pub(super) seq: i64,
     pub(super) started_at: &'a str,
     pub(super) explicit_clock: bool,
+    reporting: RefreshReporting,
 }
 
 fn reserve_refresh_attempt(
@@ -3874,6 +3787,7 @@ fn apply_issue(
             let next = status_for(previous, category, status);
             let mut changed = false;
             if old_title != title || old_body != issue.body {
+                crate::dispatch::before_ticket_change(connection, &id)?;
                 connection
                     .prepare_cached("UPDATE tickets SET title = ?2, body = ?3 WHERE id = ?1")?
                     .execute(params![id, title, issue.body])?;

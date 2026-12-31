@@ -4,6 +4,7 @@
 mod framing;
 mod owned;
 mod pty;
+pub mod terminal;
 
 pub use framing::{Frame, FrameBuffer, Overflow};
 pub use owned::OwnedChild;

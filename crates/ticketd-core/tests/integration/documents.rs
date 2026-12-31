@@ -1213,6 +1213,112 @@ fn activity_details_document_is_found_by_its_displayed_heading() {
 }
 
 #[test]
+fn keep_and_trash_agree_across_document_browsing_and_brief_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ordinary = workspace
+        .create_document(Some("Field report"), "Zebrafish migration")
+        .unwrap();
+    workspace.open_document(&ordinary.id).unwrap();
+    let ticket = workspace.create_ticket("Field work").unwrap();
+    let activity = workspace
+        .add_activity_with_details(
+            &ticket.reference,
+            "Zebrafish migration count. A later sentence.",
+            None,
+            Some("Counted ten fish."),
+            None,
+        )
+        .unwrap();
+    let ticket_detail = activity.supporting_document_id.unwrap();
+    let plan = workspace.create_plan("Field season").unwrap();
+    let update = workspace
+        .add_plan_update(
+            &plan.id,
+            "Zebrafish migration map. A later sentence.",
+            None,
+            Some("Mapped the river."),
+            None,
+        )
+        .unwrap();
+    let plan_detail = update.supporting_document_id.unwrap();
+    for id in [&ordinary.id, &ticket_detail, &plan_detail] {
+        workspace.set_document_tag(id, "fieldwork", true).unwrap();
+    }
+
+    let verify = |workspace: &Workspace, include_support, details: &[(&str, &str)]| {
+        let mut details = details.to_vec();
+        details.sort_unstable_by_key(|(id, _)| *id);
+        let expected_search = [(ordinary.id.as_str(), "Field report")]
+            .into_iter()
+            .chain(details)
+            .collect::<Vec<_>>();
+        for offset in 0..=expected_search.len() {
+            let page = workspace
+                .search_documents_including_support(
+                    "zebra migration",
+                    Some("fieldwork"),
+                    1,
+                    offset as u32,
+                    include_support,
+                )
+                .unwrap();
+            assert_eq!(page.len(), usize::from(offset < expected_search.len()));
+            assert_eq!(
+                page.first()
+                    .map(|row| (row.id.as_str(), row.heading.as_str())),
+                expected_search.get(offset).copied(),
+                "search page at offset {offset} with include_support={include_support}"
+            );
+        }
+
+        let mut expected_ids = expected_search
+            .iter()
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        expected_ids.sort_unstable();
+        let tagged = workspace
+            .search_documents_including_support("", Some("fieldwork"), 10, 0, include_support)
+            .unwrap();
+        assert_eq!(
+            tagged.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            expected_ids
+        );
+        let recent = workspace
+            .recent_documents_including_support(10, 0, include_support)
+            .unwrap();
+        assert_eq!(recent[0].id, ordinary.id, "opened Document comes first");
+        let all = workspace
+            .all_documents_page(10, 0, include_support)
+            .unwrap();
+        for rows in [&all, &recent] {
+            let mut ids = rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
+            ids.sort_unstable();
+            assert_eq!(ids, expected_ids);
+        }
+    };
+
+    let ticket_row = (ticket_detail.as_str(), "Zebrafish migration count");
+    let plan_row = (plan_detail.as_str(), "Zebrafish migration map");
+    verify(&workspace, false, &[]);
+    verify(&workspace, true, &[ticket_row, plan_row]);
+    workspace.keep_document(&plan_detail).unwrap();
+    verify(&workspace, false, &[plan_row]);
+    workspace.keep_document(&ticket_detail).unwrap();
+    verify(&workspace, false, &[ticket_row, plan_row]);
+    workspace.set_document_trashed(&plan_detail, true).unwrap();
+    drop(workspace);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    verify(&workspace, false, &[ticket_row]);
+    verify(&workspace, true, &[ticket_row]);
+    assert_eq!(workspace.trashed_documents().unwrap()[0].id, plan_detail);
+    workspace.set_document_trashed(&plan_detail, false).unwrap();
+    verify(&workspace, false, &[ticket_row, plan_row]);
+}
+
+#[test]
 fn an_update_brief_names_its_details_by_its_first_sentence() {
     use ticketd_core::derive_brief_heading;
     assert_eq!(

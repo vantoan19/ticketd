@@ -747,6 +747,8 @@ mockIPC(
         revision++;
         return entry;
       }
+      case "take_plugin_folder_request":
+        return null;
       case "workspace_change_token":
         return revision;
       case "draft_cutover_pending":

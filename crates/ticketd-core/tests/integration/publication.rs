@@ -1,5 +1,5 @@
 //! Publishing a local ticket once, through the workspace workflow boundary, with a
-//! controllable fake connector. The failure scenarios are the point: every one
+//! controllable fake adapter. The failure scenarios are the point: every one
 //! of them must leave the ticket local, and every one that might have created an
 //! issue must block another create.
 // Fixture helpers unwrap so a broken setup fails the test loudly.
@@ -51,7 +51,7 @@ impl Fixture {
         let fake = FakeSource::default();
         fake.0.lock().unwrap().repositories_optional = true;
         let mut engine = Engine::new();
-        engine.register(Box::new(fake.clone())).unwrap();
+        engine.register_source(Box::new(fake.clone())).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
         workspace
@@ -168,7 +168,7 @@ fn publication_uses_the_last_successful_connection_answers_offline() {
     let mut f = Fixture::new();
     let ticket = f.workspace.create_ticket("Ship this").unwrap();
     f.fake.0.lock().unwrap().publish_destinations = Some(vec!["o/alternate".into()]);
-    // A connector can derive a destination other than the literal repository setting.
+    // An adapter can derive a destination other than the literal repository setting.
     f.workspace
         .save_source(&f.engine, "fake", &values(json!({"repositories": ["o/r"]})))
         .unwrap();
@@ -739,7 +739,9 @@ fn a_preview_cannot_be_used_with_the_same_repository_name_on_another_host() {
     };
     let other = fake_at_host("other.example.test");
     let mut other_engine = Engine::new();
-    other_engine.register(Box::new(other.clone())).unwrap();
+    other_engine
+        .register_source(Box::new(other.clone()))
+        .unwrap();
 
     assert!(matches!(
         f.workspace
@@ -1544,7 +1546,7 @@ fn publication_recovery_cannot_use_the_same_repository_on_a_different_host() {
         }
     }));
     let mut other_engine = Engine::new();
-    other_engine.register(Box::new(wrong_host)).unwrap();
+    other_engine.register_source(Box::new(wrong_host)).unwrap();
 
     for search in [false, true] {
         let review = f
@@ -1850,7 +1852,7 @@ fn discovery_holds_matching_issues_only_in_the_open_publication_repository_and_h
         remote.matching.push(103);
     }
     let mut other_engine = Engine::new();
-    other_engine.register(Box::new(other_host)).unwrap();
+    other_engine.register_source(Box::new(other_host)).unwrap();
     let refresh = f
         .workspace
         .refresh_sources(&other_engine, &RefreshOptions::default())
@@ -1887,7 +1889,7 @@ fn discovery_holds_matches_in_a_legacy_publications_repository_until_the_host_is
         remote.matching.extend([102, 103]);
     }
     let mut other_engine = Engine::new();
-    other_engine.register(Box::new(other_host)).unwrap();
+    other_engine.register_source(Box::new(other_host)).unwrap();
     let refresh = f
         .workspace
         .refresh_sources(&other_engine, &RefreshOptions::default())

@@ -1,4 +1,22 @@
 import { Card } from "@/components/ui/card";
+import {
+  ConnectorReceipt,
+  type ConnectorReceiptEntry,
+  ConnectorStepDetails,
+  UnconfirmedChanges,
+} from "@/features/chats/ConnectorReceipt";
+import {
+  blockedInSettings,
+  connectorProblem,
+  serviceName,
+} from "@/features/chats/connector-steps";
+import {
+  ConnectorNamesContext,
+  useInstalledConnectorNames,
+} from "@/features/chats/connector-names";
+import { ChatConnectorRecovery } from "@/features/chats/ChatConnectorRecovery";
+import type { ConnectorRecovery } from "@/lib/api/bindings/ConnectorRecovery";
+import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import { NoteSentence } from "@/features/chats/note-receipt";
 import { BoardChatContext } from "@/features/chats/board-chat";
 import { SentNotes } from "@/features/chats/shared-notes";
@@ -143,6 +161,7 @@ import {
   duration,
   plainOutput,
   receiptLine,
+  connectorAction,
   stepWords,
   targetLines,
   failureMarkerMatches,
@@ -988,6 +1007,7 @@ const TICKETD_ICONS: Record<TicketdCall["verb"], LucideIcon> = {
   tag: Pencil,
   untag: Pencil,
   post: MessageSquareText,
+  comment: MessageSquareText,
   run: Terminal,
 };
 
@@ -1333,12 +1353,31 @@ export const StepRow = memo(function StepRow({
   const reading = useReading();
   const id = useId();
   const described = useId();
+  const call = step.kind === "run" ? step.ticketd?.[0] : undefined;
+  const connectorNames = useContext(ConnectorNamesContext);
+  // The host knows a plugin's connector by its id only.
+  const service =
+    call?.connector?.startsWith("plugin:") &&
+    serviceName(call.connector, connectorNames);
+  const namedStep =
+    service && call && step.ticketd
+      ? {
+          ...step,
+          ticketd: [
+            {
+              ...call,
+              words: [...call.words.slice(0, -1), { text: service }],
+            },
+            ...step.ticketd.slice(1),
+          ],
+        }
+      : step;
   const {
     chatId,
     folderPath,
     preview: openFile,
   } = useContext(ChatFilesContext);
-  const words = stepWords(step, useRecordName(), folderPath);
+  const words = stepWords(namedStep, useRecordName(), folderPath);
   const running = live && step.state === "running";
   // MOTION-8: a step that finishes in view starts at its running verb's width,
   // then eases to its own, so the name after it neither jumps nor leaves a gap.
@@ -1372,6 +1411,7 @@ export const StepRow = memo(function StepRow({
       (step.kind === "run" && Boolean(step.command)) ||
       (step.kind === "web" && (step.targets?.length ?? 0) > 0) ||
       Boolean(step.output) ||
+      Boolean(call?.receipt && !blockedInSettings(call.receipt.summary)) ||
       (step.targets?.length ?? 0) > 2 ||
       Boolean(step.omitted_files && step.targets?.length) ||
       Boolean(words.detail || step.result || step.truncated));
@@ -1386,7 +1426,6 @@ export const StepRow = memo(function StepRow({
     );
   // A row that opens is a button already, so its names cannot be buttons too.
   const files = !detail && opensFiles(step) ? (step.targets ?? []) : [];
-  const call = step.kind === "run" ? step.ticketd?.[0] : undefined;
   // A step that started a background task wears its kind's icon: Shell, Monitor, Long-running.
   const Icon = task
     ? KIND_ICONS[task.kind]
@@ -1394,6 +1433,7 @@ export const StepRow = memo(function StepRow({
       ? TICKETD_ICONS[call.verb]
       : STEP_ICONS[step.explored ? "read" : step.kind];
   const anchor = anchorGroup("step", step.sourceKeys ?? []);
+  const failed = step.state === "failed" && !connectorProblem(step);
   const line = (
     <RowLine
       line={
@@ -1404,7 +1444,15 @@ export const StepRow = memo(function StepRow({
         // names give way before the verb and the outcome do.
         (!step.ticketd?.length && words.parts.some((part) => part.code))
       }
-      icon={running ? <Spinner size={12} /> : <Icon size={16} />}
+      icon={
+        running ? (
+          <Spinner size={12} />
+        ) : call?.connector ? (
+          <ConnectorMark id={call.connector} />
+        ) : (
+          <Icon size={16} />
+        )
+      }
     >
       {words.parts.map((part, index) => {
         const file = part.code
@@ -1493,10 +1541,11 @@ export const StepRow = memo(function StepRow({
       type="button"
       className="chat-steps"
       data-step-row=""
+      data-connector-step={call?.connector ? "" : undefined}
       data-step-account={
         running && step.kind === "run" && step.description ? "" : undefined
       }
-      data-step-failed={step.state === "failed" ? "" : undefined}
+      data-step-failed={failed ? "" : undefined}
       {...anchor}
       data-chat-search={step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
@@ -1520,7 +1569,8 @@ export const StepRow = memo(function StepRow({
     <div
       className="chat-steps"
       data-step-row=""
-      data-step-failed={step.state === "failed" ? "" : undefined}
+      data-connector-step={call?.connector ? "" : undefined}
+      data-step-failed={failed ? "" : undefined}
       {...anchor}
       data-chat-search={step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
@@ -1560,9 +1610,13 @@ export const StepRow = memo(function StepRow({
           {failure}
         </p>
       )}
-      {open && (detail || diffExpandable) && (
-        <StepDetail id={id} step={step} harness={harness} />
-      )}
+      {open &&
+        (detail || diffExpandable) &&
+        (call?.connector && (call.receipt || step.state !== "done") ? (
+          <ConnectorStepDetails id={id} call={call} result={step.result} />
+        ) : (
+          <StepDetail id={id} step={namedStep} harness={harness} />
+        ))}
     </>
   );
 });
@@ -1653,6 +1707,8 @@ function RecordStep({
  * command or path, so it is set in mono as step targets are (CH-30).
  */
 function ReceiptWords({ item }: { item: ItemOf<"request"> }) {
+  if (item.connector_approval)
+    return `${item.outcome ?? "Expired"} · ${item.title}`;
   if (item.state !== "expired" || item.request === "question")
     return receiptLine(item);
   return (
@@ -1898,7 +1954,11 @@ const StretchView = memo(function StretchView({
   const currentKey = stretch.rows[current]?.key;
   const partitioned = current > 1 && (!always || inspectedIndex >= 0);
   const previous = partitioned ? stretch.rows.slice(0, current) : stretch.rows;
-  const label = partitioned ? stretchWords(previous) : stretch.label;
+  const connectorNames = useContext(ConnectorNamesContext);
+  const label =
+    partitioned || connectorNames.size
+      ? stretchWords(previous, connectorNames)
+      : stretch.label;
   const [summary, failures] = label.split(/ · (?=\d+ failed$)/);
   const members = previous.flatMap((row) =>
     row.kind === "step" ? (row.step.sourceKeys ?? [row.key]) : [row.key],
@@ -2144,6 +2204,64 @@ function savedToggle(prefix: string, ids: readonly string[]) {
   }
 }
 
+/** The separate arrival keys become known only when the receipt can be shown. */
+function connectorReceipt(turn: Turn) {
+  if (turn.live) return null;
+  const rows = turn.rows.flatMap((row): ConnectorReceiptEntry[] => {
+    const call = row.kind === "step" ? row.step.ticketd?.[0] : undefined;
+    return call?.receipt
+      ? [
+          {
+            id: `connector-receipt-row:${row.key}`,
+            call,
+            receipt: call.receipt,
+          },
+        ]
+      : [];
+  });
+  return rows.length ? { id: `connector-receipt:${turn.key}`, rows } : null;
+}
+
+type RecoveryAction = {
+  connectorId: string;
+  recovery: ConnectorRecovery;
+  /** What the call was for: "Read comments on FP-214". */
+  attempt: string;
+};
+
+const noRecoveryActions: readonly RecoveryAction[] = [];
+
+/** Keep recovery at its affected turn until that connector succeeds. */
+function recoveryActionsByTurn(parts: TranscriptPart[]) {
+  const latest = new Map<string, RecoveryAction & { turn: string }>();
+  for (const part of parts) {
+    if (part.kind !== "turn") continue;
+    for (const row of part.turn.rows) {
+      if (row.kind !== "step" || row.step.kind !== "run") continue;
+      for (const call of row.step.ticketd ?? []) {
+        if (!call.connector) continue;
+        if (call.recovery) {
+          latest.set(call.connector, {
+            connectorId: call.connector,
+            recovery: call.recovery,
+            attempt: connectorAction(call),
+            turn: part.turn.key,
+          });
+        } else if (row.step.state === "done") {
+          latest.delete(call.connector);
+        }
+      }
+    }
+  }
+  const byTurn = new Map<string, RecoveryAction[]>();
+  for (const { turn, ...action } of latest.values()) {
+    const actions = byTurn.get(turn) ?? [];
+    actions.push(action);
+    byTurn.set(turn, actions);
+  }
+  return byTurn;
+}
+
 /**
  * A turn. While it runs its rows show as they come. Once it ends they fold under
  * one muted row, and the final response and end marker stay outside. A turn the
@@ -2161,6 +2279,7 @@ const TurnView = memo(function TurnView({
   searched,
   alwaysOpen = false,
   isLatestAnswer = true,
+  recoveryActions,
 }: {
   turn: Turn;
   chat: Pick<ChatState, "id" | "folder" | "activity">;
@@ -2172,7 +2291,10 @@ const TurnView = memo(function TurnView({
   searched?: ChatSearchMatch | undefined;
   alwaysOpen?: boolean;
   isLatestAnswer?: boolean;
+  recoveryActions: readonly RecoveryAction[];
 }) {
+  const outsideChanges = connectorReceipt(turn);
+  const connectorNames = useContext(ConnectorNamesContext);
   const density = useTranscriptDetail();
   const inSubAgent = useContext(InSubAgent);
   const subAgentBranch = useContext(SubAgentsContext);
@@ -2574,7 +2696,10 @@ const TurnView = memo(function TurnView({
   );
   const workLabel =
     showFoldButton && useMainSummary && !turn.marker
-      ? stretchWords(visibleRows.filter((row) => !keeps(row)))
+      ? stretchWords(
+          visibleRows.filter((row) => !keeps(row)),
+          connectorNames,
+        )
       : "";
   const [summaryDescription, failedSteps] =
     workLabel.split(/ · (?=\d+ failed$)/);
@@ -2706,6 +2831,14 @@ const TurnView = memo(function TurnView({
             </div>
           </div>
         )}
+      {recoveryActions.map((action) => (
+        <ChatConnectorRecovery
+          key={`${action.connectorId}:${action.recovery}`}
+          {...action}
+          agent={harness}
+        />
+      ))}
+      {outsideChanges && <UnconfirmedChanges rows={outsideChanges.rows} />}
       {turn.plan && (
         <div data-anchor={turn.plan.id}>
           <PlanCard
@@ -2740,6 +2873,7 @@ const TurnView = memo(function TurnView({
         </div>
       )}
       {!resultsBeforeWork && resultCard}
+      {outsideChanges && <ConnectorReceipt {...outsideChanges} />}
       {replyTime && !answering ? (
         <div className="chat-turn-end">
           {turn.final && (
@@ -3266,6 +3400,11 @@ export const Transcript = memo(function Transcript({
   contentRef?: (element: HTMLDivElement | null) => void;
 }) {
   const harness = chat.harness.name;
+  const structuralParts = partsDeltaRoot(parts);
+  const recoveryActions = useMemo(
+    () => recoveryActionsByTurn(structuralParts),
+    [structuralParts],
+  );
   const readOnly = readOnlyView || chat.retention === "trashed";
   const client = useChatClient();
   const searchable = useRef<HTMLDivElement>(null);
@@ -3322,19 +3461,20 @@ export const Transcript = memo(function Transcript({
     [linksKey],
   );
   const visible = useContext(ChatPresentationVisible);
-  const structuralParts = partsDeltaRoot(parts);
   const arrivalKeys = useMemo(
     () =>
-      structuralParts.flatMap((part) =>
-        part.kind === "turn"
-          ? [
-              ...part.turn.rows.map((row) => row.key),
-              ...(part.turn.final ? [part.turn.final.id] : []),
-            ]
-          : part.kind === "item"
-            ? [part.item.id]
-            : [],
-      ),
+      structuralParts.flatMap((part) => {
+        if (part.kind !== "turn")
+          return part.kind === "item" ? [part.item.id] : [];
+        const receipt = connectorReceipt(part.turn);
+        return [
+          ...part.turn.rows.map((row) => row.key),
+          ...(part.turn.final ? [part.turn.final.id] : []),
+          ...(receipt
+            ? [receipt.id, ...receipt.rows.map((row) => row.id)]
+            : []),
+        ];
+      }),
     [structuralParts],
   );
   const arrivals = useArrivals(
@@ -3392,6 +3532,21 @@ export const Transcript = memo(function Transcript({
     ],
   );
   const itemsRoot = textDeltaRoot(items);
+  const needsConnectorNames = useMemo(
+    () =>
+      itemsRoot.some(
+        (item) =>
+          item.kind === "steps" &&
+          item.steps.some((step) =>
+            step.ticketd?.[0]?.connector?.startsWith("plugin:"),
+          ),
+      ),
+    [itemsRoot],
+  );
+  const connectorNames = useInstalledConnectorNames(
+    chatId,
+    needsConnectorNames,
+  );
   const userIds = useMemo(
     () =>
       itemsRoot
@@ -3542,7 +3697,7 @@ export const Transcript = memo(function Transcript({
       : lastAnswerPart?.kind === "item"
         ? lastAnswerPart.item.id
         : undefined;
-  return (
+  const transcript = (
     <ArrivalsContext value={arrivals}>
       <SubAgentsContext value={subAgentBranch}>
         <ChatQuoteContext.Provider value={quoteSource}>
@@ -3613,6 +3768,10 @@ export const Transcript = memo(function Transcript({
                               actions={actions}
                               live={live}
                               alwaysOpen={alwaysOpenTurns}
+                              recoveryActions={
+                                recoveryActions.get(part.turn.key) ??
+                                noRecoveryActions
+                              }
                               isLatestAnswer={
                                 part.turn.final?.id !== undefined &&
                                 part.turn.final.id === latestAnswerId
@@ -3724,5 +3883,10 @@ export const Transcript = memo(function Transcript({
         </ChatQuoteContext.Provider>
       </SubAgentsContext>
     </ArrivalsContext>
+  );
+  return (
+    <ConnectorNamesContext value={connectorNames}>
+      {transcript}
+    </ConnectorNamesContext>
   );
 });

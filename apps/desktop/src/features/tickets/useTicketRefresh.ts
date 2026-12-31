@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { sourcesClient } from "@/lib/api/sources";
 import {
-  describeFailure,
+  describeSourceRefreshFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 
@@ -26,7 +26,7 @@ export function useTicketRefresh(
       const first = report.failures[0];
       if (first) {
         // Source reports retain transport diagnostics; only shared public copy is shown.
-        const described = describeFailure(
+        const described = describeSourceRefreshFailure(
           { code: first.code, message: first.message },
           `refresh ${reference}`,
         );
@@ -37,7 +37,7 @@ export function useTicketRefresh(
       }
       await refresh();
     } catch (reason) {
-      setFailure(describeFailure(reason, `refresh ${reference}`));
+      setFailure(describeSourceRefreshFailure(reason, `refresh ${reference}`));
     } finally {
       setRunning(false);
     }

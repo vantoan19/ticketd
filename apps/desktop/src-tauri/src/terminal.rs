@@ -14,14 +14,13 @@ use tauri::ipc::Channel;
 
 use crate::BridgeFailure;
 
-pub(crate) use ipc::TerminalIpcServer;
 pub(crate) use registry::{MainObjectOwner, TerminalInfo, TerminalRegistry};
 use registry::{ResolvedTerminalFolder, TerminalOutputPage, TerminalStreamEvent};
 use settings::{TerminalPrefs, TerminalSettings};
 
 pub fn shutdown(app: &tauri::AppHandle) {
     use tauri::Manager;
-    if let Some(ipc) = app.try_state::<TerminalIpcServer>() {
+    if let Some(ipc) = app.try_state::<crate::app_channel::AppChannelServer>() {
         ipc.shutdown();
     }
     if let Some(registry) = app.try_state::<Arc<TerminalRegistry>>() {

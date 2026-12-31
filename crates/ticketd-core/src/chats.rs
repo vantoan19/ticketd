@@ -875,6 +875,7 @@ pub enum ChatDispatch<'a> {
 pub struct ChatDispatchReceipt {
     pub message: ChatMessage,
     pub note: Result<(), Error>,
+    pub connector_outcomes: Vec<(String, String)>,
 }
 
 /// What is known about whether the harness received a submission.
@@ -1261,6 +1262,7 @@ pub struct ChatContextRecord {
 #[serde(rename_all = "snake_case")]
 pub enum ChatInteractionKind {
     Approval,
+    ConnectorApproval,
     Question,
 }
 
@@ -3172,6 +3174,15 @@ fn observe_delivery(
             "UPDATE chat_submission_attempts SET delivery = ?2, detail = COALESCE(?3, detail) WHERE id = ?1",
         )?
         .execute(params![attempt_id, name(delivery)?, detail])?;
+    match delivery {
+        ChatDelivery::Acknowledged => {
+            crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, true)?;
+        }
+        ChatDelivery::NotDelivered | ChatDelivery::Rejected => {
+            crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, false)?;
+        }
+        ChatDelivery::Possible | ChatDelivery::Uncertain => {}
+    }
     log(connection, chat_id, "message", &message_id)?;
     Ok(())
 }
@@ -3180,12 +3191,15 @@ fn expire_interactions(
     connection: &Connection,
     chat_id: &str,
     turn_id: Option<&str>,
+    include_parts: bool,
 ) -> Result<(), Error> {
     let mut statement = connection.prepare_cached(
-        "SELECT id FROM chat_interactions WHERE chat_id = ?1 AND state = 'pending' AND (?2 IS NULL OR turn_id = ?2)",
+        "SELECT id FROM chat_interactions WHERE chat_id = ?1 AND state = 'pending' AND (?2 IS NULL OR turn_id = ?2) AND (?3 OR kind <> 'connector_approval')",
     )?;
     let pending = statement
-        .query_map(params![chat_id, turn_id], |row| row.get::<_, String>(0))?
+        .query_map(params![chat_id, turn_id, include_parts], |row| {
+            row.get::<_, String>(0)
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(statement);
     for id in pending {
@@ -3296,7 +3310,7 @@ fn settle_sub_agent_input(
     Ok(true)
 }
 
-fn observe(
+pub(crate) fn observe(
     connection: &Connection,
     chat_id: &str,
     observation: &ChatObservation,
@@ -3347,6 +3361,7 @@ fn observe(
                     "submission attempt '{attempt_id}' was not recorded for this Chat"
                 ))
             })?;
+            crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, true)?;
             log(connection, chat_id, "message", &message_id)?;
             Ok(())
         }
@@ -3447,7 +3462,7 @@ fn observe(
                     ended_at
                 ])?;
             sub_agents::end_turn(connection, chat_id, turn_id, *state, ending.as_deref())?;
-            expire_interactions(connection, chat_id, Some(turn_id))
+            expire_interactions(connection, chat_id, Some(turn_id), false)
         }
         ChatObservation::TurnBranchPoint {
             turn_id,
@@ -3643,9 +3658,15 @@ fn observe(
                 return Ok(());
             }
             let position = log(connection, chat_id, "interaction", interaction_id)?;
-            let reason: Option<String> = reason
-                .as_deref()
-                .map(|reason| reason.chars().take(CHAT_NOTICE_LIMIT).collect());
+            let shortened;
+            let reason = if *kind == ChatInteractionKind::ConnectorApproval {
+                reason.as_deref()
+            } else {
+                shortened = reason
+                    .as_deref()
+                    .map(|reason| reason.chars().take(CHAT_NOTICE_LIMIT).collect::<String>());
+                shortened.as_deref()
+            };
             connection
                 .prepare_cached(&format!(
                     "INSERT INTO chat_interactions (id, chat_id, position, turn_id, sub_agent_id, kind, native_request_id, prompt, reason, state, tool_id, asked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?10, {NOW})"
@@ -3818,13 +3839,15 @@ fn observe(
             if *state == ChatInteractionState::Pending {
                 return Err(invalid("an interaction cannot resolve as pending"));
             }
-            let current: Option<ChatInteractionState> = connection
+            let current: Option<(ChatInteractionState, ChatInteractionKind)> = connection
                 .prepare_cached(
-                    "SELECT state FROM chat_interactions WHERE id = ?1 AND chat_id = ?2",
+                    "SELECT state, kind FROM chat_interactions WHERE id = ?1 AND chat_id = ?2",
                 )?
-                .query_row(params![interaction_id, chat_id], |row| named(row, 0))
+                .query_row(params![interaction_id, chat_id], |row| {
+                    Ok((named(row, 0)?, named(row, 1)?))
+                })
                 .optional()?;
-            let current = current.ok_or_else(|| {
+            let (current, kind) = current.ok_or_else(|| {
                 invalid(format!(
                     "interaction '{interaction_id}' was not recorded for this Chat"
                 ))
@@ -3837,6 +3860,19 @@ fn observe(
                     "interaction '{interaction_id}' is already {}; only a current request can be answered",
                     name(current)?
                 )));
+            }
+            if kind == ChatInteractionKind::ConnectorApproval
+                && *state == ChatInteractionState::Answered
+                && response.as_deref() == Some("always_allow")
+                && !crate::connector_calls::changes::remember_approval(
+                    connection,
+                    chat_id,
+                    interaction_id,
+                )?
+            {
+                return Err(invalid(
+                    "The connector's tool settings changed. Ask for approval again.",
+                ));
             }
             connection
                 .prepare_cached(&format!(
@@ -4027,6 +4063,7 @@ fn lose_contact(
     detail: &str,
     ending: &str,
     receipt: Option<&mut ChatTurnReceipt>,
+    include_parts: bool,
 ) -> Result<(), Error> {
     let ids = |sql: &str| -> Result<Vec<String>, Error> {
         let mut statement = connection.prepare(sql)?;
@@ -4068,7 +4105,7 @@ fn lose_contact(
         log(connection, chat_id, "tool", &id)?;
     }
     credit::close_windows(connection, chat_id)?;
-    expire_interactions(connection, chat_id, None)?;
+    expire_interactions(connection, chat_id, None, include_parts)?;
     sub_agents::lose_contact(connection, chat_id)?;
     background_tasks::lose_contact(connection, chat_id)?;
     for id in ids("SELECT DISTINCT a.message_id
@@ -4095,6 +4132,7 @@ pub(crate) fn delete_where(
     filter: &str,
     params: &[&dyn rusqlite::ToSql],
 ) -> Result<(), Error> {
+    crate::dispatch::before_authority_change(connection)?;
     // What kept the pictures of the notes their messages shared in use.
     connection.execute(
         &format!(
@@ -4344,7 +4382,7 @@ impl Workspace {
     }
 
     /// One immediate transaction: records and their change entries commit together or not at all.
-    fn chat_write<T>(
+    pub(crate) fn chat_write<T>(
         &mut self,
         write: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
@@ -5261,6 +5299,9 @@ impl Workspace {
     /// tells the host what it still has to stop. Restoring never dispatches anything.
     pub fn set_chat_trashed(&mut self, id: &str, trashed: bool) -> Result<Chat, Error> {
         self.update_chat(id, |connection| {
+            if trashed {
+                crate::dispatch::before_authority_change(connection)?;
+            }
             connection.execute(
                 "UPDATE chats SET trashed = ?2 WHERE id = ?1",
                 params![id, trashed],
@@ -6474,6 +6515,23 @@ impl Workspace {
         dispatch: ChatDispatch<'_>,
         note: Option<&ChatMessageNote>,
     ) -> Result<Option<ChatDispatchReceipt>, Error> {
+        self.record_chat_dispatch_with_connector_outcomes(
+            chat_id, message_id, attempt_id, dispatch, note, None,
+        )
+    }
+
+    /// Collect pending connector outcomes for this recipient's next ordinary input.
+    /// The outer option controls collection. The inner value is the invited recipient,
+    /// or the ordinary Chat agent when absent.
+    pub fn record_chat_dispatch_with_connector_outcomes(
+        &mut self,
+        chat_id: &str,
+        message_id: &str,
+        attempt_id: &str,
+        dispatch: ChatDispatch<'_>,
+        note: Option<&ChatMessageNote>,
+        recipient: Option<Option<&str>>,
+    ) -> Result<Option<ChatDispatchReceipt>, Error> {
         self.chat_write(|connection| {
             let from_queue = matches!(dispatch, ChatDispatch::Queued(_));
             if let ChatDispatch::Automation(run_id) = dispatch {
@@ -6514,6 +6572,9 @@ impl Workspace {
                     return Ok(Some(ChatDispatchReceipt {
                         message,
                         note: Ok(()),
+                        connector_outcomes: crate::connector_calls::read_later_notes(
+                            connection, attempt_id,
+                        )?,
                     }));
                 }
                 Some(_) => return Err(Error::RequestConflict(attempt_id.to_owned())),
@@ -6574,7 +6635,22 @@ impl Workspace {
             trim(connection, chat_id)?;
             let message = read_message(connection, message_id)?
                 .ok_or_else(|| invalid("saved input is missing"))?;
-            Ok(Some(ChatDispatchReceipt { message, note }))
+            let connector_outcomes = match recipient {
+                Some(participant) if !matches!(dispatch, ChatDispatch::Automation(_)) => {
+                    crate::connector_calls::attach_later_notes(
+                        connection,
+                        chat_id,
+                        participant,
+                        attempt_id,
+                    )?
+                }
+                _ => Vec::new(),
+            };
+            Ok(Some(ChatDispatchReceipt {
+                message,
+                note,
+                connector_outcomes,
+            }))
         })
     }
 
@@ -6713,7 +6789,7 @@ impl Workspace {
         detail: &str,
         ending: &str,
     ) -> Result<Vec<String>, Error> {
-        self.reconcile_chat_contact_loss(chat_id, detail, ending, None)
+        self.reconcile_chat_contact_loss(chat_id, detail, ending, None, true)
     }
 
     /// Settle a live runtime's loss and capture the observed active Turn's agent
@@ -6725,7 +6801,7 @@ impl Workspace {
         detail: &str,
         ending: &str,
     ) -> Result<(), Error> {
-        self.reconcile_chat_contact_loss(Some(chat_id), detail, ending, receipt)?;
+        self.reconcile_chat_contact_loss(Some(chat_id), detail, ending, receipt, false)?;
         Ok(())
     }
 
@@ -6735,6 +6811,7 @@ impl Workspace {
         detail: &str,
         ending: &str,
         mut receipt: Option<&mut ChatTurnReceipt>,
+        include_parts: bool,
     ) -> Result<Vec<String>, Error> {
         self.chat_write(|connection| {
             let affected = if let Some(id) = chat_id {
@@ -6782,7 +6859,7 @@ impl Workspace {
                     .collect::<Result<Vec<_>, _>>()?
             };
             for id in &affected {
-                lose_contact(connection, id, detail, ending, receipt.as_deref_mut())?;
+                lose_contact(connection, id, detail, ending, receipt.as_deref_mut(), include_parts)?;
             }
             Ok(affected)
         })

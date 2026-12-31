@@ -3,6 +3,11 @@ import { useDesktopIconSvg, type DesktopIconName } from "@/lib/desktop-glyph";
 
 export type { DesktopIconName };
 
+const tones = {
+  ready: "text-status-ready",
+  muted: "text-muted-foreground",
+} as const;
+
 const glyphClassCache = new Map<string, string>();
 function glyphClass(name: string): string {
   let cached = glyphClassCache.get(name);
@@ -19,6 +24,7 @@ function glyphClass(name: string): string {
 export function DesktopIcon({
   name,
   size = 16,
+  tone,
   label,
   className,
   "data-icon": dataIcon,
@@ -26,6 +32,7 @@ export function DesktopIcon({
   name: DesktopIconName;
   /** "inherit" leaves the size to the surrounding stylesheet. */
   size?: 12 | 13 | 14 | 15 | 16 | 18 | 20 | 24 | "inherit";
+  tone?: keyof typeof tones;
   label?: string;
   className?: string;
   "data-icon"?: "inline-start" | "inline-end";
@@ -39,7 +46,7 @@ export function DesktopIcon({
     : svg;
   return (
     <svg
-      className={cn(glyphClass(name), className)}
+      className={cn(glyphClass(name), tone && tones[tone], className)}
       data-icon={dataIcon}
       data-glyph={name}
       width={size === "inherit" ? 16 : undefined}

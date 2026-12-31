@@ -14,13 +14,13 @@ use tokio::sync::{Notify, mpsc};
 use tokio::time::{sleep_until, timeout};
 
 use crate::{
-    ADAPTER_CLOSE_TIMEOUT, AutomationPromptAdmission, Capabilities, CloseOutcome, DispatchOutcome,
-    EventKind, EventStream, HarnessOptions, HarnessRuntime, HarnessUsage, InteractionResponse,
-    InterruptOutcome, InterruptRequest, LoginState, NativeSubAgentId, OpenRequest, OpenedRuntime,
-    Problem, ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent, RuntimeGeneration,
-    SendSubAgentRequest, SessionStart, SettingChange, SettingOutcome, StopBackgroundTaskOutcome,
-    StopBackgroundTaskRequest, StopSubAgentOutcome, StopSubAgentRequest, Submission,
-    SubmissionKind, UsageState,
+    ADAPTER_CLOSE_TIMEOUT, Capabilities, CloseOutcome, DispatchOutcome, EventKind, EventStream,
+    HarnessOptions, HarnessRuntime, HarnessUsage, InteractionResponse, InterruptOutcome,
+    InterruptRequest, LoginState, NativeSubAgentId, OpenRequest, OpenedRuntime, Problem,
+    ProblemKind, PromptAdmission, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent,
+    RuntimeGeneration, SendSubAgentRequest, SessionStart, SettingChange, SettingOutcome,
+    StopBackgroundTaskOutcome, StopBackgroundTaskRequest, StopSubAgentOutcome, StopSubAgentRequest,
+    Submission, SubmissionKind, UsageState,
 };
 
 use crate::attachment_input::AttachmentFiles;
@@ -442,6 +442,7 @@ impl AppServer {
                 request.working_directory.clone(),
                 request.chat_id.clone(),
                 request.unattended.as_ref().map(|run| run.run_id.clone()),
+                request.secret,
             )));
         }
         let result = match self.call(method, |_| Ok((params, Call::OpenThread))).await {
@@ -1247,7 +1248,7 @@ impl HarnessRuntime for CodexRuntime {
     async fn submit_with_admission(
         &self,
         submission: Submission,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
     ) -> DispatchOutcome {
         let Submission {
             submission: id,
@@ -1362,7 +1363,11 @@ impl HarnessRuntime for CodexRuntime {
             .await;
     }
 
-    async fn send_sub_agent(&self, request: SendSubAgentRequest) -> DispatchOutcome {
+    async fn send_sub_agent_with_admission(
+        &self,
+        request: SendSubAgentRequest,
+        admission: Option<PromptAdmission>,
+    ) -> DispatchOutcome {
         let _profile = match self.dispatch_profile().await {
             Ok(profile) => profile,
             Err(reason) => return DispatchOutcome::NotSent(reason),
@@ -1398,7 +1403,7 @@ impl HarnessRuntime for CodexRuntime {
                 },
                 |reply| child_input_acknowledged(&kind, reply),
                 rejection_reason,
-                None,
+                admission,
             )
             .await
     }
@@ -1568,6 +1573,7 @@ mod tests {
                     std::env::current_exe().unwrap(),
                     directory.path().to_owned(),
                     "chat-1".into(),
+                    None,
                     None,
                 )));
                 peer.replied(

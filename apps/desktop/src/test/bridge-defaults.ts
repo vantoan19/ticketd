@@ -78,6 +78,7 @@ export function bridgeDefault(
       return { day: "2026-12-29", next_read_ms: 60_000, rows: [] };
     case "plugin:webview|set_webview_zoom":
     case "set_active_project_context":
+    case "source_extension_pending":
       return null;
     case "proposal_list":
     case "revision_list":
@@ -275,7 +276,9 @@ export function bridgeDefault(
     case "attachment_availability":
     case "list_trash":
     case "source_configuration_summary":
-    case "list_sources": // no built-in connector unless a test supplies one
+    case "list_plugin_connectors":
+    case "list_recent_connector_calls":
+    case "list_sources": // no built-in source unless a test supplies one
     case "terminal_list":
     case "terminal_running_for_owner":
     case "terminal_running_in_folder":

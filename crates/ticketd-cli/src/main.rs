@@ -7,22 +7,25 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
-    ActivityPatch, AdviceState, Availability, BatchOperation, ContextOptions, DiscussionSource,
-    DocumentPatch, EvidenceInput, EvidenceKind, FieldType, FileLocator, LibraryTagFilter,
-    MemoryScope, NewAdvice, NewAgentMemory, NewSelection, OutcomeTicket, ProjectFieldEdit,
-    ProjectRemoteChange, ProjectStatusEdit, RestoreOutcome, Status, StatusPlace, TagCollection,
-    TicketFilter, TicketPatch, TicketTagColor, TicketTagGroupFilter, TicketWorkAction, Workspace,
-    WriteRequest, WriteResult,
+    ActivityPatch, Availability, BatchOperation, ContextOptions, DiscussionSource, DocumentPatch,
+    EvidenceInput, EvidenceKind, FieldType, FileLocator, LibraryTagFilter, MemoryScope,
+    NewAgentMemory, NewSelection, OutcomeTicket, ProjectFieldEdit, ProjectRemoteChange,
+    ProjectStatusEdit, RestoreOutcome, Status, StatusPlace, TagCollection, TicketFilter,
+    TicketPatch, TicketTagColor, TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest,
+    WriteResult,
 };
 
+mod advice;
 mod artifact;
 mod artifact_attempt;
 mod artifact_choice;
 mod artifact_cleanup;
 mod artifact_links;
 mod board;
+mod connector;
 mod instructions;
 mod output;
+mod plugin;
 mod retry;
 mod skills;
 mod source_refresh;
@@ -45,6 +48,16 @@ enum CliCommand {
         #[command(subcommand)]
         command: skills::Command,
     },
+    /// Pack, inspect and add plugins
+    Plugin {
+        #[command(subcommand)]
+        command: PluginCommand,
+    },
+    /// Discover and call connector tools from a live ticketd Chat
+    Connector {
+        #[command(subcommand)]
+        command: connector::Command,
+    },
     /// Manage the current ticketd Chat
     Chat {
         #[command(subcommand)]
@@ -55,8 +68,37 @@ enum CliCommand {
         #[command(subcommand)]
         command: TerminalCommand,
     },
+    /// Ask an Agent on your list of advisers, from the Chat you are answering in
+    Advice {
+        #[command(subcommand)]
+        command: advice::Command,
+    },
     #[command(flatten)]
     Workspace(Command),
+}
+
+#[derive(Subcommand)]
+enum PluginCommand {
+    /// Open the Add plugin dialog in ticketd
+    Add {
+        /// Plugin folder, .ticketd-plugin or .zip file
+        #[arg(value_name = "PATH")]
+        folder: PathBuf,
+    },
+    /// Package a plugin folder without installing or running it
+    Pack {
+        /// Folder containing plugin.json and mcp.json
+        folder: PathBuf,
+        /// New .ticketd-plugin or .zip file (default NAME.ticketd-plugin in the current directory)
+        #[arg(long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+    /// Check a folder or bundle offline, or test an added plugin in ticketd
+    Check {
+        /// Installed plugin name, folder, .ticketd-plugin or .zip file
+        #[arg(value_name = "PLUGIN_OR_PATH")]
+        target: OsString,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1009,11 +1051,6 @@ enum Command {
         #[command(subcommand)]
         command: AgentCommand,
     },
-    /// Ask an Agent on your list of advisers, from the Chat you are answering in
-    Advice {
-        #[command(subcommand)]
-        command: AdviceCommand,
-    },
     /// Manage repository projects
     Project {
         #[command(subcommand)]
@@ -1474,7 +1511,7 @@ enum GithubCommand {
 
 #[derive(Subcommand)]
 enum ExtensionCommand {
-    /// Copy and approve an extension from a local folder
+    /// Ask in the ticketd window before installing a copy of a local folder
     Add {
         /// Folder containing ticketd-source.json
         path: PathBuf,
@@ -1486,7 +1523,7 @@ enum ExtensionCommand {
         /// Extension ID
         id: String,
     },
-    /// Link and run an extension from a local development folder
+    /// Ask in the ticketd window before linking a live development folder
     Link {
         /// Folder containing ticketd-source.json
         path: PathBuf,
@@ -1501,7 +1538,7 @@ struct SourceConnectionArgs {
 
 #[derive(Subcommand)]
 enum SourceConnectionCommand {
-    /// Show the connection's saved settings
+    /// Show saved settings and current environment and password-command override names
     Show,
     /// Verify the account used for this connection
     Test,
@@ -1724,9 +1761,9 @@ impl FindArgs {
         if let Some(source) = self.source.as_deref().filter(|source| *source != "local") {
             let known: Vec<String> = ExtensionRegistry::device()?
                 .engine()?
-                .connectors()
+                .descriptors()
                 .into_iter()
-                .map(|connector| connector.provider)
+                .map(|descriptor| descriptor.provider)
                 .collect();
             if !known.iter().any(|provider| provider == source) {
                 return Err(format!(
@@ -1839,34 +1876,6 @@ enum PlanCommand {
         agent: Option<String>,
     },
 }
-#[derive(Subcommand)]
-enum AdviceCommand {
-    /// Ask one question. The desktop sends it to the adviser in a Chat of its own
-    Ask {
-        /// The adviser's ID or handle
-        adviser: String,
-        /// The Chat you are answering in
-        #[arg(long)]
-        chat: String,
-        #[arg(long, allow_hyphen_values = true)]
-        question: String,
-        /// Repeat with the same ID to get the same request
-        #[arg(long)]
-        request_id: Option<String>,
-    },
-    /// Wait until the advice is answered, timed out, failed or stopped
-    Wait {
-        id: String,
-        /// Stop waiting after this long and print where it stands
-        #[arg(long, default_value_t = 660)]
-        seconds: u64,
-    },
-    /// Show one request for advice
-    Show { id: String },
-    /// Ask again after a timeout or a failure
-    Retry { id: String },
-}
-
 #[derive(Subcommand)]
 enum AgentCommand {
     /// List saved Agents, by name
@@ -3970,14 +3979,43 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     }
     let command = match cli_command {
         CliCommand::Skills { command } => return skills::run(command, output),
+        CliCommand::Plugin {
+            command: PluginCommand::Add { folder },
+        } => {
+            if origin.automation_run_id.is_some() {
+                return Err(
+                    "An Automation cannot open Add plugin. Add the plugin yourself in ticketd."
+                        .into(),
+                );
+            }
+            let workspace = ticketd_core::default_workspace_path()?;
+            ticketd_core::terminal_ipc::request_plugin_folder(
+                &workspace,
+                std::path::absolute(folder)?,
+            )?;
+            writeln!(output, "Opened Add plugin in ticketd.")?;
+            return Ok(());
+        }
+        CliCommand::Plugin {
+            command:
+                PluginCommand::Pack {
+                    folder,
+                    output: file,
+                },
+        } => return plugin::pack(output, &folder, file),
+        CliCommand::Plugin {
+            command: PluginCommand::Check { target },
+        } => return plugin::check(output, origin, target),
+        CliCommand::Connector { command } => return connector::run(command, output, origin),
         CliCommand::Chat { command } => return chat_command(output, origin, command),
         CliCommand::Terminal { command } => return terminal_command(output, origin, command),
+        CliCommand::Advice { command } => return advice::run(output, origin, command),
         CliCommand::Workspace(command) => command,
     };
     let command = match command {
         Command::Source {
             command: SourceCommand::Extension { command },
-        } => return extension_command(output, command),
+        } => return extension_command(output, origin, command),
         Command::Source {
             command:
                 SourceCommand::Conformance {
@@ -4600,41 +4638,6 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     serde_json::to_string(&workspace.update_agent(&current.id, changes)?)?
                 }
             }
-        }
-        Command::Advice { command } => {
-            if origin.automation_run_id.is_some() {
-                return Err("an Automation run cannot ask for advice".into());
-            }
-            let advice = match command {
-                AdviceCommand::Ask {
-                    adviser,
-                    chat,
-                    question,
-                    request_id,
-                } => workspace.request_advice(NewAdvice {
-                    request_id: request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-                    lead_chat_id: chat,
-                    adviser,
-                    question,
-                })?,
-                AdviceCommand::Wait { id, seconds } => {
-                    // A wait too long for the clock has no end.
-                    let until = std::time::Instant::now()
-                        .checked_add(std::time::Duration::from_secs(seconds));
-                    loop {
-                        let advice = workspace.advice(&id)?;
-                        if !matches!(advice.state, AdviceState::Waiting | AdviceState::Asking)
-                            || until.is_some_and(|until| std::time::Instant::now() >= until)
-                        {
-                            break advice;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(500));
-                    }
-                }
-                AdviceCommand::Show { id } => workspace.advice(&id)?,
-                AdviceCommand::Retry { id } => workspace.retry_advice(&id)?,
-            };
-            serde_json::to_string(&advice)?
         }
         Command::Project { command } => match command {
             ProjectCommand::Statuses { project } => {
@@ -5637,7 +5640,18 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     destination.as_deref(),
                 )?)?
             } else {
-                let result = workspace.publish_ticket(
+                let connection = connection.or_else(|| workspace.default_publication_provider(&engine).ok());
+                if let Some(connection) = connection.as_ref()
+                    && workspace.command_publication_requires_app(&engine, connection)?
+                {
+                    return publish_through_app(output, origin, ticketd_core::source::PublicationCommand {
+                        reference: ticket,
+                        connection: connection.clone(),
+                        destination,
+                        expected_fingerprint: expect,
+                    });
+                }
+                let result = workspace.publish_ticket_from_shell(
                     &engine,
                     &ticket,
                     &ticketd_core::source::PublishOptions {
@@ -5750,56 +5764,73 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
+fn publish_through_app(
+    output: &mut impl Write,
+    origin: &Origin,
+    publication: ticketd_core::source::PublicationCommand,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use ticketd_core::app_channel::{self, AppReply, CallerClaims, SessionSecret};
+
+    let proof = std::env::var(app_channel::SESSION_VARIABLE)
+        .ok()
+        .and_then(|value| SessionSecret::parse(&value))
+        .ok_or_else(ticketd_core::source::PublicationCommand::window_guidance)?;
+    let path = match ticketd_core::test_workspace_env() {
+        Some(path) => path,
+        None => ticketd_core::default_workspace_path()?,
+    };
+    let mut command = publication.command()?;
+    command.step.clone_from(&origin.call_id);
+    let result = app_channel::call(
+        &path,
+        CallerClaims {
+            chat_id: origin.chat_id.clone(),
+            run_id: origin.automation_run_id.clone(),
+            ..CallerClaims::default()
+        },
+        proof,
+        command,
+    ).map_err(|error| format!("{error} The command may still be running if ticketd received it. Review {} before publishing again.", publication.reference))?;
+    match &result.reply {
+        AppReply::Success { output: published } => {
+            writeln!(output, "{}", serde_json::to_string(published)?)?;
+            output.flush()?;
+            result.acknowledge_printed();
+            Ok(())
+        }
+        AppReply::Waiting { id } => Err(format!(
+            "Publication command {id} is waiting in ticketd. Review {} in ticketd, or run `ticketd source resolve {}` to review the attempt.",
+            publication.reference, publication.reference,
+        ).into()),
+        AppReply::Error { code, message } if matches!(code.as_str(), "missing_session_proof" | "inactive_session" | "caller_mismatch") => {
+            Err(format!("{message} {}", ticketd_core::source::PublicationCommand::window_guidance()).into())
+        }
+        AppReply::Error { message, .. } => Err(message.clone().into()),
+    }
+}
+
 fn extension_command(
     output: &mut impl Write,
+    origin: &Origin,
     command: ExtensionCommand,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let registry = ExtensionRegistry::device()?;
-    let result = match command {
-        ExtensionCommand::Add { path } => {
-            let prepared = registry.prepare_add(&path)?;
-            let consent = prepared.consent();
-            {
-                let mut prompt = std::io::stderr().lock();
-                writeln!(
-                    prompt,
-                    "Extension {} {}",
-                    consent.extension.id, consent.extension.version
-                )?;
-                writeln!(
-                    prompt,
-                    "Program {}",
-                    serde_json::to_string(&consent.executable)?
-                )?;
-                writeln!(
-                    prompt,
-                    "Arguments {}",
-                    serde_json::to_string(&consent.args)?
-                )?;
-                writeln!(
-                    prompt,
-                    "Working directory {}",
-                    serde_json::to_string(&consent.extension.path)?
-                )?;
-                writeln!(
-                    prompt,
-                    "Declared hosts {}",
-                    serde_json::to_string(&consent.extension.hosts)?
-                )?;
-                write!(prompt, "Run with your OS permissions and install? [y/N] ")?;
-                prompt.flush()?;
-            }
-            let mut answer = String::new();
-            std::io::stdin().read_line(&mut answer)?;
-            if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-                return Err("extension installation declined".into());
-            }
-            serde_json::to_string(&registry.add(prepared)?)?
+    use ticketd_core::source::ExtensionAction;
+    let request = |action, path: PathBuf| -> Result<_, Box<dyn std::error::Error>> {
+        if origin.automation_run_id.is_some() {
+            return Err("An Automation cannot request approval. Add or link the ticket source yourself in ticketd.".into());
         }
-        ExtensionCommand::Link { path } => serde_json::to_string(&registry.link(&path)?)?,
-        ExtensionCommand::List => serde_json::to_string(&registry.list()?)?,
+        let workspace = ticketd_core::default_workspace_path()?;
+        let folder = std::path::absolute(path)?;
+        let registration =
+            ticketd_core::terminal_ipc::request_extension(&workspace, action, folder)?;
+        Ok(serde_json::to_string(&registration)?)
+    };
+    let result = match command {
+        ExtensionCommand::Add { path } => request(ExtensionAction::Add, path)?,
+        ExtensionCommand::Link { path } => request(ExtensionAction::Link, path)?,
+        ExtensionCommand::List => serde_json::to_string(&ExtensionRegistry::device()?.list()?)?,
         ExtensionCommand::Remove { id } => {
-            registry.remove(&id)?;
+            ExtensionRegistry::device()?.remove(&id)?;
             r#"{"ok":true}"#.into()
         }
     };
@@ -5828,16 +5859,18 @@ fn source_command(
                     sources.push(output::SourceListing {
                         development: registry.is_development(&description.descriptor.provider),
                         unavailable: false,
-                        connector: description,
+                        source: description,
                         saved: None,
                     });
                 } else {
-                    sources.extend(connections.into_iter().map(|saved| output::SourceListing {
-                        development: registry.is_development(&description.descriptor.provider),
-                        unavailable: false,
-                        connector: description.clone(),
-                        saved: Some(saved),
-                    }));
+                    for saved in connections {
+                        sources.push(output::SourceListing {
+                            development: registry.is_development(&description.descriptor.provider),
+                            unavailable: false,
+                            source: engine.saved_description(saved)?,
+                            saved: Some(saved),
+                        });
+                    }
                 }
             }
             for source in &saved {
@@ -5845,7 +5878,7 @@ fn source_command(
                     sources.push(output::SourceListing {
                         development: false,
                         unavailable: true,
-                        connector: workspace.unavailable_source_description(&source.provider)?,
+                        source: workspace.unavailable_source_description(&source.provider)?,
                         saved: Some(source),
                     });
                 }
@@ -5955,7 +5988,7 @@ fn run_source_connection(
     output: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use ticketd_core::source::RefreshOptions;
-    let saved = workspace.source_connection(connection)?;
+    let (saved, revision) = workspace.source_connection_with_revision(connection)?;
     let open_engine = || -> Result<_, Box<dyn std::error::Error>> {
         // The registry owns the process host used by the engine.
         let registry = ExtensionRegistry::device()?;
@@ -5963,7 +5996,9 @@ fn run_source_connection(
         Ok((registry, engine))
     };
     let text = match operation {
-        SourceConnectionCommand::Show => serde_json::to_string(&saved)?,
+        SourceConnectionCommand::Show => {
+            serde_json::to_string(&workspace.source_connection_details(connection)?)?
+        }
         SourceConnectionCommand::Test => {
             let (_registry, engine) = open_engine()?;
             match workspace.test_source_connection(&engine, connection) {
@@ -6022,7 +6057,13 @@ fn run_source_connection(
                     set: Vec::new(),
                 },
             )?;
-            let updated = workspace.update_source_credentials(&engine, connection, &values)?;
+            let updated = workspace.update_source_credentials_for_revision(
+                &engine,
+                &saved.provider,
+                connection,
+                &revision,
+                &values,
+            )?;
             source_credential_notice(&updated);
             serde_json::to_string(&updated)?
         }
@@ -6030,7 +6071,8 @@ fn run_source_connection(
             serde_json::to_string(&workspace.rename_source(connection, &name)?)?
         }
         SourceConnectionCommand::Remove => {
-            workspace.remove_source_connection(connection)?;
+            let registry = ExtensionRegistry::device()?;
+            workspace.remove_source_connection_with_registry(&registry, connection)?;
             serde_json::json!({ "ok": true }).to_string()
         }
         SourceConnectionCommand::Status => serde_json::to_string(
@@ -6245,40 +6287,71 @@ fn terminal_command(
     origin: &Origin,
     command: TerminalCommand,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let subcommand = match &command {
-        TerminalCommand::List => "list",
-        TerminalCommand::Read { .. } => "read",
+    use ticketd_core::app_channel::{self, AppReply, CallerClaims, SessionSecret};
+    use ticketd_core::terminal_ipc::{
+        TerminalIpcAction, TerminalIpcError, TerminalReadPage, TerminalSummary,
     };
-    let chat_id = origin.chat_id.as_deref().ok_or_else(|| {
-        format!(
-            "run `ticketd terminal {subcommand}` from a ticketd Chat ({} is required)",
-            ticketd_core::CHAT_ID_VARIABLE
-        )
-    })?;
+
+    let chat_id = origin
+        .chat_id
+        .as_ref()
+        .ok_or(TerminalIpcError::MissingChatId)?;
+    let proof = std::env::var(app_channel::SESSION_VARIABLE)
+        .ok()
+        .and_then(|value| SessionSecret::parse(&value))
+        .ok_or(TerminalIpcError::MissingSessionProof)?;
     let workspace_path = match ticketd_core::test_workspace_env() {
         Some(path) => path,
         None => ticketd_core::default_workspace_path()?,
     };
-    match command {
-        TerminalCommand::List => {
-            let terminals: Vec<output::TerminalListItem> =
-                ticketd_core::terminal_ipc::list_terminals(&workspace_path, chat_id)?
-                    .into_iter()
-                    .map(output::TerminalListItem::from)
-                    .collect();
+    let list = matches!(command, TerminalCommand::List);
+    let action = match command {
+        TerminalCommand::List => TerminalIpcAction::List,
+        TerminalCommand::Read { id, offset, limit } => TerminalIpcAction::Read {
+            terminal_id: id,
+            offset,
+            limit,
+        },
+    };
+    let result = app_channel::call(
+        &workspace_path,
+        CallerClaims {
+            chat_id: Some(chat_id.clone()),
+            run_id: origin.automation_run_id.clone(),
+            ..CallerClaims::default()
+        },
+        proof,
+        action.command(),
+    )?;
+    match &result.reply {
+        AppReply::Success { output: value } if list => {
+            let terminals: Vec<_> = serde_json::from_value::<Vec<TerminalSummary>>(value.clone())?
+                .into_iter()
+                .map(output::TerminalListItem::from)
+                .collect();
             writeln!(output, "{}", serde_json::to_string(&terminals)?)?;
         }
-        TerminalCommand::Read { id, offset, limit } => {
-            let page = output::TerminalPage::from(ticketd_core::terminal_ipc::read_terminal(
-                &workspace_path,
-                chat_id,
-                &id,
-                offset,
-                limit,
+        AppReply::Success { output: value } => {
+            let page = output::TerminalPage::from(serde_json::from_value::<TerminalReadPage>(
+                value.clone(),
             )?);
             writeln!(output, "{}", serde_json::to_string(&page)?)?;
         }
+        AppReply::Error { code, message } => {
+            return Err(TerminalIpcError::Remote {
+                code: code.clone(),
+                message: message.clone(),
+            }
+            .into());
+        }
+        AppReply::Waiting { id } => {
+            return Err(
+                TerminalIpcError::Transport(format!("Waiting for terminal request {id}.")).into(),
+            );
+        }
     }
+    output.flush()?;
+    result.acknowledge_printed();
     Ok(())
 }
 
@@ -6300,6 +6373,9 @@ fn main() {
     );
     let _correlation = correlation.enter();
     if let Err(error) = run(&mut std::io::stdout().lock(), &origin) {
+        if error.is::<connector::PrintedOutcome>() || error.is::<plugin::FailedCheck>() {
+            std::process::exit(1);
+        }
         // The `error:` line below is the command's answer to the person or agent that ran
         // it. This is the diagnostic record of the same failure, for `TICKETD_LOG=debug`.
         tracing::debug!(

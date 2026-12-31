@@ -17,6 +17,7 @@ import { SettingsStateProvider } from "@/features/settings/settings-state";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
 import { SetupActionsContext } from "@/features/setup/setup-actions";
 import { agentSkillsClient, type AgentSkill } from "@/lib/api/agent-skills";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { client } from "@/lib/api/client";
 import { cliClient, type CliStatus } from "@/lib/api/cli";
 import { notificationClient } from "@/lib/api/notifications";
@@ -159,30 +160,32 @@ function Settings({
 }) {
   const [selected, setSelected] = useState<SettingsPageId>(initial);
   return (
-    <WorkspaceChangeProvider value={revision}>
-      <SyncStatusContext.Provider
-        value={{
-          status: sync,
-          apply: () => {},
-          refresh: () => Promise.reject(new Error("unused")),
-          openSettings: () => {},
-          openReview: () => {},
-        }}
-      >
-        <SettingsStateProvider onOpenPage={setSelected}>
-          <SettingsNav
-            selected={selected}
-            onSelect={setSelected}
-            onBack={() => {}}
-          />
-          <SettingsView
-            selected={selected}
-            onSelect={setSelected}
-            onRestore={async () => {}}
-          />
-        </SettingsStateProvider>
-      </SyncStatusContext.Provider>
-    </WorkspaceChangeProvider>
+    <TestReads>
+      <WorkspaceChangeProvider value={revision}>
+        <SyncStatusContext.Provider
+          value={{
+            status: sync,
+            apply: () => {},
+            refresh: () => Promise.reject(new Error("unused")),
+            openSettings: () => {},
+            openReview: () => {},
+          }}
+        >
+          <SettingsStateProvider onOpenPage={setSelected}>
+            <SettingsNav
+              selected={selected}
+              onSelect={setSelected}
+              onBack={() => {}}
+            />
+            <SettingsView
+              selected={selected}
+              onSelect={setSelected}
+              onRestore={async () => {}}
+            />
+          </SettingsStateProvider>
+        </SyncStatusContext.Provider>
+      </WorkspaceChangeProvider>
+    </TestReads>
   );
 }
 

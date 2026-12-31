@@ -9,13 +9,25 @@ use std::thread;
 
 use serde_json::{Value, json};
 use ticketd_core::CHAT_ID_VARIABLE;
+use ticketd_core::app_channel::{Acknowledgement, AppReply, AppRequest, SESSION_VARIABLE};
 use ticketd_core::terminal_ipc::{
-    PROTOCOL_VERSION, TerminalEndpointMetadata, TerminalIpcAction, TerminalIpcRequest,
-    TerminalIpcResponse, TerminalIpcStatus, TerminalOwner, TerminalReadPage, TerminalSummary,
-    endpoint_path_for_workspace, generate_token, tokens_equal, write_endpoint_metadata,
+    PROTOCOL_VERSION, TerminalEndpointMetadata, TerminalIpcAction, TerminalIpcStatus,
+    TerminalOwner, TerminalReadPage, TerminalSummary, endpoint_path_for_workspace, generate_token,
+    tokens_equal, write_endpoint_metadata,
 };
 
+const FIXTURE_PROOF: &str = "46e669b9-243a-4955-a656-a72209be99fa";
+
 fn invoke(directory: &Path, args: &[&str], chat_id: Option<&str>) -> Output {
+    invoke_with_proof(directory, args, chat_id, Some(FIXTURE_PROOF))
+}
+
+fn invoke_with_proof(
+    directory: &Path,
+    args: &[&str],
+    chat_id: Option<&str>,
+    proof: Option<&str>,
+) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ticketd"));
     cmd.args(args)
         .current_dir(directory)
@@ -23,7 +35,12 @@ fn invoke(directory: &Path, args: &[&str], chat_id: Option<&str>) -> Output {
             "TICKETD_TEST_WORKSPACE",
             directory.join("workspace.sqlite3"),
         )
-        .env_remove(CHAT_ID_VARIABLE);
+        .env_remove(CHAT_ID_VARIABLE)
+        .env_remove(SESSION_VARIABLE)
+        .env_remove(ticketd_core::AUTOMATION_RUN_ID_VARIABLE);
+    if let Some(proof) = proof {
+        cmd.env(SESSION_VARIABLE, proof);
+    }
     if let Some(chat_id) = chat_id {
         cmd.env(CHAT_ID_VARIABLE, chat_id);
     }
@@ -139,7 +156,7 @@ fn terminal_list_and_read_round_trip_key_ordered_json_over_local_ipc() {
     )
     .unwrap();
 
-    let seen_requests = Arc::new(Mutex::new(Vec::<TerminalIpcRequest>::new()));
+    let seen_requests = Arc::new(Mutex::new(Vec::<(String, TerminalIpcAction)>::new()));
     let seen_clone = Arc::clone(&seen_requests);
     let server = thread::spawn(move || {
         for _ in 0..3 {
@@ -147,33 +164,41 @@ fn terminal_list_and_read_round_trip_key_ordered_json_over_local_ipc() {
             let mut line = String::new();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             reader.read_line(&mut line).unwrap();
-            let req: TerminalIpcRequest = serde_json::from_str(line.trim_end()).unwrap();
+            let req: AppRequest = serde_json::from_str(line.trim_end()).unwrap();
             assert!(tokens_equal(&req.token, &token));
-            seen_clone.lock().unwrap().push(req.clone());
+            assert_eq!(req.version, PROTOCOL_VERSION);
+            assert!(req.proof.as_deref() == Some(FIXTURE_PROOF));
+            assert_eq!(req.command.part, "terminal");
+            let action = TerminalIpcAction::from_words(&req.command.words).unwrap();
+            let chat_id = req.claims.chat_id.unwrap();
+            seen_clone
+                .lock()
+                .unwrap()
+                .push((chat_id.clone(), action.clone()));
 
-            let resp = match req.action {
-                TerminalIpcAction::List => TerminalIpcResponse::List {
-                    terminals: vec![TerminalSummary {
+            let resp = match action {
+                TerminalIpcAction::List => AppReply::Success {
+                    output: json!([TerminalSummary {
                         id: "term-1".into(),
                         title: "npm run dev".into(),
                         shell_name: "zsh".into(),
                         folder: "/repo".into(),
                         status: TerminalIpcStatus::Running,
                         owner: TerminalOwner::Chat {
-                            id: req.chat_id.clone(),
+                            id: chat_id.clone(),
                         },
-                    }],
+                    }]),
                 },
                 TerminalIpcAction::Read {
                     terminal_id,
                     offset,
                     limit,
-                } if terminal_id == "term-1" => TerminalIpcResponse::Read {
-                    page: TerminalReadPage {
+                } if terminal_id == "term-1" => AppReply::Success {
+                    output: json!(TerminalReadPage {
                         terminal_id,
                         title: "npm run dev".into(),
                         owner: TerminalOwner::Chat {
-                            id: req.chat_id.clone(),
+                            id: chat_id.clone(),
                         },
                         status: TerminalIpcStatus::Running,
                         lines: vec!["ready on :5173".into()],
@@ -182,17 +207,22 @@ fn terminal_list_and_read_round_trip_key_ordered_json_over_local_ipc() {
                         total_lines: 10,
                         truncated: false,
                         has_more: limit.unwrap_or(200) < 10,
-                    },
+                    }),
                 },
-                TerminalIpcAction::Read { .. } => TerminalIpcResponse::Error {
-                    code: "not_found".into(),
-                    message: "That terminal could not be found.".into(),
-                },
+                TerminalIpcAction::Read { .. } => {
+                    AppReply::error("not_found", "That terminal could not be found.")
+                }
             };
             let mut encoded = serde_json::to_vec(&resp).unwrap();
             encoded.push(b'\n');
             stream.write_all(&encoded).unwrap();
             stream.flush().unwrap();
+            if matches!(resp, AppReply::Success { .. }) {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                let receipt: Acknowledgement = serde_json::from_str(&line).unwrap();
+                assert_eq!(receipt.got, req.command.id);
+            }
         }
     });
 
@@ -261,13 +291,26 @@ fn terminal_list_and_read_round_trip_key_ordered_json_over_local_ipc() {
     server.join().unwrap();
     let recorded = seen_requests.lock().unwrap();
     assert_eq!(recorded.len(), 3);
-    assert_eq!(recorded[0].chat_id, "chat-42");
+    assert_eq!(recorded[0].0, "chat-42");
     assert_eq!(
-        recorded[1].action,
+        recorded[1].1,
         TerminalIpcAction::Read {
             terminal_id: "term-1".into(),
             offset: Some(3),
             limit: Some(5),
         }
     );
+}
+
+#[test]
+fn a_copied_chat_id_without_live_proof_is_refused_before_connecting() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = invoke_with_proof(
+        directory.path(),
+        &["terminal", "list"],
+        Some("chat-42"),
+        None,
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("TICKETD_SESSION"));
 }

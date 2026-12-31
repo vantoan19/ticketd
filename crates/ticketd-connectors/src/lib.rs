@@ -1,0 +1,37 @@
+//! Connector service endpoints. A sign-in check cannot call a changing tool.
+
+mod browser;
+mod builtins;
+mod folder;
+pub mod reads;
+mod setup_mcp;
+
+use std::future::Future;
+
+pub use browser::BrowserSignIn;
+pub use builtins::{BrowserConnector, atlassian::Atlassian, linear::Linear, notion::Notion};
+pub use folder::{FolderConnect, FolderRemote};
+pub use ticketd_core::connector_setup::{Account, SignIn, SignInError, ToolKind, ToolShape};
+
+pub trait Server: Send + Sync {
+    fn address(&self) -> &'static str;
+    fn sign_in(&self, key: &str) -> impl Future<Output = Result<SignIn, SignInError>> + Send;
+}
+
+/// Check a pending Workspace sign-in with a service, without borrowing the Workspace.
+pub async fn check_sign_in(
+    pending: ticketd_core::connector_setup::PendingConnectorSignIn,
+    server: &impl Server,
+) -> Result<ticketd_core::connector_setup::CheckedConnectorSignIn, ticketd_core::Error> {
+    pending
+        .check(server.address(), server, |server, key| {
+            Box::pin(server.sign_in(key))
+        })
+        .await
+}
+
+#[cfg(test)]
+mod read_tests;
+
+#[cfg(all(test, debug_assertions))]
+mod change_tests;

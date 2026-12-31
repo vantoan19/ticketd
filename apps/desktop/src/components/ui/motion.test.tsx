@@ -251,6 +251,32 @@ it("CrossfadeText shows the new text while the old one fades out", async () => {
   expect(screen.queryByText("Closed")).not.toBeNull();
 });
 
+it("CrossfadeText keeps emphasis, and fades only when the words change", async () => {
+  const sentence = (how: string) => (
+    <MotionProvider>
+      <CrossfadeText>
+        Agents read <b>{how}</b>.
+      </CrossfadeText>
+    </MotionProvider>
+  );
+  const { container, rerender } = render(sentence("without asking"));
+  const shown = () =>
+    [...container.querySelector('[data-slot="crossfade"]')!.children].map(
+      (text) => text.textContent,
+    );
+  rerender(sentence("without asking"));
+  expect(shown()).toEqual(["Agents read without asking."]);
+  rerender(sentence("after asking"));
+  await frames();
+  expect(shown().sort()).toEqual([
+    "Agents read after asking.",
+    "Agents read without asking.",
+  ]);
+  expect(screen.getByText("after asking").tagName).toBe("B");
+  await clock.advance(SETTLED_MS);
+  expect(shown()).toEqual(["Agents read after asking."]);
+});
+
 it("CrossfadeText swaps at once under reduced motion", async () => {
   useReducedMotion();
   const { rerender } = render(<Swapped text="Open" />);

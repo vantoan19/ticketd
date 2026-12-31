@@ -1,6 +1,6 @@
-//! The built-in GitHub Issues connector.
+//! The built-in GitHub Issues adapter.
 //!
-//! It translates GitHub's API into the neutral connector contract. It
+//! It translates GitHub's API into the neutral adapter contract. It
 //! uses the person's own GitHub credential and permissions, sends nothing
 //! ticketd-specific to GitHub, and never touches the workspace database.
 
@@ -22,15 +22,16 @@ use transport::{HttpResponse, Method};
 use serde_json::Value;
 
 use super::{
-    FieldPresentation, IssueName, PullRequestLink, SignInGuidance, SourcePresentation, SummaryPart,
-    TargetPresentation,
+    Asking, Conversations, Facts, FieldPresentation, IssueName, New, PullRequestLink,
+    RefreshControl, SignInGuidance, SourceDescription, SourcePresentation, SummaryPart,
+    TargetPresentation, TicketSource, Which,
     contract::{
-        CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Connector,
-        ConnectorDescriptor, Conversation, DerivedConfiguration, DestinationRules,
-        DestinationValidation, DiscoveryPage, DiscoveryRequest, ExternalComment, ExternalEvent,
-        ExternalEventKind, ExternalIdentity, ExternalIssue, ExternalRef, ExternalState,
-        FetchedIssue, Publication, PublicationCandidates, PublicationSearch, PublishRequest,
-        SkippedPartition, SourceError, StateCategory, check_publication_deadline,
+        CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Conversation,
+        DerivedConfiguration, DestinationRules, DestinationValidation, DiscoveryPage,
+        ExternalComment, ExternalEvent, ExternalEventKind, ExternalIdentity, ExternalIssue,
+        ExternalRef, ExternalState, FetchedIssue, PublicationCandidates, PublicationSearch,
+        PublishRequest, SkippedPartition, SourceDescriptor, SourceError, StateCategory,
+        check_publication_deadline,
     },
     schema::{
         ChoiceOption, ConfigSchema, ConfigValues, FieldIssue, FieldKind, FieldPattern,
@@ -52,10 +53,27 @@ const OPTION_PAGES: usize = 5;
 const LABEL_REPOSITORIES: usize = 5;
 /// Pages (of 100) read for one issue's comments or events before giving up.
 const CONVERSATION_PAGES: usize = 50;
+const CONVERSATION_BATCH_SIZE: usize = 25;
+const CONVERSATION_WORKERS: usize = 4;
 /// Pages (of 100) read when looking for a publication's issue before giving up.
 const SEARCH_PAGES: usize = 5;
 
-pub(crate) struct GithubConnector {
+#[derive(Default)]
+pub(super) struct Workflow {
+    shared: bool,
+    source: std::sync::OnceLock<Box<GithubSource>>,
+}
+
+impl Workflow {
+    pub(super) fn shared() -> Self {
+        Self {
+            shared: true,
+            ..Self::default()
+        }
+    }
+}
+
+pub(crate) struct GithubSource {
     api_url: String,
     web_site: Option<String>,
     api: Option<Api>,
@@ -63,7 +81,7 @@ pub(crate) struct GithubConnector {
     fixture: Option<(Box<dyn HttpTransport>, Box<dyn CredentialSource>)>,
 }
 
-impl GithubConnector {
+impl GithubSource {
     /// The application uses the active GitHub CLI account for its configured host.
     pub(crate) fn ambient() -> Self {
         Self::using_api(
@@ -290,7 +308,7 @@ impl GithubConnector {
 
     /// Sends an authenticated GET and maps failures to [`SourceError`].
     /// `subject` names what was requested, for a useful not-found message.
-    fn get(&self, url: &str, subject: &str) -> Result<HttpResponse, SourceError> {
+    fn http_get(&self, url: &str, subject: &str) -> Result<HttpResponse, SourceError> {
         self.send(Method::Get, url, None, subject)
             .map(|(response, _)| response)
             .map_err(SourceError::from)
@@ -518,7 +536,7 @@ impl GithubConnector {
     }
 
     fn json(&self, url: &str, subject: &str) -> Result<(Value, Option<String>), SourceError> {
-        let response = self.get(url, subject)?;
+        let response = self.http_get(url, subject)?;
         json_page(&response)
     }
 
@@ -538,44 +556,44 @@ impl GithubConnector {
     fn repositories(config: &ConfigValues) -> Vec<String> {
         strings(config.get("repositories"))
     }
-}
 
-impl Connector for GithubConnector {
-    fn for_connection(&self, _id: &str, config: &ConfigValues) -> Option<Box<dyn Connector>> {
-        let api = self.api.as_ref()?.for_account(configured_account(config));
-        let api_url = config
-            .get(SITE_CONFIG)
-            .and_then(Value::as_str)
-            .filter(|site| self.web_site.as_deref() != Some(*site))
-            .map_or_else(|| self.api_url.clone(), api_url_for_host);
-        Some(Box::new(Self::using_api(api_url, api)))
+    fn api_url_for(&self, settings: &ConfigValues) -> std::borrow::Cow<'_, str> {
+        match settings.get(SITE_CONFIG).and_then(Value::as_str) {
+            Some(site) if self.api.is_some() && self.web_site.as_deref() != Some(site) => {
+                api_url_for_host(site).into()
+            }
+            _ => self.api_url.as_str().into(),
+        }
     }
 
-    fn with_workflow_credentials(
-        &self,
-        config: &ConfigValues,
-    ) -> Result<Option<Box<dyn Connector>>, SourceError> {
+    fn workflow<'a>(&'a self, by: Asking<'a>) -> Result<&'a Self, SourceError> {
         let Some(api) = &self.api else {
-            return Ok(None);
+            return Ok(self);
         };
-        let api = api.with_account_if_unset(configured_account(config));
-        let scoped = api.for_workflow(self.gh_host()?)?;
-        Ok(Some(Box::new(Self::using_api(
-            self.api_url.clone(),
-            scoped,
-        ))))
+        let session = &by.github.source;
+        if let Some(source) = session.get() {
+            return Ok(source);
+        }
+        // The connection pins the host and login even when a check omits a
+        // saved login to verify a renamed account by its stable database ID.
+        let settings = &by.connection.settings;
+        let account = configured_account(settings).or_else(|| configured_account(by.settings));
+        let mut source = Self::using_api(
+            self.api_url_for(settings).into_owned(),
+            api.for_account(account),
+        );
+        // An incomplete picker may make no requests. Leave the active login
+        // lazy unless it must be shared across the workflow.
+        if (by.github.shared || account.is_some())
+            && let Some(api) = &source.api
+        {
+            source.api = Some(api.for_workflow(source.gh_host()?)?);
+        }
+        Ok(session.get_or_init(|| Box::new(source)))
     }
 
-    fn effective_site(&self) -> Option<String> {
-        Some(self.site())
-    }
-
-    fn issue_site(&self) -> Option<&str> {
-        self.web_site.as_deref()
-    }
-
-    fn descriptor(&self) -> ConnectorDescriptor {
-        ConnectorDescriptor {
+    fn descriptor() -> SourceDescriptor {
+        SourceDescriptor {
             provider: PROVIDER.into(),
             name: DISPLAY_NAME.into(),
             contract_version: CONTRACT_VERSION,
@@ -589,7 +607,7 @@ impl Connector for GithubConnector {
         }
     }
 
-    fn presentation(&self) -> SourcePresentation {
+    fn presentation(api_url: &str) -> SourcePresentation {
         SourcePresentation {
             icon_svg: Some(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>"#.into()),
             issue_name: IssueName {
@@ -629,110 +647,11 @@ impl Connector for GithubConnector {
                 segment: "pull".into(),
             }),
             connection_link: None,
-            hosts: vec![host_of(&self.api_url)],
+            hosts: vec![host_of(api_url)],
         }
     }
 
-    fn connection_presentation(
-        &self,
-        site: &str,
-        config: &ConfigValues,
-        _target_labels: std::collections::BTreeMap<String, String>,
-    ) -> super::SourceConnectionPresentation {
-        let site = if site.is_empty() { "github.com" } else { site };
-        let open_url = url::Url::parse(&format!("https://{site}/"))
-            .ok()
-            .filter(|url| {
-                url.has_host()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.path() == "/"
-                    && url.query().is_none()
-                    && url.fragment().is_none()
-            })
-            .map(String::from);
-        let repositories = Self::repositories(config);
-        let names: Vec<_> = repositories
-            .iter()
-            .map(|name| name.rsplit('/').next().unwrap_or(name))
-            .collect();
-        let distinct = names
-            .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-            == names.len();
-        let target_labels = repositories
-            .iter()
-            .zip(names)
-            .map(|(repository, name)| {
-                (
-                    repository.clone(),
-                    if distinct {
-                        name.to_owned()
-                    } else {
-                        repository.clone()
-                    },
-                )
-            })
-            .collect();
-        super::SourceConnectionPresentation {
-            target_labels,
-            open_url,
-            open_label: Some("Open on GitHub".into()),
-            target_plural: Some("Repositories".into()),
-        }
-    }
-
-    fn configuration_summary(&self, config: &ConfigValues) -> Vec<SummaryPart> {
-        let repositories = Self::repositories(config);
-        let labels = strings(config.get("labels"));
-        let assignee = config
-            .get("assignee")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        let plain = |text: &str| SummaryPart {
-            text: text.into(),
-            emphasis: false,
-        };
-        let emphasis = |text: String| SummaryPart {
-            text,
-            emphasis: true,
-        };
-        let mut summary = vec![
-            plain("Imports open issues from "),
-            emphasis(if repositories.is_empty() {
-                "no repository yet".into()
-            } else {
-                repositories.join(", ")
-            }),
-        ];
-        if let Some((last, rest)) = labels.split_last() {
-            summary.push(plain(if rest.is_empty() {
-                " that have the label "
-            } else {
-                " that have the labels "
-            }));
-            summary.push(emphasis(if rest.is_empty() {
-                last.clone()
-            } else {
-                format!("{} and {last}", rest.join(", "))
-            }));
-        }
-        summary.push(plain(", assigned to "));
-        summary.push(emphasis(
-            if assignee.is_empty() {
-                "anyone"
-            } else {
-                assignee
-            }
-            .into(),
-        ));
-        summary.push(plain("."));
-        summary
-    }
-
-    fn validate(&self, config: &ConfigValues) -> Result<Vec<FieldIssue>, SourceError> {
+    fn validate_rules(config: &ConfigValues) -> Result<(), SourceError> {
         let mut issues = Vec::new();
         if let Some(assignee) = config.get("assignee").and_then(Value::as_str)
             && assignee != "@me"
@@ -753,50 +672,33 @@ impl Connector for GithubConnector {
                 ));
             }
         }
-        Ok(issues)
-    }
-
-    fn check_connection(&self, config: &ConfigValues) -> Result<ConnectionCheck, SourceError> {
-        if let Some(api) = &self.api
-            && api.needs_named_scope(configured_account(config))
-        {
-            let scoped = api
-                .with_account_if_unset(configured_account(config))
-                .for_workflow(self.gh_host()?)?;
-            return Self::using_api(self.api_url.clone(), scoped).check_connection(config);
+        if issues.is_empty() {
+            Ok(())
+        } else {
+            Err(SourceError::InvalidConfiguration(issues))
         }
-        let connection = self.user_connection(config)?;
-        let derived = Self::derived_configuration(
-            &super::github_integration::resolve_assignee(PROVIDER, config, &connection.account),
-            self.web_site.as_deref(),
-        );
-        Ok(ConnectionCheck {
-            connection,
-            derived,
-        })
     }
 
-    fn options(
+    fn picker_options(
         &self,
         field: &str,
         query: &str,
         config: &ConfigValues,
     ) -> Result<Vec<ChoiceOption>, SourceError> {
-        let needs_ambient_scope = match field {
+        let needs_credential = match field {
             "repositories" => true,
             "labels" => Self::repositories(config)
                 .iter()
-                .any(|r| ValueFormat::OwnerName.is_valid(r)),
+                .any(|name| ValueFormat::OwnerName.is_valid(name)),
             _ => false,
         };
         if let Some(api) = &self.api
-            && (api.needs_named_scope(configured_account(config))
-                || (needs_ambient_scope && api.credential_fingerprint().is_none()))
+            && needs_credential
+            && api.credential_fingerprint().is_none()
         {
-            let scoped = api
-                .with_account_if_unset(configured_account(config))
-                .for_workflow(self.gh_host()?)?;
-            return Self::using_api(self.api_url.clone(), scoped).options(field, query, config);
+            let scoped = api.for_workflow(self.gh_host()?)?;
+            return Self::using_api(self.api_url.clone(), scoped)
+                .picker_options(field, query, config);
         }
         let needle = query.to_lowercase();
         let mut options = Vec::new();
@@ -935,9 +837,14 @@ impl Connector for GithubConnector {
         Ok(options)
     }
 
-    fn discover(&self, request: DiscoveryRequest<'_>) -> Result<DiscoveryPage, SourceError> {
-        let repositories = Self::repositories(request.config);
-        let cursor = match request.cursor {
+    fn issue_page(
+        &self,
+        config: &ConfigValues,
+        page: Option<&str>,
+        size: usize,
+    ) -> Result<DiscoveryPage, SourceError> {
+        let repositories = Self::repositories(config);
+        let cursor = match page {
             Some(text) => Cursor::decode(text)?,
             None => Cursor::default(),
         };
@@ -955,13 +862,13 @@ impl Connector for GithubConnector {
                     "{}/repos/{}/issues?state=open&per_page={}",
                     self.api_url,
                     encode_path(repository),
-                    request.page_size.clamp(1, 100)
+                    size.clamp(1, 100)
                 );
-                if let Some(assignee) = request.config.get("assignee").and_then(Value::as_str) {
+                if let Some(assignee) = config.get("assignee").and_then(Value::as_str) {
                     url.push_str("&assignee=");
                     url.push_str(&encode_component(assignee));
                 }
-                let labels = strings(request.config.get("labels"));
+                let labels = strings(config.get("labels"));
                 if !labels.is_empty() {
                     url.push_str("&labels=");
                     url.push_str(
@@ -1039,26 +946,58 @@ impl Connector for GithubConnector {
         })
     }
 
-    fn fetch(
-        &self,
-        _config: &ConfigValues,
-        reference: &ExternalRef,
-    ) -> Result<ExternalIssue, SourceError> {
-        Ok(self.read_issue(reference)?.issue)
+    fn conversation_batch<'a>(
+        &'a self,
+        by: Asking<'a>,
+        mut batch: &'a [&'a ExternalRef],
+        empty: Vec<ExternalIdentity>,
+    ) -> Conversations<'a> {
+        let mut pending = Vec::new().into_iter();
+        let mut first_read = true;
+        let check_canceled = move || by.refresh.map_or(Ok(()), RefreshControl::check);
+        Box::new(std::iter::from_fn(move || {
+            if let Some(read) = pending.next() {
+                return Some(check_canceled().and(read));
+            }
+            let (issue, rest) = batch.split_first()?;
+            if let Err(error) = check_canceled() {
+                batch = rest;
+                return Some(Err(error));
+            }
+            if empty.contains(&issue.identity) {
+                batch = rest;
+                return Some(Ok(Conversation::default()));
+            }
+
+            // Stop on source-wide failures from the first real read before
+            // starting additional calls. Successes return in input order.
+            let workers = if first_read || self.api.is_none() {
+                1
+            } else {
+                CONVERSATION_WORKERS
+            };
+            first_read = false;
+            let (window, rest) = batch.split_at(workers.min(batch.len()));
+            batch = rest;
+            let read = |issue: &ExternalRef| {
+                check_canceled()?;
+                if empty.contains(&issue.identity) {
+                    Ok(Conversation::default())
+                } else {
+                    self.workflow(by)?
+                        .read_conversation(issue, by.refresh, window.len() == 1)
+                }
+            };
+            pending = conversation_window(window, read).into_iter();
+            pending.next().map(|read| check_canceled().and(read))
+        }))
     }
 
-    fn fetch_tracked(
+    fn read_conversation(
         &self,
-        _config: &ConfigValues,
         reference: &ExternalRef,
-    ) -> Result<FetchedIssue, SourceError> {
-        self.read_issue(reference)
-    }
-
-    fn conversation(
-        &self,
-        _config: &ConfigValues,
-        reference: &ExternalRef,
+        refresh: Option<&RefreshControl>,
+        parallel_lists: bool,
     ) -> Result<Conversation, SourceError> {
         self.check_issue_host(reference)?;
         let (repository, number) = split_locator(&reference.locator)?;
@@ -1070,10 +1009,10 @@ impl Connector for GithubConnector {
         );
         let comments_url = format!("{base}/comments?per_page=100");
         let events_url = format!("{base}/events?per_page=100");
-        let (comments_items, events_items) = if self.api.is_some() {
+        let (comments_items, events_items) = if parallel_lists && self.api.is_some() {
             let (comments_result, events_result) = std::thread::scope(|scope| {
-                let events = scope.spawn(|| self.all_pages(&events_url, &subject));
-                let comments = self.all_pages(&comments_url, &subject);
+                let events = scope.spawn(|| self.all_pages(&events_url, &subject, refresh));
+                let comments = self.all_pages(&comments_url, &subject, refresh);
                 let events = events.join().unwrap_or_else(|_| {
                     Err(SourceError::Unavailable(
                         "GitHub events request panicked".into(),
@@ -1084,8 +1023,8 @@ impl Connector for GithubConnector {
             (comments_result?, events_result?)
         } else {
             (
-                self.all_pages(&comments_url, &subject)?,
-                self.all_pages(&events_url, &subject)?,
+                self.all_pages(&comments_url, &subject, refresh)?,
+                self.all_pages(&events_url, &subject, refresh)?,
             )
         };
         let mut conversation = Conversation::default();
@@ -1100,51 +1039,12 @@ impl Connector for GithubConnector {
         Ok(conversation)
     }
 
-    fn empty_conversations(&self, references: &[&ExternalRef]) -> Vec<ExternalIdentity> {
-        self.probe_empty_conversations(references)
-            .unwrap_or_default()
-    }
-
-    fn repository_for_destination(&self, destination: &str) -> Option<String> {
+    fn repository_remote(&self, destination: &str) -> Option<String> {
         let host = site_host(self.web_site.as_deref()?);
         crate::project_remote::normalize_project_remote(&format!("{host}/{destination}"))
     }
 
-    // GitHub does not tell `Owner/Name` from `owner/name`.
-    fn same_destination(&self, a: &str, b: &str) -> bool {
-        a.eq_ignore_ascii_case(b)
-    }
-
-    fn publication(&self) -> Option<&dyn Publication> {
-        Some(self)
-    }
-}
-
-impl Publication for GithubConnector {
-    fn publish(
-        &self,
-        _config: &ConfigValues,
-        request: &PublishRequest,
-    ) -> Result<ExternalIssue, SourceError> {
-        self.create_issue(&request.destination, request, None)
-    }
-
-    fn publish_before(
-        &self,
-        _config: &ConfigValues,
-        request: &PublishRequest,
-        deadline: std::time::Instant,
-    ) -> Result<ExternalIssue, SourceError> {
-        check_publication_deadline(Some(deadline))?;
-        self.create_issue(&request.destination, request, Some(deadline))
-    }
-
-    fn locate(
-        &self,
-        _config: &ConfigValues,
-        destination: &str,
-        text: &str,
-    ) -> Result<ExternalIssue, SourceError> {
+    fn named_issue(&self, destination: &str, text: &str) -> Result<ExternalIssue, SourceError> {
         let number = issue_number_in(text, destination, self.web_site.as_deref())?;
         let url = format!(
             "{}/repos/{}/issues/{number}",
@@ -1165,9 +1065,8 @@ impl Publication for GithubConnector {
         Ok(issue)
     }
 
-    fn find_published(
+    fn publication_candidates(
         &self,
-        _config: &ConfigValues,
         search: &PublicationSearch,
     ) -> Result<PublicationCandidates, SourceError> {
         let destination = &search.request.destination;
@@ -1252,9 +1151,6 @@ impl Publication for GithubConnector {
             complete: reliable && url.is_none(),
         })
     }
-}
-
-impl GithubConnector {
     /// Derived answers also keep older saved settings usable before the first
     /// successful connection check under the new contract.
     fn derived_configuration(config: &ConfigValues, host: Option<&str>) -> DerivedConfiguration {
@@ -1422,13 +1318,21 @@ impl GithubConnector {
     }
 
     /// Every item of a paginated list, following `Link` headers that stay under the API.
-    fn all_pages(&self, first: &str, subject: &str) -> Result<Vec<Value>, SourceError> {
+    fn all_pages(
+        &self,
+        first: &str,
+        subject: &str,
+        refresh: Option<&RefreshControl>,
+    ) -> Result<Vec<Value>, SourceError> {
         let mut items = Vec::new();
         let mut url = Some(first.to_owned());
         for _ in 0..CONVERSATION_PAGES {
             let Some(current) = url.take() else {
                 return Ok(items);
             };
+            if let Some(refresh) = refresh {
+                refresh.check()?;
+            }
             let (page, next) = self.json(&current, subject)?;
             let Value::Array(array) = page else {
                 return Err(SourceError::Protocol("expected a list".into()));
@@ -1532,6 +1436,250 @@ pub(super) fn legacy_reference_partition(
     })
 }
 
+pub(super) fn connection_presentation(
+    site: &str,
+    config: &ConfigValues,
+) -> super::SourceConnectionPresentation {
+    let site = if site.is_empty() { "github.com" } else { site };
+    let open_url = url::Url::parse(&format!("https://{site}/"))
+        .ok()
+        .filter(|url| {
+            url.has_host()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.path() == "/"
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
+        .map(String::from);
+    let repositories = GithubSource::repositories(config);
+    let names: Vec<_> = repositories
+        .iter()
+        .map(|name| name.rsplit('/').next().unwrap_or(name))
+        .collect();
+    let distinct = names
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        == names.len();
+    let target_labels = repositories
+        .iter()
+        .zip(names)
+        .map(|(repository, name)| {
+            (
+                repository.clone(),
+                if distinct {
+                    name.to_owned()
+                } else {
+                    repository.clone()
+                },
+            )
+        })
+        .collect();
+    super::SourceConnectionPresentation {
+        target_labels,
+        open_url,
+        open_label: Some("Open on GitHub".into()),
+        target_plural: Some("Repositories".into()),
+    }
+}
+
+pub(super) fn configuration_summary(config: &ConfigValues) -> Vec<SummaryPart> {
+    let repositories = GithubSource::repositories(config);
+    let labels = strings(config.get("labels"));
+    let assignee = config
+        .get("assignee")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let plain = |text: &str| SummaryPart {
+        text: text.into(),
+        emphasis: false,
+    };
+    let emphasis = |text: String| SummaryPart {
+        text,
+        emphasis: true,
+    };
+    let mut summary = vec![
+        plain("Imports open issues from "),
+        emphasis(if repositories.is_empty() {
+            "no repository yet".into()
+        } else {
+            repositories.join(", ")
+        }),
+    ];
+    if let Some((last, rest)) = labels.split_last() {
+        summary.push(plain(if rest.is_empty() {
+            " that have the label "
+        } else {
+            " that have the labels "
+        }));
+        summary.push(emphasis(if rest.is_empty() {
+            last.clone()
+        } else {
+            format!("{} and {last}", rest.join(", "))
+        }));
+    }
+    summary.push(plain(", assigned to "));
+    summary.push(emphasis(
+        if assignee.is_empty() {
+            "anyone"
+        } else {
+            assignee
+        }
+        .into(),
+    ));
+    summary.push(plain("."));
+    summary
+}
+
+impl TicketSource for GithubSource {
+    fn facts(&self, settings: &ConfigValues) -> Facts {
+        let api_url = self.api_url_for(settings);
+        let site = url::Url::parse(&api_url).ok().as_ref().and_then(web_site);
+        let repository_host = site.as_deref().map(site_host).map(str::to_owned);
+        Facts {
+            description: SourceDescription {
+                descriptor: Self::descriptor(),
+                presentation: Self::presentation(&api_url),
+            },
+            site: site.map(|site| {
+                if site == "github.com" {
+                    String::new()
+                } else {
+                    site
+                }
+            }),
+            repository_host,
+        }
+    }
+
+    fn account(&self, by: Asking<'_>, saving: bool) -> Result<ConnectionCheck, SourceError> {
+        if saving {
+            Self::validate_rules(by.settings)?;
+        }
+        let source = self.workflow(by)?;
+        let connection = source.user_connection(by.settings)?;
+        let derived = Self::derived_configuration(
+            &super::github_integration::resolve_assignee(
+                PROVIDER,
+                by.settings,
+                &connection.account,
+            ),
+            source.web_site.as_deref(),
+        );
+        Ok(ConnectionCheck {
+            connection,
+            derived,
+        })
+    }
+
+    fn choices(
+        &self,
+        by: Asking<'_>,
+        field: &str,
+        typed: &str,
+    ) -> Result<Vec<ChoiceOption>, SourceError> {
+        self.workflow(by)?.picker_options(field, typed, by.settings)
+    }
+
+    fn list(
+        &self,
+        by: Asking<'_>,
+        page: Option<&str>,
+        size: usize,
+    ) -> Result<DiscoveryPage, SourceError> {
+        self.workflow(by)?.issue_page(by.settings, page, size)
+    }
+
+    fn get(&self, by: Asking<'_>, which: Which<'_>) -> Result<FetchedIssue, SourceError> {
+        let source = self.workflow(by)?;
+        match which {
+            Which::Known(issue) => source.read_issue(issue),
+            Which::Named { place, text } => source.named_issue(place, text).map(Into::into),
+        }
+    }
+
+    fn conversations<'a>(&'a self, by: Asking<'a>, of: &'a [&'a ExternalRef]) -> Conversations<'a> {
+        let mut batches = of.chunks(CONVERSATION_BATCH_SIZE);
+        let mut first_batch = true;
+        Box::new(
+            std::iter::from_fn(move || {
+                // Let the caller see the first batch before probing ahead.
+                let workers = if first_batch || self.api.is_none() {
+                    1
+                } else {
+                    CONVERSATION_WORKERS
+                };
+                first_batch = false;
+                let window: Vec<_> = batches.by_ref().take(workers).collect();
+                if window.is_empty() {
+                    return None;
+                }
+                let read = |batch: &[&ExternalRef]| {
+                    if let Some(refresh) = by.refresh {
+                        refresh.check()?;
+                    }
+                    Ok(self
+                        .workflow(by)
+                        .ok()
+                        .and_then(|source| source.probe_empty_conversations(batch))
+                        .unwrap_or_default())
+                };
+                let probes = conversation_window(&window, read);
+                Some(window.into_iter().zip(probes))
+            })
+            .flatten()
+            .flat_map(move |(batch, probe)| {
+                self.conversation_batch(by, batch, probe.unwrap_or_default())
+            }),
+        )
+    }
+
+    fn create(&self, by: Asking<'_>, new: New<'_>) -> Result<ExternalIssue, SourceError> {
+        check_publication_deadline(new.until)?;
+        self.workflow(by)?
+            .create_issue(&new.request.destination, new.request, new.until)
+    }
+
+    fn recent(
+        &self,
+        by: Asking<'_>,
+        lost: &PublicationSearch,
+    ) -> Result<PublicationCandidates, SourceError> {
+        self.workflow(by)?.publication_candidates(lost)
+    }
+}
+
+fn conversation_window<T: ?Sized + Sync, R: Send>(
+    window: &[&T],
+    read: impl Fn(&T) -> Result<R, SourceError> + Sync,
+) -> Vec<Result<R, SourceError>> {
+    let [first, rest @ ..] = window else {
+        return Vec::new();
+    };
+    if rest.is_empty() {
+        return vec![read(first)];
+    }
+    std::thread::scope(|scope| {
+        let read = &read;
+        let workers: Vec<_> = rest
+            .iter()
+            .map(|item| scope.spawn(move || read(item)))
+            .collect();
+        let initial = read(first);
+        std::iter::once(initial)
+            .chain(workers.into_iter().map(|worker| {
+                worker.join().unwrap_or_else(|_| {
+                    Err(SourceError::Unavailable(
+                        "GitHub conversation worker stopped".into(),
+                    ))
+                })
+            }))
+            .collect()
+    })
+}
+
 fn configured_account(config: &ConfigValues) -> Option<&str> {
     config
         .get("account")
@@ -1627,7 +1775,7 @@ pub(super) fn legacy_derived_configuration(
 ) -> Option<DerivedConfiguration> {
     (provider == PROVIDER).then(|| {
         let host = if site.is_empty() { "github.com" } else { site };
-        GithubConnector::derived_configuration(config, Some(host))
+        GithubSource::derived_configuration(config, Some(host))
     })
 }
 
@@ -1877,7 +2025,7 @@ canonical { __typename ... on Issue { databaseId number url repository { nameWit
 /// An issue named as canonical, or `None` for anything ticketd cannot track
 /// (a pull request, or a target the credential cannot read).
 fn canonical_reference(
-    connector: &GithubConnector,
+    adapter: &GithubSource,
     canonical: &Value,
 ) -> Option<(ExternalRef, Option<String>)> {
     if canonical.get("__typename").and_then(Value::as_str) != Some("Issue") {
@@ -1892,9 +2040,9 @@ fn canonical_reference(
         .map(str::to_owned);
     Some((
         ExternalRef {
-            identity: connector.issue_identity(id).ok()?,
+            identity: adapter.issue_identity(id).ok()?,
             locator: format!("{repository}#{number}"),
-            partition: partition_name(connector.web_site.as_deref(), repository),
+            partition: partition_name(adapter.web_site.as_deref(), repository),
         },
         url,
     ))
@@ -2060,7 +2208,7 @@ fn next_link(header: &str) -> Option<String> {
 /// Translates one item of GitHub's issues list. Pull requests, which that
 /// endpoint also returns, are not tickets and yield `None`.
 fn translate_issue(
-    connector: &GithubConnector,
+    adapter: &GithubSource,
     item: &Value,
     requested_repository: &str,
 ) -> Result<Option<ExternalIssue>, SourceError> {
@@ -2091,13 +2239,13 @@ fn translate_issue(
     let display = format!("{repository}#{number}");
     Ok(Some(ExternalIssue {
         reference: ExternalRef {
-            identity: connector.issue_identity(id)?,
+            identity: adapter.issue_identity(id)?,
             locator: display.clone(),
-            partition: partition_name(connector.web_site.as_deref(), repository),
+            partition: partition_name(adapter.web_site.as_deref(), repository),
         },
         display,
         url: text("html_url").unwrap_or_default().to_owned(),
-        repository: connector.repository_for_destination(repository),
+        repository: adapter.repository_remote(repository),
         title: title.to_owned(),
         body: text("body").unwrap_or_default().to_owned(),
         state,

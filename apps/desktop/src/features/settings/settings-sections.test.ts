@@ -26,6 +26,7 @@ test("the pages are the decided ones, each with a job line of its own", () => {
     "instructions",
     "automations",
     "ticket-sources",
+    "plugins",
     "source-control",
     "keyboard-shortcuts",
     "diagnostics",

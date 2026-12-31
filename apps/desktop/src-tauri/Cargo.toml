@@ -53,6 +53,7 @@ hex = "0.4"
 httparse = "1"
 percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
+ticketd-connectors.workspace = true
 ticketd-core.workspace = true
 ticketd-process.workspace = true
 ticketd-diagnostics.workspace = true
@@ -80,11 +81,12 @@ tempfile = "3"
 webkit2gtk = "2"
 
 [dev-dependencies]
+ticketd-connectors = { workspace = true, features = ["desktop-bindings"] }
 ticketd-test-support = { workspace = true, features = ["chat", "workspace"] }
 tauri = { workspace = true, features = ["test"] }
 zip.workspace = true
 # The host's sync tests run against the core's in-memory storage.
-ticketd-core = { workspace = true, features = ["desktop-bindings", "fake-remote", "test-template-db"] }
+ticketd-core = { workspace = true, features = ["desktop-bindings", "fake-remote", "test-connector-keys", "test-template-db"] }
 ticketd-chat-host = { workspace = true, features = ["desktop-bindings", "test-support"] }
 ts-rs.workspace = true
 tempfile = "3"

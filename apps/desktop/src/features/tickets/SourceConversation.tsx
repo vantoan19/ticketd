@@ -21,7 +21,7 @@ import { SourceLink } from "@/features/tickets/SourceLink";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 
 import { client } from "@/lib/api/client";
-import type { ConversationEntry, TicketSource } from "@/lib/api/client";
+import type { ConversationEntry, ExternalSource } from "@/lib/api/client";
 import { useNow } from "@/lib/use-now";
 import { relativeDateTime, formatDateTime, plural } from "@/lib/format";
 import { freshness } from "./ticket-source";
@@ -118,7 +118,7 @@ export function SourceConversation({
   revision,
   select,
 }: {
-  source: TicketSource;
+  source: ExternalSource;
   reference: string;
   revision: number;
   select: (reference: string | null) => void;

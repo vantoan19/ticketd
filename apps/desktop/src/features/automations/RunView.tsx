@@ -5,6 +5,11 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import { IconButton } from "@/components/ui/icon-button";
 import { ReturnCrumb } from "@/components/ui/list-header";
 import { conditionsLine } from "@/features/automations/automation-text";
@@ -13,6 +18,7 @@ import {
   reported,
   type ReportRead,
   type AutomationAgent,
+  type AutomationConnectorEffect,
   type AutomationRunDetail,
 } from "@/features/automations/client";
 import {
@@ -20,6 +26,7 @@ import {
   focusCard,
   stepCard,
 } from "@/features/automations/flow-cards";
+import { RunAgainReview } from "@/features/automations/RunAgainReview";
 import { RunCanvas } from "@/features/automations/RunCanvas";
 import { RunMark } from "@/features/automations/RunsList";
 import {
@@ -108,6 +115,7 @@ export function RunView({
   onClose,
   onBack,
   onOpenRun,
+  onEditAgent,
   onRead,
 }: {
   id: string;
@@ -121,6 +129,8 @@ export function RunView({
   /** Back to the Automation's runs. */
   onBack: () => void;
   onOpenRun: (id: string) => void;
+  /** Opens an agent's settings, offered where its step failed. */
+  onEditAgent?: ((agentId: string) => void) | undefined;
   /** How the reads this view makes by itself went. */
   onRead: ReportRead;
 }) {
@@ -140,8 +150,14 @@ export function RunView({
   /** The Chat of an agent step, open in place of the run. */
   const [chat, setChat] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<{
+    requestId: string;
+    effects: AutomationConnectorEffect[];
+  } | null>(null);
+  const pendingRunAgain = useRef<string | null>(null);
+  const runAgainButton = useRef<HTMLButtonElement>(null);
   /** What Stop or Run again last failed with, shown here until one works. */
-  const [failure, setFailure] = useState("");
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
   /** The step that last finished or failed while this was open, for a screen reader. */
   const [ended, setEnded] = useState("");
   const last = useRef<AutomationRunDetail | null>(null);
@@ -318,16 +334,33 @@ export function RunView({
     void action
       .then(
         (result) => {
-          setFailure("");
+          setFailure(null);
           done(result);
         },
-        (reason: unknown) =>
-          setFailure(
-            `${what} ${reason instanceof Error ? reason.message : String(reason)}`,
-          ),
+        (reason: unknown) => setFailure(describeFailure(reason, what)),
       )
       .finally(() => setBusy(false));
   };
+  const runAgain = (
+    requestId: string,
+    reviewed?: AutomationConnectorEffect[],
+  ) =>
+    act(
+      "run this Automation again",
+      automationsClient.runAgain(id, requestId, reviewed),
+      (again) => {
+        pendingRunAgain.current = null;
+        if ("connector_effects" in again) {
+          setReview({
+            requestId: crypto.randomUUID(),
+            effects: again.connector_effects,
+          });
+        } else {
+          setReview(null);
+          onOpenRun(again.id);
+        }
+      },
+    );
   const closeTimeline = () => {
     setTimeline(false);
     timelineToggle.current?.focus();
@@ -392,7 +425,7 @@ export function RunView({
                   disabled={busy}
                   onClick={() =>
                     act(
-                      "It could not be dismissed.",
+                      "dismiss the run",
                       automationsClient.dismissRun(id),
                       () => void load(),
                     )
@@ -408,7 +441,7 @@ export function RunView({
                   disabled={busy}
                   onClick={() =>
                     act(
-                      "The run could not be stopped.",
+                      "stop the run",
                       automationsClient.stopRun(id),
                       (loaded) => {
                         reads.current.applied = reads.current.started;
@@ -422,16 +455,14 @@ export function RunView({
                 </Button>
               ) : run.automation_deleted ? null : (
                 <Button
+                  ref={runAgainButton}
                   variant={run.needs_you ? "default" : "outline"}
                   size="sm"
                   disabled={busy}
-                  onClick={() =>
-                    act(
-                      "It could not be run again.",
-                      automationsClient.runAgain(id),
-                      (again) => onOpenRun(again.id),
-                    )
-                  }
+                  onClick={() => {
+                    pendingRunAgain.current ??= crypto.randomUUID();
+                    runAgain(pendingRunAgain.current);
+                  }}
                 >
                   <DesktopIcon name="RotateCcw" />
                   Run again
@@ -468,15 +499,18 @@ export function RunView({
       {run?.automation_deleted && !active && (
         <p className="run-note">Its Automation was deleted.</p>
       )}
-      {(failure || run?.chat_save?.kind === "failed") && (
+      {((failure && !review) || run?.chat_save?.kind === "failed") && (
         <div className="run-failure">
-          <Alert size="compact" tone="error">
-            <AlertDescription>
-              {failure ||
-                (run?.chat_save?.kind === "failed" &&
-                  `Chat storage failed. ${run.chat_save.detail}`)}
-            </AlertDescription>
-          </Alert>
+          {failure && !review && (
+            <FailureAlert failure={failure} size="compact" />
+          )}
+          {run?.chat_save?.kind === "failed" && (
+            <Alert size="compact" tone="error">
+              <AlertDescription>
+                Chat storage failed. {run.chat_save.detail}
+              </AlertDescription>
+            </Alert>
+          )}
         </div>
       )}
       {/* A live region and no more: focus stays where the person left it. */}
@@ -508,11 +542,21 @@ export function RunView({
                 focusCard(id);
               }}
               onOpenChat={openChat}
+              onEditAgent={onEditAgent}
               onClose={closeTimeline}
             />
           )}
         </div>
       )}
+      <RunAgainReview
+        automationName={run?.definition.name.trim() || automationName}
+        effects={review?.effects ?? null}
+        busy={busy}
+        onClose={() => setReview(null)}
+        onRunAgain={() => review && runAgain(review.requestId, review.effects)}
+        returnFocus={runAgainButton}
+        failure={failure}
+      />
     </section>
   );
 }

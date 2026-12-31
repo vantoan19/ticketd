@@ -28,6 +28,11 @@ import {
 import "./patterns.css";
 
 type Shown = StatusLineMessage & { id: number; failedAction?: string };
+type Lines = { foreground: Shown | null; background: Shown[] };
+
+function visibleLine(lines: Lines) {
+  return lines.foreground ?? lines.background[0] ?? null;
+}
 
 /** Shares the prompt's position with the panes in this window. */
 export function StatusLineBoundary({ children }: { children: ReactNode }) {
@@ -44,8 +49,9 @@ export function StatusLineBoundary({ children }: { children: ReactNode }) {
  * The pane's status line: the one transient surface (DESIGN.md section 12).
  * Wrap a pane's content in a region; the line floats 8px above the bottom
  * edge of the region's parent element, centred, 40px tall, at most 480px
- * wide. One message at a time, the newest replaces the last; 4s, 10s with
- * Undo, failures until dismissed; hover or focus pauses the clock.
+ * wide. The newest foreground message replaces the last. Distinct background
+ * warnings wait until the foreground clears. Outcomes last 4s, 10s with
+ * Undo, failures until dismissed. Hover or focus pauses the clock.
  */
 export function StatusLineRegion({
   children,
@@ -58,41 +64,57 @@ export function StatusLineRegion({
   /** Keep actions within a modal pane's focus trap. Its parent positions the line. */
   inside?: boolean;
 }) {
-  const [shown, setShown] = useState<Shown | null>(null);
+  const [lines, setLines] = useState<Lines>({
+    foreground: null,
+    background: [],
+  });
+  const shown = visibleLine(lines);
   const [inset, setInset] = useState(0);
   const [clear, setClear] = useState<HTMLElement | null>(null);
   const counter = useRef(0);
+  const seenBackgroundKeys = useRef(new Set<string>());
   const deferred = useRef<{ id: number; cancel: () => void } | null>(null);
   const queued = useRef<Shown | null>(null);
   const anchor = useRef<HTMLSpanElement>(null);
-  const dismiss = useCallback(() => {
-    deferred.current?.cancel();
-    deferred.current = null;
-    queued.current = null;
-    setShown(null);
-  }, []);
   // A line closes only itself: an action that posts its own outcome (Retry
   // that succeeds with "… · Undo") must not be closed by the line it replaced.
-  const dismissLine = useCallback((id: number) => {
+  const dismissLine = useCallback((id?: number) => {
     if (queued.current?.id === id) queued.current = null;
     let next: Shown | null = null;
-    if (deferred.current?.id === id) {
+    if (deferred.current && (id === undefined || deferred.current.id === id)) {
       deferred.current.cancel();
       deferred.current = null;
-      next = queued.current;
+      if (id !== undefined) next = queued.current;
       queued.current = null;
     }
-    setShown((current) => (current?.id === id ? next : current));
+    setLines((current) => {
+      const target = id ?? visibleLine(current)?.id;
+      if (target === undefined) return current;
+      if (current.foreground?.id === target)
+        return { ...current, foreground: next };
+      if (current.background.some((line) => line.id === target))
+        return {
+          ...current,
+          background: current.background.filter((line) => line.id !== target),
+        };
+      return current;
+    });
   }, []);
+  const dismiss = useCallback(() => dismissLine(), [dismissLine]);
   const show = useCallback(
     (message: StatusLineMessage, retry?: { id: number; action: string }) => {
+      if (typeof message.whenIdle === "object") {
+        const { key } = message.whenIdle;
+        if (seenBackgroundKeys.current.has(key)) return;
+        seenBackgroundKeys.current.add(key);
+      }
       const id = ++counter.current;
       const next: Shown = {
         ...message,
         id,
         ...(retry && { failedAction: retry.action }),
       };
-      if (deferred.current && !retry) {
+      if (deferred.current && !retry && !message.whenIdle) {
         // Keep the pending send reachable while other views report their actions.
         if (message.deferred) message.deferred.cancel();
         else queued.current = next;
@@ -100,9 +122,12 @@ export function StatusLineRegion({
       }
       if (message.deferred && !retry)
         deferred.current = { id, cancel: message.deferred.cancel };
-      setShown((current) =>
-        retry && current?.id !== retry.id ? current : next,
-      );
+      setLines((current) => {
+        if (retry && visibleLine(current)?.id !== retry.id) return current;
+        if (message.whenIdle)
+          return { ...current, background: [...current.background, next] };
+        return { ...current, foreground: next };
+      });
       return () => dismissLine(id);
     },
     [dismissLine],
@@ -430,9 +455,18 @@ function FloatingLine({
           <StatusDot tone={error ? "attention" : "neutral"} size={10} />
         )}
       </span>
-      <span className="ui-status-line-message">{shown.message}</span>
+      <span
+        className="ui-status-line-message"
+        style={shown.wrap ? { whiteSpace: "normal" } : undefined}
+      >
+        {shown.message}
+      </span>
       {shown.details && (
-        <FailureDetails details={shown.details} variant="popover" />
+        <FailureDetails
+          details={shown.details}
+          variant="popover"
+          {...(shown.wrap && { popoverAnchor: lineRef })}
+        />
       )}
       {action && (
         <Button

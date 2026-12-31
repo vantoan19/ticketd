@@ -1,3 +1,4 @@
+import { AgentConnectors } from "./AgentConnectors";
 import { useHarnessCatalogState } from "@/features/chats/harness-catalog";
 import {
   useId,
@@ -184,7 +185,7 @@ export function AgentForm({
   onSave,
   onDelete,
 }: {
-  agent: AutomationAgentSettings & { used_by?: readonly string[] };
+  agent: AutomationAgentSettings & { id?: string; used_by?: readonly string[] };
   expanded: boolean;
   single: boolean;
   /** `sheet` buffers edits behind an explicit F2 hairline footer (`[Cancel] [Save]`). */
@@ -630,6 +631,13 @@ export function AgentForm({
               <p className="auto-agent-hint">{reach.tool_note}</p>
             )}
           </div>
+          {agent.id && !isSheet && (
+            <AgentConnectors
+              key={agent.id}
+              agentId={agent.id}
+              agentName={title}
+            />
+          )}
           <div className="auto-agent-field">
             <span className="auto-agent-label">
               Limits

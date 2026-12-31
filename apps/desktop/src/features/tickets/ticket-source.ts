@@ -4,7 +4,7 @@ import type {
   Project,
   ProjectStatusColumn,
   Ticket,
-  TicketSource,
+  ExternalSource,
 } from "@/lib/api/client";
 import type { SourceEntry } from "@/lib/api/sources";
 import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
@@ -27,8 +27,8 @@ export function attribution(
   agent: string,
   sources: readonly SourceEntry[],
 ): string {
-  const source = sources.find(({ connector }) => connector.provider === agent);
-  return source ? `Changed on ${source.connector.name}` : agent;
+  const entry = sources.find(({ source }) => source.provider === agent);
+  return entry ? `Changed on ${entry.source.name}` : agent;
 }
 
 /**
@@ -57,7 +57,7 @@ export function ticketStatusOptions(
 }
 
 /** The source of a ticket the provider currently owns; null for local tickets. */
-export function externalSource(ticket: Ticket): TicketSource | null;
+export function externalSource(ticket: Ticket): ExternalSource | null;
 export function externalSource(
   ticket: BrowseTicket,
 ): NonNullable<BrowseTicket["source"]> | null;
@@ -67,7 +67,7 @@ export function externalSource(ticket: BrowseTicket) {
 
 /** A formatted place can be shown separately. Otherwise show the issue's full reference. */
 export function sourceReference(
-  source: Pick<TicketSource, "place_label" | "place" | "number" | "display">,
+  source: Pick<ExternalSource, "place_label" | "place" | "number" | "display">,
 ): {
   place?: string;
   label: string;
@@ -79,13 +79,15 @@ export function sourceReference(
 }
 
 /** Where the issue lives, from the provider's presentation. */
-export function sourceLocation(source: TicketSource): string {
+export function sourceLocation(source: ExternalSource): string {
   const { place, label } = sourceReference(source);
   return place ? `${place} ${label}` : label;
 }
 
 /** An unavailable ticket without a working local route has no retry action. */
-export function connectionUnavailableText(source: TicketSource): string | null {
+export function connectionUnavailableText(
+  source: ExternalSource,
+): string | null {
   switch (source.unavailable?.code) {
     case "connection_removed":
       return "Connection removed";
@@ -97,7 +99,7 @@ export function connectionUnavailableText(source: TicketSource): string | null {
 }
 
 /** The source state and the tone of its dot in the description header. */
-export function sourceState(source: TicketSource): {
+export function sourceState(source: ExternalSource): {
   text: string;
   tone: "positive" | "attention" | null;
 } {
@@ -143,14 +145,14 @@ export function ago(iso: string, now = Date.now()): string | null {
 }
 
 /** "Synced 4 min ago", or that the ticket has not been confirmed yet. */
-export function freshness(source: TicketSource, now = Date.now()): string {
+export function freshness(source: ExternalSource, now = Date.now()): string {
   if (!source.last_refreshed_at) return "Not synced yet";
   return `Synced ${ago(source.last_refreshed_at, now) ?? source.last_refreshed_at}`;
 }
 
 /** Whether the source cannot be read, and what to say about it. Never implies completion. */
 export function unavailableNotice(
-  source: TicketSource,
+  source: ExternalSource,
   now = Date.now(),
 ): { title: string; detail: string; since: string; canRetry?: false } | null {
   const unavailable = source.unavailable;

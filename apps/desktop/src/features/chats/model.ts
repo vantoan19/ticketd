@@ -17,6 +17,10 @@ import type {
   ItemOf,
   ViewResponse,
 } from "@/features/chats/client";
+import {
+  connectorProblem,
+  connectorProblemCounts,
+} from "@/features/chats/connector-steps";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
 import { needsYou } from "@/features/chats/chat-status";
 import { scopeIsPath } from "@/features/chats/scope-path";
@@ -173,6 +177,7 @@ const TICKETD_VERBS: Record<
   change: ["Changing", "Changed", "Change"],
   set: ["Setting", "Set", "Set"],
   post: ["Posting", "Posted", "Post"],
+  comment: ["Commenting", "Commented", "Comment"],
   add: ["Adding", "Added", "Add"],
   move: ["Moving", "Moved", "Move"],
   restore: ["Restoring", "Restored", "Restore"],
@@ -262,8 +267,16 @@ export const partsText = (parts: StepWords["parts"]) =>
     .join(" ")
     .replace(/ ,/g, ",");
 
+/** What a connector call does, without its service: "Comment on MOR-128". */
+export function connectorAction(call: TicketdCall, tense: 1 | 2 = 2): string {
+  const words =
+    call.words.at(-2)?.text === "in" ? call.words.slice(0, -2) : call.words;
+  return partsText(ticketdParts([{ ...call, words }], tense));
+}
+
 const OUTCOME_WORDS = {
   failed: "Failed",
+  blocked: "Blocked",
   declined: "Declined",
   not_finished: "Not finished",
   unknown: "Not confirmed",
@@ -480,7 +493,9 @@ export function stepWords(
       ? { text: "Timed out", outcome: true }
       : state in OUTCOME_WORDS
         ? {
-            text: OUTCOME_WORDS[state as keyof typeof OUTCOME_WORDS],
+            text:
+              connectorProblem(step)?.outcome ??
+              OUTCOME_WORDS[state as keyof typeof OUTCOME_WORDS],
             outcome: true,
           }
         : state === "done" && step.no_matches
@@ -803,6 +818,7 @@ export type SubAgentWords =
 
 const PROBLEM_COUNTS = [
   ["failed", "failed"],
+  ["blocked", "blocked"],
   ["declined", "declined"],
   ["not_finished", "not finished"],
   ["unknown", "not confirmed"],
@@ -1024,6 +1040,13 @@ export function workedFor(
   return Math.max(0, now - from - waitedIn(items, from, now));
 }
 
+function savedConnectorStep(item: TranscriptItem): boolean {
+  return (
+    item.kind === "steps" &&
+    item.steps.some((step) => step.ticketd?.[0]?.receipt)
+  );
+}
+
 type StreamingTurnsCache = {
   root: TranscriptItem[];
   items: TranscriptItem[];
@@ -1133,12 +1156,14 @@ export function turns(
     if (item.kind === "turn") timings.set(item.turn_id, item);
   const parts: (TranscriptPart | Segment)[] = [];
   let open: Segment | undefined;
+  const segmentsByTurn = new Map<string, Segment>();
   for (const item of items) {
     if (item.kind === "turn") {
       // A turn the person did not start has no message to open it: it opens its own segment, even before its first row.
       if (item.origin && open?.turnId !== item.turn_id) {
         open = { steer: false, members: [], turnId: item.turn_id };
         parts.push(open);
+        segmentsByTurn.set(item.turn_id, open);
       }
       continue;
     }
@@ -1158,17 +1183,28 @@ export function turns(
           ...(turnId && { turnId }),
         };
         parts.push(open);
+        if (turnId) segmentsByTurn.set(turnId, open);
       }
       continue;
     }
     const turnId = item.turn_id ?? undefined;
+    // A broker completion can arrive after another Turn starts. The saved
+    // receipt still belongs to the Turn that made the call.
+    const callingSegment = turnId ? segmentsByTurn.get(turnId) : undefined;
+    if (callingSegment && callingSegment !== open && savedConnectorStep(item)) {
+      callingSegment.members.push(item);
+      continue;
+    }
     if (open && turnId && open.turnId && open.turnId !== turnId)
       open = undefined;
     if (!open) {
       open = { steer: false, members: [], ...(turnId && { turnId }) };
       parts.push(open);
     }
-    if (turnId && !open.turnId) open.turnId = turnId;
+    if (turnId) {
+      open.turnId ??= turnId;
+      segmentsByTurn.set(turnId, open);
+    }
     open.members.push(item);
   }
   const last = lastOf(parts, (part) => !("kind" in part));
@@ -1256,10 +1292,13 @@ export function turns(
           step.kind === "create" ||
           step.kind === "delete"),
     );
-    // The final response is the last one, unless steps follow it.
+    // A broker result may finish after the harness has sent its final response.
+    // That result still goes in the Steps and receipt for the same reply.
     const lastWork = lastOf(
       rows,
-      (row) => row.kind === "step" || row.kind === "response",
+      (row) =>
+        row.kind === "response" ||
+        (row.kind === "step" && !row.step.ticketd?.[0]?.receipt),
     );
     const final =
       !ongoing && lastWork?.kind === "response" ? lastWork.item : undefined;
@@ -1293,9 +1332,12 @@ export function turns(
       // A count already said by the row's own outcome is not said again.
       if (state === "failed" && words === TURN_WORDS.failed) return [];
       if (state === "unknown" && unconfirmed) return [];
-      const n = steps.filter((step) => step.state === state).length;
+      const n = steps.filter(
+        (step) => step.state === state && !connectorProblem(step),
+      ).length;
       return n ? [`${n} ${word}`] : [];
     });
+    counts.push(...connectorProblemCounts(steps));
     const summaryCounts = counts.filter((text) => !text.endsWith(" failed"));
     const timed =
       started !== undefined && ended !== undefined && ended >= started;
@@ -1852,6 +1894,7 @@ export function isPlainApproval(request: PendingRequest) {
   return (
     request.request === "approval" &&
     !request.ticketd?.length &&
+    !request.connector_approval &&
     !request.owner &&
     request.options.length <= 3 &&
     splitApprovalOptions(

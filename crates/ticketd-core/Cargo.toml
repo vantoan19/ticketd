@@ -22,13 +22,15 @@ percent-encoding = "2.3"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 directories = "6"
 fs2 = "0.4"
+rmcp = { version = "=3.17.0", default-features = false, features = ["client", "transport-async-rw"] }
 rusqlite = { version = "0.37", features = ["bundled", "backup", "blob", "functions", "serialize"] }
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+jsonschema = { version = "=0.68.0", default-features = false }
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 schemars = "1.2.3"
-tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "rt-multi-thread", "sync", "time"] }
 thiserror = "2"
 tracing.workspace = true
 tempfile = "3"
@@ -48,6 +50,8 @@ ts-rs = { workspace = true, optional = true }
 desktop-bindings = ["dep:ts-rs", "ticketd-source-sdk/desktop-bindings"]
 # Gives every new Workspace the device code KQ. For tests only: see src/device.rs.
 test-device-code = []
+# Installs a memory keychain only for an explicitly opened synthetic session.
+test-connector-keys = []
 # Builds the in-memory storage that sync tests run against. For tests only.
 fake-remote = []
 # Adds `Workspace::open_with_lock_waits`. For tests only; changes no default.
@@ -68,7 +72,7 @@ perf-lab = []
 [dev-dependencies]
 ticketd-test-support = { workspace = true, features = ["source", "workspace"] }
 # Turns the fixed device code and the fake storage on for this crate's own tests.
-ticketd-core = { path = ".", features = ["test-device-code", "fake-remote", "test-lock-waits", "test-schema", "test-restore-sync", "test-template-db"] }
+ticketd-core = { path = ".", features = ["test-device-code", "fake-remote", "test-lock-waits", "test-schema", "test-restore-sync", "test-template-db", "test-connector-keys"] }
 rusqlite = { version = "0.37", features = ["hooks", "trace"] }
 serde_json = "1"
 tempfile = "3"
@@ -82,6 +86,7 @@ fs-id = "1.0.0"
 sysinfo = { version = "=0.40.4", default-features = false, features = ["system"] }
 windows = { version = "0.62.2", features = ["Win32_System_Threading"] }
 keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
+win-pipes-sys = "=0.1.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { version = "0.31.3", default-features = false, features = ["fs"] }

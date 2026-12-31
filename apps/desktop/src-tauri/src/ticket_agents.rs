@@ -731,6 +731,8 @@ fn requests<'a>(
         let slot = match interaction.kind {
             ChatInteractionKind::Approval => &mut pending.approval,
             ChatInteractionKind::Question => &mut pending.question,
+            // The Chat displays the exact input and warnings before the decision.
+            ChatInteractionKind::ConnectorApproval => continue,
         };
         slot.get_or_insert_with(|| RequestView {
             id: interaction.id.clone(),

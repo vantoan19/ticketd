@@ -171,6 +171,24 @@
   background: var(--background);
   box-shadow: none;
 }
+/* Connectors: one row each, its tools under it. */
+.agent-connectors-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.agent-connectors-head > .auto-agent-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-connectors-head > .ui-button {
+  margin-block: -5px;
+}
+.auto-agent-field:has(> .agent-connectors-head) {
+  gap: 12px;
+  margin-top: 32px;
+}
 /* A tool or a limit: one line, the note wrapping before the name does. */
 .auto-agent-tool {
   display: grid;
@@ -201,6 +219,95 @@
 }
 .auto-agent-tool .ui-input {
   height: 28px;
+}
+.agent-connector + .agent-connector {
+  border-top: 1px solid var(--hairline);
+}
+.agent-connector-row {
+  position: relative;
+}
+.agent-connector-row .auto-agent-tool-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The plugin mark sets its own size inline, so the cap sizes it. */
+.agent-connector-row .auto-agent-tool-title > svg:first-child {
+  flex: none;
+  width: 16px;
+  max-width: 16px;
+  height: 16px;
+  max-height: 16px;
+}
+/* Its button opens the whole row. */
+.agent-connector-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+}
+.agent-connector-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.agent-connector-row:has(.agent-connector-open:hover) {
+  background: var(--hover);
+}
+.agent-connector-open:focus-visible {
+  outline: 0;
+}
+.agent-connector-row:has(.agent-connector-open:focus-visible) {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
+  border-radius: var(--radius-segment);
+}
+.agent-connector:first-child > .agent-connector-row {
+  border-start-start-radius: var(--radius-panel);
+  border-start-end-radius: var(--radius-panel);
+}
+.agent-connector-open > .lucide-chevron-down {
+  flex: none;
+  transition: transform var(--dur-enter) var(--ease-out);
+}
+.agent-connector[data-open] .agent-connector-open > .lucide-chevron-down {
+  transform: rotate(180deg);
+}
+.agent-connector-row [data-slot="status-label"] {
+  font-size: inherit;
+  line-height: inherit;
+  white-space: normal;
+}
+.agent-connector-row > .auto-agent-tool-control {
+  position: relative;
+  z-index: 1;
+  gap: 4px;
+  margin-right: -4px;
+}
+.agent-connector-row .auto-agent-tool-desc:has([data-slot="status-label"]) {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 2px;
+}
+.agent-connector-tools {
+  padding-bottom: 8px;
+}
+.agent-connector-tools .auto-agent-tool {
+  min-height: 36px;
+  padding-block: 4px;
+  border-top: 0;
+}
+.agent-connector-tools .auto-agent-tool-title {
+  min-width: 0;
+  padding-left: 24px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
 }
 .auto-agent-column .settings-list-footer {
   padding: 8px 12px;
@@ -272,6 +379,9 @@
   .auto-agent-tool-control {
     grid-row: 1 / 3;
     grid-column: 2;
+  }
+  .agent-connector .auto-agent-tool-desc {
+    padding-left: 24px;
   }
 }
 
@@ -1666,4 +1776,39 @@
     right: 16px;
     bottom: 12px;
   }
+}
+
+/* Run again: what the earlier run did, one change per row. */
+.ui-card.run-again-receipt {
+  border-radius: var(--radius-card);
+}
+.run-again-receipt-head,
+.run-again-receipt-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 6px 12px;
+}
+.run-again-receipt-head {
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
+.run-again-receipt-row + .run-again-receipt-row {
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+.run-again-receipt-head > svg {
+  color: var(--icon-foreground);
+}
+.run-again-receipt-row > svg {
+  flex: none;
+  width: 16px;
+  max-width: 16px;
+  height: 16px;
+  max-height: 16px;
+}
+.run-again-receipt-row[data-unconfirmed] > span {
+  color: var(--muted-foreground);
+}
+.run-again-receipt-row[data-unconfirmed] > svg {
+  opacity: 0.55;
 }

@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { changesClient } from "@/lib/api/changes";
 
 /** Internal gate ensuring reads start after the token check they depend on. */
@@ -148,5 +149,32 @@ export function pollWorkspaceChanges(
     async catchUp() {
       await read();
     },
+  };
+}
+
+/** A process-local native change has no Workspace token of its own. */
+export function watchConnectorDirectory(onChange: () => void): () => void {
+  if (!("__TAURI_INTERNALS__" in window)) return () => {};
+  let stopped = false;
+  let unlisten: (() => void) | undefined;
+  async function start() {
+    const stop = await listen<unknown>(
+      "workspace-read-changed",
+      ({ payload }) => {
+        if (!stopped && payload === "connector-directory") onChange();
+      },
+    );
+    if (typeof stop !== "function") return;
+    if (stopped) stop();
+    else {
+      unlisten = stop;
+      // Catch a completion that arrived before registration answered.
+      onChange();
+    }
+  }
+  void start().catch(() => {});
+  return () => {
+    stopped = true;
+    unlisten?.();
   };
 }

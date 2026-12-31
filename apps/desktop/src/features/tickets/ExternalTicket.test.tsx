@@ -14,7 +14,7 @@ import { preloadAllLazyViews } from "@/app/lazy-view";
 import {
   type ConversationEntry,
   type Ticket,
-  type TicketSource,
+  type ExternalSource,
 } from "@/lib/api/client";
 import type { RefreshReport, SourceEntry } from "@/lib/api/sources";
 import { SourceFilter } from "./SourceFilter";
@@ -50,7 +50,7 @@ afterEach(() => {
   opener.openUrl.mockClear();
 });
 
-const source = (overrides: Partial<TicketSource> = {}): TicketSource => ({
+const source = (overrides: Partial<ExternalSource> = {}): ExternalSource => ({
   provider: "github",
   provider_name: "GitHub",
   place: "acme/api",
@@ -500,7 +500,7 @@ test.each([
   async ({ desk2Saved, expected }) => {
     const entries: SourceEntry[] = [
       {
-        connector: {
+        source: {
           provider: "desk",
           name: "Desk Studio",
           contract_version: 1,
@@ -516,7 +516,7 @@ test.each([
         },
       },
       {
-        connector: {
+        source: {
           provider: "desk-2",
           name: "Desk Two",
           contract_version: 1,

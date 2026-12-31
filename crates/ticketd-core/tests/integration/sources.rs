@@ -1,6 +1,6 @@
 //! Source configuration through the workspace workflow boundary, using a
-//! controllable fake connector instead of any provider transport.
-// Clippy exempts #[test] functions but not the fake connector and fixture helpers they
+//! controllable fake adapter instead of any provider transport.
+// Clippy exempts #[test] functions but not the fake adapter and fixture helpers they
 // share; those unwrap so a broken setup fails the test loudly.
 #![allow(clippy::unwrap_used)]
 
@@ -31,7 +31,7 @@ fn values(value: Value) -> ConfigValues {
 fn setup() -> (FakeSource, Engine) {
     let fake = FakeSource::default();
     let mut engine = Engine::new();
-    engine.register(Box::new(fake.clone())).unwrap();
+    engine.register_source(Box::new(fake.clone())).unwrap();
     (fake, engine)
 }
 
@@ -172,7 +172,7 @@ fn a_required_credential_is_checked_by_the_registered_source_schema() {
     let fake = FakeSource::default();
     fake.0.lock().unwrap().extra_fields = schema.fields;
     let mut engine = Engine::new();
-    engine.register(Box::new(fake)).unwrap();
+    engine.register_source(Box::new(fake)).unwrap();
     let mut config = values(json!({"repositories": ["o/r"]}));
     let error = engine.validate("fake", &config).unwrap_err();
     assert!(error.to_string().contains("api_key is required"));
@@ -282,7 +282,7 @@ fn a_large_preview_lists_a_page_and_says_the_count_is_partial() {
 }
 
 #[test]
-fn provider_failures_surface_and_a_looping_connector_is_stopped() {
+fn provider_failures_surface_and_a_looping_adapter_is_stopped() {
     let (fake, engine) = setup();
     let config = values(json!({"repositories": ["o/r"]}));
 
@@ -338,13 +338,13 @@ fn the_engine_visitor_can_stop_early_and_foreign_identities_are_rejected() {
 }
 
 #[test]
-fn a_connector_with_another_contract_version_is_refused() {
+fn a_adapter_with_another_contract_version_is_refused() {
     let fake = FakeSource::default();
     fake.0.lock().unwrap().version = Some(CONTRACT_VERSION + 1);
     let mut engine = Engine::new();
-    let error = engine.register(Box::new(fake)).unwrap_err();
+    let error = engine.register_source(Box::new(fake)).unwrap_err();
     assert_eq!(error.code(), "incompatible_contract");
-    assert!(engine.connectors().is_empty());
+    assert!(engine.descriptors().is_empty());
     assert_eq!(
         engine
             .preview("fake", &ConfigValues::new())
@@ -497,4 +497,243 @@ fn version_twentyone_workspaces_gain_the_source_table_on_open() {
         .save_source(&engine, "fake", &values(json!({"repositories": ["o/a"]})))
         .unwrap();
     assert_eq!(workspace.saved_sources().unwrap().len(), 1);
+}
+
+mod ticket_source {
+    use super::{discovery_page, issue, values, workspace};
+    use serde_json::json;
+    use ticketd_core::source::{
+        Asking, CONTRACT_VERSION, Capability, ChoiceOption, ConfigValues, ConnectionCheck,
+        ConnectionInfo, Conversation, ConversationEntry, Conversations, DerivedConfiguration,
+        DestinationRules, DiscoveryPage, Engine, ExternalComment, ExternalIssue, ExternalRef,
+        Facts, FetchedIssue, New, PublicationCandidates, PublicationSearch, PublishOptions,
+        RefreshOptions, SourceDescription, SourceDescriptor, SourceError, TicketSource, Which,
+    };
+
+    enum Script {
+        Private,
+        Public,
+        Draft,
+    }
+
+    impl TicketSource for Script {
+        fn facts(&self, settings: &ConfigValues) -> Facts {
+            assert!(!settings.contains_key("token"));
+            let mut fields =
+                vec![json!({"type":"text", "key":"team", "label":"Team", "required":true})];
+            if matches!(self, Self::Private) {
+                fields.push(
+                    json!({"type":"secret", "key":"token", "label":"Token", "required":true}),
+                );
+            }
+            if matches!(self, Self::Draft) {
+                fields.extend([
+                    json!({"type":"text", "key":"region", "label":"Region"}),
+                    json!({"type":"text", "key":"address", "label":"Address", "show_if":"team"}),
+                    json!({"type":"multi_select", "key":"boards", "label":"Boards", "max_items":5,
+                           "options":{"source":"dynamic", "depends_on":["region"]}}),
+                ]);
+            }
+            Facts {
+                description: SourceDescription {
+                    descriptor: SourceDescriptor {
+                        provider: "fake".into(),
+                        name: "Example".into(),
+                        contract_version: CONTRACT_VERSION,
+                        capabilities: vec![
+                            Capability::Discover,
+                            Capability::Fetch,
+                            Capability::Comments,
+                            Capability::Publish,
+                        ],
+                        schema: serde_json::from_value(json!({"fields":fields})).unwrap(),
+                    },
+                    presentation: Default::default(),
+                },
+                site: None,
+                repository_host: None,
+            }
+        }
+
+        fn account(&self, by: Asking<'_>, saving: bool) -> Result<ConnectionCheck, SourceError> {
+            if matches!(self, Self::Private) {
+                assert!(saving);
+            }
+            assert!(!by.connection.settings.contains_key("token"));
+            if matches!(self, Self::Draft) {
+                assert!(!saving);
+                assert_eq!(by.settings, &values(json!({"region":"west"})));
+                assert_eq!(&by.connection.settings, by.settings);
+            } else {
+                assert_eq!(by.settings, &values(json!({"team":"west"})));
+            }
+            if matches!(self, Self::Private) {
+                assert_eq!(by.connection.keys()?["token"].expose(), "test key");
+            }
+            Ok(ConnectionCheck {
+                connection: ConnectionInfo {
+                    account: "tester".into(),
+                    account_id: None,
+                    site: String::new(),
+                    tracker_time: None,
+                    publication_requires_tracker_time: false,
+                },
+                derived: DerivedConfiguration {
+                    partitions: vec!["o/r".into()],
+                    publication: DestinationRules {
+                        destinations: vec!["o/r".into()],
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            })
+        }
+
+        fn choices(
+            &self,
+            by: Asking<'_>,
+            _: &str,
+            _: &str,
+        ) -> Result<Vec<ChoiceOption>, SourceError> {
+            assert_eq!(by.settings, &values(json!({"region":"west"})));
+            assert_eq!(&by.connection.settings, by.settings);
+            Ok(Vec::new())
+        }
+
+        fn list(
+            &self,
+            by: Asking<'_>,
+            page: Option<&str>,
+            _: usize,
+        ) -> Result<DiscoveryPage, SourceError> {
+            assert_eq!(by.settings, &values(json!({"team":"west"})));
+            if matches!(self, Self::Private) {
+                assert_eq!(by.connection.keys()?["token"].expose(), "test key");
+            }
+            Ok(match page {
+                None => discovery_page(vec![issue(1)], Some("more".into())),
+                Some("more") => discovery_page(vec![issue(1), issue(2)], None),
+                _ => return Err(SourceError::Protocol("unknown page".into())),
+            })
+        }
+
+        fn get(&self, _: Asking<'_>, which: Which<'_>) -> Result<FetchedIssue, SourceError> {
+            let mut item = issue(3);
+            item.title = "Updated at source".into();
+            item.updated_at = "2026-02-02T00:00:00Z".into();
+            match which {
+                Which::Known(reference) if reference == &item.reference => Ok(item.into()),
+                Which::Named {
+                    place: "o/r",
+                    text: "3",
+                } => Ok(item.into()),
+                _ => Err(SourceError::NotFound("issue".into())),
+            }
+        }
+
+        fn conversations<'a>(
+            &'a self,
+            _: Asking<'a>,
+            of: &'a [&'a ExternalRef],
+        ) -> Conversations<'a> {
+            Box::new(of.iter().map(|reference| {
+                Ok(Conversation {
+                    comments: vec![ExternalComment {
+                        id: "first".into(),
+                        author: "Alice".into(),
+                        body: reference.locator.clone(),
+                        created_at: "2026-02-02T00:00:00Z".into(),
+                        updated_at: "2026-02-02T00:00:00Z".into(),
+                        url: "https://example.test/comment".into(),
+                    }],
+                    events: vec![],
+                })
+            }))
+        }
+
+        fn create(&self, _: Asking<'_>, new: New<'_>) -> Result<ExternalIssue, SourceError> {
+            assert!(new.until.is_some());
+            let mut item = issue(3);
+            item.title = new.request.title.clone();
+            item.body = new.request.body.clone();
+            item.url = format!("https://example.test/requests/{}", new.once);
+            Ok(item)
+        }
+
+        fn recent(
+            &self,
+            _: Asking<'_>,
+            _: &PublicationSearch,
+        ) -> Result<PublicationCandidates, SourceError> {
+            Ok(PublicationCandidates {
+                matches: vec![issue(3)],
+                recent: vec![],
+                complete: false,
+            })
+        }
+    }
+
+    #[test]
+    fn a_credential_in_an_ordinary_setting_is_rejected_before_the_account_check() {
+        let mut engine = Engine::new();
+        engine.register_source(Box::new(Script::Private)).unwrap();
+        let raw = values(json!({"team":"west-test key", "token":"test key"}));
+        let error = engine.validate_configuration("fake", &raw).unwrap_err();
+        assert_eq!(error.issues()[0].field.as_deref(), Some("team"));
+        assert!(error.to_string().contains("contains a credential"));
+        assert!(!error.to_string().contains("test key"));
+    }
+
+    #[test]
+    fn account_and_choices_omit_an_inactive_address_from_an_incomplete_draft() {
+        let (_dir, mut ws) = workspace();
+        let mut engine = Engine::new();
+        engine.register_source(Box::new(Script::Draft)).unwrap();
+        let raw = values(json!({"region":"west", "address":"hidden.example"}));
+        ws.check_source_connection(&engine, "fake", None, &raw)
+            .unwrap();
+        ws.source_options(&engine, "fake", None, "boards", "", &raw)
+            .unwrap();
+    }
+
+    #[test]
+    fn preview_keeps_keys_out_of_settings_and_counts_distinct_issues_across_pages() {
+        let (_dir, ws) = workspace();
+        let mut engine = Engine::new();
+        engine.register_source(Box::new(Script::Private)).unwrap();
+        let raw = values(json!({"team":" west ", "token":"test key"}));
+        let preview = ws.preview_source(&engine, "fake", None, &raw).unwrap();
+        assert_eq!(preview.account, "tester");
+        assert_eq!(preview.matched, 2);
+        assert!(preview.complete);
+    }
+
+    #[test]
+    fn a_published_issue_outside_discovery_refreshes_with_its_own_comments() {
+        let (_dir, mut ws) = workspace();
+        let mut engine = Engine::new();
+        engine.register_source(Box::new(Script::Public)).unwrap();
+        let raw = values(json!({"team":"west"}));
+        ws.save_source(&engine, "fake", &raw).unwrap();
+        let reference = ws.create_ticket("Publish me").unwrap().reference;
+        let result = ws
+            .publish_ticket(&engine, &reference, &PublishOptions::default())
+            .unwrap();
+        assert_eq!(
+            result.attempt.issue.unwrap().url,
+            format!("https://example.test/requests/{}", result.attempt.id)
+        );
+        let report = ws
+            .refresh_sources(&engine, &RefreshOptions::default())
+            .unwrap();
+        assert_eq!(report.imported.len(), 2);
+        assert_eq!(
+            ws.show_ticket(&reference).unwrap().title,
+            "Updated at source"
+        );
+        assert!(
+            matches!(ws.source_conversation(&reference).unwrap().as_slice(),
+            [ConversationEntry::Comment { body, .. }] if body == "o/r#3")
+        );
+    }
 }

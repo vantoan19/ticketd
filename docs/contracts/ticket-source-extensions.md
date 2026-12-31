@@ -10,7 +10,8 @@ writes UTF-8 on standard input and output.
 From the ticketd checkout, use the Node version in [`.nvmrc`](../../.nvmrc)
 and a ticketd CLI that supports Contract 2. Make sure `node` is on the PATH of
 the process that launches the CLI or desktop. The [example package](../../examples/ticket-source-example-ts)
-uses synthetic issues and makes no network requests.
+uses synthetic issues and makes no network requests. Open the ticketd desktop
+app for this Workspace before running the commands.
 
 ```sh
 ticketd source extension link examples/ticket-source-example-ts
@@ -57,15 +58,23 @@ This manifest launches an executable named `tracker` from a POSIX package.
 | `hosts`      | Optional array of declared network hostnames or IP addresses. ticketd displays them at approval and in Settings.                                                                                                             |
 | `env`        | Optional array of extra environment variable names. Use letters, digits and underscores.                                                                                                                                     |
 
-Run `ticketd source extension link PATH` on your build folder. Linking runs a
-startup handshake and records the folder as **Development**. Rebuild the
+The provider IDs `github`, `linear`, `notion` and `atlassian` are reserved even
+when the corresponding service is absent. Existing registrations continue to
+work. To add or link a new copy, choose an unreserved ID.
+
+Both `add` and `link` open a dialog in the ticketd window. Review the command,
+folder, declared hosts and saved connections whose keys the program can use.
+The command waits for your decision. Typing yes in the terminal has no effect.
+
+Run `ticketd source extension link PATH` on your build folder. After approval,
+linking runs a startup handshake and records the folder as **Development**. Rebuild the
 executable in place and run conformance again. Relink when you change the
 manifest or the description returned by the executable, since ticketd caches
 the registration and description. Use `ticketd source extension list` to
 inspect registrations and `ticketd source extension remove ID` to remove one.
 For a debug build, set `TICKETD_TEST_WORKSPACE` to an absolute SQLite file path
 and `TICKETD_SOURCE_EXTENSIONS_DIR` to a separate absolute directory. Use the
-same environment for each command and verify the database path before linking
+same environment for the app and CLI and verify the database path before linking
 or adding a connection.
 
 ```sh
@@ -78,15 +87,17 @@ ticketd workspace
 The [disposable Workspace setup](../operations/development.md#use-a-disposable-workspace)
 has native Windows examples.
 
-To install a copy, run `ticketd source extension add PATH`. ticketd shows the
-exact executable, arguments, working directory, provider ID, version and
-declared hosts before running it. Review the package, its dependencies and any
+To install a copy, run `ticketd source extension add PATH`.
+Review the package, its dependencies and any
 interpreter it launches. Extensions run as your OS user with access to its
 files and network. The host list informs approval. The installed copy must
-contain regular files and directories, and a PATH executable resolves to an
-absolute path when approved. ticketd checks the installed folder's hash before
-use and blocks a changed copy until you add it again. A linked folder runs its
-current contents without that hash check.
+contain regular files and directories. For a bare command, ticketd checks the
+package, then absolute folders on the launch PATH. On macOS, if neither finds
+the program, ticketd also checks absolute folders on the login shell's PATH.
+It keeps the resolved absolute path you approve, even if PATH changes later.
+ticketd checks the installed folder's hash before use and blocks a changed
+copy until you add it again. A linked folder runs its current contents
+without that hash check.
 
 ## Speak Contract 2
 
@@ -213,6 +224,18 @@ next call until the connection reaches five crashes within three minutes, or
 switches it off after three consecutive request or handshake timeouts.
 **Retry** clears those limits.
 
+Removing or replacing an extension revokes that specific approval. ticketd
+keeps saved Source connections and previously committed Ticket data. Other
+extensions keep running. A host that sees an approval revoked cancels any
+active request, then closes stdin and stops the affected process tree. A
+separate ticketd process notices the change on a subsequent registry check.
+Request handoff requires a current approval. If an approval is retired after
+publication is sent, ticketd keeps any confirmed receipt for reconciliation
+without automatically attaching the issue.
+The operation that changed the registration waits a bounded time for the
+children it owns. The owning host reports when it cannot confirm exit. If it
+reports an unconfirmed shutdown, quit and restart ticketd before retrying.
+
 The handshake, including the process's start, has 15 seconds. An ordinary
 request has a 30-second inactivity timeout and a five-minute hard deadline. To keep a long call active, send a
 `progress` notification with the active request's ID and the amount of work
@@ -231,6 +254,7 @@ Reply to an unrecognized request method with JSON-RPC error code `-32601`
 
 Keep reading stdin while a request is in flight. If a person cancels or the
 call times out after the request was fully sent, ticketd sends a notification.
+The host also sends it when an approval is retired after request handoff.
 
 ```json
 { "jsonrpc": "2.0", "method": "cancel", "params": { "id": 7 } }
@@ -247,8 +271,10 @@ original request ID. The notification itself has no response.
 }
 ```
 
-A response already sent can cross the cancel notification and ticketd discards
-it. If the process sends no terminal response within about two seconds,
+A response can cross the cancel notification. ticketd discards it except for a
+confirmed publication receipt when retirement triggered cancellation. That
+receipt remains available for reconciliation without attaching the issue.
+If the process sends no terminal response within about two seconds,
 ticketd terminates the process tree. The next request starts a new process.
 
 To try cancellation with your linked extension, start **Sync now** in
@@ -356,11 +382,28 @@ In the CLI, pipe a JSON object with credential fields to
 `ticketd source add PROVIDER --config-file -` to read settings and
 credentials from stdin.
 
+When a connection's address changes, enter its saved credentials again in
+the same form or with `ticketd source CONNECTION edit --config-file -`.
+This also applies to unsaved checks, previews and dynamic choices. Contract 2
+doesn't identify the address field, so ticketd checks every text field that
+looks like a URL or hostname before or after the edit. Other changes keep
+the saved credentials. Unset active overrides for this connection before
+changing its address. When you save a different address, ticketd assigns
+fresh override names to every credential field, including hidden fields.
+An old shell's variables stay ineligible even if you change the address back.
+
+Run `ticketd source CONNECTION show` to find the current names. Under
+`credential_overrides`, each credential field has a `variable` for a direct
+value and a `command` for a password command. Neither value is shown.
+Use these names when updating a shell or launcher after an address change.
+
 For each request ticketd checks the current draft value, direct environment
 override, password command, session store, then OS keychain. The environment
-variable is `TICKETD_SOURCE_<CONNECTION>_<FIELD>`. Uppercase the connection ID
+variable starts as `TICKETD_SOURCE_<CONNECTION>_<FIELD>`. Uppercase the connection ID
 and field key and replace characters outside ASCII letters and digits with
-underscores. The `_COMMAND` suffix selects a password command. This example uses 1Password.
+underscores. After an address change an identifier appears between the
+connection ID and the field key. The `_COMMAND` suffix selects a password
+command. This example uses 1Password with the initial name.
 
 ```sh
 export TICKETD_SOURCE_EXAMPLE_TRACKER_API_KEY_COMMAND='["op","read","op://Example/Tracker/credential"]'
@@ -375,12 +418,16 @@ A removed connection’s ID and environment override names stay reserved on this
 device. A replacement connection receives a new ID.
 
 On Linux, without an available Secret Service, entered credentials last until
-the ticketd process exits. Startup and refresh avoid unlock prompts.
-On macOS, a rebuilt or ad hoc binary may need
-credentials re-entered when it cannot access a keychain item saved by a
-different executable. On Windows, Credential Manager accepts up to 2,560
-UTF-8 bytes per credential. Windows enterprise policy can roam keychain
-entries, while the references stay on the device.
+the ticketd process exits. If the keychain is locked or denies ticketd access,
+unlock it or allow access and retry. A rebuilt or ad hoc macOS binary may need
+permission to read an entry saved by a different executable. Windows credentials
+can use several Credential Manager entries. Windows enterprise policy can roam
+those entries while their references stay on the device.
+
+Removing a connection takes effect even while its keychain entry is inaccessible.
+ticketd retries the deletion the next time the Workspace opens. Portable backups,
+exports and sync omit credentials and their references. Restoring a backup or
+local safety copy keeps the destination device's current connections and their keys.
 
 ## Run conformance
 

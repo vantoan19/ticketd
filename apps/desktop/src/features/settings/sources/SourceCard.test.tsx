@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { githubSource } from "@/test/source-fixtures";
+import { beaconSource, githubSource } from "@/test/source-fixtures";
 import {
   act,
   cleanup,
@@ -54,8 +54,8 @@ vi.mock("@/lib/api/sources", async (importOriginal) => ({
 }));
 
 const entry: SourceEntry = {
-  connector: {
-    ...githubSource.connector,
+  source: {
+    ...githubSource.source,
     schema: {
       fields: [
         {
@@ -426,11 +426,11 @@ function saveBar() {
 }
 const withLabels: SourceEntry = {
   ...entry,
-  connector: {
-    ...entry.connector,
+  source: {
+    ...entry.source,
     schema: {
       fields: [
-        ...entry.connector.schema.fields,
+        ...entry.source.schema.fields,
         {
           key: "labels",
           label: "Labels",
@@ -517,6 +517,8 @@ test("preview lists matches, then Save turns discovery on without importing at o
     "github",
     { repositories: ["o/r"] },
     undefined,
+    undefined,
+    undefined,
   );
 
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -524,6 +526,7 @@ test("preview lists matches, then Save turns discovery on without importing at o
   expect(sourcesClient.save).toHaveBeenCalledWith(
     "github",
     { repositories: ["o/r"] },
+    undefined,
     undefined,
   );
   expect(panelStatus()).toBe("Saved configuration");
@@ -610,11 +613,11 @@ test("field problems from the core appear beside their fields", async () => {
 test("conditional settings, advanced fields and setup links use the source schema", async () => {
   const richer: SourceEntry = {
     ...entry,
-    connector: {
-      ...entry.connector,
+    source: {
+      ...entry.source,
       schema: {
         fields: [
-          ...entry.connector.schema.fields,
+          ...entry.source.schema.fields,
           { key: "site", label: "Site", type: "text", required: false },
           {
             key: "project",
@@ -703,6 +706,8 @@ test("conditional settings, advanced fields and setup links use the source schem
     "github",
     { repositories: ["o/r"] },
     undefined,
+    undefined,
+    undefined,
   );
 });
 
@@ -731,7 +736,7 @@ test("a saved configuration is shown as saved until edited", () => {
   expect(screen.getByText(/still applies until you save/)).toBeTruthy();
 });
 
-test("dynamic suggestions come from the connector and can be picked", async () => {
+test("dynamic suggestions come from the source and can be picked", async () => {
   vi.useFakeTimers();
   vi.mocked(sourcesClient.options).mockResolvedValue([
     { value: "o/alpha", label: "o/alpha", description: "Private" },
@@ -746,6 +751,8 @@ test("dynamic suggestions come from the connector and can be picked", async () =
     "repositories",
     "",
     {},
+    undefined,
+    undefined,
     undefined,
   );
   fireEvent.click(screen.getByRole("button", { name: "Add o/alpha" }));
@@ -805,7 +812,7 @@ test("the section list has no entry for a connection, available or saved", async
     within(group)
       .getAllByRole("button")
       .map((button) => button.textContent),
-  ).toEqual(["Ticket sources", "Source Control"]);
+  ).toEqual(["Ticket sources", "Plugins", "Source Control"]);
   expect(screen.queryByRole("button", { name: "GitHub" })).toBeNull();
 });
 
@@ -824,7 +831,7 @@ test("opening a source focuses its page title, named for the source", async () =
 
 test("switching settings sections retains the source draft and its preview", async () => {
   vi.mocked(sourcesClient.list).mockResolvedValue([
-    { ...entry, connector: { ...entry.connector, provider: "example" } },
+    { ...entry, source: { ...entry.source, provider: "example" } },
   ]);
   vi.mocked(sourcesClient.preview).mockResolvedValue(preview);
   const props = { onRestore: async () => {} };
@@ -868,7 +875,7 @@ test("switching settings sections retains the source draft and its preview", asy
 test("opening a source for the first time uses its latest saved configuration", () => {
   const saved = (assignee: string): SourceEntry => ({
     ...entry,
-    connector: { ...entry.connector, provider: "example" },
+    source: { ...entry.source, provider: "example" },
     saved: {
       provider: "example",
       config: { repositories: ["o/r"], assignee },
@@ -1073,6 +1080,212 @@ test("a saved source without a credential shows one row that says how to sign in
   expect(screen.getByText("Saved for octo")).toBeTruthy();
 });
 
+test("a replacement cannot turn a draft key into public configuration", () => {
+  function source(type: "text" | "secret", revision: string): SourceEntry {
+    return {
+      ...entry,
+      source: {
+        ...entry.source,
+        schema: {
+          fields: [
+            ...entry.source.schema.fields,
+            { key: "token", label: "Token", required: false, type },
+          ],
+        },
+      },
+      extension: {
+        id: "github",
+        version: "1",
+        path: "/fixture",
+        approval_revision: revision,
+        development: false,
+        hosts: [],
+        command: "example",
+        stopped: false,
+        bundled: false,
+      },
+    };
+  }
+  const { rerender } = render(<SourceCard entry={source("secret", "a")} />);
+  fireEvent.change(screen.getByLabelText(/Token/), {
+    target: { value: "synthetic-only" },
+  });
+  fireEvent.change(screen.getByLabelText(/Assignee/), {
+    target: { value: "octo" },
+  });
+  rerender(<SourceCard entry={source("text", "b")} />);
+  expect(screen.getByLabelText(/Token/)).toHaveProperty("value", "");
+  expect(screen.getByLabelText(/Assignee/)).toHaveProperty("value", "octo");
+  expect(sourcesClient.configurationSummary).toHaveBeenLastCalledWith(
+    "github",
+    { assignee: "octo" },
+    "b",
+  );
+});
+
+const credentialSource = {
+  source: {
+    ...beaconSource.source,
+    schema: {
+      fields: [
+        ...beaconSource.source.schema.fields,
+        {
+          key: "api_key",
+          label: "API key",
+          required: true,
+          type: "secret" as const,
+        },
+      ],
+    },
+  },
+  saved: { ...beaconSource.saved!, id: "beacon", secret_fields: ["api_key"] },
+  connection_revision: "original",
+};
+
+async function openRecovery() {
+  vi.mocked(sourcesClient.checkConnection).mockRejectedValueOnce(
+    new SourceFailure("unauthenticated", "The key expired"),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Check connection" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Re-enter credentials" }),
+  );
+}
+
+async function recoverCredentials() {
+  await openRecovery();
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Re-enter credentials" }),
+  );
+  fireEvent.change(dialog.getByLabelText(/API key/), {
+    target: { value: "replacement" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Save credentials" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+}
+
+test("a catalog refresh before credential recovery supplies the revision for the same saved connection", async () => {
+  const { rerender } = render(<SourceCard entry={credentialSource} />);
+  rerender(
+    <SourceCard
+      entry={{ ...credentialSource, connection_revision: "refreshed" }}
+    />,
+  );
+  vi.mocked(sourcesClient.signIn).mockResolvedValue(credentialSource.saved);
+  await recoverCredentials();
+  expect(sourcesClient.signIn).toHaveBeenCalledWith(
+    "beacon",
+    { api_key: "replacement" },
+    "beacon",
+    "refreshed",
+    undefined,
+  );
+});
+
+test("credential recovery uses each new revision after saving rules and replacing a key before the shared catalog refreshes", async () => {
+  const saved = { ...credentialSource.saved, config: { team: "OPS" } };
+  const matches = {
+    ...preview,
+    provider: saved.provider,
+    account: saved.account,
+  };
+  vi.mocked(sourcesClient.preview).mockResolvedValue(matches);
+  vi.mocked(sourcesClient.save).mockResolvedValue({
+    source: saved,
+    preview: matches,
+  });
+  vi.mocked(sourcesClient.signIn).mockResolvedValue(saved);
+  vi.mocked(sourcesClient.list).mockResolvedValue([
+    { ...credentialSource, saved, connection_revision: "after-save" },
+  ]);
+  const { rerender } = render(<SourceCard entry={credentialSource} />);
+  fireEvent.change(screen.getByPlaceholderText("e.g. PLATFORM"), {
+    target: { value: "OPS" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+  await screen.findByRole("region", { name: "Preview" });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText(/Matching issues are imported on the next sync/);
+  await recoverCredentials();
+  expect(sourcesClient.signIn).toHaveBeenLastCalledWith(
+    saved.id,
+    { api_key: "replacement" },
+    saved.provider,
+    "after-save",
+    undefined,
+  );
+  rerender(
+    <SourceCard
+      entry={{ ...credentialSource, saved, connection_revision: "after-save" }}
+    />,
+  );
+  vi.mocked(sourcesClient.list).mockResolvedValue([
+    { ...credentialSource, saved, connection_revision: "after-credential" },
+  ]);
+  await recoverCredentials();
+  expect(sourcesClient.signIn).toHaveBeenLastCalledWith(
+    saved.id,
+    { api_key: "replacement" },
+    saved.provider,
+    "after-credential",
+    undefined,
+  );
+});
+
+test("a second connection never reuses the first connection's revision or follows a changed account with identical rules", async () => {
+  const source = {
+    ...credentialSource.saved,
+    id: "beacon-2",
+    name: "Second",
+    account: "user2",
+  };
+  const matches = {
+    ...preview,
+    provider: source.provider,
+    account: source.account,
+  };
+  vi.mocked(sourcesClient.preview).mockResolvedValue(matches);
+  vi.mocked(sourcesClient.add).mockResolvedValue({ source, preview: matches });
+  vi.mocked(sourcesClient.list).mockResolvedValue([
+    credentialSource,
+    {
+      ...credentialSource,
+      saved: { ...source, account: "another" },
+      connection_revision: "different-account",
+    },
+  ]);
+  render(
+    <CollidingSettingsHarness
+      initialEntries={[{ ...credentialSource, next_id: source.id }]}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open Beacon Tracker" }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Add another Beacon Tracker connection",
+    }),
+  );
+  fireEvent.change(screen.getByLabelText("Connection name"), {
+    target: { value: source.name },
+  });
+  fireEvent.change(screen.getByPlaceholderText("e.g. PLATFORM"), {
+    target: { value: "PLATFORM" },
+  });
+  fireEvent.change(screen.getByLabelText(/API key/), {
+    target: { value: "new key" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+  await screen.findByRole("region", { name: "Preview" });
+  fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
+  await screen.findByRole("button", { name: "Rename Second" });
+  await openRecovery();
+  await screen.findByText(/changed elsewhere since it was loaded/);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(sourcesClient.signIn).not.toHaveBeenCalled();
+});
+
 test("credential replacement stays signed in through an unavailable health read", async () => {
   const saved = {
     id: "credential-example",
@@ -1111,7 +1324,7 @@ test("credential replacement stays signed in through an unavailable health read"
   const readHealth = vi
     .fn(async () => {})
     .mockRejectedValueOnce(new Error("Health read failed"));
-  function Fixture() {
+  function Fixture({ revision }: { revision: string }) {
     const [shown, setShown] = useState(true);
     const [verifiedCredentials, setVerifiedCredentials] = useState(
       new Map<string, { account: string; read: number }>(),
@@ -1153,11 +1366,11 @@ test("credential replacement stays signed in through an unavailable health read"
           <SourceCard
             entry={{
               ...entry,
-              connector: {
-                ...entry.connector,
+              source: {
+                ...entry.source,
                 schema: {
                   fields: [
-                    ...entry.connector.schema.fields,
+                    ...entry.source.schema.fields,
                     {
                       key: "api_key",
                       label: "API key",
@@ -1174,15 +1387,34 @@ test("credential replacement stays signed in through an unavailable health read"
                   ],
                 },
               },
-              saved,
+              saved:
+                revision === "displayed"
+                  ? saved
+                  : {
+                      ...saved,
+                      config: { ...saved.config, address: "changed.example" },
+                    },
+              connection_revision: revision,
+              extension: {
+                id: "github",
+                version: "1",
+                path: "/fixture",
+                approval_revision: revision + "-approval",
+                development: false,
+                hosts: [],
+                command: "example",
+                stopped: false,
+                bundled: false,
+              },
             }}
           />
         )}
       </SourceActivityContext.Provider>
     );
   }
-  render(<Fixture />);
+  const { rerender } = render(<Fixture revision="displayed" />);
   await screen.findByText("Needs sign-in");
+  rerender(<Fixture revision="refreshed" />);
   fireEvent.click(screen.getByRole("button", { name: "Re-enter credentials" }));
   const dialog = within(
     screen.getByRole("dialog", { name: "Re-enter credentials" }),
@@ -1196,6 +1428,7 @@ test("credential replacement stays signed in through an unavailable health read"
   fireEvent.change(input, {
     target: { value: "synthetic replacing credential" },
   });
+  rerender(<Fixture revision="changed" />);
   fireEvent.click(dialog.getByRole("button", { name: "Save credentials" }));
   await screen.findByText(/credentials last until ticketd closes/);
   expect(readHealth).toHaveBeenCalledOnce();
@@ -1205,9 +1438,15 @@ test("credential replacement stays signed in through an unavailable health read"
       new SourceFailure("unauthenticated", "The prior token expired"),
     );
   });
-  expect(sourcesClient.signIn).toHaveBeenCalledWith("credential-example", {
-    api_key: "synthetic replacing credential",
-  });
+  expect(sourcesClient.signIn).toHaveBeenCalledWith(
+    "credential-example",
+    {
+      api_key: "synthetic replacing credential",
+    },
+    "github",
+    "displayed",
+    "displayed-approval",
+  );
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText("Needs sign-in")).toBeNull();
   expect(
@@ -1348,7 +1587,7 @@ test("the save actions live in the save bar, not in the Discovery section", () =
   }
 });
 
-test("the connector's readback follows draft changes and preserves emphasis", async () => {
+test("the source's readback follows draft changes and preserves emphasis", async () => {
   vi.mocked(sourcesClient.configurationSummary)
     .mockResolvedValueOnce([{ text: "No repositories yet.", emphasis: false }])
     .mockResolvedValueOnce([
@@ -1368,6 +1607,7 @@ test("the connector's readback follows draft changes and preserves emphasis", as
   expect(sourcesClient.configurationSummary).toHaveBeenLastCalledWith(
     "github",
     { repositories: ["o/r"] },
+    undefined,
   );
   await addLabel("bug");
   expect(
@@ -1376,6 +1616,7 @@ test("the connector's readback follows draft changes and preserves emphasis", as
   expect(sourcesClient.configurationSummary).toHaveBeenLastCalledWith(
     "github",
     { repositories: ["o/r"], labels: ["bug"] },
+    undefined,
   );
 });
 
@@ -1430,8 +1671,8 @@ test("Sync now reports progress, cancels its run, and shows the next successful 
       <SourceCard
         entry={{
           ...entry,
-          connector: {
-            ...entry.connector,
+          source: {
+            ...entry.source,
             provider: "example",
             name: "Example",
           },
@@ -1500,6 +1741,54 @@ test("a failed preview is said in the save bar, beside its actions, with no summ
   expect(panelStatus()).toBe("Unsaved changes");
 });
 
+test("a paused plugin ticket source offers Try again for its saved connection", async () => {
+  vi.mocked(sourcesClient.refresh).mockResolvedValue({
+    imported: [],
+    updated: [],
+    unchanged: 0,
+    failures: [],
+    refreshed_at: new Date().toISOString(),
+  });
+  render(
+    <SourceActivityContext.Provider
+      value={{
+        refreshing: false,
+        sources: [],
+        pausedProgramConnections: ["beacon-2"],
+        entries: null,
+        intervalSecs: 300,
+        openSettings: () => {},
+        refreshAll: async () => {},
+      }}
+    >
+      <SourceCard
+        entry={{
+          ...beaconSource,
+          plugin_name: "Beacon",
+          saved: {
+            id: "beacon-2",
+            provider: beaconSource.source.provider,
+            config: {},
+            account: "fixture",
+            saved_at: "2026-02-01T00:00:00Z",
+          },
+        }}
+      />
+    </SourceActivityContext.Provider>,
+  );
+  const sync = within(screen.getByRole("region", { name: "Sync" }));
+  expect(sync.getByText(/Its program stopped repeatedly\./)).toBeTruthy();
+  fireEvent.click(sync.getByRole("button", { name: "Try again" }));
+  await waitFor(() =>
+    expect(sourcesClient.refresh).toHaveBeenCalledWith(
+      undefined,
+      "beacon-2",
+      true,
+      expect.any(Object),
+    ),
+  );
+});
+
 test("repeated timeouts switch the Sync button to Retry and unlatch on click", async () => {
   vi.mocked(sourcesClient.refresh).mockResolvedValue({
     imported: [],
@@ -1539,8 +1828,8 @@ test("repeated timeouts switch the Sync button to Retry and unlatch on click", a
       <SourceCard
         entry={{
           ...entry,
-          connector: {
-            ...entry.connector,
+          source: {
+            ...entry.source,
             provider: "example",
             name: "Example",
           },
@@ -1600,8 +1889,8 @@ test("an immediate sync timeout-limit failure switches Sync now to Retry before 
       <SourceCard
         entry={{
           ...entry,
-          connector: {
-            ...entry.connector,
+          source: {
+            ...entry.source,
             provider: "example",
             name: "Example",
           },
@@ -1634,6 +1923,86 @@ test("an immediate sync timeout-limit failure switches Sync now to Retry before 
     ),
   );
 });
+
+test.each([
+  ["extension_shutdown_unconfirmed", "Quit and restart ticketd."],
+  [
+    "extension_approval_retired",
+    "Changes from the old program were discarded.",
+  ],
+])("Sync now explains the embedded %s failure", async (code, advice) => {
+  const raw = "RAW-SETTINGS-REFRESH-LIFECYCLE";
+  vi.mocked(sourcesClient.refresh).mockResolvedValueOnce({
+    imported: [],
+    updated: [],
+    unchanged: 0,
+    failures: [
+      {
+        provider: "github",
+        reference: null,
+        code,
+        message: raw,
+        scope: "source",
+      },
+    ],
+    refreshed_at: "2026-02-02T00:00:00Z",
+  });
+  render(<SourceCard entry={savedRepositories} />);
+  const sync = within(screen.getByRole("region", { name: "Sync" }));
+  fireEvent.click(sync.getByRole("button", { name: "Sync now" }));
+  const failure = await sync.findByRole("alert");
+  expect(failure.textContent).toContain(advice);
+  expect(failure.textContent).not.toContain("Check the connection");
+  expect(failure.textContent).not.toContain(raw);
+  expect(sync.queryByRole("button", { name: "Retry" })).toBeNull();
+  fireEvent.click(sync.getByRole("button", { name: "Details" }));
+  expect(screen.getByText(raw)).toBeTruthy();
+});
+
+test.each([
+  ["behind the save bar", 540, 440, true],
+  ["with only Details covered", 500, 400, true],
+  ["already visible", 400, 300, false],
+  ["after scrolling away", 680, 580, false],
+] as const)(
+  "Sync now reports a failure %s",
+  async (_, top, actionTop, reveal) => {
+    vi.mocked(sourcesClient.refresh).mockRejectedValueOnce({
+      code: "extension_approval_retired",
+      message: "Source removed",
+    });
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    render(<SourceCard entry={savedRepositories} />);
+    const sync = within(screen.getByRole("region", { name: "Sync" }));
+    const footer = screen.getByRole("region", { name: "Save changes" });
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        if (
+          this.classList.contains("settings-list-row") &&
+          this.querySelector('[role="alert"]')
+        )
+          return new DOMRect(0, top, 240, 88);
+        const y =
+          this === footer
+            ? 550
+            : this.getAttribute("role") === "alert"
+              ? top
+              : actionTop;
+        return new DOMRect(0, y, 240, 36);
+      },
+    );
+    fireEvent.click(sync.getByRole("button", { name: "Sync now" }));
+    const alert = await sync.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "Changes from the old program were discarded",
+    );
+    expect(
+      scroll.mock.instances.some(
+        (target) => target instanceof Element && target.contains(alert),
+      ),
+    ).toBe(reveal);
+  },
+);
 
 test("LinkRepositoryProjectDialog waits 300 ms before showing Loading projects", async () => {
   vi.useFakeTimers();
@@ -1688,8 +2057,8 @@ test("a delayed source shows its pause time beside Sync now and clears it once p
       <SourceCard
         entry={{
           ...entry,
-          connector: {
-            ...entry.connector,
+          source: {
+            ...entry.source,
             provider: "example",
             name: "Example",
           },
@@ -1797,7 +2166,7 @@ function collidingSources(kind: "linked" | "installed") {
     ],
   };
   const desk: SourceEntry = {
-    connector: {
+    source: {
       provider: "desk",
       name: "Desk",
       contract_version: 2,
@@ -1827,8 +2196,8 @@ function collidingSources(kind: "linked" | "installed") {
     next_id: "desk-3",
   };
   const deskNext: SourceEntry = {
-    connector: {
-      ...desk.connector,
+    source: {
+      ...desk.source,
       provider: "desk-2",
       name: "Desk Next",
     },
@@ -1844,6 +2213,7 @@ function collidingSources(kind: "linked" | "installed") {
       command: "node index.js",
       stopped: false,
       bundled: false,
+      approval_revision: "desk-approval",
     },
   };
   return { desk, deskNext };
@@ -1876,8 +2246,8 @@ function CollidingSettingsHarness({
           if (added?.saved?.id) {
             setEntries((current) => [
               ...current.filter(
-                ({ connector, saved }) =>
-                  connector.provider !== added.connector.provider ||
+                ({ source, saved }) =>
+                  source.provider !== added.source.provider ||
                   (saved && saved.id !== added.saved?.id),
               ),
               added,
@@ -1954,6 +2324,8 @@ test.each(["linked", "installed"] as const)(
       "desk-2",
       { board: "Inbox" },
       kind === "installed" ? "desk-2-2" : undefined,
+      "desk-approval",
+      undefined,
     );
     fireEvent.click(
       screen.getByRole("button", {
@@ -1966,6 +2338,8 @@ test.each(["linked", "installed"] as const)(
         "desk-2-2",
         "Desk Next",
         { board: "Inbox" },
+        "desk-approval",
+        undefined,
       ),
     );
     expect(sourcesClient.save).not.toHaveBeenCalled();
@@ -2020,6 +2394,7 @@ test.each(["linked", "installed"] as const)(
         "desk",
         { board: "Updated" },
         "desk-2",
+        undefined,
       ),
     );
 
@@ -2053,6 +2428,8 @@ test.each(["linked", "installed"] as const)(
         "desk-3",
         "Desk Third",
         { board: "Third" },
+        undefined,
+        undefined,
       ),
     );
     expect(

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { client } from "@/lib/api/client";
 import { workspaceClient } from "@/lib/api/workspace";
 import { fileManagerName } from "@/lib/platform";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { ExportSection } from "@/features/settings/pages/ExportSection";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
 
@@ -46,9 +47,11 @@ afterEach(() => {
 
 function renderPage(onOpenPage = vi.fn()) {
   render(
-    <SettingsStateProvider active={false} onOpenPage={onOpenPage}>
-      <ExportSection />
-    </SettingsStateProvider>,
+    <TestReads>
+      <SettingsStateProvider active={false} onOpenPage={onOpenPage}>
+        <ExportSection />
+      </SettingsStateProvider>
+    </TestReads>,
   );
   return onOpenPage;
 }

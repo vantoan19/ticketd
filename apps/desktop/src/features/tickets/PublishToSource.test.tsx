@@ -100,9 +100,9 @@ const eligible = {
 };
 
 /** GitHub as the core reports it: connected, and able to create issues. */
-const githubEntry = {
+const githubWire = {
   connector: {
-    ...githubSource.connector,
+    ...githubSource.source,
     provider: "github",
     name: "GitHub",
     contract_version: 1,
@@ -123,7 +123,7 @@ function bridgeAnswers(
   publish?: { reject: { code: string; message: string } },
 ) {
   bridge.invoke.mockImplementation(async (command: string) => {
-    if (command === "list_sources") return [githubEntry];
+    if (command === "list_sources") return [githubWire];
     if (command === "show_ticket") return ticket();
     if (command === "preview_publication") return preview;
     if (command === "publish_ticket") {
@@ -190,13 +190,13 @@ test("Linear team choices show names and publish to the selected UUID", async ()
   const engineering = "20000000-0000-4000-8000-000000000001";
   const design = "20000000-0000-4000-8000-000000000002";
   const linear = {
-    ...githubEntry,
+    ...githubWire,
     connector: {
-      ...githubEntry.connector,
+      ...githubWire.connector,
       provider: "linear",
       name: "Linear",
       presentation: {
-        ...githubEntry.connector.presentation,
+        ...githubWire.connector.presentation,
         target: {
           field: "team",
           label: "Team",
@@ -206,7 +206,7 @@ test("Linear team choices show names and publish to the selected UUID", async ()
         },
       },
     },
-    saved: { ...githubEntry.saved, provider: "linear", name: "Linear" },
+    saved: { ...githubWire.saved, provider: "linear", name: "Linear" },
   };
   bridge.invoke.mockImplementation(async (command, args) => {
     if (command === "list_sources") return [linear];
@@ -267,7 +267,7 @@ test("Publish stays in place while the preview reads again after an edit", async
   // The next read never answers: the last answer stays, nothing blinks.
   bridge.invoke.mockImplementation(async (command: string) =>
     command === "list_sources"
-      ? [githubEntry]
+      ? [githubWire]
       : command === "preview_publication"
         ? new Promise(() => {})
         : [],
@@ -294,7 +294,7 @@ test("a Project change hides the previous publication action while GitHub is che
   await screen.findByRole("button", { name: /Publish to GitHub/ });
   bridge.invoke.mockImplementation(async (command: string) =>
     command === "list_sources"
-      ? [githubEntry]
+      ? [githubWire]
       : command === "preview_publication"
         ? new Promise(() => {})
         : [],
@@ -548,7 +548,7 @@ test("the publication dialog keeps a Close action and closes without sending", a
 test("the dialog selects Core's default and refreshes it after a stale preview", async () => {
   let changed = false;
   bridge.invoke.mockImplementation(async (command: string) => {
-    if (command === "list_sources") return [githubEntry];
+    if (command === "list_sources") return [githubWire];
     if (command === "preview_publication")
       return {
         ...eligible,
@@ -617,7 +617,7 @@ test("changing repositories waits for that destination's preview before publishi
   let resolveWebPreview!: (preview: typeof webPreview) => void;
   bridge.invoke.mockImplementation(
     async (command: string, args?: { destination?: string }) => {
-      if (command === "list_sources") return [githubEntry];
+      if (command === "list_sources") return [githubWire];
       if (command === "preview_publication") {
         if (args?.destination === "acme/web")
           return new Promise<typeof webPreview>((resolve) => {
@@ -1080,7 +1080,8 @@ test("connecting the source in Settings makes a local ticket publishable without
       />
     </SourceActivityContext.Provider>
   );
-  const { rerender } = render(view([{ ...githubEntry, saved: null }]));
+  const entry = { source: githubWire.connector, saved: githubWire.saved };
+  const { rerender } = render(view([{ ...entry, saved: null }]));
   // Not set up: no Source section, no "Local", no upsell and no Publish.
   await screen.findByRole("heading", { name: "Tags" });
   expect(screen.queryByRole("heading", { name: "Source" })).toBeNull();
@@ -1089,7 +1090,7 @@ test("connecting the source in Settings makes a local ticket publishable without
   expect(screen.queryByRole("button", { name: /Publish to/ })).toBeNull();
   // The person connects the source and returns: the same ticket now shows Publish.
   connected = true;
-  rerender(view([githubEntry]));
+  rerender(view([entry]));
   await screen.findByRole("button", { name: /Publish to GitHub/ });
 });
 
@@ -1115,15 +1116,51 @@ test("publication notices show the saved destination label instead of its UUID",
   expect(panel.textContent).not.toContain(destination);
 });
 
+test("Publish again continues the reviewed plugin attempt without opening another form", async () => {
+  const original = attempt({ provider: "orbit", destination: "web" });
+  reviewAnswers(
+    review({
+      attempt: original,
+      provider_name: "Orbit",
+      connection_id: "orbit",
+      actions: [
+        {
+          kind: "repeat",
+          available: true,
+          label: "Publish again",
+          detail: "Orbit can recognize the original attempt.",
+        },
+      ],
+    }),
+  );
+  const refresh = vi.fn(async () => {});
+  render(
+    <PublicationNotice
+      ticket={ticket({ publication: original })}
+      refresh={refresh}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Publish again" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(bridge.invoke).toHaveBeenCalledWith("resolve_publication", {
+    reference: original.reference,
+    resolution: { kind: "repeat", attempt_id: original.id },
+    acceptDifferentContent: false,
+  });
+  expect(bridge.invoke.mock.calls.map(([command]) => command)).not.toContain(
+    "preview_publication",
+  );
+});
+
 test("publishing again previews the original connection and destination without creating an issue", async () => {
   const original = attempt({ destination: "acme/platform" });
   bridge.invoke.mockImplementation(async (command: string) => {
     if (command === "list_sources")
       return [
-        githubEntry,
+        githubWire,
         {
-          ...githubEntry,
-          saved: { ...githubEntry.saved, id: "github-2", account: "work" },
+          ...githubWire,
+          saved: { ...githubWire.saved, id: "github-2", account: "work" },
         },
       ];
     if (command === "review_publication")
@@ -1306,8 +1343,8 @@ test("LocalPublication routes Connect links explicitly to provider page ids", as
       provider_name: "Desk 2",
       expectedPage: "source-provider:desk-2",
       entry: {
-        connector: {
-          ...githubSource.connector,
+        source: {
+          ...githubSource.source,
           provider: "desk-2",
           name: "Desk 2",
           contract_version: 1,
@@ -1323,7 +1360,11 @@ test("LocalPublication routes Connect links explicitly to provider page ids", as
       provider: "github",
       provider_name: "GitHub",
       expectedPage: "github",
-      entry: { ...githubEntry, saved: null, integration_revision: "rev-1" },
+      entry: {
+        source: githubWire.connector,
+        saved: null,
+        integration_revision: "rev-1",
+      },
       projectId: "proj-1",
     },
   ];

@@ -307,6 +307,111 @@ pub struct RequestPart {
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectorApprovalView {
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connector: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// The signed-in account the call uses.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// The exact item or destination; `place_title` names it when it is known.
+    pub place: String,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place_title: Option<String>,
+    pub before: Option<String>,
+    pub exact: String,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ConnectorApprovalPreviewView>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub irreversible: Option<bool>,
+}
+
+impl From<ticketd_core::connector_calls::ConnectorApproval> for ConnectorApprovalView {
+    fn from(approval: ticketd_core::connector_calls::ConnectorApproval) -> Self {
+        Self {
+            connector: approval
+                .tool_review
+                .as_ref()
+                .map(|key| key.connector.clone()),
+            service: Some(approval.service),
+            account: approval.account,
+            place: approval.place,
+            place_title: approval.place_title,
+            before: approval.before,
+            exact: approval.exact,
+            preview: approval.preview.map(Into::into),
+            irreversible: approval
+                .tool_review
+                .is_some_and(|key| key.kind == ticketd_core::connector_setup::ToolKind::Delete)
+                .then_some(true),
+        }
+    }
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConnectorApprovalPreviewView {
+    Page {
+        title: String,
+        markdown: String,
+    },
+    Comment {
+        markdown: String,
+    },
+    Change {
+        replacement: String,
+    },
+    Comparison {
+        passages: Vec<ConnectorChangePassageView>,
+    },
+    Delete,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectorChangePassageView {
+    /// The field, or the heading above a passage of a page.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub before: String,
+    pub after: String,
+}
+
+impl From<ticketd_core::connector_calls::ConnectorApprovalPreview>
+    for ConnectorApprovalPreviewView
+{
+    fn from(preview: ticketd_core::connector_calls::ConnectorApprovalPreview) -> Self {
+        use ticketd_core::connector_calls::ConnectorApprovalPreview;
+        match preview {
+            ConnectorApprovalPreview::Page { title, markdown } => Self::Page { title, markdown },
+            ConnectorApprovalPreview::Comment { markdown } => Self::Comment { markdown },
+            ConnectorApprovalPreview::Change { replacement } => Self::Change { replacement },
+            ConnectorApprovalPreview::Comparison { passages } => Self::Comparison {
+                passages: passages
+                    .into_iter()
+                    .map(|passage| ConnectorChangePassageView {
+                        label: passage.label,
+                        before: passage.before,
+                        after: passage.after,
+                    })
+                    .collect(),
+            },
+            ConnectorApprovalPreview::Delete => Self::Delete,
+        }
+    }
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Item {
     User {
@@ -432,6 +537,9 @@ pub enum Item {
         folder: Option<String>,
         /// A command that only calls ticketd, as sentences after the title.
         ticketd: Option<Vec<Call>>,
+        #[cfg_attr(test, ts(optional))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connector_approval: Option<Box<ConnectorApprovalView>>,
     },
     Marker {
         id: String,
@@ -2651,14 +2759,17 @@ pub type Decided = HashMap<String, String>;
 
 /// An answered approval's decision as its step's tooltip says it.
 fn approval_outcome(interaction: &ChatInteraction) -> Option<String> {
-    if interaction.kind != ChatInteractionKind::Approval
-        || interaction.state != ChatInteractionState::Answered
+    if !matches!(
+        interaction.kind,
+        ChatInteractionKind::Approval | ChatInteractionKind::ConnectorApproval
+    ) || interaction.state != ChatInteractionState::Answered
     {
         return None;
     }
     Some(
         match interaction.response.as_deref()? {
             "allow" => "You allowed this once",
+            "always_allow" => "You chose Always allow",
             "allow for session" => "You allowed this for this session",
             "deny" => "You declined this",
             choice if let Some(label) = choice.strip_prefix("choice:") => {
@@ -2763,7 +2874,11 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         .iter()
         .find(|request| request.interaction_id == interaction.id)
         .filter(|_| interaction.state == ChatInteractionState::Pending);
-    let approval = interaction.kind == ChatInteractionKind::Approval;
+    let connector = ticketd_core::connector_calls::ConnectorApproval::stored(interaction);
+    let approval = matches!(
+        interaction.kind,
+        ChatInteractionKind::Approval | ChatInteractionKind::ConnectorApproval
+    );
     let state = match (interaction.state, asked) {
         (ChatInteractionState::Answered, _) => "answered",
         (ChatInteractionState::Pending, Some(_)) => "pending",
@@ -2804,7 +2919,17 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         (false, _) if pending => (by("is asking you"), prompt),
         (false, _) => (by("asked you"), prompt),
     };
-    let (options, free_text) = match asked.map(|request| &request.kind) {
+    let (title, subject) = connector.as_ref().map_or((title, subject), |approval| {
+        let verb = if pending { "wants to" } else { "asked to" };
+        (
+            format!(
+                "{} {verb} {} in {}",
+                approval.asker, approval.action, approval.service
+            ),
+            None,
+        )
+    });
+    let (mut options, free_text) = match asked.map(|request| &request.kind) {
         Some(InteractionKind::Approval { decisions, .. }) => (
             decisions.iter().copied().map(approval_option).collect(),
             false,
@@ -2832,6 +2957,11 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         },
         None => (Vec::new(), false),
     };
+    if connector.is_some()
+        && let Some(decline) = options.iter_mut().find(|option| option.id == "deny")
+    {
+        decline.label = "Decline".into();
+    }
     let parts = match asked.map(|request| &request.kind) {
         Some(InteractionKind::Question { questions }) => match questions.as_slice() {
             [] => None,
@@ -2865,17 +2995,20 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         owner,
         request: if approval { "approval" } else { "question" },
         title,
-        reason: interaction
-            .reason
-            .clone()
-            .filter(|reason| !reason.is_empty()),
+        reason: match &connector {
+            Some(approval) => approval.prior_uncertain.then(|| {
+                "An earlier change here was not confirmed. Check the current content before allowing another change.".into()
+            }),
+            None => interaction.reason.clone().filter(|reason| !reason.is_empty()),
+        },
+        connector_approval: connector.map(|approval| Box::new(approval.into())),
         options,
         free_text,
         parts,
         state,
         outcome,
         answer: response.filter(|_| !approval).map(str::to_owned),
-        folded: approval && state == "answered",
+        folded: interaction.kind == ChatInteractionKind::Approval && state == "answered",
         at: interaction.asked_at.clone().unwrap_or_default(),
         resolved_at: interaction.resolved_at.clone(),
         command: step
@@ -3160,6 +3293,26 @@ fn steps_while(
         ChatToolState::Unknown => "unknown",
     };
     let base = Step { state, ..base };
+    let connector_change = tool.name == ticketd_core::connector_calls::CHANGE_STEP_RECORD;
+    if (connector_change || tool.name == ticketd_core::connector_calls::STEP_RECORD)
+        && tool.id.starts_with("ticketd:connector:")
+        && let Ok(record) =
+            serde_json::from_str::<ticketd_core::connector_calls::CallStep>(&tool.input)
+    {
+        return vec![Step {
+            kind: "run",
+            state: if record.blocked {
+                "blocked"
+            } else {
+                base.state
+            },
+            target: record.target.clone(),
+            targets: Vec::new(),
+            result: record.why.clone(),
+            ticketd: Some(vec![chat_ticketd::connector_call(record, connector_change)]),
+            ..base
+        }];
+    }
     let folder = chat.execution_folder.as_str();
     read_tool_steps(
         &chat.harness,
@@ -4956,7 +5109,7 @@ pub fn sub_agent_summary<'a>(
             _ => None,
         });
         match pending_kind {
-            Some(ChatInteractionKind::Approval) => {
+            Some(ChatInteractionKind::Approval | ChatInteractionKind::ConnectorApproval) => {
                 row.status.rank = Rank::Approval;
                 row.status.word = "Approval needed".to_owned();
                 row.status.label = "Approval needed".to_owned();
@@ -5023,6 +5176,97 @@ mod tests {
     };
     use ticketd_core::{BackgroundTaskKind, ChatSessionOrigin};
     use ticketd_core::{ChatItem, ChatOwner, ChatTurnStarter};
+
+    #[test]
+    fn delete_approval_exports_its_warning_alongside_the_comparison() {
+        use ticketd_core::{
+            connector_calls::{
+                ConnectorApproval, ConnectorApprovalPreview, ConnectorChangePassage,
+                ConnectorToolKey,
+            },
+            connector_setup::ToolKind,
+        };
+
+        let approval = super::ConnectorApprovalView::from(ConnectorApproval {
+            call_id: uuid::Uuid::nil(),
+            asker: "An agent".into(),
+            service: "Fixture Service".into(),
+            action: "delete a page".into(),
+            tool_label: None,
+            account: None,
+            place: "Fixture page".into(),
+            place_title: None,
+            before: None,
+            exact: r#"{"id":"page-1"}"#.into(),
+            preview: Some(ConnectorApprovalPreview::Comparison {
+                passages: vec![ConnectorChangePassage {
+                    label: None,
+                    before: "Existing page".into(),
+                    after: String::new(),
+                }],
+            }),
+            prior_uncertain: false,
+            prior_uncertain_call: None,
+            tool_review: Some(ConnectorToolKey {
+                connector: "fixture".into(),
+                tool: "delete_page".into(),
+                revision: "fixture-review".into(),
+                kind: ToolKind::Delete,
+            }),
+            always_allow: false,
+        });
+        let view = serde_json::to_value(approval).unwrap();
+        assert_eq!(view["connector"], "fixture");
+        assert_eq!(view["service"], "Fixture Service");
+        assert_eq!(view["irreversible"], true);
+        assert_eq!(view["preview"]["kind"], "comparison");
+        assert_eq!(view["preview"]["passages"][0]["before"], "Existing page");
+    }
+
+    #[test]
+    fn an_approval_view_carries_the_account_the_item_title_and_each_passages_label() {
+        use ticketd_core::connector_calls::{
+            ConnectorApproval, ConnectorApprovalPreview, ConnectorChangePassage,
+        };
+
+        let approval = |known: bool| ConnectorApproval {
+            call_id: uuid::Uuid::nil(),
+            asker: "An agent".into(),
+            service: "Linear".into(),
+            action: "change an issue’s status".into(),
+            tool_label: None,
+            account: known.then(|| "Casey Rivera".to_owned()),
+            place: "MOR-121".into(),
+            place_title: known.then(|| "Checkout brief".to_owned()),
+            before: None,
+            exact: r#"{"id":"MOR-121"}"#.into(),
+            preview: Some(ConnectorApprovalPreview::Comparison {
+                passages: vec![ConnectorChangePassage {
+                    label: known.then(|| "Status".to_owned()),
+                    before: "In progress".into(),
+                    after: "Done".into(),
+                }],
+            }),
+            prior_uncertain: false,
+            prior_uncertain_call: None,
+            tool_review: None,
+            always_allow: false,
+        };
+
+        let known =
+            serde_json::to_value(super::ConnectorApprovalView::from(approval(true))).unwrap();
+        assert_eq!(known["account"], "Casey Rivera");
+        assert_eq!(known["place"], "MOR-121");
+        assert_eq!(known["place_title"], "Checkout brief");
+        assert_eq!(known["preview"]["passages"][0]["label"], "Status");
+
+        let unknown =
+            serde_json::to_value(super::ConnectorApprovalView::from(approval(false))).unwrap();
+        assert_eq!(unknown["place"], "MOR-121");
+        assert!(unknown.get("account").is_none());
+        assert!(unknown.get("place_title").is_none());
+        assert!(unknown["preview"]["passages"][0].get("label").is_none());
+    }
 
     /// U16, U21: work before the session's first turn runs is the session opening.
     #[test]
@@ -5434,6 +5678,46 @@ mod tests {
                 .is_none(),
             "an older record still parses without it"
         );
+    }
+
+    #[test]
+    fn a_connector_step_uses_the_saved_call_across_harnesses() {
+        use ticketd_core::connector_calls::{CallStep, DEVELOPMENT_CONNECTOR, STEP_RECORD};
+
+        let input = serde_json::to_string(&CallStep {
+            blocked: false,
+            connector: DEVELOPMENT_CONNECTOR.into(),
+            tool: "read_note".into(),
+            target: "“Launch checklist”".into(),
+            why: None,
+            recovery: None,
+            limit: None,
+        })
+        .expect("the call record serializes");
+        let mut observed = tool(STEP_RECORD, &input, ChatToolState::Completed, None);
+        observed.id = "ticketd:connector:f4beea9b-038b-4cd0-a3b6-3591f68b0001".into();
+
+        for harness in ["claude-code", "codex", "antigravity"] {
+            let mut chat_record = chat(None);
+            chat_record.harness = harness.to_owned();
+            let steps = steps(&observed, harness, &chat_record, None);
+            let [step] = steps.as_slice() else {
+                panic!("expected one connector step for {harness}");
+            };
+            assert_eq!(step.state, "done");
+            assert_eq!(step.target, "“Launch checklist”");
+            assert!(step.command.is_none() && step.output.is_none());
+            let call = &step.ticketd.as_ref().expect("connector sentence")[0];
+            assert_eq!(call.verb, "read");
+            assert_eq!(call.connector.as_deref(), Some(DEVELOPMENT_CONNECTOR));
+            assert_eq!(
+                call.words
+                    .iter()
+                    .map(|word| word.text.as_str())
+                    .collect::<Vec<_>>(),
+                ["“Launch checklist”", "in", "Development"],
+            );
+        }
     }
 
     #[test]

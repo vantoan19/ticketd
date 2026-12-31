@@ -5218,14 +5218,27 @@ test("what the agent changed in ticketd is a step row, verb first", async () => 
 });
 
 test("/ at the start of a message lists the harness's own commands", async () => {
+  const snapshotReady = deferred<void>();
   await open(
     one({
       id: "cmds",
       title: "Limiter",
       commands: [{ name: "review", description: "Review a pull request" }],
     }),
+    undefined,
+    {
+      wrapClient: (client) => ({
+        ...client,
+        async openChat(...args) {
+          await snapshotReady.promise;
+          return client.openChat(...args);
+        },
+      }),
+    },
   );
-  type("/rev");
+  snapshotReady.resolve();
+  const message = await screen.findByRole("textbox", { name: "Message Codex" });
+  fireEvent.change(message, { target: { value: "/rev" } });
   expect(await screen.findByText("Codex commands")).toBeTruthy();
   expect(screen.getByRole("option", { name: /review/ })).toBeTruthy();
 });
@@ -5430,8 +5443,10 @@ test("a receipt from an older host, with no net list, says each change", async (
       }),
     ]),
   );
-  expect(document.querySelector(".chat-records-items")?.textContent).toBe(
-    "Moved T-12 to In progress · Moved T-12 to Done",
+  await waitFor(() =>
+    expect(document.querySelector(".chat-records-items")?.textContent).toBe(
+      "Moved T-12 to In progress · Moved T-12 to Done",
+    ),
   );
 });
 
@@ -8708,6 +8723,7 @@ test("a stretch that left the view keeps a focused step until focus moves on", a
         stepItem("s1", npmTest, "running"),
       ]),
     );
+    await screen.findByRole("button", { name: "Running npm test" });
     act(() => {
       client.push("stretch-focused", stepItem("s1", npmTest));
       client.push("stretch-focused", inTurn(reply("n1", "The tests ran.")));

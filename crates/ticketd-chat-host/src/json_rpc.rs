@@ -26,8 +26,8 @@ use crate::connection::{EVENT_BUFFER_GRACE, MAX_TOMBSTONES};
 use crate::stdio::read_line;
 use crate::stdio::{Io, Line};
 use crate::{
-    AutomationPromptAdmission, CloseOutcome, EVENT_BUFFER, EventKind, EventStream, Harness,
-    Refusal, RuntimeEvent, RuntimeGeneration,
+    CloseOutcome, EVENT_BUFFER, EventKind, EventStream, Harness, PromptAdmission, Refusal,
+    RuntimeEvent, RuntimeGeneration,
 };
 
 const MAX_PENDING_RESPONSES: usize = 16;
@@ -287,7 +287,7 @@ impl<P: Peer> Connection<P> {
     async fn write_checked<T, Frames: IntoIterator<Item = Value>>(
         &self,
         prepare: impl FnOnce(&mut State<P>) -> Result<(Frames, T), Refusal>,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
     ) -> Result<T, WriteFailure> {
         let include_version = self.options.include_version;
         self.wire
@@ -340,7 +340,7 @@ impl<P: Peer> Connection<P> {
         &self,
         method: &str,
         prepare: impl FnOnce(&mut P) -> Result<(Value, P::Call), Refusal>,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
     ) -> CallOutcome {
         let written = self
             .send_request_with_admission(method, prepare, admission)
@@ -390,11 +390,11 @@ impl<P: Peer> Connection<P> {
             .await
     }
 
-    async fn send_request_with_admission(
+    pub(crate) async fn send_request_with_admission(
         &self,
         method: &str,
         prepare: impl FnOnce(&mut P) -> Result<(Value, P::Call), Refusal>,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
     ) -> Result<(u64, oneshot::Receiver<Reply>), WriteFailure> {
         self.write_checked(
             |state| {

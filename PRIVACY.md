@@ -114,16 +114,45 @@ Installing ticketd's discovery skill does not itself create a model-provider acc
 
 ## Credentials
 
-The GitHub connector reuses environment credentials or the GitHub CLI's existing
+The GitHub integration reuses environment credentials or the GitHub CLI's existing
 authentication. It does not persist those tokens in the ticket workspace or export.
 See the [credential lookup implementation](https://github.com/vantoan19/ticketd/blob/main/crates/ticketd-core/src/source/github/credentials.rs)
 for host-specific environment-variable precedence.
 
 Google authorization and secret fields configured for ticket source extensions
 (such as Linear API tokens) use the OS secure store: Windows Credential Manager,
-macOS Keychain, or Linux Secret Service. There is no file-based credential fallback.
+macOS Keychain, or Linux Secret Service. When Secret Service is unavailable,
+a ticket source key can be kept in memory until the process exits. On Windows
+and Linux other programs running as you can access entries in your credential
+store. Source keys stay out of logs, sync, exports and portable backups.
 The Google desktop app registration bundled by a publisher is separate from a user's
 access and refresh tokens. See [Google Drive and S3 setup](https://ticketd.dev/docs/install#google-drive-and-s3-setup).
+
+When you connect Linear in Settings › Plugins, ticketd sends the pasted key to
+Linear's MCP and GraphQL endpoints to check tool access and verify the account and
+workspace. For browser sign-in, ticketd exchanges the authorization code with
+the service and checks the grant at its MCP endpoint. For Notion, it reads
+the connected account and workspace. For Jira and Confluence, it also verifies
+the Atlassian sites selected during sign-in. It saves the projected account and
+access information locally and discards the email address. ticketd saves one key or
+grant per connector in the operating system credential store. On Linux without Secret Service, ticketd keeps the key in memory until it
+closes and shows that the sign-in is for this session. Agents do not receive the
+key. Keys, references, and sign-in details stay out of logs, sync, exports and
+portable backups. Local safety snapshots may retain key references and sign-in
+details. The key itself stays in the credential store. Restoring any backup
+keeps this computer's sign-ins. Disconnect removes
+the local sign-in and queues removal of its key if the keychain is locked. To
+revoke a Linear API key for other apps too, use your Linear account settings.
+
+A Plugin can connect to a hosted service or run a program on your computer. A
+program runs with your account's permissions. It can read files your account can
+read, make its own network requests and use the credentials it receives. Other
+programs that can inspect its process may be able to read those credentials.
+Connector results can appear in Chat history, and imported issues and agent
+outputs can appear in authored records. Backups can include prior reads, and
+exports can carry service content saved in the records they include. Removing
+a Plugin or revoking its sign-in leaves earlier copies in place.
+See [Connect a service](https://ticketd.dev/docs/plugins).
 
 Native Chats and Automations never collect or store model-provider OAuth tokens
 or API keys. Each harness (Claude Code, Codex, Antigravity) owns its own sign-in

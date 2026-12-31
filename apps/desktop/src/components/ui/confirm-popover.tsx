@@ -36,16 +36,17 @@ type ConfirmPopoverBaseProps = {
   onCloseAutoFocus?: () => void;
 };
 
-type ConfirmPopoverProps = ConfirmPopoverBaseProps &
-  (
-    | { trigger: ReactElement; anchor?: never; returnFocus?: never }
-    | {
-        /** Anchor and restore focus to the menu trigger when opened by a menu item. */
-        anchor: ReactElement;
-        trigger?: never;
-        returnFocus: RefObject<HTMLElement | null>;
-      }
-  );
+/** What the question opens from. */
+export type ConfirmPopoverTarget =
+  | { trigger: ReactElement; anchor?: never; returnFocus?: never }
+  | {
+      /** Anchor and restore focus to the menu trigger when opened by a menu item. */
+      anchor: ReactElement;
+      trigger?: never;
+      returnFocus: RefObject<HTMLElement | null>;
+    };
+
+type ConfirmPopoverProps = ConfirmPopoverBaseProps & ConfirmPopoverTarget;
 
 /**
  * Shared inline confirmation popover for lightweight, single-item local

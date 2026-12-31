@@ -89,6 +89,7 @@ pub(crate) enum Steering {
 /// The request every provider opens its runtime with.
 pub(crate) fn open_request() -> OpenRequest {
     OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -1020,6 +1021,7 @@ mod target_seam {
 
     fn dummy_open() -> OpenRequest {
         OpenRequest {
+            secret: None,
             generation: RuntimeGeneration(1),
             chat_id: "conformance-target".to_owned(),
             codex_account: None,

@@ -1,7 +1,7 @@
 //! The Documents view that opens first: the Documents of work still going on, grouped by Plan
 //! (GLOSSARY.md, Current work), Workspace instructions, and counts for the two closed groups.
 
-use crate::documents::{DocumentSummary, summary_columns, summary_from_row};
+use crate::documents::{DocumentSummary, document_visibility, summary_columns, summary_from_row};
 use crate::{Error, LibraryTagFilter, TagCollection, Workspace};
 use rusqlite::params_from_iter;
 use serde::{Deserialize, Serialize};
@@ -43,12 +43,16 @@ pub struct CurrentWork {
 /// A ticket links an ordinary Document when it mentions or attaches it (the same links a list row
 /// shows), and is open in Todo, In progress or In review.
 /// `?1` includes Activity details, as in every other browsing read.
-const CLASSIFIED: &str = "SELECT d.id AS id, d.updated_at AS updated_at,
+const CLASSIFIED: &str = concat!(
+    "SELECT d.id AS id, d.updated_at AS updated_at,
     CASE WHEN d.role IS NULL THEN (SELECT id FROM (SELECT p.id AS id, p.name AS name, coalesce(p.spec_document_id = d.id, 0) AS spec FROM plan_documents pd JOIN plans p ON p.id = pd.plan_id WHERE pd.document_id = d.id AND p.archived = 0) ORDER BY spec DESC, name, id LIMIT 1) END AS own_plan,
     CASE WHEN d.role IS NULL THEN (SELECT p.id {LINKED_TICKETS} CROSS JOIN plans p ON p.id = t.plan_id WHERE t.trashed = 0 AND t.status IN ({OPEN}) AND p.archived = 0 ORDER BY p.name, p.id LIMIT 1) END AS ticket_plan,
     CASE WHEN d.role IS NULL THEN EXISTS (SELECT 1 {LINKED_TICKETS} WHERE t.trashed = 0 AND t.status IN ({OPEN})) ELSE 0 END AS open_ticket,
     CASE WHEN d.role IS NULL THEN (EXISTS (SELECT 1 FROM plan_documents pd WHERE pd.document_id = d.id) OR EXISTS (SELECT 1 {LINKED_TICKETS} WHERE t.trashed = 0)) ELSE 1 END AS linked
-    FROM documents d WHERE d.trashed = 0 AND ((d.role IS NULL AND (?1 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1)) OR (d.role IS NOT NULL AND d.project_id IS NOT NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.id = d.project_id AND p.archived = 1)))";
+    FROM documents d WHERE d.trashed = 0 AND ((d.role IS NULL AND (?1 OR ",
+    document_visibility!(ordinary),
+    ")) OR (d.role IS NOT NULL AND d.project_id IS NOT NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.id = d.project_id AND p.archived = 1)))",
+);
 
 fn classified() -> &'static str {
     static SQL: OnceLock<String> = OnceLock::new();
@@ -323,11 +327,12 @@ impl Workspace {
             "WITH page AS (
                 SELECT d.id AS doc_id, lower({heading}) AS doc_title
                 FROM documents d
-                WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags}
+                WHERE d.trashed = 0 AND (?3 OR {ordinary}){tags}
                 ORDER BY doc_title, d.id LIMIT ?1 OFFSET ?2
              )
              SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
-             ORDER BY page.doc_title, page.doc_id"
+             ORDER BY page.doc_title, page.doc_id",
+            ordinary = document_visibility!(ordinary),
         ))?;
         Ok(statement
             .query_map(params_from_iter(values), |row| summary_from_row(row, None))?

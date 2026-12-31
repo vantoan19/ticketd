@@ -849,6 +849,7 @@ async fn what_would_be_stopped_counts_runs_that_are_going_apart_from_working_cha
     let run_id = queued.id.clone();
     tokio::spawn(async move {
         let unattended = ticketd_chat_host::Unattended {
+            agent: Some("fixture-agent".into()),
             run_id,
             model: None,
             tools: ticketd_core::AutomationAgentTools::default(),
@@ -5257,7 +5258,10 @@ async fn antigravity_sign_in_problem_supplies_the_command_and_only_additional_de
             .await
             .unwrap()
             .chat_id;
-        settle().await;
+        wait_until("the failed sign-in saves the paused queue", || {
+            f.core().chat(&id).unwrap().queue_paused
+        })
+        .await;
         let (opened, _) = f.open(&id).await;
         let chat = opened.snapshot.chat;
         let problem = chat.problem.unwrap();
@@ -11155,6 +11159,11 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
         })
         .await
         .unwrap();
+    assert_eq!(branched.send_error, None);
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_submissions(3))
+        .await
+        .unwrap();
+    assert!(f.submitted()[2].ends_with("Second message edited"));
     wait_until("the edited message leaves the queue", || {
         f.core().chat_queue(&branched.chat_id).unwrap().is_empty()
     })
@@ -12336,14 +12345,13 @@ async fn today_bare_app_preserves_assignment_and_sends_text_without_making_a_tic
     );
     let before_text = f.core().workspace_event_head().unwrap();
     let personal = f.chats.give_today(text).await.unwrap();
-    settle().await;
-    assert!(f.core().chat(&personal.chat_id).unwrap().links.is_empty());
-    assert!(
+    wait_until("the personal Chat submits its words and note", || {
         f.submitted()
-            .last()
-            .unwrap()
-            .contains("Call the printer\n\nAsk for Ava")
-    );
+            .iter()
+            .any(|sent| sent.contains("Call the printer\n\nAsk for Ava"))
+    })
+    .await;
+    assert!(f.core().chat(&personal.chat_id).unwrap().links.is_empty());
     assert_eq!(
         f.core()
             .show_ticket(&ticket.reference)

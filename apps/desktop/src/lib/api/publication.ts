@@ -51,7 +51,7 @@ export const publicationReviewSchema = g.object({
   note: g.string(),
   actions: g.array(
     g.object({
-      kind: g.enum(["attach", "not_created"]),
+      kind: g.enum(["attach", "not_created", "repeat"]),
       available: g.boolean(),
       label: g.string(),
       detail: g.string(),
@@ -70,7 +70,9 @@ export const publicationReviewSchema = g.object({
 export type PublicationReview = Infer<typeof publicationReviewSchema>;
 
 export type PublicationResolution =
-  { kind: "attach"; issue: string | null } | { kind: "not_created" };
+  | { kind: "attach"; issue: string | null }
+  | { kind: "not_created" }
+  | { kind: "repeat"; attempt_id: string };
 
 /** What a person confirmed when settling; unknown fields default to no. */
 export type ResolveConfirmation = {

@@ -5,7 +5,11 @@ import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { automationsClient } from "@/features/automations/client";
+import {
+  automationsClient,
+  type AutomationConnectorEffect,
+} from "@/features/automations/client";
+import { RunAgainReview } from "@/features/automations/RunAgainReview";
 import {
   AutomationNavigation,
   RunNavigation,
@@ -18,7 +22,10 @@ import {
 } from "@/features/chats/client";
 import { useChatRequests } from "@/features/chats/use-chats";
 import { ConflictReview } from "@/features/sync-review/ConflictReview";
-import { describeFailure } from "@/lib/api/describe-failure";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
 import { client } from "@/lib/api/client";
 import { inboxClient } from "@/lib/api/inbox";
 import { todayClient } from "@/lib/api/today";
@@ -40,10 +47,21 @@ import {
 import { useTodaySend } from "./use-today-send";
 import type { useTodayAttention } from "./use-today-attention";
 
+const runAgainReviewPending = Symbol("runAgainReviewPending");
+
+type RunAgainReviewState = {
+  row: Extract<TodayAttentionRow, { kind: "run" }>;
+  name: string;
+  requestId: string;
+  effects: AutomationConnectorEffect[];
+  failure: FailureDescription | null;
+};
+
 export type TodayOperation = {
   message?: string;
   delayed?: boolean;
   failureAction?: string;
+  onFailure?: (failure: FailureDescription) => void;
   send: () => Promise<unknown>;
   outcome?: () => string;
   undo?: () => Promise<void>;
@@ -74,6 +92,8 @@ export function TodayAttention({
   const send = useTodaySend();
   const [reviewing, setReviewing] = useState<ConflictSummary | null>(null);
   const [conflictsOpen, setConflictsOpen] = useState(false);
+  const [runReview, setRunReview] = useState<RunAgainReviewState | null>(null);
+  const runAgainReturnFocus = useRef<HTMLButtonElement | null>(null);
   const [hidden, setHidden] = useState<Set<string> | null>(null);
   const [open, setOpen] = useState<{
     key: string;
@@ -170,6 +190,10 @@ export function TodayAttention({
             reason.code === "gone",
         },
       );
+      if (operation.onFailure) {
+        operation.onFailure(description);
+        return;
+      }
       if (!section.current)
         line.show({
           tone: "error",
@@ -186,7 +210,10 @@ export function TodayAttention({
       setWorking(true);
       setResolvedHere({ key: row.key, delayUntil: Date.now() + 1_000 });
       try {
-        await operation.send();
+        if ((await operation.send()) === runAgainReviewPending) {
+          setResolvedHere(undefined);
+          return;
+        }
         setResolvedHere({ key: row.key, delayUntil: Date.now() + 1_000 });
         attention?.reload();
         if (!operation.delayed || operation.outcome || operation.undo) {
@@ -211,6 +238,42 @@ export function TodayAttention({
     if (operation.delayed && operation.message)
       send.schedule({ message: operation.message, send: run, onError: failed });
     else void run().catch(failed);
+  }
+
+  function runAgain(
+    row: Extract<TodayAttentionRow, { kind: "run" }>,
+    name: string,
+    review?: RunAgainReviewState,
+  ) {
+    const requestId = review?.requestId ?? crypto.randomUUID();
+    perform(row, {
+      message: "Run queued",
+      delayed: !review,
+      failureAction: "run this Automation again",
+      ...(review && {
+        onFailure: (failure: FailureDescription) =>
+          setRunReview({ ...review, failure }),
+      }),
+      send: async () => {
+        const result = await automationsClient.runAgain(
+          row.entry.from_value,
+          requestId,
+          review?.effects,
+          true,
+        );
+        if ("connector_effects" in result) {
+          setRunReview({
+            row,
+            name,
+            requestId: crypto.randomUUID(),
+            effects: result.connector_effects,
+            failure: null,
+          });
+          return runAgainReviewPending;
+        }
+        setRunReview(null);
+      },
+    });
   }
 
   const disabled = Boolean(disabledReason) || send.pending || working;
@@ -414,6 +477,18 @@ export function TodayAttention({
                 }),
             });
           }
+          const titleId =
+            held.kind === "run"
+              ? `today-run-attention-${held.entry.id}`
+              : undefined;
+          function reviewRunAgain(name: string, trigger?: HTMLButtonElement) {
+            if (held.kind !== "run") return;
+            const fallback = titleId ? document.getElementById(titleId) : null;
+            runAgainReturnFocus.current =
+              trigger ??
+              (fallback instanceof HTMLButtonElement ? fallback : null);
+            runAgain(held, name);
+          }
           return (
             <ContextMenuTarget
               key={row.key}
@@ -464,7 +539,7 @@ export function TodayAttention({
                       id={held.entry.from_value}
                       disabled={disabled}
                       dismiss={dismiss}
-                      perform={(operation) => perform(held, operation)}
+                      onRunAgain={reviewRunAgain}
                     />
                   )}
                   {chat &&
@@ -570,6 +645,7 @@ export function TodayAttention({
                   <button
                     type="button"
                     className="min-w-0 rounded-sm py-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
+                    id={titleId}
                     data-today-attention-title
                     data-today-open={expanded}
                     aria-expanded={expanded}
@@ -667,7 +743,7 @@ export function TodayAttention({
                         id={held.entry.from_value}
                         disabled={disabled}
                         dismiss={dismiss}
-                        perform={(operation) => perform(held, operation)}
+                        onRunAgain={reviewRunAgain}
                       />
                     )}
                   </div>
@@ -750,6 +826,17 @@ export function TodayAttention({
           </li>
         )}
       </ul>
+      <RunAgainReview
+        automationName={runReview?.name}
+        effects={runReview?.effects ?? null}
+        busy={working}
+        onClose={() => setRunReview(null)}
+        onRunAgain={() =>
+          runReview && runAgain(runReview.row, runReview.name, runReview)
+        }
+        returnFocus={runAgainReturnFocus}
+        failure={runReview?.failure ?? null}
+      />
       {reviewing && (
         <ConflictReview
           conflict={reviewing}
@@ -817,13 +904,13 @@ function TodayRunAttention({
   id,
   disabled,
   dismiss,
-  perform,
+  onRunAgain,
 }: {
   menu?: boolean;
   id: string;
   disabled: boolean;
   dismiss: () => void;
-  perform: (operation: TodayOperation) => void;
+  onRunAgain: (name: string, trigger?: HTMLButtonElement) => void;
 }) {
   const openRun = use(RunNavigation);
   const openAutomation = use(AutomationNavigation);
@@ -834,12 +921,6 @@ function TodayRunAttention({
     automation?.problems.length && openAutomation
       ? () => openAutomation(automation.id)
       : undefined;
-  const again = () =>
-    perform({
-      message: "Run queued",
-      delayed: true,
-      send: () => automationsClient.runAgain(id, true),
-    });
   if (menu)
     return (
       <>
@@ -853,7 +934,10 @@ function TodayRunAttention({
             Open Automation
           </ContextMenuItem>
         ) : canRunAgain ? (
-          <ContextMenuItem disabled={disabled} onSelect={again}>
+          <ContextMenuItem
+            disabled={disabled}
+            onSelect={() => onRunAgain(automation.name)}
+          >
             Run again
           </ContextMenuItem>
         ) : null}
@@ -881,7 +965,13 @@ function TodayRunAttention({
             Open Automation
           </Button>
         ) : canRunAgain ? (
-          <Button size="sm" disabled={disabled} onClick={again}>
+          <Button
+            size="sm"
+            disabled={disabled}
+            onClick={(event) =>
+              onRunAgain(automation.name, event.currentTarget)
+            }
+          >
             Run again
           </Button>
         ) : null}

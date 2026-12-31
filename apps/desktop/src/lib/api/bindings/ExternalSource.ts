@@ -10,7 +10,7 @@ import type { Status } from "./Status";
 /**
  * The external side of a ticket, as the clients see it.
  */
-export type TicketSource = { provider: string,
+export type ExternalSource = { provider: string,
 /**
  * What people call the provider, as shown in settings.
  */

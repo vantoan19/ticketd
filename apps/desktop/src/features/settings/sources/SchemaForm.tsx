@@ -43,7 +43,7 @@ function formatProblem(field: MultiSelect, text: string) {
   return "";
 }
 
-/** Loads dynamic options for a field from the connector, given what was typed. */
+/** Loads dynamic options for a field from the source, given what was typed. */
 export type LoadOptions = (
   field: string,
   query: string,
@@ -454,7 +454,7 @@ function MultiSelectField({
 }
 
 /**
- * Renders a connector's settings schema: text fields and selectors with
+ * Renders a source's settings schema: text fields and selectors with
  * dynamic options. It holds no provider knowledge; the core validates the
  * result, so desktop and CLI accept the same input.
  */

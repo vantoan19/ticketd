@@ -3,7 +3,10 @@ use std::collections::BTreeMap;
 use rusqlite::{OptionalExtension, Row, types::Type};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Status, Workspace, documents::HEADING};
+use crate::{
+    Error, Status, Workspace,
+    documents::{HEADING, document_visibility},
+};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,7 +84,7 @@ fn attachment_home_sql() -> &'static str {
 /// Reference rowids preserve addition order even when a reference has no recorded date.
 /// The cross joins start from the caller's files: SQLite would rather walk every Ticket.
 pub(crate) fn home_key_ctes() -> &'static str {
-    "home_embeds AS MATERIALIZED (
+    concat!("home_embeds AS MATERIALIZED (
          SELECT a.attachment_id, a.source_id, a.uri, a.rowid AS reference_order
          FROM attachment_ids f CROSS JOIN embedded_attachments a ON a.attachment_id = f.id
      ), home_embed_resolved AS MATERIALIZED (
@@ -89,7 +92,7 @@ pub(crate) fn home_key_ctes() -> &'static str {
                 t.id AS direct_ticket_id,
                 n.ticket_id AS activity_ticket_id, n.rowid AS activity_order,
                 d.id AS doc_id,
-                (COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1) AS doc_kept
+                ", document_visibility!(ordinary), " AS doc_kept
          FROM home_embeds a
          LEFT JOIN tickets t ON t.id = a.source_id AND t.trashed = 0
          LEFT JOIN activities n ON n.id = a.source_id
@@ -126,7 +129,7 @@ pub(crate) fn home_key_ctes() -> &'static str {
      ), attachment_home_keys AS (
          SELECT attachment_id, ticket_id, document_id, priority, reference_order, source_order, source_id, source_uri
          FROM ranked_attachment_homes WHERE rank = 1
-     )"
+     )")
 }
 
 pub(crate) fn home_ctes() -> String {

@@ -80,6 +80,7 @@ impl Error {
     /// The specific error variant for structured diagnostics. Recovery still uses `kind`.
     pub fn diagnostic_name(&self) -> &'static str {
         match self {
+            Self::ConnectorSignIn(error) => error.code(),
             Self::ActivityNotFound(_) => "activity_not_found",
             Self::AgentMemoryNotFound(_) => "agent_memory_not_found",
             Self::InvalidAgentMemory(_) => "invalid_agent_memory",
@@ -274,6 +275,9 @@ impl Error {
             Self::ProjectCheckoutRequired(_) => "project_checkout_required",
             Self::SourceRepositoryNotListed(_) => "source_repository_not_listed",
             Self::ProjectSourceHostMismatch { .. } => "project_source_host_mismatch",
+            Self::AutomationRunAutomationDeleted => "automation_run_automation_deleted",
+            Self::AutomationUnfinished(_) => "automation_unfinished",
+            Self::ConnectorSignIn(error) => error.code(),
             Self::Source(error) => error.code(),
             Self::Publication(error) => error.code(),
             other => other.kind().code(),
@@ -391,7 +395,8 @@ impl Error {
             | Self::InvalidHierarchy
             | Self::RelationshipSelfLink
             | Self::ReviewSameTicket => FailureKind::Cycle,
-            Self::Artifact(_)
+            Self::ConnectorSignIn(_)
+            | Self::Artifact(_)
             | Self::Attachment(_)
             | Self::AgentHomeChanged
             | Self::Advice(_)

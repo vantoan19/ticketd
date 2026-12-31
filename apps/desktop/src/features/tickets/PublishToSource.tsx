@@ -162,11 +162,11 @@ export function PublicationNotice({
       <AlertTitle level={3}>Publish outcome unknown</AlertTitle>
       <AlertDescription>
         {providerName(attempt.provider, entries)} may have created an issue in{" "}
-        <span className="source-number">
+        <span className="source-number font-mono">
           {attempt.destination_label ?? attempt.destination}
         </span>{" "}
         when you published{" "}
-        <span className="source-number">{attempt.reference}</span> at{" "}
+        <span className="source-number font-mono">{attempt.reference}</span> at{" "}
         {formatDateTime(attempt.started_at)}. This ticket stays Local until the
         outcome is settled.
       </AlertDescription>
@@ -236,11 +236,11 @@ export function PublishDialog({
   const { entries } = useSources();
   const [provider, setProvider] = useState(defaultConnection);
   const connections = entries.filter(
-    ({ connector, saved, integration_revision }) =>
+    ({ source, saved, integration_revision }) =>
       (saved ||
         integration_revision !== undefined ||
-        (connector.provider === "github" && ticket.project_id)) &&
-      connector.capabilities.includes("publish"),
+        (source.provider === "github" && ticket.project_id)) &&
+      source.capabilities.includes("publish"),
   );
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [destination, setDestination] = useState(initialDestination);
@@ -364,11 +364,11 @@ export function PublishDialog({
     await checkSavedState();
   }
 
-  const connector = entries.find(
-    (entry) => (entry.saved?.id ?? entry.connector.provider) === provider,
-  )?.connector;
-  const name = preview?.provider_name ?? connector?.name ?? provider;
-  const target = connector?.presentation?.target;
+  const source = entries.find(
+    (entry) => (entry.saved?.id ?? entry.source.provider) === provider,
+  )?.source;
+  const name = preview?.provider_name ?? source?.name ?? provider;
+  const target = source?.presentation?.target;
   const destinationPrompt = target?.choose ?? "Choose a destination";
   const destinationLabels = new Map(
     Object.entries(preview?.destination_labels ?? {}),
@@ -468,13 +468,13 @@ export function PublishDialog({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {connections.map(({ connector, saved }) => {
-                const id = saved?.id ?? connector.provider;
+              {connections.map(({ source, saved }) => {
+                const id = saved?.id ?? source.provider;
                 return (
                   <SelectItem key={id} value={id}>
                     {saved
-                      ? `${saved.name ?? connector.name} · ${saved.account}`
-                      : connector.name}
+                      ? `${saved.name ?? source.name} · ${saved.account}`
+                      : source.name}
                   </SelectItem>
                 );
               })}
@@ -621,8 +621,10 @@ export function PublishDialog({
               </li>
               <li>
                 Reference{" "}
-                <span className="source-number">{ticket.reference}</span> and
-                status {statusWord(ticket)}
+                <span className="source-number font-mono">
+                  {ticket.reference}
+                </span>{" "}
+                and status {statusWord(ticket)}
               </li>
               <li>
                 {preview.local
@@ -633,7 +635,8 @@ export function PublishDialog({
               {subtickets.length > 0 ? (
                 subtickets.map((reference) => (
                   <li key={reference}>
-                    Subticket <span className="source-number">{reference}</span>{" "}
+                    Subticket{" "}
+                    <span className="source-number font-mono">{reference}</span>{" "}
                     stays local unless you publish it separately
                   </li>
                 ))

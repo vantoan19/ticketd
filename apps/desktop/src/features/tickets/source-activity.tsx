@@ -14,9 +14,10 @@ export type SourceActivity = {
   refreshing: boolean;
   /** Persisted status of each source with a saved configuration or a past run. */
   sources: SourceStatus[];
+  pausedProgramConnections?: readonly string[] | undefined;
   connectionRefreshes?: ReturnType<typeof useSourceConnectionRefresh>;
   /**
-   * The connectors this build offers and what is saved for each, read once by the
+   * The sources this build offers and what is saved for each, read once by the
    * workspace. `null` where no workspace provides it (a view rendered alone).
    */
   entries: SourceEntry[] | null;
@@ -27,6 +28,9 @@ export type SourceActivity = {
   githubReadinessFailure?: FailureDescription | null;
   /** Requests a new read of the source catalog. */
   readCatalog?: () => void;
+  /** Checks the device registry for the active list; the return value releases the request. */
+  checkCatalogForPage?: (page: string) => () => void;
+  checkedCatalogPage?: string | null;
   refreshGithubReadiness?: (force?: boolean) => Promise<boolean>;
   checkGithubReadiness?: () => void;
   /** How often sources refresh by themselves, in seconds; `null` when unknown. */

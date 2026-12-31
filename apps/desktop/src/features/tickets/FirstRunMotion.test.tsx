@@ -5,6 +5,7 @@ import { ViewRegion } from "@/components/layout/ViewRegion";
 import { Step, Steps } from "@/components/ui/steps";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
 import { agentSkillsClient } from "@/lib/api/agent-skills";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { cliClient, type CliStatus } from "@/lib/api/cli";
 import {
   applyTokens,
@@ -98,9 +99,11 @@ function Page({ first }: { first: boolean }) {
     <main className="content-panel">
       <ViewRegion page={first ? "first-run" : "list"}>
         {first && (
-          <SettingsStateProvider active={false}>
-            <FirstRunGuide disabledReason={null} onCreate={() => {}} />
-          </SettingsStateProvider>
+          <TestReads>
+            <SettingsStateProvider active={false}>
+              <FirstRunGuide disabledReason={null} onCreate={() => {}} />
+            </SettingsStateProvider>
+          </TestReads>
         )}
         <section className="ticket-list" hidden={first}>
           <header data-arrive="header" />

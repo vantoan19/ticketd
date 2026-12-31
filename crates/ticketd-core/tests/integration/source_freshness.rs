@@ -1,6 +1,6 @@
 //! Automatic refresh, freshness, and the Source unavailable state, through the
-//! workspace workflow boundary with a controllable fake connector and a manual clock.
-// Clippy exempts #[test] functions but not the fake connector and fixture helpers they
+//! workspace workflow boundary with a controllable fake adapter and a manual clock.
+// Clippy exempts #[test] functions but not the fake adapter and fixture helpers they
 // share; those unwrap so a broken setup fails the test loudly.
 #![allow(clippy::unwrap_used)]
 
@@ -18,9 +18,9 @@ use serde_json::json;
 use ticketd_core::{
     self, Status, Workspace,
     source::{
-        Clock, Engine, ExternalIssue, ExternalState, FailureScope, RefreshCoordinator,
-        RefreshOptions, RefreshPolicy, RefreshReport, Run, Skip, SourceHealth, StateCategory,
-        TicketSource,
+        Clock, Engine, ExternalIssue, ExternalSource, ExternalState, FailureScope,
+        RefreshCoordinator, RefreshOptions, RefreshPolicy, RefreshReport, Run, Skip, SourceHealth,
+        StateCategory,
     },
 };
 
@@ -52,7 +52,7 @@ impl Fixture {
     fn new() -> Self {
         let fake = FakeSource::default();
         let mut engine = Engine::new();
-        engine.register(Box::new(fake.clone())).unwrap();
+        engine.register_source(Box::new(fake.clone())).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
         let config = json!({"repositories": ["o/r"]})
@@ -90,7 +90,7 @@ impl Fixture {
             )
             .unwrap()
     }
-    fn source(&self, number: u32) -> TicketSource {
+    fn source(&self, number: u32) -> ExternalSource {
         self.workspace
             .show_ticket(&format!("T-KQ{number}"))
             .unwrap()
@@ -1045,7 +1045,7 @@ fn a_late_desktop_failure_cannot_back_off_after_a_newer_full_refresh() {
         remote.before_discovery = Some(Arc::new(move || {
             cli_clock.advance(60);
             let mut engine = Engine::new();
-            engine.register(Box::new(fake.clone())).unwrap();
+            engine.register_source(Box::new(fake.clone())).unwrap();
             let mut cli = Workspace::open(&cli_path).unwrap();
             let report = cli
                 .refresh_sources(
@@ -1209,7 +1209,7 @@ fn a_manual_refresh_failure_still_backs_off_and_a_success_reschedules() {
 
 fn engine_for(fake: &FakeSource) -> Engine {
     let mut engine = Engine::new();
-    engine.register(Box::new(fake.clone())).unwrap();
+    engine.register_source(Box::new(fake.clone())).unwrap();
     engine
 }
 

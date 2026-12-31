@@ -1,8 +1,8 @@
 import { useId } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 
-/** Load the connector's SVG as an image. Only the image's alpha masks the
- * current color. No connector markup is inserted into the document. */
+/** Load the source's SVG as an image. Only the image's alpha masks the
+ * current color. No source markup is inserted into the document. */
 export function SourceIcon({
   svg,
   size = 24,

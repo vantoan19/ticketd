@@ -10,7 +10,10 @@ import {
   type SettingsPageId,
 } from "@/features/settings/settings-sections";
 import { useSources } from "@/features/settings/sources/use-sources";
-import { sourcePageId } from "@/features/settings/sources/source-rows";
+import {
+  sourcePageId,
+  sourceProviderPageId,
+} from "@/features/settings/sources/source-rows";
 import { TagsPage } from "@/features/settings/pages/TagsPage";
 import type { SourceEntry } from "@/lib/api/sources";
 import type { SyncProvider } from "@/lib/sync-api";
@@ -41,6 +44,7 @@ import { SetupPage } from "@/features/settings/pages/SetupPage";
 import { GithubPage } from "@/features/settings/pages/GithubPage";
 import { SourceControlPage } from "@/features/settings/pages/SourceControlPage";
 import { SourcePage } from "@/features/settings/pages/SourcePage";
+import { PluginsPage } from "@/features/settings/pages/PluginsPage";
 import { SourcesPage } from "@/features/settings/pages/SourcesPage";
 import { useFadeThrough } from "@/features/settings/fade-through";
 import { showSetting } from "@/features/settings/settings-highlight";
@@ -85,6 +89,8 @@ export function SettingsView({
   syncSetupProvider,
   sourceControlTarget,
   instructionProjectId,
+  pluginFolderRevision,
+  onPluginFolderReviewChange,
   workflowProjects = [],
   workflowTab,
   workflowField,
@@ -99,6 +105,8 @@ export function SettingsView({
   syncSetupProvider?: SyncProvider | undefined;
   sourceControlTarget?: SourceControlTarget | undefined;
   instructionProjectId?: string | undefined;
+  pluginFolderRevision?: number | undefined;
+  onPluginFolderReviewChange?: ((open: boolean) => void) | undefined;
   workflowProjects?: Project[];
   workflowTab?: WorkflowTab | undefined;
   workflowField?: string | undefined;
@@ -131,6 +139,7 @@ export function SettingsView({
   };
   const {
     entries: sources,
+    catalogFailure,
     github,
     githubFailure,
     githubReadinessFailure,
@@ -142,6 +151,7 @@ export function SettingsView({
     target,
     clearTarget,
     setNavOpen,
+    reopened = 0,
     browserSupported: contextBrowserSupported,
   } = useSettingsState();
   const detectedBrowserSupported = useBrowserSupported(
@@ -152,6 +162,38 @@ export function SettingsView({
   const chosen = resolveSettingsPage(chosenName, { browserSupported });
   // Choosing another page fades the open one out, then the next arrives.
   const { shown: selected, leaving } = useFadeThrough(chosen);
+  const [activeProvider, setActiveProvider] = useState<{
+    entry: SourceEntry;
+    restores: number;
+  } | null>(null);
+  const rememberedProvider =
+    activeProvider?.restores === restores &&
+    sourceProviderPageId(activeProvider.entry.source.provider) === selected
+      ? activeProvider.entry
+      : null;
+  const listedProvider = sources.find(
+    (entry) =>
+      !entry.saved && entry.extension && sourcePageId(entry) === selected,
+  );
+  // After a competing first save, the catalog lists connections instead of the
+  // provider. Keep the active form on its provider route with the latest next ID.
+  const currentProvider = sources.find(
+    (entry) =>
+      entry.source.provider ===
+        (listedProvider ?? rememberedProvider)?.source.provider &&
+      entry.next_id &&
+      !entry.unavailable,
+  );
+  if (currentProvider && currentProvider !== rememberedProvider)
+    setActiveProvider({ entry: currentProvider, restores });
+  else if (activeProvider && !rememberedProvider) setActiveProvider(null);
+  const retainedProvider =
+    rememberedProvider && (!listedProvider || !currentProvider)
+      ? { ...(currentProvider ?? rememberedProvider), saved: null }
+      : null;
+  const sourcePages = retainedProvider
+    ? [...sources.filter((entry) => entry !== listedProvider), retainedProvider]
+    : sources;
   // Every page shares one scroll container, so a page would otherwise open at
   // the scroll offset the previous one was left at. Before paint: no jump.
   const scroller = useRef<HTMLDivElement>(null);
@@ -295,8 +337,22 @@ export function SettingsView({
           void refreshGithubReadiness?.(false);
         }}
       />
+      {(selected === "plugins" || selected === "plugin-linear") && (
+        <PluginsPage
+          key={`${selected}:${reopened}`}
+          initialLinear={selected === "plugin-linear"}
+          onBackToPlugins={() => onSelect?.("plugins")}
+          onOpenTicketSources={() => onSelect?.("ticket-sources")}
+          sources={catalogFailure ? [] : sources}
+          onOpenSavedSource={(page) => onSelect?.(page)}
+          onOpenSourceControl={() => onSelect?.("source-control")}
+          folderRevision={pluginFolderRevision}
+          onFolderReviewChange={onPluginFolderReviewChange}
+        />
+      )}
       {selected === "ticket-sources" && (
         <SourcesPage
+          active={chosen === "ticket-sources"}
           onOpen={(pageId) => onSelect?.(pageId)}
           onChanged={onSourcesChanged}
           {...(projectSourceSetup &&
@@ -339,14 +395,15 @@ export function SettingsView({
           void refreshGithubReadiness?.(false);
         }}
       />
-      {sources
-        .filter(({ connector }) => connector.provider !== "github")
+      {sourcePages
+        .filter(({ source }) => source.provider !== "github")
         .map((entry) => {
           const pageId = sourcePageId(entry);
           return (
             <SourcePage
               key={`${restores}:${pageId}`}
               entry={entry}
+              catalogMissing={entry === retainedProvider && !currentProvider}
               active={selected === pageId}
               onBack={() => onSelect?.("ticket-sources")}
               {...(onSourcesChanged && {

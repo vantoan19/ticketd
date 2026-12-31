@@ -68,6 +68,7 @@ import {
   usePagedRead,
   usePrime,
   useRead,
+  useVisible,
   useWrote,
   type Fill,
 } from "@/lib/workspace-reads";
@@ -479,7 +480,7 @@ export function useTicketWorkspace(
   const [fieldChoices, setFieldChoiceState] = useState<FieldChoice[]>([]);
   // "all", "local", or a provider id such as "github".
   const [source, setSourceFilter] = useState("all");
-  // The connectors and what is saved for each. The source filter appears once one is saved.
+  // The sources and what is saved for each. The source filter appears once one is saved.
   const sourceCatalog = useRead(sourceCatalogRead, undefined);
   const githubCatalog = useRead(githubRepositoriesRead, undefined);
   const githubChecks = useGithubChecks();
@@ -495,6 +496,38 @@ export function useTicketWorkspace(
     [githubCatalog.value, githubChecks.checks, githubFailed],
   );
   const retryCatalog = sourceCatalog.retry;
+  const sourceCatalogLoading = sourceCatalog.status === "loading";
+  const catalogVisible = useVisible();
+  const [catalogCheck, setCatalogCheck] = useState<{
+    page: string;
+    settled: boolean;
+  } | null>(null);
+  const checkSourceCatalogForPage = useCallback((page: string) => {
+    setCatalogCheck((check) =>
+      check?.page === page && !check.settled ? check : { page, settled: false },
+    );
+    return () => {
+      setCatalogCheck((check) => (check?.page === page ? null : check));
+    };
+  }, []);
+  const checkingPage = catalogCheck?.settled ? null : catalogCheck?.page;
+  useEffect(() => {
+    // A pending startup reply may predate entry to Settings. Wait for it so
+    // Retry starts a new read after entry instead of joining the old query.
+    if (!checkingPage || sourceCatalogLoading || !catalogVisible) return;
+    let active = true;
+    void retryCatalog().then(() => {
+      // Settle in the same owner that reads the shared query, so the page sees
+      // the new answer and the end of the check in the same render.
+      if (active)
+        setCatalogCheck((check) =>
+          check?.page === checkingPage ? { ...check, settled: true } : check,
+        );
+    });
+    return () => {
+      active = false;
+    };
+  }, [checkingPage, retryCatalog, sourceCatalogLoading, catalogVisible]);
   const retryGithub = githubCatalog.retry;
   const readSourceEntries = useCallback(() => {
     void Promise.all([retryCatalog(), retryGithub()]);
@@ -510,7 +543,7 @@ export function useTicketWorkspace(
     ...new Set(
       sourceEntries
         .filter((entry) => entry.saved)
-        .map((entry) => entry.connector.provider)
+        .map((entry) => entry.source.provider)
         .concat(githubIntegration?.repositories.length ? ["github"] : []),
     ),
   ];
@@ -1570,8 +1603,8 @@ export function useTicketWorkspace(
           undefined,
           (current) => [
             ...current.filter(
-              ({ connector, saved }) =>
-                connector.provider !== added.connector.provider ||
+              ({ source, saved }) =>
+                source.provider !== added.source.provider ||
                 (saved && saved.id !== id),
             ),
             added,
@@ -2063,7 +2096,9 @@ export function useTicketWorkspace(
     sourceCatalogFailure: sourceCatalog.failure,
     githubCatalogFailure: githubCatalog.failure,
     githubReadinessFailure,
-    sourceCatalogLoading: sourceCatalog.status === "loading",
+    sourceCatalogLoading,
+    checkSourceCatalogForPage,
+    checkedSourceCatalogPage: catalogCheck?.settled ? catalogCheck.page : null,
     readSourceEntries,
     refreshGithubReadiness,
     checkGithubReadiness,

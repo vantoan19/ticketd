@@ -1,10 +1,15 @@
 import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { z } from "zod";
+import { invoke as invokeStructured } from "@/lib/api/bridge-failure";
 import type { FlowList } from "@/features/automations/canvas-layout";
 import { ticketStatuses } from "@/lib/statuses";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import type { AutomationAgentSettings as WireAgentSettings } from "@/lib/api/bindings/AutomationAgentSettings";
 import type { AutomationRunSummary as WireRunSummary } from "@/lib/api/bindings/AutomationRunSummary";
+import type { AutomationConnector as WireAutomationConnector } from "@/lib/api/bindings/AutomationConnector";
+import type { AutomationConnectorEffect as WireConnectorEffect } from "@/lib/api/bindings/AutomationConnectorEffect";
+import type { AutomationRunAgain as WireRunAgain } from "@/lib/api/bindings/AutomationRunAgain";
+import type { ConnectorToolKey as WireConnectorToolKey } from "@/lib/api/bindings/ConnectorToolKey";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 
 const invoke: <T>(command: BridgeCommand, args?: InvokeArgs) => Promise<T> =
@@ -356,7 +361,93 @@ function inOrder<T>(edit: () => Promise<T>): Promise<T> {
   return sent;
 }
 
+const connectorEffectSchema = z.object({
+  id: z.string(),
+  connector: z.string(),
+  tool: z.string(),
+  target: z.string(),
+  link: z.string().nullable(),
+  confirmed: z.boolean(),
+});
+export type AutomationConnectorEffect = ValidatedWire<
+  typeof connectorEffectSchema,
+  WireConnectorEffect
+>;
+
+export const runAgainSchema = z.union([
+  automationRunDetailSchema,
+  z.object({ connector_effects: z.array(connectorEffectSchema) }),
+]);
+
+type AutomationRunAgain = ValidatedWire<typeof runAgainSchema, WireRunAgain>;
+
+const automationConnectorToolKeySchema = z.object({
+  connector: z.string(),
+  tool: z.string(),
+  kind: z.enum(["read", "send", "change", "delete"]),
+  revision: z.string(),
+});
+const automationConnectorToolSchema = automationConnectorToolKeySchema.extend({
+  description: z.string(),
+  enabled: z.boolean(),
+  blocked: z.boolean(),
+  can_read_back: z.boolean(),
+  requested: z.boolean(),
+});
+const automationConnectorsSchema = z.array(
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    /** The plugin it came with, sent only when this computer has no such connector. */
+    plugin: z.string().optional(),
+    status: z.enum([
+      "disconnected",
+      "connected",
+      "session_only",
+      "sign_in_again",
+      "keychain_locked",
+      "unavailable",
+    ]),
+    selected: z.boolean(),
+    allowed_here: z.boolean(),
+    unavailable_tools: z.array(z.string()),
+    tools: z.array(automationConnectorToolSchema),
+  }),
+);
+export type AutomationConnector = ValidatedWire<
+  typeof automationConnectorsSchema,
+  WireAutomationConnector[]
+>[number];
+export type AutomationConnectorToolKey = ValidatedWire<
+  typeof automationConnectorToolKeySchema,
+  WireConnectorToolKey
+>;
+
 export const automationsClient = {
+  async agentConnectors(id: string): Promise<AutomationConnector[]> {
+    return automationConnectorsSchema.parse(
+      await invokeStructured("automation_agent_connectors", { id }),
+    );
+  },
+  async chooseAgentConnector(
+    id: string,
+    connector: string,
+    enabled: boolean,
+    tool?: AutomationConnectorToolKey | string,
+    hereOnly = false,
+  ): Promise<AutomationConnector[]> {
+    return automationConnectorsSchema.parse(
+      await invokeStructured("automation_agent_choose_connector", {
+        id,
+        connector,
+        enabled,
+        hereOnly,
+        ...(typeof tool === "string"
+          ? { removeTool: tool }
+          : tool && { tool: automationConnectorToolKeySchema.parse(tool) }),
+      }),
+    );
+  },
   async automations(): Promise<Automation[]> {
     return z.array(automationSchema).parse(await invoke("automation_list"));
   },
@@ -484,11 +575,15 @@ export const automationsClient = {
    */
   async runAgain(
     id: string,
+    requestId: string,
+    reviewed?: readonly AutomationConnectorEffect[],
     mustNeedYou?: boolean,
-  ): Promise<AutomationRunDetail> {
-    return automationRunDetailSchema.parse(
-      await invoke("automation_run_again", {
+  ): Promise<AutomationRunAgain> {
+    return runAgainSchema.parse(
+      await invokeStructured("automation_run_again", {
         id,
+        requestId,
+        ...(reviewed && { reviewed }),
         ...(mustNeedYou && { mustNeedYou }),
       }),
     );

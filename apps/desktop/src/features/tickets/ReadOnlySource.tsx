@@ -16,7 +16,7 @@ import {
   PopoverFooterRow,
 } from "@/components/ui/popover-footer";
 import { TicketDescription } from "./TicketDescription";
-import type { Ticket, TicketSource } from "@/lib/api/client";
+import type { Ticket, ExternalSource } from "@/lib/api/client";
 import { SourceLink } from "./SourceLink";
 import { SourceRail } from "./SourceRail";
 
@@ -25,7 +25,7 @@ function Explanation({
   field,
   children,
 }: {
-  source: TicketSource;
+  source: ExternalSource;
   field: string;
   children?: ReactNode;
 }) {
@@ -69,7 +69,7 @@ export function ReadOnlyTitle({
   source,
 }: {
   title: string;
-  source: TicketSource;
+  source: ExternalSource;
 }) {
   return (
     <h1 className="detail-title">
@@ -93,7 +93,7 @@ export function SourceDescription({
   refresh,
 }: {
   ticket: Ticket;
-  source: TicketSource;
+  source: ExternalSource;
   select: (reference: string | null) => void;
   revision: number;
   refresh?: () => Promise<void>;

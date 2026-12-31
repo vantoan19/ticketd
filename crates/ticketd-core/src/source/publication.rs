@@ -7,10 +7,10 @@
 //!    `in_flight`, with the exact title, description, destination and host. At
 //!    most one attempt per ticket may be open (a unique partial index), which is
 //!    what coordinates concurrent and replayed requests.
-//! 2. No transaction is open while the connector makes the remote create call.
+//! 2. No transaction is open while the adapter makes the remote create call.
 //! 3. A second short write settles the attempt, in the same transaction that
 //!    links the confirmed external issue and transfers ownership:
-//!    - `succeeded`: the connector returned the created issue.
+//!    - `succeeded`: the adapter returned the created issue.
 //!    - `failed`: the provider definitely refused ([`SourceError::ruled_out_creation`]),
 //!      so nothing exists. The ticket stays local and a new attempt is allowed.
 //!    - `unresolved`: the outcome is unknown (timeout, dropped connection, server
@@ -39,13 +39,34 @@
 
 use crate::format::{ChangeToken::Moves, Storage, Table};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+pub(crate) const STORAGE: Storage = Storage {
+    migrations: &[
+        plugin::MIGRATION,
+        plugin::RECOVERY_MIGRATION,
+        crate::format::named::Migration {
+            id: "source.program-publication-destination",
+            requires: &[],
+            apply: |db| crate::format::add_column_if_missing(db, "publication_attempts", "destination_partition", "TEXT"),
+            tables: &[Table::exported(
+                "publication_attempts",
+                "id, ticket_id, provider, destination, title, body, status, started_at, lease_expires_at, updated_at, failure_code, failure_message, external_id, locator, display, url, partition, destination_host, destination_site_unconfirmed, destination_partition",
+                Moves,
+            ).legacy_export_order(53)],
+        },
+    ],
+    baseline: &[Table::exported(
     "publication_attempts",
     "id, ticket_id, provider, destination, title, body, status, started_at, lease_expires_at, updated_at, failure_code, failure_message, external_id, locator, display, url, partition, destination_host, destination_site_unconfirmed",
     Moves,
-).legacy_export_order(53)]);
+).legacy_export_order(53)],
+};
 
-use std::{collections::BTreeMap, fs::File};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use fs2::FileExt;
 use pulldown_cmark::{Event, Parser, Tag};
@@ -61,8 +82,29 @@ use super::{
 };
 use crate::{Error, Status, Ticket, Workspace, activities, history};
 
+mod command;
+mod plugin;
+pub(super) use plugin::{forget_program_recovery, retain_program_recovery};
+#[cfg(test)]
+mod plugin_tests;
 #[path = "configured_storage/publication.rs"]
 mod target;
+pub use command::{
+    CommandPublication, PublicationApprovalFailure, PublicationCaller, PublicationCommand,
+    PublicationStart,
+};
+
+pub(super) type PublicationFence = Arc<
+    dyn Fn(Option<(&rmcp::model::Tool, &str)>, &mut dyn FnMut() -> bool) -> Result<(), SourceError>
+        + Send
+        + Sync,
+>;
+
+#[derive(Clone)]
+pub(super) struct PublicationSend {
+    pub(super) deadline: Option<std::time::Instant>,
+    pub(super) fence: Option<PublicationFence>,
+}
 pub(crate) use target::{
     awaited_by_open_attempt, migrate_destination_host, migrate_destination_sites,
 };
@@ -247,7 +289,7 @@ pub struct PublicationPreview {
 pub struct PublishOptions {
     /// The saved connection ID. Defaults to the sole connection that can publish.
     pub connection: Option<String>,
-    /// Connector-defined destination such as `owner/name`. Defaults to the
+    /// Adapter-defined destination such as `owner/name`. Defaults to the
     /// listed Project remote, or to the sole listed destination.
     pub destination: Option<String>,
     /// The time to record, as RFC 3339; the database clock when absent.
@@ -269,6 +311,15 @@ pub struct PublishOutcome {
     pub replayed: bool,
 }
 
+const CONFIRMED_REPLY_WITHHELD: &str = "confirmed_reply_withheld";
+
+/// Confirmation available for a created issue that still needs to be attached.
+#[derive(Debug)]
+pub enum PublicationConfirmation {
+    Withheld,
+    Known { link: String },
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum PublicationError {
     #[error("{message}")]
@@ -285,15 +336,13 @@ pub enum PublicationError {
         #[source]
         source: SourceError,
     },
-    /// The outcome is unknown. The ticket stays local and cannot be published
-    /// again until the attempt is resolved.
-    #[error(
-        "{reference}: {message} The issue may already exist, so publishing again is blocked until this is resolved"
-    )]
+    /// The ticket stays local and cannot be published again until resolved.
+    #[error("{reference}: {message} {}", unresolved_guidance(.confirmation.as_ref()))]
     Unresolved {
         reference: String,
         attempt_id: String,
         message: String,
+        confirmation: Option<PublicationConfirmation>,
     },
     /// The ticket's title or description, or the destination, no longer match
     /// what the person previewed. Nothing was sent.
@@ -388,6 +437,14 @@ fn difference(title: bool, body: bool, issue_title: &str, sent_title: &str) -> S
     parts.join(", and ")
 }
 
+fn unresolved_guidance(confirmation: Option<&PublicationConfirmation>) -> &'static str {
+    if confirmation.is_some() {
+        "Publishing again is blocked until this issue is attached."
+    } else {
+        "The issue may already exist, so publishing again is blocked until this is resolved"
+    }
+}
+
 impl PublicationError {
     pub fn code(&self) -> &'static str {
         match self {
@@ -410,6 +467,8 @@ impl PublicationError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Resolution {
+    /// Continue the original creation using its durable idempotency key.
+    Repeat { attempt_id: String },
     /// The issue was created. `issue` names it (a number, `owner/name#number` or
     /// a link in the destination); it may be left out when the attempt already
     /// recorded the issue. The source verifies it before it is attached.
@@ -439,6 +498,7 @@ pub struct ResolveOptions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionKind {
+    Repeat,
     Attach,
     NotCreated,
 }
@@ -457,7 +517,7 @@ pub struct ResolutionAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublicationReview {
     pub attempt: PublicationAttempt,
-    /// The original connection on this device, when its binding still exists.
+    /// A verified recovery connection on this device, if one can be selected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
     pub provider_name: String,
@@ -938,7 +998,7 @@ fn publication_attachment_links(
         .collect()
 }
 
-/// What must exist before anything can be published to `provider`: a connector
+/// What must exist before anything can be published to `provider`: an adapter
 /// that can create issues and a saved configuration to publish with.
 fn require_target<'a>(
     can_publish: bool,
@@ -982,9 +1042,9 @@ impl Workspace {
         let provider = target
             .as_ref()
             .map_or(connection_id, |source| source.saved.provider.as_str());
-        let descriptor = engine.descriptor(provider)?;
         let scoped = target.as_ref().map(|source| source.bind(engine));
         let scoped = scoped.as_ref().unwrap_or(engine);
+        let descriptor = scoped.descriptor(provider)?;
         if let Some(source) = &target {
             source.verify_effective_site(scoped)?;
         }
@@ -1093,7 +1153,7 @@ impl Workspace {
     /// Publishes a locally owned Todo, In progress or In review ticket as one
     /// ordinary issue, then makes the issue's source its owner.
     ///
-    /// The attempt is saved before the connector is called and no transaction is
+    /// The attempt is saved before the adapter is called and no transaction is
     /// open during the call. Ownership transfers only when the created issue is
     /// returned and recorded. See the module documentation for the three
     /// outcomes; a definite failure is [`PublicationError::Failed`], an unknown
@@ -1105,11 +1165,20 @@ impl Workspace {
         reference: &str,
         options: &PublishOptions,
     ) -> Result<PublishOutcome, Error> {
+        self.publish_ticket_with_access(engine, reference, options, command::Access::Window)
+    }
+
+    fn publish_ticket_with_access(
+        &mut self,
+        engine: &Engine,
+        reference: &str,
+        options: &PublishOptions,
+        access: command::Access,
+    ) -> Result<PublishOutcome, Error> {
         // `Err` from the scope's operation is an attempt that already published the
         // ticket: it is replayed.
-        let (started, provider_name) = match crate::write_scope::run(
-            &self.connection,
-            |transaction| {
+        let (started, provider_name, fence, preflight, guard, repeat) =
+            match crate::write_scope::run(&self.connection, |transaction| {
                 let ticket = subject(transaction, reference)?;
                 if let Some(attempt) =
                     latest_succeeded(transaction, &ticket.id, options.now.as_deref())?
@@ -1139,7 +1208,9 @@ impl Workspace {
                 let provider = configured
                     .as_ref()
                     .map_or(connection_id, |source| source.saved.provider.as_str());
-                let descriptor = engine.descriptor(provider)?;
+                let scoped = configured.as_ref().map(|source| source.bind(engine));
+                let scoped = scoped.as_ref().unwrap_or(engine);
+                let descriptor = scoped.descriptor(provider)?;
                 let can_publish = descriptor.capabilities.contains(&Capability::Publish);
                 let refuse = |reason, message| {
                     Error::Publication(PublicationError::Ineligible {
@@ -1148,8 +1219,10 @@ impl Workspace {
                         message,
                     })
                 };
+                let repeat = access.repeat_id();
                 if let Eligibility::Ineligible { reason, message } =
                     eligibility(transaction, &ticket, options.now.as_deref())?
+                    && (reason != IneligibleReason::AttemptOpen || repeat.is_none())
                 {
                     return Err(refuse(reason, message));
                 }
@@ -1159,11 +1232,10 @@ impl Workspace {
                         Ok(target) => target,
                         Err((reason, message)) => return Err(refuse(reason, message)),
                     };
-                let scoped = target.bind(engine);
-                target.verify_effective_site(&scoped)?;
+                target.verify_effective_site(scoped)?;
                 let rules = &target.derived.publication;
                 let choice = chosen_destination(
-                    &scoped,
+                    scoped,
                     provider,
                     requested,
                     ticket.project_remote.as_deref(),
@@ -1189,7 +1261,7 @@ impl Workspace {
                 if let Some(expected) = &options.expected_fingerprint
                     && *expected
                         != fingerprint(
-                            &scoped,
+                            scoped,
                             provider,
                             publication_basis(Some(target), connection_id),
                             &ticket,
@@ -1222,13 +1294,47 @@ impl Workspace {
                         .into());
                     }
                 };
+                let request = PublishRequest {
+                    title: ticket.title.clone(),
+                    body: ticket.body.clone(),
+                    destination,
+                };
+                access.check(transaction, engine, target, &request)?;
+                let destination = &request.destination;
                 let destination_host =
-                    target::required_destination_site(&scoped, provider, &destination)?;
+                    target::required_destination_site(scoped, provider, destination)?;
                 let now = clock(transaction, options.now.as_deref())?;
-                let attempt_id = Uuid::new_v4().to_string();
-                transaction.execute(
-                "INSERT INTO publication_attempts (id, ticket_id, provider, destination, title, body, status, started_at, lease_expires_at, updated_at, destination_host) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'in_flight', ?7, strftime('%Y-%m-%dT%H:%M:%fZ', ?7, ?8), ?7, ?9)",
+                let attempt_id = access.attempt_id();
+                let program = engine.plugin_source(provider);
+                // Acquire the dispatch lock before renewing an expired lease. A
+                // delayed first sender must never resume under a repeat's lease.
+                let guard = program
+                    .map(|_| self.publication_guard(&ticket.reference, &attempt_id, true))
+                    .transpose()?;
+                let origin = access.origin()?;
+                if let Some(expected) = repeat {
+                    let original = open_attempt(transaction, &ticket.id, Some(&now))?
+                        .filter(|original| original.id == expected)
+                        .ok_or_else(|| {
+                            refuse(
+                                IneligibleReason::AttemptOpen,
+                                "The original publication is no longer open.".into(),
+                            )
+                        })?;
+                    if !plugin::may_repeat(
+                        transaction,
+                        engine,
+                        target,
+                        &original,
+                        &request,
+                        &origin,
+                    )? {
+                        return Err(refuse(IneligibleReason::AttemptOpen, "The original publication cannot be repeated safely. Review the issue in the tracker.".into()));
+                    }
+                } else {
+                    transaction.execute(
+                "INSERT INTO publication_attempts (id, ticket_id, provider, destination, title, body, status, started_at, lease_expires_at, updated_at, destination_host, destination_partition) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'in_flight', ?7, strftime('%Y-%m-%dT%H:%M:%fZ', ?7, ?8), ?7, ?9, ?10)",
                 params![
                     attempt_id,
                     ticket.id,
@@ -1239,56 +1345,91 @@ impl Workspace {
                     now,
                     format!("+{LEASE_SECONDS} seconds"),
                     destination_host,
+                    program.map(|_| super::plugin_tickets::at_site(&target.site, destination)),
                 ],
             )?;
-                target::record_attempt_binding(
-                    transaction,
-                    target,
-                    connection_id,
-                    &attempt_id,
-                    destination_host.as_deref(),
-                )?;
+                    target::record_attempt_binding(
+                        transaction,
+                        target,
+                        connection_id,
+                        &attempt_id,
+                        destination_host.as_deref(),
+                    )?;
+                    if let Some(program) = program {
+                        plugin::record_recovery(transaction, program, target, &attempt_id)?;
+                    }
+                }
                 let started = Started {
                     attempt_id,
                     reference: ticket.reference,
                     ticket_id: ticket.id,
-                    request: PublishRequest {
-                        title: ticket.title,
-                        body: ticket.body,
-                        destination,
-                    },
+                    generation: crate::chats::journal::workspace_generation(transaction)?,
+                    request,
                     source: target.clone(),
                     agent: options.agent.clone(),
                 };
-                Ok(Ok((started, descriptor.name)))
-            },
-        )? {
-            Ok(started) => started,
-            Err(attempt) => {
-                return Ok(PublishOutcome {
-                    ticket: self.show_ticket(reference)?,
-                    attempt,
-                    replayed: true,
-                });
-            }
-        };
+                let tool = program
+                    .map(|program| {
+                        plugin::reserve(
+                            transaction,
+                            program,
+                            &started,
+                            &now,
+                            repeat.is_some(),
+                            &origin,
+                        )
+                    })
+                    .transpose()?;
+                let fence = access.fence(transaction, engine, &started, tool, false)?;
+                let preflight = access.preflight(transaction, engine, &started)?;
+                Ok(Ok((
+                    started,
+                    descriptor.name,
+                    fence,
+                    preflight,
+                    guard,
+                    repeat.is_some(),
+                )))
+            })? {
+                Ok(started) => started,
+                Err(attempt) => {
+                    return Ok(PublishOutcome {
+                        ticket: self.show_ticket(reference)?,
+                        attempt,
+                        replayed: true,
+                    });
+                }
+            };
 
         // The dispatch guard protects this attempt while other processes can
         // continue reading and writing the Workspace.
         let _dispatch_guard;
-        let (result, sent) = match started.source.check(engine) {
+        let preflight_deadline = preflight.as_ref().and_then(|send| send.deadline);
+        let engine = engine.with_publication_preflight(preflight);
+        let (result, sent) = match access.source_for_send(&started.source).check(&engine) {
             Ok((scoped, checked)) => {
-                let claim = if destination_refusal(
-                    &checked.derived.publication,
-                    &started.request.destination,
-                )
-                .is_some()
+                let claim = if (engine
+                    .plugin_source(&started.source.saved.provider)
+                    .is_some()
+                    && !checked
+                        .derived
+                        .publication
+                        .destinations
+                        .contains(&started.request.destination))
+                    || destination_refusal(
+                        &checked.derived.publication,
+                        &started.request.destination,
+                    )
+                    .is_some()
                 {
                     Err(SourceError::NotSent(
                         "the selected destination is no longer available. Preview publication again".into(),
                     ))
                 } else {
-                    match self.publication_guard(&started.reference, &started.attempt_id, true) {
+                    match guard.map_or_else(
+                        || self.publication_guard(&started.reference, &started.attempt_id, true),
+                        Ok,
+                    ) {
                         Ok(guard) => {
                             _dispatch_guard = guard;
                             self.claim_dispatch(
@@ -1314,27 +1455,63 @@ impl Workspace {
                     }
                 };
                 match claim {
-                    Ok(deadline) => (
-                        scoped.publish_before(
-                            &started.source.saved.provider,
-                            &started.source.saved.config,
-                            &started.request,
-                            Some(deadline),
-                        ),
-                        true,
-                    ),
+                    Ok(deadline) => {
+                        #[cfg(test)]
+                        plugin_tests::checkpoint("before");
+                        (
+                            scoped.publish_fenced_before(
+                                &started.source.saved.provider,
+                                &started.source.saved.config,
+                                &started.request,
+                                &started.attempt_id,
+                                PublicationSend {
+                                    deadline: Some(
+                                        preflight_deadline
+                                            .map_or(deadline, |preflight| deadline.min(preflight)),
+                                    ),
+                                    fence,
+                                },
+                            ),
+                            true,
+                        )
+                    }
                     Err(error) => (Err(error), false),
                 }
             }
             Err(error) => (Err(error), false),
         };
+        #[cfg(test)]
+        if sent {
+            plugin_tests::checkpoint(if result.is_ok() { "confirmed" } else { "lost" });
+        }
         match result {
-            Ok(issue) => self.finish_created(&started, &provider_name, &issue, options),
-            Err(error) if !sent || error.ruled_out_creation() => {
+            Ok(issue) => self.finish_created(&engine, &started, &provider_name, &issue, options),
+            Err(error @ SourceError::PublicationConfirmedWithheld) => {
+                #[cfg(test)]
+                plugin_tests::checkpoint("withheld");
+                let failure = SourceFailure {
+                    code: CONFIRMED_REPLY_WITHHELD.into(),
+                    message: error.to_string(),
+                };
+                let message = self.record_confirmed_publication(
+                    &started,
+                    &failure,
+                    None,
+                    options.now.as_deref(),
+                );
+                Err(PublicationError::Unresolved {
+                    reference: started.reference,
+                    attempt_id: started.attempt_id,
+                    message,
+                    confirmation: Some(PublicationConfirmation::Withheld),
+                }
+                .into())
+            }
+            Err(error) if !repeat && (!sent || error.ruled_out_creation()) => {
                 // If this write fails the attempt stays in flight, which is the
                 // safe direction: it blocks until it can be resolved.
                 let _ = self.settle(
-                    &started.attempt_id,
+                    &started,
                     AttemptState::Failed,
                     Some(&failure_of(&error)),
                     None,
@@ -1354,7 +1531,7 @@ impl Workspace {
                 failure.message = without_retry_advice(&failure.message);
                 let message = format!("{}.", failure.message.trim_end_matches('.'));
                 let _ = self.settle(
-                    &started.attempt_id,
+                    &started,
                     AttemptState::Unresolved,
                     Some(&failure),
                     None,
@@ -1364,6 +1541,7 @@ impl Workspace {
                     reference: started.reference,
                     attempt_id: started.attempt_id,
                     message,
+                    confirmation: None,
                 }
                 .into())
             }
@@ -1375,12 +1553,33 @@ impl Workspace {
     /// plan) and the attempt stays unresolved.
     fn finish_created(
         &mut self,
+        engine: &Engine,
         started: &Started,
         provider_name: &str,
         issue: &ExternalIssue,
         options: &PublishOptions,
     ) -> Result<PublishOutcome, Error> {
-        let linked = self.link_created(started, issue, options.now.as_deref());
+        let linked = {
+            let source = &started.source.saved;
+            match engine.lock_extension_approval(&source.provider, Some(&source.id)) {
+                Ok(_approval) => self
+                    .link_created(started, issue, options.now.as_deref())
+                    .map_err(|error| (
+                        "local_persistence_failed",
+                        format!(
+                            "{provider_name} created {} ({}), but ticketd could not record it: {error}.",
+                            issue.display, issue.url
+                        )
+                    )),
+                Err(error) => Err((
+                    "extension_approval_unconfirmed",
+                    format!(
+                        "{provider_name} created {}, but ticketd could not confirm the source extension’s approval ({error}). Review the publication to attach the known issue.",
+                        issue.display
+                    ),
+                )),
+            }
+        };
         let (code, message) = match linked {
             Ok(Linked::Done(attempt)) => {
                 let attempt = *attempt;
@@ -1409,23 +1608,16 @@ impl Workspace {
                     issue.display
                 ),
             ),
-            Err(error) => (
-                "local_persistence_failed",
-                format!(
-                    "{provider_name} created {} ({}), but ticketd could not record it: {error}.",
-                    issue.display, issue.url
-                ),
-            ),
+            Err(failure) => failure,
         };
         // Keep what we learned: the created issue's identity, so resolving never
         // has to guess. A no-op when the attempt was settled elsewhere.
-        let _ = self.settle(
-            &started.attempt_id,
-            AttemptState::Unresolved,
-            Some(&SourceFailure {
+        let message = self.record_confirmed_publication(
+            started,
+            &SourceFailure {
                 code: code.into(),
-                message: message.clone(),
-            }),
+                message,
+            },
             Some(issue),
             options.now.as_deref(),
         );
@@ -1433,6 +1625,9 @@ impl Workspace {
             reference: started.reference.clone(),
             attempt_id: started.attempt_id.clone(),
             message,
+            confirmation: Some(PublicationConfirmation::Known {
+                link: issue.url.clone(),
+            }),
         }
         .into())
     }
@@ -1563,6 +1758,40 @@ impl Workspace {
         }
     }
 
+    fn record_confirmed_publication(
+        &mut self,
+        started: &Started,
+        failure: &SourceFailure,
+        issue: Option<&ExternalIssue>,
+        now: Option<&str>,
+    ) -> String {
+        // A busy writer can delay recording a confirmation. Retry only the
+        // local transaction on the Workspace held by the original dispatch.
+        let deadline = Instant::now() + crate::session::WORKSPACE_BUSY_TIMEOUT;
+        loop {
+            let result = self.try_chat_write_within(Duration::from_millis(100), |workspace| {
+                workspace.settle(started, AttemptState::Unresolved, Some(failure), issue, now)
+            });
+            match result {
+                Ok(()) => return format!("{}.", failure.message.trim_end_matches('.')),
+                Err(error)
+                    if error.kind() == crate::FailureKind::WorkspaceLocked
+                        && Instant::now() < deadline =>
+                {
+                    #[cfg(test)]
+                    plugin_tests::checkpoint("confirmation-busy");
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(error) => {
+                    return format!(
+                        "{}. The Workspace could not save this confirmation: {error}",
+                        failure.message.trim_end_matches('.')
+                    );
+                }
+            }
+        }
+    }
+
     /// Moves an attempt that is still open to `failed` or `unresolved`, keeping
     /// the created issue when one is known. A settled attempt is never
     /// overwritten, with one exception: a creation that arrives after a person
@@ -1570,14 +1799,21 @@ impl Workspace {
     /// attempt as unresolved with the issue recorded, so the issue is not lost.
     fn settle(
         &mut self,
-        attempt_id: &str,
+        started: &Started,
         status: AttemptState,
         failure: Option<&SourceFailure>,
         issue: Option<&ExternalIssue>,
         now: Option<&str>,
     ) -> Result<(), Error> {
+        let attempt_id = &started.attempt_id;
         crate::write_scope::run(&self.connection, |transaction| {
+            if crate::chats::journal::workspace_generation(transaction)? != started.generation {
+                return Err(Error::Chat(
+                    "The Workspace changed after publication started.".into(),
+                ));
+            }
             let now = clock(transaction, now)?;
+            crate::dispatch::before_authority_change(transaction)?;
             let first_unknown: Option<(String, String)> = if status == AttemptState::Unresolved {
                 transaction.query_row("SELECT ticket_id, destination FROM publication_attempts WHERE id = ?1 AND status = 'in_flight'", [attempt_id], |row| Ok((row.get(0)?, row.get(1)?))).optional()?
             } else {
@@ -1654,7 +1890,7 @@ enum AttachmentProof<'a> {
 /// discovery can never both win.
 impl Workspace {
     /// Records an independently verified original site for a legacy unresolved
-    /// attempt. The connector must already use that site. This performs no
+    /// attempt. The adapter must already use that site. This performs no
     /// network calls and leaves the attempt unresolved.
     pub fn confirm_publication_host(
         &mut self,
@@ -1824,7 +2060,23 @@ impl Workspace {
         let mut other_recent = Vec::new();
         let mut candidates_complete = None;
         let settled = search_settled(&attempt.lease_expires_at, &now);
-        let source = publication_connection(&self.connection, &attempt)?;
+        let program_binding = plugin::recovery_binding(&self.connection, &attempt.id)?;
+        let original = target::bound_resolution_source(
+            &self.connection,
+            engine,
+            &attempt,
+            program_binding.as_ref(),
+        )?;
+        let source = match original {
+            Some(source) => Some(source),
+            None => target::program_recovery_source(
+                &self.connection,
+                engine,
+                &attempt,
+                program_binding.as_ref(),
+                None,
+            )?,
+        };
         let host_failure = source.as_ref().and_then(|source| {
             let scoped = source.bind(engine);
             check_recovery_host(&scoped, &attempt)
@@ -1878,7 +2130,7 @@ impl Workspace {
             .failure
             .as_ref()
             .filter(|f| f.code == "identity_conflict");
-        let actions = vec![
+        let mut actions = vec![
             ResolutionAction {
                 kind: ActionKind::Attach,
                 available: !running
@@ -1889,7 +2141,11 @@ impl Workspace {
                 detail: if running {
                     "Wait for the request to finish first.".into()
                 } else if source.is_none() {
-                    unbound_attach_help(&attempt)
+                    if program_binding.is_some() {
+                        "Reconnect the original plugin with the same account and installation to attach the issue.".into()
+                    } else {
+                        unbound_attach_help(&attempt)
+                    }
                 } else if let Some(failure) = &host_failure {
                     failure.message.clone()
                 } else if let Some(conflict) = conflict {
@@ -1946,12 +2202,50 @@ impl Workspace {
                 },
             },
         ];
+        let note = if engine.plugin_source(&attempt.provider).is_some() {
+            let request = PublishRequest {
+                title: ticket.title.clone(),
+                body: ticket.body.clone(),
+                destination: attempt.destination.clone(),
+            };
+            let available = match source.as_ref() {
+                Some(source)
+                    if lookup_failure.is_none()
+                        && !ticket.trashed
+                        && ticket.status.is_local_progress() =>
+                {
+                    plugin::may_repeat(
+                        &self.connection,
+                        engine,
+                        source,
+                        &attempt,
+                        &request,
+                        "window",
+                    )?
+                }
+                _ => false,
+            };
+            actions.retain(|action| action.kind == ActionKind::Attach);
+            actions.push(ResolutionAction {
+                kind: ActionKind::Repeat,
+                label: "Publish again".into(),
+                available,
+                detail: if available {
+                    format!("{name} can recognize the original attempt. Send the same ticket once more to get the issue.")
+                } else {
+                    "This attempt cannot be repeated from this window. Check the tracker and attach the issue if it exists.".into()
+                },
+            });
+            "A missing issue in the list cannot prove that nothing was created.".into()
+        } else {
+            "Publishing again is blocked: if the issue exists, creating another would duplicate it. It becomes available only after nothing is confirmed to have been created.".into()
+        };
         Ok(PublicationReview {
             connection_id: source.and_then(target::public_binding_id),
             provider_name: name,
             known,
             unknown,
-            note: "Publishing again is blocked: if the issue exists, creating another would duplicate it. It becomes available only after nothing is confirmed to have been created.".into(),
+            note,
             actions,
             candidates,
             other_recent,
@@ -1991,6 +2285,27 @@ impl Workspace {
             }
             .into());
         }
+        if let Resolution::Repeat { attempt_id } = &options.resolution {
+            let source = publication_connection(&self.connection, &attempt)?
+                .filter(|_| {
+                    attempt.id == *attempt_id && engine.plugin_source(&attempt.provider).is_some()
+                })
+                .ok_or_else(|| PublicationError::NothingToResolve {
+                    reference: ticket.reference.clone(),
+                })?;
+            return self.publish_ticket_with_access(
+                engine,
+                reference,
+                &PublishOptions {
+                    connection: Some(source.saved.id),
+                    destination: Some(attempt.destination),
+                    now: options.now.clone(),
+                    agent: options.agent.clone(),
+                    expected_fingerprint: None,
+                },
+                command::Access::Repeat(attempt.id),
+            );
+        }
         let _recovery_guard = self.publication_guard(&ticket.reference, &attempt.id, false)?;
         let unverified = |source| {
             Error::Publication(PublicationError::Unverified {
@@ -2001,6 +2316,7 @@ impl Workspace {
         };
         let (source, recovery) = target::resolution_source(
             &self.connection,
+            engine,
             &ticket,
             &attempt,
             &options.resolution,
@@ -2012,6 +2328,9 @@ impl Workspace {
         let issue = match &options.resolution {
             Resolution::Attach { issue } => issue.as_deref(),
             Resolution::AttachUsingConnection { issue, .. } => Some(issue.as_str()),
+            Resolution::Repeat { .. } => {
+                return Err(unverified(target::publication_connection_missing()));
+            }
             Resolution::NotCreated => {
                 return self.rule_out(
                     &engine,
@@ -2024,15 +2343,19 @@ impl Workspace {
             }
         };
         let found = Self::lookup_publication_issue(&engine, &attempt, &source, issue)?;
-        if recovery {
+        if recovery && attempt.provider == super::github::PROVIDER {
             verify_unbound_issue(&attempt, &found, &account.account).map_err(unverified)?;
         }
+        let _approval = engine
+            .lock_extension_approval(&attempt.provider, Some(&source.saved.id))
+            .map_err(unverified)?;
         self.attach_verified(
             &ticket,
             &attempt,
             &found,
             options,
-            recovery.then_some((&source, &account)),
+            (recovery || engine.plugin_source(&attempt.provider).is_some())
+                .then_some((&source, &account)),
         )
     }
 
@@ -2182,7 +2505,7 @@ impl Workspace {
                 }
                 Some(issue.as_str())
             }
-            Resolution::NotCreated => return Ok(false),
+            Resolution::Repeat { .. } | Resolution::NotCreated => return Ok(false),
         };
         let matches = |issue: &ExternalIssue| {
             recorded.identity == issue.reference.identity
@@ -2415,6 +2738,17 @@ impl Workspace {
                 ),
             }));
         }
+        if attempt
+            .failure
+            .as_ref()
+            .is_some_and(|failure| failure.code == CONFIRMED_REPLY_WITHHELD)
+        {
+            return Err(publication(PublicationError::Mismatch {
+                reference: ticket.reference.clone(),
+                attempt_id: attempt.id.clone(),
+                message: "The tracker confirmed creation. Find the issue in the tracker and attach it here".into(),
+            }));
+        }
         let unverified = |source| {
             publication(PublicationError::Unverified {
                 reference: ticket.reference.clone(),
@@ -2456,11 +2790,15 @@ impl Workspace {
                 attempt.display_destination()
             ))));
         }
+        let _approval = engine
+            .lock_extension_approval(&attempt.provider, Some(&source.saved.id))
+            .map_err(unverified)?;
         crate::write_scope::run(&self.connection, |transaction| {
             let now = clock(transaction, now)?;
             if !search_settled(&attempt.lease_expires_at, &now) {
                 return Err(too_soon());
             }
+            crate::dispatch::before_authority_change(transaction)?;
             let changed = transaction.execute(
             "UPDATE publication_attempts SET status = 'failed', updated_at = ?2, failure_code = ?3, failure_message = ?4 \
              WHERE id = ?1 AND status IN ('in_flight', 'unresolved') AND external_id IS NULL \
@@ -2545,11 +2883,12 @@ fn search_for(
     })
 }
 
-/// An attempt that has been persisted and is about to call the connector.
+/// An attempt that has been persisted and is about to call the adapter.
 struct Started {
     attempt_id: String,
     reference: String,
     ticket_id: String,
+    generation: String,
     request: PublishRequest,
     source: super::ConfiguredSource,
     agent: Option<String>,
@@ -2662,6 +3001,7 @@ fn adopt_identity(
         "UPDATE external_identities SET origin = 'published' WHERE ticket_id = ?1",
         [to],
     )?;
+    crate::dispatch::before_ticket_change(transaction, from)?;
     transaction.execute("UPDATE tickets SET trashed = 1 WHERE id = ?1", [from])?;
     history::record(transaction, from, "trash", "active", "trashed", agent)?;
     Ok(())
@@ -2709,6 +3049,7 @@ fn complete_attempt(
             )
         };
         activities::add(transaction, sent.ticket_id, &note, sent.agent)?;
+        crate::dispatch::before_ticket_change(transaction, sent.ticket_id)?;
         transaction.execute(
             "UPDATE tickets SET title = ?2, body = ?3 WHERE id = ?1",
             params![sent.ticket_id, new_title, new_body],
@@ -2723,6 +3064,7 @@ fn complete_attempt(
     // An issue that is already closed (attached after the fact) brings its
     // closure with it, as a refresh would apply it.
     tracking::map_closure(transaction, sent.ticket_id, issue)?;
+    crate::dispatch::before_authority_change(transaction)?;
     transaction.execute(
         "UPDATE publication_attempts SET status = 'succeeded', updated_at = ?2, failure_code = NULL, failure_message = NULL, \
          external_id = ?3, locator = ?4, display = ?5, url = ?6, partition = ?7 WHERE id = ?1",

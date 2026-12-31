@@ -10,9 +10,10 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Ticket, TicketSource } from "@/lib/api/client";
+import type { Ticket, ExternalSource } from "@/lib/api/client";
 import type { SourceStatus } from "@/lib/api/sources";
 import { SourceFilter, SourceRefresh } from "./SourceFilter";
+import { SourceRail } from "./SourceRail";
 import { SourceUnavailableNotice } from "./SourceUnavailableNotice";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketList } from "./TicketList";
@@ -71,7 +72,7 @@ function withActivity(activity: Partial<SourceActivity>, children: ReactNode) {
   );
 }
 
-const source = (overrides: Partial<TicketSource> = {}): TicketSource => ({
+const source = (overrides: Partial<ExternalSource> = {}): ExternalSource => ({
   provider: "github",
   provider_name: "GitHub",
   place: "acme/api",
@@ -94,7 +95,7 @@ const source = (overrides: Partial<TicketSource> = {}): TicketSource => ({
   duplicate_target: null,
   ...overrides,
 });
-const unavailableSource = (overrides: Partial<TicketSource> = {}) =>
+const unavailableSource = (overrides: Partial<ExternalSource> = {}) =>
   source({
     last_error: { code: "unavailable", message: "Network is down." },
     unavailable: {
@@ -121,6 +122,39 @@ const ticket = (overrides: Partial<Ticket> = {}): Ticket => ({
   source: source(),
   ...overrides,
 });
+
+test.each([
+  ["extension_shutdown_unconfirmed", "Quit and restart ticketd."],
+  [
+    "extension_approval_retired",
+    "Changes from the old program were discarded.",
+  ],
+])(
+  "Ticket refresh explains %s without offering Retry",
+  async (code, advice) => {
+    const raw = "RAW-REFRESH-LIFECYCLE";
+    bridge.invoke.mockResolvedValue({
+      imported: [],
+      updated: [],
+      unchanged: 0,
+      failures: [
+        { provider: "github", reference: "T-KQ1", code, message: raw },
+      ],
+      refreshed_at: "2026-02-02T00:00:00Z",
+    });
+    const refresh = vi.fn(async () => {});
+    render(<SourceRail ticket={ticket()} refresh={refresh} />);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const failure = await screen.findByRole("alert");
+    expect(failure.textContent).toContain(advice);
+    expect(failure.textContent).toContain("Saved content is unchanged.");
+    expect(failure.textContent).not.toContain("Check the connection");
+    expect(failure.textContent).not.toContain(raw);
+    expect(within(failure).queryByRole("button", { name: "Retry" })).toBeNull();
+    fireEvent.click(within(failure).getByRole("button", { name: "Details" }));
+    expect(screen.getByText(raw)).toBeTruthy();
+  },
+);
 
 test("the unavailable notice says what failed, since when, that nothing was lost, and retries", async () => {
   bridge.invoke.mockImplementation(async (command: string) =>
@@ -182,6 +216,46 @@ test("the unavailable notice says what failed, since when, that nothing was lost
       /Still unavailable. ticketd can't reach the service/,
     ),
   ).toBeTruthy();
+});
+
+test("a previously unavailable Ticket shows restart guidance after an unconfirmed shutdown", async () => {
+  const raw = "RAW-RETRY-SHUTDOWN";
+  bridge.invoke.mockResolvedValue({
+    imported: [],
+    updated: [],
+    unchanged: 0,
+    failures: [
+      {
+        provider: "github",
+        reference: "T-KQ1",
+        code: "extension_shutdown_unconfirmed",
+        message: raw,
+      },
+    ],
+    refreshed_at: "2026-02-02T00:00:00Z",
+  });
+  render(
+    <SourceUnavailableNotice
+      ticket={ticket({ source: unavailableSource() })}
+      refresh={async () => {}}
+    />,
+  );
+  const notice = screen.getByRole("region", { name: "Source unavailable" });
+  fireEvent.click(within(notice).getByRole("button", { name: "Retry now" }));
+  const warning = await within(notice).findByRole("alert");
+  expect(warning.textContent).toContain("Quit and restart ticketd.");
+  expect(
+    within(notice).queryByRole("button", { name: /^(Retry now|Refresh)$/ }),
+  ).toBeNull();
+  expect(
+    within(notice).getByRole("button", { name: "Take ownership…" }),
+  ).toBeTruthy();
+  expect(
+    within(notice).getByRole("link", { name: "Open on GitHub" }),
+  ).toBeTruthy();
+  expect(screen.queryByText(raw)).toBeNull();
+  fireEvent.click(within(notice).getByRole("button", { name: "Details" }));
+  expect(screen.getByText(raw)).toBeTruthy();
 });
 
 test("no notice while the source is reachable or after ownership left the source", () => {

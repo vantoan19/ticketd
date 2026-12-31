@@ -16,7 +16,7 @@ import { usePlanView } from "@/features/plans/usePlanView";
 import type { Ticket } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { plansClient } from "@/lib/api/plans";
-import { githubIntegration, githubSource } from "@/test/source-fixtures";
+import { githubIntegration, githubWireSource } from "@/test/source-fixtures";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
@@ -443,7 +443,7 @@ function SourceCatalog() {
   return (
     <>
       <output aria-label="source name">
-        {workspace.sourceEntries[0]?.connector.name}
+        {workspace.sourceEntries[0]?.source.name}
       </output>
       <output aria-label="configured sources">
         {workspace.configuredSources.join(",")}
@@ -484,7 +484,7 @@ test("source reads use workspace changes, retain the last answer, and can be ret
   let repositories = savedRepos("octo");
   const defaults = bridge.invoke.getMockImplementation();
   bridge.invoke.mockImplementation(async (command: string, args) => {
-    if (command === "list_sources") return [githubSource];
+    if (command === "list_sources") return [githubWireSource];
     if (command === "get_github_repositories") {
       if (failed) throw { code: "failed", message: "database is busy" };
       return repositories;
@@ -538,7 +538,7 @@ test("writes and workspace changes never wait on GitHub readiness, and readiness
   }>();
   const defaults = bridge.invoke.getMockImplementation();
   bridge.invoke.mockImplementation(async (command: string, args) => {
-    if (command === "list_sources") return [githubSource];
+    if (command === "list_sources") return [githubWireSource];
     if (command === "get_github_repositories") return savedRepos("octo");
     if (command === "get_github_readiness") return pendingReadiness.promise;
     return defaults?.(command, args);
@@ -589,7 +589,7 @@ test("writes and workspace changes never wait on GitHub readiness, and readiness
   );
 
   bridge.invoke.mockImplementation(async (command: string, args) => {
-    if (command === "list_sources") return [githubSource];
+    if (command === "list_sources") return [githubWireSource];
     if (command === "get_github_repositories") return savedRepos("octo");
     if (command === "get_github_readiness") {
       return {

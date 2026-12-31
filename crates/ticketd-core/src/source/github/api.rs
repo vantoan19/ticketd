@@ -266,18 +266,6 @@ impl Api {
         scoped
     }
 
-    pub(super) fn with_account_if_unset(&self, account: Option<&str>) -> Self {
-        if self.credential.is_none() && self.account.is_none() && account.is_some() {
-            self.for_account(account)
-        } else {
-            self.clone()
-        }
-    }
-
-    pub(super) fn needs_named_scope(&self, account: Option<&str>) -> bool {
-        self.credential.is_none() && (self.account.is_some() || account.is_some())
-    }
-
     pub(super) fn for_workflow(&self, host: &str) -> Result<Self, SourceError> {
         if self.credential.is_some() {
             return Ok(self.clone());

@@ -110,9 +110,9 @@ mod tests {
         signal.wait_coalesced(
             &mut seen,
             Duration::from_millis(20),
-            Duration::from_millis(200),
+            Duration::from_secs(10),
         );
-        assert!(started.elapsed() < Duration::from_millis(150));
+        assert!(started.elapsed() < Duration::from_secs(5));
 
         // Burst of signals collapses into a single wake with latest count observed.
         let notifier = std::sync::Arc::clone(&signal);

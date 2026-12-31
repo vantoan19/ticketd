@@ -1,5 +1,6 @@
 import { cn } from "cn";
 import type { ReactNode, Ref } from "react";
+import { Clamp } from "@/components/ui/disclosure";
 import { StatusDot } from "@/components/ui/status-dot";
 
 /**
@@ -13,6 +14,7 @@ export function WaitingCardHead({
   titleRef,
   titleTabIndex,
   titleDescribedBy,
+  maxTitleLines,
   meta,
   time,
   aside,
@@ -25,6 +27,7 @@ export function WaitingCardHead({
   titleRef?: Ref<HTMLHeadingElement>;
   titleTabIndex?: number | undefined;
   titleDescribedBy?: string | undefined;
+  maxTitleLines?: number | undefined;
   meta?: ReactNode;
   time?: ReactNode;
   aside?: ReactNode;
@@ -33,18 +36,33 @@ export function WaitingCardHead({
   className?: string | undefined;
 }) {
   const Title = as;
+  const heading = (
+    <Title
+      ref={as === "h3" ? titleRef : undefined}
+      id={titleId}
+      className="chat-request-title"
+      tabIndex={titleTabIndex}
+      aria-describedby={titleDescribedBy}
+    >
+      {title}
+    </Title>
+  );
   return (
     <div data-slot={dataSlot} className={cn("chat-request-head", className)}>
       <StatusDot tone="attention" />
-      <Title
-        ref={as === "h3" ? titleRef : undefined}
-        id={titleId}
-        className="chat-request-title"
-        tabIndex={titleTabIndex}
-        aria-describedby={titleDescribedBy}
-      >
-        {title}
-      </Title>
+      {maxTitleLines ? (
+        <div className="chat-request-title-clamp">
+          <Clamp
+            lines={maxTitleLines}
+            expandLabel="Show full request"
+            variant="quiet-disclosure"
+          >
+            {heading}
+          </Clamp>
+        </div>
+      ) : (
+        heading
+      )}
       {meta}
       {time && <span className="chat-request-age shrink-0">{time}</span>}
       {aside}

@@ -251,10 +251,10 @@ function sourcesFact(
   githubConnected: boolean,
 ) {
   const providers = new Map<string, { name: string; count: number }>();
-  for (const { connector } of connected) {
-    const known = providers.get(connector.provider);
+  for (const { source } of connected) {
+    const known = providers.get(source.provider);
     if (known) known.count += 1;
-    else providers.set(connector.provider, { name: connector.name, count: 1 });
+    else providers.set(source.provider, { name: source.name, count: 1 });
   }
   const parts = [...providers.values()].map(({ name, count }) =>
     count > 1 ? `${name}, ${count} connections` : name,
@@ -275,7 +275,7 @@ function sourcesStep(
   if (!sources)
     return { ...base, settled: false, done: false, description: "" };
   const connected = sources.filter(
-    (entry) => entry.connector.provider !== "github" && entry.saved !== null,
+    (entry) => entry.source.provider !== "github" && entry.saved !== null,
   );
   const githubConnected =
     github?.repositories.some(({ repository }) =>

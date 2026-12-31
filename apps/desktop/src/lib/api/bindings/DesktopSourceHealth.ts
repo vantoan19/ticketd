@@ -7,6 +7,10 @@ export type DesktopSourceHealth = {
  */
 refreshing: boolean, sources: Array<SourceStatus>,
 /**
+ * Saved ticket sources whose plugin programs are paused until Try again.
+ */
+paused_program_connections: Array<string>,
+/**
  * How often the periodic refresh runs while the app is open, in seconds.
  */
 interval_secs: number, };

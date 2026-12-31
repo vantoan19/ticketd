@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    Asked, ChatFollowUp, MEMORY_SECTION, NEW_DISCUSSION, defaults_section, follow_up_exclusions,
-    held, profile_section, stored,
+    Asked, ChatFollowUp, MEMORY_SECTION, defaults_section, follow_up_exclusions, held,
+    profile_section, stored,
 };
 use crate::chats::addressing::ParticipantKey;
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
@@ -270,7 +270,7 @@ impl Workspace {
                 text,
                 excluded,
             )?;
-            let mut sent = workspace.home_turn_sections(chat_id, &agent)?;
+            let mut sent = workspace.home_turn_sections(&agent)?;
             sent.extend(workspace.as_sent(chat_id, agent_id, sections)?);
             Ok(sent)
         })
@@ -292,8 +292,7 @@ impl Workspace {
         self.read(|workspace| {
             let agent = workspace.agent(agent_id)?;
             let project = workspace.resolve_new_chat_project(folder, worktree_id, links)?;
-            // A Chat not created yet has no ID to name.
-            let mut sections = workspace.home_turn_sections(NEW_DISCUSSION, &agent)?;
+            let mut sections = workspace.home_turn_sections(&agent)?;
             sections.extend(workspace.home_memory_sections(
                 agent_id,
                 project.as_ref().map(|project| project.id.as_str()),
@@ -329,18 +328,14 @@ impl Workspace {
 
     /// What a Home Chat's Turn says of its Agent apart from the input: their defaults
     /// as the person wrote them, and who they may ask.
-    fn home_turn_sections(
-        &self,
-        chat_id: &str,
-        agent: &Agent,
-    ) -> Result<Vec<ContextSection>, Error> {
+    fn home_turn_sections(&self, agent: &Agent) -> Result<Vec<ContextSection>, Error> {
         let mut opening = format!("You are {}.", agent.name);
         if !agent.description.trim().is_empty() {
             opening.push_str("\n\n");
             opening.push_str(agent.description.trim());
         }
         let mut sections = vec![profile_section(agent, opening)];
-        if let Some(guide) = self.adviser_guide(chat_id, agent)? {
+        if let Some(guide) = self.adviser_guide(agent)? {
             sections.push(ContextSection::new(
                 format!("agent:{}:advisers", agent.id),
                 ContextSectionKind::AgentDefaults,

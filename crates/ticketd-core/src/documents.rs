@@ -285,6 +285,43 @@ pub(crate) fn migrate_search(tx: &rusqlite::Transaction<'_>) -> Result<(), Error
 // A Document's heading: its explicit title, else the originating Activity's brief (docs/product.md, Activities and activity details),
 // else the first plain-text line of its body. `ticketd_heading` is registered on every workspace connection.
 pub(crate) const HEADING: &str = "coalesce(nullif(substr(trim(d.title), 1, 200), ''), ticketd_brief_heading((SELECT brief FROM activities WHERE id = d.originating_activity_id)), ticketd_brief_heading((SELECT brief FROM plan_updates WHERE id = d.originating_plan_update_id)), ticketd_heading(substr(d.body, 1, 4096)), 'Untitled')";
+
+// Visibility predicates for queries that alias documents as d. Ordinary and hidden are separate
+// tests because a stored kept value outside 0/1 can satisfy neither for a detail.
+macro_rules! document_visibility {
+    (@origin) => {
+        "COALESCE(d.originating_activity_id, d.originating_plan_update_id)"
+    };
+    (@kept_for_visibility) => {
+        "d.kept"
+    };
+    (ordinary_detail) => {
+        concat!($crate::documents::document_visibility!(@kept_for_visibility), " = 1")
+    };
+    (ordinary) => {
+        concat!(
+            "(",
+            $crate::documents::document_visibility!(@origin),
+            " IS NULL OR ",
+            $crate::documents::document_visibility!(ordinary_detail),
+            ")"
+        )
+    };
+    (hidden) => {
+        concat!(
+            "(",
+            $crate::documents::document_visibility!(has_origin),
+            " AND NOT ",
+            $crate::documents::document_visibility!(@kept_for_visibility),
+            ")"
+        )
+    };
+    (has_origin) => {
+        concat!($crate::documents::document_visibility!(@origin), " IS NOT NULL")
+    };
+}
+pub(crate) use document_visibility;
+
 /// Columns read by every Document list query; see `summary_from_row`.
 pub(crate) fn summary_columns() -> &'static str {
     static SQL: OnceLock<String> = OnceLock::new();
@@ -849,14 +886,15 @@ impl Workspace {
                 FROM documents d LEFT JOIN document_opens o ON d.id = o.document_id
                 WHERE d.trashed = 0
                   AND (o.document_id IS NOT NULL OR d.kept = 1
-                       OR (?3 AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL))
-                  AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL
-                       OR d.kept = 1){tags}
+                       OR (?3 AND {has_origin}))
+                  AND (?3 OR {ordinary}){tags}
                 ORDER BY {order} LIMIT ?1 OFFSET ?2
              )
              SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
              LEFT JOIN projects doc_project ON doc_project.id = d.project_id
-             ORDER BY {order}"
+             ORDER BY {order}",
+            has_origin = document_visibility!(has_origin),
+            ordinary = document_visibility!(ordinary),
         );
         let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
@@ -865,7 +903,7 @@ impl Workspace {
     }
 
     /// Every live Document, most recently changed first, one bounded page at a time.
-    /// Activity details are included only when asked for or kept.
+    /// Ticket Activity and Plan update details are included only when asked for or kept.
     pub fn all_documents_page(
         &self,
         limit: u32,
@@ -889,12 +927,13 @@ impl Workspace {
             "WITH page AS (
                 SELECT d.id AS doc_id, d.updated_at AS doc_updated_at
                 FROM documents d
-                WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags}
+                WHERE d.trashed = 0 AND (?3 OR {ordinary}){tags}
                 ORDER BY d.updated_at DESC, d.id LIMIT ?1 OFFSET ?2
              )
              SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
              LEFT JOIN projects doc_project ON doc_project.id = d.project_id
-             ORDER BY page.doc_updated_at DESC, page.doc_id"
+             ORDER BY page.doc_updated_at DESC, page.doc_id",
+            ordinary = document_visibility!(ordinary),
         );
         let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
@@ -970,12 +1009,13 @@ impl Workspace {
         let columns = summary_columns_with_project_join();
         let mut values: Vec<Value> = vec![limit.into(), offset.into(), include_support.into()];
         let tags = filter.conditions(TagCollection::Documents, "d", &mut values)?;
+        let ordinary = document_visibility!(ordinary);
         if query.is_empty() {
             if tags.is_empty() {
                 return Ok(Vec::new());
             }
             let sql = format!(
-                "SELECT {columns} FROM documents d LEFT JOIN projects doc_project ON doc_project.id = d.project_id WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1){tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
+                "SELECT {columns} FROM documents d LEFT JOIN projects doc_project ON doc_project.id = d.project_id WHERE d.trashed = 0 AND (?3 OR {ordinary}){tags} ORDER BY d.id LIMIT ?1 OFFSET ?2"
             );
             let mut statement = self.connection.prepare_cached(&sql)?;
             return Ok(statement
@@ -1000,7 +1040,7 @@ impl Workspace {
                     FROM document_fts
                     JOIN documents d ON d.rowid = document_fts.rowid
                     WHERE d.trashed = 0
-                      AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1)
+                      AND (?3 OR {ordinary})
                       AND document_fts MATCH ?{expression}{tags}
                     ORDER BY score, doc_id
                     LIMIT ?1 OFFSET ?2
@@ -1023,7 +1063,13 @@ impl Workspace {
             let has_support_docs: bool = self
                 .connection
                 .prepare_cached(
-                    "SELECT EXISTS(SELECT 1 FROM documents WHERE trashed = 0 AND COALESCE(originating_activity_id, originating_plan_update_id) IS NOT NULL AND (?1 OR kept = 1))",
+                    concat!(
+                         "SELECT EXISTS(SELECT 1 FROM documents d WHERE d.trashed = 0 AND ",
+                         document_visibility!(has_origin),
+                         " AND (?1 OR ",
+                         document_visibility!(ordinary_detail),
+                         "))",
+                     ),
                 )?
                 .query_row([include_support], |row| row.get(0))?;
             if !has_support_docs {
@@ -1034,7 +1080,7 @@ impl Workspace {
                 0
             } else {
                 let count_sql = format!(
-                    "SELECT COUNT(*) FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?3 OR COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1) AND document_fts MATCH ?{expression}{tags}"
+                    "SELECT COUNT(*) FROM document_fts JOIN documents d ON d.rowid = document_fts.rowid WHERE d.trashed = 0 AND (?3 OR {ordinary}) AND document_fts MATCH ?{expression}{tags}"
                 );
                 let fts_total: u32 = self
                     .connection
@@ -1044,8 +1090,8 @@ impl Workspace {
             };
             values[0] = remaining_limit.into();
             values[1] = branch2_offset.into();
-            // An Activity-details Document is shown under its originating Activity's brief, which is
-            // not in the full-text index; match every word against that displayed heading too.
+            // A Ticket Activity or Plan update can supply a detail's heading through its brief.
+            // The full-text index omits briefs, so match every word against the displayed heading too.
             // Compute `lower({HEADING})` once per candidate inside a non-flattened derived table so
             // multi-word queries evaluate the heading expression once instead of once per word.
             let mut heading_match = String::new();
@@ -1058,13 +1104,15 @@ impl Workspace {
             let fallback_sql = format!(
                 "WITH page AS (
                     SELECT doc_id FROM (
-                        SELECT d.id AS doc_id, lower({HEADING}) AS h FROM documents d WHERE d.trashed = 0 AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND (?3 OR d.kept = 1) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags} LIMIT -1
+                        SELECT d.id AS doc_id, lower({HEADING}) AS h FROM documents d WHERE d.trashed = 0 AND {has_origin} AND (?3 OR {ordinary_detail}) AND d.rowid NOT IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?{expression}){tags} LIMIT -1
                     ) WHERE {heading_match}
                     ORDER BY doc_id LIMIT ?1 OFFSET ?2
                  )
                  SELECT {columns} FROM page JOIN documents d ON d.id = page.doc_id
                  LEFT JOIN projects doc_project ON doc_project.id = d.project_id
-                 ORDER BY page.doc_id"
+                 ORDER BY page.doc_id",
+                has_origin = document_visibility!(has_origin),
+                ordinary_detail = document_visibility!(ordinary_detail),
             );
             let mut statement = self.connection.prepare_cached(&fallback_sql)?;
             for row in statement.query_map(params_from_iter(values), |row| {

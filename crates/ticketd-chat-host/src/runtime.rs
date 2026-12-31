@@ -8,8 +8,8 @@ use serde_json::Value;
 use crate::connection::WriteFailure;
 use crate::json_rpc::{CallOutcome, Connection, Peer, RpcError};
 use crate::{
-    AutomationPromptAdmission, DeliveryEvidence, DispatchOutcome, EventKind, InteractionResolution,
-    InterruptOutcome, NativeRequestId, NativeSubAgentId, NativeTurnId, Refusal, RespondOutcome,
+    DeliveryEvidence, DispatchOutcome, EventKind, InteractionResolution, InterruptOutcome,
+    NativeRequestId, NativeSubAgentId, NativeTurnId, PromptAdmission, Refusal, RespondOutcome,
     RuntimeGeneration, SubmissionId, SubmissionKind, TurnEvidence, TurnOutcome,
 };
 
@@ -31,7 +31,7 @@ impl<P: Peer> Connection<P> {
         prepare: impl FnOnce(&mut P) -> Result<(Value, P::Call), Refusal>,
         acknowledged_turn: impl FnOnce(&Value) -> Option<NativeTurnId>,
         rejection_reason: impl FnOnce(&RpcError) -> String,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
     ) -> DispatchOutcome {
         if let Err(refusal) = self.check_generation(generation) {
             return DispatchOutcome::NotSent(refusal);

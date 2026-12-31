@@ -268,6 +268,7 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
     );
     assert_ne!(profiles[0].id, profiles[1].id);
     let request = |account: &ticketd_core::CodexAccount, session| OpenRequest {
+        secret: None,
         generation: RuntimeGeneration(1),
         chat_id: account.id.to_string(),
         codex_account: Some(account.clone()),
@@ -630,6 +631,7 @@ async fn a_downloaded_release_becomes_the_executable_of_the_next_chat() {
 
     let mut runtime = adapter
         .open(OpenRequest {
+            secret: None,
             generation: RuntimeGeneration(1),
             chat_id: "release-fixture".to_owned(),
             working_directory: temp.path().to_owned(),
@@ -901,6 +903,7 @@ async fn a_managed_update_preserves_the_old_runtime_and_can_retry() {
     let mut adapter = CodexAdapter::with_executable(temp.path().join("missing"));
     adapter.managed = Some(managed.clone());
     let request = || OpenRequest {
+        secret: None,
         generation: RuntimeGeneration(1),
         chat_id: "update-fixture".to_owned(),
         codex_account: None,
@@ -1020,6 +1023,7 @@ async fn version_probe_is_reused_across_installations_sign_in_and_open() {
     );
     let mut opened = adapter
         .open(crate::OpenRequest {
+            secret: None,
             generation: RuntimeGeneration(1),
             chat_id: "version-cache-chat".to_owned(),
             codex_account: None,
@@ -1190,42 +1194,51 @@ async fn concurrent_account_operations_succeed_during_browser_oauth() {
         .clone();
 
     let (browser_opened_tx, browser_opened_rx) = tokio::sync::oneshot::channel();
-    let release_oauth = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (release_oauth, resume_oauth) = std::sync::mpsc::channel();
     let (cancel_oauth, oauth_cancel) = tokio::sync::oneshot::channel();
+    let browser_timeout = std::time::Duration::from_secs(30);
     let add_task = {
         let accounts = accounts.clone();
         let adapter = adapter.clone();
-        let release_oauth = Arc::clone(&release_oauth);
         tokio::spawn(async move {
             accounts
                 .add(&adapter, "NewAccount", oauth_cancel, move |_| {
-                    let _ = browser_opened_tx.send(());
-                    while !release_oauth.load(std::sync::atomic::Ordering::Acquire) {
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                    true
+                    // Let the runtime keep processing the concurrent sign-in. If an
+                    // assertion fails, dropping the sender also releases this callback.
+                    tokio::task::block_in_place(|| {
+                        browser_opened_tx.send(()).is_ok()
+                            && resume_oauth.recv_timeout(browser_timeout).is_ok()
+                    })
                 })
                 .await
         })
     };
-    browser_opened_rx.await.unwrap();
+    assert!(
+        matches!(
+            tokio::time::timeout(browser_timeout, browser_opened_rx).await,
+            Ok(Ok(()))
+        ),
+        "the synthetic browser did not open"
+    );
     // While "NewAccount" is paused inside browser OAuth, catalog.lock must NOT block these.
     accounts.set_default(Some(existing.id)).unwrap();
     assert_eq!(accounts.default_account().unwrap(), Some(existing.id));
     accounts.remove(to_remove.id).unwrap();
     assert!(accounts.get(to_remove.id).unwrap().is_none());
     let (_cancel2, cancellation2) = tokio::sync::oneshot::channel();
-    assert_eq!(
-        accounts
-            .add(&adapter, "ConcurrentAdd", cancellation2, |_| true)
-            .await
-            .unwrap(),
-        CodexSignIn::SignedIn
+    let concurrent_add = accounts.add(&adapter, "ConcurrentAdd", cancellation2, |_| true);
+    let added = tokio::time::timeout(browser_timeout, concurrent_add).await;
+    assert!(
+        matches!(added, Ok(Ok(CodexSignIn::SignedIn))),
+        "the concurrent sign-in did not succeed: {added:?}"
     );
     assert!(accounts.pending_cleanup().unwrap().is_empty());
-    release_oauth.store(true, std::sync::atomic::Ordering::Release);
-    let _ = cancel_oauth.send(());
-    let _ = add_task.await.unwrap().unwrap();
+    assert!(cancel_oauth.send(()).is_ok());
+    assert!(
+        release_oauth.send(()).is_ok(),
+        "the browser callback timed out"
+    );
+    assert_eq!(add_task.await.unwrap().unwrap(), CodexSignIn::Canceled);
 }
 
 #[tokio::test]

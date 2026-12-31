@@ -1905,6 +1905,13 @@ fn merge_records(
     }
     if local.kind == SyncKind::AutomationAgent {
         merge_agent_command_policy(base_fields, &local.fields, &remote.fields, &mut top);
+        use crate::connector_calls::automation::{REQUESTS_FIELD, drop_tools_without_connector};
+        if let Some(SyncValue::Set(requests)) = top.fields.get_mut(REQUESTS_FIELD) {
+            drop_tools_without_connector(requests);
+            if requests.is_empty() {
+                top.fields.remove(REQUESTS_FIELD);
+            }
+        }
     }
     if local.kind == SyncKind::Document {
         reconcile_document_scope(&mut top.fields);

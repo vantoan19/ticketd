@@ -1,0 +1,64 @@
+---
+title: Connect a service
+description: Add a plugin, connect a service, decide what agents may do, and revoke access.
+---
+
+A **Connector** gives agents tools for a service. A **Plugin** can supply Connectors, a **Ticket source** or both. A Ticket source brings issues into the Workspace and refreshes them independently of agents. It has its own settings.
+
+## Add a Plugin
+
+If your service is already in **Settings › Plugins › Connectors**, skip to [Connect](#connect). Otherwise, get a Plugin bundle from a publisher you trust. It’s a single ZIP file with a `.ticketd-plugin` or `.zip` extension.
+
+1. Drop the bundle on **Settings › Plugins** or select **Choose bundle…** there. If the picker is hidden, select **Add plugin** to show it. You can also open a `.ticketd-plugin` file directly. Leave the file zipped.
+2. Review the publisher, servers, destinations, requested fields, tools and any launch command, arguments and working folder.
+3. Choose **Add plugin** to save a copy on this computer. Nothing starts yet. You can now move or delete the downloaded file.
+
+A Plugin that runs a program runs it with your computer account's permissions. That program can read files you can read, make network requests and access any key you give it. Its startup command may download code. Review the program and its updates before approving them.
+
+From a terminal, `ticketd plugin add FILE` opens the same desktop review. If you're [developing a Plugin](/docs/plugins/author#develop-from-a-folder), use **Choose folder…** or `ticketd plugin add FOLDER` to link the folder containing `plugin.json`.
+
+## Connect
+
+1. In **Settings › Plugins**, choose **Connect…** for the service and review which account and resources it can reach. Sign in in your browser or paste a key when prompted. Use the narrowest scope that covers your work. ticketd checks the sign-in before saving it. Each Connector has one sign-in.
+2. If the Plugin also offers issue import, go to **Settings › Ticket sources** and add a connection for its source. Choose the places to import. When the same server offers a checked Connector sign-in, you can explicitly reuse it. See [Ticket sources](/docs/concepts/ticket-sources).
+
+## Decide what agents can do
+
+Keep the app open. Agents in ticketd Chats discover tools with `ticketd connector tools` and call them through the app. They receive tool results while ticketd uses the saved sign-in. Full-access Chat settings still require the Connector's approvals.
+
+| Tool action    | Chat default              | Automation default                                    |
+| -------------- | ------------------------- | ----------------------------------------------------- |
+| Read           | Allow                     | Allow after adding the Connector to that Automation   |
+| Send or change | Ask                       | Block until the action is allowed for that Automation |
+| Delete         | Ask every time by default | Block until the action is allowed for that Automation |
+
+Open the Connector in **Settings › Plugins** and check its tool permissions. Choose **Allow**, **Ask** or **Block** where available. In a request, review the destination, action and exact input. A change may show current and proposed values. An **Always allow** choice applies to the individual tool in Chats. Delete requests never offer it. Automations use their own grants on each computer. See [Chats and Automations](/docs/agents/chats-and-automations).
+
+Calls appear as Steps in the Chat. Open the Connector to see recent calls. If a change is reported as unconfirmed, check the service before asking for another change. If a command is waiting for an answer, use the call ID it printed with `ticketd connector result` to retrieve its outcome.
+
+## Review an update
+
+For a bundle, use **Add plugin** with the new file or open the installed Plugin and select **Choose bundle…**. ticketd recognizes an update by the `name` in `plugin.json`. The current copy stays installed until you approve the replacement. If ticketd pauses a Plugin because its installed files changed, choose a trusted bundle to restore it.
+
+For a linked folder, open the Plugin. If the folder changed, ticketd pauses the Plugin and its page says when. Select **Review changes…**. A bundle cannot replace a linked folder.
+
+Check the changed tools, commands and destinations before choosing **Approve changes**. New and changed tools start blocked. An endpoint or sign-in change can require you to reconnect.
+
+## Take access back
+
+- To stop one tool, set it to **Block** in the Connector's permissions. Remove the Connector from any Automation that uses it.
+- To remove one sign-in, open the Connector and choose **Disconnect…**. A separate Ticket source connection keeps its own access until you remove it under **Ticket sources**. A key shared between a Connector and Ticket source is kept until its last connection is removed.
+- To remove the whole Plugin, open its details in **Settings › Plugins** and choose **Remove plugin…**. Review the affected Connectors, sources and Automations before confirming. This clears the Plugin’s local data and sign-ins. The original bundle or folder, imported tickets and prior calls remain. If cleanup needs another try, use **Finish removal…**. Use **Take ownership** on a ticket marked **Source unavailable** if you want to edit it locally.
+- To revoke a token or browser grant at the service, use the service's account settings. Do this if you want the same credential to stop working elsewhere too.
+
+## Where the data goes
+
+ticketd saves keys and browser grants in the operating system's credential store. On Windows and Linux, other programs running as you can read entries in that store. A program Plugin receives its own configured key, and another program with access to its process may be able to read it. Another program running as you may also be able to use an active agent's environment to act as that session.
+
+The service's content can appear in tool results, Chat history and records an agent writes. Backups can carry those reads, and exports carry the content saved in the records they include. Disconnecting or removing the Plugin leaves prior results and existing copies in place. See [Privacy](/docs/reference/privacy) and [Backup and export](/docs/reference/backup-and-export).
+
+## Examples
+
+- [Connect Sentry without writing code](/docs/plugins/sentry).
+- [Build and test a Plugin from an empty folder](/docs/plugins/author).
+- [Look up a Plugin setting or ticket tool](/docs/plugins/format).

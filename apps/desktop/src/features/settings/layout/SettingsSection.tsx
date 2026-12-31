@@ -1,6 +1,7 @@
 import { useId, type ReactNode, type Ref } from "react";
 import { cn } from "cn";
 import { SectionHeader } from "@/components/ui/section-header";
+import "./settings-layout.css";
 
 /**
  * A titled group on a Settings page: a level 2 heading row with an optional
