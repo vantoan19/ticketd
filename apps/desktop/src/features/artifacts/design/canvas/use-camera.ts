@@ -31,6 +31,7 @@ const REST_MS = 120;
 export type Camera = ReturnType<typeof useCamera>;
 
 type Spot = { view: View; here: string | null };
+type Watcher = (view: View, moving: boolean) => void;
 
 const calm = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
@@ -63,9 +64,13 @@ export function useCamera(
   page = "",
 ) {
   const measured = size.width > 0 && size.height > 0;
-  const [spot, setSpot] = useState<Spot | null>(null);
+  const [here, setHere] = useState<string | null>(null);
   const [rest, setRest] = useState<View | null>(null);
+  /** The view as it is now. A move changes this and draws nothing anew. */
   const current = useRef<Spot | null>(null);
+  const settled = useRef<View | null>(null);
+  const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const watchers = useRef(new Set<Watcher>());
   /** Where "all screens" returns to; null fits everything. */
   const from = useRef<View | null>(null);
   const fitted = useRef(true);
@@ -75,10 +80,40 @@ export function useCamera(
     scene.current = { screens, titles, size, panel, notes };
   });
 
-  const put = useCallback((view: View, here: string | null) => {
-    current.current = { view, here };
-    setSpot(current.current);
+  const tell = useCallback((watcher: Watcher) => {
+    const view = current.current?.view;
+    if (view) watcher(view, view !== settled.current);
   }, []);
+  const settle = useCallback(
+    (view: View) => {
+      settled.current = view;
+      setRest(view);
+      watchers.current.forEach(tell);
+    },
+    [tell],
+  );
+  const put = useCallback(
+    (view: View, here: string | null) => {
+      current.current = { view, here };
+      setHere(here);
+      clearTimeout(resting.current);
+      // The first view counts as at rest at once.
+      if (!settled.current) return settle(view);
+      watchers.current.forEach(tell);
+      resting.current = setTimeout(() => settle(view), REST_MS);
+    },
+    [settle, tell],
+  );
+  /** Told the view now, and then of every move and of coming to rest. */
+  const watch = useCallback(
+    (watcher: Watcher) => {
+      watchers.current.add(watcher);
+      tell(watcher);
+      return () => void watchers.current.delete(watcher);
+    },
+    [tell],
+  );
+  const viewNow = useCallback(() => current.current?.view ?? null, []);
   /** A move by hand: what you are at follows what you see. */
   const move = useCallback(
     (view: View) => {
@@ -213,20 +248,20 @@ export function useCamera(
     move,
   ]);
 
-  const view = spot?.view ?? null;
-  useEffect(() => {
-    if (!view) return;
-    const timer = setTimeout(() => setRest(view), rest ? REST_MS : 0);
-    return () => clearTimeout(timer);
-    // The first view counts as at rest at once.
-  }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => void (flight.current += 1), []);
+  useEffect(
+    () => () => {
+      flight.current += 1;
+      clearTimeout(resting.current);
+    },
+    [],
+  );
 
   return {
-    view,
+    watch,
+    viewNow,
     /** The view once it has stopped moving, for what is costly to change. */
-    rest: rest ?? view,
-    here: spot?.here ?? null,
+    rest,
+    here,
     openScreen,
     allScreens,
     fit,
