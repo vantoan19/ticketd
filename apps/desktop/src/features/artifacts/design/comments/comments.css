@@ -139,13 +139,48 @@
   cursor: nesw-resize;
 }
 
-/* A pin that waits is outlined; a sent one is filled. */
-.design-anchor[data-waits]:not([aria-current]) {
-  background: var(--popover);
+/* A pin points at its part with its sharp corner. Sent ones are filled. */
+.design-canvas .design-anchor {
+  width: 26px;
+  height: 26px;
+  border-radius: 50% 50% 50% 4px;
+  box-shadow:
+    0 0 0 1.5px var(--tag-solid-foreground),
+    0 2px 5px color-mix(in srgb, var(--tooltip) 22%, transparent);
+  cursor: pointer;
+}
+/* The open one has a soft halo. */
+.design-canvas .design-anchor[aria-current] {
+  background: var(--tag-purple-solid);
+  color: var(--tag-solid-foreground);
+  box-shadow:
+    0 0 0 1.5px var(--tag-solid-foreground),
+    0 0 0 6px color-mix(in srgb, var(--tag-purple-solid) 26%, transparent);
+}
+/* Hollow until Send: the Agent does not have it yet. It lies on the paper in
+   both themes. */
+.design-canvas .design-anchor[data-waits]:not([aria-current]) {
+  background: var(--tag-solid-foreground);
   color: var(--tag-purple-solid);
   box-shadow:
-    0 0 0 2px var(--tag-purple-solid),
-    var(--shadow-large);
+    inset 0 0 0 1.5px var(--tag-purple-solid),
+    0 0 0 1.5px var(--tag-solid-foreground),
+    0 2px 5px color-mix(in srgb, var(--tooltip) 22%, transparent);
+}
+/* Blue is what you have not read yet. */
+.design-canvas .design-anchor[data-fresh]::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--status-unread);
+  box-shadow: 0 0 0 2px var(--tag-solid-foreground);
+}
+.design-canvas[data-small] .design-anchor {
+  display: none;
 }
 
 /* One plain card: the words stand directly on it, and the caret shows the focus. */
@@ -247,6 +282,132 @@
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+
+/* A thread: a head, what was said, and a line to answer. */
+.design-box > header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.design-box > header > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-box > header > button {
+  color: var(--icon-foreground);
+}
+.design-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 320px;
+  margin: 0;
+  padding: 14px;
+  overflow-y: auto;
+  list-style: none;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  user-select: text;
+}
+.design-thread p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.design-mine {
+  display: flex;
+  justify-content: flex-end;
+}
+.design-mine > p {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 12px 12px 4px 12px;
+  background: var(--accent);
+}
+.design-theirs > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-theirs > div > time {
+  margin-left: auto;
+  color: var(--muted-foreground);
+}
+.design-theirs > p {
+  margin-top: 2px;
+  padding-left: 32px;
+}
+.design-reply {
+  border-top: 1px solid var(--hairline);
+}
+.design-reply .design-box-text textarea {
+  padding: 12px 14px;
+}
+.design-reply .design-box-text:has(+ .design-box-state),
+.design-reply .design-box-text:has(~ .design-box-foot) textarea {
+  padding-bottom: 10px;
+}
+.design-closed {
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-closed > span {
+  flex: 1;
+}
+
+/* The comments behind one pin. */
+.design-crowd {
+  margin: 0;
+  padding: 0 0 4px;
+  list-style: none;
+}
+.design-crowd button {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: var(--text-ui);
+  line-height: var(--text-row-line);
+}
+.design-crowd button:hover {
+  background: var(--accent);
+}
+.design-crowd button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.design-crowd b {
+  color: var(--muted-foreground);
+}
+
+.design-dot {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  z-index: 9;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tag-purple-solid);
+  pointer-events: none;
 }
 
 .design-foot {

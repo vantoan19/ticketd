@@ -405,7 +405,9 @@ describe("comments on a Design", () => {
         name: "Comment 1 on Pay $54.00, 2 open",
       }),
     );
-    expect(given.open).toHaveBeenCalledWith("d1");
+    // The thread opens beside the part, not the panel.
+    await screen.findByRole("dialog", { name: "Comment on Pay $54.00" });
+    expect(given.open).not.toHaveBeenCalled();
     screen.getByLabelText("2 open comments");
   });
 

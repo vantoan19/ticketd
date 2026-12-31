@@ -292,17 +292,21 @@ export function useArtifactDiscussions({
   const pinned = groups.flatMap((group) => {
     const shown = group.open.filter(onScreen);
     return shown.length
-      ? [{ group, first: shown[0]!, count: shown.length }]
+      ? [{ group, first: shown[0]!, count: shown.length, shown }]
       : [];
   });
   // The list, not one thread, is what the panel shows.
   const listed = found.view === null && items.length > 1;
   const current = spot ?? pinned[0]?.group.key;
   const marks: PlaceMarks | undefined = exact && {
-    pins: pinned.map(({ group, first, count }) => ({
+    pins: pinned.map(({ group, first, count, shown }) => ({
       id: first.id,
       number: group.number,
       locator: first.file!.pinned.locator,
+      items: shown.map((each) => ({
+        id: each.id,
+        words: each.first_entry?.body ?? "",
+      })),
       count,
       current: open && listed && group.key === current,
     })),

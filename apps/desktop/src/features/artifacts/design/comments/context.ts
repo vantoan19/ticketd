@@ -4,6 +4,8 @@ import type { DesignWaiting } from "@/lib/api/design-waiting";
 import type { Destination } from "../design-model";
 import type { DraftStart } from "./use-draft";
 import type { DesignPlace } from "../design-comments";
+import type { PinItem } from "./pins";
+import type { CommentState } from "../../discussion/design-states";
 import type { Send } from "./use-send";
 
 export type OpenBox = {
@@ -11,6 +13,8 @@ export type OpenBox = {
   key: number;
   destination: Destination;
   place: DesignPlace;
+  /** The Discussion whose thread the box shows; absent while writing a comment. */
+  thread?: string;
   start: DraftStart;
 };
 
@@ -22,6 +26,16 @@ export type CanvasComments = {
   removed: DesignWaiting | null;
   /** Reads what waits again. */
   reload: () => void;
+  /** Opens what a pin stands for: a comment that waits, or what was said. */
+  openPin: (discussionId: string) => void;
+  /** The comments behind one pin, while their list is open. */
+  listing: { items: PinItem[]; name: string | null } | null;
+  list: (items: PinItem[]) => void;
+  unlist: () => void;
+  /** An older version is on screen. */
+  old: boolean;
+  /** How the request that carries each comment stands. */
+  states: ReadonlyMap<string, CommentState> | null;
   /** Where the box goes as a sheet in a small window. */
   sheet: HTMLElement | null;
   setSheet: (element: HTMLElement | null) => void;

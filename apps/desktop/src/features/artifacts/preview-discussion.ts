@@ -18,6 +18,10 @@ export type PlaceMark = {
   current: boolean;
   /** Everything said there still waits to be sent. */
   waits?: boolean;
+  /** An Agent answered there and you have not read it. */
+  fresh?: boolean;
+  /** Each comment there, for a list when there are several. */
+  items?: { id: string; words: string }[];
 };
 
 /** Comments on exact places, for a Design, a deck or a workbook. */

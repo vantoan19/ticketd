@@ -17,6 +17,8 @@ import { boxOf, nameSide, resizable, union } from "./part";
 import { useDraft } from "./use-draft";
 import { useSeat } from "./use-seat";
 import { toSend } from "./use-send";
+import { ThreadBox } from "./ThreadBox";
+import { travel } from "./travel";
 
 /** Narrower than this, the box is a sheet above the field. */
 const SMALL = "(max-width: 640px)";
@@ -88,6 +90,14 @@ function Box({
       comments.reload();
     }
     await draft.close();
+    // A note is said now; a comment goes to wait at the field.
+    if (!draft.note) {
+      const ring = document.querySelector(".design-outline");
+      travel(
+        ring?.getBoundingClientRect() ?? null,
+        ring?.closest(".design-canvas") ?? null,
+      );
+    }
     close();
   };
   const sendNow = async () => {
@@ -104,7 +114,29 @@ function Box({
   };
 
   const inSheet = small && !!comments.sheet;
-  const box = (
+  const others = toSend(comments.waiting).filter(
+    (each) => each.discussion_id !== draft.id,
+  ).length;
+  const box = open.thread ? (
+    <ThreadBox
+      ref={setElement}
+      id={open.thread}
+      name={place.words || place.title}
+      draft={draft}
+      style={inSheet ? {} : { left: at.x, top: at.y }}
+      pulling={pulling}
+      send={send}
+      waiting={others}
+      replying={!!held}
+      sending={held?.sending ?? null}
+      state={comments.states?.get(open.thread)?.words ?? null}
+      old={comments.old}
+      onAdd={() => void add()}
+      onSend={() => void sendNow()}
+      onDelete={() => void bin()}
+      onClose={close}
+    />
+  ) : (
     <CommentBox
       ref={setElement}
       name={place.words || place.title}
@@ -112,11 +144,7 @@ function Box({
       style={inSheet ? {} : { left: at.x, top: at.y }}
       pulling={pulling}
       send={send}
-      waiting={
-        toSend(comments.waiting).filter(
-          (each) => each.discussion_id !== draft.id,
-        ).length
-      }
+      waiting={others}
       existing={!!open.start.revision}
       sending={held?.sending ?? null}
       gone={held?.gone ?? false}
