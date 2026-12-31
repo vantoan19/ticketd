@@ -1,4 +1,4 @@
-use super::{WordsRefused, find_words, with_words};
+use super::{WordsRefused, address_of, find_words, with_words, words_at};
 
 /// The page with `old` changed to `new` at `address`; every other byte as it was.
 fn changed(page: &str, old: &str, address: &str, new: &str) -> Result<String, WordsRefused> {
@@ -157,4 +157,14 @@ fn a_large_page_keeps_every_other_byte() {
         out.as_deref(),
         Ok(page.replace("<p>Pay</p>", "<p>Buy</p>").as_str())
     );
+}
+
+#[test]
+fn a_new_page_says_where_words_stand_and_what_stands_somewhere() {
+    let page = b"<div><p>One</p></div><div><p>Two &amp; three</p></div>";
+    let address = "body > div:nth-of-type(2) > p:nth-of-type(1)";
+    assert_eq!(address_of(page, "Two & three").as_deref(), Some(address));
+    assert_eq!(words_at(page, address).as_deref(), Some("Two & three"));
+    assert_eq!(address_of(page, "Four"), None);
+    assert_eq!(words_at(page, "body > p:nth-of-type(1)"), None);
 }

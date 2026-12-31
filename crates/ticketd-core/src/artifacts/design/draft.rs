@@ -10,19 +10,24 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ARTIFACT_DESIGN_MEMBER, DesignPosition, MANIFEST_BYTES, list, parse};
+use super::{
+    ARTIFACT_DESIGN_MEMBER, CombineChoice, CombineSide, DesignPosition, MANIFEST_BYTES,
+    hand_carry::{Carried, Decisions},
+    list, parse,
+};
 use crate::artifacts::{ArtifactRevision, ArtifactSaveStatus, ArtifactSource, NewArtifactMember};
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{Error, Workspace, write_scope};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "artifacts.design_hand_drafts",
-        requires: &["artifacts.versions"],
-        apply: |tx| {
-            Ok(tx.execute_batch(
-                "CREATE TABLE design_hand_drafts (
+    migrations: &[
+        Migration {
+            id: "artifacts.design_hand_drafts",
+            requires: &["artifacts.versions"],
+            apply: |tx| {
+                Ok(tx.execute_batch(
+                    "CREATE TABLE design_hand_drafts (
                      artifact_id TEXT PRIMARY KEY,
                      -- The version the edits are made on.
                      version_id TEXT NOT NULL,
@@ -31,14 +36,26 @@ pub(crate) const STORAGE: Storage = Storage {
                      -- How many of them are in effect.
                      done INTEGER NOT NULL
                  );",
-            )?)
+                )?)
+            },
+            tables: &[Table::omitted(
+                "design_hand_drafts",
+                "device-local edits of a Design that are not saved as a version",
+                Unchanged,
+            )],
         },
-        tables: &[Table::omitted(
-            "design_hand_drafts",
-            "device-local edits of a Design that are not saved as a version",
-            Unchanged,
-        )],
-    }],
+        Migration {
+            id: "artifacts.design_hand_decisions",
+            requires: &["artifacts.design_hand_drafts"],
+            apply: |tx| {
+                Ok(tx.execute_batch(
+                    "ALTER TABLE design_hand_drafts
+                 ADD COLUMN decisions TEXT NOT NULL DEFAULT '{}';",
+                )?)
+            },
+            tables: &[],
+        },
+    ],
 };
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -112,11 +129,12 @@ pub enum DesignEdit {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DesignHand {
     pub artifact_id: String,
-    /// The version it started from.
+    /// The current version, which the steps are on and `Save version` changes.
     pub version_id: String,
-    pub version_number: Option<u32>,
-    /// That version is still the current one, so it can be edited and saved.
-    pub current: bool,
+    /// The draft was started on an earlier version and put on top of this one.
+    pub carried_from: Option<u32>,
+    /// What both sides changed, for the person to decide. Nothing is saved before.
+    pub choices: Vec<CombineChoice>,
     /// The steps in effect, oldest first.
     pub steps: Vec<Vec<DesignEdit>>,
     /// Something was undone and can be done again.
@@ -131,7 +149,8 @@ pub enum DesignHandSave {
         version_id: String,
         number: u32,
     },
-    /// Somebody saved a newer version first. The draft stays and nothing was written.
+    /// Somebody saved a newer version at the same moment. The draft stays and nothing
+    /// was written.
     Newer,
 }
 
@@ -139,21 +158,30 @@ struct Row {
     version_id: String,
     steps: Vec<Vec<DesignEdit>>,
     done: usize,
+    decisions: Decisions,
+}
+
+impl Row {
+    fn kept(&self) -> &[Vec<DesignEdit>] {
+        &self.steps[..self.done]
+    }
 }
 
 fn row(conn: &Connection, artifact_id: &str) -> Result<Option<Row>, Error> {
-    let found: Option<(String, String, usize)> = conn
+    let found: Option<(String, String, usize, String)> = conn
         .prepare_cached(
-            "SELECT version_id, steps, done FROM design_hand_drafts WHERE artifact_id = ?1",
+            "SELECT version_id, steps, done, decisions FROM design_hand_drafts
+             WHERE artifact_id = ?1",
         )?
         .query_row([artifact_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .optional()?;
     found
-        .map(|(version_id, steps, done)| {
+        .map(|(version_id, steps, done, decisions)| {
             let steps: Vec<Vec<DesignEdit>> = serde_json::from_str(&steps)?;
             Ok(Row {
+                decisions: serde_json::from_str(&decisions)?,
                 version_id,
                 done: done.min(steps.len()),
                 steps,
@@ -164,13 +192,14 @@ fn row(conn: &Connection, artifact_id: &str) -> Result<Option<Row>, Error> {
 
 fn write(conn: &Connection, artifact_id: &str, row: &Row) -> Result<(), Error> {
     conn.execute(
-        "INSERT OR REPLACE INTO design_hand_drafts(artifact_id, version_id, steps, done)
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT OR REPLACE INTO design_hand_drafts(artifact_id, version_id, steps, done, decisions)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             artifact_id,
             row.version_id,
             serde_json::to_string(&row.steps)?,
-            row.done
+            row.done,
+            serde_json::to_string(&row.decisions)?
         ],
     )?;
     Ok(())
@@ -203,102 +232,152 @@ fn current_version(conn: &Connection, artifact_id: &str) -> Result<String, Error
 }
 
 impl Workspace {
-    /// The edits by hand that are not saved yet.
+    /// The edits by hand that are not saved yet, on the current version.
     pub fn design_hand(&self, artifact_id: &str) -> Result<Option<DesignHand>, Error> {
         let conn = &self.connection;
-        let Some(mut row) = row(conn, artifact_id)? else {
+        let Some(draft) = row(conn, artifact_id)? else {
             return Ok(None);
         };
-        let version_number = conn
-            .prepare_cached(
+        let current = current_version(conn, artifact_id)?;
+        let carried = self.carried(artifact_id, &current, &draft)?;
+        let redo = draft.done < draft.steps.len();
+        let carried_from = if current == draft.version_id {
+            None
+        } else {
+            conn.prepare_cached(
                 "SELECT number FROM artifact_versions WHERE artifact_id = ?1 AND id = ?2",
             )?
-            .query_row([artifact_id, &row.version_id], |row| row.get(0))
-            .optional()?;
-        let redo = row.done < row.steps.len();
-        row.steps.truncate(row.done);
+            .query_row([artifact_id, &draft.version_id], |row| row.get(0))
+            .optional()?
+        };
+        // Everything in it is there already, such as after a save that was cut off.
+        if carried.steps.is_empty() && carried.choices.is_empty() && !redo {
+            return Ok(None);
+        }
         Ok(Some(DesignHand {
             artifact_id: artifact_id.to_owned(),
-            current: current_version(conn, artifact_id)? == row.version_id,
-            version_id: row.version_id,
-            version_number,
-            steps: row.steps,
+            version_id: current,
+            carried_from,
+            choices: carried.choices,
+            steps: carried.steps,
             redo,
         }))
     }
 
-    /// Adds one step to the draft of the current version. What was undone is forgotten.
+    /// The draft as it stands on `current`. On the version it was made on, that is
+    /// the draft itself.
+    fn carried(&self, artifact_id: &str, current: &str, draft: &Row) -> Result<Carried, Error> {
+        if current == draft.version_id {
+            return Ok(Carried {
+                steps: draft.kept().to_vec(),
+                choices: Vec::new(),
+            });
+        }
+        self.carry_design_hand(
+            artifact_id,
+            &draft.version_id,
+            current,
+            draft.kept(),
+            &draft.decisions,
+        )
+    }
+
+    /// Adds one step to the draft, made on the current version. What was undone is
+    /// forgotten.
     pub fn keep_design_hand(
         &mut self,
         artifact_id: &str,
         version_id: &str,
         edits: Vec<DesignEdit>,
     ) -> Result<DesignHand, Error> {
-        let (text, _) = self.design_list_text(artifact_id, version_id)?;
+        if current_version(&self.connection, artifact_id)? != version_id {
+            return Err(refused(
+                "a newer version was saved, so this one cannot be edited",
+            ));
+        }
+        let mut draft = match row(&self.connection, artifact_id)? {
+            Some(row) if row.done > 0 || row.version_id == version_id => row,
+            _ => Row {
+                version_id: version_id.to_owned(),
+                steps: Vec::new(),
+                done: 0,
+                decisions: Decisions::default(),
+            },
+        };
+        draft.steps.truncate(draft.done);
+        let carried = self.carried(artifact_id, version_id, &draft)?;
+        let (text, members) = self.design_list_text(artifact_id, version_id)?;
+        let before = applied(&text, &carried.steps)?;
+        let after = apply(&before, &edits)?;
+        check(&before, &after)?;
         if edits
             .iter()
             .any(|edit| matches!(edit, DesignEdit::Text { .. }))
         {
-            let mut steps = self
-                .design_hand(artifact_id)?
-                .filter(|hand| hand.version_id == version_id)
-                .map_or_else(Vec::new, |hand| hand.steps);
+            let version = self.artifact(artifact_id, Some(version_id))?.version;
+            debug_assert_eq!(version.members.len(), members.len());
+            let mut steps = carried.steps;
             steps.push(edits.clone());
-            let members = self
-                .artifact(artifact_id, Some(version_id))?
-                .version
-                .members;
-            self.worded_pages(&members, &steps)?;
+            self.worded_pages(&version.members, &steps)?;
         }
+        draft.steps.push(edits);
+        draft.done = draft.steps.len();
         write_scope::run(&self.connection, |tx| {
             if current_version(tx, artifact_id)? != version_id {
                 return Err(refused(
                     "a newer version was saved, so this one cannot be edited",
                 ));
             }
-            let mut draft = match row(tx, artifact_id)? {
-                Some(row) if row.version_id == version_id => row,
-                Some(row) if row.done > 0 => {
-                    return Err(refused(
-                        "your changes by hand are on an earlier version: save or discard them first",
-                    ));
-                }
-                _ => Row {
-                    version_id: version_id.to_owned(),
-                    steps: Vec::new(),
-                    done: 0,
-                },
-            };
-            draft.steps.truncate(draft.done);
-            let before = applied(&text, &draft.steps)?;
-            let after = apply(&before, &edits)?;
-            check(&before, &after)?;
-            draft.steps.push(edits.clone());
-            draft.done = draft.steps.len();
             write(tx, artifact_id, &draft)
         })?;
         self.design_hand(artifact_id)?
             .ok_or_else(|| refused("the change was not kept"))
     }
 
-    /// Undo with `back`, or redo.
+    /// Undo with `back`, or redo. A step that a newer version holds already is passed
+    /// over, so that one Undo takes away one change the person can see.
     pub fn step_design_hand(
         &mut self,
         artifact_id: &str,
         back: bool,
     ) -> Result<Option<DesignHand>, Error> {
+        let Some(mut draft) = row(&self.connection, artifact_id)? else {
+            return Ok(None);
+        };
+        let current = current_version(&self.connection, artifact_id)?;
+        let shown = |draft: &Row| -> Result<usize, Error> {
+            let carried = self.carried(artifact_id, &current, draft)?;
+            Ok(carried.steps.len() + carried.choices.len())
+        };
+        let before = shown(&draft)?;
+        loop {
+            if back && draft.done > 0 {
+                draft.done -= 1;
+            } else if !back && draft.done < draft.steps.len() {
+                draft.done += 1;
+            } else {
+                break;
+            }
+            if shown(&draft)? != before {
+                break;
+            }
+        }
+        write_scope::run(&self.connection, |tx| write(tx, artifact_id, &draft))?;
+        self.design_hand(artifact_id)
+    }
+
+    /// Takes a side on something both changed.
+    pub fn decide_design_hand(
+        &mut self,
+        artifact_id: &str,
+        choice: &str,
+        side: CombineSide,
+    ) -> Result<Option<DesignHand>, Error> {
         write_scope::run(&self.connection, |tx| {
             let Some(mut draft) = row(tx, artifact_id)? else {
                 return Ok(());
             };
-            if current_version(tx, artifact_id)? != draft.version_id {
-                return Ok(());
-            }
-            draft.done = if back {
-                draft.done.saturating_sub(1)
-            } else {
-                (draft.done + 1).min(draft.steps.len())
-            };
+            draft.decisions.insert(choice.to_owned(), side);
             write(tx, artifact_id, &draft)
         })?;
         self.design_hand(artifact_id)
@@ -320,13 +399,18 @@ impl Workspace {
         let Some(draft) = row(&self.connection, artifact_id)?.filter(|row| row.done > 0) else {
             return Err(refused("there is nothing to save"));
         };
-        if current_version(&self.connection, artifact_id)? != draft.version_id {
-            return Ok(DesignHandSave::Newer);
+        let current = current_version(&self.connection, artifact_id)?;
+        let carried = self.carried(artifact_id, &current, &draft)?;
+        if !carried.choices.is_empty() {
+            return Err(refused("some changes by hand still need your decision"));
         }
-        let (text, members) = self.design_list_text(artifact_id, &draft.version_id)?;
-        let steps = &draft.steps[..draft.done];
+        let steps = &carried.steps;
+        if steps.is_empty() {
+            return Err(refused("there is nothing to save"));
+        }
+        let (text, members) = self.design_list_text(artifact_id, &current)?;
         let text = applied(&text, steps)?;
-        let version = self.artifact(artifact_id, Some(&draft.version_id))?.version;
+        let version = self.artifact(artifact_id, Some(&current))?.version;
         let mut pages = self.worded_pages(&version.members, steps)?;
         pages.insert(ARTIFACT_DESIGN_MEMBER.into(), text.into_bytes());
         let folder = tempfile::tempdir()?;
@@ -353,7 +437,7 @@ impl Workspace {
             request_id,
             artifact_id,
             ArtifactRevision {
-                expected_version_id: draft.version_id,
+                expected_version_id: current,
                 members,
                 primary: None,
                 agent: None,
@@ -371,7 +455,7 @@ impl Workspace {
     }
 
     /// The text of a version's list of screens, and the names and roles of its members.
-    fn design_list_text(
+    pub(super) fn design_list_text(
         &self,
         artifact_id: &str,
         version_id: &str,
@@ -417,7 +501,7 @@ fn check(before: &str, after: &str) -> Result<(), Error> {
     }
 }
 
-fn applied(text: &str, steps: &[Vec<DesignEdit>]) -> Result<String, Error> {
+pub(super) fn applied(text: &str, steps: &[Vec<DesignEdit>]) -> Result<String, Error> {
     steps
         .iter()
         .try_fold(text.to_owned(), |text, edits| apply(&text, edits))
@@ -430,18 +514,18 @@ fn apply(text: &str, edits: &[DesignEdit]) -> Result<String, Error> {
 }
 
 /// The value of a member of an object, as it is written.
-fn value<'a>(object: &'a str, key: &str) -> Option<&'a str> {
+pub(super) fn value<'a>(object: &'a str, key: &str) -> Option<&'a str> {
     list::members(object)?
         .into_iter()
         .find(|(name, _)| name == key)
         .map(|(_, value)| value)
 }
 
-fn string(object: &str, key: &str) -> Option<String> {
+pub(super) fn string(object: &str, key: &str) -> Option<String> {
     serde_json::from_str(value(object, key)?).ok()
 }
 
-fn position_of(entry: &str) -> Option<DesignPosition> {
+pub(super) fn position_of(entry: &str) -> Option<DesignPosition> {
     let position: Value = serde_json::from_str(value(entry, "position")?).ok()?;
     let along = |key: &str| position.get(key)?.as_f64().map(|at| at as i32);
     Some(DesignPosition {
@@ -552,7 +636,7 @@ fn entry(members: &[(&str, Option<String>)]) -> String {
     format!("{{ {} }}", members.join(", "))
 }
 
-fn apply_one(text: &str, edit: &DesignEdit) -> Result<String, Error> {
+pub(super) fn apply_one(text: &str, edit: &DesignEdit) -> Result<String, Error> {
     let on_page = |page: &str| (!page.is_empty()).then(|| quoted(page));
     match edit {
         DesignEdit::Move {

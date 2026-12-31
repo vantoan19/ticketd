@@ -56,6 +56,30 @@ pub(crate) fn find_words(
     Ok(start..start + whole.trim_matches(space).len())
 }
 
+/// Where `words` stand exactly once in `page`, as a selector the live page would give.
+pub(crate) fn address_of(page: &[u8], words: &str) -> Option<String> {
+    let at = find_words(page, words, None).ok()?;
+    let read = Page::read(std::str::from_utf8(page).ok()?);
+    let run = read.runs.iter().find(|run| run.at.contains(&at.start))?;
+    Some(read.selector(run.parent))
+}
+
+/// The one text of the element at `address`.
+pub(crate) fn words_at(page: &[u8], address: &str) -> Option<String> {
+    let text = std::str::from_utf8(page).ok()?;
+    let read = Page::read(text);
+    let element = read.element(address)?;
+    let mut texts = read
+        .runs
+        .iter()
+        .filter(|run| run.parent == element)
+        .filter_map(|run| decoded(&text[run.at.clone()]))
+        .map(|run| collapsed(&run))
+        .filter(|run| !run.is_empty());
+    let found = texts.next()?;
+    texts.next().is_none().then_some(found)
+}
+
 /// `page` with the bytes `at` replaced by `words` as text of HTML.
 pub(crate) fn with_words(page: &[u8], at: Range<usize>, words: &str) -> Vec<u8> {
     let words = words
@@ -464,6 +488,25 @@ impl Page {
                 self.other_encoding = true;
             }
         }
+    }
+
+    /// The inverse of `element`.
+    fn selector(&self, mut element: usize) -> String {
+        let mut steps = Vec::new();
+        while element != 0 {
+            let Element { name, parent, .. } = &self.elements[element];
+            let place = (1..=element)
+                .filter(|e| {
+                    let e = &self.elements[*e];
+                    e.parent == *parent && e.name == *name
+                })
+                .count();
+            steps.push(format!("{name}:nth-of-type({place})"));
+            element = *parent;
+        }
+        steps.push("body".into());
+        steps.reverse();
+        steps.join(" > ")
     }
 
     /// The element a selector of the live page names.

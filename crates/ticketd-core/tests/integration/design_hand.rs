@@ -5,8 +5,9 @@
 use std::{fs, io::Read as _, path::Path};
 
 use ticketd_core::{
-    Artifact, ArtifactSource, ArtifactType, DesignEdit, DesignHandSave, DesignPosition,
-    DesignThing, DesignWords, NewArtifact, NewArtifactMember, WordsRefused, Workspace,
+    Artifact, ArtifactRevision, ArtifactSource, ArtifactType, CombineSide, DesignEdit, DesignHand,
+    DesignHandSave, DesignPosition, DesignThing, DesignWords, NewArtifact, NewArtifactMember,
+    WordsRefused, Workspace,
 };
 
 /// Written unevenly on purpose: a save must keep every byte it does not change.
@@ -84,8 +85,14 @@ fn moved(id: &str, from: Option<DesignPosition>, to: DesignPosition) -> DesignEd
 }
 
 impl Desk {
+    fn reopen(&mut self) {
+        let path = self.dir.path().join("workspace.sqlite3");
+        self.workspace = Workspace::open(self.dir.path().join("other.sqlite3")).unwrap();
+        self.workspace = Workspace::open(path).unwrap();
+    }
+
     fn keep(&mut self, edits: Vec<DesignEdit>) {
-        let version = self.design.version.id.clone();
+        let version = self.current().version.id;
         self.workspace
             .keep_design_hand(&self.design.id, &version, edits)
             .unwrap();
@@ -245,22 +252,22 @@ fn an_edit_that_no_longer_fits_the_list_is_refused() {
     assert_eq!(desk.steps(), Vec::<Vec<DesignEdit>>::new());
 }
 
-#[test]
-fn a_newer_version_keeps_the_draft_and_nothing_is_overwritten() {
-    let mut desk = desk();
-    desk.keep(vec![moved("pay", Some(at(470, 0)), at(9, 9))]);
+const PAY: &str = "<p>pay</p>\r\n<p>pay</p>\r\n<button>Pay now</button>\r\n";
+
+/// An Agent saves a version with these pages and this list on top of the current one.
+fn agent_saves(desk: &mut Desk, request: &str, pay: &str, list: &str) -> Artifact {
     let members = vec![
-        page(desk.dir.path(), "shop.html", "<p>newer</p>"),
-        page(desk.dir.path(), "pay.html", "<p>pay</p>"),
-        page(desk.dir.path(), "ticketd-design.json", LIST),
+        page(desk.dir.path(), "shop.html", "<p>shop</p>"),
+        page(desk.dir.path(), "pay.html", pay),
+        page(desk.dir.path(), "ticketd-design.json", list),
     ];
-    let newer = desk
-        .workspace
+    let expected = desk.current().version.id;
+    desk.workspace
         .revise_artifact(
-            "newer",
+            request,
             &desk.design.id,
-            ticketd_core::ArtifactRevision {
-                expected_version_id: desk.design.version.id.clone(),
+            ArtifactRevision {
+                expected_version_id: expected,
                 members,
                 primary: None,
                 agent: None,
@@ -268,44 +275,153 @@ fn a_newer_version_keeps_the_draft_and_nothing_is_overwritten() {
             },
         )
         .unwrap()
-        .artifact;
+        .artifact
+}
 
-    assert_eq!(
-        desk.workspace
-            .save_design_hand("save", &desk.design.id, "Moved Payment")
-            .unwrap(),
-        DesignHandSave::Newer
-    );
-    assert_eq!(desk.current().version.id, newer.version.id);
-    assert_eq!(
-        desk.workspace
-            .artifact_history(&desk.design.id)
-            .unwrap()
-            .len(),
-        2
-    );
-    let hand = desk
-        .workspace
+fn hand(desk: &Desk) -> DesignHand {
+    desk.workspace
         .design_hand(&desk.design.id)
         .unwrap()
-        .unwrap();
-    assert!(!hand.current);
-    assert_eq!(hand.version_number, Some(1));
-    assert_eq!(hand.steps.len(), 1);
-    // It cannot be added to, on either version.
-    for version in [&desk.design.version.id, &newer.version.id] {
-        assert!(
-            desk.workspace
-                .keep_design_hand(
-                    &desk.design.id,
-                    version,
-                    vec![moved("pay", Some(at(470, 0)), at(1, 1))]
-                )
-                .is_err()
-        );
-    }
+        .unwrap()
+}
 
-    desk.workspace.discard_design_hand(&desk.design.id).unwrap();
+fn save(desk: &mut Desk) -> Artifact {
+    let DesignHandSave::Saved { .. } = desk
+        .workspace
+        .save_design_hand("save", &desk.design.id, "Mine")
+        .unwrap()
+    else {
+        panic!("not saved");
+    };
+    desk.current()
+}
+
+#[test]
+fn edits_go_on_top_of_a_newer_version_and_a_second_one() {
+    let mut desk = desk();
+    desk.keep(vec![moved("pay", Some(at(470, 0)), at(9, 9))]);
+    let edit = text_edit(&desk, "pay", "Pay now", "Place order");
+    desk.keep(vec![edit]);
+    // The Agent moves the screen and changes the button's class, not its words.
+    let list = LIST.replace("\"x\": 470", "\"x\": 600");
+    let first = agent_saves(
+        &mut desk,
+        "one",
+        &PAY.replace("<button>", "<button class=\"big\">"),
+        &list,
+    );
+    assert_eq!(hand(&desk).version_id, first.version.id);
+    assert_eq!(hand(&desk).carried_from, Some(1));
+    assert!(hand(&desk).choices.is_empty());
+    assert_eq!(hand(&desk).steps.len(), 2);
+    // And saves once more, from the draft as it was.
+    agent_saves(
+        &mut desk,
+        "two",
+        &PAY.replace("<button>", "<div></div><button class=\"wide\">"),
+        &list,
+    );
+    let saved = save(&mut desk);
+    assert_eq!(
+        desk.contents(&saved, "pay.html"),
+        PAY.replace("<button>", "<div></div><button class=\"wide\">")
+            .replace("Pay now", "Place order")
+    );
+    // The person's move wins over the Agent's.
+    assert_eq!(
+        desk.contents(&saved, "ticketd-design.json"),
+        list.replace("{ \"x\": 600, \"y\": 0 }", "{ \"x\": 9, \"y\": 9 }")
+    );
+}
+
+#[test]
+fn what_both_changed_waits_for_the_person() {
+    let mut desk = desk();
+    let edit = text_edit(&desk, "pay", "Pay now", "Place order");
+    desk.keep(vec![edit]);
+    desk.keep(vec![moved("shop", None, at(5, 5))]);
+    agent_saves(&mut desk, "one", &PAY.replace("Pay now", "Pay $76"), LIST);
+
+    let waiting = hand(&desk);
+    assert_eq!(waiting.steps.len(), 1);
+    let [choice] = waiting.choices.as_slice() else {
+        panic!("{:?}", waiting.choices);
+    };
+    assert_eq!(
+        (
+            choice.title.as_str(),
+            choice.yours.as_str(),
+            choice.theirs.as_str(),
+            choice.can_yours
+        ),
+        ("Payment", "Place order", "Pay $76", true)
+    );
+    assert!(
+        desk.workspace
+            .save_design_hand("early", &desk.design.id, "Mine")
+            .is_err()
+    );
+    // The question stays over a restart, and the answer too.
+    desk.reopen();
+    desk.workspace
+        .decide_design_hand(&desk.design.id, &choice.id, CombineSide::Yours)
+        .unwrap();
+    desk.reopen();
+    assert!(hand(&desk).choices.is_empty());
+    // Undo takes away the move alone.
+    desk.workspace
+        .step_design_hand(&desk.design.id, true)
+        .unwrap();
+    let saved = save(&mut desk);
+    assert_eq!(
+        desk.contents(&saved, "pay.html"),
+        PAY.replace("Pay now", "Place order")
+    );
+    assert_eq!(desk.contents(&saved, "ticketd-design.json"), LIST);
+}
+
+#[test]
+fn an_edit_of_a_screen_that_is_gone_is_listed_and_never_dropped_silently() {
+    let mut desk = desk();
+    let edit = text_edit(&desk, "pay", "Pay now", "Place order");
+    desk.keep(vec![edit]);
+    let without = LIST
+        .lines()
+        .filter(|line| !line.contains("\"id\": \"pay\""))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace(
+            "\"file\": \"shop.html\", \"odd\": [1, 2] },",
+            "\"file\": \"shop.html\", \"odd\": [1, 2] }",
+        );
+    agent_saves(&mut desk, "one", PAY, &without);
+
+    let waiting = hand(&desk);
+    let [choice] = waiting.choices.as_slice() else {
+        panic!("{:?}", waiting.choices);
+    };
+    assert_eq!(
+        (choice.title.as_str(), choice.can_yours),
+        ("Payment", false)
+    );
+    let after = desk
+        .workspace
+        .decide_design_hand(&desk.design.id, &choice.id, CombineSide::Theirs)
+        .unwrap();
+    assert_eq!(after, None);
+}
+
+#[test]
+fn what_the_newer_version_already_holds_is_dropped_without_a_word() {
+    let mut desk = desk();
+    desk.keep(vec![moved("pay", Some(at(470, 0)), at(9, 9))]);
+    let edit = text_edit(&desk, "pay", "Pay now", "Buy");
+    desk.keep(vec![edit]);
+    let again = text_edit(&desk, "pay", "Buy", "Buy now");
+    desk.keep(vec![again]);
+    // As after a save whose draft was not forgotten.
+    let list = LIST.replace("{ \"x\": 470, \"y\": 0 }", "{ \"x\": 9, \"y\": 9 }");
+    agent_saves(&mut desk, "one", &PAY.replace("Pay now", "Buy now"), &list);
     assert_eq!(desk.workspace.design_hand(&desk.design.id).unwrap(), None);
 }
 

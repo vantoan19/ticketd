@@ -147,7 +147,7 @@ impl Workspace {
         Ok(pages)
     }
 
-    fn page_bytes(&self, member: &ArtifactMember) -> Result<Vec<u8>, Error> {
+    pub(super) fn page_bytes(&self, member: &ArtifactMember) -> Result<Vec<u8>, Error> {
         if member.size_bytes > PAGE_BYTES {
             return Err(refused("this page is too large to change by hand"));
         }
