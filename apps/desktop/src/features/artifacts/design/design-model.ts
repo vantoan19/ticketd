@@ -11,6 +11,8 @@ export type Destination = {
   title: string;
   screen: DesignScreen;
   location: DesignDestination;
+  page: string;
+  position: { x: number; y: number } | null;
 };
 
 /**
@@ -32,6 +34,8 @@ export function destinationsOf(design: ArtifactDesign) {
       title: screen.title,
       screen,
       location: screen.destination,
+      page: screen.page,
+      position: screen.position,
     });
   for (const state of design.states) {
     const screen = screens.get(state.screen);
@@ -42,6 +46,8 @@ export function destinationsOf(design: ArtifactDesign) {
         title: state.title,
         screen,
         location: state.destination,
+        page: state.page,
+        position: state.position,
       });
   }
   return found;

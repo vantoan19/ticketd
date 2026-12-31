@@ -40,6 +40,8 @@ import {
   type PictureReport,
 } from "./canvas-context";
 import { CanvasSurface } from "./CanvasSurface";
+import { LeftOut } from "./LeftOut";
+import { PageMenu } from "./PageMenu";
 import { CanvasNotice } from "./floats";
 import { CanvasHeaderContext } from "./header";
 import { PlayStage } from "./PlayStage";
@@ -86,6 +88,10 @@ export type DesignBoardProps = {
   flow?: string | undefined;
   /** The screen the person is at now. */
   onScreen?: ((id: string) => void) | undefined;
+  /** The page to open at; absent for the first. */
+  page?: string | undefined;
+  /** The page the person is at, in a Design with several. */
+  onPage?: ((id: string) => void) | undefined;
   /** Comments on this version; absent where none are read. */
   marks?: PlaceMarks | undefined;
   slots?: CanvasSlots | undefined;
@@ -114,20 +120,71 @@ export function DesignBoard({
   screen,
   flow,
   onScreen,
+  page: entryPage,
+  onPage,
   marks,
   slots = NO_SLOTS,
 }: DesignBoardProps) {
   const destinations = useMemo(() => destinationsOf(design), [design]);
-  const laid = useMemo(() => arrange(design), [design]);
+  const pages = useMemo(
+    () => (design.pages.length ? design.pages.map(({ id }) => id) : [""]),
+    [design],
+  );
+  const laidPages = useMemo(
+    () => new Map(pages.map((id) => [id, arrange(design, id)])),
+    [design, pages],
+  );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const size = useElementSize(root);
   const start = screen && destinations.has(screen) ? screen : null;
-  const camera = useCamera(laid.screens, laid.titles, size, start);
-  const { here } = camera;
+  // The page shown, and the screen to stand at when it comes.
+  const [shownAt, setShownAt] = useState(() => ({
+    page:
+      (start && destinations.get(start)!.page) ??
+      pages.find((id) => id === entryPage) ??
+      pages[0]!,
+    target: start,
+  }));
 
   const reducer = useMemo(() => playReducer(design), [design]);
   const [play, dispatch] = useReducer(reducer, null);
-  const stop = useCallback(() => dispatch({ type: "stop" }), []);
+  // A flow may lead to another page, which then is the one shown.
+  const playedPage = play && destinations.get(play.selected)?.page;
+  const page = playedPage ?? shownAt.page;
+  const laid = laidPages.get(page)!;
+  const camera = useCamera(
+    laid.screens,
+    laid.titles,
+    size,
+    shownAt.target,
+    laid.notes,
+    page,
+  );
+  const { here } = camera;
+  const stop = useCallback(() => {
+    if (playedPage != null)
+      setShownAt((now) =>
+        now.page === playedPage ? now : { page: playedPage, target: null },
+      );
+    dispatch({ type: "stop" });
+  }, [playedPage]);
+  const openAnywhere = (id: string) => {
+    const on = destinations.get(id)?.page;
+    if (on === undefined) return;
+    if (on === page) camera.openScreen(id);
+    else setShownAt({ page: on, target: id });
+  };
+  const toPage = (id: string) => {
+    stop();
+    setShownAt({ page: id, target: null });
+  };
+  const reportPage = useRef(onPage);
+  useEffect(() => {
+    reportPage.current = onPage;
+  });
+  useEffect(() => {
+    if (pages.length > 1) reportPage.current?.(page);
+  }, [page, pages]);
 
   // Comment mode picks an element of the screen you are at and presses nothing.
   const [chosenComment, setChosenComment] = useState(false);
@@ -142,10 +199,12 @@ export function DesignBoard({
   }, []);
   const startPlay = (from: string | null) => {
     leaveComment();
-    dispatch({ type: "play", from, flow: flow ?? null });
+    // Without flows, Play starts where reading starts.
+    const first = design.flows.length ? null : laid.sections[0]?.ids[0];
+    dispatch({ type: "play", from: from ?? first ?? null, flow: flow ?? null });
   };
 
-  const large = laid.screens.length > SEARCHED;
+  const large = destinations.size > SEARCHED;
   // A large Design opens with its search where there is room for both.
   const [searching, setSearching] = useState<boolean | null>(null);
   // At one screen it would lie over the one beside it.
@@ -215,7 +274,12 @@ export function DesignBoard({
     const needed = width * rest.z * (window.devicePixelRatio || 1);
     return WIDTHS.find((each) => each >= needed) ?? WIDTHS[2];
   };
-  const order = new Map(laid.screens.map((each, index) => [each.id, index]));
+  // Numbers follow the reading order through all pages.
+  const order = new Map(
+    pages
+      .flatMap((id) => laidPages.get(id)!.sections.flatMap(({ ids }) => ids))
+      .map((id, index) => [id, index]),
+  );
   const dataOf = (id: string): ScreenData => {
     const item = destinations.get(id)!;
     return {
@@ -233,7 +297,7 @@ export function DesignBoard({
     };
   };
 
-  const open = camera.openScreen;
+  const open = openAnywhere;
   const playable = !incomplete && !!session;
   const actions: CanvasActions = {
     pictures,
@@ -287,14 +351,25 @@ export function DesignBoard({
     [pictures, slots, reportPicture, can.play, can.comment],
   );
 
-  const sections: ListSection[] = laid.sections.map((section) => ({
-    title: section.title,
-    screens: section.ids.map((id) => ({
-      id,
-      title: destinations.get(id)!.title,
-      comments: commentsOn(marks?.pins, id),
+  // By page, then section.
+  const sections: ListSection[] = pages.flatMap((id) =>
+    laidPages.get(id)!.sections.map((section) => ({
+      title: [
+        pages.length > 1 &&
+          design.pages.find((each) => each.id === id)?.title,
+        section.title,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      screens: section.ids.map((id) => ({
+        id,
+        title: destinations.get(id)!.title,
+        comments: commentsOn(marks?.pins, id),
+      })),
     })),
-  }));
+  );
+  // Said once per opening; closing it leaves the rest of the notices.
+  const [leftOut, setLeftOut] = useState(design.omitted.length > 0);
 
   // Pictures that take long are counted, so an empty frame is not a mystery.
   // Only the screens in sight: far ones are not asked for.
@@ -353,6 +428,9 @@ export function DesignBoard({
       <span aria-hidden="true" className="design-slash">
         /
       </span>
+      {pages.length > 1 && (
+        <PageMenu pages={design.pages} page={page} onPage={toPage} />
+      )}
       {large ? (
         trigger
       ) : (
@@ -449,6 +527,7 @@ export function DesignBoard({
               camera={camera}
               screens={laid.screens}
               titles={laid.titles}
+              notes={laid.notes}
               dataOf={dataOf}
               onSpace={space}
               slots={{
@@ -491,7 +570,14 @@ export function DesignBoard({
             onStop={stop}
           />
         )}
-        {slow && waiting && !quiet && !play && (
+        {leftOut && !play && (
+          <LeftOut
+            omitted={design.omitted}
+            ready={destinations.size}
+            onClose={() => setLeftOut(false)}
+          />
+        )}
+        {!leftOut && slow && waiting && !quiet && !play && (
           <CanvasNotice
             sentence={`${pictured} of ${counted.length} pictures ready`}
             actions={

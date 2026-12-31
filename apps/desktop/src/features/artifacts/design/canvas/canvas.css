@@ -264,6 +264,52 @@
   pointer-events: none;
 }
 
+/* A note: paper in both themes, its letters their size on screen. */
+.design-note {
+  width: 100%;
+  padding: calc(12px * var(--k)) calc(14px * var(--k));
+  border-radius: calc(7px * var(--k));
+  background: var(--face-yellow);
+  box-shadow: 0 18px 50px #00000024;
+  color: var(--paper-ink);
+  font-size: calc(13px * var(--k));
+  line-height: calc(18px * var(--k));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline: none;
+  transition: opacity var(--dur-4) var(--ease-out);
+}
+.design-note:focus {
+  outline: calc(1.5px * var(--k)) solid var(--foreground);
+  outline-offset: calc(4px * var(--k));
+}
+.design-canvas[data-open] .design-note {
+  opacity: 0.35;
+}
+.design-canvas[data-small] .design-note {
+  padding: 34px 38px;
+  border-radius: 20px;
+  font-size: 36px;
+  line-height: 50px;
+}
+.design-left-out {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.design-left-out li + li {
+  margin-top: 12px;
+}
+.design-left-out small {
+  color: var(--muted-foreground);
+}
+.design-left-out p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
 /* Section titles never get smaller than 15 px on the screen. */
 .design-section-title {
   position: absolute;

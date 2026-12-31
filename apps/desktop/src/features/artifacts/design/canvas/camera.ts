@@ -106,9 +106,11 @@ export function fitAll(
   screens: readonly Rect[],
   titles: readonly PlacedTitle[],
   size: Size,
+  notes: readonly Rect[] = [],
 ): View {
   const rects = [
     ...screens,
+    ...notes,
     ...titles.map(({ x, y }) => ({ x, y: y - TITLE.height, ...TITLE })),
   ];
   if (!rects.length)

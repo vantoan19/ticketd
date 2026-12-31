@@ -12,28 +12,74 @@ export const designSchema = lazySchema(() => {
     query: z.string(),
     hash: z.string(),
   });
+  const position = z
+    .object({ x: z.number().int(), y: z.number().int() })
+    .nullable()
+    .default(null);
+  const page = z.string().default("");
   const screen = z.object({
     id: z.string(),
     title: z.string(),
     width: z.number().int().positive(),
     height: z.number().int().positive(),
     destination,
+    page,
+    position,
   });
   const state = z.object({
     id: z.string(),
     title: z.string(),
     screen: z.string(),
     destination,
+    page,
+    position,
   });
   const flow = z.object({
     id: z.string(),
     title: z.string(),
     steps: z.array(z.string()),
   });
+  const named = z.object({ id: z.string(), title: z.string() });
+  const section = z.object({
+    id: z.string(),
+    title: z.string(),
+    screens: z.array(z.string()),
+    page,
+    position,
+  });
+  const note = z.object({
+    id: z.string(),
+    text: z.string(),
+    width: z.number().int().positive().nullable().default(null),
+    page,
+    section: z.string().nullable().default(null),
+    position,
+  });
+  const omission = z.object({
+    list: z.enum([
+      "screens",
+      "states",
+      "flows",
+      "pages",
+      "sections",
+      "notes",
+    ]),
+    entry: z.string(),
+    place: z.number().int().nonnegative(),
+    name: z.string(),
+    line: z.number().int().nonnegative(),
+    problem: z.string(),
+    fix: z.string(),
+    left_out: z.boolean(),
+  });
   return z.object({
     screens: z.array(screen),
     states: z.array(state),
     flows: z.array(flow),
+    pages: z.array(named).default([]),
+    sections: z.array(section).default([]),
+    notes: z.array(note).default([]),
+    omitted: z.array(omission).default([]),
   });
 });
 const statusSchema = lazySchema(() =>

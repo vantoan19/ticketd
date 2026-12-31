@@ -9,7 +9,12 @@ import {
   useRef,
   useState,
 } from "react";
-import type { PlacedScreen, PlacedTitle, Rect } from "./arrange";
+import type {
+  PlacedNote,
+  PlacedScreen,
+  PlacedTitle,
+  Rect,
+} from "./arrange";
 import {
   between,
   fitAll,
@@ -56,6 +61,9 @@ export function useCamera(
   size: Size,
   /** The screen a link names, which the canvas opens at. */
   start: string | null,
+  notes: PlacedNote[] = [],
+  /** A change of page starts the view anew. */
+  page = "",
 ) {
   const measured = size.width > 0 && size.height > 0;
   const [spot, setSpot] = useState<Spot | null>(null);
@@ -65,9 +73,9 @@ export function useCamera(
   const from = useRef<View | null>(null);
   const fitted = useRef(true);
   const flight = useRef(0);
-  const scene = useRef({ screens, titles, size });
+  const scene = useRef({ screens, titles, size, notes });
   useLayoutEffect(() => {
-    scene.current = { screens, titles, size };
+    scene.current = { screens, titles, size, notes };
   });
 
   const put = useCallback((view: View, here: string | null) => {
@@ -117,10 +125,10 @@ export function useCamera(
   );
   const fit = useCallback(
     (glide = true) => {
-      const { screens, titles, size } = scene.current;
+      const { screens, titles, size, notes } = scene.current;
       from.current = null;
       fitted.current = true;
-      fly(fitAll(screens, titles, size), null, glide);
+      fly(fitAll(screens, titles, size, notes), null, glide);
     },
     [fly],
   );
@@ -176,12 +184,15 @@ export function useCamera(
 
   // The first view, and what you look at staying in sight when the room changes.
   const sized = useRef("");
+  const shownPage = useRef(page);
   const laid = screens.map((each) => each.id).join("\n");
   useLayoutEffect(() => {
     if (!measured) return;
     const key = `${size.width}x${size.height}`;
     const now = current.current;
-    if (!now) {
+    if (!now || shownPage.current !== page) {
+      shownPage.current = page;
+      from.current = null;
       sized.current = key;
       const known = start && scene.current.screens.some((s) => s.id === start);
       if (known) openScreen(start, false);
@@ -192,7 +203,17 @@ export function useCamera(
       else if (fitted.current) fit(false);
       else move(now.view);
     } else if (fitted.current && !now.here) fit(false);
-  }, [measured, size.width, size.height, laid, start, openScreen, fit, move]);
+  }, [
+    measured,
+    size.width,
+    size.height,
+    laid,
+    page,
+    start,
+    openScreen,
+    fit,
+    move,
+  ]);
 
   const view = spot?.view ?? null;
   useEffect(() => {

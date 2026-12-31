@@ -115,9 +115,15 @@ describe("a Design while it is written", () => {
         width: 340,
         height: 648,
         destination: at(title),
+        page: "",
+        position: null,
       })),
       states: [],
       flows: [],
+      pages: [],
+      sections: [],
+      notes: [],
+      omitted: [],
     };
     const board = (states: Record<string, FrameState>) => (
       <DesignBoard

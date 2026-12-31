@@ -34,11 +34,17 @@ export function ArtifactStage(
 ) {
   const { view, entry, onBack } = props;
   const files = useContext(MissingFilesContext);
-  const missing = missingIn(view);
-  // Removed is final: nothing of the Design is drawn, and nothing offers a retry.
+  const design = view.artifact_type === "design";
+  // Removed is final, so nothing offers a retry for it.
+  const missing = missingIn(view).filter((file) => !(design && file.removed));
+  // A Design keeps its canvas while its list of screens is there to say which
+  // screens are gone; without the list nothing of it is drawn.
   if (
-    view.artifact_type === "design" &&
-    view.files.some((file) => file.removed)
+    design &&
+    view.files.some((file) => file.removed) &&
+    !view.files.some(
+      (file) => file.name === "ticketd-design.json" && !file.removed,
+    )
   )
     return <RemovedArtifact title={view.title} onBack={onBack} />;
   // A Design shows the screens it has; any other type is its primary File.

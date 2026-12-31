@@ -1,10 +1,12 @@
-/** Where each screen and state of a Design stands on the canvas. */
+/** Where the screens, section titles and notes of a Design's page stand. */
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
+import type { DesignNote } from "@/lib/api/bindings/DesignNote";
 import { destinationsOf, lanesOf, OTHER_LANE } from "../design-model";
 
 export type Rect = { x: number; y: number; width: number; height: number };
 export type PlacedScreen = Rect & { id: string };
 export type PlacedTitle = { id: string; title: string; x: number; y: number };
+export type PlacedNote = Rect & { id: string; text: string };
 
 const GAP = 80;
 /** Between the rows of one section, and between sections, which have a title. */
@@ -14,49 +16,234 @@ const PER_ROW = 12;
 /** A title's place above its first row. */
 const TITLE_RISE = 20;
 
-/** One section per flow, then the rest; a destination stands where it is first named. */
-export function arrange(design: ArtifactDesign) {
+const NOTE_WIDTH = 390;
+
+/**
+ * How tall a note may get. Its text keeps its size on screen until the view is
+ * far out, where it is largest: 36 px letters in 50 px lines.
+ */
+function noteHeight({ text, width }: DesignNote) {
+  const across = Math.max(1, Math.floor(((width ?? NOTE_WIDTH) - 76) / 18));
+  const lines = text
+    .split("\n")
+    .reduce(
+      (sum, line) => sum + Math.max(1, Math.ceil(line.length / across)),
+      0,
+    );
+  return 68 + 50 * lines;
+}
+
+const noteAt = (note: DesignNote, x: number, y: number): PlacedNote => ({
+  id: note.id,
+  text: note.text,
+  x,
+  y,
+  width: note.width ?? NOTE_WIDTH,
+  height: noteHeight(note),
+});
+
+type Section = { title: string; ids: string[] };
+
+/**
+ * One page. What has a position stands there; everything else is arranged in rows
+ * under all of it, so nothing that was placed is covered. A section is a row of
+ * the screens it lists; without sections each flow is a row, then the rest.
+ */
+export function arrange(
+  design: ArtifactDesign,
+  page = design.pages[0]?.id ?? "",
+) {
   const destinations = destinationsOf(design);
+  const here = [...destinations.values()].filter((each) => each.page === page);
+  const sections = design.sections.filter((each) => each.page === page);
+  const pageNotes = design.notes.filter((each) => each.page === page);
   const screens: PlacedScreen[] = [];
   const titles: PlacedTitle[] = [];
-  const placed = new Set<string>();
-  /** The same order and grouping, for a list of the screens. */
-  const listed: { title: string; ids: string[] }[] = [];
-  const sections = design.flows.length
-    ? lanesOf(design)
-    : [{ id: OTHER_LANE, title: "", steps: [...destinations.keys()] }];
-  let bottom: number | null = null;
-  for (const section of sections) {
-    const own = section.steps.filter((id) => {
-      if (placed.has(id) || !destinations.has(id)) return false;
-      placed.add(id);
+  const notes: PlacedNote[] = [];
+  /** Screens that stand somewhere already. */
+  const stands = new Set<string>();
+
+  for (const { id, position, screen } of here) {
+    if (!position) continue;
+    stands.add(id);
+    screens.push({
+      id,
+      ...position,
+      width: screen.width,
+      height: screen.height,
+    });
+  }
+  for (const { id, title, position } of sections)
+    if (position) titles.push({ id, title, ...position });
+  for (const note of pageNotes)
+    if (note.position)
+      notes.push(noteAt(note, note.position.x, note.position.y));
+
+  /** Where the next row starts: under everything that is there. */
+  const under = [
+    ...[...screens, ...notes].map((r) => r.y + r.height + SECTION_GAP),
+    ...titles.map((title) => title.y + TITLE_RISE),
+  ];
+  let floor = under.length ? Math.max(...under) : 0;
+  const placedX = [...screens, ...notes, ...titles].map((each) => each.x);
+  const left = placedX.length ? Math.min(...placedX) : 0;
+
+  const row = (
+    title: { id: string; title: string } | null,
+    ids: string[],
+    after: DesignNote[],
+    start = left,
+  ) => {
+    const own = ids.filter((id) => {
+      if (stands.has(id) || destinations.get(id)?.page !== page) return false;
+      stands.add(id);
       return true;
     });
-    if (!own.length) continue;
-    listed.push({ title: section.title, ids: own });
-    let y: number = bottom === null ? 0 : bottom + SECTION_GAP;
-    if (section.title)
-      titles.push({
-        id: section.id,
-        title: section.title,
-        x: 0,
-        y: y - TITLE_RISE,
-      });
-    let x = 0;
+    if (!own.length && !after.length) return;
+    let x = start;
+    let y = floor;
     let tallest = 0;
     let inRow = 0;
-    for (const id of own) {
-      const { width, height } = destinations.get(id)!.screen;
+    if (title?.title)
+      titles.push({ id: title.id, title: title.title, x, y: y - TITLE_RISE });
+    const next = (width: number, height: number) => {
       if (inRow === PER_ROW) {
         y += tallest + ROW_GAP;
-        x = tallest = inRow = 0;
+        x = start;
+        tallest = inRow = 0;
       }
-      screens.push({ id, x, y, width, height });
+      const at = { x, y };
       x += width + GAP;
       tallest = Math.max(tallest, height);
       inRow += 1;
+      return at;
+    };
+    for (const id of own) {
+      const { width, height } = destinations.get(id)!.screen;
+      screens.push({ id, ...next(width, height), width, height });
     }
-    bottom = y + tallest;
+    for (const note of after) {
+      const { width, height } = noteAt(note, 0, 0);
+      const at = next(width, height);
+      notes.push(noteAt(note, at.x, at.y));
+    }
+    floor = y + tallest + SECTION_GAP;
+  };
+
+  const loose = pageNotes.filter(
+    (note) =>
+      !note.position && !sections.some(({ id }) => id === note.section),
+  );
+  if (sections.length) {
+    for (const section of sections) {
+      const after = pageNotes.filter(
+        (note) => !note.position && note.section === section.id,
+      );
+      // A placed title stands already; its row is under everything.
+      if (section.position)
+        row(null, section.screens, after, section.position.x);
+      else row(section, section.screens, after);
+    }
+    row(
+      { id: OTHER_LANE, title: "Other" },
+      here.map((each) => each.id),
+      [],
+    );
+  } else if (design.flows.length) {
+    for (const lane of lanesOf(design)) row(lane, lane.steps, []);
+  } else
+    row(
+      null,
+      here.map((each) => each.id),
+      [],
+    );
+  row(null, [], loose);
+
+  return {
+    screens,
+    titles,
+    notes,
+    sections: listed(design, page, screens, titles),
+  };
+}
+
+/** By rows: what stands within half a screen's height is read left to right. */
+function reading(rects: PlacedScreen[]) {
+  const rows: PlacedScreen[][] = [];
+  for (const rect of [...rects].sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const row = rows.at(-1);
+    if (row && rect.y < row[0]!.y + row[0]!.height / 2) row.push(rect);
+    else rows.push([rect]);
   }
-  return { screens, titles, sections: listed };
+  return rows.flatMap((row) => row.sort((a, b) => a.x - b.x));
+}
+
+/**
+ * The order and grouping the list of screens, the keys and Play without a flow
+ * use: sections from top to bottom, each read in rows, then the rest.
+ */
+function listed(
+  design: ArtifactDesign,
+  page: string,
+  screens: PlacedScreen[],
+  titles: PlacedTitle[],
+): Section[] {
+  const sections = design.sections.filter((each) => each.page === page);
+  const groups = sections.length
+    ? sections.map((section) => ({
+        title: section.title,
+        ids: section.screens,
+        top: titles.find((title) => title.id === section.id)?.y,
+      }))
+    : design.flows.length
+      ? lanesOf(design).map((lane) => ({
+          title: lane.title,
+          ids: lane.steps,
+          top: undefined,
+        }))
+      : [];
+  const taken = new Set<string>();
+  const rects = new Map(screens.map((each) => [each.id, each]));
+  const members = groups.map((group) => {
+    const ids = group.ids.filter((id) => rects.has(id) && !taken.has(id));
+    for (const id of ids) taken.add(id);
+    return { ...group, rects: ids.map((id) => rects.get(id)!) };
+  });
+  // A placed title that lists nothing names what stands under it.
+  const destinations = destinationsOf(design);
+  const naming = sections.filter(
+    (section) => section.position && !section.screens.length,
+  );
+  for (const rect of screens) {
+    if (taken.has(rect.id) || !destinations.get(rect.id)?.position) continue;
+    const above = naming
+      .filter(
+        ({ position }) =>
+          position!.y <= rect.y && position!.x <= rect.x + rect.width / 2,
+      )
+      .sort((a, b) => a.position!.y - b.position!.y)
+      .at(-1);
+    if (!above) continue;
+    members[sections.indexOf(above)]!.rects.push(rect);
+    taken.add(rect.id);
+  }
+  const top = (group: (typeof members)[number]) =>
+    Math.min(group.top ?? Infinity, ...group.rects.map((r) => r.y));
+  const named = members
+    .filter((group) => group.rects.length)
+    .sort((a, b) => (sections.length ? top(a) - top(b) : 0))
+    .map((group) => ({
+      title: group.title,
+      // A flow is read in its own order.
+      ids: (sections.length ? reading(group.rects) : group.rects).map(
+        (r) => r.id,
+      ),
+    }));
+  const rest = reading(screens.filter((each) => !taken.has(each.id)));
+  if (rest.length)
+    named.push({
+      title: sections.length ? "Other" : "",
+      ids: rest.map((r) => r.id),
+    });
+  return named;
 }
