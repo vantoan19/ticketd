@@ -89,6 +89,28 @@ const CHATS_WITH_ATTENTION_TABLE: Table = Table::exported_with_omissions(
 )
 .legacy_export_order(54);
 
+/// With the number that tells an older copy of a Chat from a current one.
+pub(crate) const CHATS_WITH_BINDING_TABLE: Table = Table::exported_with_omissions(
+    "chats",
+    CHATS_WITH_BRANCH_EXPORTED_COLUMNS,
+    chats_omissions!(
+        (
+            "continue_at",
+            "this device's scheduled continuation after a usage limit reset"
+        ),
+        (
+            "attention_dismissed_through",
+            "which turn this device's person has acted on"
+        ),
+        (
+            "binding",
+            "how often this device changed the Chat's program"
+        ),
+    ),
+    Unchanged,
+)
+.legacy_export_order(54);
+
 const CHAT_TURNS_WITH_BRANCH_TABLE: Table = Table::exported(
     "chat_turns",
     CHAT_TURNS_WITH_BRANCH_EXPORTED_COLUMNS,
@@ -311,6 +333,7 @@ pub use background_tasks::{
     BackgroundTaskState, BackgroundTaskStopper, ChatBackgroundTask, ChatBackgroundTaskRuns,
 };
 pub(crate) mod handover;
+use handover::{Evidence, HandoverDivider, PENDING_OPENING};
 pub(crate) mod journal;
 mod observation_batch;
 pub(crate) mod sub_agents;
@@ -1773,6 +1796,8 @@ pub enum ChatObservation {
 pub struct ChatHistoryPage {
     /// Oldest first.
     pub items: Vec<ChatItem>,
+    /// The handovers whose opening message is among `items`, oldest first.
+    pub handovers: Vec<HandoverDivider>,
     /// Whether older history exists before the first item.
     pub earlier: bool,
 }
@@ -1795,6 +1820,9 @@ pub struct ChatSnapshot {
     /// The Harness of every Turn, also of those older than `items`.
     #[serde(default)]
     pub turn_harnesses: TurnHarnesses,
+    /// The handovers whose opening message is among `items`, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handovers: Vec<HandoverDivider>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1959,6 +1987,8 @@ const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed
         LEFT JOIN chat_session_participants p ON p.session_id = s.id
         WHERE s.chat_id = chats.id AND s.harness = chats.harness
           AND p.participant IS (SELECT participant FROM chat_participants WHERE chat_id = chats.id)
+          AND s.position > COALESCE((SELECT h.sessions_through FROM chat_handovers h
+              WHERE h.chat_id = chats.id AND h.settled_at IS NULL), 0)
         ORDER BY s.position DESC LIMIT 1),
     seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned, codex_account, continue_at,
     continued_from_chat_id, continued_from_message_id, attention_dismissed_through";
@@ -2053,6 +2083,7 @@ fn queue_positions(connection: &Connection, chat_id: &str) -> Result<Vec<(String
     let mut statement = connection.prepare_cached(&format!(
         "SELECT id, COALESCE(queue_position, position) AS queue_order
          FROM chat_messages m WHERE chat_id = ?1 AND {QUEUED_CHAT_INPUT}
+           AND NOT {PENDING_OPENING}
          ORDER BY queue_order, position"
     ))?;
     let rows = statement.query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
@@ -2216,7 +2247,8 @@ fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>
         .collect::<Result<_, _>>()?;
     message.queued = message.role == ChatRole::User
         && message.owner == ChatOwner::Main
-        && message.standing() == ChatInputStanding::Queued;
+        && message.standing() == ChatInputStanding::Queued
+        && handover::pending_openings(connection, &[id])?.is_empty();
     Ok(Some(message))
 }
 
@@ -2370,6 +2402,9 @@ fn read_items(
             .query_map([&json], message_from_row)?
             .map(|row| row.map(|msg| (msg.id.clone(), msg)))
             .collect::<Result<_, _>>()?;
+        for pending in handover::pending_openings(connection, &ids)? {
+            messages.remove(&pending);
+        }
         if !messages.is_empty() {
             let user_ids: Vec<&str> = messages
                 .values()
@@ -2587,7 +2622,19 @@ fn read_history(
     for (kind, id) in subjects.into_iter().rev() {
         items.extend(loaded.remove(&(kind, id)));
     }
-    Ok(ChatHistoryPage { items, earlier })
+    let messages: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match item {
+            ChatItem::Message(message) => Some(message.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let handovers = handover::dividers(connection, chat_id, &messages)?;
+    Ok(ChatHistoryPage {
+        items,
+        handovers,
+        earlier,
+    })
 }
 
 fn ensure_link_target(connection: &Connection, link: &ChatLink) -> Result<(), Error> {
@@ -3262,6 +3309,22 @@ fn observe_delivery(
         }
         ChatDelivery::Possible | ChatDelivery::Uncertain => {}
     }
+    let attempt = attempt_id;
+    let evidence = match delivery {
+        ChatDelivery::Acknowledged => Some(Evidence::Accepted {
+            attempt,
+            turn: None,
+        }),
+        ChatDelivery::NotDelivered | ChatDelivery::Rejected => Some(Evidence::NotSent {
+            attempt,
+            reason: detail,
+        }),
+        ChatDelivery::Uncertain => Some(Evidence::Uncertain { attempt }),
+        ChatDelivery::Possible => None,
+    };
+    if let Some(evidence) = evidence {
+        handover::settle_opening(connection, chat_id, evidence);
+    }
     log(connection, chat_id, "message", &message_id)?;
     Ok(())
 }
@@ -3441,6 +3504,14 @@ pub(crate) fn observe(
                 ))
             })?;
             crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, true)?;
+            handover::settle_opening(
+                connection,
+                chat_id,
+                Evidence::Accepted {
+                    attempt: attempt_id,
+                    turn: Some(turn_id),
+                },
+            );
             log(connection, chat_id, "message", &message_id)?;
             Ok(())
         }
@@ -3491,6 +3562,18 @@ pub(crate) fn observe(
                     harness,
                     native_session_id,
                 ])?;
+            let harness = match harness {
+                Some(harness) => harness.clone(),
+                None => read_chat(connection, chat_id)?.harness,
+            };
+            handover::settle_opening(
+                connection,
+                chat_id,
+                Evidence::TurnStarted {
+                    turn: turn_id,
+                    harness: &harness,
+                },
+            );
             Ok(())
         }
         ChatObservation::TurnEnded {
@@ -4152,6 +4235,9 @@ fn decide(
     let attempt = message
         .open_question()
         .filter(|_| message.awaits_decision())
+        .filter(|_| {
+            handover::pending_openings(connection, &[&message.id]).is_ok_and(|ids| ids.is_empty())
+        })
         .ok_or_else(|| Error::ChatSubmissionUnresolved(message.id.clone()))?;
     connection.execute(
         "UPDATE chat_submission_attempts SET decision = ?2 WHERE id = ?1",
@@ -4227,6 +4313,7 @@ fn lose_contact(
         )?;
         log(connection, chat_id, "message", &id)?;
     }
+    handover::settle_opening(connection, chat_id, Evidence::ContactLost);
     trim(connection, chat_id)
 }
 
@@ -6747,7 +6834,14 @@ impl Workspace {
                 Some(_) => return Err(Error::RequestConflict(attempt_id.to_owned())),
                 None => {}
             }
-            handover::require_unheld(connection, chat_id)?;
+            // The handover's own message is the one thing the hold lets past, once.
+            let opening = matches!(
+                dispatch,
+                ChatDispatch::Direct(ChatSubmissionIntent::NewTurn)
+            ) && handover::is_unsent_opening(connection, chat_id, message_id)?;
+            if !opening {
+                handover::require_unheld(connection, chat_id)?;
+            }
             review_handoff::require_original_session(connection, &chat, message_id)?;
             let intent = match dispatch {
                 ChatDispatch::Direct(intent) | ChatDispatch::Queued(intent) => intent,
@@ -6759,7 +6853,7 @@ impl Workspace {
                 if message.editing {
                     return Err(invalid("this input is held for editing"));
                 }
-                if !message.queued {
+                if !message.queued && !opening {
                     return Err(Error::ChatSubmissionUnresolved(message_id.to_owned()));
                 }
                 workflow_guide::freeze(connection, chat_id)?;
@@ -6775,6 +6869,9 @@ impl Workspace {
                 chat_id,
                 receipt::Boundary::Submission(attempt_id),
             )?;
+            if opening {
+                handover::record_attempt(connection, chat_id, attempt_id)?;
+            }
             // Positions are change sequences, so this one is unused and the latest.
             if from_queue && message.attempts.is_empty() {
                 connection.execute(
@@ -6782,6 +6879,9 @@ impl Workspace {
                     params![sequence, message_id],
                 )?;
             }
+            // What the source was still to be told is not the destination's.
+            let note = note.filter(|_| !opening);
+            let recipient = recipient.filter(|_| !opening);
             let note = match note {
                 Some(note)
                     if message.note.is_none()
@@ -7475,9 +7575,9 @@ impl Workspace {
                     start,
                     Some(if load_earlier { page_size } else { 0 }),
                 )?;
-                prefix
-                    .items
-                    .extend(read_history(transaction, chat_id, start, i64::MAX, None)?.items);
+                let rest = read_history(transaction, chat_id, start, i64::MAX, None)?;
+                prefix.items.extend(rest.items);
+                prefix.handovers.extend(rest.handovers);
                 prefix
             } else {
                 read_history(transaction, chat_id, i64::MIN, i64::MAX, Some(page_size))?
@@ -7491,6 +7591,7 @@ impl Workspace {
                 sub_agents: sub_agents::read_all(transaction, chat_id)?,
                 background_tasks: background_tasks::read_all(transaction, chat_id)?,
                 turn_harnesses: turn_harness::read(transaction, chat_id)?,
+                handovers: page.handovers,
             })
         })
     }

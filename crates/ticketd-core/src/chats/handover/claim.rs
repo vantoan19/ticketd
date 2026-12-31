@@ -1,0 +1,350 @@
+//! Continue: the reviewed handover becomes the Chat's next message, and the Chat's
+//! program changes hands. Until the message is accepted it can all be given back.
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use super::{ChatHandover, HandoverPhase, read_one, review::pending};
+use crate::chats::{
+    CodexAccount, addressing::set_participant, delete_user_input, log, name, owns_running_chat,
+    read_chat, trim,
+};
+use crate::{ChatAttachmentContent, ChatMessage, ContextSection, Error, Workspace};
+
+/// The person's Continue: the instruction, what they left out, and the review they read.
+#[derive(Debug, Clone, Default)]
+pub struct ContinueHandover {
+    pub handover_id: String,
+    /// Repeating it returns the handover instead of sending again.
+    pub request_id: String,
+    pub text: String,
+    pub files: Vec<ChatAttachmentContent>,
+    /// The sign-in of the destination, when it is not the Chat's own.
+    pub account: Option<CodexAccount>,
+    /// Sections of the review to leave out.
+    pub left_out: Vec<String>,
+    /// [`super::HandoverReview::version`] as the person read it.
+    pub version: String,
+}
+
+/// Which program a Chat may run.
+enum Binding<'a> {
+    Source,
+    Destination { account: Option<&'a str> },
+}
+
+/// The only write of a Chat's Harness, account, settings and participant for a handover.
+/// It names the only program that may exist for the Chat, so it needs the proof that
+/// none is left, and uses it up.
+fn move_binding(
+    connection: &Connection,
+    handover: &ChatHandover,
+    to: Binding<'_>,
+) -> Result<(), Error> {
+    let released: bool = connection.query_row(
+        "SELECT released_at IS NOT NULL FROM chat_handovers WHERE id = ?1",
+        [&handover.id],
+        |row| row.get(0),
+    )?;
+    if !released {
+        return Err(Error::Chat(
+            "The Chat's program has not been proven gone yet.".to_owned(),
+        ));
+    }
+    write_binding(connection, handover, to)?;
+    connection.execute(
+        "UPDATE chat_handovers SET released_at = NULL WHERE id = ?1",
+        [&handover.id],
+    )?;
+    Ok(())
+}
+
+fn write_binding(
+    connection: &Connection,
+    handover: &ChatHandover,
+    to: Binding<'_>,
+) -> Result<(), Error> {
+    // The destination starts with no settings of the source: nothing it was allowed
+    // there carries over.
+    let (harness, account, settings, participant) = match to {
+        Binding::Source => (
+            &handover.from.harness,
+            handover.from.account.as_deref(),
+            handover.from.settings.as_deref(),
+            handover.from.participant.as_deref(),
+        ),
+        Binding::Destination { account } => (
+            &handover.to.harness,
+            account,
+            None,
+            handover.to.participant.as_deref(),
+        ),
+    };
+    let chat_id = handover.chat_id.as_str();
+    connection.execute(
+        "UPDATE chats SET harness = ?2, codex_account = ?3, effective_settings = ?4,
+             binding = binding + 1
+         WHERE id = ?1",
+        params![chat_id, harness, account, settings],
+    )?;
+    set_participant(connection, chat_id, participant)?;
+    log(connection, chat_id, "chat", chat_id)?;
+    Ok(())
+}
+
+/// Puts the source's program back for a handover that ends without being accepted. A
+/// message that never left is removed; one that may have is set aside, so it is never
+/// sent to anyone else.
+pub(super) fn give_back(connection: &Connection, handover: &ChatHandover) -> Result<(), Error> {
+    if !matches!(
+        handover.phase,
+        HandoverPhase::Starting | HandoverPhase::Sending | HandoverPhase::Unknown
+    ) {
+        return Ok(());
+    }
+    write_binding(connection, handover, Binding::Source)?;
+    if let Some(message) = &handover.message_id {
+        let kept = connection.execute(
+            "UPDATE chat_submission_attempts SET decision = 'discarded'
+             WHERE message_id = ?1 AND delivery IN ('possible', 'uncertain') AND turn_id IS NULL",
+            [message],
+        )?;
+        if kept == 0 {
+            delete_user_input(connection, message)?;
+        }
+        log(connection, &handover.chat_id, "message", message)?;
+    }
+    Ok(())
+}
+
+impl Workspace {
+    /// Saves the words and the reviewed sections, and moves the Chat's binding to the
+    /// destination, in one write. Nothing is written when it is refused.
+    pub fn claim_chat_handover(
+        &mut self,
+        request: &ContinueHandover,
+    ) -> Result<ChatHandover, Error> {
+        if request.request_id.trim().is_empty() {
+            return Err(Error::EmptyRequestId);
+        }
+        self.in_immediate_write(|workspace| {
+            let id = request.handover_id.as_str();
+            let handover = pending(workspace, id)?;
+            let claimed: Option<String> = workspace.connection.query_row(
+                "SELECT claim_request_id FROM chat_handovers WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )?;
+            if claimed.as_deref() == Some(request.request_id.as_str()) {
+                return Ok(handover);
+            }
+            let refused = |message: &str| Err(Error::Chat(message.to_owned()));
+            match handover.phase {
+                HandoverPhase::Review => {}
+                HandoverPhase::Waiting => {
+                    return refused("This handoff is not ready to be reviewed yet.");
+                }
+                HandoverPhase::Starting
+                | HandoverPhase::Sending
+                | HandoverPhase::Unknown
+                | HandoverPhase::Accepted => {
+                    return refused("This handoff was already continued in another window.");
+                }
+                HandoverPhase::Cancelled | HandoverPhase::SetAside => {
+                    return refused("This handoff was cancelled.");
+                }
+            }
+            let text = request.text.trim_start();
+            if text.starts_with('/') || text.starts_with('!') {
+                return refused(
+                    "A handoff cannot start with a command. Write what should happen next.",
+                );
+            }
+            if text.is_empty() && request.files.is_empty() {
+                return refused("Write what should happen next.");
+            }
+            let used: bool = workspace.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM request_outcomes WHERE id = ?1)",
+                [&request.request_id],
+                |row| row.get(0),
+            )?;
+            if used {
+                return Err(Error::RequestConflict(request.request_id.clone()));
+            }
+            let chat_id = handover.chat_id.as_str();
+            let run: Option<String> = workspace.connection.query_row(
+                "SELECT automation_run_id FROM chats WHERE id = ?1",
+                [chat_id],
+                |row| row.get(0),
+            )?;
+            if let Some(run) = run
+                && owns_running_chat(&workspace.connection, chat_id, &run)?
+            {
+                return refused("An Automation is running this Chat. Stop it before you hand off.");
+            }
+
+            let review = workspace.review_of(&handover, &request.text)?;
+            if review.version != request.version {
+                return Err(Error::HandoverChanged);
+            }
+            let mut sections: Vec<ContextSection> = Vec::new();
+            for section in &review.sections {
+                if !request.left_out.contains(&section.id) {
+                    sections.push(section.clone().sent());
+                } else if !section.removable {
+                    return refused(&format!("\"{}\" cannot be left out.", section.title));
+                }
+            }
+            let chat = read_chat(&workspace.connection, chat_id)?;
+            let own = chat
+                .codex_account
+                .as_ref()
+                .filter(|own| Some(own.id.to_string()) == review.destination.account_id);
+            let account = match (&review.destination.account_id, &request.account, own) {
+                (None, _, _) => None,
+                (Some(_), _, Some(own)) => Some(serde_json::to_string(own)?),
+                (Some(wanted), Some(account), None) if account.id.to_string() == *wanted => {
+                    Some(serde_json::to_string(account)?)
+                }
+                _ => return refused("The sign-in chosen for this handoff is not available."),
+            };
+
+            // The settings can have changed since the handover began.
+            workspace.connection.execute(
+                "UPDATE chat_handovers SET
+                     (from_settings, from_account) =
+                         (SELECT effective_settings, codex_account FROM chats WHERE id = chat_id),
+                     from_participant =
+                         (SELECT participant FROM chat_participants p WHERE p.chat_id = ?2)
+                 WHERE id = ?1",
+                params![id, chat_id],
+            )?;
+            let (receipt, _) = workspace.save_chat_input_with_change(
+                Some(&request.request_id),
+                chat_id,
+                &request.text,
+                &request.files,
+                None,
+            )?;
+            let connection = &workspace.connection;
+            connection.execute(
+                "UPDATE chat_handovers SET
+                     phase = ?2, message_id = ?3, sections = ?4, claim_request_id = ?5,
+                     left_out = ?6, draft = ?7, to_participant = ?8, to_model = ?9,
+                     to_account = ?10, refusal = NULL, attempt_id = NULL,
+                     sessions_through =
+                         (SELECT COALESCE(MAX(position), 0) FROM chat_sessions WHERE chat_id = ?11)
+                 WHERE id = ?1",
+                params![
+                    id,
+                    name(HandoverPhase::Starting)?,
+                    receipt.id,
+                    serde_json::to_string(&sections)?,
+                    request.request_id,
+                    serde_json::to_string(&request.left_out)?,
+                    request.text,
+                    review.destination.participant,
+                    review.destination.model,
+                    review.destination.account_id,
+                    chat_id,
+                ],
+            )?;
+            let claimed = pending(workspace, id)?;
+            move_binding(
+                connection,
+                &claimed,
+                Binding::Destination {
+                    account: account.as_deref(),
+                },
+            )?;
+            trim(connection, chat_id)?;
+            pending(workspace, id)
+        })
+    }
+
+    /// For a destination that is proven gone and was never given the message: the
+    /// source has the Chat again, and the handover waits in review with its draft.
+    pub fn return_chat_handover(
+        &mut self,
+        handover_id: &str,
+        reason: &str,
+    ) -> Result<ChatHandover, Error> {
+        self.chat_write(|connection| {
+            let missing = || Error::Chat("that handoff was not found".to_owned());
+            let handover = read_one(connection, "id = ?1", [handover_id])?.ok_or_else(missing)?;
+            if handover.phase != HandoverPhase::Starting {
+                return Err(Error::Chat(
+                    "The handoff may already have been sent and cannot be returned.".to_owned(),
+                ));
+            }
+            let chat_id = handover.chat_id.as_str();
+            move_binding(connection, &handover, Binding::Source)?;
+            if let Some(message) = &handover.message_id {
+                delete_user_input(connection, message)?;
+                log(connection, chat_id, "chat", chat_id)?;
+            }
+            connection.execute(
+                "UPDATE chat_handovers SET
+                     phase = ?2, message_id = NULL, attempt_id = NULL, sections = NULL,
+                     sessions_through = NULL,
+                     released_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), refusal = ?3
+                 WHERE id = ?1",
+                params![handover_id, name(HandoverPhase::Review)?, reason],
+            )?;
+            trim(connection, chat_id)?;
+            read_one(connection, "id = ?1", [handover_id])?.ok_or_else(missing)
+        })
+    }
+
+    /// Keeps the instruction being written for the destination.
+    pub fn save_chat_handover_draft(
+        &mut self,
+        handover_id: &str,
+        draft: &str,
+    ) -> Result<ChatHandover, Error> {
+        self.chat_write(|connection| {
+            let changed = connection.execute(
+                "UPDATE chat_handovers SET draft = ?2
+                 WHERE id = ?1 AND settled_at IS NULL AND phase IN ('waiting', 'review')",
+                params![handover_id, draft],
+            )?;
+            if changed == 0 {
+                return Err(Error::Chat(
+                    "This handoff can no longer be edited.".to_owned(),
+                ));
+            }
+            read_one(connection, "id = ?1", [handover_id])?
+                .ok_or_else(|| Error::Chat("that handoff was not found".to_owned()))
+        })
+    }
+
+    /// The saved message a claimed handover sends; it is in no list until accepted.
+    pub fn chat_handover_message(&self, handover_id: &str) -> Result<Option<ChatMessage>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let message: Option<String> = connection
+                .query_row(
+                    "SELECT message_id FROM chat_handovers WHERE id = ?1",
+                    [handover_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            match message {
+                Some(message) => crate::chats::read_message(connection, &message),
+                None => Ok(None),
+            }
+        })
+    }
+
+    /// Raised with every change of the program a Chat may run, so an older copy of the
+    /// Chat can be told from a current one.
+    pub fn chat_binding(&self, chat_id: &str) -> Result<i64, Error> {
+        self.connection
+            .query_row(
+                "SELECT binding FROM chats WHERE id = ?1",
+                [chat_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| Error::ChatNotFound(chat_id.to_owned()))
+    }
+}

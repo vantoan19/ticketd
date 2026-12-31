@@ -325,6 +325,30 @@ pub(crate) fn profile_section(agent: &Agent, opening: String) -> ContextSection 
     )
 }
 
+/// The records a Chat is linked to, named for someone new to it.
+pub(crate) fn quoted_records(records: &[crate::ChatLinkedRecord]) -> Option<String> {
+    let lines: Vec<String> = records
+        .iter()
+        .filter(|record| !record.trashed)
+        .map(|record| {
+            let kind = match record.kind {
+                ChatLinkKind::Project => "Project",
+                ChatLinkKind::Ticket => "Ticket",
+                ChatLinkKind::Document => "Document",
+                ChatLinkKind::Plan => "Plan",
+            };
+            let name = record.reference.as_deref().unwrap_or(&record.id);
+            format!("{kind} {name}: {}", record.title)
+        })
+        .collect();
+    (!lines.is_empty()).then(|| {
+        format!(
+            "Records linked to this Chat:\n\n{}",
+            crate::chats::addressing::quoted(&lines.join("\n"))
+        )
+    })
+}
+
 /// The versions of the source material a person approved. Defaults and memories are
 /// left out: an edit to them applies to the next Turn without asking again.
 fn approved(sections: &[ContextSection]) -> Result<String, Error> {
@@ -1853,8 +1877,22 @@ impl Workspace {
     /// input is held for the person to review.
     pub fn address_chat_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
         self.read(|workspace| {
+            if let Some(addressing) = workspace.handover_addressing(chat_id, message_id)? {
+                return Ok(addressing);
+            }
             if let Some(addressing) = workspace.chat_guest_addressing(chat_id, message_id)? {
                 return Ok(addressing);
+            }
+            // After a handover, words that name nobody go to its Agent.
+            if let Some(last) =
+                crate::chats::handover::accepted_owner(&workspace.connection, chat_id)?
+                && let Some(agent_id) = last.agent_id
+            {
+                let to = chat::Recipient {
+                    agent_id,
+                    agent_name: last.agent_name.unwrap_or_default(),
+                };
+                return workspace.guest_addressing(chat_id, message_id, to, None);
             }
             let Some(discussion_id) = workspace.chat_discussion(chat_id)? else {
                 return match workspace.chat_started_for(chat_id)? {

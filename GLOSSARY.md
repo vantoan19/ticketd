@@ -246,7 +246,7 @@ A **tick** records completion of a to-do on a particular day.
 
 **Chat** is a standalone conversation with optional links to Projects, tickets, Documents and Plans. A Chat can span separate Harness sessions for different participants or a fresh session for the same participant. Each Turn keeps the Harness that ran it, also after the Chat moves to another.
 
-**Handover** is one pending change of who does the work in a **Chat**, to another Agent or another **Harness**. People read **Hand off** or **Switch Harness**. While one is pending the Chat is held: messages wait in the Queue and nothing new reaches the Harness.
+**Handover** is one pending change of who does the work in a **Chat**, to another Agent or another **Harness**. People read **Hand off** or **Switch Harness**. While one is pending the Chat is held: messages wait in the Queue and nothing new reaches the Harness. Once the new side accepts its first message it is responsible for the Chat: words that name nobody go to it, also after a guest answered in between.
 
 **Chat file** means a private snapshot supplied with a draft, queued or sent message in one **Chat**. A deliberate save creates a separate **Workspace** copy.
 
