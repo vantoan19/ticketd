@@ -425,8 +425,14 @@ describe("a Design with pages", () => {
     });
     render(viewer());
     await screen.findByRole("searchbox");
+    const view = () =>
+      document.querySelector<HTMLElement>(".react-flow__viewport")!.style
+        .transform;
+    const beside = view();
     fireEvent.click(screen.getByRole("button", { name: "Show entry" }));
     expect(screen.queryByRole("searchbox")).toBeNull();
+    // The entries take the search's room too: nothing moves under them.
+    expect(view()).toBe(beside);
     fireEvent.click(
       screen.getByRole("button", { name: "Screens: All screens" }),
     );
