@@ -761,18 +761,18 @@ fn automation_allowed(
 
 /// A folder server's place is a display label, which may change across an
 /// approved update. Its connector and tool identify the history even for older
-/// calls. Linear can distinguish places when both inputs are stable UUIDs.
+/// calls. Linear can distinguish places when both inputs are stable UUIDs, and
+/// one of its actions keeps its history when the service renames the tool.
 fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, Error> {
-    use crate::connector_setup::{LINEAR_CREATE_ISSUE, PluginConnectorId};
-    let linear_aliased = call.connector == PluginConnectorId::Linear.as_str()
-        && matches!(
-            call.tool.as_str(),
-            LINEAR_CREATE_ISSUE | "update_issue" | "create_comment"
-        );
+    use crate::connector_setup::{PluginConnectorId, linear_change_tool};
+    let linear = (call.connector == PluginConnectorId::Linear.as_str())
+        .then(|| linear_change_tool(&call.tool))
+        .flatten();
+    let linear_aliased = linear.is_some();
     let folder = call.connector.starts_with("plugin:");
     let mut query = db.prepare_cached(
         "SELECT id, place FROM connector_calls
-         WHERE connector = ?1 AND tool = ?5 AND (place = ?2 OR ?4) AND id <> ?3
+         WHERE connector = ?1 AND tool IN (?5, ?6) AND (place = ?2 OR ?4) AND id <> ?3
            AND state = 'not_confirmed'
          ORDER BY ended_at DESC, rowid DESC",
     )?;
@@ -781,7 +781,8 @@ fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, E
         call.place,
         call.id.to_string(),
         folder || linear_aliased,
-        call.tool
+        call.tool,
+        linear.and_then(|tool| tool.other_name())
     ])?;
     while let Some(row) = rows.next()? {
         // UUIDs distinguish known places. Human-readable aliases and old

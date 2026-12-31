@@ -32,6 +32,15 @@ pub enum DesignCommand {
         note: Option<String>,
         request_id: String,
     },
+    /// Draw screens into the scratchpad and name what is wrong with them.
+    Look {
+        design: String,
+        #[serde(default)]
+        screens: Vec<String>,
+        version: Option<String>,
+        #[serde(default)]
+        dark: bool,
+    },
     /// Answer one comment of the request.
     Reply {
         design: String,
@@ -70,6 +79,7 @@ pub enum DesignAnswer {
     Open(Box<DesignOpened>),
     Save(DesignSaved),
     Reply(DesignReplied),
+    Look(DesignLooked),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -474,7 +484,7 @@ fn stopped_by_person(
 }
 
 /// An Artifact's ID out of what names it: the ID or a link.
-fn design_id(design: &str) -> &str {
+pub(super) fn design_id(design: &str) -> &str {
     let design = design.trim();
     let Some(target) = design.strip_prefix(LINK) else {
         return design;
@@ -558,12 +568,14 @@ impl Workspace {
                 caller,
                 check,
             )?)),
+            // The desktop draws them; see `design_look`.
+            DesignCommand::Look { .. } => Err(invalid("only the desktop can draw a Design")),
         }
     }
 
     /// The unfinished version this Chat works on for this Design, newest first. One that
     /// waits for the person's choice is theirs now.
-    fn working_attempt(
+    pub(super) fn working_attempt(
         &self,
         artifact_id: &str,
         chat_id: &str,
@@ -578,6 +590,15 @@ impl Workspace {
             }
         }
         Ok(None)
+    }
+
+    /// Whether this caller may read a Design and leave no trace of it: an adviser, a
+    /// run or a Chat in the trash has no unfinished version of its own.
+    pub(super) fn only_looks(&self, caller: &AppCaller, artifact_id: &str) -> Result<bool, Error> {
+        Ok(matches!(
+            judge(&self.connection, caller, artifact_id)?.may,
+            Err(Refused::Run | Refused::Adviser | Refused::Trashed)
+        ))
     }
 
     /// Who the history names for this caller's work.

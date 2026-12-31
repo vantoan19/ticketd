@@ -63,6 +63,18 @@ const CHANGES: Record<string, Change> = {
     made: "Comment added in Linear",
     asked: "add the comment",
   },
+  "linear/CreateIssue": {
+    made: "New issue in Linear",
+    asked: "create the issue",
+  },
+  "linear/UpdateIssue": {
+    made: "Issue changed in Linear",
+    asked: "change the issue",
+  },
+  "linear/PostComment": {
+    made: "Comment added in Linear",
+    asked: "add the comment",
+  },
   "atlassian/createJiraIssue": {
     made: "New issue in Jira",
     asked: "create the issue",
