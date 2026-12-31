@@ -5,6 +5,10 @@
 //
 // Build 81 says "Saved" but keeps the old title. Build 82 really saves. A fault is used once: a save
 // fault by the next accepted save, a page fault by the first page that applies it.
+//
+// It has the test site contract: the file under /.well-known, the record at /api/issues/{id}, and the
+// limit that the headers Ticketd-Record and Ticketd-Record-Version put on a save. A request without
+// those headers works as for any person.
 import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
@@ -252,8 +256,20 @@ export async function startPracticeSite({ build = "82", port = 0 } = {}) {
     issue.polls.clear();
   }
 
-  function save(res, issue, { title, version }) {
+  // Nothing between these checks and the save may wait.
+  function save(req, res, id, { title, version }) {
+    const issue = issues[id];
     issue.received += 1;
+    const record = req.headers["ticketd-record"];
+    if (record !== undefined && record !== id)
+      return send(res, 403, {
+        error: `This save may not change issue ${id}.`,
+      });
+    const expected = req.headers["ticketd-record-version"];
+    if (expected !== undefined && expected !== String(issue.version))
+      return send(res, 409, {
+        error: `This issue changed: it is now version ${issue.version}.`,
+      });
     if (typeof title !== "string" || !title.trim())
       return send(res, 400, { error: "Enter a title." });
     if (version !== issue.version) {
@@ -261,7 +277,10 @@ export async function startPracticeSite({ build = "82", port = 0 } = {}) {
       return send(res, 409, { error });
     }
     const kept = build === "81";
-    const reply = (body) => send(res, 200, body);
+    const reply = (body) => {
+      res.setHeader("ticketd-record-version", String(body.version));
+      send(res, 200, body);
+    };
     const commit = () => {
       if (!kept) {
         issue.title = title;
@@ -297,6 +316,17 @@ export async function startPracticeSite({ build = "82", port = 0 } = {}) {
 
     if (route === "GET /build")
       return send(res, 200, { service: "practice-site", build });
+    if (route === "GET /.well-known/ticketd-test-site")
+      return send(res, 200, {
+        contract: 1,
+        build,
+        record: "/api/issues/{id}",
+      });
+    const recordId = /^\/api\/issues\/(\d+)$/.exec(url.pathname)?.[1];
+    if (req.method === "GET" && issues[recordId]) {
+      const { title, version, saves } = issues[recordId];
+      return send(res, 200, { id: Number(recordId), title, version, saves });
+    }
     if (route === "GET /issues") {
       const items = Object.entries(issues).map(
         ([n, i]) =>
@@ -323,7 +353,7 @@ export async function startPracticeSite({ build = "82", port = 0 } = {}) {
       );
     }
     if (issue && req.method === "POST")
-      return save(res, issue, await readJson(req));
+      return save(req, res, id, await readJson(req));
     const listener = issues[url.searchParams.get("issue")];
     if (route === "GET /events" && listener) {
       listener.polls.add(res);

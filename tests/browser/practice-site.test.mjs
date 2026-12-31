@@ -170,6 +170,44 @@ test("build 81 says Saved and keeps the old title; switching builds keeps stored
   assert.deepEqual(build, { service: "practice-site", build: "81" });
 });
 
+test("the test site file and the record say what ticketd reads", async () => {
+  const read = async (path) => (await fetch(site.url + path)).json();
+  assert.deepEqual(await read("/.well-known/ticketd-test-site"), {
+    contract: 1,
+    build: "82",
+    record: "/api/issues/{id}",
+  });
+  const answer = await save("Once");
+  assert.equal(answer.headers.get("ticketd-record-version"), "2");
+  assert.deepEqual(await read("/api/issues/42"), {
+    id: 42,
+    title: "Once",
+    version: 2,
+    saves: 1,
+  });
+  assert.equal((await fetch(`${site.url}/api/issues/7`)).status, 404);
+});
+
+test("a limited save changes only its record, at its version", async () => {
+  const limited = (id, record, version) =>
+    fetch(`${site.url}/issues/${id}`, {
+      method: "POST",
+      headers: {
+        "ticketd-record": record,
+        "ticketd-record-version": version,
+      },
+      body: JSON.stringify({ title: "Limited", version: 1 }),
+    });
+  // A control that points to another record at the last moment.
+  assert.equal((await limited(43, "42", "1")).status, 403);
+  assert.equal((await limited(42, "none", "1")).status, 403);
+  assert.equal((await limited(42, "42", "0")).status, 409);
+  for (const id of [42, 43])
+    assert.equal((await issueState(id)).saves, 0, `issue ${id}`);
+  assert.equal((await limited(42, "42", "1")).status, 200);
+  assert.equal((await issueState()).title, "Limited");
+});
+
 test("hold-reply stores the save and answers on release", async () => {
   await post("/fault", { issue: 42, fault: "hold-reply" });
   const held = once(site.events, "held");
