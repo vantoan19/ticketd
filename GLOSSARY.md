@@ -298,6 +298,6 @@ A **tick** records completion of a to-do on a particular day.
 
 **Agent browser**: A temporary, headless Chromium that ticketd runs for one agent in a Turn that a person started, shown live in a tab beside its Chat. It starts without sign-ins, reaches one **allowed site** and leaves nothing behind. Distinct from a **Browser** tab, which is the person's own. Windows only, and not offered in releases yet.
 
-**Allowed site**: An `http` address on this computer that the person lets agents open, for one task in the Chat or from then on in Settings. The yes says what it covers, stays on this computer and can be taken back, which ends the browsers that use it.
+**Allowed site**: An `http` address on this computer that the person lets agents open, for one task or from then on. The yes is given in the Chat, says what it covers and stays on this computer. Taking it back in Settings ends the browsers that use it.
 
 **Take over / Hand back**: The person takes an agent browser's page: their clicks and keys reach it, and the agent gets nothing of it. Handing back lets the agent look again and go on. If its Turn is over by then, one message in the person's name starts the Turn that gets the page.
