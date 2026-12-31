@@ -288,7 +288,7 @@ describe("QuickCaptureApp", () => {
     const video = card.querySelector("video")!;
     // What makes WebKit draw the first frame.
     expect(video.getAttribute("preload")).toBe("auto");
-    expect(video.getAttribute("src")).toBe("blob:recording#t=0.001");
+    expect(video.getAttribute("src")).toBe("blob:recording");
     // The words wait, so a video that is still loading does not flash them.
     expect(card.textContent).toBe("");
     await waitFor(() => expect(card.textContent).toBe("No preview"));

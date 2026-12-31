@@ -101,9 +101,9 @@ function VideoThumbnail({ src }: { src: string }) {
     <>
       {waited && <span className="qc-file-preview-none">No preview</span>}
       <video
-        // WebKit draws no frame until it has loaded data and been asked for a time.
-        src={`${src}#t=0.001`}
+        src={src}
         className="qc-file-preview-img"
+        // WebKit draws no frame from the metadata alone.
         preload="auto"
         muted
       />
