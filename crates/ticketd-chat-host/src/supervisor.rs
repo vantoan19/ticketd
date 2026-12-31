@@ -2262,6 +2262,7 @@ impl Supervisor {
             self.continue_state.origin_pending = true;
             self.queue_start = Some(QueueStart::Person);
         } else {
+            self.forget_last_session_failure();
             self.continue_state.prompt_epoch = Some(epoch);
             self.continue_state.origin_pending = true;
         }
@@ -2302,12 +2303,25 @@ impl Supervisor {
         if !can_continue {
             return Err(Error::Chat("This turn no longer needs to continue.".into()).into());
         }
+        self.forget_last_session_failure();
         self.continue_state.prompt_epoch = Some(epoch);
         self.continue_state.origin_pending = true;
         self.direct_held_after_off = false;
         self.stop_pause_epoch = self.accepted_stop_epoch;
         self.views.invalidate_live();
         Ok(())
+    }
+
+    /// A Continue is a new try, so what ended the last session no longer counts.
+    fn forget_last_session_failure(&mut self) {
+        let session_gone = self.runtime.is_none();
+        if match &self.problem {
+            Some(ChatProblem::RuntimeLost { .. } | ChatProblem::OpenFailed { .. }) => session_gone,
+            Some(ChatProblem::DispatchRefused { .. }) => true,
+            _ => false,
+        } {
+            self.problem = None;
+        }
     }
 
     fn continue_prompt_if_due(&mut self, chat: &Chat) -> bool {
@@ -2843,6 +2857,10 @@ impl Supervisor {
         let ready = async {
             self.recover_storage().await?;
             self.confirm_permission_restart_cleanup().await?;
+            // A start that just failed may still be saving its pause.
+            if self.saving() {
+                self.wait_for_save_bounded().await?;
+            }
             self.chat_for_resume().await
         }
         .await;
@@ -7399,6 +7417,67 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[tokio::test]
+    async fn a_start_asked_while_a_failed_one_is_still_saving_waits_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AdmissionGate::default();
+        let stall = store.stall.clone();
+        let (mut supervisor, _) = supervisor_with_store(
+            dir.path().join("workspace.sqlite3"),
+            FakeAdapter::codex(),
+            Box::new(store),
+        );
+        let (entered, waiting) = oneshot::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        *stall.lock().unwrap() = Some((entered, resume));
+        supervisor.require_codex_reopen();
+        waiting.await.unwrap();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            release.send(()).unwrap();
+        });
+
+        let (reply, answer) = oneshot::channel();
+        supervisor
+            .prepare_first_send(StartSettings::default(), reply)
+            .await;
+        let opened = supervisor.finished_open.recv().await.unwrap();
+        supervisor.on_opened(opened).await;
+
+        answer.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn continue_after_a_lost_process_opens_a_new_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) =
+            supervisor_with(dir.path().join("workspace.sqlite3"), FakeAdapter::codex());
+        let generation = open(&mut supervisor, &chat).await;
+        for kind in [
+            EventKind::TurnStarted {
+                turn: NativeTurnId::new("turn"),
+                origin: None,
+            },
+            EventKind::RuntimeLost {
+                exit_code: None,
+                diagnostics: "the process is gone".into(),
+            },
+        ] {
+            supervisor.on_event(Some(RuntimeEvent { generation, kind }));
+            supervisor.wait_for_save().await.unwrap();
+        }
+        let turn = supervisor
+            .core(|core| core.chat_latest_turn(&chat.id))
+            .unwrap()
+            .unwrap();
+
+        supervisor.continue_interrupted(turn.id).await.unwrap();
+        let chat = supervisor.core(|core| core.chat(&chat.id)).unwrap();
+
+        assert!(supervisor.continue_prompt_if_due(&chat));
+        assert!(supervisor.opening.is_some());
     }
 
     fn observed_tool(id: &str, state: ChatToolState) -> ChatObservation {
