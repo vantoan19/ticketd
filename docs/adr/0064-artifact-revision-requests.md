@@ -22,3 +22,5 @@ One rule in the core says who may save: the caller's Chat was sent a request fro
 When current has advanced, nothing is published: the work is kept as an [unfinished version](0062-artifact-attempts.md) and the request waits for the person, who saves it again or discards it. A repeated command with the same request ID returns the recorded result.
 
 A caller without permission may look. It gets the files to read, and nothing is started or woken for it.
+
+**Amendment (1 January 2027).** In Codex and Claude Code the Design commands now run through a tool that asks nothing ([ADR 0081](0081-run-design-commands-through-a-tool-that-asks-nothing.md)). Who may save is unchanged, and everything else still follows the Harness permissions.
