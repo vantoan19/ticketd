@@ -646,6 +646,7 @@ pub(crate) fn assistant_message(
         held: false,
         editing: false,
         requires_link_context: false,
+        handover: None,
         note: None,
         attempts: Vec::new(),
         created_at: String::new(),

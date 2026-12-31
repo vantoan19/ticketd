@@ -44,6 +44,8 @@ mod github_commands;
 mod graph_commands;
 mod handover_access;
 mod handover_brief;
+mod handover_commands;
+mod handover_view;
 mod html_preview;
 mod inbox_commands;
 mod instruction_commands;

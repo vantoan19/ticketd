@@ -259,9 +259,10 @@ impl Workspace {
                 None,
             )?;
             let connection = &workspace.connection;
+            // Saving the message clears a scheduled restart, the kept one included.
             connection.execute(
                 "UPDATE chat_handovers SET
-                     phase = ?2, message_id = ?3, sections = ?4, claim_request_id = ?5,
+                     continue_at = ?12, phase = ?2, message_id = ?3, sections = ?4, claim_request_id = ?5,
                      left_out = ?6, draft = ?7, to_participant = ?8, to_model = ?9,
                      to_account = ?10, refusal = NULL, attempt_id = NULL,
                      sessions_through =
@@ -279,6 +280,7 @@ impl Workspace {
                     review.destination.model,
                     review.destination.account_id,
                     chat_id,
+                    handover.continue_at,
                 ],
             )?;
             let claimed = pending(workspace, id)?;

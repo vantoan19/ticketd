@@ -1,0 +1,21 @@
+import { z } from "zod";
+import type { HandoverParty as WireParty } from "@/lib/api/bindings/HandoverParty";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
+
+const nameSchema = z.object({ id: z.string(), name: z.string() });
+
+/** One side of a handoff. An absent part is one the side does not say. */
+export const handoverPartySchema = z.object({
+  /** Absent for the Chat's ordinary Agent. */
+  agent: nameSchema.optional(),
+  harness: nameSchema,
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  permission: z.object({ id: z.string(), label: z.string() }).optional(),
+  account: z.string().optional(),
+});
+
+export type HandoverParty = ValidatedWire<
+  typeof handoverPartySchema,
+  WireParty
+>;

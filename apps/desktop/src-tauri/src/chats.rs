@@ -39,8 +39,10 @@ use crate::chat_view::{
 };
 use crate::command_dispatch::blocking;
 use crate::folder_probe;
+use crate::handover_view;
 
 mod advice;
+mod handover;
 pub(crate) use advice::tend_advice;
 mod participation;
 mod planning;
@@ -49,6 +51,10 @@ pub(crate) use planning::{PlanningMessage, PlanningPlace, PlanningView, tend_pla
 pub(crate) use today::{TodayGiveInput, TodayGiven, TodayStartStatus};
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
+pub(crate) use handover::{
+    BeginHandoverInput, ContinueHandoverInput, HandoverCheck, HandoverChoices, HandoverContinued,
+    HandoverReviewView,
+};
 pub use participation::{
     AgentSend, ArtifactAsk, ContinueChatInput, FileAsk, StartTicketInput, asked_on,
 };
@@ -1389,9 +1395,12 @@ fn list_surroundings(
     } else {
         Vec::new()
     };
+    // A row says who the Chat waits for; the sign-ins are the open Chat's to name.
+    let handover = handover_view::pending(workspace, chat, &|_| None)?;
     Ok(Surroundings {
         links,
         queue,
+        handover,
         ..base
     })
 }
@@ -1646,6 +1655,7 @@ impl Chats {
                     branch: None,
                     links: chat_links,
                     queue,
+                    handover: None,
                 },
                 cursor,
             ))
@@ -1662,6 +1672,9 @@ impl Chats {
             .codex_account
             .as_ref()
             .and_then(|account| cached_local_codex_name(&self.codex_accounts, account.id));
+        around.handover = handover_view::pending(workspace, chat, &|id| {
+            cached_local_codex_name(&self.codex_accounts, id)
+        })?;
         Ok((around, cursor))
     }
 }
@@ -1676,7 +1689,7 @@ fn asking_permission(harness: &str) -> Option<String> {
         .map(|choice| choice.id.to_owned())
 }
 
-fn recorded_start_settings(recorded: Option<&str>) -> StartSettings {
+pub(crate) fn recorded_start_settings(recorded: Option<&str>) -> StartSettings {
     let Some(value) = recorded.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
     else {
         return StartSettings::default();
@@ -2964,6 +2977,7 @@ impl Chats {
     pub fn read_through(&self, chat_id: &str, item_id: &str) -> Outcome<()> {
         // A turn's timing item is named after its turn.
         let record = item_id.strip_prefix("turn:").unwrap_or(item_id);
+        let record = handover_view::record_of(record);
         let mut workspace = self.workspace()?;
         // A sub-agent's row has an ID of the view's own (`{sub-agent}:row-{run}`): it is
         // kept as the item read, and placed where the run it shows began.
@@ -6017,7 +6031,8 @@ impl Chats {
                             }
                         } else if !view.live.saving
                             && (before.sending != view.live.sending
-                                || before.problem != view.live.problem)
+                                || before.problem != view.live.problem
+                                || before.held != view.live.held)
                         {
                             view.around_stale = true;
                             view.around_chat_stale = true;
@@ -6177,8 +6192,15 @@ impl Chats {
                 if view.sent.get(&id) == Some(&digest) {
                     continue;
                 }
+                let before = handover_view::place_before(&item, &view.records, &view.sent, |row| {
+                    chat_view::items(row, &view.chat, &view.live, fresh, &view.tracker)
+                });
                 view.sent.insert(id, digest);
-                batch.push(number(&mut view, json!({ "kind": "item", "item": item })));
+                let mut change = json!({ "kind": "item", "item": item });
+                if let Some(before) = before {
+                    change["before"] = json!(before);
+                }
+                batch.push(number(&mut view, change));
             }
             if hidden {
                 break;

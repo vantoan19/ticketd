@@ -7,12 +7,12 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::conditions::ChatProblemKind;
-use crate::{ChatLive, InteractionKind, ProblemKind, StopState, TurnEnding};
+use crate::{ChatLive, InteractionKind, OutstandingKind, ProblemKind, StopState, TurnEnding};
 use serde::Serialize;
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
 use ticketd_core::{
     BackgroundTaskKind, BackgroundTaskState, Chat, ChatAgentChange, ChatBackgroundTask, ChatTurn,
-    ChatTurnState,
+    ChatTurnState, HandoverPhase,
 };
 
 /// How long "Done" waits before it notifies, so a turn that continues at once does not.
@@ -140,6 +140,18 @@ pub struct Facts<'a> {
     pub asking: &'a [Asking],
     /// The Chat's background tasks, as stored.
     pub background_tasks: &'a [ChatBackgroundTask],
+    /// The open handoff of the Chat.
+    pub handover: Option<HandingOver<'a>>,
+}
+
+/// What a row says of a change of who does the work in a Chat.
+#[derive(Debug, Clone, Copy)]
+pub struct HandingOver<'a> {
+    pub phase: HandoverPhase,
+    /// Who takes over, by Agent name, else by Harness name.
+    pub to: &'a str,
+    /// The last try to start them was refused.
+    pub refused: bool,
 }
 
 fn is_zero(count: &usize) -> bool {
@@ -436,6 +448,50 @@ pub fn status(facts: &Facts<'_>) -> Status {
         .is_some_and(|(kind, _)| kind == ChatProblemKind::StopUnconfirmed)
     {
         return make(Rank::Working, "Stop not confirmed", None);
+    }
+    if let Some(handover) = facts.handover {
+        let to = handover.to;
+        let toward = || Some(format!("to {to}"));
+        match handover.phase {
+            HandoverPhase::Waiting if facts.chat.active_turn.is_some() => {
+                return make(Rank::Working, "Handing off", toward());
+            }
+            // Calm and never announced: an idle Chat passes through here in a moment.
+            HandoverPhase::Waiting => {
+                let left = &facts.live.outstanding;
+                let detail = if left.is_empty() {
+                    toward()
+                } else if left
+                    .iter()
+                    .all(|work| work.kind == OutstandingKind::Program)
+                {
+                    Some("Check again".to_owned())
+                } else {
+                    Some(format!("{} left", left.len()))
+                };
+                return make(Rank::Monitoring, "Handing off", detail);
+            }
+            HandoverPhase::Review => {
+                let word = if handover.refused {
+                    "Handoff didn't start"
+                } else {
+                    "Review the handoff"
+                };
+                return make(Rank::Question, word, toward());
+            }
+            HandoverPhase::Starting | HandoverPhase::Sending => {
+                return make(Rank::Working, &format!("Starting {to}"), None);
+            }
+            HandoverPhase::Unknown => {
+                return make(
+                    Rank::Question,
+                    "Not confirmed",
+                    Some(format!("Handoff to {to}")),
+                );
+            }
+            // Settled: the Chat reads as any other.
+            HandoverPhase::Accepted | HandoverPhase::Cancelled | HandoverPhase::SetAside => {}
+        }
     }
     if matches!(facts.activity, "working" | "waiting") {
         let detail = match facts.live.sub_agents {

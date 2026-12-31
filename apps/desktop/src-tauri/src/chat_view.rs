@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use ticketd_chat_host::attention::{self, Asking, Facts, Rank, Status};
+use ticketd_chat_host::attention::{self, Asking, Facts, HandingOver, Rank, Status};
 use ticketd_chat_host::conditions::ChatProblemKind;
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, CONTEXT_RECORD_NAME, ChatLive,
@@ -28,6 +28,7 @@ use crate::background_task_output;
 use crate::chat_reports::{self, ContextView, FileView, PlanStepView, Report, SettingsView};
 use crate::chat_ticketd::{self, Call};
 use crate::folder_probe::Branch;
+use crate::handover_view::{self, HandoverParty, HandoverState};
 use ticketd_chat_host::{ApprovalOptionKind, step_kind};
 
 pub fn harness_name(id: &str) -> &str {
@@ -567,6 +568,16 @@ pub enum Item {
         history: &'static str,
         count: usize,
     },
+    /// Where the work of the Chat changed hands, right before the message that did it.
+    Handover {
+        id: String,
+        at: String,
+        handover_id: String,
+        from: Box<HandoverParty>,
+        to: Box<HandoverParty>,
+        /// How many parts went with the message.
+        parts: usize,
+    },
     /// One run of a sub-agent, as the row in its parent's transcript says it. The row is
     /// the parent sub-agent's (absent for a direct sub-agent of the main agent), and in
     /// the parent's turn or run that it began in.
@@ -639,6 +650,7 @@ impl Item {
             | Self::Request { id, .. }
             | Self::Marker { id, .. }
             | Self::Session { id, .. }
+            | Self::Handover { id, .. }
             | Self::SubAgent { id, .. }
             | Self::Reasoning { id, .. }
             | Self::Plan { id, .. }
@@ -813,6 +825,10 @@ pub struct ChatState {
     /// usage limit resets.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continue_at: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    /// The handoff that holds this Chat, absent without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handover: Option<Box<HandoverState>>,
     #[cfg_attr(test, ts(optional))]
     /// The earlier Chat and message this Chat branched from.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1201,6 +1217,8 @@ pub struct Surroundings {
     pub continued_from: Option<ContinuedFromView>,
     /// Turn-starting user message IDs that currently offer Edit.
     pub editable_message_ids: Vec<String>,
+    /// The open handoff as saved.
+    pub handover: Option<Box<HandoverState>>,
 }
 
 /// A submission waiting for the person's decision about whether it arrived.
@@ -2597,6 +2615,7 @@ impl Tracker {
             held: false,
             editing: false,
             requires_link_context: false,
+            handover: None,
             note: None,
             attempts: Vec::new(),
             created_at: String::new(),
@@ -3851,6 +3870,7 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         turn_running: p_turn_running,
         restart_notice: p_restart_notice,
         continue_at: p_continue_at,
+        handover: p_handover,
         continued_from: p_continued_from,
         editable_message_ids: p_editable_message_ids,
         problem: p_problem,
@@ -3891,6 +3911,7 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         turn_running: n_turn_running,
         restart_notice: n_restart_notice,
         continue_at: n_continue_at,
+        handover: n_handover,
         continued_from: n_continued_from,
         editable_message_ids: n_editable_message_ids,
         problem: n_problem,
@@ -3933,6 +3954,7 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         || p_turn_running != n_turn_running
         || p_restart_notice != n_restart_notice
         || p_continue_at != n_continue_at
+        || p_handover != n_handover
         || p_continued_from != n_continued_from
         || p_editable_message_ids != n_editable_message_ids
         || p_problem != n_problem
@@ -3995,10 +4017,16 @@ pub fn items(
         ChatItem::Turn(turn) => Some(turn_item(turn)),
         _ => None,
     };
-    timing
-        .into_iter()
-        .chain(item(record, chat, live, fresh, tracker))
-        .collect()
+    let shown = item(record, chat, live, fresh, tracker);
+    // The line belongs to its message: a message that has no row has no line either.
+    let handover = match record {
+        ChatItem::Message(message) if shown.is_some() => message
+            .handover
+            .as_deref()
+            .map(|handover| handover_view::divider(message, handover)),
+        _ => None,
+    };
+    timing.into_iter().chain(handover).chain(shown).collect()
 }
 
 /// A sub-agent's `owner` on a Step: the native ID as given.
@@ -4116,7 +4144,11 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
 /// The name the harness gives the model: the live session's list of models, else the
 /// name the host recorded for a sub-agent when it started (a list is gone once ticketd
 /// restarted), else the id as reported; `None` when none was reported.
-fn model_label(reported: Option<&str>, recorded: Option<&str>, live: &ChatLive) -> Option<String> {
+pub(crate) fn model_label(
+    reported: Option<&str>,
+    recorded: Option<&str>,
+    live: &ChatLive,
+) -> Option<String> {
     let reported = reported.filter(|model| !model.is_empty())?;
     let options = live
         .settings
@@ -4741,6 +4773,10 @@ pub fn chat_state(
         }),
         problem,
         continue_at: chat.continue_at.clone(),
+        handover: around
+            .handover
+            .as_deref()
+            .map(|saved| handover_view::now(saved, chat, live)),
         continued_from: around.continued_from.clone(),
         editable_message_ids: around.editable_message_ids.clone(),
         storage_problem,
@@ -4990,6 +5026,15 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         last_response: tracker.last_response.as_deref(),
         stopped_sub_agents: tracker.stopped_sub_agents(),
         background_tasks: &tracker.background_tasks,
+        handover: around.handover.as_deref().map(|handover| HandingOver {
+            phase: handover.phase,
+            to: handover
+                .to
+                .agent
+                .as_ref()
+                .map_or(&handover.to.harness.name, |agent| &agent.name),
+            refused: handover.refusal.is_some(),
+        }),
     });
     if status.rank == Rank::Idle
         && quota_ready(
@@ -7212,6 +7257,7 @@ mod tests {
             held: false,
             editing: false,
             requires_link_context: false,
+            handover: None,
             note: None,
             attempts: vec![ChatSubmissionAttempt {
                 id: "a".to_owned(),
@@ -7316,6 +7362,7 @@ mod tests {
                 held: false,
                 editing: false,
                 requires_link_context: false,
+                handover: None,
                 note: None,
                 attempts: Vec::new(),
                 created_at: "2026-11-25T09:30:00.000Z".to_owned(),
@@ -7374,6 +7421,7 @@ mod tests {
             held: false,
             editing: false,
             requires_link_context: false,
+            handover: None,
             note: None,
             attempts: Vec::new(),
             created_at: "2026-11-25T09:30:00Z".to_owned(),
@@ -7870,6 +7918,7 @@ mod tests {
             held: false,
             editing: false,
             requires_link_context: false,
+            handover: None,
             note: None,
             attempts: vec![ticketd_core::ChatSubmissionAttempt {
                 id: "a".to_owned(),
@@ -8070,6 +8119,7 @@ mod tests {
                 held: false,
                 editing: false,
                 requires_link_context: false,
+                handover: None,
                 note: None,
                 attempts: Vec::new(),
                 created_at: "2026-11-27T10:01:00.000Z".to_owned(),
@@ -8454,6 +8504,7 @@ mod tests {
             held: false,
             editing: false,
             requires_link_context: false,
+            handover: None,
             note: None,
             attempts: Vec::new(),
             created_at: "2026-11-27T10:00:30.000Z".to_owned(),

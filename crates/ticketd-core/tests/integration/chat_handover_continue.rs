@@ -5,10 +5,10 @@
 
 use rusqlite::{Connection, params};
 use ticketd_core::{
-    AddressedInput, Addressing, AgentChanges, AgentHarness, BeginHandover, BriefEdit, ChatDispatch,
-    ChatObservation, ChatOwner, ChatSessionOrigin, ChatSubmissionIntent, ChatTurnState,
-    ContinueHandover, Error, HandoverBlockerCode, HandoverPhase, HandoverTiming, HandoverTo,
-    NewChat, RunsWith, Workspace,
+    AddressedInput, Addressing, AgentChanges, AgentHarness, BeginHandover, BriefEdit, ChatCatchUp,
+    ChatDispatch, ChatItem, ChatObservation, ChatOwner, ChatRecord, ChatSessionOrigin,
+    ChatSubmissionIntent, ChatTurnState, ContinueHandover, Error, HandoverBlockerCode,
+    HandoverPhase, HandoverTiming, HandoverTo, NewChat, RunsWith, Workspace, WriteRequest,
 };
 
 pub(crate) struct Fixture {
@@ -116,24 +116,35 @@ impl Fixture {
     }
 
     pub(crate) fn begin(&mut self) -> String {
+        self.begin_to(self.reviewer.clone())
+    }
+
+    fn begin_to(&mut self, agent: String) -> String {
         let id = self
             .workspace
             .begin_chat_handover(&BeginHandover {
-                request_id: format!("handover-{}", self.turns),
+                request_id: format!("handover-{}-{agent}", self.turns),
                 chat_id: self.chat.clone(),
                 to: HandoverTo {
-                    agent_id: Some(self.reviewer.clone()),
+                    agent_id: Some(agent),
                     ..HandoverTo::default()
                 },
                 timing: HandoverTiming::Now,
             })
             .unwrap()
             .id;
-        self.released(&id);
+        self.release(&id);
         id
     }
 
     /// The source's program is proven gone, which is the host's to find out.
+    /// The release a host records once the outgoing side has nothing left.
+    fn release(&mut self, handover: &str) {
+        self.workspace.record_chat_release(handover).unwrap();
+    }
+
+    /// For tests of what arrives late: it moves past records that a real release would
+    /// refuse, or would close itself.
     pub(crate) fn released(&self, handover: &str) {
         self.database()
             .execute(
@@ -221,7 +232,7 @@ impl Fixture {
             .items
             .into_iter()
             .filter_map(|item| match item {
-                ticketd_core::ChatItem::Message(message) => Some(message.text),
+                ChatItem::Message(message) => Some(message.text),
                 _ => None,
             })
             .collect()
@@ -276,18 +287,43 @@ fn the_new_agent_is_responsible_from_acceptance_also_after_a_guest_and_a_restart
     assert!(!f.history().contains(&"Check duplicate charges.".to_owned()));
     assert!(f.workspace.chat_queue(&f.chat).unwrap().is_empty());
 
+    let before = f.workspace.chat_snapshot(&f.chat, 1).unwrap().sequence;
     f.observe(vec![acknowledged("opening")]);
 
     assert_eq!(f.phase(&id), HandoverPhase::Accepted);
     assert_eq!(f.owner().as_deref(), Some("Reviewer"));
-    let snapshot = f.workspace.chat_snapshot(&f.chat, 100).unwrap();
-    let [divider] = snapshot.handovers.as_slice() else {
-        panic!("expected one divider, got {:?}", snapshot.handovers);
+    // The Chat's row names them too.
+    let row = f.workspace.started_chat_agent_name(&f.chat).unwrap();
+    assert_eq!(row.as_deref(), Some("Reviewer"));
+    // The message and its divider arrive together, for a view that follows the Chat
+    // and in the history.
+    let ChatCatchUp::Changes { changes, .. } =
+        f.workspace.chat_changes(&f.chat, before, 100).unwrap()
+    else {
+        panic!("expected changes");
     };
+    let arrived = changes
+        .into_iter()
+        .find_map(|change| match change.record {
+            ChatRecord::Item(ChatItem::Message(message)) => message.handover,
+            _ => None,
+        })
+        .expect("the message arrives with its divider");
+    let snapshot = f.workspace.chat_snapshot(&f.chat, 100).unwrap();
+    let divider = snapshot
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.text == "Check duplicate charges." => {
+                message.handover
+            }
+            _ => None,
+        })
+        .expect("the history keeps the divider");
+    assert_eq!(divider, arrived);
     assert_eq!(divider.from.agent_name, None);
     assert_eq!(divider.to.agent_name.as_deref(), Some("Reviewer"));
     assert!(divider.sections > 0);
-    assert!(f.history().contains(&"Check duplicate charges.".to_owned()));
     let next = f.addressed("next", "And refunds?").unwrap();
     assert_eq!(next.participant, f.reviewer);
 
@@ -396,7 +432,7 @@ fn continue_is_refused_with_nothing_written() {
         f.workspace.claim_chat_handover(&early),
         Err(Error::Chat(_))
     ));
-    f.released(&id);
+    f.release(&id);
 
     for text in ["/compact", "!rm -rf build", "   "] {
         let request = f.request(&id, "command", text);
@@ -457,7 +493,7 @@ fn a_message_that_did_not_arrive_gives_the_chat_back_with_the_draft() {
         ),
         "the destination has to be proven gone first"
     );
-    f.released(&id);
+    f.release(&id);
     let returned = f.workspace.return_chat_handover(&id, "Too long").unwrap();
 
     assert_eq!(returned.phase, HandoverPhase::Review);
@@ -578,6 +614,26 @@ fn both_agents_start_without_their_old_sessions_and_other_guests_keep_theirs() {
         Some("security")
     );
     assert_eq!(session(&mut f, None), None);
+
+    // Handed on again, the Agent that leaves is asked back as a guest.
+    f.turns += 1;
+    let next = f.begin_to(security.clone());
+    let request = f.request(&next, "continue-again", "Take over.");
+    let claimed = f.workspace.claim_chat_handover(&request).unwrap();
+    f.workspace
+        .record_chat_dispatch(
+            &f.chat,
+            &claimed.message_id.unwrap(),
+            "second-opening",
+            ChatDispatch::Direct(ChatSubmissionIntent::NewTurn),
+            None,
+        )
+        .unwrap();
+    f.observe(vec![
+        identified("security-new"),
+        acknowledged("second-opening"),
+    ]);
+    assert_eq!(session(&mut f, Some(&reviewer)), None);
 }
 
 #[test]
@@ -674,4 +730,177 @@ fn a_handoff_is_blocked_while_something_is_still_open() {
     assert_eq!(blocker(&f, &to), Some(HandoverBlockerCode::Pending));
     f.observe(vec![acknowledged("opening")]);
     assert_eq!(blocker(&f, &to), Some(HandoverBlockerCode::SameAgent));
+}
+
+/// The restart a handoff keeps, and what a person cancelling it would get back.
+#[test]
+fn a_restart_is_kept_while_the_message_is_on_its_way_and_dropped_by_acceptance() {
+    let restart = (chrono::Utc::now() + chrono::Duration::hours(2))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    for arrives in [false, true] {
+        let mut f = fixture();
+        f.said(None, "Fix the retry", "ordinary");
+        f.workspace
+            .set_chat_continue_at(&f.chat, Some(&restart))
+            .unwrap();
+        let (id, _) = f.sent();
+        let kept = f.workspace.chat_handover(&id).unwrap().continue_at;
+        assert_eq!(kept.as_deref(), Some(restart.as_str()));
+
+        if arrives {
+            f.observe(vec![acknowledged("opening")]);
+            assert_eq!(f.workspace.chat_handover(&id).unwrap().continue_at, None);
+            assert_eq!(f.workspace.chat(&f.chat).unwrap().continue_at, None);
+        } else {
+            f.observe(vec![ChatObservation::SubmissionRejected {
+                attempt_id: "opening".into(),
+                detail: None,
+            }]);
+            f.release(&id);
+            f.workspace.return_chat_handover(&id, "Too long").unwrap();
+            f.workspace.cancel_chat_handover(&id).unwrap();
+            let chat = f.workspace.chat(&f.chat).unwrap();
+            assert_eq!(chat.continue_at.as_deref(), Some(restart.as_str()));
+        }
+    }
+}
+
+#[test]
+fn a_chat_that_cannot_change_hands_says_why() {
+    use HandoverBlockerCode as Code;
+    let kinds = [
+        (
+            Code::Home,
+            "INSERT INTO agent_home_chats (chat_id, agent_id) VALUES ('{chat}', 'a')",
+        ),
+        (
+            Code::Today,
+            "INSERT INTO today_chat_starts (request_id, todo_id, plan, chat_id)
+             VALUES ('r', 't', '{}', '{chat}')",
+        ),
+        (
+            Code::Planning,
+            "INSERT INTO today_planning_chats (chat_id, day, helper)
+             VALUES ('{chat}', '2027-01-01', 'h')",
+        ),
+        (
+            Code::Discussion,
+            "INSERT INTO discussion_chats (discussion_id, harness, chat_id)
+             VALUES ('d', 'claude-code', '{chat}')",
+        ),
+        (
+            Code::Advice,
+            "INSERT INTO advice_attempts (request_id, number, chat_id, command_id, deadline_ms)
+             VALUES ('r', 1, '{chat}', 'c', 0)",
+        ),
+        (
+            Code::Automation,
+            "UPDATE chats SET automation_run_id = 'run' WHERE id = '{chat}'",
+        ),
+    ];
+    let refusal = |f: &Fixture| {
+        let to = HandoverTo {
+            agent_id: Some(f.reviewer.clone()),
+            ..HandoverTo::default()
+        };
+        let blocker = f.workspace.chat_handover_blocker(&f.chat, &to).unwrap();
+        blocker.map(|blocker| (blocker.code, blocker.message.is_empty()))
+    };
+    for (code, sql) in kinds {
+        let f = fixture();
+        f.database()
+            .execute_batch(&format!(
+                "PRAGMA foreign_keys = OFF; {}",
+                sql.replace("{chat}", &f.chat)
+            ))
+            .unwrap();
+        assert_eq!(refusal(&f), Some((code, false)));
+    }
+
+    let mut f = fixture();
+    f.workspace
+        .set_chat_continue_at(&f.chat, Some("2099-01-01T00:00:00Z"))
+        .unwrap();
+    assert_eq!(refusal(&f), Some((Code::RestartScheduled, false)));
+}
+
+#[test]
+fn a_handoff_leaves_the_work_where_it_is() {
+    let mut f = fixture();
+    f.said(None, "Fix the retry", "ordinary");
+    let ticket = f.workspace.create_ticket("Retry").unwrap();
+    f.workspace
+        .assign_agent_to_start(&ticket.reference, &f.security, None)
+        .unwrap();
+    f.database()
+        .execute_batch(&format!(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO chat_links (chat_id, kind, target_id) VALUES ('{0}', 'ticket', '{1}');
+             INSERT INTO chat_worktrees (chat_id, worktree_id)
+                 VALUES ('{0}', '00000000-0000-4000-8000-000000000001');
+             UPDATE chats SET folder_managed = 1, seen_through = 1,
+                 read_through_position = 1 WHERE id = '{0}';",
+            f.chat, ticket.id
+        ))
+        .unwrap();
+    let kept = |f: &Fixture| -> Vec<String> {
+        let chat = &f.chat;
+        let database = f.database();
+        [
+            format!(
+                "SELECT json_array(execution_folder, folder_managed, seen_through,
+                     read_through, read_through_position, title, muted, archived)
+                 FROM chats WHERE id = '{chat}'"
+            ),
+            format!(
+                "SELECT json_group_array(json_array(kind, target_id))
+                 FROM chat_links WHERE chat_id = '{chat}'"
+            ),
+            format!("SELECT worktree_id FROM chat_worktrees WHERE chat_id = '{chat}'"),
+        ]
+        .iter()
+        .map(|sql| database.query_row(sql, [], |row| row.get(0)).unwrap())
+        .collect()
+    };
+    let before = kept(&f);
+    let placed = f.workspace.show_ticket(&ticket.reference).unwrap();
+
+    f.sent();
+    f.observe(vec![acknowledged("opening")]);
+
+    assert_eq!(f.owner().as_deref(), Some("Reviewer"));
+    assert_eq!(kept(&f), before);
+    let after = f.workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(
+        (after.assigned_agent, after.status),
+        (placed.assigned_agent, placed.status)
+    );
+}
+
+#[test]
+fn the_guide_and_each_linked_record_are_parts_of_the_review() {
+    let mut f = fixture();
+    f.workspace
+        .write(Some("guide"), WriteRequest::CreateWorkflowGuide)
+        .unwrap();
+    let ticket = f.workspace.create_ticket("Retry").unwrap();
+    f.database()
+        .execute(
+            "INSERT INTO chat_links (chat_id, kind, target_id) VALUES (?1, 'ticket', ?2)",
+            params![f.chat, ticket.id],
+        )
+        .unwrap();
+    let id = f.begin();
+
+    let review = f.workspace.chat_handover_review(&id).unwrap();
+    let parts: Vec<&str> = review.parts.iter().map(|part| part.id.as_str()).collect();
+
+    assert!(
+        parts.iter().any(|part| part.starts_with("guide:")),
+        "{parts:?}"
+    );
+    let record = format!("record:ticket:{}", ticket.id);
+    let section = format!("chat:{}:{record}", f.chat);
+    assert!(parts.contains(&section.as_str()), "{parts:?}");
+    assert!(parts.contains(&record.as_str()), "{parts:?}");
 }

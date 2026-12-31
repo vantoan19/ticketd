@@ -8,6 +8,7 @@ import type { ContinuedFromView } from "./ContinuedFromView";
 import type { Doing } from "./Doing";
 import type { EffectiveGuideSource } from "./EffectiveGuideSource";
 import type { Folder } from "./Folder";
+import type { HandoverState } from "./HandoverState";
 import type { HarnessRef } from "./HarnessRef";
 import type { LinkedRecord } from "./LinkedRecord";
 import type { Problem } from "./Problem";
@@ -32,6 +33,10 @@ restart_notice?: RestartNotice,
  * usage limit resets.
  */
 continue_at?: string,
+/**
+ * The handoff that holds this Chat, absent without one.
+ */
+handover?: HandoverState,
 /**
  * The earlier Chat and message this Chat branched from.
  */

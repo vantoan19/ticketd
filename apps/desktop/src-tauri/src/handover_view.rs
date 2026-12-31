@@ -1,0 +1,337 @@
+//! What the window is told about a handoff: the line in the history where the work
+//! changed hands, and the two sides of it.
+
+use std::collections::HashMap;
+
+use serde::Serialize;
+use ticketd_chat_host::{ChatLive, OutstandingKind, OutstandingWork};
+use ticketd_core::{
+    Chat, ChatHandover, ChatItem, ChatMessage, CodexAccount, Error, HandoverDivider, HandoverPhase,
+    HandoverSide, HandoverTiming, Workspace, harnesses::descriptor,
+};
+use uuid::Uuid;
+
+use crate::chat_view::{Item, harness_name, model_label};
+use crate::chats::recorded_start_settings;
+
+/// An Agent or a Harness under its name.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HandoverName {
+    pub id: String,
+    pub name: String,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HandoverPermission {
+    pub id: String,
+    pub label: String,
+}
+
+/// One side of a handoff, in the words the composer and the header use. What a side
+/// does not say is absent.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HandoverParty {
+    /// Absent for the Chat's ordinary Agent.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<HandoverName>,
+    pub harness: HandoverName,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission: Option<HandoverPermission>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+impl HandoverParty {
+    /// Who it is, without what it runs with.
+    pub fn named(agent: Option<(&str, &str)>, harness: &str) -> Self {
+        Self {
+            agent: agent.map(|(id, name)| HandoverName {
+                id: id.to_owned(),
+                name: name.to_owned(),
+            }),
+            harness: HandoverName {
+                id: harness.to_owned(),
+                name: harness_name(harness).to_owned(),
+            },
+            model: None,
+            effort: None,
+            permission: None,
+            account: None,
+        }
+    }
+
+    fn of_side(side: &HandoverSide) -> Self {
+        Self::named(
+            side.agent_id.as_deref().zip(side.agent_name.as_deref()),
+            &side.harness,
+        )
+    }
+}
+
+/// Who holds the Chat while a handoff is open, what it still waits for, and the words
+/// of the person that are on their way.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HandoverState {
+    pub id: String,
+    /// `waiting`, `review`, `starting`, `sending` or `unknown`.
+    #[cfg_attr(test, ts(type = "string"))]
+    pub phase: HandoverPhase,
+    /// `now`, `after_turn` or `stop`.
+    #[cfg_attr(test, ts(type = "string"))]
+    pub timing: HandoverTiming,
+    pub from: HandoverParty,
+    pub to: HandoverParty,
+    /// A Turn of the outgoing side still runs.
+    pub running: bool,
+    pub outstanding: Vec<HandoverOutstanding>,
+    /// Why the last try didn't start.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<String>,
+    /// What the person wrote, while it is on its way or not confirmed.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<String>,
+    /// The usage-limit restart the hold keeps.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restart_at: Option<String>,
+    pub since: String,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<String>,
+}
+
+/// Something the outgoing side has not finished.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HandoverOutstanding {
+    pub id: String,
+    /// `turn`, `sub_agent`, `background_task`, `message`, `service_change`, `saving`
+    /// or `program`.
+    pub kind: &'static str,
+    pub title: String,
+    pub stoppable: bool,
+    pub stopping: bool,
+}
+
+impl From<&OutstandingWork> for HandoverOutstanding {
+    fn from(work: &OutstandingWork) -> Self {
+        Self {
+            id: work.id.clone(),
+            kind: match work.kind {
+                OutstandingKind::Turn => "turn",
+                OutstandingKind::SubAgent => "sub_agent",
+                OutstandingKind::BackgroundTask => "background_task",
+                OutstandingKind::Message => "message",
+                OutstandingKind::ServiceChange => "service_change",
+                OutstandingKind::Saving => "saving",
+                OutstandingKind::Program => "program",
+            },
+            title: work.title.clone(),
+            stoppable: work.stoppable,
+            stopping: work.stopping,
+        }
+    }
+}
+
+/// What the saved Chat and handoff say about its two sides. `account_name` is this
+/// computer's name for a sign-in.
+pub fn parties(
+    workspace: &Workspace,
+    chat: &Chat,
+    handover: &ChatHandover,
+    account_name: &dyn Fn(Uuid) -> Option<String>,
+) -> Result<(HandoverParty, HandoverParty), Error> {
+    // Until the message is claimed the Chat still is the source, and its settings can
+    // have changed since the handoff began. After that the record has them.
+    let held = matches!(
+        handover.phase,
+        HandoverPhase::Waiting | HandoverPhase::Review
+    );
+    let (settings, account) = if held {
+        (chat.effective_settings.clone(), chat.codex_account.clone())
+    } else {
+        (
+            handover.from.settings.clone(),
+            handover
+                .from
+                .account
+                .as_deref()
+                .and_then(|saved| serde_json::from_str::<CodexAccount>(saved).ok()),
+        )
+    };
+    let name_of =
+        |account: &CodexAccount| account_name(account.id).unwrap_or_else(|| account.name.clone());
+
+    let source = &handover.from;
+    let choices = recorded_start_settings(settings.as_deref());
+    let mut from = HandoverParty::named(
+        source.agent_id.as_deref().zip(source.agent_name.as_deref()),
+        &source.harness,
+    );
+    from.model = choices.model;
+    from.effort = choices.effort;
+    from.permission = choices.permission.map(|id| permission(&source.harness, id));
+    from.account = account.as_ref().map(name_of);
+
+    let target = &handover.to;
+    let mut to = HandoverParty::named(
+        target.agent_id.as_deref().zip(target.agent_name.as_deref()),
+        &target.harness,
+    );
+    to.model = match (&target.model, &target.agent_id) {
+        (Some(model), _) => Some(model.clone()),
+        (None, Some(id)) => match workspace.agent(id) {
+            Ok(agent) => agent.runs_with.model,
+            Err(Error::AutomationAgentNotFound(_)) => None,
+            Err(error) => return Err(error),
+        },
+        (None, None) => None,
+    };
+    to.effort = target.effort.clone();
+    to.permission = target
+        .permission
+        .clone()
+        .map(|id| permission(&target.harness, id));
+    to.account = match &target.account_id {
+        Some(wanted) => match account.as_ref().filter(|own| own.id.to_string() == *wanted) {
+            Some(own) => Some(name_of(own)),
+            None => wanted.parse().ok().and_then(account_name),
+        },
+        None if target.harness == source.harness => from.account.clone(),
+        None => None,
+    };
+    Ok((from, to))
+}
+
+/// Gives a party's model the name the live session of this Harness gives it.
+pub fn label(party: &mut HandoverParty, chat: &Chat, live: &ChatLive) {
+    if party.harness.id == chat.harness
+        && let Some(model) = party.model.as_deref()
+    {
+        party.model = model_label(Some(model), None, live);
+    }
+}
+
+/// The permission mode under the name the composer gives it.
+pub fn permission(harness: &str, id: String) -> HandoverPermission {
+    let label = descriptor(harness)
+        .and_then(|descriptor| descriptor.permissions.iter().find(|choice| choice.id == id))
+        .map_or_else(|| id.clone(), |choice| choice.label.to_owned());
+    HandoverPermission { id, label }
+}
+
+/// The Chat's open handoff as saved. What runs right now is added by [`now`].
+pub fn pending(
+    workspace: &Workspace,
+    chat: &Chat,
+    account_name: &dyn Fn(Uuid) -> Option<String>,
+) -> Result<Option<Box<HandoverState>>, Error> {
+    let Some(handover) = workspace.open_chat_handover(&chat.id)? else {
+        return Ok(None);
+    };
+    let (from, to) = parties(workspace, chat, &handover, account_name)?;
+    let claimed = match handover.phase {
+        HandoverPhase::Waiting | HandoverPhase::Review => false,
+        HandoverPhase::Starting | HandoverPhase::Sending | HandoverPhase::Unknown => true,
+        HandoverPhase::Accepted | HandoverPhase::Cancelled | HandoverPhase::SetAside => {
+            return Ok(None);
+        }
+    };
+    let sent_at = if claimed {
+        workspace
+            .chat_handover_message(&handover.id)?
+            .map(|message| message.created_at)
+    } else {
+        None
+    };
+    Ok(Some(Box::new(HandoverState {
+        id: handover.id,
+        phase: handover.phase,
+        timing: handover.timing,
+        from,
+        to,
+        running: false,
+        outstanding: Vec::new(),
+        refusal: handover.refusal,
+        instruction: claimed.then_some(handover.draft),
+        restart_at: handover.continue_at,
+        since: handover.started_at,
+        sent_at,
+    })))
+}
+
+/// The open handoff with what the Chat does now, in the names its live session gives.
+pub fn now(saved: &HandoverState, chat: &Chat, live: &ChatLive) -> Box<HandoverState> {
+    let mut state = Box::new(saved.clone());
+    state.running = chat.active_turn.is_some();
+    state.outstanding = live.outstanding.iter().map(Into::into).collect();
+    label(&mut state.from, chat, live);
+    label(&mut state.to, chat, live);
+    state
+}
+
+const DIVIDER: &str = "handover:";
+
+/// The transcript item that stands right before the handoff's message.
+pub fn divider(message: &ChatMessage, divider: &HandoverDivider) -> Item {
+    Item::Handover {
+        id: format!("{DIVIDER}{}", message.id),
+        at: divider.at.clone(),
+        handover_id: divider.handover_id.clone(),
+        from: Box::new(HandoverParty::of_side(&divider.from)),
+        to: Box::new(HandoverParty::of_side(&divider.to)),
+        parts: divider.sections,
+    }
+}
+
+/// The stored record a transcript item was read from: a divider belongs to its message.
+pub fn record_of(item_id: &str) -> &str {
+    item_id.strip_prefix(DIVIDER).unwrap_or(item_id)
+}
+
+/// A handoff's message joins a running view only once it is accepted, when the history
+/// behind it already holds what its destination did. This names the first row on show
+/// that stands later, for the new rows to go before it.
+pub fn place_before<V>(
+    item: &Item,
+    records: &HashMap<String, ChatItem>,
+    on_show: &HashMap<String, V>,
+    mut rows: impl FnMut(&ChatItem) -> Vec<Item>,
+) -> Option<String> {
+    if on_show.contains_key(item.id()) {
+        return None;
+    }
+    let ChatItem::Message(message) = records.get(record_of(item.id()))? else {
+        return None;
+    };
+    message.handover.as_ref()?;
+    let mut later: Vec<_> = records
+        .values()
+        .filter(|record| record.position() > message.position)
+        .collect();
+    later.sort_unstable_by_key(|record| (record.position(), record.id()));
+    later
+        .into_iter()
+        .flat_map(&mut rows)
+        .map(|row| row.id().to_owned())
+        .find(|id| on_show.contains_key(id))
+}
+
+#[cfg(test)]
+#[path = "handover_view_tests.rs"]
+mod tests;

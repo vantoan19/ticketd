@@ -9,6 +9,12 @@ import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import { handoverAccessSchema } from "@/features/chats/handover/access";
 import { handoverBriefSchema } from "@/features/chats/handover/brief";
 import {
+  handoverCheckSchema,
+  handoverChoicesSchema,
+  handoverContinuedSchema,
+  handoverReviewSchema,
+} from "@/features/chats/handover/commands";
+import {
   ChatError,
   attentionChatsSchema,
   backgroundTaskOutputSchema,
@@ -485,6 +491,28 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
     editHandoverBrief: async (handoverId, edits) =>
       handoverBriefSchema.parse(
         await call("edit_chat_handover_brief", { handoverId, edits }),
+      ),
+    handoverChoices: async (chatId) =>
+      handoverChoicesSchema.parse(
+        await call("chat_handover_choices", { chatId }),
+      ),
+    beginHandover: async (input) =>
+      z.string().parse(await call("begin_chat_handover", { input })),
+    checkHandover: async (chatId) =>
+      handoverCheckSchema.parse(await call("check_chat_handover", { chatId })),
+    cancelHandover: async (handoverId) => {
+      await call("cancel_chat_handover", { handoverId });
+    },
+    handoverReview: async (handoverId) =>
+      handoverReviewSchema.parse(
+        await call("chat_handover_review", { handoverId }),
+      ),
+    saveHandoverDraft: async (handoverId, text) => {
+      await call("save_chat_handover_draft", { handoverId, text });
+    },
+    continueHandover: async (input) =>
+      handoverContinuedSchema.parse(
+        await call("continue_chat_handover", { input }),
       ),
     agents: async (chatId) =>
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),

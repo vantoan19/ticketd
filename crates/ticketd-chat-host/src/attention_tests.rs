@@ -1,6 +1,6 @@
 use super::*;
 use crate::turn_ending::recorded_turn;
-use crate::{LiveInteraction, ProblemKind, StopReason};
+use crate::{LiveInteraction, OutstandingWork, ProblemKind, StopReason};
 
 fn idle() -> ChatLive {
     ChatLive::idle()
@@ -65,6 +65,7 @@ fn facts<'a>(chat: &'a Chat, live: &'a ChatLive, last_turn: Option<&'a ChatTurn>
         stopped_sub_agents: None,
         asking: &[],
         background_tasks: &[],
+        handover: None,
     }
 }
 
@@ -867,5 +868,99 @@ fn moves_inside_one_kind_net_by_their_project_statuses() {
             within("Scheduled", "Drafting")
         ]),
         []
+    );
+}
+
+fn held<'a>(chat: &'a Chat, live: &'a ChatLive, phase: HandoverPhase, refused: bool) -> Facts<'a> {
+    Facts {
+        handover: Some(HandingOver {
+            phase,
+            to: "Reviewer",
+            refused,
+        }),
+        ..facts(chat, live, None)
+    }
+}
+
+#[test]
+fn a_held_chat_says_who_takes_over_and_asks_only_when_the_person_must_act() {
+    let chat = chat(0);
+    let mut live = idle();
+    let said = |facts: Facts<'_>| {
+        let status = status(&facts);
+        (status.rank, status.line())
+    };
+    let cases = [
+        (
+            HandoverPhase::Review,
+            false,
+            Rank::Question,
+            "Review the handoff · to Reviewer",
+        ),
+        (
+            HandoverPhase::Review,
+            true,
+            Rank::Question,
+            "Handoff didn't start · to Reviewer",
+        ),
+        (
+            HandoverPhase::Starting,
+            false,
+            Rank::Working,
+            "Starting Reviewer",
+        ),
+        (
+            HandoverPhase::Sending,
+            false,
+            Rank::Working,
+            "Starting Reviewer",
+        ),
+        (
+            HandoverPhase::Unknown,
+            false,
+            Rank::Question,
+            "Not confirmed · Handoff to Reviewer",
+        ),
+        (
+            HandoverPhase::Waiting,
+            false,
+            Rank::Monitoring,
+            "Handing off · to Reviewer",
+        ),
+    ];
+    for (phase, refused, rank, line) in cases {
+        assert_eq!(
+            said(held(&chat, &live, phase, refused)),
+            (rank, line.to_owned()),
+            "{phase:?}"
+        );
+    }
+
+    let outstanding = |id: &str, kind| OutstandingWork {
+        id: id.into(),
+        kind,
+        title: String::new(),
+        stoppable: false,
+        stopping: false,
+    };
+    live.outstanding = vec![
+        outstanding("task", OutstandingKind::BackgroundTask),
+        outstanding("program", OutstandingKind::Program),
+    ];
+    assert_eq!(
+        said(held(&chat, &live, HandoverPhase::Waiting, false)).1,
+        "Handing off · 2 left"
+    );
+    live.outstanding.remove(0);
+    assert_eq!(
+        said(held(&chat, &live, HandoverPhase::Waiting, false)).1,
+        "Handing off · Check again"
+    );
+
+    // The outgoing side's own question still comes first.
+    live.interactions = vec![approval("approve", "npm test")];
+    assert_eq!(
+        said(held(&chat, &live, HandoverPhase::Waiting, false)).0,
+        Rank::Approval
     );
 }

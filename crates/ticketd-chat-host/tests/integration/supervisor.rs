@@ -10409,6 +10409,7 @@ mod background {
             last_response: None,
             stopped_sub_agents: None,
             background_tasks: &view.snapshot.background_tasks,
+            handover: None,
         })
     }
 

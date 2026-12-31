@@ -189,8 +189,13 @@ impl Workspace {
             .optional()?)
     }
 
-    /// The saved Agent's name when a Chat was started on their behalf.
+    /// The saved Agent's name a Chat's row shows: whoever it was handed to, else who
+    /// it was started for. An Agent's Home is named by the Home itself.
     pub fn started_chat_agent_name(&self, chat_id: &str) -> Result<Option<String>, Error> {
+        let owner = self.chat_owner(chat_id)?;
+        if owner.handover_id.is_some() {
+            return Ok(owner.agent.map(|agent| agent.name));
+        }
         Ok(self
             .chat_started_for(chat_id)?
             .map(|recipient| recipient.agent_name))

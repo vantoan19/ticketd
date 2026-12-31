@@ -119,7 +119,10 @@ export function applyChange(
       return { ...snapshot, cursor, items };
     }
   }
-  return { ...snapshot, cursor, items: [...snapshot.items, change.item] };
+  const at = snapshot.items.findIndex((item) => item.id === change.before);
+  const items = snapshot.items.slice();
+  items.splice(at < 0 ? items.length : at, 0, change.item);
+  return { ...snapshot, cursor, items };
 }
 
 /**
@@ -1168,7 +1171,11 @@ export function turns(
       continue;
     }
     if (item.kind === "request" && item.state === "pending") continue;
-    if (item.kind === "user" || item.kind === "session") {
+    if (
+      item.kind === "user" ||
+      item.kind === "session" ||
+      item.kind === "handover"
+    ) {
       // A steer ends the segment it joined; the turn goes on in a new one.
       const steered = item.kind === "user" && item.steer ? open : undefined;
       if (steered) steered.until = item.at;

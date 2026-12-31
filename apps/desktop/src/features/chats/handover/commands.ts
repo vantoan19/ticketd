@@ -1,0 +1,107 @@
+import { z } from "zod";
+import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
+import { handoverPartySchema } from "@/features/chats/handover/party";
+import {
+  handoverOutstandingSchema,
+  type HandoverState,
+} from "@/features/chats/handover/state";
+import type { BeginHandoverInput } from "@/lib/api/bindings/BeginHandoverInput";
+import type { ContinueHandoverInput } from "@/lib/api/bindings/ContinueHandoverInput";
+import type { HandoverCheck as WireCheck } from "@/lib/api/bindings/HandoverCheck";
+import type { HandoverChoices as WireChoices } from "@/lib/api/bindings/HandoverChoices";
+import type { HandoverContinued as WireContinued } from "@/lib/api/bindings/HandoverContinued";
+import type { HandoverReviewView as WireReview } from "@/lib/api/bindings/HandoverReviewView";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
+
+export const handoverChoicesSchema = z.object({
+  from: handoverPartySchema,
+  agents: z.array(
+    z.object({
+      to: handoverPartySchema,
+      /** Why this one cannot be chosen now. */
+      blocker: z.object({ code: z.string(), sentence: z.string() }).optional(),
+    }),
+  ),
+  /** Messages waiting in the Queue. */
+  queued: z.number().int().nonnegative(),
+  restart_at: z.string().optional(),
+});
+
+export type HandoverChoices = ValidatedWire<
+  typeof handoverChoicesSchema,
+  WireChoices
+>;
+
+export type BeginHandover = Omit<BeginHandoverInput, "timing"> & {
+  timing: HandoverState["timing"];
+};
+
+export const handoverCheckSchema = z.object({
+  /** Empty once the outgoing side has ended. */
+  outstanding: z.array(handoverOutstandingSchema),
+  /** A Turn that ended without a recorded result. */
+  lost_turn: z.string().optional(),
+});
+
+export type HandoverCheck = ValidatedWire<
+  typeof handoverCheckSchema,
+  Omit<WireCheck, "outstanding"> &
+    Pick<z.infer<typeof handoverCheckSchema>, "outstanding">
+>;
+
+const partSchema = z.object({ id: z.string(), version: z.string() });
+
+export const handoverReviewSchema = z.object({
+  handover_id: z.string(),
+  chat_id: z.string(),
+  to: handoverPartySchema,
+  destination: z.object({
+    agent_id: z.string().nullable(),
+    agent_name: z.string().nullable(),
+    participant: z.string().nullable(),
+    harness: z.string(),
+    account_id: z.string().nullable(),
+    model: z.string().nullable(),
+    effort: z.string().nullable(),
+    permission: z.string().nullable(),
+  }),
+  folder: z.string(),
+  /** In the order they are sent. */
+  sections: z.array(
+    z.object({
+      id: z.string(),
+      version: z.string(),
+      kind: z.enum(["agent_defaults", "memory", "task_context"]),
+      title: z.string(),
+      body: z.string(),
+      removable: z.boolean(),
+    }),
+  ),
+  /** Characters the excerpts are over what one handoff can carry. */
+  over: z.number().int().nonnegative(),
+  /** Everything that can change. Continue names the ones that were read. */
+  parts: z.array(partSchema),
+  version: z.string(),
+  /** What the person has written so far. */
+  draft: z.string(),
+});
+
+export type HandoverReview = ValidatedWire<
+  typeof handoverReviewSchema,
+  WireReview
+>;
+
+export type ContinueHandover = Omit<ContinueHandoverInput, "attachments"> & {
+  attachments?: ChatAttachmentInput[];
+};
+
+export const handoverContinuedSchema = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("sent") }),
+  /** Nothing was sent: these parts differ from what the person read. */
+  z.object({ outcome: z.literal("changed"), changed: z.array(z.string()) }),
+]);
+
+export type HandoverContinued = ValidatedWire<
+  typeof handoverContinuedSchema,
+  WireContinued
+>;

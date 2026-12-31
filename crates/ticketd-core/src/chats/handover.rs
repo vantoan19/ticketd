@@ -2,6 +2,8 @@
 //! While one is pending the Chat is held: nothing starts or feeds a Turn there. The
 //! record is device-local and belongs to the Workspace generation that made it.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -186,6 +188,7 @@ pub struct HandoverSource {
     pub settings: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoverTarget {
     pub agent_id: Option<String>,
@@ -230,12 +233,10 @@ pub struct HandoverSide {
     pub harness: String,
 }
 
-/// An accepted handover as the history shows it, right before its message.
+/// An accepted handover as the history shows it, right before the message it is on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoverDivider {
     pub handover_id: String,
-    pub message_id: String,
-    pub position: i64,
     pub at: String,
     pub from: HandoverSide,
     pub to: HandoverSide,
@@ -262,44 +263,39 @@ pub(crate) fn pending_openings(
         .collect::<Result<_, _>>()?)
 }
 
-/// The dividers that stand before any of these messages, oldest first.
+/// The divider of each of these messages that a handover was accepted with.
 pub(crate) fn dividers(
     connection: &Connection,
-    chat_id: &str,
     message_ids: &[&str],
-) -> Result<Vec<HandoverDivider>, Error> {
+) -> Result<HashMap<String, Box<HandoverDivider>>, Error> {
     let mut statement = connection.prepare_cached(
-        "SELECT id, message_id, position, settled_at, from_agent_id, from_agent_name,
-                from_harness, to_agent_id, to_agent_name, to_harness,
+        "SELECT message_id, id, settled_at, from_agent_id, from_agent_name, from_harness,
+                to_agent_id, to_agent_name, to_harness,
                 COALESCE(json_array_length(sections), 0)
          FROM chat_handovers
-         WHERE chat_id = ?1 AND phase = 'accepted'
-           AND message_id IN (SELECT value FROM json_each(?2))
-         ORDER BY position",
+         WHERE phase = 'accepted' AND message_id IN (SELECT value FROM json_each(?1))",
     )?;
     Ok(statement
-        .query_map(
-            params![chat_id, serde_json::to_string(message_ids)?],
-            |row| {
-                Ok(HandoverDivider {
-                    handover_id: row.get(0)?,
-                    message_id: row.get(1)?,
-                    position: row.get(2)?,
-                    at: row.get(3)?,
+        .query_map([serde_json::to_string(message_ids)?], |row| {
+            Ok((
+                row.get(0)?,
+                Box::new(HandoverDivider {
+                    handover_id: row.get(1)?,
+                    at: row.get(2)?,
                     from: HandoverSide {
-                        agent_id: row.get(4)?,
-                        agent_name: row.get(5)?,
-                        harness: row.get(6)?,
+                        agent_id: row.get(3)?,
+                        agent_name: row.get(4)?,
+                        harness: row.get(5)?,
                     },
                     to: HandoverSide {
-                        agent_id: row.get(7)?,
-                        agent_name: row.get(8)?,
-                        harness: row.get(9)?,
+                        agent_id: row.get(6)?,
+                        agent_name: row.get(7)?,
+                        harness: row.get(8)?,
                     },
-                    sections: row.get(10)?,
-                })
-            },
-        )?
+                    sections: row.get(9)?,
+                }),
+            ))
+        })?
         .collect::<Result<_, _>>()?)
 }
 
@@ -460,9 +456,12 @@ pub(super) fn record_attempt(
 }
 
 /// A Stop, a newer message or the person cancelling the restart takes the kept one too.
+/// Not once the handover's message is on its way: saving it, or losing the program it
+/// went to, is not the person giving up the restart, and it may yet come back unsent.
 pub(super) fn drop_restart(connection: &Connection, chat_id: &str) -> Result<(), Error> {
     connection.execute(
-        "UPDATE chat_handovers SET continue_at = NULL WHERE chat_id = ?1 AND settled_at IS NULL",
+        "UPDATE chat_handovers SET continue_at = NULL
+         WHERE chat_id = ?1 AND settled_at IS NULL AND phase IN ('waiting', 'review')",
         [chat_id],
     )?;
     Ok(())

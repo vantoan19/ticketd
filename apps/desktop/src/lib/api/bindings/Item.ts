@@ -6,6 +6,7 @@ import type { ChatMessageNote } from "./ChatMessageNote";
 import type { ChatStep } from "./ChatStep";
 import type { ConnectorApprovalView } from "./ConnectorApprovalView";
 import type { FileView } from "./FileView";
+import type { HandoverParty } from "./HandoverParty";
 import type { PlanStepView } from "./PlanStepView";
 import type { RequestOption } from "./RequestOption";
 import type { RequestPart } from "./RequestPart";
@@ -128,7 +129,11 @@ count?: number,
 /**
  * A turn that failed at the provider's usage limit: a stop, not a failure.
  */
-usage_limit?: boolean, } | { "kind": "session", id: string, at: string, history: string, count: number, } | { "kind": "sub_agent", id: string, at: string, turn_id: string | null, owner?: string,
+usage_limit?: boolean, } | { "kind": "session", id: string, at: string, history: string, count: number, } | { "kind": "handover", id: string, at: string, handover_id: string, from: HandoverParty, to: HandoverParty,
+/**
+ * How many parts went with the message.
+ */
+parts: number, } | { "kind": "sub_agent", id: string, at: string, turn_id: string | null, owner?: string,
 /**
  * The sub-agent this is a run of; its record is in `ChatState.sub_agents`.
  */

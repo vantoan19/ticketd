@@ -43,6 +43,7 @@ import {
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
 import { handoverAccessSchema } from "@/features/chats/handover/access";
 import { mockHandoverBriefs } from "@/features/chats/handover/mock-brief";
+import { mockHandovers } from "@/features/chats/handover/mock-handover";
 import {
   canSteer,
   changeLine,
@@ -446,7 +447,7 @@ export type MockChat = {
 };
 
 type Change =
-  | { kind: "item"; item: TranscriptItem }
+  | { kind: "item"; item: TranscriptItem; before?: string }
   | { kind: "text"; item_id: string; text: string }
   | { kind: "chat"; chat: ChatState };
 
@@ -1681,6 +1682,13 @@ export function createMockChatClient(
       });
       return { chat_id: id };
     },
+    ...mockHandovers({
+      chat: (id) => get(id).chat,
+      turnRuns,
+      set: (id, handover) => commit(get(id), () => patch(id, { handover })),
+      push: (id, item) => commit(get(id), () => push(id, item)),
+      now,
+    }),
     handoverBrief: async (handoverId) => briefs.read(handoverId),
     editHandoverBrief: async (handoverId, changes) =>
       briefs.edit(handoverId, changes),

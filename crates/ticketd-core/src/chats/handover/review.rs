@@ -10,6 +10,7 @@ use crate::participation::{kind_word, profile_section, record_line};
 use crate::{Agent, ContextSection, ContextSectionKind, Error, Workspace};
 
 /// One part of what will be sent.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoverSection {
     pub id: String,
@@ -44,6 +45,7 @@ impl HandoverSection {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoverReview {
     pub handover_id: String,
@@ -62,6 +64,7 @@ pub struct HandoverReview {
     pub version: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartVersion {
     pub id: String,

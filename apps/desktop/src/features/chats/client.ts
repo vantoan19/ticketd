@@ -5,6 +5,16 @@ import {
 } from "@/lib/api/zod-shared";
 import type { HandoverAccess } from "@/features/chats/handover/access";
 import type { BriefEdit, HandoverBrief } from "@/features/chats/handover/brief";
+import type {
+  BeginHandover,
+  ContinueHandover,
+  HandoverCheck,
+  HandoverChoices,
+  HandoverContinued,
+  HandoverReview,
+} from "@/features/chats/handover/commands";
+import { handoverPartySchema } from "@/features/chats/handover/party";
+import { handoverStateSchema } from "@/features/chats/handover/state";
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
 import type { ChatAgents, ContextAsk } from "@/features/chats/recipient";
@@ -1131,6 +1141,16 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     ]),
     count: z.number().int().nonnegative(),
   }),
+  /** Where the work changed hands, right before the message that did it. */
+  z.object({
+    ...item,
+    kind: z.literal("handover"),
+    handover_id: z.string(),
+    from: handoverPartySchema,
+    to: handoverPartySchema,
+    /** How many parts went with the message. */
+    parts: z.number().int().nonnegative(),
+  }),
   /** One reasoning item. Times are milliseconds since the Unix epoch, as reported. */
   z.object({
     ...item,
@@ -1514,6 +1534,8 @@ export const chatStateSchema = z.object({
     .nullish(),
   /** RFC 3339 UTC time when ticketd will continue this Chat after a usage limit resets. */
   continue_at: z.string().nullish(),
+  /** The handoff that holds this Chat; absent without one. */
+  handover: handoverStateSchema.optional(),
   /** Source Chat and message when this Chat branched from an earlier message. */
   continued_from: z
     .object({
@@ -1627,6 +1649,8 @@ export const chatChangeSchema = z.discriminatedUnion("kind", [
     seq: z.number(),
     kind: z.literal("item"),
     item: transcriptItemSchema,
+    /** A new row that stands before this one, not at the end. */
+    before: z.string().optional(),
   }),
   /** Streamed text appended to a response. */
   z.object({
@@ -1911,6 +1935,19 @@ export interface ChatClient {
     handoverId: string,
     edits: readonly BriefEdit[],
   ): Promise<HandoverBrief>;
+  /** Who has the Chat and who could take over, with what stands in the way. */
+  handoverChoices?(chatId: string): Promise<HandoverChoices>;
+  /** Holds the Chat for a handoff, and answers its ID. Safe to repeat. */
+  beginHandover?(input: BeginHandover): Promise<string>;
+  /** Looks again at what the outgoing side still has running. Safe to repeat. */
+  checkHandover?(chatId: string): Promise<HandoverCheck>;
+  cancelHandover?(handoverId: string): Promise<void>;
+  /** Everything that will be sent to the destination. Reads only. */
+  handoverReview?(handoverId: string): Promise<HandoverReview>;
+  /** Keeps what the person has written for the destination so far. */
+  saveHandoverDraft?(handoverId: string, text: string): Promise<void>;
+  /** Sends the handoff, unless what the person read has changed. */
+  continueHandover?(input: ContinueHandover): Promise<HandoverContinued>;
   /** Who this Chat can address and which of its inputs were addressed. */
   agents?(id: string): Promise<ChatAgents>;
   /** Exactly what a message typed now would be given, in order. Reads only. */

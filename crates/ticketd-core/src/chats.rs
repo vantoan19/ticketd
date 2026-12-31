@@ -1025,6 +1025,9 @@ pub struct ChatMessage {
     pub note: Option<ChatMessageNote>,
     pub attempts: Vec<ChatSubmissionAttempt>,
     pub created_at: String,
+    /// The Chat changed hands with this message, so the history says so before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handover: Option<Box<HandoverDivider>>,
 }
 
 /// Evidence for a message sent to a sub-agent, which never enters the Main Chat queue.
@@ -1800,8 +1803,6 @@ pub enum ChatObservation {
 pub struct ChatHistoryPage {
     /// Oldest first.
     pub items: Vec<ChatItem>,
-    /// The handovers whose opening message is among `items`, oldest first.
-    pub handovers: Vec<HandoverDivider>,
     /// Whether older history exists before the first item.
     pub earlier: bool,
 }
@@ -1824,9 +1825,6 @@ pub struct ChatSnapshot {
     /// The Harness of every Turn, also of those older than `items`.
     #[serde(default)]
     pub turn_harnesses: TurnHarnesses,
-    /// The handovers whose opening message is among `items`, oldest first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub handovers: Vec<HandoverDivider>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2256,6 +2254,7 @@ fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>
     };
     if message.role == ChatRole::User {
         message.attachments = attachments::list(connection, id)?;
+        message.handover = handover::dividers(connection, &[id])?.remove(id);
     }
     let mut statement = connection.prepare_cached(
         "SELECT id, intent, delivery, turn_id, detail, recorded_at, decision FROM chat_submission_attempts WHERE message_id = ?1 ORDER BY rowid",
@@ -2388,6 +2387,7 @@ fn message_from_row(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
             .get::<_, Option<String>>(10)?
             .and_then(|text| serde_json::from_str(&text).ok()),
         attempts: Vec::new(),
+        handover: None,
     })
 }
 
@@ -2441,6 +2441,7 @@ fn read_items(
                 .collect();
             if !user_ids.is_empty() {
                 let user_json = serde_json::to_string(&user_ids)?;
+                let dividers = handover::dividers(connection, &user_ids)?;
                 let mut att_stmt = connection.prepare_cached(
                     "SELECT message_id, id, name, media_type FROM chat_attachments
                      WHERE message_id IN (SELECT value FROM json_each(?1))
@@ -2459,6 +2460,11 @@ fn read_items(
                     let (msg_id, attachment) = row?;
                     if let Some(msg) = messages.get_mut(&msg_id) {
                         msg.attachments.push(attachment);
+                    }
+                }
+                for (msg_id, divider) in dividers {
+                    if let Some(msg) = messages.get_mut(&msg_id) {
+                        msg.handover = Some(divider);
                     }
                 }
             }
@@ -2650,19 +2656,7 @@ fn read_history(
     for (kind, id) in subjects.into_iter().rev() {
         items.extend(loaded.remove(&(kind, id)));
     }
-    let messages: Vec<&str> = items
-        .iter()
-        .filter_map(|item| match item {
-            ChatItem::Message(message) => Some(message.id.as_str()),
-            _ => None,
-        })
-        .collect();
-    let handovers = handover::dividers(connection, chat_id, &messages)?;
-    Ok(ChatHistoryPage {
-        items,
-        handovers,
-        earlier,
-    })
+    Ok(ChatHistoryPage { items, earlier })
 }
 
 fn ensure_link_target(connection: &Connection, link: &ChatLink) -> Result<(), Error> {
@@ -7613,7 +7607,6 @@ impl Workspace {
                 )?;
                 let rest = read_history(transaction, chat_id, start, i64::MAX, None)?;
                 prefix.items.extend(rest.items);
-                prefix.handovers.extend(rest.handovers);
                 prefix
             } else {
                 read_history(transaction, chat_id, i64::MIN, i64::MAX, Some(page_size))?
@@ -7627,7 +7620,6 @@ impl Workspace {
                 sub_agents: sub_agents::read_all(transaction, chat_id)?,
                 background_tasks: background_tasks::read_all(transaction, chat_id)?,
                 turn_harnesses: turn_harness::read(transaction, chat_id)?,
-                handovers: page.handovers,
             })
         })
     }
