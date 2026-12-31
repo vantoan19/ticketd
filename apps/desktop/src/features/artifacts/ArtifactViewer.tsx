@@ -99,7 +99,6 @@ export function ArtifactViewer({
               <button
                 type="button"
                 className="design-title truncate"
-                title="All screens (Esc)"
                 onClick={canvas.all}
               >
                 {title}

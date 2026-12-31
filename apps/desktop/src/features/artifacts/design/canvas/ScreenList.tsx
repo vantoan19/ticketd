@@ -53,7 +53,7 @@ export function ScreenMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="design-list">
+      <DropdownMenuContent align="start" data-screens="">
         <DropdownMenuItem onSelect={onAll}>
           <DesktopIcon name="LayoutGrid" size={14} />
           <span>All screens</span>

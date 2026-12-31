@@ -13,6 +13,7 @@ import {
   PreviewDiscussionContext,
   type PlaceMarks,
 } from "../preview-discussion";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { DesignViewer } from "./DesignViewer";
 
 window.ResizeObserver = class {
@@ -93,9 +94,11 @@ function open(given: PlaceMarks) {
   );
   const onFacts = vi.fn();
   render(
-    <PreviewDiscussionContext.Provider value={{ onFacts, marks: given }}>
-      <DesignViewer artifactId="a" versionId="v" member="index.html" />
-    </PreviewDiscussionContext.Provider>,
+    <TestReads>
+      <PreviewDiscussionContext.Provider value={{ onFacts, marks: given }}>
+        <DesignViewer artifactId="a" versionId="v" member="index.html" />
+      </PreviewDiscussionContext.Provider>
+    </TestReads>,
   );
 }
 
@@ -107,7 +110,7 @@ async function answer() {
     return found!;
   });
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
-  const surface = screen.getByRole("application", {
+  const surface = await screen.findByRole("application", {
     name: /^Comment on Payment/,
   });
   fireEvent.focus(surface);
@@ -129,13 +132,20 @@ async function answer() {
   return { surface, post };
 }
 
-const comment = () => screen.findByRole("button", { name: "Pin a comment" });
+/** Comment mode, from the screen's own menu. */
+async function comment() {
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "More for Payment" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Comment" }));
+}
 
 describe("comments on a Design", () => {
   it("pins Pay without pressing it, and asks the page only what stands there", async () => {
     const given = marks();
     open(given);
-    fireEvent.click(await comment());
+    await comment();
     const { surface, post } = await answer();
 
     fireEvent.keyDown(surface, { key: "ArrowDown" });
@@ -160,7 +170,7 @@ describe("comments on a Design", () => {
 
   it("leaves comment mode with Escape", async () => {
     open(marks());
-    fireEvent.click(await comment());
+    await comment();
     fireEvent.keyDown(
       await screen.findByRole("application", { name: /^Comment on/ }),
       { key: "Escape" },
@@ -201,6 +211,6 @@ describe("comments on a Design", () => {
       }),
     );
     expect(given.open).toHaveBeenCalledWith("d1");
-    screen.getByRole("button", { name: /Payment.*has comments/ });
+    screen.getByLabelText("2 open comments");
   });
 });

@@ -128,10 +128,6 @@ export function DesignBoard({
   const reducer = useMemo(() => playReducer(design), [design]);
   const [play, dispatch] = useReducer(reducer, null);
   const stop = useCallback(() => dispatch({ type: "stop" }), []);
-  const startPlay = (from: string | null) => {
-    leaveComment();
-    dispatch({ type: "play", from, flow: flow ?? null });
-  };
 
   // Comment mode picks an element of the screen you are at and presses nothing.
   const [chosenComment, setChosenComment] = useState(false);
@@ -144,6 +140,10 @@ export function DesignBoard({
     setChosenComment(false);
     cancel.current?.();
   }, []);
+  const startPlay = (from: string | null) => {
+    leaveComment();
+    dispatch({ type: "play", from, flow: flow ?? null });
+  };
 
   const large = laid.screens.length > SEARCHED;
   // A large Design opens with its search where there is room for both.
@@ -321,7 +321,7 @@ export function DesignBoard({
     <Button
       variant="ghost"
       size="sm"
-      className="design-path-list"
+      data-path-list=""
       aria-label={`Screens: ${name}`}
       {...(large && {
         "aria-expanded": searchOpen,
@@ -358,7 +358,7 @@ export function DesignBoard({
     <Button
       variant="outline"
       size="compact"
-      className="design-play-button"
+      data-play-button=""
       disabled={!play && !playable}
       title={incomplete ? playHint : undefined}
       onClick={() => (play ? stop() : startPlay(here))}

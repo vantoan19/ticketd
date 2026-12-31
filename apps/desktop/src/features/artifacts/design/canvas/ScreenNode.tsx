@@ -1,5 +1,5 @@
 /** One screen on the canvas: its name over its page. */
-import { memo, useContext, useEffect, useRef, useState } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Node, NodeProps } from "@xyflow/react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -94,8 +94,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
     data.width,
   );
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
-  const frameRef = useRef<HTMLIFrameElement | null>(null);
-  frameRef.current = frame;
+  const frameRef = useMemo(() => ({ current: frame }), [frame]);
   const { report } = canvas;
   const pictured = url !== null;
   useEffect(() => {

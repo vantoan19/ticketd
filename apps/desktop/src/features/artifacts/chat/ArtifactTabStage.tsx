@@ -214,7 +214,6 @@ export function ArtifactTabStage({
             <button
               type="button"
               className="artifact-tab-title design-title truncate"
-              title="All screens (Esc)"
               onClick={canvas.all}
             >
               {shown.title}
