@@ -201,25 +201,30 @@ describe("arranging a Design by hand", () => {
     );
   });
 
-  it("moves a screen from its menu with the arrows", async () => {
+  const move = async () => {
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "More for Payment" }),
+      { key: "Enter" },
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move" }));
+  };
+
+  it("puts a screen back when you leave a move by keyboard", async () => {
     const desk = backend();
     await open();
     await editable();
-    const more = () =>
-      fireEvent.keyDown(
-        screen.getByRole("button", { name: "More for Payment" }),
-        { key: "Enter" },
-      );
-
-    more();
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Move" }));
+    await move();
     fireEvent.keyDown(canvas(), { key: "ArrowRight", shiftKey: true });
     fireEvent.keyDown(canvas(), { key: "Escape" });
     screen.getByText("Payment is back where it was.");
     expect(desk.kept).toEqual([]);
+  });
 
-    more();
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Move" }));
+  it("moves a screen from its menu with the arrows", async () => {
+    const desk = backend();
+    await open();
+    await editable();
+    await move();
     screen.getByText(/^Moving Payment/);
     fireEvent.keyDown(canvas(), { key: "ArrowRight", shiftKey: true });
     screen.getByText("Payment at 500 across, 0 down");
