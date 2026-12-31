@@ -6,10 +6,12 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesignViewer } from "./DesignViewer";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { TestReads } from "@/lib/workspace-reads/testing";
 
 window.ResizeObserver = class {
   observe() {}
@@ -23,21 +25,21 @@ afterEach(() => {
   clearMocks();
 });
 
-const at = (hash: string) => ({ file: "index.html", query: "", hash });
+const at_ = (hash: string) => ({ file: "index.html", query: "", hash });
 const design = {
   screens: ["Bag", "Payment"].map((title) => ({
     id: title,
     title,
     width: 340,
     height: 648,
-    destination: at(title),
+    destination: at_(title),
   })),
   states: [
     {
       id: "declined",
       title: "Card declined",
       screen: "Payment",
-      destination: at("declined"),
+      destination: at_("declined"),
     },
   ],
   flows: [],
@@ -52,7 +54,58 @@ const session = {
   pages: ["index.html"],
 };
 
-describe("DesignViewer", () => {
+/** A window of 1000 by 800 where every move is made at once. */
+function room() {
+  for (const side of ["clientWidth", "clientHeight"] as const)
+    vi.spyOn(HTMLElement.prototype, side, "get").mockReturnValue(
+      side === "clientWidth" ? 1000 : 800,
+    );
+  const media = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    ...media(query),
+    matches: query.includes("reduced-motion"),
+  }));
+}
+
+function backend(
+  shown: unknown = design,
+  picture: unknown = { status: "ready", url: "data:image/png;base64,AAAA" },
+) {
+  const asked: string[] = [];
+  mockIPC((command) => {
+    asked.push(command);
+    if (command === "artifact_design")
+      return { status: "ready", design: shown };
+    if (command === "open_artifact_preview") return session;
+    if (command === "design_picture") return picture;
+    return null;
+  });
+  return asked;
+}
+
+const viewer = (props: { screen?: string } = {}) => (
+  <TestReads>
+    <DesignViewer artifactId="a" versionId="v" {...props} />
+  </TestReads>
+);
+const pages = () =>
+  [...document.querySelectorAll("iframe.design-page")].map((frame) =>
+    frame.getAttribute("src"),
+  );
+const canvas = () => document.querySelector<HTMLElement>(".design-canvas")!;
+const zoom = () => Number(canvas().dataset.zoom);
+const openScreens = () =>
+  [...document.querySelectorAll("[data-screen][data-here]")].map((each) =>
+    each.getAttribute("data-screen"),
+  );
+
+describe("a Design on its canvas", () => {
+  beforeEach(room);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
   it("shows the ordinary preview and opens nothing without a usable list", async () => {
     const asked: string[] = [];
     mockIPC((command) => {
@@ -60,30 +113,146 @@ describe("DesignViewer", () => {
       return { status: "none" };
     });
     render(
-      <DesignViewer artifactId="a" versionId="v" fallback={<p>Plain</p>} />,
+      <TestReads>
+        <DesignViewer artifactId="a" versionId="v" fallback={<p>Plain</p>} />
+      </TestReads>,
     );
     await screen.findByText("Plain");
-    expect(asked).toEqual(["artifact_design"]);
+    expect(asked.filter((command) => !command.startsWith("plugin:"))).toEqual([
+      "artifact_design",
+    ]);
   });
 
-  it("opens a state from the outline and keeps it through Focus", async () => {
-    mockIPC((command) =>
-      command === "artifact_design"
-        ? { status: "ready", design }
-        : command === "open_artifact_preview"
-          ? session
-          : null,
+  it("stands every screen and state as a picture, and runs only the one opened", async () => {
+    backend();
+    render(viewer());
+    await screen.findByRole("button", { name: "Card declined" });
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-screen] img")).toHaveLength(3),
     );
-    render(<DesignViewer artifactId="a" versionId="v" />);
-    await screen.findByRole("navigation", { name: "Design outline" });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Card declined", hidden: false }),
-    );
-    fireEvent.click(screen.getByRole("radio", { name: "Focus" }));
-    screen.getByRole("navigation", { name: "Design outline" });
+    expect(pages()).toEqual([]);
+    const all = zoom();
+
+    fireEvent.click(screen.getByRole("button", { name: "Payment" }));
+    expect(openScreens()).toEqual(["Payment"]);
+    expect(zoom()).toBeGreaterThan(all);
+    screen.getByRole("button", { name: "Screens: Payment" });
+    await waitFor(() => expect(pages()).toEqual([`${session.url}#Payment`]));
+    // The picture stays under the page until it has drawn.
     expect(
-      screen.getByRole("combobox", { name: "Screens and states" }).textContent,
-    ).toContain("Card declined");
+      document.querySelector('[data-screen="Payment"] img'),
+    ).not.toBeNull();
+
+    fireEvent.keyDown(canvas(), { key: "Escape" });
+    expect(openScreens()).toEqual([]);
+    expect(zoom()).toBe(all);
+    await waitFor(() => expect(pages()).toEqual([]));
+  });
+
+  it("returns to where you were, not to everything", async () => {
+    backend();
+    render(viewer());
+    await screen.findByRole("button", { name: "Bag" });
+    fireEvent.wheel(canvas(), { deltaX: 40, deltaY: 30 });
+    const before = document.querySelector<HTMLElement>(".react-flow__viewport")!
+      .style.transform;
+    fireEvent.click(screen.getByRole("button", { name: "Bag" }));
+    fireEvent.keyDown(canvas(), { key: "Escape" });
+    expect(
+      document.querySelector<HTMLElement>(".react-flow__viewport")!.style
+        .transform,
+    ).toBe(before);
+  });
+
+  it("zooms with Ctrl and wheel, moves with the wheel, and fits again with 0", async () => {
+    backend();
+    render(viewer());
+    await screen.findByRole("button", { name: "Bag" });
+    const all = zoom();
+    fireEvent.wheel(canvas(), { deltaY: -100, ctrlKey: true });
+    expect(zoom()).toBeGreaterThan(all);
+    fireEvent.keyDown(canvas(), { key: "0" });
+    expect(zoom()).toBe(all);
+    fireEvent.wheel(canvas(), { deltaY: 100 });
+    expect(zoom()).toBe(all);
+  });
+
+  it("opens at the screen a link names", async () => {
+    backend();
+    render(viewer({ screen: "declined" }));
+    await screen.findByRole("button", { name: "Screens: Card declined" });
+    expect(openScreens()).toEqual(["declined"]);
+  });
+
+  it("counts only the pictures in sight at a screen a link names", async () => {
+    const many = {
+      screens: Array.from({ length: 12 }, (_, at) => ({
+        id: `s${at}`,
+        title: `Screen ${at}`,
+        width: 340,
+        height: 648,
+        destination: at_(`s${at}`),
+      })),
+      states: [],
+      flows: [],
+    };
+    backend(many, { status: "later" });
+    render(viewer({ screen: "s5" }));
+    await screen.findByText("0 of 3 pictures ready", {}, { timeout: 3000 });
+    screen.getByRole("button", { name: "Show all" });
+  });
+
+  it("opens a screen from the list at the top", async () => {
+    backend();
+    render(viewer());
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: "Screens: All screens" }),
+      { key: "Enter" },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /Card declined/ }),
+    );
+    expect(openScreens()).toEqual(["declined"]);
+  });
+
+  it("runs at most four pages where there are no pictures", async () => {
+    const many = {
+      screens: Array.from({ length: 6 }, (_, at) => ({
+        id: `s${at}`,
+        title: `Screen ${at}`,
+        width: 340,
+        height: 648,
+        destination: at_(`s${at}`),
+      })),
+      states: [],
+      flows: [],
+    };
+    backend(many, { status: "unavailable" });
+    render(viewer());
+    await waitFor(() => expect(pages()).toHaveLength(4));
+  });
+
+  it("searches a large Design and opens what was found", async () => {
+    const many = {
+      screens: Array.from({ length: 40 }, (_, at) => ({
+        id: `s${at}`,
+        title: `Screen ${at}`,
+        width: 340,
+        height: 648,
+        destination: at_(`s${at}`),
+      })),
+      states: [],
+      flows: [],
+    };
+    backend(many);
+    render(viewer());
+    const find = await screen.findByRole("searchbox", {
+      name: "Find a screen",
+    });
+    fireEvent.change(find, { target: { value: "screen 37" } });
+    fireEvent.keyDown(find, { key: "Enter" });
+    expect(openScreens()).toEqual(["s37"]);
+    expect(screen.queryByRole("searchbox")).toBeNull();
   });
 });
 
@@ -106,6 +275,8 @@ function previewBackend(shown: typeof design = design) {
     const { token } = (args ?? {}) as { token?: string };
     if (command === "artifact_design")
       return { status: "ready", design: shown };
+    if (command === "design_picture")
+      return { status: "ready", url: "data:image/png;base64,AAAA" };
     if (command === "open_artifact_preview") {
       if (desktop.removed)
         throw { code: "failed", message: "its File was removed" };
@@ -131,20 +302,13 @@ function previewBackend(shown: typeof design = design) {
   return desktop;
 }
 
-const pages = () =>
-  [...document.querySelectorAll("iframe.design-page")].map((frame) =>
-    frame.getAttribute("src"),
-  );
-
 const wait = (minutes: number) =>
   act(() => vi.advanceTimersByTimeAsync(minutes * MINUTE));
 
 describe("an open DesignViewer", () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    // Frames are drawn only in a view that has a size.
-    for (const side of ["clientWidth", "clientHeight"] as const)
-      vi.spyOn(HTMLElement.prototype, side, "get").mockReturnValue(1000);
+    room();
   });
   afterEach(() => {
     cleanup();
@@ -153,10 +317,11 @@ describe("an open DesignViewer", () => {
   });
 
   const open = async () => {
-    const view = render(<DesignViewer artifactId="a" versionId="v" />);
-    await screen.findByRole("navigation", { name: "Design outline" });
-    fireEvent.click(screen.getByRole("button", { name: "Card declined" }));
-    fireEvent.click(screen.getByRole("radio", { name: "Focus" }));
+    const view = render(viewer());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Card declined" }),
+    );
+    await waitFor(() => expect(pages()).toHaveLength(1));
     return view;
   };
 
@@ -170,12 +335,16 @@ describe("an open DesignViewer", () => {
       })),
       states: [],
     });
-    render(<DesignViewer artifactId="a" versionId="v" />);
-    await screen.findByRole("navigation", { name: "Design outline" });
+    render(viewer());
+    fireEvent.click(await screen.findByRole("button", { name: "Bag" }));
     const address = `${session.origin}/p/${"1".repeat(64)}/pages/pay%20%231.html`;
-    expect(pages()).toEqual([`${address}#Bag`, `${address}#Payment`]);
+    await waitFor(() => expect(pages()).toEqual([`${address}#Bag`]));
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
-    expect(pages()).toEqual([`${address}#Bag`]);
+    expect(
+      document.querySelector(".design-play-stage iframe")!.getAttribute("src"),
+    ).toBe(`${address}#Bag`);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(document.querySelector(".design-play-stage")).toBeNull();
   });
 
   it("keeps its preview past 30 minutes and lets it end once closed", async () => {
@@ -202,9 +371,7 @@ describe("an open DesignViewer", () => {
     expect(pages()).toEqual([
       `${session.origin}/p/${"2".repeat(64)}/index.html#declined`,
     ]);
-    expect(
-      screen.getByRole("combobox", { name: "Screens and states" }).textContent,
-    ).toContain("Card declined");
+    screen.getByRole("button", { name: "Screens: Card declined" });
   });
 
   it("stays closed and says so once its File was removed", async () => {
@@ -223,16 +390,19 @@ describe("an open DesignViewer", () => {
 
   it("drops its pages as soon as the Workspace says their File is gone", async () => {
     const desktop = previewBackend();
-    const viewer = (change: number) => (
-      <WorkspaceChangeProvider value={change}>
-        <DesignViewer artifactId="a" versionId="v" />
-      </WorkspaceChangeProvider>
+    // Inside the reads, which would otherwise say what has changed.
+    const changed = (change: number) => (
+      <TestReads>
+        <WorkspaceChangeProvider value={change}>
+          <DesignViewer artifactId="a" versionId="v" />
+        </WorkspaceChangeProvider>
+      </TestReads>
     );
-    const view = render(viewer(0));
-    await screen.findByRole("navigation", { name: "Design outline" });
-    expect(pages()).not.toEqual([]);
+    const view = render(changed(0));
+    fireEvent.click(await screen.findByRole("button", { name: "Bag" }));
+    await waitFor(() => expect(pages()).not.toEqual([]));
     desktop.removed = true;
-    view.rerender(viewer(1));
+    view.rerender(changed(1));
     await screen.findByText(/no longer available/);
     expect(pages()).toEqual([]);
     expect(desktop.opened).toBe(1);

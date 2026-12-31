@@ -3,12 +3,10 @@ import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import {
   destinationsOf,
   frameSource,
-  initialSelection,
   lanesOf,
   matchDestination,
+  playReducer,
   previousStep,
-  selectionReducer,
-  shownSteps,
 } from "./design-model";
 
 const at = (hash: string) => ({ file: "index.html", query: "", hash });
@@ -50,45 +48,48 @@ const design: ArtifactDesign = {
     },
   ],
 };
-const reduce = selectionReducer(design);
-const start = initialSelection(design);
+const reduce = playReducer(design);
+const play = (from: string | null, flow: string | null = null) =>
+  reduce(null, { type: "play", from, flow })!;
 
-describe("a Design's selection", () => {
-  it("keeps the chosen state through Focus and Overview", () => {
-    let state = reduce(start, { type: "choose", id: "checking" });
-    state = reduce(state, { type: "focus" });
-    state = reduce(state, { type: "overview" });
-    expect(state.selected).toBe("checking");
-  });
-
-  it("shows a state no flow holds beside its screen", () => {
-    const state = reduce(start, { type: "choose", id: "checking" });
-    expect(state.flow).toBeNull();
-    expect(shownSteps(design, state.flow, state.selected)).toEqual([
-      "payment",
-      "checking",
-    ]);
-  });
-
+describe("a played Design", () => {
   it("plays from the flow's start, follows the prototype, goes back and restarts", () => {
-    let state = reduce(start, { type: "play" });
+    let state = play(null);
     expect(state.selected).toBe("bag");
-    state = reduce(state, { type: "reached", id: "payment" });
-    state = reduce(state, { type: "reached", id: "receipt" });
+    state = reduce(state, { type: "reached", id: "payment" })!;
+    state = reduce(state, { type: "reached", id: "receipt" })!;
     expect(previousStep(design, state)).toBe("payment");
-    state = reduce(state, { type: "back" });
+    state = reduce(state, { type: "back" })!;
     expect(state.selected).toBe("payment");
-    state = reduce(state, { type: "restart" });
+    state = reduce(state, { type: "restart" })!;
     expect(state).toMatchObject({ selected: "bag", history: [] });
-    expect(reduce(state, { type: "stop" })).toMatchObject({
-      play: false,
-      focus: true,
-      selected: "bag",
+    expect(reduce(state, { type: "stop" })).toBeNull();
+  });
+
+  it("plays from the screen you are at, in the flow that holds it", () => {
+    expect(play("declined")).toMatchObject({
+      selected: "declined",
+      flow: "failed",
     });
   });
 
-  it("ignores what a still preview reports", () => {
-    expect(reduce(start, { type: "reached", id: "receipt" })).toBe(start);
+  it("offers no step back where a flow shows the screen twice", () => {
+    const twice = {
+      ...design,
+      flows: [
+        {
+          id: "again",
+          title: "Again",
+          steps: ["bag", "payment", "receipt", "payment"],
+        },
+      ],
+    };
+    const state = playReducer(twice)(null, {
+      type: "play",
+      from: "payment",
+      flow: null,
+    })!;
+    expect(previousStep(twice, state)).toBeUndefined();
   });
 });
 

@@ -13,7 +13,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useRead, useWrote } from "@/lib/workspace-reads";
-import { DesignBoard } from "../design/DesignViewer";
+import { DesignBoard } from "../design/canvas/DesignBoard";
 import type { FrameState } from "../design/design-model";
 import { DiscardDialog, NewerDialog } from "./AttemptDialogs";
 import { AttemptStrip } from "./AttemptStrip";
@@ -38,7 +38,6 @@ export function AttemptStage({
   attempt,
   view,
   children,
-  outline,
   ...actions
 }: AttemptActions & {
   attempt: ArtifactAttempt;
@@ -46,7 +45,6 @@ export function AttemptStage({
   view: ArtifactView | null;
   /** The current version's viewer, for a type without a partial preview. */
   children?: ReactNode;
-  outline: boolean;
 }) {
   const detail = useRead(artifactAttemptRead, attempt.id);
   const wrote = useWrote();
@@ -117,7 +115,6 @@ export function AttemptStage({
         <Places
           key={attempt.id}
           detail={detail.value}
-          outline={outline}
           calm={calm}
           strip={calm ? null : strip}
         />
@@ -159,12 +156,10 @@ export function AttemptStage({
 /** Every declared screen in its place, over a preview of those that arrived. */
 function Places({
   detail,
-  outline,
   calm,
   strip,
 }: {
   detail: ArtifactAttemptDetail;
-  outline: boolean;
   calm: boolean;
   strip: ReactNode;
 }) {
@@ -206,9 +201,8 @@ function Places({
         session={preview.session}
         frameStateOf={stateOf}
         frameKeyOf={(id) => preview.screens.get(screenOf(id)) ?? ""}
-        outline={outline}
-        places
-        focused={calm}
+        pictures={null}
+        screen={calm ? detail.design!.screens[0]?.id : undefined}
         incomplete={calm || contents.size === 0}
         playHint={
           calm
