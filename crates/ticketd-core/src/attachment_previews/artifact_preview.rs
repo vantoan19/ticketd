@@ -28,6 +28,11 @@ enum Bundle {
     Zip(LiveZipBundle),
 }
 
+/// A ZIP's fault, said of the File it is in.
+fn named(member: &ArtifactMember, message: &str) -> Error {
+    Error::Attachment(format!("'{}': {message}", member.filename))
+}
+
 /// A preview authorized for one Workspace and one Artifact version.
 pub struct ArtifactHtmlSession {
     workspace: String,
@@ -53,7 +58,7 @@ impl Workspace {
         if file.quarantined || file.purge_state != AttachmentPurgeState::Retained {
             return Err(Error::Artifact(format!(
                 "member '{}' is unavailable: its File was removed",
-                member.name
+                member.known_as()
             )));
         }
         file.locator = artifacts::locator(&member.file_id, &member.payload_id, &member.filename);
@@ -64,8 +69,7 @@ impl Workspace {
 
     fn archive_snapshot(&self, member: &ArtifactMember) -> Result<(PathBuf, File), Error> {
         let target = self.member_target(member)?;
-        open_snapshot(&self.connection, &target)
-            .map_err(|failure| Error::Attachment(failure.message))
+        open_snapshot(&self.connection, &target).map_err(|failure| named(member, &failure.message))
     }
 
     /// The HTML pages of a version, by the path a preview addresses them with.
@@ -80,7 +84,7 @@ impl Workspace {
         };
         let (path, file) = self.archive_snapshot(member)?;
         let (_, pages) = LiveZipBundle::inspect(path, &file)
-            .map_err(|failure| Error::Attachment(failure.message))?;
+            .map_err(|failure| named(member, &failure.message))?;
         Ok(pages.map(|bundle| bundle.pages).unwrap_or_default())
     }
 
@@ -95,7 +99,7 @@ impl Workspace {
         let (bundle, pages, members) = if let Some(member) = primary_archive(&version) {
             let (path, file) = self.archive_snapshot(member)?;
             let (zip, pages) = LiveZipBundle::inspect(path, &file)
-                .map_err(|failure| Error::Attachment(failure.message))?;
+                .map_err(|failure| named(member, &failure.message))?;
             let pages = pages.ok_or_else(|| Error::Artifact(NO_PAGES.into()))?;
             (Bundle::Zip(zip), pages, vec![member.clone()])
         } else {
@@ -209,6 +213,17 @@ impl ArtifactAttemptHtmlSession {
         })
     }
 
+    /// Whether the attempt is still there to preview, in the same Workspace.
+    pub fn ensure_available(&self, workspace: &Workspace) -> Result<(), Error> {
+        if crate::chats::journal::workspace_generation(&workspace.connection)?
+            != self.workspace_generation
+            || workspace.attachment_workspace_id()? != self.workspace
+        {
+            return Err(Error::Attachment(CHANGED_VERSION.into()));
+        }
+        workspace.attempt_files(&self.attempt_id).map(|_| ())
+    }
+
     /// Serialize a nonblocking response write with Discard and with replaced screens.
     pub fn with_delivery<T>(
         &self,
@@ -277,6 +292,15 @@ impl ArtifactHtmlSession {
                 })
             }
         }
+    }
+
+    /// Whether the preview can still serve its version: nothing it reads was removed.
+    pub fn ensure_available(&self, workspace: &Workspace) -> Result<(), Error> {
+        self.check(workspace)?;
+        for (member, _) in &self.members {
+            workspace.member_target(member)?;
+        }
+        Ok(())
     }
 
     /// Serialize a nonblocking response write with File removal, as ADR 0052 does for a

@@ -234,7 +234,7 @@ impl Workspace {
         }
         let names: Vec<_> = missing
             .iter()
-            .map(|member| format!("'{}' ({})", member.name, member.reason))
+            .map(|missing| missing_label(&version.members, missing))
             .collect();
         Err(invalid(format!(
             "version {} is incomplete; unavailable: {}",
@@ -244,13 +244,22 @@ impl Workspace {
     }
 }
 
+/// One unavailable member, as an error lists it.
+pub(super) fn missing_label(members: &[ArtifactMember], missing: &MissingArtifactMember) -> String {
+    let name = members
+        .iter()
+        .find(|member| member.name == missing.name)
+        .map_or(missing.name.as_str(), ArtifactMember::known_as);
+    format!("'{name}' ({})", missing.reason)
+}
+
 pub(super) fn missing_member(member: &ArtifactMember, error: Error) -> MissingArtifactMember {
     let reason = match error {
         Error::Artifact(message) => message,
         other => other.to_string(),
     };
     // `open_member` names the member; the name is already a field here.
-    let prefix = format!("member '{}' is unavailable: ", member.name);
+    let prefix = format!("member '{}' is unavailable: ", member.known_as());
     MissingArtifactMember {
         name: member.name.clone(),
         file_id: member.file_id.clone(),

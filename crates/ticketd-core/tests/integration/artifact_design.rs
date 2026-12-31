@@ -147,3 +147,47 @@ fn a_preview_serves_only_the_files_of_its_own_version() {
             .is_err()
     );
 }
+
+#[test]
+fn a_damaged_zip_is_named_by_its_file() {
+    let (dir, mut workspace) = workspace();
+    let members = [
+        ("prototype", "checkout.zip", "not a zip"),
+        (ARTIFACT_DESIGN_MEMBER, ARTIFACT_DESIGN_MEMBER, LIST),
+    ]
+    .map(|(name, filename, contents)| {
+        let path = dir.path().join(filename);
+        fs::write(&path, contents).unwrap();
+        NewArtifactMember {
+            name: Some(name.into()),
+            role: "part".into(),
+            source: ArtifactSource::Path(path),
+        }
+    });
+    let saved = workspace
+        .save_artifact(
+            "zip",
+            NewArtifact {
+                title: "Checkout flow".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: members.into(),
+                primary: Some("prototype".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+
+    let problem = workspace.artifact_design_problem(&saved).unwrap();
+    let refused = workspace
+        .open_artifact_html_preview(&saved.id, &saved.version.id)
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+    for said in [problem, refused] {
+        assert!(said.contains("checkout.zip"), "{said}");
+        assert!(!said.contains("prototype"), "{said}");
+    }
+}
