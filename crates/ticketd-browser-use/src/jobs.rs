@@ -7,7 +7,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU8, Ordering},
     },
     time::Duration,
 };
@@ -418,9 +418,14 @@ struct Kept {
 #[derive(Clone, Default)]
 struct Pending {
     told: watch::Sender<Option<Told>>,
-    /// The person has yet to answer a question that this request waits for.
-    asking: Arc<AtomicBool>,
+    /// Whether this request waits for a question to the person: [`NOT_ASKING`], [`ASKING`] or [`SAID_ASKED`].
+    asking: Arc<AtomicU8>,
 }
+
+const NOT_ASKING: u8 = 0;
+const ASKING: u8 = 1;
+/// A command has heard that the person hasn't answered, so a yes opens nothing by itself any more.
+const SAID_ASKED: u8 = 2;
 
 enum Found {
     None,
@@ -507,11 +512,17 @@ impl BrowserJobs {
             _ => None,
         };
         let Some(told) = told else {
-            if pending.asking.load(Ordering::Relaxed) {
+            let said = pending.asking.compare_exchange(
+                ASKING,
+                SAID_ASKED,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
+            if matches!(said, Ok(_) | Err(SAID_ASKED)) {
                 return Told::from(Refused::new(
                     "asked",
                     format!(
-                        "The person hasn't answered yet whether you may use this site. Go on with work that doesn't need the page. Read the answer later with `ticketd browser result {asked_as}`. The question ends with your Turn, and a yes after that opens nothing."
+                        "The person hasn't answered yet whether you may use this site. Go on with work that doesn't need the page. Read the answer later with `ticketd browser result {asked_as}`. The question ends with your Turn. A yes from now on opens nothing by itself: when the answer says that the site is allowed, open the page again."
                     ),
                 ))
                 .into();
@@ -750,6 +761,16 @@ impl Registry {
         Ok((answer, true))
     }
 
+    /// Whether the person's yes for this one task still stands.
+    fn has_yes(&self, owner: &Owner, turn: u64, site: &Site) -> bool {
+        self.asked.get(owner).is_some_and(|asked| {
+            let yes = |(known, cell): &(Site, Arc<OnceCell<Verdict>>)| {
+                known == site && cell.get() == Some(&Verdict::ThisTask)
+            };
+            asked.turn == turn && asked.sites.iter().any(yes)
+        })
+    }
+
     /// Text of a page doesn't outlive its browser.
     fn forget_pages(&mut self, owner: &Owner) {
         for kept in self.answers.get(owner).into_iter().flatten() {
@@ -860,7 +881,7 @@ impl Inner {
         self: Arc<Self>,
         permit: Permit,
         action: BrowserAction,
-        asking: &AtomicBool,
+        asking: &AtomicU8,
     ) -> Told {
         let owner = owner(&permit.who);
         let found = match self.find(&permit) {
@@ -1010,7 +1031,7 @@ impl Inner {
         site: &Site,
         purpose: &str,
         job: Option<&Arc<Job>>,
-        asking: &AtomicBool,
+        asking: &AtomicU8,
     ) -> Result<Verdict, Refused> {
         // Nobody is asked for what couldn't be opened after a yes.
         let owner = owner(&permit.who);
@@ -1032,6 +1053,7 @@ impl Inner {
 
         let cell = self.registry().question(&owner, permit.who.turn, site)?;
         let mut allowed = self.setup.allowed.clone();
+        let mut rules = self.setup.allowed.clone();
         let stopped = async {
             if let Some(job) = job {
                 job.over().await;
@@ -1041,31 +1063,44 @@ impl Inner {
             }
             std::future::pending().await
         };
-        let locked = async {
-            while !self.is_locked().await {
+        // What nothing announces: a lock, and a Stop of a browser that this agent opened meanwhile.
+        let refused = async {
+            loop {
+                let refused = self.registry().refuses(&owner, permit.who.turn);
+                if let Err(refused) = refused {
+                    return refused;
+                }
+                if self.is_locked().await {
+                    let end = (permit.who.turn, Ended::Locked);
+                    self.registry().ends.insert(owner.clone(), end);
+                    return Ended::Locked.told();
+                }
                 tokio::time::sleep(LOCK_AGAIN).await;
             }
         };
-        asking.store(true, Ordering::Relaxed);
+        asking.store(ASKING, Ordering::SeqCst);
         let verdict = tokio::select! {
             biased;
             () = permit.ended() => Err(Ended::TurnOver.told()),
             _ = allowed.wait_for(|allowed| !allowed.on) => Err(Refused::new("off", "Browser Use was turned off. Nothing was opened.")),
+            // Allowed for good meanwhile, with the answer to another question or in Settings.
+            _ = rules.wait_for(|allowed| allowed.rule(site).is_some()) => Ok(Verdict::Always),
             why = stopped => Err(why.told()),
-            () = locked => {
-                let end = (permit.who.turn, Ended::Locked);
-                self.registry().ends.insert(owner.clone(), end);
-                Err(Ended::Locked.told())
-            }
+            refused = refused => Err(refused),
             verdict = cell.get_or_try_init(|| {
                 (permit.may_use)(Uuid::new_v4(), site.origin().to_owned(), purpose.to_owned())
             }) => verdict.copied(),
         };
-        asking.store(false, Ordering::Relaxed);
+        let gave_up = asking.swap(NOT_ASKING, Ordering::SeqCst) == SAID_ASKED;
         match verdict? {
             Verdict::No => Err(Refused::new(
                 "not_allowed",
                 "The person said no to this site. Don't ask for it again and don't reach it another way. Tell them what you couldn't check.",
+            )),
+            // The agent may be in the middle of other work with its browser by now.
+            _ if gave_up => Err(Refused::new(
+                "allowed",
+                "The person allows this site. Nothing was opened, because you had gone on meanwhile. Open the page again if you still need it.",
             )),
             yes => Ok(yes),
         }
@@ -1084,6 +1119,10 @@ impl Inner {
         // An allowed site is never asked about.
         self.programs()?;
         if !task.for_task && self.setup.allowed.borrow().rule(&task.site).is_none() {
+            return Err(Ended::NotAllowed.told());
+        }
+        // Turning Browser Use off takes a yes for one task back, also when it is on again by now.
+        if task.for_task && !registry.has_yes(&owner, permit.who.turn, &task.site) {
             return Err(Ended::NotAllowed.told());
         }
         // Somebody who shares the proof may have been faster.

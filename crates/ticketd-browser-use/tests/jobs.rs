@@ -145,6 +145,8 @@ impl Site {
     }
 }
 
+type Then = Box<dyn FnOnce() + Send>;
+
 /// An agent in a Turn that ends when the test says so.
 #[derive(Clone)]
 struct Agent {
@@ -153,6 +155,9 @@ struct Agent {
     /// What the person answers, one question after the other. Without one they don't answer.
     answers: Arc<watch::Sender<Vec<Verdict>>>,
     questions: Arc<AtomicUsize>,
+    /// Runs once, right before the first thing that ticketd does with the right after an answer.
+    after_answer: Arc<Mutex<Option<Then>>>,
+    answered: Arc<AtomicBool>,
 }
 
 impl Agent {
@@ -167,6 +172,8 @@ impl Agent {
             turn: Arc::new(watch::Sender::new(true)),
             answers: Arc::default(),
             questions: Arc::default(),
+            after_answer: Arc::default(),
+            answered: Arc::default(),
         }
     }
 
@@ -186,6 +193,11 @@ impl Asker for Agent {
     }
 
     fn while_allowed<T>(&self, effect: impl FnOnce() -> T) -> Result<T, Refused> {
+        if self.answered.load(Ordering::Relaxed)
+            && let Some(then) = self.after_answer.lock().unwrap().take()
+        {
+            then();
+        }
         let runs = self.turn.borrow();
         if *runs {
             Ok(effect())
@@ -205,6 +217,7 @@ impl Asker for Agent {
         let mut verdict = Verdict::No;
         self.answers
             .send_modify(|answers| verdict = answers.remove(0));
+        self.answered.store(true, Ordering::Relaxed);
         Ok(verdict)
     }
 }
@@ -1205,6 +1218,109 @@ async fn a_stop_counts_for_the_turn_that_only_asked_for_the_status() {
     let again = desk.ask(&next, desk.open("/touch")).await;
     assert_eq!(again.code, Some("stopped"));
     assert_eq!(desk.left(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_yes_after_the_command_heard_asked_opens_nothing_and_is_kept() {
+    let programs = no_browser();
+    let desk = Desk::new(Some(programs.path().to_owned())).await;
+    desk.disallow();
+    let agent = Agent::new("chat", 1);
+    let id = Uuid::new_v4();
+    let waited = desk
+        .jobs
+        .answer(agent.clone(), id, desk.open("/issues/42"))
+        .await;
+    assert_eq!(waited.code, Some("asked"));
+    agent
+        .answers
+        .send_modify(|answers| answers.push(Verdict::ThisTask));
+    let read = desk.ask(&agent, BrowserAction::Result { id }).await;
+    assert_eq!(read.code, Some("allowed"));
+    assert!(read.text.contains("Open the page again"));
+    assert!(desk.views().is_empty());
+    // Nobody is asked again, and this time it opens: only the programs here are none.
+    let again = desk.ask(&agent, desk.open("/issues/42")).await;
+    assert_eq!((again.code, agent.questions()), (Some("no_programs"), 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_ends_when_the_site_is_allowed_elsewhere() {
+    let programs = no_browser();
+    let desk = Desk::new(Some(programs.path().to_owned())).await;
+    desk.disallow();
+    let first = Agent::new("first", 1);
+    let second = Agent::new("second", 1);
+    let always = async {
+        while first.questions() + second.questions() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        desk.allow(&desk.site.origin);
+        first
+            .answers
+            .send_modify(|answers| answers.push(Verdict::Always));
+    };
+    let both = async {
+        tokio::join!(
+            desk.ask(&first, desk.open("/touch")),
+            desk.ask(&second, desk.open("/touch")),
+            always
+        )
+    };
+    let (first, second, ()) = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the second question stayed open");
+    // Both went on to open. Only the programs here are none.
+    assert_eq!([first.code, second.code], [Some("no_programs"); 2]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_ends_when_the_person_stops_the_browser_opened_meanwhile() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let other = Site::start().await;
+    let agent = Agent::new("chat", 1);
+    let elsewhere = BrowserAction::Open {
+        address: other.origin.clone(),
+        purpose: "Read another site".to_owned(),
+        record: None,
+        confirm: false,
+    };
+    let stop = async {
+        while agent.questions() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        desk.ask(&agent, desk.open("/touch")).await;
+        let id = desk.see(|view| view.title == "Touch").await.id;
+        desk.jobs.control(id, Control::Stop).await.unwrap();
+    };
+    let both = async { tokio::join!(desk.ask(&agent, elsewhere), stop).0 };
+    let asked = tokio::time::timeout(Duration::from_secs(20), both)
+        .await
+        .expect("the question stayed open");
+    assert_eq!(asked.code, Some("stopped"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_for_one_task_does_not_survive_off_and_on() {
+    let programs = no_browser();
+    let desk = Desk::new(Some(programs.path().to_owned())).await;
+    desk.disallow();
+    let agent = Agent::new("chat", 1).will_hear(Verdict::ThisTask);
+    let allowed = desk.allowed.clone();
+    // After the yes and before the browser opens.
+    *agent.after_answer.lock().unwrap() = Some(Box::new(move || {
+        // A thread of its own, so that ticketd's workers hear of it while this one waits.
+        let turned = std::thread::spawn(move || {
+            allowed.send_modify(|allowed| allowed.on = false);
+            std::thread::sleep(Duration::from_millis(200));
+            allowed.send_modify(|allowed| allowed.on = true);
+        });
+        turned.join().unwrap();
+    }));
+    let answer = desk.ask(&agent, desk.open("/issues/42")).await;
+    assert_eq!(answer.code, Some("not_allowed"));
+    assert!(desk.views().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

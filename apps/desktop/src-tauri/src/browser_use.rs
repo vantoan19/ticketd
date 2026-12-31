@@ -24,7 +24,8 @@ use ticketd_browser_use::{
 use ticketd_chat_host::{CallerAdmission, HostError, PersonTurn, SiteAnswer};
 use ticketd_connectors::reads::ReadError;
 use ticketd_core::{
-    app_channel::AppReply,
+    Workspace,
+    app_channel::{AppCaller, AppReply},
     browser_use::{BrowserAction, PART, SiteQuestion, Unreadable},
 };
 use tokio::sync::watch;
@@ -74,8 +75,6 @@ struct InTurn {
     turn: PersonTurn,
     /// The hand back that started it.
     handed_back: Option<Uuid>,
-    /// The Step that asked, for the name above a question.
-    step: Option<String>,
     browsers: Arc<AgentBrowsers>,
     chats: Arc<Chats>,
 }
@@ -131,30 +130,30 @@ impl Asker for InTurn {
 }
 
 impl InTurn {
-    /// Who the question names. A sub-agent has its own title where ticketd knows which one asks.
+    /// Who the question names.
     async fn name(&self) -> String {
         let caller = self.caller.caller();
-        let step = self.step.clone();
-        let name = tokio::task::spawn_blocking(move || {
-            let workspace = crate::open_workspace()?;
-            let name = workspace.connector_asker(&caller, step.as_deref())?;
-            // The Chat's own agent has no name of its own there: it is its agent app.
-            if name == UNNAMED && caller.participant_id.is_none() {
-                let harness = workspace.chat(&caller.chat_id)?.harness;
-                return Ok(crate::chat_view::harness_name(&harness).to_owned());
-            }
-            Ok::<_, ticketd_core::Error>(name)
-        })
-        .await;
+        let name =
+            tokio::task::spawn_blocking(move || asker_name(&*crate::open_workspace()?, &caller))
+                .await;
         match name {
             Ok(Ok(name)) => name,
-            _ => UNNAMED.to_owned(),
+            _ => "An agent in this Chat".to_owned(),
         }
     }
 }
 
-/// What `connector_asker` says when it can't tell.
-const UNNAMED: &str = "An agent in this Chat";
+/// The Chat's agent, also when one of its sub-agents asks: they share its browser, so the yes covers all of
+/// them.
+fn asker_name(workspace: &Workspace, caller: &AppCaller) -> Result<String, ticketd_core::Error> {
+    Ok(match &caller.agent_id {
+        Some(agent) => workspace.agent(agent)?.name,
+        // The Chat's own agent has no name of its own: it is its agent app.
+        None => {
+            crate::chat_view::harness_name(&workspace.chat(&caller.chat_id)?.harness).to_owned()
+        }
+    })
+}
 
 /// The words that a connector's question uses for the same troubles.
 fn no_question(error: &ReadError) -> Refused {
@@ -395,7 +394,6 @@ pub(crate) fn part(browsers: Arc<AgentBrowsers>, chats: Arc<Chats>) -> AppPart {
                 caller,
                 turn,
                 handed_back,
-                step: command.step.as_deref().map(str::to_owned),
                 browsers: Arc::clone(&browsers),
                 chats,
             };
@@ -624,5 +622,62 @@ impl AgentBrowsers {
 
     fn viewers(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, watch::Sender<u64>>> {
         self.viewers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ticketd_core::{ChatObservation, ChatOwner, ChatToolState, NewChat};
+
+    use super::*;
+
+    #[test]
+    fn a_question_names_the_chats_agent_also_when_a_sub_agent_asks() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: "/work/chat".into(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let sub_agent = ChatObservation::SubAgentStarted {
+            native_id: "child".into(),
+            parent: None,
+            tool_id: None,
+            turn_id: None,
+            native_run_id: Some("run".into()),
+            background: false,
+            payload: r#"{"description":"Check the login page"}"#.into(),
+        };
+        let asking = ChatObservation::Tool {
+            tool_id: "step".into(),
+            turn_id: None,
+            owner: ChatOwner::SubAgent {
+                native_id: "child".into(),
+            },
+            name: "Bash".into(),
+            input: "ticketd browser open".into(),
+            state: ChatToolState::Running,
+            output: None,
+        };
+        workspace
+            .record_chat_observations(&chat.id, vec![sub_agent, asking])
+            .unwrap();
+        let caller = AppCaller {
+            chat_id: chat.id,
+            participant_id: None,
+            run_id: None,
+            agent_id: None,
+            advice_lead_chat_id: None,
+            turn_id: None,
+        };
+        assert_eq!(asker_name(&workspace, &caller).unwrap(), "Codex");
     }
 }

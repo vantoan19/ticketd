@@ -31,6 +31,10 @@ the rest.
 
 ## What an answer means
 
+- **asked**: the person hasn't answered yet whether you may use the site. Go on
+  with other work and read `ticketd browser result ID` later. A yes by then
+  opens nothing by itself: when the answer says that the site is allowed, open
+  the page again.
 - **sent**: the input or request left. It doesn't prove a save.
 - **held back**: ticketd did not let it through. Read why, then look again.
 - **unclear**: it may or may not have happened. Don't repeat it. Read the result
