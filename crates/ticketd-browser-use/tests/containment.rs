@@ -441,7 +441,7 @@ async fn a_page_reaches_its_site_and_nothing_else() {
     for reason in [
         "other addresses: ",
         "nothing encrypted on, also not to the site",
-        "The site refused the page's live connection",
+        "The site refused a live connection (WebSocket) of the page: /socket-to-the-site (status 404)",
         "no service workers",
     ] {
         assert!(said.contains(reason), "{reason}");

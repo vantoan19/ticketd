@@ -92,7 +92,7 @@ pub(crate) enum Blocked {
     Change,
     /// A socket is open, and what the page says over it stays here.
     OnlyListens,
-    /// The site itself refused a socket.
+    /// The site itself refused a socket, with its path and the answer.
     NoSocket,
     ServiceWorker,
 }
@@ -197,6 +197,13 @@ impl Proxy {
     )]
     pub(crate) fn settle(&self) {
         self.shared.state().lost = false;
+    }
+
+    /// Forgets what was held back so far, so that it counts as new when it happens again.
+    pub(crate) fn forget_refused(&self) {
+        self.shared
+            .report
+            .send_modify(|report| report.refused.clear());
     }
 
     /// Ends everything and waits for nothing: after this returns, no byte more goes to the site.
@@ -396,21 +403,25 @@ impl Shared {
         else {
             return self.refuse(Blocked::Encrypted, site.to_owned());
         };
+        let path = request.uri().path().to_owned();
         let page = hyper::upgrade::on(&mut request);
         let headers = request.headers_mut();
         self.address_to_site(headers, host, "upgrade");
         headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
         // Compressed words can't be read here.
         headers.remove(header::SEC_WEBSOCKET_EXTENSIONS);
-        let answer = self.send(request, None).await;
-        let Some(mut response) =
-            (answer.ok()).filter(|it| it.status() == StatusCode::SWITCHING_PROTOCOLS)
-        else {
-            self.note(Blocked::NoSocket, site.to_owned());
-            return own(
-                StatusCode::BAD_GATEWAY,
-                "ticketd: the site refused the socket",
-            );
+        let mut response = match self.send(request, None).await {
+            Ok(response) if response.status() == StatusCode::SWITCHING_PROTOCOLS => response,
+            refused => {
+                let answer = refused.map_or("no answer".to_owned(), |it| {
+                    format!("status {}", it.status().as_u16())
+                });
+                self.note(Blocked::NoSocket, format!("{path} ({answer})"));
+                return own(
+                    StatusCode::BAD_GATEWAY,
+                    "ticketd: the site refused the socket",
+                );
+            }
         };
         self.note(Blocked::OnlyListens, site.to_owned());
         let site = hyper::upgrade::on(&mut response);
@@ -1167,7 +1178,7 @@ mod tests {
         let report = job.proxy.report().borrow().clone();
         assert_eq!(
             report.refused[1..],
-            [(Blocked::NoSocket, address.to_owned())]
+            [(Blocked::NoSocket, "/live (status 200)".into())]
         );
     }
 

@@ -183,6 +183,8 @@ struct Room {
     source: Source,
     server: Server,
     contract: Option<Contract>,
+    /// The status that the site answered instead of saying whether it has one.
+    unread: Option<u16>,
     proxy: Arc<Proxy>,
     page: Arc<Page>,
     browser: Browser,
@@ -201,6 +203,8 @@ struct Room {
     secrets: BTreeSet<String>,
     /// How many blocked requests the agent has heard of.
     blocked: usize,
+    /// ticketd held back something while the page wasn't the agent's.
+    meanwhile: bool,
     /// The number of the holding that `blocked` and the page's questions are counted for.
     counted: u64,
     _place: OwnedSemaphorePermit,
@@ -658,15 +662,23 @@ impl Job {
                 "This address belongs to ticketd itself. No agent may open it.",
             ));
         }
-        let contract = read_contract(&server).await.map_err(|error| {
-            let why = match error {
-                ContractError::Broken(_) | ContractError::TooLarge => {
-                    format!("The site has a ticketd file, but it can't be used: {error}.")
-                }
-                _ => format!("{error}. Check its server, then open the page again."),
-            };
-            Refused::new("site_unclear", format!("Nothing was opened. {why}"))
-        })?;
+        let (contract, unread) = match read_contract(&server).await {
+            Ok(contract) => (contract, None),
+            // Its pages can still be read.
+            Err(ContractError::Status(status)) => (None, Some(status)),
+            Err(error) => {
+                let why = match error {
+                    ContractError::Broken(_) | ContractError::TooLarge => {
+                        format!("The site has a ticketd file, but it can't be used: {error}.")
+                    }
+                    _ => format!("{error}. Check its server, then open the page again."),
+                };
+                return Err(Refused::new(
+                    "site_unclear",
+                    format!("Nothing was opened. {why}"),
+                ));
+            }
+        };
         let writes = writes(task, contract.as_ref())?;
         let failed = |what: &'static str| {
             move |error: &dyn std::fmt::Display| {
@@ -690,7 +702,7 @@ impl Job {
         .await
         .map_err(|error| match error {
             StartError::Unwanted => self.why().told(),
-            StartError::Refused => windows_refused(&error),
+            StartError::Refused => windows_refused("Nothing was opened", &error),
             error => failed("the browser did not start")(&error),
         })?;
         let watched = tokio::select! {
@@ -714,6 +726,7 @@ impl Job {
             source,
             server,
             contract,
+            unread,
             proxy: Arc::new(proxy),
             page: Arc::new(page),
             browser,
@@ -725,6 +738,7 @@ impl Job {
             numbers: Numbers::default(),
             secrets: BTreeSet::new(),
             blocked: 0,
+            meanwhile: false,
             counted: 0,
             _place: place,
         };
@@ -971,11 +985,13 @@ impl Job {
 }
 
 /// The browser and its driver are told apart only in the log: the person has to allow both.
-fn windows_refused(error: &dyn std::fmt::Display) -> Refused {
+fn windows_refused(so: &str, error: &dyn std::fmt::Display) -> Refused {
     tracing::warn!(%error, "Windows refused a program of the agent's browser");
     Refused::new(
         "browser_failed",
-        "Nothing was opened: Windows didn't let the browser start. A company policy or a virus scanner may block it. Tell the person.",
+        format!(
+            "{so}: Windows didn't let the browser start. A company policy or a virus scanner may block it. Tell the person."
+        ),
     )
 }
 
@@ -1193,7 +1209,8 @@ impl Room {
             if self.counted != number {
                 self.counted = number;
                 self.page.answered();
-                self.blocked = self.proxy.report().borrow().refused.len();
+                self.meanwhile |= self.proxy.report().borrow().refused.len() > self.blocked;
+                self.forget_blocked();
             }
             let gate = Gate::new(self.browser.line())
                 .await
@@ -1212,6 +1229,7 @@ impl Room {
             };
             self.driver = Some((gate, driver, number));
         }
+        let looked = self.looks > 0;
         let Some((gate, driver, number)) = &mut self.driver else {
             return Err(Ended::Failed.told());
         };
@@ -1238,9 +1256,13 @@ impl Room {
                     "The page didn't answer in time, so ticketd closed the browser. Open it again and check what was saved before you go on.",
                 )
             }
+            DriverError::Refused if looked => {
+                job.cut(Ended::Failed);
+                windows_refused("ticketd closed the browser, so check what was saved", &error)
+            }
             DriverError::Refused => {
                 job.cut(Ended::Failed);
-                windows_refused(&error)
+                windows_refused("Nothing was opened", &error)
             }
             error => failed(&error),
         })
@@ -1257,6 +1279,8 @@ impl Room {
         job.change(|state| state.view.purpose = purpose);
         self.page
             .answer_with(if confirm { Answers::Yes } else { Answers::No });
+        // What a page misses is told anew each time it loads.
+        self.forget_blocked();
         let step = vec!["open".to_owned(), address.to_owned()];
         let replies = self.drive(job, permit, &[step], LOADING).await;
         // A lost answer says nothing about the page. ticketd's own line knows what became of it.
@@ -1285,10 +1309,13 @@ impl Room {
             self.page.settle(None, Duration::ZERO).await;
         }
         let look = self.look(job, permit).await?;
-        let build = self.contract.as_ref().map_or_else(
-            || "The site doesn't name its build".to_owned(),
-            |contract| format!("Build {}", contract.build),
-        );
+        let build = match (&self.contract, self.unread) {
+            (Some(contract), _) => format!("Build {}", contract.build),
+            (None, Some(status)) => format!(
+                "The build is unknown, because the site answered with status {status} when ticketd asked for it"
+            ),
+            (None, None) => "The site doesn't name its build".to_owned(),
+        };
         let limits = match (&job.record, job.throwaway) {
             (_, true) => "you may change anything",
             (Some(_), _) => "saving is limited to your one record",
@@ -1779,6 +1806,11 @@ impl Room {
         self.tell(said, look, crate::outline::Shown { text, left_out })
     }
 
+    fn forget_blocked(&mut self) {
+        self.proxy.forget_refused();
+        self.blocked = 0;
+    }
+
     /// What the page asked and what ticketd kept from it since the last answer.
     fn add_events(&mut self, said: &mut String) {
         let (answered, mut unlisted) = self.page.answered();
@@ -1805,6 +1837,9 @@ impl Room {
             said.push_str(&format!(
                 "\nThe page asked or showed {unlisted} more dialogs, which ticketd doesn't list."
             ));
+        }
+        if std::mem::take(&mut self.meanwhile) {
+            said.push_str("\nWhile the page wasn't yours, ticketd held back something that it asked for. If anything is missing, open the page again: the answer then says what.");
         }
         let blocked: Vec<(Blocked, String)> = {
             let report = self.proxy.report();
@@ -1835,7 +1870,7 @@ impl Room {
                 Blocked::Encrypted => format!("ticketd passes nothing encrypted on, also not to the site: {what}."),
                 Blocked::Change => format!("ticketd held back what the page wanted to change or send: {what}. Data that the page asks for in this way is missing."),
                 Blocked::OnlyListens => "The page has a live connection (WebSocket) that only listens: ticketd holds back what the page sends over it. After a change to the code, open the page again.".to_owned(),
-                Blocked::NoSocket => "The site refused the page's live connection (WebSocket), so its scripts may not run. Open the address that the site's server prints when it starts.".to_owned(),
+                Blocked::NoSocket => format!("The site refused a live connection (WebSocket) of the page: {what}. What comes over it is missing. If the development server itself uses it, the page's scripts may not run: open the address that the server prints when it starts."),
                 Blocked::ServiceWorker => format!("ticketd runs no service workers, and blocked the one of {what}."),
             });
         }

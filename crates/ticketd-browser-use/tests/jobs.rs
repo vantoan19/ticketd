@@ -116,10 +116,10 @@ const POLLING: &str = r#"<!doctype html><title>Polling</title><h1>Polling</h1>
 const SAVING: &str = r#"<!doctype html><title>Saving</title><h1>Saving</h1><img src="/never">
 <script>fetch("/armed"); setTimeout(() => fetch("/saved", { method: "POST" }), 200);</script>"#;
 
-/// Loads its data with POST.
+/// Loads its data with POST, after as many milliseconds as its address says.
 const QUERY: &str = r#"<!doctype html><title>Query</title><p id="said">Loading</p>
-<script>fetch("/graphql?token=made-up-token", { method: "POST" })
-  .then((answer) => { said.textContent = answer.ok ? "Loaded" : "No data"; });</script>"#;
+<script>setTimeout(() => fetch("/graphql?token=made-up-token", { method: "POST" })
+  .then((answer) => { said.textContent = answer.ok ? "Loaded" : "No data"; }), location.hash.slice(1));</script>"#;
 
 /// A small site. It keeps the first line of every request.
 struct Site {
@@ -839,11 +839,12 @@ async fn a_browser_that_dies_while_a_wait_waits_for_its_page_is_no_answer() {
         for process in ids.iter().filter_map(|id| system.process(*id)) {
             process.kill();
         }
+        Instant::now()
     };
-    let started = Instant::now();
-    let (waited, ()) = tokio::join!(desk.ask(&agent, wait), dies);
+    let (waited, killed) = tokio::join!(desk.ask(&agent, wait), dies);
     assert_eq!(waited.code, Some("browser_failed"));
-    assert!(started.elapsed() < Duration::from_secs(12));
+    // Long before the wait would have ended by itself.
+    assert!(killed.elapsed() < Duration::from_secs(5));
     assert_eq!(desk.stages(), [Stage::Ended(Ended::Failed)]);
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
@@ -1773,7 +1774,7 @@ async fn a_wait_that_gets_the_page_back_ends_when_it_would_have() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
-async fn a_person_can_save_nothing_where_the_site_has_no_ticketd_file() {
+async fn a_person_reads_that_nothing_can_be_saved_where_the_site_has_no_ticketd_file() {
     let programs = programs();
     let desk = Desk::new(Some(programs)).await;
     desk.site.bare.store(true, Ordering::Relaxed);
@@ -1793,18 +1794,31 @@ async fn an_agent_hears_why_a_page_that_loads_with_post_stays_empty() {
     let desk = Desk::new(Some(programs)).await;
     desk.site.bare.store(true, Ordering::Relaxed);
     let agent = Agent::new("chat", 1);
-    let open = desk.ask(&agent, desk.open("/query")).await;
-    let wait = BrowserAction::Wait {
-        expect: Some("No data".to_owned()),
-        seconds: 5,
-    };
-    let waited = desk.ask(&agent, wait).await;
-    assert_eq!(waited.code, None);
-    let told = [open.text, waited.text].concat();
-    assert!(
-        told.contains("wanted to change or send: POST /graphql."),
-        "{told}"
-    );
+    desk.ask(&agent, desk.open("/query#4000")).await;
+    let id = desk.see(|view| view.title == "Query").await.id;
+    desk.jobs.control(id, Control::TakeOver).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    desk.jobs.control(id, Control::GiveBack).await.unwrap();
+    // Only that there was something: what the page did for a person stays theirs.
+    let back = desk.ask(&agent, snapshot(None)).await.text;
+    assert!(back.contains("held back something"), "{back}");
+    assert!(!back.contains("graphql"), "{back}");
+
+    // Each time the page loads, because each time its data is missing.
+    for _ in 0..2 {
+        let open = desk.ask(&agent, desk.open("/query")).await;
+        let wait = BrowserAction::Wait {
+            expect: Some("No data".to_owned()),
+            seconds: 5,
+        };
+        let waited = desk.ask(&agent, wait).await;
+        assert_eq!(waited.code, None);
+        let told = [open.text, waited.text].concat();
+        assert!(
+            told.contains("wanted to change or send: POST /graphql."),
+            "{told}"
+        );
+    }
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 

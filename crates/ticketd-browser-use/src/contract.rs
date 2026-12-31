@@ -73,12 +73,13 @@ impl fmt::Display for ContractError {
 impl std::error::Error for ContractError {}
 
 /// `None` means the site has no contract, which is normal. Many sites answer an address they don't know with
-/// their sign-in page or an error.
+/// their sign-in page or an error. Only an error of the server itself leaves open whether there is one.
 pub(crate) async fn read_contract(server: &Server) -> Result<Option<Contract>, ContractError> {
     let io = connect(server).await?;
     let body = match get(io, server.site().authority(), FILE).await {
         Ok(Some(body)) => body,
-        Ok(None) | Err(ContractError::Status(_)) => return Ok(None),
+        Ok(None) => return Ok(None),
+        Err(ContractError::Status(status)) if status < 500 => return Ok(None),
         Err(error) => return Err(error),
     };
     #[derive(Deserialize)]
@@ -270,11 +271,15 @@ mod tests {
             ("200 OK", "text/html", "<p>"),
             ("302 Found\r\nlocation: /login", JSON, "{}"),
             ("401 Unauthorized", JSON, "{}"),
-            ("500 Oops", JSON, "{}"),
         ] {
             let server = server(missing.0, missing.1, missing.2).await;
             assert_eq!(read_contract(&server).await, Ok(None), "{missing:?}");
         }
+        let starting = server("503 Starting", JSON, "{}").await;
+        assert_eq!(
+            read_contract(&starting).await,
+            Err(ContractError::Status(503))
+        );
 
         let large = format!(r#"{{"contract":1,"build":"{}"}}"#, "8".repeat(BODY_LIMIT));
         for body in [
