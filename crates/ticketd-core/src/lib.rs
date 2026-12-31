@@ -140,8 +140,8 @@ mod whiteboard_find;
 mod whiteboard_trash;
 mod whiteboards;
 pub use design_messages::{
-    DesignChanges, DesignPurpose, DesignRequest, DesignRequestComment, DesignRequestResult,
-    DesignRequests,
+    DesignChanges, DesignMention, DesignPurpose, DesignRequest, DesignRequestComment,
+    DesignRequestResult, DesignRequests,
 };
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,

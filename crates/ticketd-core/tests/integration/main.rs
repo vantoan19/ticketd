@@ -69,6 +69,7 @@ mod chat_guests;
 mod chats;
 mod context_graph;
 mod current_work;
+mod design_messages;
 mod design_pictures;
 mod device_references;
 mod discussion_continuation;

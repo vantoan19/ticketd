@@ -167,6 +167,14 @@ pub struct DesignRequests {
     pub maker: Option<ArtifactOriginChat>,
 }
 
+/// A message that links to a Design, and the version it meant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignMention {
+    pub chat_id: String,
+    pub message_id: String,
+    pub version_id: String,
+}
+
 /// One record of a Send, as the rule for saving reads it.
 pub(crate) struct Sent {
     pub(crate) request_id: String,
@@ -738,6 +746,28 @@ impl Workspace {
                 maker: workspace.artifact_origin_chat(&artifact.current_version_id)?,
             })
         })
+    }
+
+    /// The messages that link to a Design and are still there, oldest first.
+    pub fn design_mentions(&self, artifact_id: &str) -> Result<Vec<DesignMention>, Error> {
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT d.chat_id, d.message_id, d.version_id FROM design_messages d
+                 JOIN chat_messages m ON m.id = d.message_id
+                 WHERE d.artifact_id = ?1 AND d.purpose = ?2 ORDER BY d.rowid",
+            )?
+            .query_map(
+                params![artifact_id, DesignPurpose::Mention.as_str()],
+                |row| {
+                    Ok(DesignMention {
+                        chat_id: row.get(0)?,
+                        message_id: row.get(1)?,
+                        version_id: row.get(2)?,
+                    })
+                },
+            )?
+            .collect::<Result<_, _>>()?)
     }
 
     /// What the harness is told with a message that was sent from a Design.
