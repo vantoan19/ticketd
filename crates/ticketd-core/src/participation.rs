@@ -419,6 +419,15 @@ impl Workspace {
                     DiscussionHistory::Restored
                 });
             }
+            if let Some(since_restore) =
+                crate::design_messages::sent_here(&workspace.connection, discussion_id)?
+            {
+                return Ok(if since_restore {
+                    DiscussionHistory::Here
+                } else {
+                    DiscussionHistory::Restored
+                });
+            }
             let replied: bool = workspace.connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM discussion_entries
                  WHERE discussion_id = ?1 AND editing_agent IS NOT NULL)",

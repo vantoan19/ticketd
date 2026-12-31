@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 
 use crate::chats::addressing::{ParticipantKey, SettledStatus, settled_statuses, turns_answering};
@@ -218,6 +218,23 @@ fn read_sent(
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Whether the latest request that carries this comment was sent since the Workspace
+/// was last restored; `None` where no request on this computer carries it.
+pub(crate) fn sent_here(conn: &Connection, discussion_id: &str) -> Result<Option<bool>, Error> {
+    let generation: Option<String> = conn
+        .prepare_cached(
+            "SELECT m.generation FROM design_message_comments c
+             JOIN design_messages m ON m.request_id = c.request_id
+             WHERE c.discussion_id = ?1 AND m.message_id IS NOT NULL
+             ORDER BY m.rowid DESC LIMIT 1",
+        )?
+        .query_row([discussion_id], |row| row.get(0))
+        .optional()?;
+    generation
+        .map(|generation| Ok(generation == workspace_generation(conn)?))
+        .transpose()
 }
 
 /// The Sends for `artifact_id` that this turn answers: by its first message or one that

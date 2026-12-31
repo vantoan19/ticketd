@@ -13,9 +13,9 @@ use ticketd_core::app_channel::{self, AppCommand, AppReply, CallerClaims, Sessio
 use ticketd_core::{
     AgentChanges, AgentHarness, AgentRequestState, ArtifactAttempt, ArtifactAttemptState,
     ArtifactRevision, ArtifactSource, ArtifactType, ChangeCheck, ChangeTarget, DesignAnswer,
-    DesignChanges, DesignCommand, DesignOpened, DesignOutcome, DesignRequest, DesignSaved, Error,
-    FileLocator, NewAgentRequest, NewArtifact, NewArtifactMember, NewChat, RunsWith, Workspace,
-    WorkspaceGuard, WorkspaceSession,
+    DesignChanges, DesignCommand, DesignOpened, DesignOutcome, DesignRequest, DesignSaved,
+    DiscussionHistory, Error, FileLocator, NewAgentRequest, NewArtifact, NewArtifactMember,
+    NewChat, RunsWith, Workspace, WorkspaceGuard, WorkspaceSession,
 };
 use ticketd_test_support::chat::{FakeAdapter, Written};
 use ticketd_test_support::workspace::temp_workspace;
@@ -835,6 +835,13 @@ async fn one_send_carries_several_comments_to_one_version_with_a_reply_each() {
     desk.reply("r1", &desk.discussion, "The total is bigger")
         .await
         .unwrap();
+    // The thread is this computer's, though no saved Agent was asked in it.
+    assert_eq!(
+        desk.workspace()
+            .discussion_history(&desk.discussion)
+            .unwrap(),
+        DiscussionHistory::Here
+    );
     desk.reply("r1", &desk.discussion, "The total is bigger")
         .await
         .unwrap();
