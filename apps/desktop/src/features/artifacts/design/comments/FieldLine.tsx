@@ -1,0 +1,26 @@
+/**
+ * The one line above the field. Every ticket that has something to say there
+ * draws it with this, and FieldSlot chooses which one stands.
+ */
+import type { ReactNode } from "react";
+
+export function FieldLine({
+  mark,
+  children,
+  actions,
+}: {
+  /** A harness's mark, an Agent's face or an icon. */
+  mark?: ReactNode;
+  /** The words and their links, in one line. */
+  children: ReactNode;
+  /** At most two, at the end of the line. */
+  actions?: ReactNode;
+}) {
+  return (
+    <div role="status" className="design-line">
+      {mark}
+      <p>{children}</p>
+      {actions && <span>{actions}</span>}
+    </div>
+  );
+}
