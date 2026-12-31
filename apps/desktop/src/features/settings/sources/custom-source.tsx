@@ -8,6 +8,7 @@ import {
 import { useAddCustomSource } from "@/features/settings/sources/use-add-custom-source";
 import { homeRelative, withoutVerbatim } from "@/lib/paths";
 import { type RegisteredExtension } from "@/lib/api/sources";
+import "@/features/settings/settings.css";
 import "@/features/settings/sources/custom-source.css";
 
 /**

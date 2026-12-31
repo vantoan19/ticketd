@@ -467,3 +467,25 @@ it("never reads the whole page with :has() to style something inside it", () => 
     });
   expect(pageWide).toEqual([]);
 });
+
+// `ticketd plugin add` and `ticketd source extension link` ask before Settings
+// has loaded a stylesheet, so what they draw has to bring its own.
+it.each([
+  ["layout/SettingsList.tsx", ["settings-layout.css"]],
+  ["layout/SettingsSection.tsx", ["settings-layout.css"]],
+  [
+    "plugins/PluginFolderContents.tsx",
+    ["settings.css", "custom-source.css", "plugins.css"],
+  ],
+  ["sources/custom-source.tsx", ["settings.css", "custom-source.css"]],
+])("settings/%s imports the styles it uses", (file, sheets) => {
+  const source = readFileSync(
+    join(__dirname, "..", "features", "settings", file),
+    "utf8",
+  );
+  expect(
+    [...source.matchAll(/^import "[^"]*?([\w-]+\.css)";$/gm)].map(
+      ([, sheet]) => sheet,
+    ),
+  ).toEqual(sheets);
+});

@@ -24,6 +24,7 @@ import {
 } from "@/lib/api/plugin-folders";
 import { droppedPlugin } from "./plugin-drop";
 import { PluginFolderReview } from "./PluginFolderContents";
+import "./plugins.css";
 
 type Choice = "bundle" | "folder";
 type Request = { folder: string } | { choice: Choice };

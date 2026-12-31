@@ -36,6 +36,9 @@ import {
   toolGroups,
 } from "./plugin-folder-words";
 import { programCommand } from "./plugin-program-command";
+import "@/features/settings/settings.css";
+import "@/features/settings/sources/custom-source.css";
+import "./plugins.css";
 
 type ComponentLink = {
   name: string;

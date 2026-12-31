@@ -9,6 +9,7 @@ import { ChevronRight } from "@/features/settings/icons";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { IconTile } from "@/components/ui/icon-tile";
+import "./settings-layout.css";
 
 /** A surface of rows divided by hairlines, with an optional `SettingsListFooter`. */
 export function SettingsList({

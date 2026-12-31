@@ -5,6 +5,7 @@ import {
   type DesktopIconName,
 } from "@/components/ui/desktop-icon";
 import { IconTile } from "@/components/ui/icon-tile";
+import "./plugins.css";
 
 /** What a plugin brings, changes or leaves out: one row for each thing. */
 export function PluginParts({ children }: { children: ReactNode }) {
