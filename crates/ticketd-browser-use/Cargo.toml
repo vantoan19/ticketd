@@ -11,6 +11,9 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+desktop-bindings = ["dep:ts-rs"]
+
 # Stands in for the desktop program when a test starts Chromium. It is not shipped.
 [[bin]]
 name = "ticketd-browser-launcher"
@@ -38,9 +41,10 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "
 # The gate speaks WebSocket with the driver on this computer only, so no TLS.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 tracing.workspace = true
+ts-rs = { workspace = true, optional = true }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

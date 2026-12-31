@@ -20,7 +20,7 @@ use crate::{
     holding::{GivenBack, Holder, Holding},
     jobs::{Allowed, BrowserView, Ended, Inner, PageQuestion, Permit, Refused, Stage, Told, Who},
     line::Line,
-    outline::{Changes, Named, Outline},
+    outline::{Changes, Named, Numbers, Outline},
     page::{Answers, Input, Page, Picture, Seen},
     programs::Programs,
     proxy::{Proxy, Writes},
@@ -90,7 +90,8 @@ pub(crate) struct Job {
     gone: watch::Sender<Option<bool>>,
 }
 
-/// Never take the registry's lock before this one.
+/// Never take the registry's lock before this one, and never ask a permit while holding it: a step takes
+/// this lock inside its permit.
 struct State {
     /// Of the Turn that has the browser now.
     permit: Permit,
@@ -154,8 +155,7 @@ struct Room {
     look: Outline,
     /// How many were told to the agent.
     looks: u32,
-    /// Added to the driver's numbers, so that none comes back with another meaning.
-    first: u32,
+    numbers: Numbers,
     /// Every secret seen so far, because a page can repeat one elsewhere.
     secrets: BTreeSet<String>,
     /// How many blocked requests the agent has heard of.
@@ -344,12 +344,14 @@ impl Job {
     /// Gives the page back to its agent. If the agent's Turn is over, only the Turn that a message with the
     /// returned ID starts will get it.
     pub(crate) fn give_back(&self) -> Result<Option<Uuid>, Refused> {
+        // The Turn may have ended a moment ago. Asked without the state's lock, see [`State`].
+        let permit = self.state().permit.clone();
+        let turn_is_over = permit.run(|| ()).is_err();
         let mut state = self.state();
         if self.is_over() {
             return Err(self.why().told());
         }
-        // The Turn may have ended a moment ago.
-        if state.permit.run(|| ()).is_err() {
+        if turn_is_over && state.permit.who.turn == permit.who.turn {
             state.holding.turn_ended();
         }
         let given = state.holding.give_back(Instant::now());
@@ -580,7 +582,7 @@ impl Job {
             driver: None,
             look: Outline::default(),
             looks: 0,
-            first: 0,
+            numbers: Numbers::default(),
             secrets: BTreeSet::new(),
             blocked: 0,
             _place: place,
@@ -773,8 +775,7 @@ impl Job {
             if let Some(ways) = &mut self.state().ways {
                 ways.gate = None;
             }
-            // The next driver counts from one again.
-            room.first = room.look.last_number(room.first).max(room.first);
+            room.numbers.forget();
             room.look = Outline::default();
         }
     }
@@ -1081,7 +1082,7 @@ impl Room {
             Some(Outline::read(
                 result["snapshot"].as_str()?,
                 &named,
-                self.first,
+                &mut self.numbers,
             ))
         });
         let Some(mut outline) = read else {

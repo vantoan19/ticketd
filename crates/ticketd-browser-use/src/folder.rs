@@ -15,7 +15,14 @@ const PREFIX: &str = "job-";
 /// A folder that couldn't be removed. Nothing uses it again, the next sweep tries once more.
 const ASIDE: &str = "set-aside-";
 const LOCK: &str = "lock";
-const TRIES: u32 = 20;
+/// Windows still holds files of a program that has just ended, on a busy computer for some seconds.
+const TRIES: u32 = 100;
+/// After that something else holds one, such as a virus scanner.
+const AGAIN: [Duration; 3] = [
+    Duration::from_secs(10),
+    Duration::from_secs(60),
+    Duration::from_secs(600),
+];
 
 /// Without this, Chromium on a new profile tests whether the Windows password is empty. That is a
 /// real, failed sign-in, and a few of them lock the account on a managed computer. The browser we
@@ -51,9 +58,22 @@ impl JobFolder {
         self.root.join("profile")
     }
 
-    /// Returns whether the folder is gone. One that stays is set aside and never used again.
+    /// Returns whether the folder is gone. One that stays is set aside, never used again, and tried once more
+    /// a little later.
     pub async fn remove(self) -> bool {
-        remove(&self.root, self.lock).await
+        let gone = remove(&self.root, self.lock).await;
+        if !gone && let Some(jobs) = self.root.parent().map(Path::to_owned) {
+            tokio::spawn(async move {
+                for wait in AGAIN {
+                    tokio::time::sleep(wait).await;
+                    if matches!(sweep(&jobs).await, Ok(0)) {
+                        return;
+                    }
+                }
+                tracing::warn!("files of a closed agent browser are left until the next start");
+            });
+        }
+        gone
     }
 }
 
@@ -108,7 +128,7 @@ pub async fn sweep(jobs: &Path) -> io::Result<usize> {
 /// The lock goes last, so that a folder that is only partly removed is still found as free.
 async fn remove(root: &Path, lock: File) -> bool {
     for attempt in 0..TRIES {
-        if empty(root).is_ok() {
+        if empty(root, Some(LOCK)).is_ok() {
             break;
         }
         if attempt + 1 == TRIES {
@@ -128,20 +148,24 @@ async fn remove(root: &Path, lock: File) -> bool {
     gone
 }
 
-/// Everything but the lock file.
-fn empty(root: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(root)? {
+/// Everything but `keep`. A file that can't go yet doesn't save the others: they hold what the page stored.
+fn empty(folder: &Path, keep: Option<&str>) -> io::Result<()> {
+    let mut outcome = Ok(());
+    for entry in fs::read_dir(folder)? {
         let entry = entry?;
-        if entry.file_name() == LOCK {
+        if keep.is_some_and(|keep| entry.file_name() == keep) {
             continue;
         }
-        if entry.file_type()?.is_dir() {
-            fs::remove_dir_all(entry.path())?;
+        let path = entry.path();
+        // A link isn't a folder here, so nothing outside is touched.
+        let gone = if entry.file_type()?.is_dir() {
+            empty(&path, None).and_then(|()| fs::remove_dir(&path))
         } else {
-            fs::remove_file(entry.path())?;
-        }
+            fs::remove_file(&path)
+        };
+        outcome = outcome.and(gone);
     }
-    Ok(())
+    outcome
 }
 
 fn set_aside(root: &Path) {
@@ -176,6 +200,37 @@ mod tests {
         let root = held.root().to_owned();
         assert!(held.remove().await);
         assert!(!root.exists());
+    }
+
+    /// Windows alone refuses to delete a file that somebody has open.
+    #[cfg(windows)]
+    #[tokio::test(start_paused = true)]
+    async fn only_a_held_file_stays_and_it_goes_a_little_later() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let jobs = tempfile::tempdir().unwrap();
+        let folder = JobFolder::create(jobs.path()).unwrap();
+        fs::create_dir(folder.profile().join("Default")).unwrap();
+        let held = folder.profile().join("Default/a.log");
+        fs::write(folder.profile().join("Default/Cookies"), "secret").unwrap();
+        let holder = File::options()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(held)
+            .unwrap();
+
+        assert!(!folder.remove().await);
+
+        let left = |name: &str| {
+            let job = fs::read_dir(jobs.path()).unwrap().next()?;
+            Some(job.unwrap().path().join(name).exists())
+        };
+        assert_eq!(left("profile/Default/Cookies"), Some(false));
+        assert_eq!(left("profile/Default/a.log"), Some(true));
+        drop(holder);
+        tokio::time::sleep(AGAIN[0] + Duration::from_secs(5)).await;
+        assert_eq!(left("lock"), None);
     }
 
     #[test]

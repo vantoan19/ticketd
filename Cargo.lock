@@ -6038,6 +6038,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tracing",
+ "ts-rs",
  "url",
  "uuid",
 ]
@@ -6196,6 +6197,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "ticketd-automation-runner",
+ "ticketd-browser-use",
  "ticketd-chat-host",
  "ticketd-connectors",
  "ticketd-core",

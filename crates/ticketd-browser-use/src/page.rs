@@ -44,6 +44,7 @@ pub struct Question {
 
 /// One thing that a person does on the page. Places are parts of the picture: 0 is its left or upper edge,
 /// 1 the opposite one. `modifiers` adds up 1 for Alt, 2 for Ctrl, 4 for Meta and 8 for Shift.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Input {
@@ -79,6 +80,7 @@ pub enum Input {
     Text { text: String },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MouseAction {
@@ -87,6 +89,7 @@ pub enum MouseAction {
     Move,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MouseButton {
