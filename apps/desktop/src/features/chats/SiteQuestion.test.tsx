@@ -94,7 +94,7 @@ function card(request: typeof withPictures, drafts = new QuestionDrafts()) {
       <Dock request={request} drafts={drafts} onAnswer={answer} />
     </ChatClientContext>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "What it can do" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Look only/ }));
   return Object.assign(answer, { unmount: view.unmount });
 }
 
@@ -123,7 +123,9 @@ test.each([
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   if (!pictures) fireEvent.click(toggle);
   // The two buttons stay as they are.
-  expect(screen.queryByRole("button", { name: /with pictures/ })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /(task|here), with pictures/ }),
+  ).toBeNull();
   const choice = screen.getByRole("button", { name });
   if (by === "mouse") fireEvent.click(choice, { detail: 1 });
   else fireEvent.keyDown(choice, { key: by });
@@ -132,8 +134,16 @@ test.each([
   });
 });
 
+test("the closed card says whether a yes covers pictures", () => {
+  card(withPictures);
+  screen.getByRole("button", { name: "Look only, with pictures" });
+  fireEvent.click(screen.getByRole("switch"));
+  screen.getByRole("button", { name: "Look only" });
+});
+
 test("a question without the choices for pictures has no switch", () => {
   card(question as typeof withPictures);
+  screen.getByRole("button", { name: "Look only" });
   expect(screen.queryByRole("switch")).toBeNull();
 });
 
@@ -151,14 +161,14 @@ test("a question about a site is answered like one about access", () => {
     </ChatClientContext>,
   );
 
-  const what = screen.getByRole("button", { name: "What it can do" });
+  const what = screen.getByRole("button", { name: "Look only" });
   expect(what.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("list")).toBeNull();
   fireEvent.click(what);
   expect(
     screen.getAllByRole("listitem").map((line) => line.textContent),
   ).toEqual([
-    "Look only. It can’t click, type or save.",
+    "It can’t click, type or save.",
     "Everything this Chat’s agent runs shares it.",
   ]);
 

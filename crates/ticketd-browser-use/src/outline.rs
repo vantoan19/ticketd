@@ -2,9 +2,8 @@
 //! nothing said twice.
 
 use std::{
-    cmp::Reverse,
     collections::{BTreeSet, HashMap},
-    fmt::Write as _,
+    ops::Range,
 };
 
 use serde::Deserialize;
@@ -12,7 +11,7 @@ use ticketd_core::browser_use::Reference;
 
 use crate::{
     page::SHORTEST_SECRET,
-    secrets::{hide_in_addresses, names_a_secret},
+    secrets::{names_a_secret, values_in_addresses},
 };
 
 /// What stands in for a value the agent must not read.
@@ -87,6 +86,8 @@ struct Line {
     value: String,
     state: Vec<String>,
     text: String,
+    /// The texts that `text` is made of, as the page has them.
+    parts: Vec<String>,
     control: Option<Reference>,
 }
 
@@ -234,6 +235,7 @@ impl Outline {
                         .cloned()
                         .collect(),
                     text: String::new(),
+                    parts: Vec::new(),
                     control,
                 });
                 read.lines.len() - 1
@@ -280,6 +282,7 @@ impl Outline {
                     line.text.push(' ');
                 }
                 line.text.push_str(text);
+                line.parts.push(text.clone());
                 return;
             }
             Some(line) => line.depth + 1,
@@ -292,6 +295,7 @@ impl Outline {
             value: String::new(),
             state: Vec::new(),
             text: text.to_owned(),
+            parts: vec![text.to_owned()],
             control: None,
         });
     }
@@ -341,12 +345,55 @@ impl Outline {
                 line.value = HIDDEN.to_owned();
             }
         }
+        self.join_split_secrets(secrets);
         // Only now, so that a value is also hidden where the page repeats it above its field.
         for line in &mut self.lines {
             for text in [&mut line.name, &mut line.value, &mut line.text] {
                 *text = hide_secrets(text, secrets);
             }
         }
+    }
+
+    /// A page can split what it shows into texts side by side. Where they hide more when they are put
+    /// together than each alone, they are shown as one.
+    fn join_split_secrets(&mut self, secrets: &BTreeSet<String>) {
+        let plain = |line: &Line| {
+            !line.parts.is_empty()
+                && line.name.is_empty()
+                && line.value.is_empty()
+                && line.control.is_none()
+        };
+        for run in self
+            .lines
+            .chunk_by_mut(|one, next| plain(one) && plain(next))
+        {
+            let parts = || run.iter().flat_map(|line| &line.parts);
+            let alone: String = parts().map(|part| hide_secrets(part, secrets)).collect();
+            let joined: String = parts().map(String::as_str).collect();
+            let together = hide_secrets(&joined, secrets);
+            if together != alone {
+                run.iter_mut().for_each(|line| line.text.clear());
+                run[0].text = together;
+            }
+        }
+        self.drop_empty_parts();
+    }
+
+    /// Whether the control stands inside a frame.
+    pub(crate) fn in_frame(&self, reference: Reference) -> bool {
+        let at = self
+            .lines
+            .iter()
+            .position(|line| line.control == Some(reference));
+        let Some(at) = at else {
+            return false;
+        };
+        let mut depth = self.lines[at].depth;
+        self.lines[..at].iter().rev().any(|line| {
+            let around = line.depth < depth;
+            depth = depth.min(line.depth);
+            around && line.role == "Iframe"
+        })
     }
 
     /// The whole page, or what fits: first what blocks the work, then the controls, then the rest.
@@ -471,43 +518,87 @@ impl Outline {
 
 /// A text without these secrets and without the secret parts of addresses.
 pub(crate) fn hide_secrets(text: &str, secrets: &BTreeSet<String>) -> String {
-    let mut forms: Vec<String> = secrets.iter().flat_map(|secret| forms(secret)).collect();
-    // The longest first: one secret can be a part of another.
-    forms.sort_by_key(|form| Reverse(form.len()));
-    let mut shown = text.to_owned();
-    for form in &forms {
-        if shown.contains(form.as_str()) {
-            shown = shown.replace(form.as_str(), HIDDEN);
-        }
+    let mut shown = String::with_capacity(text.len());
+    let mut from = 0;
+    for hidden in hidden_ranges(text, secrets) {
+        shown.push_str(&text[from..hidden.start]);
+        shown.push_str(HIDDEN);
+        from = hidden.end;
     }
-    hide_in_addresses(&shown)
+    shown.push_str(&text[from..]);
+    shown
 }
 
-/// A secret as it is written, and as an address writes it: with only the letters outside ASCII encoded,
-/// or with `+`, `/` and `=` too, in either case of hexadecimal.
-fn forms(secret: &str) -> Vec<String> {
-    let mut forms = vec![secret.to_owned()];
-    for (signs, upper) in [(false, false), (false, true), (true, false), (true, true)] {
-        let mut form = String::new();
-        for letter in secret.chars() {
-            if letter.is_ascii() && !(signs && "+/=".contains(letter)) {
-                form.push(letter);
-                continue;
+/// Where a text shows these secrets, or a secret part of an address. In their order, and those that
+/// overlap are one.
+pub(crate) fn hidden_ranges(text: &str, secrets: &BTreeSet<String>) -> Vec<Range<usize>> {
+    let mut found = values_in_addresses(text);
+    let bytes = text.as_bytes();
+    for secret in secrets {
+        let Some(&first) = secret.as_bytes().first() else {
+            continue;
+        };
+        for start in 0..bytes.len() {
+            // Nothing else can begin it.
+            if (bytes[start] == first || matches!(bytes[start], b'%' | b'+'))
+                && let Some(length) = written_at(&bytes[start..], secret)
+            {
+                found.push(start..start + length);
             }
-            for byte in letter.encode_utf8(&mut [0; 4]).bytes() {
-                // Writing into a string doesn't fail.
-                let _ = if upper {
-                    write!(form, "%{byte:02X}")
-                } else {
-                    write!(form, "%{byte:02x}")
-                };
-            }
-        }
-        if !forms.contains(&form) {
-            forms.push(form);
         }
     }
-    forms
+    found.sort_by_key(|range| range.start);
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(found.len());
+    for range in found {
+        match merged.last_mut() {
+            Some(last) if range.start < last.end => last.end = last.end.max(range.end),
+            _ => merged.push(range),
+        }
+    }
+    merged
+}
+
+/// How long the secret is where the text begins with it. Each of its letters can stand there as it is,
+/// or as an address writes it: the percent codes of its bytes, and a space also as `+`.
+fn written_at(text: &[u8], secret: &str) -> Option<usize> {
+    // Every length that the letters so far can have: a `%` can be read in two ways.
+    let mut ends = vec![0];
+    for letter in secret.chars() {
+        let mut buffer = [0; 4];
+        let letter = letter.encode_utf8(&mut buffer).as_bytes();
+        let mut next = Vec::new();
+        for at in ends {
+            let rest = &text[at..];
+            if rest.starts_with(letter) {
+                next.push(at + letter.len());
+            }
+            if letter == b" " && rest.starts_with(b"+") {
+                next.push(at + 1);
+            }
+            if is_encoded(rest, letter) {
+                next.push(at + 3 * letter.len());
+            }
+        }
+        if next.is_empty() {
+            return None;
+        }
+        next.sort_unstable();
+        next.dedup();
+        ends = next;
+    }
+    ends.pop()
+}
+
+/// Whether the text begins with the percent codes of these bytes, in either case.
+fn is_encoded(text: &[u8], bytes: &[u8]) -> bool {
+    let digit = |it: u8| char::from(it).to_digit(16);
+    let (codes, _) = text.as_chunks::<3>();
+    codes.len() >= bytes.len()
+        && bytes.iter().zip(codes).all(|(byte, &[sign, high, low])| {
+            sign == b'%'
+                && digit(high) == Some(u32::from(byte >> 4))
+                && digit(low) == Some(u32::from(byte & 15))
+        })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -820,6 +911,48 @@ contentinfo: Build 82"#
         ] {
             assert_eq!(hide_secrets(text, &secrets), "/reset/[hidden]", "{text}");
         }
+    }
+
+    #[test]
+    fn a_secret_is_hidden_however_an_address_encodes_it() {
+        let secrets = BTreeSet::from(["p@ss word".to_owned(), "a%b c".to_owned()]);
+        for text in [
+            "/in/p%40ss+word",
+            "/in/p%40ss%20word",
+            "/in/%70%40ss word",
+            "/in/a%25b+c",
+            "/in/a%b c",
+        ] {
+            assert_eq!(hide_secrets(text, &secrets), "/in/[hidden]", "{text}");
+        }
+        // Two that overlap leave nothing of either.
+        let secrets = BTreeSet::from(["abcd".to_owned(), "cdef".to_owned()]);
+        assert_eq!(hide_secrets("x abcdef y", &secrets), "x [hidden] y");
+    }
+
+    #[test]
+    fn a_secret_in_several_parts_of_a_paragraph_is_hidden() {
+        for page in [
+            // Under a part that takes its text, and each on a line of its own.
+            "- main\n  - StaticText \"/reset?token=\"\n  - StaticText \"abc123\"",
+            "- StaticText \"/reset?token=\"\n- StaticText \"abc123\"",
+            "- StaticText \"made-up-\"\n- mark\n  - StaticText \"Pa\"\n- StaticText \"55\"",
+        ] {
+            let mut outline = read(page, &HashMap::new());
+            outline.hide(&[], &mut BTreeSet::from(["made-up-Pa55".to_owned()]));
+            let shown = outline.show(4096).text;
+            assert!(shown.contains(HIDDEN), "{shown}");
+            for part in ["abc123", "made-up", "55"] {
+                assert!(!shown.contains(part), "{shown}");
+            }
+        }
+        // Parts that hide nothing together stay as they were.
+        let mut outline = read(
+            "- StaticText \"Version\"\n- StaticText \"1\"",
+            &HashMap::new(),
+        );
+        outline.hide(&[], &mut BTreeSet::new());
+        assert_eq!(outline.show(4096).text, "text: Version\ntext: 1");
     }
 
     #[test]

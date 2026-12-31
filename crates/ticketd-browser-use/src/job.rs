@@ -27,7 +27,6 @@ use crate::{
     picture::{Area, LONGEST_SIDE, finish},
     programs::Programs,
     proxy::{Blocked, Proxy, Writes},
-    secrets::hide_in_addresses,
     site::{NoServer, Server, Site, Still},
 };
 
@@ -230,7 +229,7 @@ impl Job {
                     chat: who.chat.clone(),
                     agent: who.agent.clone(),
                     stage: Stage::Queued,
-                    address: hide_in_addresses(&task.address),
+                    address: hide_secrets(&task.address, &BTreeSet::new()),
                     title: String::new(),
                     build: None,
                     purpose: task.purpose.clone(),
@@ -1378,7 +1377,7 @@ impl Room {
                 "ticketd held the picture back: it could not tell for sure where the page shows passwords or other secrets, for example because it keeps moving. Try again in a moment. If it stays like this, tell the person that you did not check how the page looks.",
             )
         };
-        let control = match part {
+        let mut control = match part {
             None => None,
             Some(part) => Some(self.boxed(job, permit, part).await?),
         };
@@ -1431,11 +1430,17 @@ impl Room {
             let after = within(self.page.places(&mut self.secrets))
                 .await
                 .ok_or_else(held_back)?;
-            if before == after && before.view == view {
+            // The driver measured the control before the picture. It counts only when it is still there.
+            let again = match part {
+                None => None,
+                Some(part) => Some(self.boxed(job, permit, part).await?),
+            };
+            if again == control && before == after && before.view == view {
                 let of = if scale == 2 { cut } else { whole };
                 steady = Some((shot, of, cut, after));
                 break;
             }
+            control = again;
         }
         let (shot, of, cut, places) = steady.ok_or_else(held_back)?;
         // Of the page in the picture, not of one that comes while it is being written.
@@ -1508,6 +1513,13 @@ impl Room {
             )
         };
         let control = self.look.control(part).ok_or_else(gone)?;
+        // The driver measures from the frame's own corner.
+        if self.look.in_frame(part) {
+            return Err(Refused::new(
+                "held_back",
+                "A control inside a frame can't be pictured by itself. Take the picture of the whole view with `ticketd browser screenshot`.",
+            ));
+        }
         let name = format!(
             "{} {:?} [{part}]",
             control.role,
@@ -1747,7 +1759,7 @@ impl Room {
 
 /// A page's address as it is told, also in ticketd's own sentences. A page can make it as long as it likes.
 fn shown_address(address: &str) -> String {
-    short(&hide_in_addresses(address), 500)
+    short(&hide_secrets(address, &BTreeSet::new()), 500)
 }
 
 /// One line of at most `limit` bytes.

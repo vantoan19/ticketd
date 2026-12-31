@@ -1,6 +1,6 @@
 //! What an agent must not read, recognized by its name.
 
-use crate::outline::HIDDEN;
+use std::ops::Range;
 
 /// Sure signs, wherever they stand in a name.
 const PARTS: [&str; 14] = [
@@ -65,13 +65,12 @@ pub(crate) fn names_a_secret(name: &str) -> bool {
     is_one_of(&words(name), &WORDS)
 }
 
-/// Hides the secret values in every address inside a text, such as `?token=…`.
-pub(crate) fn hide_in_addresses(text: &str) -> String {
-    let mut shown = String::with_capacity(text.len());
+/// Where the secret values stand in the addresses inside a text, such as after `?token=`.
+pub(crate) fn values_in_addresses(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find(['?', '&', '#', ';']) {
-        let (before, after) = rest.split_at(start + 1);
-        shown.push_str(before);
+        let after = &rest[start + 1..];
         rest = after;
         let Some(equals) = after.find(|c: char| !c.is_alphanumeric() && !"-_.[]%".contains(c))
         else {
@@ -86,21 +85,22 @@ pub(crate) fn hide_in_addresses(text: &str) -> String {
             let end = value
                 .find(|c: char| c.is_whitespace() || "&#;\"'<>)".contains(c))
                 .unwrap_or(value.len());
-            shown.push_str(name);
-            shown.push('=');
             if end > 0 {
-                shown.push_str(HIDDEN);
+                let at = text.len() - value.len();
+                found.push(at..at + end);
             }
             rest = &value[end..];
         }
     }
-    shown.push_str(rest);
-    shown
+    found
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
+    use crate::outline::hide_secrets;
 
     #[test]
     fn a_secret_is_recognized_by_its_name_and_a_postal_code_is_none() {
@@ -154,7 +154,7 @@ mod tests {
             ),
             ("a?", "a?"),
         ] {
-            assert_eq!(hide_in_addresses(text), shown);
+            assert_eq!(hide_secrets(text, &BTreeSet::new()), shown);
         }
     }
 }

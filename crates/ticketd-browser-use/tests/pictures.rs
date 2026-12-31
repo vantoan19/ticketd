@@ -67,9 +67,30 @@ new ResizeObserver((all) => { if (all[0].contentRect.width !== innerWidth) { n++
         "/moving" => r#"<!doctype html><title>Moving</title><input type="password" value="made-up-Pa55" style="position:absolute;top:20px">
 <script>let at = 0; setInterval(() => document.querySelector("input").style.left = (at = (at + 7) % 900) + "px", 5)</script>"#
             .to_owned(),
+        // What is drawn in the browser's own trees: a text area, a list, a placeholder. The password
+        // makes the two values known.
+        "/drawn" => format!(
+            r#"<!doctype html><title>Drawn</title>{FIELD_STYLE}<input type="password" value="made-up-Pa55" style="top:20px">
+<textarea aria-label="Notes" style="top:70px">curl /reset?token=abc123</textarea>
+<select aria-label="Choice" style="top:120px"><option>made-up-Pa55</option></select>
+<input aria-label="Search" placeholder="made-up-Pa55" style="top:170px">"#
+        ),
+        // One secret in several text nodes.
+        "/split" => format!(
+            r#"<!doctype html><title>Split</title>{FIELD_STYLE}<input type="password" value="made-up-Pa55" style="top:20px">
+<div style="top:170px">Oak</div><a href="/rows" style="top:70px"></a><div style="top:120px">made-<b>up-</b><wbr>Pa55</div>
+<script>document.querySelector("a").append("/reset?token=", "abc123")</script>"#
+        ),
+        "/walking" => r#"<!doctype html><title>Walking</title><button style="position:absolute;top:100px">Go</button>
+<script>setInterval(() => document.querySelector("button").style.left = (performance.now() / 20) % 900 + "px", 5)</script>"#
+            .to_owned(),
         _ => return None,
     })
 }
+
+/// Fields and lines, 50 pixels apart, on a yellow ground.
+const FIELD_STYLE: &str = r#"<style>body{margin:0;font:16px/30px monospace}
+input,textarea,select,div,a{position:absolute;left:20px;width:300px;height:30px;margin:0;padding:0;border:0;background:rgb(255,230,0);font:16px/30px monospace;white-space:nowrap;overflow:hidden}</style>"#;
 
 async fn serve() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -297,6 +318,46 @@ async fn secrets_are_black_and_the_rest_is_as_drawn() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_fields_and_lists_and_split_texts_show_is_black() {
+    let Some(desk) = Desk::new().await else {
+        return;
+    };
+    for (path, black) in [
+        ("/drawn", [(24, 76), (30, 134), (24, 184)].as_slice()),
+        // The value in the link's address, a text of its own, and the known secret in three.
+        ("/split", &[(150, 84), (190, 84), (24, 134), (100, 134)]),
+    ] {
+        desk.open(path).await;
+        let picture = Image::read(&file(&desk.ask(screenshot(None, 1)).await));
+        for &(x, y) in black {
+            assert_eq!(picture.at(x, y), BLACK, "{path} at {x}, {y}");
+        }
+    }
+    let picture = Image::read(&file(&desk.ask(screenshot(None, 1)).await));
+    assert_eq!(picture.at(24, 184), BEHIND, "a harmless line");
+    desk.close().await;
+}
+
+/// The driver measures a control in a frame from the frame's corner, and a moving one only once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_control_that_cannot_be_placed_is_not_pictured() {
+    let Some(desk) = Desk::new().await else {
+        return;
+    };
+    for (path, line) in [
+        ("/framed", "textbox \"Title\""),
+        ("/walking", "button \"Go\""),
+    ] {
+        let open = desk.open(path).await;
+        let control = reference(&open, line);
+        let answer = desk.ask(screenshot(Some(control), 1)).await;
+        assert_eq!(answer.code, Some("held_back"), "{path}");
+    }
+    assert_eq!(desk.files(), 0);
+    desk.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_field_that_keeps_moving_holds_the_picture_back() {
     let Some(desk) = Desk::new().await else {
         return;
@@ -347,6 +408,11 @@ async fn one_control_at_both_scales_and_neither_the_page_nor_the_person_notices(
     let picture = Image::read(&file(&desk.ask(screenshot(Some(row), 2)).await));
     assert_eq!((picture.width, picture.height), (632, 92));
     assert_eq!(picture.at(24, 28), BEHIND);
+    let row = reference(&open, "textbox \"API key\"");
+    let picture = Image::read(&file(&desk.ask(screenshot(Some(row), 2)).await));
+    assert_eq!((picture.width, picture.height), (632, 92));
+    assert_eq!(picture.at(24, 28), BLACK);
+    assert_ne!(picture.at(24, 6), BLACK, "above the field");
 
     let outside = desk.ask(screenshot(Some(below), 1)).await;
     assert_eq!(outside.code, Some("held_back"));

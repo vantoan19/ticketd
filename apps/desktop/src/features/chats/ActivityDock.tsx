@@ -658,9 +658,17 @@ function Request({
         )}
         {request.browser_site && (
           <div className="chat-request-command">
-            <Disclosure label="What it can do" variant="caption">
+            {/* The closed card says what a yes covers, in the words of Settings. */}
+            <Disclosure
+              label={
+                offersPictures && pictures
+                  ? "Look only, with pictures"
+                  : "Look only"
+              }
+              variant="caption"
+            >
               <ul className="flex flex-col gap-2 text-ui">
-                <li>Look only. It can’t click, type or save.</li>
+                <li>It can’t click, type or save.</li>
                 {offersPictures && (
                   <li>
                     <label className="flex items-center gap-2">

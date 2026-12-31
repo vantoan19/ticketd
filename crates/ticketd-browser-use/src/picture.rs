@@ -1,14 +1,14 @@
 //! A picture of the page for its agent. ticketd takes it on its own session, blacks out in the pixels
 //! what the reading would hide, and holds it back when it can't tell where that is. The page isn't changed.
 
-use std::{collections::BTreeSet, io::Cursor};
+use std::{collections::BTreeSet, io::Cursor, ops::Range};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
 use crate::{
     line::LineError,
-    outline::hide_secrets,
+    outline::hidden_ranges,
     page::{Page, SHORTEST_SECRET, secret_fields},
     secrets::names_a_secret,
 };
@@ -119,14 +119,16 @@ impl Page {
                 )
                 .await?;
             // The same two rules as the reading: by what the field is, and by what its name says.
-            let mut found = Vec::new();
+            let mut found = BTreeSet::new();
             for (node, value) in secret_fields(&snapshot) {
-                found.push(node);
+                found.insert(node);
                 if value.chars().count() >= SHORTEST_SECRET {
                     secrets.insert(value);
                 }
             }
-            for node in may_hold_a_value(&snapshot) {
+            // What these draw is in the browser's own trees, which the snapshot leaves out.
+            let mut drawn = Vec::new();
+            for (node, placeholder) in may_hold_a_value(&snapshot) {
                 let field = self
                     .call(
                         session,
@@ -135,30 +137,30 @@ impl Page {
                     )
                     .await?;
                 let word = |of: &str| field["nodes"][0][of]["value"].as_str().unwrap_or_default();
-                let value = word("value");
-                if !value.is_empty() && names_a_secret(word("name")) {
-                    found.push(node);
+                let (name, value) = (word("name"), word("value"));
+                if !value.is_empty() && names_a_secret(name) {
+                    found.insert(node);
                     if value.chars().count() >= SHORTEST_SECRET {
                         secrets.insert(value.to_owned());
                     }
                 }
+                drawn.push((node, [name.to_owned(), value.to_owned(), placeholder]));
             }
-            fields.push(found);
+            fields.push((found, drawn));
             snapshots.push(snapshot);
         }
         let mut areas = Vec::new();
-        for ((session, snapshot), fields) in sessions.iter().zip(&snapshots).zip(fields) {
+        for ((session, snapshot), (mut found, drawn)) in sessions.iter().zip(&snapshots).zip(fields)
+        {
             // Only now, when every secret is known.
-            let nodes: BTreeSet<i64> = shown(snapshot)
-                .filter(|it| {
-                    fields.contains(&it.node)
-                        || it
-                            .texts
-                            .iter()
-                            .any(|text| hide_secrets(text, secrets) != *text)
-                })
-                .map(|it| it.node)
-                .collect();
+            let hides = |text: &String| !hidden_ranges(text, secrets).is_empty();
+            found.extend(
+                drawn
+                    .iter()
+                    .filter(|(_, texts)| texts.iter().any(hides))
+                    .map(|(node, _)| *node),
+            );
+            let nodes = showing_secrets(snapshot, &found, secrets);
             // Its places would have to be calculated into the page's.
             if session != &sessions[0] && !nodes.is_empty() {
                 return Err(LineError::Refused(
@@ -239,29 +241,71 @@ fn of_node(list_of: &Value, node: usize) -> &Value {
     at.map_or(&Value::Null, |at| &list_of["value"][at])
 }
 
-/// Every node that takes room on the page. One without is not drawn.
-fn shown(snapshot: &Value) -> impl Iterator<Item = Shown<'_>> {
-    list(&snapshot["documents"]).flat_map(move |document| {
-        let (nodes, layout) = (&document["nodes"], &document["layout"]);
-        list(&layout["nodeIndex"])
-            .enumerate()
-            .filter_map(move |(at, index)| {
-                let size = |side: usize| layout["bounds"][at][side].as_f64().unwrap_or(0.0);
-                if size(2) <= 0.0 || size(3) <= 0.0 {
-                    return None;
-                }
-                let index = usize::try_from(index.as_u64()?).ok()?;
-                Some(Shown {
-                    node: nodes["backendNodeId"][index].as_i64()?,
-                    // As drawn, which can be in capitals, as written, and what a person typed.
-                    texts: [
-                        word(snapshot, &layout["text"][at]),
-                        word(snapshot, &nodes["nodeValue"][index]),
-                        word(snapshot, of_node(&nodes["inputValue"], index)),
-                    ],
-                })
+/// Every node of a document that takes room on the page. One without is not drawn.
+fn shown<'a>(snapshot: &'a Value, document: &'a Value) -> impl Iterator<Item = Shown<'a>> {
+    let (nodes, layout) = (&document["nodes"], &document["layout"]);
+    list(&layout["nodeIndex"])
+        .enumerate()
+        .filter_map(move |(at, index)| {
+            let size = |side: usize| layout["bounds"][at][side].as_f64().unwrap_or(0.0);
+            if size(2) <= 0.0 || size(3) <= 0.0 {
+                return None;
+            }
+            let index = usize::try_from(index.as_u64()?).ok()?;
+            Some(Shown {
+                node: nodes["backendNodeId"][index].as_i64()?,
+                // As drawn, which can be in capitals, as written, and what a person typed.
+                texts: [
+                    word(snapshot, &layout["text"][at]),
+                    word(snapshot, &nodes["nodeValue"][index]),
+                    word(snapshot, of_node(&nodes["inputValue"], index)),
+                ],
             })
-    })
+        })
+}
+
+/// The shown nodes that are `found`, or whose text shows a secret, alone or together with the texts
+/// around it.
+fn showing_secrets(
+    snapshot: &Value,
+    found: &BTreeSet<i64>,
+    secrets: &BTreeSet<String>,
+) -> BTreeSet<i64> {
+    let mut nodes = BTreeSet::new();
+    for document in list(&snapshot["documents"]) {
+        let shown: Vec<Shown> = shown(snapshot, document).collect();
+        nodes.extend(
+            shown
+                .iter()
+                .filter(|it| {
+                    found.contains(&it.node)
+                        || it
+                            .texts
+                            .iter()
+                            .any(|text| !hidden_ranges(text, secrets).is_empty())
+                })
+                .map(|it| it.node),
+        );
+        // A page can split a secret into several texts.
+        for kind in 0..3 {
+            let mut joined = String::new();
+            let spans: Vec<(Range<usize>, i64)> = shown
+                .iter()
+                .map(|it| {
+                    let start = joined.len();
+                    joined.push_str(it.texts[kind]);
+                    (start..joined.len(), it.node)
+                })
+                .collect();
+            for hidden in hidden_ranges(&joined, secrets) {
+                let touched = spans.iter().filter(|(span, _)| {
+                    !span.is_empty() && span.start < hidden.end && hidden.start < span.end
+                });
+                nodes.extend(touched.map(|(_, node)| *node));
+            }
+        }
+    }
+    nodes
 }
 
 /// The roles that have a value beside their name. A page can give thousands of elements another one.
@@ -277,8 +321,9 @@ const WITH_A_VALUE: [&str; 9] = [
     "textbox",
 ];
 
-/// Fields, lists, and elements that say they are one. Only these have a value beside their name.
-fn may_hold_a_value(snapshot: &Value) -> Vec<i64> {
+/// Fields, lists, and elements that say they are one, each with its placeholder. Only these have a value
+/// beside their name.
+fn may_hold_a_value(snapshot: &Value) -> Vec<(i64, String)> {
     let mut found = Vec::new();
     for document in list(&snapshot["documents"]) {
         let nodes = &document["nodes"];
@@ -295,7 +340,13 @@ fn may_hold_a_value(snapshot: &Value) -> Vec<i64> {
             if (typed || control)
                 && let Some(node) = node.as_i64()
             {
-                found.push(node);
+                let placeholder = attributes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .find(|[name, _]| *name == "placeholder")
+                    .map_or("", |[_, value]| value);
+                found.push((node, placeholder.to_owned()));
             }
         }
     }
