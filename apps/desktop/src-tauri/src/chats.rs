@@ -1666,6 +1666,16 @@ impl Chats {
     }
 }
 
+/// The permission `harness` starts a new Chat with: it asks, or keeps the person's own
+/// settings, and never grants more.
+fn asking_permission(harness: &str) -> Option<String> {
+    ticketd_core::harnesses::descriptor(harness)?
+        .permissions
+        .iter()
+        .find(|choice| choice.is_default)
+        .map(|choice| choice.id.to_owned())
+}
+
 fn recorded_start_settings(recorded: Option<&str>) -> StartSettings {
     let Some(value) = recorded.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
     else {
@@ -3116,6 +3126,7 @@ impl Chats {
             .collect();
         // The sub-agents too: a row names the one that asks for approval.
         let mut tracker = Tracker::from_snapshot(&snapshot.items, &snapshot.sub_agents)
+            .with_turn_harnesses(&snapshot.turn_harnesses)
             .with_background_tasks(&snapshot.background_tasks);
         // A long turn's own record can lie outside the window; the row still says it.
         let turn = workspace.chat_latest_turn(chat_id)?;
@@ -4952,6 +4963,8 @@ impl Chats {
             first: String,
             source: Chat,
             target: ticketd_core::ChatBranchTarget,
+            on: ticketd_core::ChatBranchHome,
+            effective_settings: Option<String>,
             worktree_id: Option<uuid::Uuid>,
             all_attachments: Vec<ChatAttachmentContent>,
             new_chat: NewChat,
@@ -4968,6 +4981,8 @@ impl Chats {
             first,
             source,
             target,
+            on,
+            effective_settings,
             worktree_id,
             all_attachments,
             new_chat,
@@ -5040,30 +5055,46 @@ impl Chats {
             drop(workspace);
             let attachment_title = all_attachments.first().map(|file| file.name().to_owned());
             let first_line = chat_view::first_line_of(&input.message).or(attachment_title);
+            // The new Chat runs where the work it continues ran.
+            let on = match &target {
+                ticketd_core::ChatBranchTarget::NewSession { on }
+                | ticketd_core::ChatBranchTarget::Fork { on, .. } => on.clone(),
+            };
             let new_chat = NewChat {
                 title: first_line
                     .as_deref()
                     .map(|line| chat_view::cut_at_word(line, chat_view::TITLE_LIMIT)),
-                harness: source.harness.clone(),
+                harness: on.harness.clone(),
                 execution_folder: source.execution_folder.clone(),
                 folder_managed: source.folder_managed,
                 links: merged_links,
             };
-            let recorded = recorded_start_settings(source.effective_settings.as_deref());
-            let model_changed = input.model.is_some() && input.model != recorded.model;
+            // The Chat's recorded settings, and what the composer shows, are those of the
+            // Harness it is on now.
+            let same_harness = on.harness == source.harness;
+            let effective_settings = source.effective_settings.clone().filter(|_| same_harness);
+            let recorded = recorded_start_settings(effective_settings.as_deref());
+            let asking = (!same_harness)
+                .then(|| asking_permission(&on.harness))
+                .flatten();
+            let model = input.model.filter(|_| same_harness);
+            let model_changed = model.is_some() && model != recorded.model;
             let picks = StartSettings {
-                model: input.model.or(recorded.model),
-                effort: input
-                    .effort
-                    .or(if model_changed { None } else { recorded.effort }),
-                permission: input.permission.or(recorded.permission),
+                model: model.or(recorded.model),
+                effort: input.effort.filter(|_| same_harness).or(if model_changed {
+                    None
+                } else {
+                    recorded.effort
+                }),
+                permission: input
+                    .permission
+                    .filter(|_| same_harness)
+                    .or(recorded.permission)
+                    .or(asking),
                 ..StartSettings::default()
             };
-            let served = |adapter: &Arc<dyn HarnessAdapter>| adapter.harness().key.as_str();
-            if !chats.adapters.iter().any(|a| served(a) == source.harness) {
-                return Err(failed(chats.unavailable(&source.harness)));
-            }
-            host.check_attachment_input(&source.harness, &all_attachments)?;
+            chats.check_agent_app(&on.harness)?;
+            host.check_attachment_input(&on.harness, &all_attachments)?;
             chats.check_new_chat_generation(generation)?;
             Ok(BranchPrepared {
                 host,
@@ -5071,6 +5102,8 @@ impl Chats {
                 first,
                 source,
                 target,
+                on,
+                effective_settings,
                 worktree_id,
                 all_attachments,
                 new_chat,
@@ -5083,24 +5116,23 @@ impl Chats {
         .await
         .map_err(|error| failed(error.to_string()))??;
         let forked_session = match target {
-            ticketd_core::ChatBranchTarget::NewSession => None,
-            ticketd_core::ChatBranchTarget::Fork { session, up_to } => Some(
+            ticketd_core::ChatBranchTarget::NewSession { .. } => None,
+            ticketd_core::ChatBranchTarget::Fork { session, up_to, .. } => Some(
                 host.branch_session(ticketd_chat_host::BranchSessionRequest {
-                    harness: source.harness.clone(),
-                    codex_account: source.codex_account.clone(),
+                    harness: on.harness.clone(),
+                    codex_account: on.codex_account.clone(),
                     working_directory: PathBuf::from(&source.execution_folder),
                     source_session: ticketd_chat_host::NativeSessionId::new(session),
                     up_to,
                     settings: picks.clone(),
-                    recorded_settings: source.effective_settings.clone(),
+                    recorded_settings: effective_settings.clone(),
                 })
                 .await
                 .map_err(ChatFailure::from)?,
             ),
         };
         let chats = Arc::clone(self);
-        let effective_settings = source.effective_settings.clone();
-        let codex_account = source.codex_account.clone();
+        let codex_account = on.codex_account;
         let source_chat_id = source.id.clone();
         let source_message_id = message_id.clone();
         let first_for_create = first.clone();
@@ -5200,6 +5232,7 @@ impl Chats {
             let history_start = attached.snapshot.items.first().map(ChatItem::position);
             let mut tracker =
                 Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents)
+                    .with_turn_harnesses(&attached.snapshot.turn_harnesses)
                     .with_background_tasks(&attached.snapshot.background_tasks);
             let mut chat = attached.snapshot.chat;
             let mut workspace = chats.workspace();
@@ -5617,10 +5650,10 @@ impl Chats {
         loop {
             let (chats, chat_copy) = (Arc::clone(self), chat.clone());
             let read = blocking(move || -> Outcome<_> {
-                let tools = chats
-                    .workspace()?
-                    .chat_sub_agent_tools_before(&chat_copy.id, before)?;
-                Ok(OlderSteps::read(tools, &chat_copy))
+                let workspace = chats.workspace()?;
+                let tools = workspace.chat_sub_agent_tools_before(&chat_copy.id, before)?;
+                let harnesses = workspace.chat_turn_harnesses(&chat_copy.id)?;
+                Ok(OlderSteps::read(tools, &chat_copy, &harnesses))
             });
             match read.await {
                 Ok(Ok(steps)) => {
@@ -6909,7 +6942,11 @@ impl Chats {
             .into_iter()
             .find(|task| task.id == task_id)
             .ok_or_else(|| stale("This background task no longer exists."))?;
-        Ok((task, chat.harness))
+        let harness = workspace
+            .chat_turn_harnesses(chat_id)?
+            .of(task.turn_id.as_deref(), task.position, &chat.harness)
+            .to_owned();
+        Ok((task, harness))
     }
 
     /// One read of a task's log: the text ticketd stored, or for a Claude Code task that
@@ -7825,14 +7862,20 @@ impl Chats {
                 .into());
             };
             let chat = workspace.chat(chat_id)?;
+            let harnesses = workspace.chat_turn_harnesses(chat_id)?;
             if tool.name == ticketd_chat_host::records::FILES_RECORD_NAME {
                 workspace
                     .chat_steps_for_report(chat_id, &tool)?
                     .iter()
-                    .flat_map(|step| ticketd_chat_host::read_tool_patches(&chat.harness, step))
+                    .flat_map(|step| {
+                        let harness =
+                            harnesses.of(step.turn_id.as_deref(), step.position, &chat.harness);
+                        ticketd_chat_host::read_tool_patches(harness, step)
+                    })
                     .collect()
             } else {
-                ticketd_chat_host::read_tool_patches(&chat.harness, &tool)
+                let harness = harnesses.of(tool.turn_id.as_deref(), tool.position, &chat.harness);
+                ticketd_chat_host::read_tool_patches(harness, &tool)
             }
         } else {
             Vec::new()

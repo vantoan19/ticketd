@@ -139,6 +139,8 @@ impl Fixture {
                     turn_id: turn.into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: format!("attempt-{}", request.id),
@@ -1675,6 +1677,8 @@ fn a_published_answer_is_readable_at_the_source_until_the_chat_moves_on() {
                 turn_id: "turn-2".into(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             },
             ChatObservation::TurnEnded {
                 turn_id: "turn-2".into(),

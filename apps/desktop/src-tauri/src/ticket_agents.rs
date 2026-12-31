@@ -22,12 +22,12 @@ use ticketd_chat_host::{Activity, ChatLive};
 use ticketd_core::{
     Chat, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLinkKind, ChatOwner,
     ChatSnapshot, ChatSubAgent, ChatSubAgentState, ChatToolState, TicketWorkAttempt,
-    TicketWorkState, TicketWorkWorker, TicketWritingAgent, Workspace,
+    TicketWorkState, TicketWorkWorker, TicketWritingAgent, TurnHarnesses, Workspace,
 };
 
 use crate::chat_view::{
     Item, Summary, Tracker, harness_name, items, main_agent_model, retention, running_words,
-    sub_agent_model,
+    sub_agent_harness, sub_agent_model,
 };
 use crate::chats::{Outcome, SUMMARY_ITEMS, live_requests_outside};
 
@@ -124,8 +124,32 @@ impl Facts {
             .count()
     }
 
+    /// The Harness of each Turn, with those the snapshot's items brought since.
+    fn harnesses(&self) -> TurnHarnesses {
+        let mut harnesses = self.snapshot.turn_harnesses.clone();
+        for item in &self.snapshot.items {
+            if let ChatItem::Turn(turn) = item {
+                harnesses.note(turn);
+            }
+        }
+        if let Some(turn) = &self.snapshot.chat.active_turn {
+            harnesses.note(turn);
+        }
+        harnesses
+    }
+
     fn view(&self, sub_agent: Option<&ChatSubAgent>) -> Option<TicketAgentView> {
         let chat = &self.snapshot.chat;
+        let harnesses = self.harnesses();
+        let harness = match sub_agent {
+            Some(record) => sub_agent_harness(&harnesses, record, chat),
+            None => chat
+                .active_turn
+                .as_ref()
+                .map_or(chat.harness.as_str(), |turn| {
+                    harnesses.of(Some(&turn.id), turn.position, &chat.harness)
+                }),
+        };
         let (started_at, model, title, doing) = match sub_agent {
             None => (
                 chat.active_turn.as_ref()?.started_at.clone(),
@@ -139,7 +163,7 @@ impl Facts {
                     .filter(|run| run.state == ChatSubAgentState::Running)?;
                 (
                     run.started_at.clone(),
-                    sub_agent_model(record, &chat.harness, &self.live),
+                    sub_agent_model(record, harness, &self.live),
                     record.title(),
                     None,
                 )
@@ -155,8 +179,8 @@ impl Facts {
             started_agent_id: None,
             retention: retention(chat),
             chat_title: self.summary.title.clone(),
-            harness_id: chat.harness.clone(),
-            harness_name: harness_name(&chat.harness).to_owned(),
+            harness_id: harness.to_owned(),
+            harness_name: harness_name(harness).to_owned(),
             approval: self
                 .requests
                 .get(&native)
@@ -200,6 +224,10 @@ impl Facts {
         let asks = (working && !unidentified)
             .then(|| self.requests.get(&native.map(str::to_owned)))
             .flatten();
+        let harness = work
+            .harness
+            .as_deref()
+            .unwrap_or(&self.snapshot.chat.harness);
         Some(TicketAgentView {
             id: work.id.clone(),
             chat_id: work.chat_id.clone(),
@@ -207,12 +235,12 @@ impl Facts {
             retention: retention(&self.snapshot.chat),
             chat_title: self.summary.title.clone(),
             sub_agent: native.map(str::to_owned),
-            harness_id: self.snapshot.chat.harness.clone(),
-            harness_name: harness_name(&self.snapshot.chat.harness).to_owned(),
+            harness_id: harness.to_owned(),
+            harness_name: harness_name(harness).to_owned(),
             model: if unidentified {
                 None
             } else if let Some(sub_agent) = sub_agent {
-                sub_agent_model(sub_agent, &self.snapshot.chat.harness, &self.live)
+                sub_agent_model(sub_agent, harness, &self.live)
             } else {
                 main_agent_model(&self.live)
             },
@@ -236,6 +264,8 @@ impl Facts {
     /// sub-agents.
     fn doing(&self) -> Option<String> {
         let turn = self.snapshot.chat.active_turn.as_ref()?;
+        let harnesses = self.harnesses();
+        let harness = harnesses.of(Some(&turn.id), turn.position, &self.snapshot.chat.harness);
         let step = self
             .snapshot
             .items
@@ -247,7 +277,7 @@ impl Facts {
                         && tool.owner == ChatOwner::Main
                         && tool.turn_id.as_deref() == Some(turn.id.as_str()) =>
                 {
-                    running_words(tool, &self.snapshot.chat)
+                    running_words(tool, harness, &self.snapshot.chat)
                 }
                 _ => None,
             });
@@ -764,6 +794,7 @@ mod tests {
             native_session_id: None,
             links: Vec::new(),
             active_turn: Some(ChatTurn {
+                harness: String::new(),
                 id: "turn".to_owned(),
                 position: 0,
                 native_turn_id: None,
@@ -901,6 +932,8 @@ mod tests {
                     turn_id: "turn-a".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubAgentStarted {
                     native_id: "sa-run".into(),

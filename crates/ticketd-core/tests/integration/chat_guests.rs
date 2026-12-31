@@ -538,6 +538,8 @@ fn a_restored_chat_starts_its_agents_in_new_sessions() {
             vec![ticketd_core::ChatObservation::SessionIdentified {
                 native_session_id: "native-1".into(),
                 origin: ticketd_core::ChatSessionOrigin::New,
+                harness: None,
+                turns: Vec::new(),
             }],
         )
         .unwrap();

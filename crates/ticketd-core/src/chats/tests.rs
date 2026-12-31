@@ -102,6 +102,8 @@ fn marking_a_chat_seen_reports_only_the_writer_that_changed_it() {
                     turn_id: "turn".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::TurnEnded {
                     turn_id: "turn".into(),
@@ -433,6 +435,8 @@ fn capturing_a_short_turn_skips_unrelated_tickets_and_feed_rows() {
                 turn_id: "turn".into(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();

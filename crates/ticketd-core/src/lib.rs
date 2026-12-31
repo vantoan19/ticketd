@@ -399,6 +399,7 @@ pub use automations::{
 };
 pub use change_history::{Revision, RevisionCause};
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
+pub use chats::TurnHarnesses;
 pub use chats::addressing::{
     AddressedInput, Addressing, ChatContextReceipt, ChatSettledResult, ContextSection,
     ContextSectionKind, SessionModel,
@@ -415,13 +416,13 @@ pub use chats::{
     CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE,
     CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange,
     ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask,
-    ChatBackgroundTaskRuns, ChatBranchTarget, ChatCatchUp, ChatChange, ChatContextRecord,
-    ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine,
-    ChatDiffLineKind, ChatDispatch, ChatDispatchReceipt, ChatFileDiff, ChatFileDiffKind,
-    ChatFilePatch, ChatGuidePreview, ChatHistoryPage, ChatInputChange, ChatInputReceipt,
-    ChatInputStanding, ChatInstructionProject, ChatInteraction, ChatInteractionKind,
-    ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatLinkScope, ChatLinkTarget,
-    ChatLinkedRecord, ChatListFilter, ChatListTicket, ChatMessage, ChatMessageNote,
+    ChatBackgroundTaskRuns, ChatBranchHome, ChatBranchTarget, ChatCatchUp, ChatChange,
+    ChatContextRecord, ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk,
+    ChatDiffLine, ChatDiffLineKind, ChatDispatch, ChatDispatchReceipt, ChatFileDiff,
+    ChatFileDiffKind, ChatFilePatch, ChatGuidePreview, ChatHistoryPage, ChatInputChange,
+    ChatInputReceipt, ChatInputStanding, ChatInstructionProject, ChatInteraction,
+    ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatLinkScope,
+    ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatListTicket, ChatMessage, ChatMessageNote,
     ChatMessageNoteKind, ChatNotice, ChatObservation, ChatObservationBatch, ChatOwner, ChatPatch,
     ChatPlannedWrite, ChatPlannedWriteKind, ChatProjectMatch, ChatQueueEdit, ChatReceiptReader,
     ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession, ChatSessionOrigin, ChatSnapshot,

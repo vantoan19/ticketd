@@ -95,6 +95,24 @@ const CHAT_TURNS_WITH_BRANCH_TABLE: Table = Table::exported(
     Unchanged,
 )
 .legacy_export_order(60);
+
+const CHAT_TURNS_WITH_HARNESS_TABLE: Table = Table::exported(
+    "chat_turns",
+    "id, chat_id, position, native_turn_id, state, detail, problem, problem_resets_at, ending, started_at, ended_at, origin_by, origin_sub_agent, branch_point_id, harness, native_session_id",
+    Unchanged,
+)
+.legacy_export_order(60);
+
+const CHAT_SESSIONS_WITH_HARNESS_TABLE: Table = Table::exported_with_omissions(
+    "chat_sessions",
+    "id, chat_id, position, native_session_id, origin, started_at, harness",
+    &[(
+        "codex_account",
+        "the Codex profile ID and label belong to this device",
+    )],
+    Unchanged,
+)
+.legacy_export_order(59);
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[
     Table::omitted(
@@ -203,6 +221,24 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[CHATS_WITH_ATTENTION_TABLE],
         },
+        Migration {
+            id: "chats.turn-harness",
+            requires: &["chats.branch-from-earlier-message"],
+            // No Chat has changed Harness yet, so filling from the Chat is exact. The
+            // session of an old Turn is unknown and stays empty.
+            apply: |transaction| {
+                add_column_if_missing(transaction, "chat_sessions", "harness", "TEXT NOT NULL DEFAULT ''")?;
+                add_column_if_missing(transaction, "chat_turns", "harness", "TEXT NOT NULL DEFAULT ''")?;
+                add_column_if_missing(transaction, "chat_turns", "native_session_id", "TEXT")?;
+                add_column_if_missing(transaction, "chat_sessions", "codex_account", "TEXT")?;
+                transaction.execute_batch(
+                    "UPDATE chat_sessions SET (harness, codex_account) = (SELECT harness, codex_account FROM chats WHERE id = chat_id) WHERE harness = '';
+                     UPDATE chat_turns SET harness = (SELECT harness FROM chats WHERE id = chat_id) WHERE harness = '';",
+                )?;
+                Ok(())
+            },
+            tables: &[CHAT_SESSIONS_WITH_HARNESS_TABLE, CHAT_TURNS_WITH_HARNESS_TABLE],
+        },
     ],
 };
 
@@ -231,6 +267,8 @@ pub use credit::{
 };
 pub(crate) mod addressing;
 mod files;
+mod turn_harness;
+pub use turn_harness::TurnHarnesses;
 mod receipt;
 pub use files::{
     ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
@@ -252,7 +290,9 @@ pub(crate) fn origin_chat(
     };
     Ok(connection
         .query_row(
-            "SELECT harness, execution_folder, folder_managed FROM chats WHERE id = ?1",
+            // The program writing is the one running the Turn.
+            "SELECT COALESCE((SELECT harness FROM chat_turns WHERE chat_id = chats.id AND state = 'active'), harness),
+                execution_folder, folder_managed FROM chats WHERE id = ?1",
             [chat_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
@@ -688,7 +728,8 @@ pub struct TicketLinkedSubAgent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewChat {
     pub title: Option<String>,
-    /// The harness this Chat keeps for its whole life, as the host names it.
+    /// The harness the Chat starts on, as the host names it. Each Turn keeps its own, so the
+    /// Chat can move to another one and its history still says who did what.
     pub harness: String,
     pub execution_folder: String,
     /// Whether ticketd created the execution folder for this Chat.
@@ -847,6 +888,9 @@ pub struct ChatSession {
     pub native_session_id: String,
     pub origin: ChatSessionOrigin,
     pub started_at: String,
+    /// The Harness whose session this is.
+    #[serde(default)]
+    pub harness: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1000,14 +1044,26 @@ pub enum ChatMessageNoteKind {
     BranchedFilesChanged,
 }
 
+/// Where a Chat branched from a message runs: the Harness and account of the work it
+/// continues, which need not be the ones the source Chat uses now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatBranchHome {
+    pub harness: String,
+    pub codex_account: Option<CodexAccount>,
+}
+
 /// How an earlier turn-starting user message can branch into a new Chat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatBranchTarget {
     /// First turn-starting message of an unbranched session: start fresh with the same setup.
-    NewSession,
-    /// Fork the source native session inclusively through the preceding turn's cut point.
-    Fork { session: String, up_to: String },
+    NewSession { on: ChatBranchHome },
+    /// Fork the preceding turn's native session inclusively through that turn's cut point.
+    Fork {
+        session: String,
+        up_to: String,
+        on: ChatBranchHome,
+    },
 }
 
 /// A saved request can outlive its queued message.
@@ -1134,6 +1190,9 @@ pub enum ChatTurnState {
 pub struct ChatTurn {
     pub id: String,
     pub position: i64,
+    /// The Harness that ran it.
+    #[serde(default)]
+    pub harness: String,
     pub native_turn_id: Option<String>,
     pub state: ChatTurnState,
     pub detail: Option<String>,
@@ -1448,6 +1507,13 @@ pub enum ChatObservation {
         /// Who started it when the person did not.
         #[serde(default)]
         origin: Option<ChatTurnOrigin>,
+        /// The Harness that runs it. Saved entries of an older version have none, and
+        /// then the Chat's is right.
+        #[serde(default)]
+        harness: Option<String>,
+        /// The native session it runs in, when the runtime knows it already.
+        #[serde(default)]
+        native_session_id: Option<String>,
     },
     /// `state` is the terminal outcome; `Active` is refused.
     TurnEnded {
@@ -1476,6 +1542,12 @@ pub enum ChatObservation {
     SessionIdentified {
         native_session_id: String,
         origin: ChatSessionOrigin,
+        /// The Harness whose session it is; `None` is the Chat's.
+        #[serde(default)]
+        harness: Option<String>,
+        /// The Turns of the runtime that reported it: those with no session yet ran in it.
+        #[serde(default)]
+        turns: Vec<String>,
     },
     EffectiveSettings {
         settings: String,
@@ -1719,6 +1791,9 @@ pub struct ChatSnapshot {
     /// Every background task of the Chat, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background_tasks: Vec<ChatBackgroundTask>,
+    /// The Harness of every Turn, also of those older than `items`.
+    #[serde(default)]
+    pub turn_harnesses: TurnHarnesses,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1871,16 +1946,17 @@ fn turn_from_row(row: &Row<'_>) -> rusqlite::Result<ChatTurn> {
             })
             .transpose()?,
         branch_point_id: row.get(12)?,
+        harness: row.get(13)?,
     })
 }
 
-const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, branch_point_id FROM chat_turns";
+const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, branch_point_id, harness FROM chat_turns";
 
 /// A Chat's own columns, for `FROM chats`, in the order [`chat_from_row`] reads them.
 const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, created_at, effective_settings,
     (SELECT s.native_session_id FROM chat_sessions s
         LEFT JOIN chat_session_participants p ON p.session_id = s.id
-        WHERE s.chat_id = chats.id
+        WHERE s.chat_id = chats.id AND s.harness = chats.harness
           AND p.participant IS (SELECT participant FROM chat_participants WHERE chat_id = chats.id)
         ORDER BY s.position DESC LIMIT 1),
     seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned, codex_account, continue_at,
@@ -2167,7 +2243,7 @@ fn read_item(connection: &Connection, kind: &str, id: &str) -> Result<Option<Cha
             .map(ChatItem::Turn),
         "session" => connection
             .query_row(
-                "SELECT id, position, native_session_id, origin, started_at FROM chat_sessions WHERE id = ?1",
+                "SELECT id, position, native_session_id, origin, started_at, harness FROM chat_sessions WHERE id = ?1",
                 [id],
                 |row| {
                     Ok(ChatSession {
@@ -2176,6 +2252,7 @@ fn read_item(connection: &Connection, kind: &str, id: &str) -> Result<Option<Cha
                         native_session_id: row.get(2)?,
                         origin: named(row, 3)?,
                         started_at: row.get(4)?,
+                        harness: row.get(5)?,
                     })
                 },
             )
@@ -2356,7 +2433,7 @@ fn read_items(
     if let Some(ids) = by_kind.remove("session") {
         let json = serde_json::to_string(&ids)?;
         let mut statement = connection.prepare_cached(
-            "SELECT id, position, native_session_id, origin, started_at FROM chat_sessions
+            "SELECT id, position, native_session_id, origin, started_at, harness FROM chat_sessions
              WHERE id IN (SELECT value FROM json_each(?1))",
         )?;
         for row in statement.query_map([&json], |row| {
@@ -2366,6 +2443,7 @@ fn read_items(
                 native_session_id: row.get(2)?,
                 origin: named(row, 3)?,
                 started_at: row.get(4)?,
+                harness: row.get(5)?,
             })
         })? {
             let session = row?;
@@ -3369,6 +3447,8 @@ pub(crate) fn observe(
             turn_id,
             native_turn_id,
             origin,
+            harness,
+            native_session_id,
         } => {
             if owned(connection, "chat_turns", chat_id, turn_id)? {
                 return Ok(());
@@ -3393,8 +3473,9 @@ pub(crate) fn observe(
             )?;
             connection
                 .prepare_cached(&format!(
-                    "INSERT INTO chat_turns (id, chat_id, position, native_turn_id, state, started_at, origin_by, origin_sub_agent)
-                     VALUES (?1, ?2, ?3, ?4, 'active', COALESCE(?5, {NOW}), ?6, ?7)"
+                    "INSERT INTO chat_turns (id, chat_id, position, native_turn_id, state, started_at, origin_by, origin_sub_agent, harness, native_session_id)
+                     VALUES (?1, ?2, ?3, ?4, 'active', COALESCE(?5, {NOW}), ?6, ?7,
+                        COALESCE(?8, (SELECT harness FROM chats WHERE id = ?2)), ?9)"
                 ))?
                 .execute(params![
                     turn_id,
@@ -3406,6 +3487,8 @@ pub(crate) fn observe(
                     origin
                         .as_ref()
                         .and_then(|origin| origin.sub_agent.as_deref()),
+                    harness,
+                    native_session_id,
                 ])?;
             Ok(())
         }
@@ -3516,7 +3599,28 @@ pub(crate) fn observe(
         ChatObservation::SessionIdentified {
             native_session_id,
             origin,
-        } => record_session(connection, chat_id, native_session_id, *origin),
+            harness,
+            turns,
+        } => {
+            let harness = match harness {
+                Some(harness) => harness.clone(),
+                None => read_chat(connection, chat_id)?.harness,
+            };
+            if !turns.is_empty() {
+                connection.execute(
+                    "UPDATE chat_turns SET native_session_id = ?2
+                     WHERE chat_id = ?1 AND harness = ?3 AND native_session_id IS NULL
+                       AND id IN (SELECT value FROM json_each(?4))",
+                    params![
+                        chat_id,
+                        native_session_id,
+                        harness,
+                        serde_json::to_string(turns)?
+                    ],
+                )?;
+            }
+            record_session(connection, chat_id, native_session_id, *origin, &harness)
+        }
         ChatObservation::EffectiveSettings { settings } => {
             set_effective_settings(connection, chat_id, settings)?;
             log(connection, chat_id, "chat", chat_id)?;
@@ -4186,16 +4290,28 @@ fn record_session(
     id: &str,
     native_session_id: &str,
     origin: ChatSessionOrigin,
+    harness: &str,
 ) -> Result<(), Error> {
-    let chat = read_chat(connection, id)?;
-    if chat.native_session_id.as_deref() == Some(native_session_id) {
+    // Two Harnesses that report the same ID have two sessions.
+    let current: Option<String> = connection
+        .prepare_cached(
+            "SELECT s.native_session_id FROM chat_sessions s
+             LEFT JOIN chat_session_participants p ON p.session_id = s.id
+             WHERE s.chat_id = ?1 AND s.harness = ?2
+               AND p.participant IS (SELECT participant FROM chat_participants WHERE chat_id = ?1)
+             ORDER BY s.position DESC LIMIT 1",
+        )?
+        .query_row(params![id, harness], |row| row.get(0))
+        .optional()?;
+    if current.as_deref() == Some(native_session_id) {
         return Ok(());
     }
     let session = Uuid::new_v4().to_string();
     let position = log(connection, id, "session", &session)?;
     connection.execute(
-        "INSERT INTO chat_sessions (id, chat_id, position, native_session_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![session, id, position, native_session_id, name(origin)?],
+        "INSERT INTO chat_sessions (id, chat_id, position, native_session_id, origin, harness, codex_account)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT codex_account FROM chats WHERE id = ?2 AND harness = ?6))",
+        params![session, id, position, native_session_id, name(origin)?, harness],
     )?;
     if let Some(participant) = addressing::participant(connection, id)? {
         connection.execute(
@@ -4588,14 +4704,15 @@ impl Workspace {
                 let session_id = Uuid::new_v4().to_string();
                 let position = log(connection, &created.id, "session", &session_id)?;
                 connection.execute(
-                    "INSERT INTO chat_sessions (id, chat_id, position, native_session_id, origin)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO chat_sessions (id, chat_id, position, native_session_id, origin, harness, codex_account)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT codex_account FROM chats WHERE id = ?2))",
                     params![
                         session_id,
                         created.id,
                         position,
                         native_id,
-                        name(ChatSessionOrigin::NativeResume)?
+                        name(ChatSessionOrigin::NativeResume)?,
+                        created.harness
                     ],
                 )?;
             }
@@ -4617,12 +4734,8 @@ impl Workspace {
             if chat.trashed {
                 return Ok(HashMap::new());
             }
-            let Some(descriptor) =
-                crate::harnesses::descriptor(&chat.harness).filter(|d| d.can_branch)
-            else {
-                return Ok(HashMap::new());
-            };
-            let branch_point_source = descriptor.branch_point_source;
+            let can_branch =
+                |harness: &str| crate::harnesses::descriptor(harness).filter(|d| d.can_branch);
             let fresh_pos: Option<i64> = connection.query_row(
                 "SELECT MAX(position) FROM chat_sessions WHERE chat_id = ?1 AND origin = 'fresh_session'",
                 [chat_id],
@@ -4634,9 +4747,11 @@ impl Workspace {
                 state: ChatTurnState,
                 native_turn_id: Option<String>,
                 branch_point_id: Option<String>,
+                harness: String,
+                native_session_id: Option<String>,
             }
             let mut turn_stmt = connection.prepare(
-                "SELECT id, state, native_turn_id, branch_point_id
+                "SELECT id, state, native_turn_id, branch_point_id, harness, native_session_id
                    FROM chat_turns
                   WHERE chat_id = ?1 AND position > ?2
                   ORDER BY position ASC",
@@ -4648,9 +4763,36 @@ impl Workspace {
                         state: named(row, 1)?,
                         native_turn_id: row.get(2)?,
                         branch_point_id: row.get(3)?,
+                        harness: row.get(4)?,
+                        native_session_id: row.get(5)?,
                     })
                 })?
                 .collect::<Result<_, _>>()?;
+            // The account a session of `harness` ran under.
+            let mut account_stmt = connection.prepare_cached(
+                "SELECT codex_account FROM chat_sessions
+                  WHERE chat_id = ?1 AND harness = ?2 AND (?3 IS NULL OR native_session_id = ?3)
+                  ORDER BY position DESC LIMIT 1",
+            )?;
+            let mut home =
+                |harness: &str, session: Option<&str>| -> Result<ChatBranchHome, Error> {
+                    let stored: Option<Option<String>> = account_stmt
+                        .query_row(params![chat_id, harness, session], |row| row.get(0))
+                        .optional()?;
+                    let codex_account = match stored {
+                        Some(stored) => stored
+                            .map(|account| serde_json::from_str(&account))
+                            .transpose()?,
+                        None if harness == chat.harness => chat.codex_account.clone(),
+                        None => None,
+                    };
+                    Ok(ChatBranchHome {
+                        harness: harness.to_owned(),
+                        codex_account,
+                    })
+                };
+            let turn_by_id: HashMap<&str, &TurnPoint> =
+                turns.iter().map(|turn| (turn.id.as_str(), turn)).collect();
             let mut prev_by_turn: HashMap<&str, Option<&TurnPoint>> = HashMap::new();
             let mut previous: Option<&TurnPoint> = None;
             for turn in &turns {
@@ -4712,25 +4854,42 @@ impl Workspace {
                 let Some(prev) = prev_by_turn.get(turn_id.as_str()).copied() else {
                     continue;
                 };
+                let own = turn_by_id.get(turn_id.as_str()).copied();
                 if !seen_turns.insert(turn_id) {
                     continue;
                 }
                 match prev {
                     None => {
-                        if fresh_pos.is_some() || chat.continued_from_chat_id.is_none() {
-                            targets.insert(message_id, ChatBranchTarget::NewSession);
+                        // Nothing came before: it starts afresh where it was answered.
+                        if let Some(own) = own
+                            && can_branch(&own.harness).is_some()
+                            && (fresh_pos.is_some() || chat.continued_from_chat_id.is_none())
+                        {
+                            let on = home(&own.harness, own.native_session_id.as_deref())?;
+                            targets.insert(message_id, ChatBranchTarget::NewSession { on });
                         }
                     }
                     Some(prev_turn) => {
                         if prev_turn.state == ChatTurnState::Active {
                             continue;
                         }
-                        let Some(session) =
-                            chat.native_session_id.as_deref().filter(|s| !s.is_empty())
+                        let Some(descriptor) = can_branch(&prev_turn.harness) else {
+                            continue;
+                        };
+                        // A Turn from before sessions were recorded ran in the current
+                        // one only while the Chat is still on its Harness.
+                        let current = (prev_turn.harness == chat.harness)
+                            .then_some(chat.native_session_id.as_deref())
+                            .flatten();
+                        let Some(session) = prev_turn
+                            .native_session_id
+                            .as_deref()
+                            .or(current)
+                            .filter(|s| !s.is_empty())
                         else {
                             continue;
                         };
-                        let up_to = match branch_point_source {
+                        let up_to = match descriptor.branch_point_source {
                             crate::harnesses::BranchPointSource::NativeTurnId => {
                                 prev_turn.native_turn_id.as_deref()
                             }
@@ -4746,6 +4905,7 @@ impl Workspace {
                                 ChatBranchTarget::Fork {
                                     session: session.to_owned(),
                                     up_to: up_to.to_owned(),
+                                    on: home(&prev_turn.harness, Some(session))?,
                                 },
                             );
                         }
@@ -5649,7 +5809,8 @@ impl Workspace {
         origin: ChatSessionOrigin,
     ) -> Result<Chat, Error> {
         self.chat_write(|connection| {
-            record_session(connection, id, native_session_id, origin)?;
+            let harness = read_chat(connection, id)?.harness;
+            record_session(connection, id, native_session_id, origin, &harness)?;
             trim(connection, id)?;
             read_chat(connection, id)
         })
@@ -7322,6 +7483,7 @@ impl Workspace {
                 earlier: page.earlier,
                 sub_agents: sub_agents::read_all(transaction, chat_id)?,
                 background_tasks: background_tasks::read_all(transaction, chat_id)?,
+                turn_harnesses: turn_harness::read(transaction, chat_id)?,
             })
         })
     }

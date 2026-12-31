@@ -21,7 +21,7 @@ use ticketd_core::{
     ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatOwner, ChatRole,
     ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
     ChatSubmissionIntent, ChatSuggestion, ChatTool, ChatToolState, ChatTurn, ChatTurnStarter,
-    ChatTurnState, SuggestedTicket,
+    ChatTurnState, SuggestedTicket, TurnHarnesses,
 };
 
 use crate::background_task_output;
@@ -1218,6 +1218,8 @@ pub struct Uncertain {
 #[derive(Debug, Clone, Default)]
 pub struct Tracker {
     last_turn: Option<ChatTurn>,
+    /// Which Harness ran each Turn, to read and name what it did.
+    harnesses: TurnHarnesses,
     /// The latest note that the person stopped sub-agents with no turn running: where it
     /// stands in the history and how many.
     sub_agents_stopped: Option<(i64, i64)>,
@@ -1371,11 +1373,12 @@ pub(crate) struct OlderSteps {
 }
 
 impl OlderSteps {
-    pub(crate) fn read(mut tools: Vec<ChatTool>, chat: &Chat) -> Self {
+    pub(crate) fn read(mut tools: Vec<ChatTool>, chat: &Chat, harnesses: &TurnHarnesses) -> Self {
         let mut tallies = HashMap::new();
         for tool in &mut tools {
             if tool.state != ChatToolState::Running {
-                tallies.insert(tool.id.clone(), StepTally::read(tool, chat));
+                let harness = harnesses.of(tool.turn_id.as_deref(), tool.position, &chat.harness);
+                tallies.insert(tool.id.clone(), StepTally::read(tool, chat, harness));
                 // `StepTally::read` never reads tool output.
                 tool.output = None;
             }
@@ -1389,7 +1392,7 @@ impl OlderSteps {
 }
 
 impl StepTally {
-    fn read(tool: &ChatTool, chat: &Chat) -> Self {
+    fn read(tool: &ChatTool, chat: &Chat, harness: &str) -> Self {
         use ticketd_chat_host::records::{self, FilesRecord};
 
         #[cfg(test)]
@@ -1437,7 +1440,7 @@ impl StepTally {
             return Self::default();
         }
         let actions = read_tool_steps(
-            &chat.harness,
+            harness,
             ToolEvidence {
                 name: &tool.name,
                 input: &tool.input,
@@ -1595,12 +1598,30 @@ impl Tracker {
         tracker
     }
 
+    /// The Harness of every Turn of the Chat, also of those older than the items read.
+    pub fn with_turn_harnesses(mut self, harnesses: &TurnHarnesses) -> Self {
+        self.harnesses.merge(harnesses);
+        self
+    }
+
+    /// The Harness that did what stands at `position` of the Chat's history.
+    fn harness_at<'a>(&'a self, turn_id: Option<&str>, position: i64, chat: &'a Chat) -> &'a str {
+        self.harnesses.of(turn_id, position, &chat.harness)
+    }
+
+    fn turn_harness<'a>(&'a self, turn: &ChatTurn, chat: &'a Chat) -> &'a str {
+        self.harness_at(Some(&turn.id), turn.position, chat)
+    }
+
     pub(crate) fn include_earlier<'a>(
         &mut self,
         items: impl IntoIterator<Item = &'a ChatItem>,
         start: Option<i64>,
     ) {
-        let mut rebuilt = Self::default();
+        let mut rebuilt = Self {
+            harnesses: std::mem::take(&mut self.harnesses),
+            ..Self::default()
+        };
         for item in items {
             rebuilt.note(item);
         }
@@ -1709,7 +1730,10 @@ impl Tracker {
                 if let std::collections::hash_map::Entry::Vacant(entry) =
                     self.step_tallies.entry(tool_id)
                 {
-                    entry.insert(StepTally::read(tool, chat));
+                    let harness =
+                        self.harnesses
+                            .of(tool.turn_id.as_deref(), tool.position, &chat.harness);
+                    entry.insert(StepTally::read(tool, chat, harness));
                     changed = true;
                     if let ChatOwner::SubAgent { native_id } = &tool.owner {
                         self.dirty_sub_agents.insert(native_id.clone());
@@ -1853,7 +1877,12 @@ impl Tracker {
 
     /// The Chat's background tasks as the screens read them.
     pub fn background_task_views(&self, chat: &Chat) -> Vec<BackgroundTaskView> {
-        background_task_views(&self.background_tasks, chat, chrono::Utc::now())
+        background_task_views(
+            &self.background_tasks,
+            chat,
+            &self.harnesses,
+            chrono::Utc::now(),
+        )
     }
 
     /// A sub-agent's record changed.
@@ -1919,7 +1948,8 @@ impl Tracker {
     /// that is still running is taken for one before the harness announces the sub-agent
     /// (so no row for it is shown and then taken away); one that failed without ever
     /// starting one stays a Step, saying what went wrong.
-    fn starts_sub_agent(&self, tool: &ChatTool, harness: &str) -> bool {
+    fn starts_sub_agent(&self, tool: &ChatTool, chat: &Chat) -> bool {
+        let harness = self.harness_at(tool.turn_id.as_deref(), tool.position, chat);
         self.sub_agents.iter().any(|record| {
             record.tool_id.as_deref() == Some(tool.id.as_str())
                     // The main agent's `SendMessage` that resumed a run.
@@ -2034,7 +2064,7 @@ impl Tracker {
                 let mut view = sub_agent_view(
                     record,
                     self.sub_agent_payloads.get(&record.native_id),
-                    chat,
+                    sub_agent_harness(&self.harnesses, record, chat),
                     live,
                     tickets,
                 )?;
@@ -2151,10 +2181,11 @@ impl Tracker {
                 }
                 continue;
             }
-            if self.starts_sub_agent(tool, &chat.harness) {
+            if self.starts_sub_agent(tool, chat) {
                 continue;
             }
-            let tally = StepTally::read(tool, chat);
+            let harness = self.harness_at(tool.turn_id.as_deref(), tool.position, chat);
+            let tally = StepTally::read(tool, chat, harness);
             steps += tally.steps;
             files.extend(tally.files.into_iter().map(Into::into));
             if let Some(dir) = tally.working_dir {
@@ -2172,7 +2203,10 @@ impl Tracker {
                 current = Some(tool);
             }
         }
-        let current_step = current.and_then(|tool| running_words(tool, chat));
+        let current_step = current.and_then(|tool| {
+            let harness = self.harness_at(tool.turn_id.as_deref(), tool.position, chat);
+            running_words(tool, harness, chat)
+        });
         let folder = last_dir.and_then(|dir| {
             let shown = shown_path(&dir, folder, None);
             if shown == "." || shown.is_empty() {
@@ -2203,6 +2237,7 @@ impl Tracker {
     pub fn note(&mut self, item: &ChatItem) {
         match item {
             ChatItem::Turn(turn) => {
+                self.harnesses.note(turn);
                 if self
                     .last_turn
                     .as_ref()
@@ -2685,7 +2720,8 @@ impl Tracker {
         (full, previews)
     }
 
-    fn tool_steps(&self, tool: &ChatTool, harness: &str, chat: &Chat) -> Vec<Step> {
+    fn tool_steps(&self, tool: &ChatTool, chat: &Chat) -> Vec<Step> {
+        let harness = self.harness_at(tool.turn_id.as_deref(), tool.position, chat);
         self.turn_tools
             .get(&tool.id)
             .or_else(|| self.sub_agent_tools.get(&tool.id))
@@ -3276,7 +3312,7 @@ fn steps_while(
         .collect::<Vec<_>>()
         .join("\n\n");
         return vec![Step {
-            target: format!("ticketd gave {harness} this Chat's context"),
+            target: format!("ticketd gave {} this Chat's context", harness_name(harness)),
             targets: Vec::new(),
             result: None,
             output: Some(output),
@@ -3315,7 +3351,7 @@ fn steps_while(
     }
     let folder = chat.execution_folder.as_str();
     read_tool_steps(
-        &chat.harness,
+        harness,
         ToolEvidence {
             name: &tool.name,
             input: &tool.input,
@@ -3337,9 +3373,15 @@ pub fn item(
     fresh: Option<FreshHistory>,
     tracker: &Tracker,
 ) -> Option<Item> {
-    let harness = harness_name(&chat.harness);
     Some(match record {
         ChatItem::Session(session) => {
+            // A session recorded before it kept its Harness is the Chat's.
+            let harness_id = if session.harness.is_empty() {
+                &chat.harness
+            } else {
+                &session.harness
+            };
+            let harness = harness_name(harness_id);
             if session.origin != ChatSessionOrigin::FreshSession {
                 return None;
             }
@@ -3347,7 +3389,7 @@ pub fn item(
                 .filter(|fresh| session.position > fresh.after)
                 .map(|fresh| (fresh.history, fresh.count))
                 .or_else(|| {
-                    (history_recovery(&chat.harness) == Some(HistoryRecovery::StartFresh))
+                    (history_recovery(harness_id) == Some(HistoryRecovery::StartFresh))
                         .then_some(("none", 0))
                 });
             match history {
@@ -3460,6 +3502,7 @@ pub fn item(
                 }
             )
             .then_some(true);
+            let harness = harness_name(tracker.turn_harness(turn, chat));
             let (reason, message) = match ending {
                 TurnEnding::Completed => return None,
                 // ticketd stopped it, whether or not the harness reported the turn.
@@ -3489,7 +3532,7 @@ pub fn item(
             }
         }
         // The call that started a sub-agent is told by the sub-agent's own row.
-        ChatItem::Tool(tool) if tracker.starts_sub_agent(tool, &chat.harness) => return None,
+        ChatItem::Tool(tool) if tracker.starts_sub_agent(tool, chat) => return None,
         // A sub-agent's Step is one of its run's: its row reads as running while the run does.
         ChatItem::Tool(tool) if let ChatOwner::SubAgent { native_id } = &tool.owner => {
             let run = tracker.run_at(native_id, tool.position);
@@ -3519,14 +3562,20 @@ pub fn item(
             Item::Steps {
                 id: tool.id.clone(),
                 at: String::new(),
-                steps: steps_while(tool, harness, chat, home_folder().as_deref(), running)
-                    .into_iter()
-                    .map(|step| Step {
-                        decision: tracker.decided().get(&tool.id).cloned(),
-                        awaiting: tracker.awaits(&tool.id),
-                        ..step
-                    })
-                    .collect(),
+                steps: steps_while(
+                    tool,
+                    tracker.harness_at(tool.turn_id.as_deref(), tool.position, chat),
+                    chat,
+                    home_folder().as_deref(),
+                    running,
+                )
+                .into_iter()
+                .map(|step| Step {
+                    decision: tracker.decided().get(&tool.id).cloned(),
+                    awaiting: tracker.awaits(&tool.id),
+                    ..step
+                })
+                .collect(),
                 turn_id: Some(run_id(native_id, run)),
                 owner: Some(native_id.clone()),
             }
@@ -3556,7 +3605,7 @@ pub fn item(
             id: tool.id.clone(),
             at: String::new(),
             steps: tracker
-                .tool_steps(tool, harness, chat)
+                .tool_steps(tool, chat)
                 .into_iter()
                 .map(|step| Step {
                     decision: tracker.decided().get(&tool.id).cloned(),
@@ -3572,8 +3621,13 @@ pub fn item(
                 .tool_id
                 .as_deref()
                 .and_then(|id| tracker.tool(id))
-                .map(|tool| tracker.tool_steps(tool, harness, chat))
+                .map(|tool| tracker.tool_steps(tool, chat))
                 .unwrap_or_default();
+            let harness = harness_name(tracker.harness_at(
+                interaction.turn_id.as_deref(),
+                interaction.position,
+                chat,
+            ));
             // An accepted request can reach the view before the sub-agent record.
             let mut item = request(interaction, live, harness, &rows);
             if let (ChatOwner::SubAgent { native_id }, Item::Request { turn_id, .. }) =
@@ -4037,7 +4091,7 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
         origin: None,
     });
     if run.state == ChatSubAgentState::Failed {
-        let harness = harness_name(&chat.harness);
+        let harness = harness_name(tracker.harness_at(run.turn_id.as_deref(), run.position, chat));
         items.push(Item::Marker {
             id: format!("{this_run}:end"),
             at: run
@@ -4109,9 +4163,8 @@ pub(crate) fn main_agent_model(live: &ChatLive) -> Option<String> {
 
 /// What a running Step is doing in a few words ("Running npm test -- rate-limit"), for a
 /// line that says what an agent does now.
-pub(crate) fn running_words(tool: &ChatTool, chat: &Chat) -> Option<String> {
+pub(crate) fn running_words(tool: &ChatTool, harness: &str, chat: &Chat) -> Option<String> {
     const LIMIT: usize = 60;
-    let harness = harness_name(&chat.harness);
     let step = steps_while(tool, harness, chat, None, true)
         .into_iter()
         .next()?;
@@ -4137,16 +4190,27 @@ pub(crate) fn running_words(tool: &ChatTool, chat: &Chat) -> Option<String> {
     })
 }
 
+/// The Harness a sub-agent ran in: the one of the Turn its first run began in.
+pub(crate) fn sub_agent_harness<'a>(
+    harnesses: &'a TurnHarnesses,
+    record: &ChatSubAgent,
+    chat: &'a Chat,
+) -> &'a str {
+    record.runs.first().map_or(chat.harness.as_str(), |run| {
+        harnesses.of(run.turn_id.as_deref(), run.position, &chat.harness)
+    })
+}
+
 /// A sub-agent as the screens read it, or `None` when it has no run yet.
 fn sub_agent_view(
     record: &ChatSubAgent,
     parsed: Option<&ParsedSubAgentPayload>,
-    chat: &Chat,
+    harness: &str,
     live: &ChatLive,
     linked_tickets: &[SubAgentLinkedTicket],
 ) -> Option<SubAgentView> {
     let latest = record.latest()?;
-    let support = descriptor(&chat.harness).map(|descriptor| descriptor.sub_agents);
+    let support = descriptor(harness).map(|descriptor| descriptor.sub_agents);
     let capabilities = support.map_or(
         SubAgentCapabilities {
             brief: true,
@@ -4196,7 +4260,7 @@ fn sub_agent_view(
         model: sub_agent_model_from(
             parsed.model.as_deref(),
             parsed.model_name.as_deref(),
-            &chat.harness,
+            harness,
             live,
         ),
         status: status_word(latest.state),
@@ -4329,8 +4393,14 @@ fn problem(
     tracker: &Tracker,
     around: &Surroundings,
 ) -> Option<Problem> {
-    found_problem(chat, live, tracker, around)
-        .map(|problem| problem.worded(harness_name(&chat.harness)))
+    found_problem(chat, live, tracker, around).map(|problem| {
+        // What is told as past happened in the Turn that failed, on its Harness.
+        let harness = match tracker.failed_turn() {
+            Some(turn) if problem.past => tracker.turn_harness(turn, chat),
+            _ => &chat.harness,
+        };
+        problem.worded(harness_name(harness))
+    })
 }
 
 fn storage_problem(detail: &str) -> Problem {
@@ -4432,7 +4502,7 @@ fn found_problem(
             Some(Problem {
                 resets_at: resets_at.filter(|_| kind == ProblemKind::QuotaExhausted),
                 past: true,
-                ..harness_problem(&chat.harness, kind, message)
+                ..harness_problem(tracker.turn_harness(turn, chat), kind, message)
             })
         }
     }
@@ -4760,6 +4830,7 @@ pub fn background_task_stoppable(task: &ChatBackgroundTask, harness: &str) -> bo
 fn background_task_views(
     tasks: &[ChatBackgroundTask],
     chat: &Chat,
+    harnesses: &TurnHarnesses,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<BackgroundTaskView> {
     let moment = |text: &str| {
@@ -4771,7 +4842,8 @@ fn background_task_views(
         .iter()
         .map(|task| {
             let running = task.state == BackgroundTaskState::Running;
-            let (source, available) = background_task_output::source(task, &chat.harness);
+            let harness = harnesses.of(task.turn_id.as_deref(), task.position, &chat.harness);
+            let (source, available) = background_task_output::source(task, harness);
             let elapsed = moment(&task.started_at).and_then(|started| {
                 let until = if running {
                     Some(now)
@@ -4798,7 +4870,7 @@ fn background_task_views(
                 started_at: task.started_at.clone(),
                 ended_at: task.ended_at.clone(),
                 elapsed_ms: elapsed,
-                stoppable: background_task_stoppable(task, &chat.harness),
+                stoppable: background_task_stoppable(task, harness),
                 output_available: available,
                 output_source: source.word(),
                 output_file: task.output_file.clone(),
@@ -4846,7 +4918,7 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
                 .tool_id
                 .as_deref()
                 .and_then(|id| tracker.tool(id))
-                .map(|tool| tracker.tool_steps(tool, harness, chat))
+                .map(|tool| tracker.tool_steps(tool, chat))
                 .unwrap_or_default();
             let Item::Request { title, subject, .. } = self::request(request, live, harness, &rows)
             else {
@@ -4927,7 +4999,13 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         )
     {
         let quota = problem.get_or_insert_with(|| {
-            harness_problem(&chat.harness, ProblemKind::QuotaExhausted, None)
+            let harness = tracker
+                .last_turn
+                .as_ref()
+                .map_or(chat.harness.as_str(), |turn| {
+                    tracker.turn_harness(turn, chat)
+                });
+            harness_problem(harness, ProblemKind::QuotaExhausted, None)
         });
         if quota.kind == ChatProblemKind::UsageLimit {
             status.rank = Rank::Blocked;
@@ -4964,10 +5042,10 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
             .filter(|tool| {
                 tool.state == ChatToolState::Running
                     && tool.turn_id.as_deref() == Some(turn.id.as_str())
-                    && !tracker.starts_sub_agent(tool, &chat.harness)
+                    && !tracker.starts_sub_agent(tool, chat)
             })
             .max_by_key(|tool| tool.position)
-            .and_then(|tool| running_words(tool, chat))
+            .and_then(|tool| running_words(tool, tracker.turn_harness(turn, chat), chat))
     });
     let today_answer = tracker.last_turn.as_ref().and_then(|turn| {
         if chat.archived
@@ -5160,6 +5238,10 @@ pub fn sub_agent_summary<'a>(
 }
 
 #[cfg(test)]
+#[path = "chat_view_harness_tests.rs"]
+mod harness_history_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         BackgroundTaskState, BackgroundTaskStopper, Chat, ChatBackgroundTask, ChatInteraction,
@@ -5174,7 +5256,7 @@ mod tests {
     use ticketd_chat_host::{
         ApprovalDecision, ProblemKind, STOPPED_BY_TICKETD, StopReason, TurnEnding,
     };
-    use ticketd_core::{BackgroundTaskKind, ChatSessionOrigin};
+    use ticketd_core::{BackgroundTaskKind, ChatSessionOrigin, TurnHarnesses};
     use ticketd_core::{ChatItem, ChatOwner, ChatTurnStarter};
 
     #[test]
@@ -5346,6 +5428,7 @@ mod tests {
             native_session_id: None,
             links: Vec::new(),
             active_turn: active_turn.map(|id| ChatTurn {
+                harness: String::new(),
                 id: id.to_owned(),
                 position: 0,
                 native_turn_id: None,
@@ -5411,7 +5494,7 @@ mod tests {
     }
 
     fn one(tool: &ChatTool) -> Step {
-        let mut rows = steps(tool, "Codex", &chat(None), Some("/Users/me"));
+        let mut rows = steps(tool, "codex", &chat(None), Some("/Users/me"));
         assert_eq!(rows.len(), 1, "one row");
         rows.remove(0)
     }
@@ -5424,7 +5507,7 @@ mod tests {
     }
 
     fn claude_step(tool: &ChatTool) -> Step {
-        let mut rows = steps(tool, "Claude Code", &claude_chat(None), Some("/Users/me"));
+        let mut rows = steps(tool, "claude-code", &claude_chat(None), Some("/Users/me"));
         assert_eq!(rows.len(), 1, "one row");
         rows.remove(0)
     }
@@ -5525,7 +5608,7 @@ mod tests {
                 state,
                 None,
             );
-            steps(&tool, "Codex", &chat(Some("turn")), None)[0].state
+            steps(&tool, "codex", &chat(Some("turn")), None)[0].state
         });
         assert_eq!(states, ["running", "done", "failed", "declined", "unknown"]);
         // The turn ended before the step did.
@@ -5547,7 +5630,7 @@ mod tests {
             {"path": "/work/limiter/old.ts", "kind": {"type": "delete"}},
         ]});
         let change = tool("Edit a", &input.to_string(), ChatToolState::Completed, None);
-        let rows = steps(&change, "Codex", &chat(None), None);
+        let rows = steps(&change, "codex", &chat(None), None);
         assert_eq!(
             super::asked_to(&rows).map(|(_, _, subject)| subject),
             Some("edit src/a.ts, src/c.ts, edit src/b.ts, delete old.ts".to_owned())
@@ -5628,7 +5711,7 @@ mod tests {
             {"path": "/work/limiter/src/d.ts", "kind": {"type": "update"}},
         ]});
         let change = tool("Edit a", &input.to_string(), ChatToolState::Completed, None);
-        let counts: Vec<_> = steps(&change, "Codex", &chat(None), None)
+        let counts: Vec<_> = steps(&change, "codex", &chat(None), None)
             .iter()
             .map(|row| (row.kind, row.added_lines, row.removed_lines))
             .collect();
@@ -6523,6 +6606,7 @@ mod tests {
     fn a_turn_gives_its_timing_and_how_it_ended_beside_its_marker() {
         let turn = |state, detail: Option<&str>| {
             ChatItem::Turn(ChatTurn {
+                harness: String::new(),
                 id: "turn".to_owned(),
                 position: 0,
                 native_turn_id: None,
@@ -6616,6 +6700,7 @@ mod tests {
         // reason ticketd stops a Chat for has its own marker.
         let ended = |ending: &TurnEnding| {
             ChatItem::Turn(ChatTurn {
+                harness: String::new(),
                 id: "turn".to_owned(),
                 position: 0,
                 native_turn_id: None,
@@ -6748,7 +6833,7 @@ mod tests {
             None,
         );
         running.started_at = Some("2026-11-10T10:00:05Z".to_owned());
-        let step = &steps(&running, "Claude Code", &claude_chat(Some("turn")), None)[0];
+        let step = &steps(&running, "claude-code", &claude_chat(Some("turn")), None)[0];
         assert_eq!(
             (step.state, step.started_at.as_deref()),
             ("running", Some("2026-11-10T10:00:05Z"))
@@ -7258,6 +7343,7 @@ mod tests {
     fn a_chat_summary_keeps_creation_time_alongside_its_newest_activity() {
         use ticketd_core::{ChatMessage, ChatRole};
         let turn = ChatTurn {
+            harness: String::new(),
             id: "turn".to_owned(),
             position: 1,
             native_turn_id: None,
@@ -7325,6 +7411,7 @@ mod tests {
             None,
         );
         let ended = ticketd_core::ChatTurn {
+            harness: String::new(),
             id: "turn".to_owned(),
             position: 1,
             native_turn_id: None,
@@ -7418,6 +7505,7 @@ mod tests {
 
     fn started_by_the_harness(turn_id: &str, sub_agent: Option<&str>) -> ChatItem {
         ChatItem::Turn(ChatTurn {
+            harness: String::new(),
             id: turn_id.to_owned(),
             position: 30,
             native_turn_id: None,
@@ -7585,8 +7673,8 @@ mod tests {
             bg_task("serve", Daemon, Running, |task| task.position = 2),
         ];
         let sent = json!({
-            "claude-code": background_task_views(&claude_tasks, &claude, now),
-            "codex": background_task_views(&codex_tasks, &codex, now),
+            "claude-code": background_task_views(&claude_tasks, &claude, &TurnHarnesses::default(), now),
+            "codex": background_task_views(&codex_tasks, &codex, &TurnHarnesses::default(), now),
         });
         let expected: serde_json::Value = serde_json::from_str(include_str!(
             "../../src/features/chats/background-tasks-view.fixture.json"
@@ -8669,7 +8757,10 @@ mod tests {
         tracker.steps_unread_before = Some(12);
         let waiting = &tracker.sub_agent_views(&chat, &live)[0];
         assert_eq!((waiting.steps_count, waiting.files_changed), (None, None));
-        tracker.include_older_steps(OlderSteps::read(vec![first], &chat), Some(12));
+        tracker.include_older_steps(
+            OlderSteps::read(vec![first], &chat, &TurnHarnesses::default()),
+            Some(12),
+        );
         let agent = &tracker.sub_agent_views(&chat, &live)[0];
         assert_eq!(agent.current_step.as_deref(), Some("Reading src/limit.rs"));
         assert_eq!(agent.steps_count, Some(4));
@@ -8712,7 +8803,11 @@ mod tests {
             &[record],
         );
         tracker.tally_steps(&chat);
-        let older = OlderSteps::read(vec![edit("e1", 11, "/work/limiter/note.txt")], &chat);
+        let older = OlderSteps::read(
+            vec![edit("e1", 11, "/work/limiter/note.txt")],
+            &chat,
+            &TurnHarnesses::default(),
+        );
         tracker.include_older_steps(older, Some(12));
         let counts = |tracker: &Tracker, chat: &Chat| {
             let live = ChatLive::idle();
@@ -9698,6 +9793,7 @@ mod tests {
         built["chat"]["background_tasks"] = serde_json::to_value(background_task_views(
             &stored.background_tasks,
             &stored.chat,
+            &stored.turn_harnesses,
             at,
         ))
         .unwrap();
