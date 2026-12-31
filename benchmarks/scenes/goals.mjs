@@ -99,6 +99,38 @@ export const SPEC_GOALS = [
 
 export const EXTRA_DIAGNOSTIC_ROWS = [
   {
+    id: "design_frames_ms",
+    scene: "design",
+    label: "A Design of 111 screens: frames and titles",
+    target: 300,
+    unit: "ms",
+    decimals: 0,
+  },
+  {
+    id: "design_pictures_ms",
+    scene: "design",
+    label: "A Design of 111 screens: ready pictures",
+    target: 500,
+    unit: "ms",
+    decimals: 0,
+  },
+  {
+    id: "design_frame_p95_ms",
+    scene: "design",
+    label: "Moving and zooming it, 95% of frames",
+    target: 20,
+    unit: "ms",
+    decimals: 1,
+  },
+  {
+    id: "design_memory_mb",
+    scene: "design",
+    label: "Memory the open Design adds",
+    target: 300,
+    unit: "MB",
+    decimals: 0,
+  },
+  {
     id: "launch_cold_ms",
     scene: "launch",
     label: "First usable control on a fresh WebView profile",

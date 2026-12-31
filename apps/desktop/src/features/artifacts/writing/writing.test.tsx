@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactAttempt } from "@/lib/api/artifact-attempts";
 import type { ArtifactView } from "@/lib/api/artifacts";
 import { renderWithReads } from "@/test/render-with-reads";
-import { DesignBoard } from "../design/DesignViewer";
+import { DesignBoard } from "../design/canvas/DesignBoard";
 import type { FrameState } from "../design/design-model";
 import { VersionHistory } from "../history/VersionHistory";
 import { AttemptStage } from "./AttemptStage";
@@ -80,7 +80,7 @@ function notSaved() {
       : null;
   });
   renderWithReads(
-    <AttemptStage attempt={attempt} view={view} outline {...actions}>
+    <AttemptStage attempt={attempt} view={view} {...actions}>
       <p>Current</p>
     </AttemptStage>,
   );
@@ -90,10 +90,21 @@ function notSaved() {
 describe("a Design while it is written", () => {
   // jsdom has no layout, and the places are drawn once the canvas has a size.
   beforeEach(() => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(700);
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it("keeps every screen's place when one arrives", () => {
     const at = (hash: string) => ({ file: "index.html", query: "", hash });
@@ -112,19 +123,21 @@ describe("a Design while it is written", () => {
       <DesignBoard
         design={design}
         session={null}
+        pictures={null}
         frameStateOf={(id) => states[id] ?? "planned"}
-        outline={false}
         incomplete
-        places
       />
     );
     const places = () =>
-      [...document.querySelectorAll(".design-places .design-thumb-name")].map(
-        (name) => name.textContent,
+      [...document.querySelectorAll<HTMLElement>(".react-flow__node")].map(
+        (node) => [
+          node.textContent.match(/Bag|Payment|Receipt/)?.[0],
+          node.style.transform,
+        ],
       );
     const { rerender } = renderWithReads(board({ Bag: "writing" }));
     const before = places();
-    expect(before).toEqual(["Bag", "Payment", "Receipt"]);
+    expect(before.map(([name]) => name)).toEqual(["Bag", "Payment", "Receipt"]);
     rerender(board({ Bag: "missing", Payment: "writing" }));
     expect(places()).toEqual(before);
   });

@@ -27,6 +27,8 @@ import { followsCurrent, typeIcons } from "../artifact-words";
 import { useArtifactDiscussions } from "../discussion/use-artifact-discussions";
 import { MissingFilesContext, useMissingFiles } from "../use-missing-files";
 import { useShownPlace } from "../use-shown-place";
+import { CanvasHeaderContext } from "../design/canvas/header";
+import { useCanvasHeader } from "../design/canvas/use-header";
 import { EarlierVersion } from "../history/EarlierVersion";
 import { tellApart } from "../history/history-words";
 import { MemberFile } from "../MemberFile";
@@ -181,6 +183,7 @@ export function ArtifactTabStage({
     },
   });
   const missingFiles = useMissingFiles(shown);
+  const canvas = useCanvasHeader();
 
   const name = shown?.title;
   useEffect(() => {
@@ -204,15 +207,29 @@ export function ArtifactTabStage({
         inert={panel !== null && !discussion.aside}
       >
         <div className="artifact-tab-bar">
-          <DesktopIcon name={typeIcons[shown.artifact_type]} />
-          <span className="artifact-tab-title truncate">{shown.title}</span>
+          {shown.artifact_type !== "design" && (
+            <DesktopIcon name={typeIcons[shown.artifact_type]} />
+          )}
+          {canvas.all ? (
+            <button
+              type="button"
+              className="artifact-tab-title design-title truncate"
+              onClick={canvas.all}
+            >
+              {shown.title}
+            </button>
+          ) : (
+            <span className="artifact-tab-title truncate">{shown.title}</span>
+          )}
           <VersionMenu
             view={shown}
             onVersion={choose}
             onExpand={page ? () => openPage({ expanded: true }) : undefined}
           />
+          {shown.artifact_type === "design" && canvas.path}
           <span className="artifact-tab-space" />
           <span className="artifact-tab-actions">
+            {shown.artifact_type === "design" && canvas.actions}
             {discussion.button}
             <IconButton
               ref={detailsButton}
@@ -236,24 +253,28 @@ export function ArtifactTabStage({
         />
         <MissingFilesContext value={missingFiles}>
           <PreviewDiscussionContext.Provider value={discussion.preview}>
-            <div className="artifact-tab-stage">
-              {file ? (
-                <MemberFile
-                  view={shown}
-                  file={file}
-                  onBack={() => at.openMember(null)}
-                />
-              ) : (
-                <ArtifactStage
-                  view={shown}
-                  expanded={false}
-                  entry={at.entry}
-                  onPlace={(now) => {
-                    place.current = now;
-                  }}
-                />
-              )}
-            </div>
+            <CanvasHeaderContext.Provider
+              value={shown.artifact_type === "design" ? canvas.header : null}
+            >
+              <div className="artifact-tab-stage">
+                {file ? (
+                  <MemberFile
+                    view={shown}
+                    file={file}
+                    onBack={() => at.openMember(null)}
+                  />
+                ) : (
+                  <ArtifactStage
+                    view={shown}
+                    expanded={false}
+                    entry={at.entry}
+                    onPlace={(now) => {
+                      place.current = now;
+                    }}
+                  />
+                )}
+              </div>
+            </CanvasHeaderContext.Provider>
           </PreviewDiscussionContext.Provider>
         </MissingFilesContext>
       </div>

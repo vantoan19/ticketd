@@ -26,12 +26,22 @@ const useDark = () =>
  */
 export function useDesignPicture(
   of: { artifactId: string; versionId: string } | null,
-  { screen = null, width }: { screen?: string | null; width: number },
+  {
+    screen = null,
+    width,
+    discardWhenUnused = false,
+  }: {
+    screen?: string | null;
+    width: number;
+    /** Forget the picture as soon as nothing shows it, where there are many. */
+    discardWhenUnused?: boolean;
+  },
 ) {
   const dark = useDark();
   const picture = useRead(
     designPictureRead,
     of ? { ...of, screen, width, dark } : skip,
+    { discardWhenUnused },
   );
   const later = picture.value?.status === "later";
   const [asked, setAsked] = useState(0);

@@ -7,7 +7,6 @@ import { DesignViewer } from "./DesignViewer";
 export function DesignArtifactViewer({
   view,
   entry,
-  expanded,
   onPlace,
 }: ArtifactViewerProps) {
   const primary = primaryFile(view);
@@ -16,10 +15,8 @@ export function DesignArtifactViewer({
     <DesignViewer
       artifactId={view.id}
       versionId={view.version_id}
-      outline={expanded}
       screen={entry?.kind === "screen" ? entry.id : undefined}
       flow={entry?.kind === "screen" ? entry.flow : undefined}
-      opened={entry?.kind === "screen" ? entry.focus : undefined}
       member={primary?.name}
       onScreen={onPlace && ((id) => onPlace({ kind: "screen", id }))}
       incomplete={missing.length > 0}

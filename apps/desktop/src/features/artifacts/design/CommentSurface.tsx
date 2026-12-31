@@ -36,14 +36,12 @@ type Box = { x: number; y: number; width: number; height: number };
 export function CommentSurface({
   session,
   destination,
-  scale,
   frame,
   onPick,
   onLeave,
 }: {
   session: HtmlPreviewSession;
   destination: Destination;
-  scale: number;
   frame: RefObject<HTMLIFrameElement | null>;
   onPick: (target: Target) => void;
   onLeave: () => void;
@@ -69,7 +67,9 @@ export function CommentSurface({
   }, [frame]);
 
   const at = (event: PointerEvent<HTMLElement>) => {
+    // The canvas scales the surface, so its drawn box says how much.
     const box = event.currentTarget.getBoundingClientRect();
+    const scale = box.width / destination.screen.width || 1;
     return {
       x: (event.clientX - box.left) / scale,
       y: (event.clientY - box.top) / scale,
@@ -144,10 +144,10 @@ export function CommentSurface({
         <span
           className="design-comment-target"
           style={{
-            left: shown.x * scale,
-            top: shown.y * scale,
-            width: shown.width * scale,
-            height: shown.height * scale,
+            left: shown.x,
+            top: shown.y,
+            width: shown.width,
+            height: shown.height,
           }}
         />
       )}

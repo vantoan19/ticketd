@@ -30,7 +30,7 @@ On macOS/Linux, omit the `.exe` suffix.
 
 ### Common options
 
-- `--scenes <list|all>` — run a subset of scenes (`openchat,working,typing,interact,saving-herd,rpwaits,launch,syncspin,idle,cli`). By default all core scenes including `rpwaits` run, excluding `syncspin`; pass `--scenes syncspin` or `--scenes all` to include the sync icon scene.
+- `--scenes <list|all>` — run a subset of scenes (`openchat,working,typing,interact,saving-herd,rpwaits,launch,syncspin,idle,cli,design`). By default all core scenes including `rpwaits` run, excluding `syncspin`; pass `--scenes syncspin` or `--scenes all` to include the sync icon scene.
 - `--rounds <N>` — number of alternating rounds (default: `3`).
 - `--scale <1|3>` — synthetic Workspace size multiplier (default: `1`; pass `--scale 3` for a three-times-larger Workspace).
 - `--workspace <dir>` — reuse an existing generated Workspace directory instead of regenerating it.
@@ -64,6 +64,9 @@ On macOS/Linux, omit the `.exe` suffix.
 | One agent works, its Chat is open                  | 1.0 core, 20 MB/s disk | `openchat`    |
 | One agent works, another page is open              | 0.5 core               | `working`     |
 | Nothing is running                                 | 0.05 core              | `idle`        |
+| A Design of 111 screens: frames, then pictures     | 300 ms, then 500 ms    | `design`      |
+| Moving and zooming it, 95% of frames               | 20 ms                  | `design`      |
+| Memory the open Design adds                        | 300 MB                 | `design`      |
 | A save, after 55 other Chats were opened           | 100 ms                 | `saving-herd` |
 | Longest ticket save during the daily restore point | 2.0 s                  | `rpwaits`     |
 | The page's memory after navigation (private WS)    | 400 MB                 | `interact`    |

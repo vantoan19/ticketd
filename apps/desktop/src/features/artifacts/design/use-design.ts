@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { keepPreviewAlive } from "@/features/attachments/html-preview-session";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import {
@@ -23,7 +17,7 @@ export type DesignPreview =
   | {
       state: "open";
       status: ArtifactDesignStatus;
-      /** Only a version with a usable list of screens opens a preview. */
+      /** Only a version with a usable list of screens opens a preview, a moment later. */
       session: HtmlPreviewSession | null;
     };
 
@@ -80,13 +74,10 @@ export function useDesignPreview(artifactId: string, versionId: string) {
       try {
         const status = await artifactDesign.status(artifactId, versionId);
         if (cancelled) return;
+        // Frames and names are drawn from the list, before the preview is open.
+        setLoaded({ key, value: { state: "open", status, session: null } });
         if (status.status === "ready" && status.design.screens.length > 0)
           await open(status);
-        else
-          setLoaded({
-            key,
-            value: { state: "open", status, session: null },
-          });
       } catch (error) {
         fail(error);
       }
@@ -120,30 +111,4 @@ export function useElementSize(element: HTMLElement | null) {
     return () => observer.disconnect();
   }, [element]);
   return size;
-}
-
-/**
- * Whether a frame is within one screen of its scrolling mat. A large Design
- * keeps only those frames loaded.
- */
-export function useNearMat(
-  mat: HTMLElement | null,
-  element: RefObject<HTMLElement | null>,
-) {
-  const supported = typeof IntersectionObserver !== "undefined";
-  const [near, setNear] = useState(!supported);
-  useEffect(() => {
-    const target = element.current;
-    if (!supported || !mat || !target) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const last = entries.at(-1);
-        if (last) setNear(last.isIntersecting);
-      },
-      { root: mat, rootMargin: "100%" },
-    );
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [mat, element, supported]);
-  return near;
 }
