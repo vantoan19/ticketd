@@ -37,6 +37,8 @@ const HELD_FOR_A_MOMENT: Duration = Duration::from_secs(5);
 const NO_ROOM: &str = "There isn't enough free space for the browser. Free some and try again.";
 const NO_WRITE: &str =
     "ticketd couldn't write the browser's files. Check that you may write to ticketd's folder.";
+const NO_READ: &str =
+    "ticketd couldn't read the browser's files. Another program may hold one. Try again.";
 const HELD: &str = "ticketd couldn't remove the damaged browser. Another program still holds a file of it, or you may not delete it. Try again in a moment, or restart the computer.";
 const ANOTHER: &str = "Another ticketd is already fetching the browser.";
 
@@ -212,6 +214,8 @@ struct Work {
     /// Asked for and not begun.
     pending: Option<Cancel>,
     active: Option<Cancel>,
+    /// The person asked for the download.
+    replace: bool,
 }
 
 struct Inner {
@@ -272,7 +276,15 @@ impl Install {
 
     /// Starts fetching, or joins what already runs. A complete pair is never fetched again. A pair
     /// that was ready is looked at again, and fetched again if it isn't complete any more.
+    ///
+    /// Only for the person's own request: a pair that can't be read is replaced. [`Self::resume`] leaves it.
     pub fn fetch(&self) {
+        self.inner.work().replace = true;
+        self.resume();
+    }
+
+    /// As [`Self::fetch`], for a start of the app. A pair that can't be read stays, and the state says so.
+    pub fn resume(&self) {
         let mut work = self.inner.work();
         let wanted = |cancel: &Option<Cancel>| {
             cancel
@@ -300,6 +312,7 @@ impl Install {
 
     pub fn cancel(&self) {
         let mut work = self.inner.work();
+        work.replace = false;
         if let Some(active) = &work.active {
             active.store(true, Ordering::Relaxed);
         }
@@ -358,9 +371,10 @@ impl Inner {
         }
     }
 
-    /// Removes what an interrupted or damaged run left, and says whether the pair is complete. A pair
-    /// that can't be read goes only with `replace`, which the person's download sets.
-    fn tidy(&self, replace: bool) -> Result<bool, &'static str> {
+    /// Removes what an interrupted or damaged run left, and says whether the pair is complete. A download
+    /// waits a moment for a file that can't be read. Such a pair goes only with `replace`, which the
+    /// person's own request sets.
+    fn tidy(&self, fetching: bool, replace: bool) -> Result<bool, &'static str> {
         let entries = fs::read_dir(&self.root).map_err(|error| unwritable(&error))?;
         for entry in entries.flatten() {
             if entry.file_name().to_string_lossy().starts_with(DOWNLOAD) {
@@ -370,7 +384,7 @@ impl Inner {
         let began = Instant::now();
         let mut checked = self.check();
         // Somebody may only hold a file for a moment.
-        while replace
+        while fetching
             && matches!(&checked, Err(ProgramsError::Missing(error)) if error.kind() != io::ErrorKind::NotFound)
             && began.elapsed() < HELD_FOR_A_MOMENT
         {
@@ -388,7 +402,7 @@ impl Inner {
                 tracing::warn!(%error, "could not read the agent browser");
                 // It may be fine, so nobody but the person's download removes it.
                 if !replace {
-                    return Err(NO_WRITE);
+                    return Err(NO_READ);
                 }
             }
         }
@@ -419,7 +433,7 @@ impl Inner {
     fn start(&self) {
         let complete = self.root.is_dir()
             && match self.lock() {
-                Ok(_lock) => self.tidy(false) == Ok(true),
+                Ok(_lock) => self.tidy(false, false) == Ok(true),
                 Err(_) => self.check().is_ok(),
             };
         let work = self.work();
@@ -474,7 +488,8 @@ impl Inner {
         }
         fs::create_dir_all(&self.root).map_err(|error| unwritable(&error))?;
         let _lock = self.lock()?;
-        if self.tidy(true)? {
+        let replace = self.work().replace;
+        if self.tidy(true, replace)? {
             return Ok(());
         }
         let outcome = self.bring(cancel);

@@ -16,6 +16,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
+use crate::launcher::refused_by_windows;
 use crate::programs::{Programs, contained};
 
 /// One command of agent-browser with its arguments, such as `["click", "@e3"]`.
@@ -47,6 +48,8 @@ pub enum DriverError {
     TimedOut,
     /// It answered with something other than one reply for each step.
     BadReply,
+    /// Windows didn't let it start: a company policy, a virus scanner, or missing rights.
+    Refused,
     Io(io::Error),
 }
 
@@ -56,6 +59,7 @@ impl std::fmt::Display for DriverError {
             Self::Gone => "the browser's driver has ended",
             Self::TimedOut => "the step did not finish in time",
             Self::BadReply => "the browser's driver answered in an unexpected way",
+            Self::Refused => "Windows didn't let the browser's driver start",
             Self::Io(_) => "the browser's driver could not be run",
         })
     }
@@ -143,7 +147,13 @@ impl AgentBrowser {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut child = group.spawn(command).map_err(DriverError::Io)?;
+        let mut child = group.spawn(command).map_err(|error| {
+            if refused_by_windows(&error) {
+                DriverError::Refused
+            } else {
+                DriverError::Io(error)
+            }
+        })?;
         let (Some(mut stdin), Some(stdout)) = (child.stdin(), child.stdout()) else {
             return Err(DriverError::Io(io::Error::other("the driver has no pipes")));
         };
@@ -244,6 +254,23 @@ fn replies(steps: &[Step], output: &[u8]) -> Option<Vec<StepReply>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows refuses to run a folder as it refuses a blocked program.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_driver_that_windows_refuses_is_told_apart() {
+        let folder = tempfile::tempdir().unwrap();
+        let programs = Programs {
+            driver: folder.path().to_owned(),
+            browser: folder.path().to_owned(),
+        };
+        let mut driver =
+            AgentBrowser::new(&programs, folder.path(), "ws://127.0.0.1:1/".to_owned()).unwrap();
+        let steps = [vec!["snapshot".to_owned()]];
+        let ran = driver.run(&steps, Instant::now() + END).await;
+        driver.end().await;
+        assert!(matches!(ran, Err(DriverError::Refused)), "{ran:?}");
+    }
 
     #[test]
     fn a_reply_for_another_step_or_a_missing_one_is_refused() {

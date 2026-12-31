@@ -66,6 +66,8 @@ const WAITING: usize = 8;
 /// What an answer aims for, and what it never passes. The rest of the text needs a few hundred bytes.
 const SHORT: usize = 4 * 1024;
 const LONG: usize = 15 * 1024;
+/// Past this, the dialogs of a page are only counted.
+const DIALOG_WORDS: usize = 4 * 1024;
 
 /// What was asked for with `open`.
 #[derive(Clone, Debug)]
@@ -190,6 +192,8 @@ struct Room {
     look: Outline,
     /// How many were told to the agent.
     looks: u32,
+    /// When the request that is being handled came to its turn.
+    asked: Instant,
     /// How many pictures were written.
     taken: u32,
     numbers: Numbers,
@@ -235,7 +239,7 @@ impl Job {
                     chat: who.chat.clone(),
                     agent: who.agent.clone(),
                     stage: Stage::Queued,
-                    address: hide_secrets(&task.address, &BTreeSet::new()),
+                    address: shown_address(&task.address, &BTreeSet::new()),
                     title: String::new(),
                     build: None,
                     purpose: task.purpose.clone(),
@@ -686,9 +690,7 @@ impl Job {
         .await
         .map_err(|error| match error {
             StartError::Unwanted => self.why().told(),
-            StartError::Refused => {
-                failed("Windows didn't let the browser start. A company policy or a virus scanner may block it. Tell the person")(&error)
-            }
+            StartError::Refused => windows_refused(&error),
             error => failed("the browser did not start")(&error),
         })?;
         let watched = tokio::select! {
@@ -718,6 +720,7 @@ impl Job {
             driver: None,
             look: Outline::default(),
             looks: 0,
+            asked: Instant::now(),
             taken: 0,
             numbers: Numbers::default(),
             secrets: BTreeSet::new(),
@@ -729,7 +732,8 @@ impl Job {
             let mut state = self.state();
             let open = !self.is_over();
             if open {
-                state.view.read_only = matches!(writes, Writes::Nothing | Writes::ReadOnly);
+                // Where only the site can refuse a save, ticketd doesn't say that none is possible.
+                state.view.read_only = matches!(writes, Writes::Nothing);
                 state.ways = Some(Ways {
                     page: Arc::clone(&room.page),
                     proxy: Arc::clone(&room.proxy),
@@ -780,7 +784,7 @@ impl Job {
                 job.change(|state| {
                     let State { view, secrets, .. } = state;
                     if address.starts_with("http") {
-                        view.address = shown_address(&hide_secrets(&address, secrets));
+                        view.address = shown_address(&address, secrets);
                         view.title = hide_secrets(&title, secrets);
                     }
                     view.question = question.map(|question| PageQuestion {
@@ -875,7 +879,8 @@ impl Job {
     }
 
     async fn handle(&self, room: &mut Room, permit: &Permit, action: BrowserAction) -> Told {
-        let waits = matches!(action, BrowserAction::Wait { .. });
+        // Words that were never seen are no answer, also when the person cut the wait short.
+        let waits = matches!(action, BrowserAction::Wait { expect: None, .. });
         let mut told = self.step(room, permit, action).await;
         // A wait that is over while the person still has the page is an answer, not a failure.
         if waits
@@ -889,7 +894,8 @@ impl Job {
     }
 
     async fn step(&self, room: &mut Room, permit: &Permit, action: BrowserAction) -> Told {
-        if let Err(refused) = self.wait_for_the_page(&action).await {
+        room.asked = Instant::now();
+        if let Err(refused) = self.wait_for_the_page(room.browser.line(), &action).await {
             return refused.into();
         }
         self.change(|state| {
@@ -922,7 +928,7 @@ impl Job {
     }
 
     /// While a person holds the page, `wait` waits for it and everything else is refused.
-    async fn wait_for_the_page(&self, action: &BrowserAction) -> Result<(), Refused> {
+    async fn wait_for_the_page(&self, line: &Line, action: &BrowserAction) -> Result<(), Refused> {
         let mut now = self.now.subscribe();
         let held_by = now.borrow().holder;
         if held_by == Holder::Agent {
@@ -930,7 +936,11 @@ impl Job {
         }
         if let BrowserAction::Wait { seconds, .. } = action {
             let back = now.wait_for(|now| now.ended.is_some() || now.holder == Holder::Agent);
-            let _ = tokio::time::timeout(Duration::from_secs((*seconds).into()), back).await;
+            tokio::select! {
+                biased;
+                () = line.gone() => self.cut(Ended::Failed),
+                _ = tokio::time::timeout(Duration::from_secs((*seconds).into()), back) => {}
+            }
         }
         let Now { ended, holder, .. } = *self.now.borrow();
         match (ended, holder) {
@@ -958,6 +968,15 @@ impl Job {
             room.look = Outline::default();
         }
     }
+}
+
+/// The browser and its driver are told apart only in the log: the person has to allow both.
+fn windows_refused(error: &dyn std::fmt::Display) -> Refused {
+    tracing::warn!(%error, "Windows refused a program of the agent's browser");
+    Refused::new(
+        "browser_failed",
+        "Nothing was opened: Windows didn't let the browser start. A company policy or a virus scanner may block it. Tell the person.",
+    )
 }
 
 /// The pinned programs, read again after any change. Every start of one passes here.
@@ -1219,6 +1238,10 @@ impl Room {
                     "The page didn't answer in time, so ticketd closed the browser. Open it again and check what was saved before you go on.",
                 )
             }
+            DriverError::Refused => {
+                job.cut(Ended::Failed);
+                windows_refused(&error)
+            }
             error => failed(&error),
         })
     }
@@ -1325,7 +1348,8 @@ impl Room {
         expect: Option<&str>,
         seconds: u8,
     ) -> Result<Told, Refused> {
-        let until = Instant::now() + Duration::from_secs(seconds.into());
+        // The time that was spent waiting for the page counts.
+        let until = self.asked + Duration::from_secs(seconds.into());
         // What the agent knows. The looks in between are not told.
         let before = self.look.clone();
         let forgotten = self.numbers.forgotten;
@@ -1350,9 +1374,12 @@ impl Room {
             let over = Instant::now() >= until;
             if found || over || (expect.is_none() && changed) {
                 let said = match expect {
-                    Some(words) if found => format!("{words:?} is on the page."),
+                    Some(words) if found => format!("{:?} is on the page.", echoed(words)),
                     Some(words) => {
-                        format!("{words:?} did not appear within {seconds} seconds.")
+                        format!(
+                            "{:?} did not appear within {seconds} seconds.",
+                            echoed(words)
+                        )
                     }
                     None if changed => "The page changed.".to_owned(),
                     None => format!("Nothing changed within {seconds} seconds."),
@@ -1528,7 +1555,7 @@ impl Room {
         };
         let page = format!(
             "Picture of {what} at {} {:?}: {width} x {height} pixels at scale {scale}. The page is {} x {}.{blacked}\nFile: {}",
-            shown_address(&address),
+            shown_address(&address, &self.secrets),
             short(&self.hidden(&title), 120),
             places.view.page.0,
             places.view.page.1,
@@ -1647,7 +1674,7 @@ impl Room {
             outline
         };
         let look = Look {
-            address: shown_address(&self.hidden(&address)),
+            address: shown_address(&address, &self.secrets),
             title: self.hidden(&title),
             held_back,
         };
@@ -1686,7 +1713,7 @@ impl Room {
         let mut said = "This is the page now.".to_owned();
         if let Some(words) = find {
             shown = shown.find(words);
-            said = format!("These lines hold {words:?}.");
+            said = format!("These lines hold {:?}.", echoed(words));
         }
         Ok(self.tell(said, look, shown.show(LONG)))
     }
@@ -1754,8 +1781,13 @@ impl Room {
 
     /// What the page asked and what ticketd kept from it since the last answer.
     fn add_events(&mut self, said: &mut String) {
-        let (answered, unlisted) = self.page.answered();
+        let (answered, mut unlisted) = self.page.answered();
         for (question, yes) in answered {
+            // A page that talks without end must not push its own look out of the answer.
+            if said.len() > DIALOG_WORDS {
+                unlisted += 1;
+                continue;
+            }
             let words = short(&self.hidden(&question.words), 200);
             said.push_str(&match (question.kind.as_str(), yes) {
                 ("alert", _) => format!("\nThe page showed a message: {words:?}."),
@@ -1816,9 +1848,15 @@ fn held_back(mut said: String) -> Told {
     }
 }
 
-/// A page's address as it is told, also in ticketd's own sentences. A page can make it as long as it likes.
-fn shown_address(address: &str) -> String {
-    short(&hide_secrets(address, &BTreeSet::new()), 500)
+/// A page's address as it is told, also in ticketd's own sentences: without what nobody may read. A page can
+/// make it as long as it likes.
+fn shown_address(address: &str, secrets: &BTreeSet<String>) -> String {
+    short(&hide_secrets(address, secrets), 500)
+}
+
+/// The agent's own words, said back. A long one must not push the look out of the answer.
+fn echoed(words: &str) -> String {
+    short(words, 200)
 }
 
 /// One line of at most `limit` bytes.

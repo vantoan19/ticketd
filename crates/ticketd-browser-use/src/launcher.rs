@@ -15,14 +15,21 @@ pub fn launch_if_asked() {
     {
         let mut args = std::env::args_os().skip(1);
         if args.next().is_some_and(|word| word == WORD) {
-            let code = launch(args).unwrap_or_else(|error| match error.raw_os_error() {
-                // Access denied, found by a virus scanner, a group policy, an application control policy.
-                Some(5 | 225 | 1260 | 4551) => REFUSED,
-                _ => 1,
+            let code = launch(args).unwrap_or_else(|error| {
+                if refused_by_windows(&error) {
+                    REFUSED
+                } else {
+                    1
+                }
             });
             std::process::exit(code);
         }
     }
+}
+
+/// Access denied, found by a virus scanner, a group policy, an application control policy.
+pub(crate) fn refused_by_windows(error: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 225 | 1260 | 4551))
 }
 
 #[cfg(windows)]

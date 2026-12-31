@@ -427,6 +427,31 @@ fn trying_again_replaces_what_cannot_be_read_and_says_who_holds_it() {
 }
 
 #[test]
+fn a_start_never_removes_what_it_cannot_read() {
+    let (_server, pair) = good();
+    let root = tempfile::tempdir().unwrap();
+    let install = started(root.path(), pair());
+    install.fetch();
+    assert_eq!(outcome(&install), InstallState::Ready);
+    let words = install.folder().join(SHELL).join("locales/en.pak");
+    // A folder where a file belongs can't be read.
+    fs::remove_file(&words).unwrap();
+    fs::create_dir(&words).unwrap();
+
+    let next = started(root.path(), pair());
+    next.resume();
+    assert!(matches!(outcome(&next), InstallState::Failed { .. }));
+    assert!(words.is_dir());
+    assert!(
+        next.folder()
+            .join("agent-browser/agent-browser.exe")
+            .is_file()
+    );
+    next.fetch();
+    assert_eq!(outcome(&next), InstallState::Ready);
+}
+
+#[test]
 fn a_complete_pair_is_ready_also_when_the_switch_went_off_while_it_was_read() {
     let (_server, pair) = good();
     let root = tempfile::tempdir().unwrap();

@@ -122,6 +122,8 @@ struct Site {
     asked: Arc<Mutex<Vec<String>>>,
     /// Makes the site take a second to say what it is.
     slow: Arc<AtomicBool>,
+    /// The site has no ticketd file.
+    bare: Arc<AtomicBool>,
 }
 
 impl Site {
@@ -132,10 +134,13 @@ impl Site {
         let requests = Arc::clone(&asked);
         let slow = Arc::new(AtomicBool::new(false));
         let slowly = Arc::clone(&slow);
+        let bare = Arc::new(AtomicBool::new(false));
+        let without = Arc::clone(&bare);
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let requests = Arc::clone(&requests);
                 let slowly = Arc::clone(&slowly);
+                let without = Arc::clone(&without);
                 tokio::spawn(async move {
                     let mut request = vec![0; 8192];
                     let size = stream.read(&mut request).await.unwrap_or(0);
@@ -143,7 +148,7 @@ impl Site {
                     let line = request.lines().next().unwrap_or_default().to_owned();
                     let path = line.split(' ').nth(1).unwrap_or_default();
                     let (status, kind, body) = match path {
-                        "/.well-known/ticketd-test-site" => {
+                        "/.well-known/ticketd-test-site" if !without.load(Ordering::Relaxed) => {
                             ("200 OK", "application/json", CONTRACT)
                         }
                         "/issues/42" => ("200 OK", "text/html", ISSUE),
@@ -187,6 +192,7 @@ impl Site {
             origin,
             asked,
             slow,
+            bare,
         }
     }
 }
@@ -418,14 +424,9 @@ impl Desk {
     }
 }
 
-/// Stops the browser's processes where they are, so that it answers nothing. Their end still works.
+/// The processes of the browsers whose folder lies in `folder`. This test started them.
 #[cfg(windows)]
-fn hang(folder: &std::path::Path) {
-    tell_processes(folder, "NtSuspendProcess");
-}
-
-#[cfg(windows)]
-fn tell_processes(folder: &std::path::Path, tell: &str) {
+fn browser_processes(folder: &std::path::Path) -> Vec<Pid> {
     let mut system = sysinfo::System::new().unwrap();
     system.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
@@ -433,7 +434,7 @@ fn tell_processes(folder: &std::path::Path, tell: &str) {
         sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always),
     );
     let folder = folder.file_name().unwrap().to_str().unwrap();
-    let ids: Vec<String> = system
+    let ids: Vec<Pid> = system
         .processes()
         .values()
         .filter(|process| {
@@ -443,9 +444,23 @@ fn tell_processes(folder: &std::path::Path, tell: &str) {
                     .iter()
                     .any(|word| word.to_string_lossy().contains(folder))
         })
-        .map(|process| process.pid().to_string())
+        .map(|process| process.pid())
         .collect();
     assert!(!ids.is_empty());
+    ids
+}
+
+/// Stops the browser's processes where they are, so that it answers nothing. Their end still works.
+#[cfg(windows)]
+fn hang(folder: &std::path::Path) {
+    tell_processes(folder, "NtSuspendProcess");
+}
+
+#[cfg(windows)]
+fn tell_processes(folder: &std::path::Path, tell: &str) {
+    let ids: Vec<String> = (browser_processes(folder).iter())
+        .map(Pid::to_string)
+        .collect();
     let script = format!(
         "$n = Add-Type -PassThru -Name N -Namespace T -MemberDefinition \
          '[DllImport(\"ntdll.dll\")] public static extern int {tell}(IntPtr h);'; \
@@ -796,6 +811,37 @@ async fn a_control_that_the_driver_cannot_measure_is_not_called_gone() {
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_browser_that_dies_while_a_wait_waits_for_its_page_is_no_answer() {
+    let programs = programs();
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/issues/42")).await;
+    let id = desk.see(|view| view.title == "Issue 42").await.id;
+    desk.jobs.control(id, Control::TakeOver).await.unwrap();
+    let wait = BrowserAction::Wait {
+        expect: None,
+        seconds: 15,
+    };
+    let dies = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let ids = browser_processes(desk.folder.path());
+        let mut system = System::new().unwrap();
+        system.refresh_processes(ProcessesToUpdate::Some(&ids), true);
+        for process in ids.iter().filter_map(|id| system.process(*id)) {
+            process.kill();
+        }
+    };
+    let started = Instant::now();
+    let (waited, ()) = tokio::join!(desk.ask(&agent, wait), dies);
+    assert_eq!(waited.code, Some("browser_failed"));
+    assert!(started.elapsed() < Duration::from_secs(12));
+    assert_eq!(desk.stages(), [Stage::Ended(Ended::Failed)]);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_driver_that_dies_ends_its_browser_without_a_step() {
@@ -891,6 +937,27 @@ async fn a_title_made_of_an_address_keeps_its_secret() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_pictures_answer_keeps_the_secret_of_its_address() {
+    let programs = programs();
+    let desk = Desk::new(Some(programs)).await;
+    desk.allowed
+        .send_modify(|allowed| allowed.sites[0].pictures = true);
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/reset-password/made-up-reset-7"))
+        .await;
+    let picture = BrowserAction::Screenshot {
+        part: None,
+        scale: 1,
+    };
+    let picture = desk.ask(&agent, picture).await;
+    assert_eq!(picture.code, None, "{}", picture.text);
+    assert!(picture.text.contains("/reset-password/[hidden]"));
+    assert!(!picture.text.contains("made-up-reset-7"));
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_browser_ends_with_its_turn_and_its_text_with_it() {
     let programs = programs();
     let desk = Desk::new(Some(programs)).await;
@@ -953,8 +1020,8 @@ async fn a_person_takes_over_and_only_their_hand_back_lets_the_agent_in() {
     assert!(mine.closes_at.is_some());
     let kept_out = desk.ask(&agent, snapshot(None)).await;
     assert_eq!(kept_out.code, Some("taken_over"));
-    // A site without a ticketd file only lets itself be looked at.
-    assert!(mine.read_only);
+    // This site's ticketd file names no record. A person's save still goes out, for the site to refuse.
+    assert!(!mine.read_only);
     // A wait that is over while the person still has the page did not fail.
     let wait = BrowserAction::Wait {
         expect: None,
@@ -963,6 +1030,12 @@ async fn a_person_takes_over_and_only_their_hand_back_lets_the_agent_in() {
     let waited = desk.ask(&agent, wait).await;
     assert_eq!(waited.code, None);
     assert!(waited.text.contains("taken over"));
+    // Words that were never seen are no success.
+    let wait = BrowserAction::Wait {
+        expect: Some("Saved".to_owned()),
+        seconds: 1,
+    };
+    assert_eq!(desk.ask(&agent, wait).await.code, Some("taken_over"));
     desk.click(id, mine.number, 0.25).unwrap();
     desk.write(id, mine.number, "Hi");
     desk.click(id, mine.number, 0.75).unwrap();
@@ -1666,6 +1739,47 @@ async fn a_slow_viewer_gets_the_newest_picture_and_none_of_the_old_ones() {
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 
+/// The wait for the page counts, so that one `wait` never takes twice as long.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_wait_that_gets_the_page_back_ends_when_it_would_have() {
+    let programs = programs();
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/touch")).await;
+    let id = desk.see(|view| view.title == "Touch").await.id;
+    desk.jobs.control(id, Control::TakeOver).await.unwrap();
+    let wait = BrowserAction::Wait {
+        expect: Some("never".to_owned()),
+        seconds: 8,
+    };
+    let back = async {
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        desk.jobs.control(id, Control::GiveBack).await.unwrap();
+    };
+    let started = Instant::now();
+    let (waited, ()) = tokio::join!(desk.ask(&agent, wait), back);
+    assert_eq!(waited.code, Some("not_there"));
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(12), "{took:?}");
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_person_can_save_nothing_where_the_site_has_no_ticketd_file() {
+    let programs = programs();
+    let desk = Desk::new(Some(programs)).await;
+    desk.site.bare.store(true, Ordering::Relaxed);
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/touch")).await;
+    let id = desk.see(|view| view.title == "Touch").await.id;
+    desk.jobs.control(id, Control::TakeOver).await.unwrap();
+    desk.see(|view| view.holder == Holder::Person && view.read_only)
+        .await;
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
 /// The launcher here is none, so starting a browser would be told as a failure. This shows that no start
 /// is tried after a Stop. A Stop during the start itself is covered by `engine.rs`.
 #[tokio::test(flavor = "multi_thread")]
@@ -2306,6 +2420,9 @@ async fn no_answer_passes_16_kib() {
     ] {
         let answer = desk.ask(&agent, action).await;
         assert!(answer.text.len() <= 16 * 1024, "{}", answer.text.len());
+        // Cut, and still a look at the page: a refusal would be short too.
+        assert!(answer.text.contains("Look "), "{}", answer.text);
+        assert!(answer.text.contains("/long"), "{}", answer.text);
     }
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
