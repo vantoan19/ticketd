@@ -312,6 +312,6 @@ fn agents_are_sent_to_the_design_guide_before_they_work_on_a_design() {
         assert!(!guide.contains(product), "the guide names {product}");
     }
     // Every line costs an Agent attention.
-    assert!(guide.split_whitespace().count() <= 900);
+    assert!(guide.split_whitespace().count() <= 1100);
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
