@@ -1,0 +1,29 @@
+/* Arranging by hand. A name, a title and a note can be picked up. */
+.design-canvas[data-hand]
+  :is(.design-screen-name, .design-section-title, .design-note) {
+  cursor: grab;
+}
+.design-canvas .react-flow__node[data-dragging] * {
+  cursor: grabbing;
+}
+.design-section-title:focus {
+  outline: calc(1.5px * var(--k) / var(--title-scale)) solid var(--foreground);
+  outline-offset: calc(4px * var(--k) / var(--title-scale));
+}
+.design-canvas .design-editing {
+  display: block;
+  min-width: 2ch;
+  cursor: text;
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+  white-space: pre-wrap;
+}
+.design-section-title .design-editing {
+  white-space: pre;
+}
+.design-menu-at {
+  position: fixed;
+  width: 0;
+  height: 0;
+}
