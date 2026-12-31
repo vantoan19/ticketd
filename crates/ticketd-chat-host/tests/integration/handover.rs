@@ -55,10 +55,7 @@ fn turn(id: &str) -> NativeTurnId {
 }
 
 fn held_error<T>(result: Result<T, HostError>) -> bool {
-    matches!(
-        result,
-        Err(HostError::Core(Error::ChatHandoverPending(_)))
-    )
+    matches!(result, Err(HostError::Core(Error::ChatHandoverPending(_))))
 }
 
 impl Fixture {
@@ -71,7 +68,10 @@ impl Fixture {
                 None,
                 NewChat {
                     title: None,
-                    harness: ticketd_chat_host::HarnessAdapter::harness(&fake).key.as_str().to_owned(),
+                    harness: ticketd_chat_host::HarnessAdapter::harness(&fake)
+                        .key
+                        .as_str()
+                        .to_owned(),
                     execution_folder: dir.path().to_str().unwrap().to_owned(),
                     folder_managed: false,
                     links: Vec::new(),
@@ -245,7 +245,8 @@ async fn a_held_chat_saves_what_the_person_sends_and_gives_the_harness_nothing()
     f.host.schedule_review_handoff(&f.chat).await.unwrap();
     settle(&f.host).await;
 
-    f.assert_waits_quietly(&["first"], &["new", "waiting"]).await;
+    f.assert_waits_quietly(&["first"], &["new", "waiting"])
+        .await;
     assert_eq!(f.fake.opens().len(), 1);
     assert_eq!(f.closes(), 0, "the source's program was left running");
 

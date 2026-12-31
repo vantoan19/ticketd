@@ -715,10 +715,9 @@ async fn a_steer_held_by_a_handoff_is_refused_before_it_is_prepared_and_the_turn
     }
     let turn = an_active_turn(p, "s1").await;
     let lifecycle = std::sync::Arc::new(crate::host::HostLifecycle::default());
-    let admission = crate::advice::ChatPromptAdmission::register(
-        &lifecycle, "chat", None, false, None, None,
-    )
-    .map(crate::PromptAdmission::Chat);
+    let admission =
+        crate::advice::ChatPromptAdmission::register(&lifecycle, "chat", None, false, None, None)
+            .map(crate::PromptAdmission::Chat);
     lifecycle
         .advice_stops()
         .set_hold("chat", Some("handover".to_owned()));

@@ -532,5 +532,8 @@ async fn a_hold_refuses_input_before_it_is_prepared_and_lets_a_prepared_one_out(
         )
         .await;
     assert!(outcome.is_ok());
-    assert_eq!(peer.try_written().await.unwrap(), Some(serde_json::json!(2)));
+    assert_eq!(
+        peer.try_written().await.unwrap(),
+        Some(serde_json::json!(2))
+    );
 }
