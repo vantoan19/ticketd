@@ -34,6 +34,10 @@ ticketd chat rename "Fix the cache after sign-in"
 Use the task or outcome as the title and keep it to one line. Rename it again if
 the focus changes substantially.
 
+## Designs
+
+Run `ticketd skills get design` before you make or change a Design.
+
 ## Temporary files
 
 Put temporary files in your scratchpad, not in the project. The ticketd context
