@@ -4186,6 +4186,7 @@ async fn every_chat_has_a_scratchpad_its_agent_is_told_and_that_outlasts_the_ses
     assert!(f.host.quit().await.is_empty());
     // The old host holds the Workspace's Chat journal until it is dropped.
     let elsewhere = temp_workspace().unwrap();
+    Workspace::open(&elsewhere.1).unwrap();
     let idle = start_durable_host(&elsewhere.1, &f.storage_up, &f.fake);
     drop(std::mem::replace(&mut f.host, idle));
     settle(&f.host).await;

@@ -6,10 +6,11 @@ if [ "$1" = "--version" ]; then
 fi
 [ "$1" = "acp" ] || exit 1
 # The scratchpad is each Chat's own: log it by the variable that must hold the same path.
+# Shell only: the tests give this script no other programs.
 args=$*
-if [ -n "${TICKETD_SCRATCHPAD:-}" ]; then
-  args=$(printf '%s' "$args" | sed "s|$TICKETD_SCRATCHPAD|\$TICKETD_SCRATCHPAD|")
-fi
+case "$args" in
+    *" ${TICKETD_SCRATCHPAD:-unset}") args="${args% "$TICKETD_SCRATCHPAD"} \$TICKETD_SCRATCHPAD" ;;
+esac
 printf 'launch %s\n' "$args" >> agy.calls
 
 id=0
