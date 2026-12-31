@@ -1088,6 +1088,8 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     browser_site: z
       .object({ origin: z.string(), asker: z.string() })
       .optional(),
+    /** Set when an agent asks to keep pictures of its browser as Files. */
+    browser_keep: z.object({ request: z.string() }).optional(),
   }),
   z.object({
     ...item,

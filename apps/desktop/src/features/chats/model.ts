@@ -1891,7 +1891,9 @@ export function splitApprovalOptions(options: IndexedOption[]) {
  * of it shows, and never by a second click that was meant for another card.
  */
 export function asksForAccess(request: PendingRequest) {
-  return Boolean(request.connector_approval ?? request.browser_site);
+  return Boolean(
+    request.connector_approval ?? request.browser_site ?? request.browser_keep,
+  );
 }
 
 /**

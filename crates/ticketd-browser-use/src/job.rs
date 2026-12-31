@@ -2,7 +2,9 @@
 //! step after the other. Taking access away waits for nothing: it closes both ways on the caller's thread.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    io::Read,
+    path::PathBuf,
     slice::from_ref,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -12,6 +14,7 @@ use std::{
 };
 
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use ticketd_core::browser_use::{BrowserAction, Reference};
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 use uuid::Uuid;
@@ -35,6 +38,8 @@ use crate::{
 
 /// Of each browser. The oldest goes.
 const KEPT_PICTURES: u32 = 20;
+/// Far above any picture that ticketd writes.
+const LARGEST_PICTURE: u64 = 64 * 1024 * 1024;
 
 /// How long a third browser waits for a place.
 const QUEUE: Duration = Duration::from_secs(30);
@@ -130,6 +135,11 @@ struct State {
     kept_out: Option<u64>,
     /// The secrets of the latest look, so that what the page changes by itself stays hidden too.
     secrets: BTreeSet<String>,
+    /// The SHA-256 and the file of each picture that is still there. The agent can write in that
+    /// folder, so only what matches is kept as a File.
+    taken: BTreeMap<u32, (PathBuf, [u8; 32])>,
+    /// Open questions about keeping pictures. An unused browser doesn't close over one.
+    questions: usize,
     /// The address of the latest look, for `status`. `view` also follows the page between two looks.
     looked: Option<String>,
     holding: Holding,
@@ -243,6 +253,8 @@ impl Job {
             state: Mutex::new(State {
                 permit: permit.clone(),
                 kept_out: None,
+                taken: BTreeMap::new(),
+                questions: 0,
                 secrets: BTreeSet::new(),
                 looked: None,
                 view: BrowserView {
@@ -592,8 +604,73 @@ impl Job {
             .await;
     }
 
+    /// The number of the agent's turn at the page, while it has it. Counts as use of the browser, so
+    /// that it doesn't close over an open question.
+    pub(crate) fn keeping(&self) -> Result<u64, Refused> {
+        let mut state = self.state();
+        if self.is_over() {
+            return Err(self.why().told());
+        }
+        match state.holding.holder() {
+            Holder::Agent => {
+                state.holding.touch(Instant::now());
+                Ok(state.holding.number())
+            }
+            holder => Err(held(holder)),
+        }
+    }
+
+    /// A question about this browser opened, or was closed.
+    pub(crate) fn hold_open(&self, asked: bool) {
+        let mut state = self.state();
+        if asked {
+            state.questions += 1;
+        } else {
+            state.questions -= 1;
+        }
+        state.holding.touch(Instant::now());
+    }
+
+    /// Why what was begun at an earlier number can't go on.
+    pub(crate) fn no_longer_the_agents(&self) -> Refused {
+        let now = *self.now.borrow();
+        match (now.ended, now.holder) {
+            (Some(why), _) => why.told(),
+            (None, Holder::Agent) => Refused::new(
+                "paused",
+                "The person paused your browser meanwhile. Nothing was saved.",
+            ),
+            (None, holder) => held(holder),
+        }
+    }
+
+    /// The picture as ticketd took it. Reads a file, so not on the runtime.
+    pub(crate) fn picture_taken(&self, number: u32) -> Result<Vec<u8>, Refused> {
+        let taken = self.state().taken.get(&number).cloned();
+        let Some((file, digest)) = taken else {
+            return Err(Refused::new(
+                "no_picture",
+                format!("This browser has no picture {number}. Nothing was saved."),
+            ));
+        };
+        let mut png = Vec::new();
+        std::fs::File::open(&file)
+            .and_then(|file| file.take(LARGEST_PICTURE).read_to_end(&mut png))
+            .ok()
+            .filter(|_| Sha256::digest(&png)[..] == digest)
+            .ok_or_else(|| {
+                Refused::new(
+                    "changed",
+                    format!(
+                        "Picture {number} isn't as ticketd took it, so nothing was saved. Take it again."
+                    ),
+                )
+            })?;
+        Ok(png)
+    }
+
     /// Finishes when the agent may not go on with what it began at this number.
-    async fn interrupted(&self, number: u64) {
+    pub(crate) async fn interrupted(&self, number: u64) {
         let _ = self
             .now
             .subscribe()
@@ -889,6 +966,9 @@ impl Job {
                 },
                 () = tokio::time::sleep_until(closes_at) => {
                     let mut state = self.state();
+                    if state.questions > 0 {
+                        state.holding.touch(Instant::now());
+                    }
                     // Somebody may have touched the page just now.
                     if state.holding.closes_at() <= Instant::now() {
                         self.cut_with(&mut state, Ended::Unused);
@@ -1189,7 +1269,10 @@ impl Room {
                 self.picture(job, permit, part, scale).await
             }
             // Answered before they get here.
-            BrowserAction::Status | BrowserAction::Result { .. } | BrowserAction::Close => {
+            BrowserAction::Status
+            | BrowserAction::Result { .. }
+            | BrowserAction::Close
+            | BrowserAction::Keep { .. } => {
                 Err(Refused::new("invalid_request", "Nothing was done."))
             }
         }
@@ -1623,7 +1706,7 @@ impl Room {
         // The person can take the page or the permission while it is being taken. Under the same lock as
         // everything that does that.
         permit.run(|| {
-            let state = job.state();
+            let mut state = job.state();
             let holder = state.holding.holder();
             if state.ways.is_none() {
                 return Err(job.why().told());
@@ -1639,7 +1722,14 @@ impl Room {
                 .map_err(|error| {
                     tracing::warn!(%error, "could not write an agent's picture");
                     Refused::new("not_saved", "ticketd could not write the picture.")
-                })
+                })?;
+            state
+                .taken
+                .insert(number, (file.clone(), Sha256::digest(&png).into()));
+            if let Some(old) = number.checked_sub(KEPT_PICTURES) {
+                state.taken.remove(&old);
+            }
+            Ok(())
         })??;
         self.taken = number;
         if let Some(old) = number.checked_sub(KEPT_PICTURES) {

@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use tauri::{AppHandle, Emitter, Manager, State, Window, ipc::Channel};
 use ticketd_browser_use::{
     Allowed, Asker, BROWSER_VERSION, BrowserJobs, BrowserView, Control, Ended, Holder, Input,
@@ -27,7 +28,9 @@ use ticketd_connectors::reads::ReadError;
 use ticketd_core::{
     Workspace,
     app_channel::{AppCaller, AppReply},
-    browser_use::{BrowserAction, PART, SiteQuestion, Unreadable, offered_in},
+    browser_use::{
+        BrowserAction, KeepOn, KeepQuestion, PART, SiteQuestion, Unreadable, offered_in,
+    },
 };
 use tokio::{sync::watch, time::Interval};
 use uuid::Uuid;
@@ -104,6 +107,42 @@ impl Asker for InTurn {
         self.caller.ended().await;
     }
 
+    async fn may_keep(
+        &self,
+        request: Uuid,
+        site: &str,
+        pictures: usize,
+        on: &KeepOn,
+    ) -> Result<bool, Refused> {
+        let host = self
+            .chats
+            .started_host()
+            .ok_or_else(|| no_question(&ReadError::APPROVAL_UNAVAILABLE))?;
+        // A record that isn't there is told before anybody is asked.
+        let on = on.clone();
+        let record = in_workspace(move |workspace| record_name(workspace, &on)).await?;
+        let question = KeepQuestion {
+            asker: self.name().await,
+            origin: site.to_owned(),
+            pictures,
+            record,
+        };
+        host.ask_keep(self.caller.clone(), request, question)
+            .await
+            .map_err(|error| not_asked(error, "Nothing was saved."))
+    }
+
+    async fn keep(
+        &self,
+        request_id: String,
+        name: String,
+        png: Vec<u8>,
+        on: &KeepOn,
+    ) -> Result<String, Refused> {
+        let on = on.clone();
+        in_workspace(move |workspace| save_picture(workspace, &request_id, &name, &png, &on)).await
+    }
+
     async fn may_use(&self, request: Uuid, site: &str, purpose: &str) -> Result<Verdict, Refused> {
         let host = self
             .chats
@@ -113,7 +152,7 @@ impl Asker for InTurn {
         let answer = host
             .ask_site(self.caller.clone(), request, question)
             .await
-            .map_err(not_asked)?;
+            .map_err(|error| not_asked(error, "Nothing was opened."))?;
         Ok(match answer {
             SiteAnswer::ThisTask { pictures } => Verdict::ThisTask { pictures },
             SiteAnswer::No => Verdict::No,
@@ -164,7 +203,68 @@ fn no_question(error: &ReadError) -> Refused {
     Refused::new(error.code, format!("{} {}", error.why, error.next))
 }
 
-fn not_asked(error: HostError) -> Refused {
+/// Runs `work` on the Workspace, away from the runtime.
+async fn in_workspace<T: Send + 'static>(
+    work: impl FnOnce(&mut Workspace) -> Result<T, ticketd_core::Error> + Send + 'static,
+) -> Result<T, Refused> {
+    let done = tokio::task::spawn_blocking(move || work(&mut *crate::open_workspace()?)).await;
+    let failed = |why: &dyn std::fmt::Display| {
+        Refused::new("not_saved", format!("Nothing was saved: {why}"))
+    };
+    done.map_err(|error| failed(&error))?
+        .map_err(|error| failed(&error))
+}
+
+/// The record as the person reads it in the question.
+fn record_name(workspace: &mut Workspace, on: &KeepOn) -> Result<String, ticketd_core::Error> {
+    Ok(match on {
+        KeepOn::Ticket(reference) => {
+            let ticket = workspace.show_ticket(reference)?;
+            format!("{} {}", ticket.reference, ticket.title)
+        }
+        KeepOn::Plan(id) => {
+            let plan = workspace.show_plan_overview(id)?.plan;
+            format!("the Plan “{}”", plan.name)
+        }
+    })
+}
+
+/// One picture as a File on its record, by the same way as `ticketd attachment add`. The bytes are
+/// ticketd's own, so the agent never hands over a path.
+fn save_picture(
+    workspace: &mut Workspace,
+    request_id: &str,
+    name: &str,
+    png: &[u8],
+    on: &KeepOn,
+) -> Result<String, ticketd_core::Error> {
+    // The File takes its name from the path. The path is part of the request, so it comes from the
+    // request ID: the same one again is then the same request.
+    let folder = std::env::temp_dir().join(format!("ticketd-{}", request_id.replace(':', "-")));
+    let path = folder.join(name);
+    let stored = std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(&path, png))
+        .map_err(ticketd_core::Error::from)
+        .and_then(|()| {
+            let destination = workspace.begin_attachment_upload(request_id, None)?;
+            let path = path.to_string_lossy().into_owned();
+            workspace.store_attachment(request_id, destination, path, None)
+        });
+    let _ = std::fs::remove_dir_all(&folder);
+    let file = stored?;
+    match on {
+        KeepOn::Ticket(reference) => {
+            workspace.set_ticket_attachment(reference, &file.id, true)?;
+        }
+        KeepOn::Plan(id) => {
+            workspace.set_plan_attachment(id, &file.id, true)?;
+        }
+    }
+    Ok(file.id)
+}
+
+/// `nothing` says what did not happen.
+fn not_asked(error: HostError, nothing: &str) -> Refused {
     match error {
         HostError::QuestionQueueFull => Refused::new(
             "question_queue_full",
@@ -175,7 +275,7 @@ fn not_asked(error: HostError) -> Refused {
         }
         HostError::InteractionExpired => Refused::new(
             "question_over",
-            "The question ran out before the person answered it. Nothing was opened.",
+            format!("The question ran out before the person answered it. {nothing}"),
         ),
         _ => no_question(&ReadError::APPROVAL_UNAVAILABLE),
     }
@@ -521,6 +621,16 @@ fn agent_browsers(browsers: State<'_, Arc<AgentBrowsers>>) -> Vec<BrowserView> {
     browsers.jobs.browsers().borrow().clone()
 }
 
+/// The pictures that an open question asks to keep, as PNG in base64.
+#[tauri::command]
+fn agent_browser_asked_pictures(
+    browsers: State<'_, Arc<AgentBrowsers>>,
+    request: Uuid,
+) -> Vec<String> {
+    let pictures = browsers.jobs.asked_pictures(request);
+    pictures.iter().map(|png| STANDARD.encode(png)).collect()
+}
+
 /// Sends the pictures of one browser until the viewer is closed or the browser is gone. The next one goes out
 /// when the last one was drawn, so a slow window never falls behind.
 #[tauri::command]
@@ -720,6 +830,7 @@ command_family![
     agent_browser_turn,
     agent_browser_forget: blocking,
     agent_browsers,
+    agent_browser_asked_pictures,
     agent_browser_watch,
     agent_browser_drawn,
     agent_browser_unwatch,
@@ -838,6 +949,29 @@ mod tests {
         assert_eq!(code, "not_offered");
         assert!(message.contains("in Codex yet"), "{message}");
         assert!(message.contains("project's own tools"), "{message}");
+    }
+
+    #[test]
+    fn a_kept_picture_is_a_file_on_its_ticket_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+        let ticket = workspace.create_ticket("Check the save").unwrap();
+        let on = KeepOn::Ticket(ticket.reference.clone());
+        assert_eq!(
+            record_name(&mut workspace, &on).unwrap(),
+            format!("{} Check the save", ticket.reference)
+        );
+
+        let request = format!("browser-keep:{}:0", Uuid::new_v4());
+        let save = |workspace: &mut Workspace| {
+            save_picture(workspace, &request, "Save.png", b"\x89PNG\r\n\x1a\n", &on)
+        };
+        let file = save(&mut workspace).unwrap();
+        // The same request gives the same File.
+        assert_eq!(save(&mut workspace).unwrap(), file);
+        let linked = workspace.ticket_attachments(&ticket.reference).unwrap();
+        assert_eq!(linked.len(), 1);
+        assert_eq!(linked[0].display_name, "Save.png");
     }
 
     #[test]

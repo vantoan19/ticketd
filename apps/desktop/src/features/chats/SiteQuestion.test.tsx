@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { ActivityDock } from "@/features/chats/ActivityDock";
+import { KeptPictures } from "@/features/chats/KeptPictures";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import {
@@ -15,6 +16,8 @@ import {
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { isPlainApproval } from "@/features/chats/model";
 import { QuestionDrafts } from "@/features/chats/question-drafts";
+import { fakeClient } from "@/features/tabs/browser/agent/fake-client";
+import { AgentBrowserClientContext } from "@/features/tabs/browser/agent/store";
 import { TestReads } from "@/lib/workspace-reads/testing";
 
 window.ResizeObserver = class {
@@ -230,4 +233,59 @@ test("a question about a site that is over says what was asked", async () => {
         `${words} · Codex wants to use localhost:5173 in a browser`,
       ),
     ).toBeTruthy();
+});
+
+test("a question about keeping pictures shows them, with Keep and Don't keep", async () => {
+  const keep = transcriptItemSchema.parse({
+    kind: "request",
+    id: "keep-1",
+    at: "2026-12-31T10:00:00Z",
+    request: "approval",
+    title: "Codex wants to keep 2 pictures of localhost:5173",
+    reason:
+      "They would become Files on T-12 Save, stay after the task, and sync with your Workspace.",
+    options: [
+      { id: "keep", label: "Keep", approval_scope: "allow_once" },
+      { id: "deny", label: "Don't keep", approval_scope: "deny_once" },
+    ],
+    state: "pending",
+    browser_keep: { request: "2f1f3c8e-4a8e-4a4a-9b0a-0d0f4f6f1c11" },
+  });
+  if (keep.kind !== "request") throw new Error("Expected a request");
+  const answer = vi.fn(async () => {});
+  const { client } = fakeClient();
+  client.askedPictures.mockResolvedValue(["aaaa", "bbbb"]);
+  render(
+    <ChatClientContext value={createMockChatClient()}>
+      <AgentBrowserClientContext value={client}>
+        <ActivityDock
+          chat={chatState({ id: "c1", title: "Chat", activity: "waiting" })}
+          requests={[keep]}
+          onAnswer={answer}
+          questionDrafts={new QuestionDrafts()}
+          onLeave={() => {}}
+        />
+      </AgentBrowserClientContext>
+    </ChatClientContext>,
+  );
+  screen.getByText(/would become Files/);
+  await screen.findByRole("img", { name: "Picture 2 of 2" });
+  expect(client.askedPictures).toHaveBeenCalledWith(keep.browser_keep?.request);
+  fireEvent.click(screen.getByRole("button", { name: /^Keep/ }), { detail: 1 });
+  expect(answer).toHaveBeenCalledExactlyOnceWith("keep-1", {
+    option_id: "keep",
+  });
+  // Nowhere else offers buttons that would answer it without these words.
+  expect(isPlainApproval(keep)).toBe(false);
+});
+
+test("a question whose pictures can't be shown says so", async () => {
+  const { client } = fakeClient();
+  client.askedPictures.mockRejectedValue(new Error("gone"));
+  render(
+    <AgentBrowserClientContext value={client}>
+      <KeptPictures request="2f1f3c8e-4a8e-4a4a-9b0a-0d0f4f6f1c11" />
+    </AgentBrowserClientContext>,
+  );
+  await screen.findByText("ticketd can’t show the pictures here.");
 });

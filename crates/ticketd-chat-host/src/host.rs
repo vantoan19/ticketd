@@ -1707,6 +1707,18 @@ impl ChatHost {
         })
     }
 
+    /// Ask the person in the caller's Chat whether pictures of its agent's browser become Files.
+    /// Like [`Self::ask_site`]. Only a yes to this question is true.
+    pub async fn ask_keep(
+        &self,
+        admission: crate::CallerAdmission,
+        request: uuid::Uuid,
+        question: ticketd_core::browser_use::KeepQuestion,
+    ) -> Result<bool, HostError> {
+        let question = PartQuestion::keep(request, &question)?;
+        Ok(self.ask_part(admission, question).await? == "keep")
+    }
+
     async fn ask_part(
         &self,
         admission: crate::CallerAdmission,

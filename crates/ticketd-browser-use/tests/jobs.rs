@@ -18,7 +18,7 @@ use ticketd_browser_use::{
     Install, InstallState, May, MouseAction, MouseButton, Pictures, Refused, Setup, Source, Stage,
     Verdict, Which, Who,
 };
-use ticketd_core::browser_use::{BrowserAction, LONGEST_WAIT_SECONDS, Reference};
+use ticketd_core::browser_use::{BrowserAction, KeepOn, LONGEST_WAIT_SECONDS, Reference};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
@@ -218,6 +218,12 @@ struct Agent {
     /// Runs once, right before the first thing that ticketd does with the right after an answer.
     after_answer: Arc<Mutex<Option<Then>>>,
     answered: Arc<AtomicBool>,
+    /// What the person says about keeping pictures. Without one they don't answer.
+    keeps: Arc<watch::Sender<Option<bool>>>,
+    /// The last request about keeping.
+    keeping: Arc<Mutex<Option<Uuid>>>,
+    /// The name and record of each File.
+    kept: Arc<Mutex<Vec<(String, KeepOn)>>>,
 }
 
 impl Agent {
@@ -234,6 +240,9 @@ impl Agent {
             questions: Arc::default(),
             after_answer: Arc::default(),
             answered: Arc::default(),
+            keeps: Arc::default(),
+            keeping: Arc::default(),
+            kept: Arc::default(),
         }
     }
 
@@ -279,6 +288,33 @@ impl Asker for Agent {
             .send_modify(|answers| verdict = answers.remove(0));
         self.answered.store(true, Ordering::Relaxed);
         Ok(verdict)
+    }
+
+    async fn may_keep(
+        &self,
+        request: Uuid,
+        _: &str,
+        _: usize,
+        _: &KeepOn,
+    ) -> Result<bool, Refused> {
+        *self.keeping.lock().unwrap() = Some(request);
+        self.questions.fetch_add(1, Ordering::Relaxed);
+        let mut keeps = self.keeps.subscribe();
+        let yes = keeps.wait_for(Option::is_some).await;
+        Ok(yes.is_ok_and(|yes| *yes == Some(true)))
+    }
+
+    async fn keep(
+        &self,
+        _: String,
+        name: String,
+        png: Vec<u8>,
+        on: &KeepOn,
+    ) -> Result<String, Refused> {
+        assert!(png.starts_with(b"\x89PNG"));
+        let mut kept = self.kept.lock().unwrap();
+        kept.push((name, on.clone()));
+        Ok(format!("file-{}", kept.len()))
     }
 }
 
@@ -2517,4 +2553,122 @@ async fn a_wait_takes_15_seconds_at_most_whatever_the_command_says() {
         ask(LONGEST_WAIT_SECONDS - 1).await.code,
         Some("other_request")
     );
+}
+
+/// A desk with one open page and one picture of it, which the person allowed.
+async fn pictured() -> (Desk, Agent, PathBuf) {
+    let desk = Desk::new(Some(programs())).await;
+    desk.allowed
+        .send_modify(|allowed| allowed.sites[0].pictures = true);
+    let agent = Agent::new("chat", 1);
+    assert_eq!(desk.ask(&agent, desk.open("/issues/42")).await.code, None);
+    let shot = desk
+        .ask(
+            &agent,
+            BrowserAction::Screenshot {
+                part: None,
+                scale: 1,
+            },
+        )
+        .await;
+    assert_eq!(shot.code, None);
+    let file = shot.text.split("File: ").nth(1).unwrap().trim().into();
+    (desk, agent, file)
+}
+
+fn keep(pictures: &[u32]) -> BrowserAction {
+    BrowserAction::Keep {
+        pictures: pictures.to_vec(),
+        on: KeepOn::Ticket("T-12".to_owned()),
+        name: None,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_picture_becomes_a_file_only_on_a_yes_and_once_for_one_request() {
+    let (desk, agent, _) = pictured().await;
+    let unknown = desk.ask(&agent, keep(&[2])).await;
+    assert_eq!(unknown.code, Some("no_picture"));
+    assert_eq!(agent.questions(), 0);
+
+    agent.keeps.send_replace(Some(false));
+    assert_eq!(desk.ask(&agent, keep(&[1])).await.code, Some("not_kept"));
+    assert!(agent.kept.lock().unwrap().is_empty());
+
+    agent.keeps.send_replace(Some(true));
+    let id = Uuid::new_v4();
+    let first = desk.jobs.answer(agent.clone(), id, keep(&[1, 1])).await;
+    assert_eq!(first.code, None, "{}", first.text);
+    assert!(first.text.contains("file-1"));
+    assert_eq!(
+        desk.jobs.answer(agent.clone(), id, keep(&[1, 1])).await,
+        first
+    );
+    assert_eq!(agent.questions(), 2);
+    let kept = agent.kept.lock().unwrap();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].0.ends_with("picture 1.png"), "{}", kept[0].0);
+}
+
+#[tokio::test]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_picture_that_was_changed_is_not_kept() {
+    let (desk, agent, file) = pictured().await;
+    std::fs::write(file, b"\x89PNG something else").unwrap();
+    agent.keeps.send_replace(Some(true));
+    assert_eq!(desk.ask(&agent, keep(&[1])).await.code, Some("changed"));
+    assert_eq!(agent.questions(), 0);
+    assert!(agent.kept.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_stop_or_a_pause_ends_the_question_and_nothing_is_kept() {
+    for (control, code) in [(Control::Pause, "paused"), (Control::Stop, "stopped")] {
+        let (desk, agent, _) = pictured().await;
+        let id = desk.views()[0].id;
+        let interrupt = async {
+            while agent.questions() == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            // The person sees what they would keep, only while asked.
+            let request = agent.keeping.lock().unwrap().unwrap();
+            assert_eq!(desk.jobs.asked_pictures(request).len(), 1);
+            desk.jobs.control(id, control).await.unwrap();
+        };
+        let (answer, ()) = tokio::join!(desk.ask(&agent, keep(&[1])), interrupt);
+        assert_eq!(answer.code, Some(code));
+        let request = agent.keeping.lock().unwrap().unwrap();
+        assert!(desk.jobs.asked_pictures(request).is_empty());
+        // A yes after it saves nothing.
+        agent.keeps.send_replace(Some(true));
+        assert!(agent.kept.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_yes_after_the_command_heard_asked_still_keeps_the_picture_once() {
+    let (desk, agent, _) = pictured().await;
+    let id = Uuid::new_v4();
+    // The command's patience passes at once. By hand, because a paused clock never moves by itself
+    // while the pipe to the browser is being read.
+    tokio::time::pause();
+    let patience = async {
+        while agent.questions() == 0 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::advance(Duration::from_secs(91)).await;
+    };
+    let (asked, ()) = tokio::join!(desk.jobs.answer(agent.clone(), id, keep(&[1])), patience);
+    tokio::time::resume();
+    assert_eq!(asked.code, Some("asked"));
+    assert!(agent.kept.lock().unwrap().is_empty());
+
+    agent.keeps.send_replace(Some(true));
+    let result = desk.ask(&agent, BrowserAction::Result { id }).await;
+    assert_eq!(result.code, None, "{}", result.text);
+    assert!(result.text.contains("file-1"), "{}", result.text);
+    assert_eq!(agent.kept.lock().unwrap().len(), 1);
 }

@@ -4,6 +4,8 @@ An agent in a Chat can open a temporary, headless Chromium that the person watch
 
 It runs on Windows only. Agents can open, read, wait, take pictures and close; clicking and typing are the person's. A release build doesn't offer it yet. Once it does, it will offer it only in the Harnesses listed in `ticketd_core::browser_use`: the agent apps that passed their trials. The list is empty until then, and a development build offers it in every Harness.
 
+`ticketd browser keep` makes Files of pictures only after the person said yes to it in the Chat; the job remembers each picture's SHA-256, and the desktop saves the Files itself.
+
 ## From the command to the page
 
 ```mermaid

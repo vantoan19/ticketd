@@ -12,7 +12,7 @@ use ticketd_browser_use::{
     Allowed, AllowedSite, Answer, Asker, BrowserJobs, Control, Ended, May, Refused, Setup, Source,
     Verdict, Which, Who,
 };
-use ticketd_core::browser_use::{BrowserAction, Reference};
+use ticketd_core::browser_use::{BrowserAction, KeepOn, Reference};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -141,6 +141,14 @@ impl Asker for Agent {
 
     async fn may_use(&self, _: Uuid, _: &str, _: &str) -> Result<Verdict, Refused> {
         Ok(self.0)
+    }
+
+    async fn may_keep(&self, _: Uuid, _: &str, _: usize, _: &KeepOn) -> Result<bool, Refused> {
+        Ok(false)
+    }
+
+    async fn keep(&self, _: String, _: String, _: Vec<u8>, _: &KeepOn) -> Result<String, Refused> {
+        Err(Refused::new("not_saved", "nothing is kept here"))
     }
 }
 

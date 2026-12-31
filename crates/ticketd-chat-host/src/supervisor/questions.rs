@@ -1,5 +1,8 @@
 use super::*;
-use ticketd_core::{browser_use::SiteQuestion, connector_calls::ConnectorApproval};
+use ticketd_core::{
+    browser_use::{KeepQuestion, SiteQuestion},
+    connector_calls::ConnectorApproval,
+};
 
 const MAX_OPEN_QUESTIONS: usize = 8;
 
@@ -88,6 +91,30 @@ impl PartQuestion {
             prompt,
             reason,
             ask,
+        })
+    }
+
+    pub(crate) fn keep(request: uuid::Uuid, question: &KeepQuestion) -> Result<Self, HostError> {
+        let prompt = format!("{} wants to keep {}", question.asker, question.what());
+        Ok(Self {
+            id: KeepQuestion::interaction_id(request),
+            // A plain approval, which every version of ticketd can read.
+            kind: ChatInteractionKind::Approval,
+            reason: serde_json::to_string(question)
+                .map_err(|error| HostError::Core(error.into()))?,
+            // No "always": each keep is asked.
+            ask: choices(
+                prompt.clone(),
+                [
+                    ("keep", "Keep".into(), crate::ApprovalOptionKind::AllowOnce),
+                    (
+                        "deny",
+                        "Don't keep".into(),
+                        crate::ApprovalOptionKind::RejectOnce,
+                    ),
+                ],
+            ),
+            prompt,
         })
     }
 
@@ -282,6 +309,7 @@ impl Supervisor {
                 match option.as_str() {
                     "always_allow" => "always_allow",
                     "allow" => "allow",
+                    "keep" => "keep",
                     "allow_pictures" => "allow_pictures",
                     "always_allow_pictures" => "always_allow_pictures",
                     _ => "deny",
@@ -682,6 +710,36 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(waiting.await.unwrap().unwrap(), answer);
+        }
+
+        // Keeping pictures is asked the same way, with no "always".
+        for (option, yes) in [("keep", true), ("deny", false)] {
+            let request = uuid::Uuid::new_v4();
+            let id = ticketd_core::browser_use::KeepQuestion::interaction_id(request);
+            let keep = ticketd_core::browser_use::KeepQuestion {
+                asker: "Codex".into(),
+                origin: "http://localhost:5173".into(),
+                pictures: 2,
+                record: "T-12 Save".into(),
+            };
+            let (asking, admission) = (host.clone(), admission.clone());
+            let waiting =
+                tokio::spawn(async move { asking.ask_keep(admission, request, keep).await });
+            shown(&host, &chat.id, &id).await;
+            let InteractionKind::NativeApproval { options, .. } =
+                host.live()[&chat.id].interactions[0].kind.clone()
+            else {
+                panic!("the choices");
+            };
+            assert_eq!(options.len(), 2);
+            host.respond(
+                &chat.id,
+                &id,
+                InteractionAnswer::NativeApproval(option.into()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(waiting.await.unwrap().unwrap(), yes);
         }
 
         let request = uuid::Uuid::new_v4();

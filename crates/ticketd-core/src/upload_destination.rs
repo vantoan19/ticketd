@@ -15,8 +15,11 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Error, Workspace,
-    drive::{DriveUploadDestination, DriveUploadProvider, SyncUploadsFolder},
+    Attachment, Error, Workspace, WriteRequest, WriteResult,
+    drive::{
+        DriveUploadDestination, DriveUploadProvider, GoogleDrive, GoogleTransport,
+        PlatformCredentialStore, SyncUploadsFolder,
+    },
     sync::SyncProvider,
 };
 
@@ -171,6 +174,53 @@ pub(crate) fn follow_kept_google_sign_in(
 }
 
 impl Workspace {
+    /// Saves the file at `path` as a new File where `destination` says, which
+    /// [`Self::begin_attachment_upload`] returned for `request_id`. The command
+    /// and the app add Files through here.
+    pub fn store_attachment(
+        &mut self,
+        request_id: &str,
+        destination: AttachmentUploadDestination,
+        path: String,
+        name: Option<String>,
+    ) -> Result<Attachment, Error> {
+        let renamed = match destination {
+            AttachmentUploadDestination::Local => self.write(
+                Some(request_id),
+                WriteRequest::ImportAttachment {
+                    source: path,
+                    display_name: name,
+                },
+            )?,
+            AttachmentUploadDestination::GoogleDrive { destination, .. } => {
+                let transport = GoogleTransport::default();
+                let provider = GoogleDrive::new(
+                    &destination.connection_id,
+                    &PlatformCredentialStore,
+                    &transport,
+                );
+                let file =
+                    self.upload_drive_file(request_id, &path, &destination, &provider, |_, _| {
+                        true
+                    })?;
+                let Some(display_name) = name else {
+                    return Ok(file);
+                };
+                self.write(
+                    Some(&format!("upload-name:{request_id}")),
+                    WriteRequest::RenameAttachment {
+                        id: file.id,
+                        display_name,
+                    },
+                )?
+            }
+        };
+        match renamed {
+            WriteResult::Attachment(file) => Ok(file),
+            _ => Err(Error::Attachment("unexpected File result".into())),
+        }
+    }
+
     /// Freeze destination before any upload effect. A retry without an override
     /// returns its original choice, including operations created before schema55.
     pub fn begin_attachment_upload(

@@ -17,7 +17,7 @@ use ticketd_browser_use::{
     Allowed, AllowedSite, Answer, Asker, BrowserJobs, Control, Ended, Holder, Input, May,
     MouseAction, MouseButton, Refused, Setup, Source, Verdict, Which, Who,
 };
-use ticketd_core::browser_use::{BrowserAction, Reference};
+use ticketd_core::browser_use::{BrowserAction, KeepOn, Reference};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
@@ -51,6 +51,14 @@ impl Asker for Agent {
     /// The person wants no other site.
     async fn may_use(&self, _: Uuid, _: &str, _: &str) -> Result<Verdict, Refused> {
         Ok(Verdict::No)
+    }
+
+    async fn may_keep(&self, _: Uuid, _: &str, _: usize, _: &KeepOn) -> Result<bool, Refused> {
+        Ok(false)
+    }
+
+    async fn keep(&self, _: String, _: String, _: Vec<u8>, _: &KeepOn) -> Result<String, Refused> {
+        Err(Refused::new("not_saved", "nothing is kept here"))
     }
 }
 

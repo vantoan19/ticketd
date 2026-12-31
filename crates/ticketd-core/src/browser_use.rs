@@ -68,11 +68,27 @@ pub enum BrowserAction {
         #[serde(default = "as_tested")]
         scale: u8,
     },
+    /// Ask the person to keep pictures that this browser took as Files.
+    Keep {
+        pictures: Vec<u32>,
+        on: KeepOn,
+        name: Option<String>,
+    },
     /// The answer to an earlier request that took too long.
     Result {
         id: Uuid,
     },
     Close,
+}
+
+/// Where kept pictures go.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeepOn {
+    /// A Ticket's reference or ID.
+    Ticket(String),
+    /// A Plan's ID.
+    Plan(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +288,47 @@ impl SiteQuestion {
             return None;
         }
         serde_json::from_str(interaction.reason.as_deref()?).ok()
+    }
+}
+
+const KEEP_QUESTION: &str = "browser-keep:";
+
+/// Whether pictures of an agent's browser may become Files, as the Chat asks the person. Stored like
+/// a [`SiteQuestion`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeepQuestion {
+    pub asker: String,
+    /// Such as `http://localhost:5173`.
+    pub origin: String,
+    pub pictures: usize,
+    /// The Ticket or Plan in the person's words, such as `T-12 Fix the title`.
+    pub record: String,
+}
+
+impl KeepQuestion {
+    /// Such as `2 pictures of localhost:5173`.
+    pub fn what(&self) -> String {
+        let pictures = if self.pictures == 1 {
+            "picture"
+        } else {
+            "pictures"
+        };
+        let site = self.origin.trim_start_matches("http://");
+        format!("{} {pictures} of {site}", self.pictures)
+    }
+
+    pub fn interaction_id(request: Uuid) -> String {
+        format!("{KEEP_QUESTION}{request}")
+    }
+
+    /// The question and the ID of its request.
+    pub fn stored(interaction: &ChatInteraction) -> Option<(Uuid, Self)> {
+        if interaction.kind != ChatInteractionKind::Approval {
+            return None;
+        }
+        let request = interaction.id.strip_prefix(KEEP_QUESTION)?.parse().ok()?;
+        let question = serde_json::from_str(interaction.reason.as_deref()?).ok()?;
+        Some((request, question))
     }
 }
 

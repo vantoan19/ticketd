@@ -22,6 +22,7 @@ export type BridgeCommand =
   | "add_workspace_field_option"
   | "add_workspace_status"
   | "advice_retry"
+  | "agent_browser_asked_pictures"
   | "agent_browser_control"
   | "agent_browser_drawn"
   | "agent_browser_forget"

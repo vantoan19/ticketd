@@ -76,6 +76,7 @@ import {
   requestChoices as choices,
   requestModifierHeld,
 } from "@/features/chats/dock-focus";
+import { KeptPictures } from "@/features/chats/KeptPictures";
 import { QuestionParts } from "@/features/chats/QuestionParts";
 import { openPart } from "@/features/chats/question-parts";
 import {
@@ -641,7 +642,7 @@ function Request({
     <div
       className={cn(
         "chat-approval-content",
-        request.browser_site && "min-h-0!",
+        (request.browser_site || request.browser_keep) && "min-h-0!",
       )}
     >
       {header}
@@ -687,6 +688,9 @@ function Request({
               </ul>
             </Disclosure>
           </div>
+        )}
+        {request.browser_keep && (
+          <KeptPictures request={request.browser_keep.request} />
         )}
         {error && (
           <div className="chat-approval-feedback">

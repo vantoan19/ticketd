@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use ticketd_core::app_channel::{Acknowledgement, AppReply, AppRequest, SESSION_VARIABLE};
-use ticketd_core::browser_use::{BrowserAction, Reference, ScrollTo, Step};
+use ticketd_core::browser_use::{BrowserAction, KeepOn, Reference, ScrollTo, Step};
 use ticketd_core::terminal_ipc::{
     PROTOCOL_VERSION, TerminalEndpointMetadata, endpoint_path_for_workspace, generate_token,
     write_endpoint_metadata,
@@ -100,6 +100,14 @@ fn each_browser_command_sends_its_action_and_prints_the_answer() {
     let id = Uuid::new_v4();
     let cases: Vec<(Vec<&str>, BrowserAction)> = vec![
         (vec!["status"], BrowserAction::Status),
+        (
+            vec!["keep", "1", "3", "--ticket", "T-12", "--name", "Save"],
+            BrowserAction::Keep {
+                pictures: vec![1, 3],
+                on: KeepOn::Ticket("T-12".into()),
+                name: Some("Save".into()),
+            },
+        ),
         (
             vec!["open", "http://localhost:1/issues/42", "--for", "A rename"],
             BrowserAction::Open {

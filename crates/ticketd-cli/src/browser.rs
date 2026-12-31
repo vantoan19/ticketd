@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 
 use ticketd_core::app_channel::AppReply;
 use ticketd_core::browser_use::{
-    BrowserAction, LONGEST_WAIT_SECONDS, Reference, ScrollTo, Step, WAIT_SECONDS,
+    BrowserAction, KeepOn, LONGEST_WAIT_SECONDS, Reference, ScrollTo, Step, WAIT_SECONDS,
 };
 use ticketd_core::terminal_ipc::MAX_REQUEST_BYTES;
 use uuid::Uuid;
@@ -98,6 +98,19 @@ pub enum Command {
         #[command(flatten)]
         request: Request,
     },
+    /// Ask the person to keep pictures you took as Files
+    Keep {
+        /// The numbers of the picture files, such as 1 3
+        #[arg(required = true, value_name = "NUMBER")]
+        pictures: Vec<u32>,
+        #[command(flatten)]
+        on: On,
+        /// What the File is called; several get their number after it
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        request: Request,
+    },
     /// Read the answer to an earlier request
     Result {
         /// The ID printed as "request ID"
@@ -108,6 +121,17 @@ pub enum Command {
         #[command(flatten)]
         request: Request,
     },
+}
+
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+pub struct On {
+    /// The Ticket the Files belong to, such as T-12
+    #[arg(long, value_name = "REF")]
+    ticket: Option<String>,
+    /// The Plan they belong to
+    #[arg(long, value_name = "ID")]
+    plan: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -178,6 +202,19 @@ pub fn run(
     let (action, request) = match command {
         Command::Status => (BrowserAction::Status, None),
         Command::Result { id } => (BrowserAction::Result { id }, None),
+        Command::Keep {
+            pictures,
+            on,
+            name,
+            request,
+        } => {
+            // The group lets exactly one through.
+            let on = match (on.ticket, on.plan) {
+                (Some(ticket), _) => KeepOn::Ticket(ticket),
+                (None, plan) => KeepOn::Plan(plan.unwrap_or_default()),
+            };
+            (BrowserAction::Keep { pictures, on, name }, Some(request))
+        }
         Command::Open {
             address,
             purpose,

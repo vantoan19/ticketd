@@ -1352,3 +1352,23 @@ fn cli_reports_protected_unpublished_drafts_without_a_desktop_process() {
     );
     assert_eq!(std::fs::read(exported).unwrap(), b"unpublished");
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_picture_of_an_agents_browser_is_kept_only_by_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let pictures = dir.path().join("agent-browsers/job-1/pictures");
+    std::fs::create_dir_all(&pictures).unwrap();
+    std::fs::write(pictures.join("1.png"), b"picture").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+        .env(
+            "TICKETD_TEST_WORKSPACE",
+            dir.path().join("workspace.sqlite3"),
+        )
+        .current_dir(&pictures)
+        .args(["attachment", "add", "1.png"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("ticketd browser keep"));
+}

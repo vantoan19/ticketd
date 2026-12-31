@@ -2,16 +2,15 @@
 
 Use your own temporary browser for a rendered defect, a layout check, or what a
 page shows once its scripts have run. A test, an API or a project command is
-better for anything it can answer, and for preparing data. These are not the
-person's Browser tabs.
+better for anything it can answer. These are not the person's
+Browser tabs.
 
 `ticketd browser status` starts nothing and says what Browser Use can do here.
 If it or any command refuses, tell the person. Don't reach the site or the
 browser another way.
 
 **Today you can open, read, wait, take pictures and close.** Clicking, typing,
-scrolling and saving aren't built yet. Plan without them and say what you
-couldn't check.
+scrolling and saving aren't built yet. Say what you couldn't check.
 
 ## One step at a time
 
@@ -20,16 +19,15 @@ couldn't check.
 2. Open the page and say what you check. The person reads it above the page:
    `ticketd browser open http://localhost:PORT/issues/42 --for "Check the title of issue 42"`
 3. The answer holds the first look. `ticketd browser snapshot` looks again. A
-   control's reference stands at the end of its line, such as `[e3]`:
+   control's reference ends its line, such as `[e3]`:
    `snapshot e3` shows that part, `snapshot --find "Save"` only the lines with
    those words. Use only references from the latest look.
 4. When something comes late: `ticketd browser wait --expect "Ready" --seconds 15`.
    After a change to the code, open the page again: it may update only in part.
 5. When looks matter, take a picture.
-6. `ticketd browser close` when done.
+6. `ticketd browser close` when done. Your Turn's end closes it too.
 
-Each command prints `request ID`. `ticketd browser result ID` reads that answer
-again. `ticketd browser COMMAND --help` lists the rest.
+`ticketd browser result ID` reads a command's answer again. `ticketd browser COMMAND --help` lists the rest.
 
 ## Pictures
 
@@ -37,8 +35,11 @@ again. `ticketd browser COMMAND --help` lists the rest.
 `ticketd browser screenshot e3 --scale 2` one control with small details.
 Passwords and other secrets are black.
 
+To keep pictures, `ticketd browser keep 1 2 --ticket T-12` (or `--plan ID`) asks
+the person. Add them no other way.
+
 The answer names a PNG file. Open it with your image tool (Claude Code: `Read`,
-Codex: `view_image`): a picture that you did not look at is no check. Without
+Codex: `view_image`). Without
 such a tool, or after a refusal, report that you did not check how the page
 looks.
 

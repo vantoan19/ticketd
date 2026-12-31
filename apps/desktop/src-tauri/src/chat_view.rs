@@ -315,6 +315,13 @@ pub struct BrowserSiteView {
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BrowserKeepView {
+    /// Names the question to the browser that waits for its answer.
+    pub request: String,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConnectorApprovalView {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -552,6 +559,10 @@ pub enum Item {
         #[cfg_attr(test, ts(optional))]
         #[serde(skip_serializing_if = "Option::is_none")]
         browser_site: Option<BrowserSiteView>,
+        /// An agent asks to keep pictures of its browser as Files.
+        #[cfg_attr(test, ts(optional))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        browser_keep: Option<BrowserKeepView>,
     },
     Marker {
         id: String,
@@ -2778,10 +2789,15 @@ fn approval_outcome(interaction: &ChatInteraction) -> Option<String> {
     {
         return None;
     }
+    // A yes about a site holds for the task, and the button said so.
+    let site = ticketd_core::browser_use::SiteQuestion::stored(interaction).is_some();
     Some(
         match interaction.response.as_deref()? {
+            "allow" if site => "You allowed this for the task",
             "allow" => "You allowed this once",
+            "keep" => "You chose Keep",
             "always_allow" => "You chose Always allow",
+            "allow_pictures" if site => "You allowed this for the task, with pictures",
             "allow_pictures" => "You allowed this once, with pictures",
             "always_allow_pictures" => "You chose Always allow, with pictures",
             "allow for session" => "You allowed this for this session",
@@ -2890,6 +2906,7 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         .filter(|_| interaction.state == ChatInteractionState::Pending);
     let connector = ticketd_core::connector_calls::ConnectorApproval::stored(interaction);
     let site = ticketd_core::browser_use::SiteQuestion::stored(interaction);
+    let keep = ticketd_core::browser_use::KeepQuestion::stored(interaction);
     let approval = matches!(
         interaction.kind,
         ChatInteractionKind::Approval | ChatInteractionKind::ConnectorApproval
@@ -2954,6 +2971,11 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             ),
             None,
         )
+    });
+    let (title, subject) = keep.as_ref().map_or((title, subject), |(_, question)| {
+        let verb = if pending { "wants to" } else { "asked to" };
+        let title = format!("{} {verb} keep {}", question.asker, question.what());
+        (title, None)
     });
     let (mut options, free_text) = match asked.map(|request| &request.kind) {
         Some(InteractionKind::Approval { decisions, .. }) => (
@@ -3026,16 +3048,31 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
                 "An earlier change here was not confirmed. Check the current content before allowing another change.".into()
             }),
             // A question about a site keeps itself where others keep a reason.
-            None => match &site {
-                Some(question) => Some(question.purpose.clone()),
-                None => interaction.reason.clone(),
+            None => match (&site, &keep) {
+                (Some(question), _) => Some(question.purpose.clone()),
+                (None, Some((_, question))) => {
+                    let become_files = if question.pictures == 1 {
+                        "It would become a File"
+                    } else {
+                        "They would become Files"
+                    };
+                    Some(format!(
+                        "{become_files} on {}, stay after the task, and sync with your Workspace.",
+                        question.record
+                    ))
+                }
+                (None, None) => interaction.reason.clone(),
             }
             .filter(|reason| !reason.is_empty()),
         },
         // No step was asked for, so the answer keeps a row of its own.
         folded: site.is_none()
+            && keep.is_none()
             && interaction.kind == ChatInteractionKind::Approval
             && state == "answered",
+        browser_keep: keep.map(|(request, _)| BrowserKeepView {
+            request: request.to_string(),
+        }),
         browser_site: site.map(|question| BrowserSiteView {
             origin: question.origin,
             asker: question.asker,
@@ -6097,7 +6134,7 @@ mod tests {
         assert_eq!(title, "Codex asked to use localhost:5173 in a browser");
         assert_eq!(subject, None);
         assert_eq!(reason.as_deref(), Some("Check the save button"));
-        assert_eq!(outcome.as_deref(), Some("You allowed this once"));
+        assert_eq!(outcome.as_deref(), Some("You allowed this for the task"));
         assert!(!folded);
         assert_eq!(browser_site.unwrap().origin, "http://localhost:5173");
     }

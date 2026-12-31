@@ -38,6 +38,7 @@ export function fakeClient(first: AgentBrowser[] = [browser()]) {
       changed = handler;
       return () => {};
     }),
+    askedPictures: vi.fn<AgentBrowserClient["askedPictures"]>(async () => []),
     watch: vi.fn(
       ({ onPicture }: Parameters<AgentBrowserClient["watch"]>[0]) =>
         new Promise<void>(() => {

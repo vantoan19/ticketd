@@ -13,7 +13,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use ticketd_core::browser_use::{BrowserAction, LONGEST_WAIT_SECONDS};
+use ticketd_core::browser_use::{BrowserAction, KeepOn, KeepQuestion, LONGEST_WAIT_SECONDS};
 use tokio::sync::{OnceCell, Semaphore, watch};
 use uuid::Uuid;
 
@@ -145,9 +145,30 @@ pub trait Asker: Clone + Send + Sync + 'static {
         site: &str,
         purpose: &str,
     ) -> impl Future<Output = Result<Verdict, Refused>> + Send;
+
+    /// Asks the person whether these pictures of `site` become Files `on` a Ticket or Plan.
+    /// `request` names the question. Dropping the future takes the question back.
+    fn may_keep(
+        &self,
+        request: Uuid,
+        site: &str,
+        pictures: usize,
+        on: &KeepOn,
+    ) -> impl Future<Output = Result<bool, Refused>> + Send;
+
+    /// Saves one picture as a File on that record and returns the File's ID. Only after a yes.
+    /// The same `request_id` saves no second File.
+    fn keep(
+        &self,
+        request_id: String,
+        name: String,
+        png: Vec<u8>,
+        on: &KeepOn,
+    ) -> impl Future<Output = Result<String, Refused>> + Send;
 }
 
 type Verdicts = Pin<Box<dyn Future<Output = Result<Verdict, Refused>> + Send>>;
+type Later<T> = Pin<Box<dyn Future<Output = Result<T, Refused>> + Send>>;
 
 /// An asker of any type.
 #[derive(Clone)]
@@ -158,12 +179,18 @@ pub(crate) struct Permit {
     ended: Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>,
     #[allow(clippy::type_complexity)]
     may_use: Arc<dyn Fn(Uuid, String, String) -> Verdicts + Send + Sync>,
+    #[allow(clippy::type_complexity)]
+    may_keep: Arc<dyn Fn(Uuid, String, usize, KeepOn) -> Later<bool> + Send + Sync>,
+    #[allow(clippy::type_complexity)]
+    keep: Arc<dyn Fn(String, String, Vec<u8>, KeepOn) -> Later<String> + Send + Sync>,
 }
 
 impl Permit {
     fn new(asker: impl Asker) -> Self {
         let ending = asker.clone();
         let asking = asker.clone();
+        let keeping = asker.clone();
+        let saving = asker.clone();
         Self {
             who: asker.who(),
             check: Arc::new(move |effect| asker.while_allowed(effect)),
@@ -174,6 +201,14 @@ impl Permit {
             may_use: Arc::new(move |request, site, purpose| {
                 let asker = asking.clone();
                 Box::pin(async move { asker.may_use(request, &site, &purpose).await })
+            }),
+            may_keep: Arc::new(move |request, site, pictures, on| {
+                let asker = keeping.clone();
+                Box::pin(async move { asker.may_keep(request, &site, pictures, &on).await })
+            }),
+            keep: Arc::new(move |request_id, name, png, on| {
+                let asker = saving.clone();
+                Box::pin(async move { asker.keep(request_id, name, png, &on).await })
             }),
         }
     }
@@ -416,6 +451,8 @@ struct Registry {
     ends: HashMap<Owner, (u64, Ended)>,
     answers: HashMap<Owner, VecDeque<Kept>>,
     asked: HashMap<Owner, Asked>,
+    /// The pictures of each open question about keeping them, by its request.
+    shown: HashMap<Uuid, Arc<Vec<Vec<u8>>>>,
 }
 
 /// The sites that the person was asked about in one Turn of an agent. A site's cell stays empty while
@@ -438,6 +475,8 @@ struct Pending {
     told: watch::Sender<Option<Told>>,
     /// Whether this request waits for a question to the person: [`NOT_ASKING`], [`ASKING`] or [`SAID_ASKED`].
     asking: Arc<AtomicU8>,
+    /// The question is about keeping pictures, not about a site.
+    keeps: bool,
 }
 
 const NOT_ASKING: u8 = 0;
@@ -545,6 +584,15 @@ impl BrowserJobs {
                 Ordering::SeqCst,
                 Ordering::SeqCst,
             );
+            if matches!(said, Ok(_) | Err(SAID_ASKED)) && pending.keeps {
+                return Told::from(Refused::new(
+                    "asked",
+                    format!(
+                        "The person hasn't answered yet whether to keep the pictures. Go on with other work. After a yes ticketd saves them by itself: don't ask again. Read the answer with `ticketd browser result {asked_as}`. The question ends with your Turn, and also if you close the browser or open another site."
+                    ),
+                ))
+                .into();
+            }
             if matches!(said, Ok(_) | Err(SAID_ASKED)) {
                 return Told::from(Refused::new(
                     "asked",
@@ -565,6 +613,12 @@ impl BrowserJobs {
         permit
             .run(|| Answer::from(told.clone()))
             .unwrap_or_else(|_| Answer::from(Told { page: None, ..told }))
+    }
+
+    /// The pictures that the question `request` asks to keep, while it is open.
+    pub fn asked_pictures(&self, request: Uuid) -> Vec<Vec<u8>> {
+        let shown = self.inner.registry().shown.get(&request).cloned();
+        shown.map(Arc::unwrap_or_clone).unwrap_or_default()
     }
 
     /// Every open browser, and the ones that closed lately.
@@ -787,7 +841,10 @@ impl Registry {
         if answers.len() == KEPT_ANSWERS {
             answers.pop_front();
         }
-        let answer = Pending::default();
+        let answer = Pending {
+            keeps: matches!(action, BrowserAction::Keep { .. }),
+            ..Pending::default()
+        };
         answers.push_back(Kept {
             id,
             action: action.clone(),
@@ -1030,6 +1087,12 @@ impl Inner {
                     Err(refused) => refused.into(),
                 }
             }
+            (BrowserAction::Keep { pictures, on, name }, Found::Job(job)) => {
+                match self.keep(&permit, &job, pictures, on, name, asking).await {
+                    Ok(said) => Told::done(said),
+                    Err(refused) => refused.into(),
+                }
+            }
             (action, Found::Job(job)) => job.ask(permit, action).await,
             (_, Found::None) => {
                 let ended = self.registry().ends.get(&owner).copied();
@@ -1154,6 +1217,94 @@ impl Inner {
         }
     }
 
+    /// Asks the person, then saves the pictures that this browser took. The bytes are read and checked
+    /// before the question, so that what is saved is what the person was asked about.
+    async fn keep(
+        self: &Arc<Self>,
+        permit: &Permit,
+        job: &Arc<Job>,
+        mut numbers: Vec<u32>,
+        on: KeepOn,
+        name: Option<String>,
+        asking: &AtomicU8,
+    ) -> Result<String, Refused> {
+        let mut seen = std::collections::HashSet::new();
+        numbers.retain(|number| seen.insert(*number));
+        if numbers.is_empty() {
+            return Err(Refused::new(
+                "invalid_request",
+                "Name at least one picture.",
+            ));
+        }
+        let names = file_names(name.as_deref(), job.site().origin(), &numbers)?;
+        let holding = permit.run(|| job.keeping())??;
+        let reading = Arc::clone(job);
+        let pictures = tokio::task::spawn_blocking(move || {
+            numbers
+                .iter()
+                .map(|&number| reading.picture_taken(number))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .await
+        .map_err(|_| Ended::Failed.told())??;
+
+        let request = Uuid::new_v4();
+        let pictures = Arc::new(pictures);
+        self.registry().shown.insert(request, Arc::clone(&pictures));
+        job.hold_open(true);
+        asking.store(ASKING, Ordering::SeqCst);
+        // Stop, a pause, a takeover and a site taken back all end the question, as the Turn does.
+        let answer = tokio::select! {
+            biased;
+            () = permit.ended() => Err(Ended::TurnOver.told()),
+            () = job.interrupted(holding) => Err(job.no_longer_the_agents()),
+            answer = (permit.may_keep)(
+                request,
+                job.site().origin().to_owned(),
+                pictures.len(),
+                on.clone(),
+            ) => answer,
+        };
+        // A yes counts also after the command gave up: it is about exactly these bytes.
+        asking.store(NOT_ASKING, Ordering::SeqCst);
+        job.hold_open(false);
+        self.registry().shown.remove(&request);
+        let pictures = Arc::unwrap_or_clone(pictures);
+        if !answer? {
+            return Err(Refused::new(
+                "not_kept",
+                "The person said not to keep them. Nothing was saved. Don't ask again and don't add them another way.",
+            ));
+        }
+
+        let mut kept: Vec<String> = Vec::new();
+        for (index, (png, name)) in pictures.into_iter().zip(names).enumerate() {
+            // Again right before each one.
+            let saved = match permit.run(|| job.keeping()).and_then(|still| still) {
+                Ok(still) if still == holding => {
+                    let request_id = format!("{}:{index}", KeepQuestion::interaction_id(request));
+                    (permit.keep)(request_id, name, png, on.clone()).await
+                }
+                Ok(_) => Err(job.no_longer_the_agents()),
+                Err(refused) => Err(refused),
+            };
+            match saved {
+                Ok(file) => kept.push(file),
+                Err(refused) if kept.is_empty() => return Err(refused),
+                Err(refused) => {
+                    return Err(Refused::new(
+                        refused.code,
+                        format!("Only {} saved. {}", kept.join(", "), refused.why),
+                    ));
+                }
+            }
+        }
+        Ok(format!(
+            "The person said yes. Saved as Files: {}.",
+            kept.join(", ")
+        ))
+    }
+
     fn open(
         self: &Arc<Self>,
         permit: &Permit,
@@ -1233,6 +1384,35 @@ impl Inner {
             true
         });
     }
+}
+
+/// What the Files are called. The name is also a file name for a moment.
+fn file_names(name: Option<&str>, origin: &str, numbers: &[u32]) -> Result<Vec<String>, Refused> {
+    let name = name.map(|name| name.strip_suffix(".png").unwrap_or(name).trim());
+    if name.is_some_and(|name| {
+        name.is_empty()
+            || name.chars().count() > 100
+            || name.starts_with('.')
+            || name
+                .chars()
+                .any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
+    }) {
+        return Err(Refused::new(
+            "invalid_request",
+            "A name is up to 100 characters, without / \\ : * ? \" < > |.",
+        ));
+    }
+    let site = origin
+        .trim_start_matches("http://")
+        .replace([':', '[', ']'], "-");
+    Ok(numbers
+        .iter()
+        .map(|number| match name {
+            Some(name) if numbers.len() == 1 => format!("{name}.png"),
+            Some(name) => format!("{name} {number}.png"),
+            None => format!("{site} picture {number}.png"),
+        })
+        .collect())
 }
 
 impl Allowed {

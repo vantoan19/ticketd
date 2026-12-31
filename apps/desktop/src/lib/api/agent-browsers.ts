@@ -51,6 +51,8 @@ const browserSchema = lazySchema(() =>
 
 const browsersSchema = lazySchema(() => z.array(browserSchema));
 
+const askedSchema = lazySchema(() => z.array(z.string()));
+
 const pictureSchema = lazySchema(() =>
   z.object({ number: z.number(), jpeg: z.string().nullable() }),
 );
@@ -71,6 +73,8 @@ export interface AgentBrowserClient {
   list: () => Promise<AgentBrowser[]>;
   /** The whole new list after each change. */
   listen: (handler: (browsers: AgentBrowser[]) => void) => Promise<() => void>;
+  /** The pictures that an open question asks to keep, as PNG in base64. */
+  askedPictures: (request: string) => Promise<string[]>;
   /** Resolves when the browser is gone or the viewer was closed. */
   watch: (params: {
     id: string;
@@ -97,6 +101,11 @@ export const agentBrowserClient: AgentBrowserClient = {
       const parsed = browsersSchema.safeParse(payload);
       if (parsed.success) handler(parsed.data);
     });
+  },
+  async askedPictures(request) {
+    return askedSchema.parse(
+      await invoke("agent_browser_asked_pictures", { request }),
+    );
   },
   async watch({ id, viewer, onPicture }) {
     const channel = new Channel<unknown>();
