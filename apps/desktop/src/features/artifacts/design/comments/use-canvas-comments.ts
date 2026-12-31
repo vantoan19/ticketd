@@ -10,7 +10,10 @@ import { placeDestination, type DesignPlace } from "../design-comments";
 import { destinationsOf } from "../design-model";
 import type { CanvasComments, OpenBox } from "./context";
 import { isDesignPlace, partKey } from "./part";
-import { commentStates, useDesignRequests } from "../../discussion/design-states";
+import {
+  commentStates,
+  useDesignRequests,
+} from "../../discussion/design-states";
 import type { PinItem } from "./pins";
 import { toSend, useSend } from "./use-send";
 import { useWaiting } from "./use-waiting";
@@ -96,7 +99,9 @@ function useFresh(artifactId: string | null) {
 function readSeen(key: string): string[] {
   try {
     const found: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
-    return Array.isArray(found) ? found.filter((each) => typeof each === "string") : [];
+    return Array.isArray(found)
+      ? found.filter((each) => typeof each === "string")
+      : [];
   } catch {
     return [];
   }
@@ -197,9 +202,8 @@ export function useCanvasComments({
       items.map(({ id }) => {
         const at =
           waiting.find((each) => each.discussion_id === id)?.locator ??
-          marks?.pins.find((each) =>
-            each.items?.some((item) => item.id === id),
-          )?.locator;
+          marks?.pins.find((each) => each.items?.some((item) => item.id === id))
+            ?.locator;
         return at && isDesignPlace(at) ? at.words : "";
       }),
     );
@@ -240,38 +244,38 @@ export function useCanvasComments({
 
   const current = open?.start.discussion_id ?? null;
   const merged: PlaceMarks | undefined = marks && {
-      ...marks,
-      pins: pinsWith(marks.pins, waiting, current).map((pin) => ({
-        ...pin,
-        fresh: !!pin.items?.some((item) => fresh.isFresh(item.id)),
-      })),
-      open: openPin,
-      pick: (locator) => {
-        if (marks.relocating || !member || !isDesignPlace(locator))
-          marks.pick(locator);
-        else if (!old) {
-          // A part that already has a comment waiting opens that one.
-          const there = [...waiting]
-            .reverse()
-            .find(
-              (each) =>
-                !each.reply &&
-                !each.gone &&
-                isDesignPlace(each.locator) &&
-                partKey(each.locator) === partKey(locator),
-            );
-          if (there) show(there);
-          else
-            openAt(locator, {
-              artifact_id: artifactId,
-              version_id: versionId,
-              discussion_id: null,
-              spot: { member, locator },
-              words: "",
-              note: false,
-            });
-        }
-      },
+    ...marks,
+    pins: pinsWith(marks.pins, waiting, current).map((pin) => ({
+      ...pin,
+      fresh: !!pin.items?.some((item) => fresh.isFresh(item.id)),
+    })),
+    open: openPin,
+    pick: (locator) => {
+      if (marks.relocating || !member || !isDesignPlace(locator))
+        marks.pick(locator);
+      else if (!old) {
+        // A part that already has a comment waiting opens that one.
+        const there = [...waiting]
+          .reverse()
+          .find(
+            (each) =>
+              !each.reply &&
+              !each.gone &&
+              isDesignPlace(each.locator) &&
+              partKey(each.locator) === partKey(locator),
+          );
+        if (there) show(there);
+        else
+          openAt(locator, {
+            artifact_id: artifactId,
+            version_id: versionId,
+            discussion_id: null,
+            spot: { member, locator },
+            words: "",
+            note: false,
+          });
+      }
+    },
   };
 
   const context: CanvasComments = {

@@ -37,7 +37,9 @@ export function BoxFoot({
   return (
     <>
       {note && (
-        <p className="design-box-state">Nobody answers. It stays on the design.</p>
+        <p className="design-box-state">
+          Nobody answers. It stays on the design.
+        </p>
       )}
       <div className="design-box-foot">
         <Select

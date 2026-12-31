@@ -2,10 +2,11 @@
  * What was said about one part, beside it: your words, what the Agent said for this
  * comment, and a line to answer. A reply waits like a comment.
  */
-import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { useAgents } from "@/features/discussions/use-agents";
 import { readReferences } from "@/features/discussions/references";
@@ -99,9 +100,9 @@ function Voice({ entry }: { entry: DiscussionEntry }) {
           />
         )}
         <strong>{name}</strong>
-        <time dateTime={entry.created_at} title={formatDateTime(entry.created_at)}>
-          {when(entry.created_at)}
-        </time>
+        <Tooltip content={formatDateTime(entry.created_at)}>
+          <time dateTime={entry.created_at}>{when(entry.created_at)}</time>
+        </Tooltip>
       </div>
       <p>{body}</p>
     </li>
@@ -113,7 +114,6 @@ export function ThreadBox({
   id,
   name,
   draft,
-  style,
   pulling,
   send,
   waiting,
@@ -130,7 +130,6 @@ export function ThreadBox({
   id: string;
   name: string;
   draft: Draft;
-  style: CSSProperties;
   pulling: boolean;
   send: Send;
   /** How many comments a Send would take besides this reply. */
@@ -150,6 +149,12 @@ export function ThreadBox({
   const [failed, setFailed] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
   const thread = useRef<HTMLUListElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const ready = !!read;
+  // The line to answer comes with the thread, and takes the keys.
+  useEffect(() => {
+    if (ready) field.current?.focus({ preventScroll: true });
+  }, [ready]);
   useEffect(() => box.current?.focus({ preventScroll: true }), []);
   const said = read?.entries.length ?? 0;
   // The newest words are in sight.
@@ -186,7 +191,6 @@ export function ThreadBox({
       data-box-part=""
       data-keep-size=""
       data-pulling={pulling || undefined}
-      style={style}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();
@@ -209,7 +213,9 @@ export function ThreadBox({
         </IconButton>
       </header>
       <ul ref={thread} className="design-thread">
-        {read?.entries.map((entry) => <Voice key={entry.id} entry={entry} />)}
+        {read?.entries.map((entry) => (
+          <Voice key={entry.id} entry={entry} />
+        ))}
       </ul>
       {status && (
         <p role="status" className="design-box-state">
@@ -244,6 +250,7 @@ export function ThreadBox({
           <div className="design-reply">
             <div className="design-box-text">
               <textarea
+                ref={field}
                 rows={1}
                 aria-label="Reply"
                 placeholder="Reply…"

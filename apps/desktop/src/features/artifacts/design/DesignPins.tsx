@@ -27,15 +27,13 @@ export function DesignPins({
   const zoom = restZoom(useRestView(canvas));
   const here = pins.filter(
     ({ locator }) =>
-      locator.kind === "design" &&
-      placeDestination(locator) === destination.id,
+      locator.kind === "design" && placeDestination(locator) === destination.id,
   );
   return clusterPins(here, destination.screen, zoom).map((pin) => (
     <button
       key={pin.id}
       ref={(element) => {
-        if (element && !canvas)
-          setCanvas(element.closest(".design-canvas"));
+        if (element && !canvas) setCanvas(element.closest(".design-canvas"));
       }}
       type="button"
       className="design-anchor"

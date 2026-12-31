@@ -46,8 +46,7 @@ export function clusterPins(pins: PlaceMark[], screen: Size, zoom: number) {
     const [first] = marks as [PlaceMark, ...PlaceMark[]];
     const count = marks.reduce((sum, mark) => sum + mark.count, 0);
     const waits = marks.every((mark) => mark.waits);
-    const words =
-      first.locator.kind === "design" ? first.locator.words : "";
+    const words = first.locator.kind === "design" ? first.locator.words : "";
     const items: PinItem[] = marks.flatMap((mark) => mark.items ?? []);
     return {
       id: first.id,

@@ -268,8 +268,14 @@ test("a card is a thing of its own, named by its title", () => {
     <div><p>Not drawn as a box.</p><p>So only its lines are things.</p></div>`;
   for (const element of document.body.querySelectorAll("*"))
     element.getBoundingClientRect = () =>
-      ({ left: 0, top: 0, right: 200, bottom: 90, width: 200, height: 90 }) as
-        DOMRect;
+      ({
+        left: 0,
+        top: 0,
+        right: 200,
+        bottom: 90,
+        width: 200,
+        height: 90,
+      }) as DOMRect;
   const picker = previewPicker(document, {
     send: () => {},
     trusted: () => true,

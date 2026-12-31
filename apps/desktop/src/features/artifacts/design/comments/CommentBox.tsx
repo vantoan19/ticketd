@@ -3,13 +3,7 @@
  * bin. It stands in canvas units and keeps its size on the screen, so it costs
  * nothing while you move.
  */
-import {
-  useEffect,
-  useRef,
-  type CSSProperties,
-  type KeyboardEvent,
-  type Ref,
-} from "react";
+import { useEffect, useRef, type KeyboardEvent, type Ref } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { BoxFoot } from "./BoxFoot";
@@ -21,7 +15,6 @@ export function CommentBox({
   ref,
   name,
   draft,
-  style,
   pulling,
   send,
   waiting,
@@ -37,7 +30,6 @@ export function CommentBox({
   /** What the part is called, such as "Pay button". */
   name: string;
   draft: Draft;
-  style: CSSProperties;
   /** An edge of the part is being pulled, so the box steps aside. */
   pulling: boolean;
   send: Send;
@@ -82,7 +74,6 @@ export function CommentBox({
       data-box-part=""
       data-keep-size=""
       data-pulling={pulling || undefined}
-      style={style}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();

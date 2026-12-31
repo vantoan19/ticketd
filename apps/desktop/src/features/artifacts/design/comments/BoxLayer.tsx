@@ -73,14 +73,9 @@ function Box({
   const [wishAtRest, setWishAtRest] = useState(draft.wish);
   if (!pulling && wishAtRest !== draft.wish) setWishAtRest(draft.wish);
   const shown = wishAtRest ? union(part, { ...part, ...wishAtRest }) : part;
-  const named = !area && !wishAtRest;
-  const at = useSeat(
-    element,
-    screen,
-    shown,
-    named,
-    `${draft.words}${draft.note}${held?.sending?.unconfirmed}`,
-  );
+  // A thread is about something already said, so the ring does not name it.
+  const named = !area && !wishAtRest && !open.thread;
+  useSeat(element, screen, shown, named);
 
   const add = async () => {
     const id = await draft.flush();
@@ -123,7 +118,6 @@ function Box({
       id={open.thread}
       name={place.words || place.title}
       draft={draft}
-      style={inSheet ? {} : { left: at.x, top: at.y }}
       pulling={pulling}
       send={send}
       waiting={others}
@@ -141,7 +135,6 @@ function Box({
       ref={setElement}
       name={place.words || place.title}
       draft={draft}
-      style={inSheet ? {} : { left: at.x, top: at.y }}
       pulling={pulling}
       send={send}
       waiting={others}
@@ -167,7 +160,11 @@ function Box({
           area={area}
           name={named ? place.words || undefined : undefined}
           side={nameSide(part, [], destination.screen)}
-          onWish={resizable(place) && !held?.sending ? draft.resize : undefined}
+          onWish={
+            resizable(place) && !held?.sending && !open.thread
+              ? draft.resize
+              : undefined
+          }
           onPulling={setPulling}
         />
       </div>

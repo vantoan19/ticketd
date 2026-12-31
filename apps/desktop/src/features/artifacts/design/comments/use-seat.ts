@@ -2,13 +2,20 @@
  * Where a box stands beside its part. It is worked out when the canvas rests and
  * set in canvas units, so a move costs nothing and the box follows the canvas.
  */
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { PlacedScreen } from "../canvas/arrange";
 import type { Box } from "./part";
 
+/** What each canvas showed when it last rested. */
+const rested = new WeakMap<Element, string>();
+
 /** The canvas as it last came to rest: changes once per move, never during it. */
 export function useRestView(canvas: Element | null) {
-  const [last] = useState(() => ({ view: "" }));
   return useSyncExternalStore(
     (changed) => {
       if (!canvas) return () => {};
@@ -27,9 +34,13 @@ export function useRestView(canvas: Element | null) {
     },
     () => {
       const element = canvas as HTMLElement | null;
-      if (element && !element.hasAttribute("data-moving"))
-        last.view = `${element.dataset.zoom ?? ""} ${element.style.backgroundPosition} ${element.clientWidth} ${element.clientHeight}`;
-      return last.view;
+      if (!element) return "";
+      if (!element.hasAttribute("data-moving"))
+        rested.set(
+          element,
+          `${element.dataset.zoom ?? ""} ${element.style.backgroundPosition} ${element.clientWidth} ${element.clientHeight}`,
+        );
+      return rested.get(element) ?? "";
     },
   );
 }
@@ -41,7 +52,7 @@ const EDGE = 12;
 const NAMED = 36;
 const UNDER = 14;
 
-export type Seat = { x: number; y: number };
+type Seat = { x: number; y: number };
 
 export function seatOnGlass(
   part: Box,
@@ -50,7 +61,10 @@ export function seatOnGlass(
   named: boolean,
 ): Seat {
   const low = canvas.foot ? canvas.foot + 24 : EDGE;
-  const right = Math.min(part.x + part.width + BESIDE, canvas.width - box.width - EDGE);
+  const right = Math.min(
+    part.x + part.width + BESIDE,
+    canvas.width - box.width - EDGE,
+  );
   const left = Math.max(part.x - box.width - LEFT, EDGE);
   // How much of the part each side would cover.
   const hidesRight = part.x + part.width + BESIDE - right;
@@ -71,29 +85,42 @@ export function seatOnGlass(
 }
 
 /**
- * The place, in canvas units, of the box held by `element` beside `part` (in the
- * screen's own pixels). Where nothing is laid out, it stands right of the part.
+ * Puts the box held by `element` beside `part` (in the screen's own pixels), in
+ * canvas units. Where nothing is laid out, it stands right of the part.
  */
 export function useSeat(
   element: HTMLElement | null,
   screen: PlacedScreen,
   part: Box,
   named: boolean,
-  held: unknown,
-): Seat {
-  const [canvas, setCanvas] = useState<Element | null>(null);
+) {
+  const canvas = element?.closest(".design-canvas") ?? null;
   const view = useRestView(canvas);
-  const [seat, setSeat] = useState<Seat | null>(null);
+  // Words and answers change how tall the box is.
+  const [height, setHeight] = useState(0);
   useEffect(() => {
-    setCanvas(element?.closest(".design-canvas") ?? null);
+    if (!element) return;
+    const sized = new ResizeObserver(() => setHeight(element.offsetHeight));
+    sized.observe(element);
+    return () => sized.disconnect();
   }, [element]);
   useLayoutEffect(() => {
-    if (!element || !canvas) return;
-    const page = canvas.querySelector(
-      `[data-screen="${CSS.escape(screen.id)}"] .design-screen-page`,
-    );
-    const drawn = page?.getBoundingClientRect();
-    if (!drawn?.width) return;
+    // In the sheet of a small window the box stands where the sheet is.
+    if (!element || element.closest(".design-sheet")) return;
+    const put = (x: number, y: number) => {
+      element.style.setProperty("left", `${x}px`);
+      element.style.setProperty("top", `${y}px`);
+    };
+    const drawn = canvas
+      ?.querySelector(
+        `[data-screen="${CSS.escape(screen.id)}"] .design-screen-page`,
+      )
+      ?.getBoundingClientRect();
+    if (!canvas || !drawn?.width)
+      return put(
+        screen.x + part.x + part.width + BESIDE,
+        screen.y + part.y - 6,
+      );
     const frame = canvas.getBoundingClientRect();
     const zoom = drawn.width / screen.width;
     const at = { x: drawn.left - frame.left, y: drawn.top - frame.top };
@@ -108,18 +135,23 @@ export function useSeat(
       {
         width: canvas.clientWidth,
         height: canvas.clientHeight,
-        foot: canvas.querySelector<HTMLElement>(".design-foot")?.offsetHeight ?? 0,
+        foot:
+          canvas.querySelector<HTMLElement>(".design-foot")?.offsetHeight ?? 0,
       },
       named,
     );
-    const next = {
-      x: screen.x + (glass.x - at.x) / zoom,
-      y: screen.y + (glass.y - at.y) / zoom,
-    };
-    setSeat((old) => (old?.x === next.x && old.y === next.y ? old : next));
-    // `held` is what changes the box's height, `view` where the canvas rests.
-  }, [element, canvas, screen, part.x, part.y, part.width, part.height, named, held, view]);
-  return (
-    seat ?? { x: screen.x + part.x + part.width + BESIDE, y: screen.y + part.y - 6 }
-  );
+    put(screen.x + (glass.x - at.x) / zoom, screen.y + (glass.y - at.y) / zoom);
+    // `height` is the box's, `view` where the canvas rests.
+  }, [
+    element,
+    canvas,
+    screen,
+    part.x,
+    part.y,
+    part.width,
+    part.height,
+    named,
+    height,
+    view,
+  ]);
 }
