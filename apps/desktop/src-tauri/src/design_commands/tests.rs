@@ -1,11 +1,12 @@
-//! `design open` and `design save` through the real app channel, with the pretend
+//! `design open`, `save` and `look` through the real app channel, with the pretend
 //! Harness behind the real Chat host and a test Workspace.
 #![allow(clippy::panic, clippy::unwrap_used)] // Test setup and assertions.
 
 use std::cell::Cell;
 use std::fs;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use ticketd_chat_host::{ChatHost, EventKind, NativeTurnId, SendMode, TurnOutcome};
@@ -13,13 +14,17 @@ use ticketd_core::app_channel::{self, AppCommand, AppReply, CallerClaims, Sessio
 use ticketd_core::{
     AgentChanges, AgentHarness, ArtifactAttempt, ArtifactAttemptState, ArtifactRevision,
     ArtifactSource, ArtifactType, ChangeCheck, ChangeTarget, DesignAnswer, DesignCommand,
-    DesignOpened, DesignOutcome, DesignSaved, Error, FileLocator, NewAgentRequest, NewArtifact,
-    NewArtifactMember, NewChat, RunsWith, Workspace, WorkspaceGuard, WorkspaceSession,
+    DesignFaultKind, DesignLooked, DesignOpened, DesignOutcome, DesignSaved, Error, FileLocator,
+    NewAgentRequest, NewArtifact, NewArtifactMember, NewChat, RunsWith, Workspace, WorkspaceGuard,
+    WorkspaceSession,
 };
 use ticketd_test_support::chat::FakeAdapter;
 use ticketd_test_support::workspace::temp_workspace;
 
+use ticketd_webview_snapshot::Looked;
+
 use crate::app_channel::AppChannelServer;
+use crate::design_look::{Camera, Limits, Looker};
 use crate::extension_requests::ExtensionDialogs;
 
 const BOTH: &str = r#"{"screens":[
@@ -66,6 +71,10 @@ struct Desk {
 
 impl Desk {
     async fn new() -> Self {
+        Self::with(Looker::new(None)).await
+    }
+
+    async fn with(looker: Looker) -> Self {
         let (directory, path) = temp_workspace().unwrap();
         let mut workspace = Workspace::open(&path).unwrap();
         workspace.act_as_local_person().unwrap();
@@ -158,7 +167,7 @@ impl Desk {
                 notify: Arc::new(|_| false),
             },
             Arc::new(move |proof, claims| callers.admit_caller(proof, claims)),
-            vec![super::part(opener)],
+            vec![super::part(opener, looker)],
         )
         .unwrap();
         let desk = Self {
@@ -659,4 +668,168 @@ async fn an_adviser_and_a_run_look_and_a_late_stop_saves_nothing() {
     assert_eq!(desk.check(), ChangeCheck::Unchanged);
     // The work is still there to save.
     assert_eq!(desk.save("s1").await.unwrap().outcome, DesignOutcome::Saved);
+}
+
+/// Every page the window was sent to, as the preview server answered it.
+type Fetched = Arc<Mutex<Vec<String>>>;
+
+fn fetch(url: &tauri::Url) -> String {
+    let address = format!("127.0.0.1:{}", url.port().unwrap());
+    let mut stream = std::net::TcpStream::connect(&address).unwrap();
+    write!(
+        stream,
+        "GET {} HTTP/1.1\r\nHost: {address}\r\n\r\n",
+        url.path()
+    )
+    .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+/// A window that draws every page as the picture `PICTURE` with `report`, after `first`
+/// ran once.
+fn pretend(report: &'static str, first: impl Fn() + Send + Sync + 'static) -> (Camera, Fetched) {
+    let fetched = Fetched::default();
+    let pages = Arc::clone(&fetched);
+    let first = Arc::new(first);
+    let camera: Camera = Arc::new(move |shot| {
+        let (pages, first) = (Arc::clone(&pages), Arc::clone(&first));
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                pages.lock().unwrap().push(fetch(&shot.url));
+                first();
+            })
+            .await
+            .unwrap();
+            Ok(Looked {
+                png: b"PICTURE".to_vec(),
+                report: report.to_owned(),
+                one_color: false,
+            })
+        })
+    });
+    (camera, fetched)
+}
+
+impl Desk {
+    async fn look(&self, screens: &[&str], dark: bool) -> DesignLooked {
+        let command = DesignCommand::Look {
+            design: self.artifact.clone(),
+            screens: screens.iter().map(|screen| (*screen).to_owned()).collect(),
+            version: None,
+            dark,
+        };
+        match self.answer(command).await {
+            Ok(DesignAnswer::Look(looked)) => looked,
+            other => panic!("expected a look, got {other:?}"),
+        }
+    }
+}
+
+fn ids(looked: &DesignLooked) -> Vec<&str> {
+    looked.screens.iter().map(|one| one.id.as_str()).collect()
+}
+
+#[tokio::test]
+async fn a_look_draws_what_changed_into_the_scratchpad_and_hands_it_over() {
+    let (camera, pages) = pretend(r#"{"errors":["total is not defined"]}"#, || {});
+    let desk = Desk::with(Looker::new(Some(camera))).await;
+    let opened = desk.open().await;
+    fs::write(
+        opened.folder.join("bag.html"),
+        "<p>new bag</p><img src=print.png>",
+    )
+    .unwrap();
+
+    let looked = desk.look(&[], true).await;
+
+    assert_eq!(ids(&looked), ["bag"]);
+    assert_eq!(looked.next, Vec::<String>::new());
+    assert_eq!(looked.note, None);
+    let picture = looked.screens[0].picture.clone().unwrap();
+    assert!(picture.ends_with("bag-dark.png"), "{picture:?}");
+    assert!(!picture.starts_with(&opened.folder));
+    assert_eq!(picture.parent().unwrap().parent(), opened.folder.parent());
+    assert_eq!(fs::read(&picture).unwrap(), b"PICTURE");
+    assert_eq!(looked.screens[0].faults[0].kind, DesignFaultKind::PageError);
+    assert!(pages.lock().unwrap()[0].contains("<p>new bag</p>"));
+    // Looking hands the screen over, and makes no version.
+    assert_eq!(desk.unfinished()[0].done, 1);
+    assert_eq!(desk.versions(), 1);
+
+    // A screen nobody changed is drawn from the version the work started from.
+    let looked = desk.look(&["pay"], false).await;
+    assert_eq!(ids(&looked), ["pay"]);
+    assert!(pages.lock().unwrap()[1].contains("<p>pay</p>"));
+}
+
+#[tokio::test]
+async fn many_screens_come_in_parts() {
+    let (camera, _) = pretend("{}", || {});
+    let mut looker = Looker::new(Some(camera));
+    looker.limits = Limits {
+        answer_bytes: 0,
+        ..Limits::default()
+    };
+    let desk = Desk::with(looker).await;
+
+    let looked = desk.look(&[], false).await;
+
+    assert_eq!(ids(&looked), ["bag"]);
+    assert_eq!(looked.next, ["pay"]);
+}
+
+#[tokio::test]
+async fn a_file_removed_while_it_is_drawn_leaves_no_picture() {
+    let removed: Arc<OnceLock<PathBuf>> = Arc::default();
+    let workspace = Arc::clone(&removed);
+    let (camera, _) = pretend("{}", move || {
+        rusqlite::Connection::open(workspace.get().unwrap())
+            .unwrap()
+            .execute(
+                "UPDATE attachments SET quarantined = 1 WHERE original_filename = 'site.css'",
+                [],
+            )
+            .unwrap();
+    });
+    let desk = Desk::with(Looker::new(Some(camera))).await;
+    removed.set(desk.path.clone()).unwrap();
+    let opened = desk.open().await;
+
+    let looked = desk.look(&["pay"], false).await;
+
+    assert!(looked.screens.is_empty());
+    assert!(looked.note.unwrap().contains("removed"));
+    let pictures = opened.folder.with_file_name(format!(
+        "{}.pictures",
+        opened.folder.file_name().unwrap().to_str().unwrap()
+    ));
+    assert_eq!(fs::read_dir(pictures).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_computer_without_pictures_still_checks_the_list_and_does_not_fail() {
+    let desk = Desk::new().await;
+    let opened = desk.open().await;
+    fs::write(
+        opened.folder.join("ticketd-design.json"),
+        BOTH.replace("pay.html", "gone.html"),
+    )
+    .unwrap();
+
+    let looked = desk.look(&[], false).await;
+
+    assert!(looked.screens.is_empty());
+    assert!(
+        looked
+            .note
+            .unwrap()
+            .starts_with("Pictures are not available here")
+    );
+    assert!(
+        looked.list.iter().any(|line| line.contains("gone.html")),
+        "{:?}",
+        looked.list
+    );
 }

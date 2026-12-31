@@ -37,6 +37,15 @@ pub struct Shot {
     pub dark: bool,
 }
 
+/// A picture, and what the page said about itself as it was taken.
+pub struct Looked {
+    pub png: Vec<u8>,
+    /// The page's own words about its faults, as JSON. Nothing in it is to be trusted.
+    pub report: String,
+    /// The picture is one color all over.
+    pub one_color: bool,
+}
+
 /// Why there is no picture. Nothing is kept in either case.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Missed {
@@ -127,6 +136,28 @@ impl<R: Runtime> PictureWindow<R> {
 
     /// Loads the page afresh, waits until it has drawn, and returns its PNG.
     pub async fn picture(&self, shot: &Shot) -> Result<Vec<u8>, Missed> {
+        self.draw(shot).await?;
+        self.snapshot(shot).await
+    }
+
+    /// The same, and asks the drawn page what is wrong with it.
+    pub async fn look(&self, shot: &Shot) -> Result<Looked, Missed> {
+        self.draw(shot).await?;
+        // A page that will not say keeps its picture.
+        let report = self
+            .ask("window.__ticketdFaults?.() ?? null", ANSWER_TIMEOUT)
+            .await?
+            .unwrap_or_default();
+        let png = self.snapshot(shot).await?;
+        let one_color = one_color(&png);
+        Ok(Looked {
+            png,
+            report,
+            one_color,
+        })
+    }
+
+    async fn draw(&self, shot: &Shot) -> Result<(), Missed> {
         let started = Instant::now();
         self.go(BLANK)?;
         self.wait_for(
@@ -145,7 +176,10 @@ impl<R: Runtime> PictureWindow<R> {
             shot.dark
         );
         self.wait_for(&drawn, "drawn", (shot.url.as_str(), shot), started)
-            .await?;
+            .await
+    }
+
+    async fn snapshot(&self, shot: &Shot) -> Result<Vec<u8>, Missed> {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let reply: Reply = Arc::new(Mutex::new(Some(sender)));
         platform::snapshot(&self.window, shot, reply).map_err(Missed::Failed)?;
@@ -164,6 +198,23 @@ impl<R: Runtime> PictureWindow<R> {
             .map_err(|error| Missed::Failed(error.to_string()))
     }
 
+    /// One question to the page. None when it does not answer within `patience`.
+    async fn ask(&self, script: &str, patience: Duration) -> Result<Option<String>, Missed> {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let sender = Mutex::new(Some(sender));
+        self.window
+            .eval_with_callback(script, move |answer| {
+                if let Some(sender) = sender.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                    let _ = sender.send(answer);
+                }
+            })
+            .map_err(|error| Missed::Failed(error.to_string()))?;
+        Ok(tokio::time::timeout(patience, receiver)
+            .await
+            .ok()
+            .and_then(Result::ok))
+    }
+
     /// Asks the page until it answers `wanted`, or the time is up. An empty answer
     /// means the window is not at `address` yet, and "theme" that it does not show
     /// the shot's theme.
@@ -178,20 +229,9 @@ impl<R: Runtime> PictureWindow<R> {
         let mut stage = "no answer";
         let mut sent = Instant::now();
         loop {
-            let (sender, receiver) = tokio::sync::oneshot::channel();
-            let sender = Mutex::new(Some(sender));
-            self.window
-                .eval_with_callback(script, move |answer| {
-                    if let Some(sender) =
-                        sender.lock().unwrap_or_else(PoisonError::into_inner).take()
-                    {
-                        let _ = sender.send(answer);
-                    }
-                })
-                .map_err(|error| Missed::Failed(error.to_string()))?;
             // A page that hangs its own thread never answers.
             let left = DRAW_TIMEOUT.saturating_sub(started.elapsed());
-            if let Ok(Ok(answer)) = tokio::time::timeout(left.min(ANSWER_TIMEOUT), receiver).await {
+            if let Some(answer) = self.ask(script, left.min(ANSWER_TIMEOUT)).await? {
                 if answer == wanted {
                     return Ok(());
                 }
@@ -211,6 +251,15 @@ impl<R: Runtime> PictureWindow<R> {
             tokio::time::sleep(DRAW_POLL).await;
         }
     }
+}
+
+fn one_color(png: &[u8]) -> bool {
+    tauri::image::Image::from_bytes(png).is_ok_and(|picture| {
+        let (pixels, _) = picture.rgba().as_chunks::<4>();
+        pixels
+            .split_first()
+            .is_some_and(|(first, rest)| rest.iter().all(|pixel| pixel == first))
+    })
 }
 
 /// A page's answer as one of the known stages: what a page says is never passed on.

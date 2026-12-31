@@ -36,9 +36,10 @@ mod view_history;
 pub use attempts::{
     ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
-    DesignAnswer, DesignCommand, DesignComment, DesignCopy, DesignCopySkip, DesignOpened,
-    DesignOutcome, DesignSaved, DesignScreenFile, DesignVersion, NewArtifactAttempt,
-    has_design_copy,
+    DesignAnswer, DesignCommand, DesignComment, DesignCopy, DesignCopySkip, DesignFault,
+    DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened,
+    DesignOutcome, DesignSaved, DesignScreenFile, DesignSeen, DesignVersion, DrawnPage,
+    NewArtifactAttempt, design_faults, has_design_copy,
 };
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,

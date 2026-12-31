@@ -1,12 +1,13 @@
 //! `design`: an Agent opens a Design and saves a version of it through the running app,
-//! which knows from the live session who asks. This only parses and prints.
+//! which knows from the live session who asks. This only parses and prints; a look
+//! without the app still checks the list of screens.
 
 use std::io::Write;
 
 use clap::Subcommand;
 use ticketd_core::app_channel::{self, AppCommand, AppReply, CallerClaims, SessionSecret};
 use ticketd_core::terminal_ipc::TerminalIpcError;
-use ticketd_core::{DesignAnswer, DesignCommand};
+use ticketd_core::{DesignAnswer, DesignCommand, DesignLooked, Workspace};
 use uuid::Uuid;
 
 use super::Origin;
@@ -31,6 +32,20 @@ pub(super) enum Command {
         /// Repeat with the same ID to get the recorded result
         #[arg(long)]
         request_id: Option<String>,
+    },
+    /// Draw screens into your scratchpad and name what is wrong with them
+    Look {
+        /// The Artifact ID or its ticketd://artifact/… link
+        design: String,
+        /// A screen or state to draw (repeatable); without it, the ones that changed
+        #[arg(long = "screen", value_name = "ID")]
+        screens: Vec<String>,
+        /// Draw a saved version instead of your unfinished work
+        #[arg(long, value_name = "ID")]
+        version: Option<String>,
+        /// Draw them in the dark theme
+        #[arg(long)]
+        dark: bool,
     },
 }
 
@@ -57,6 +72,20 @@ pub(super) fn run(
             };
             (command, Some(retry))
         }
+        Command::Look {
+            design,
+            screens,
+            version,
+            dark,
+        } => (
+            DesignCommand::Look {
+                design,
+                screens,
+                version,
+                dark,
+            },
+            None,
+        ),
     };
     let proof = std::env::var(app_channel::SESSION_VARIABLE)
         .ok()
@@ -71,6 +100,12 @@ pub(super) fn run(
         Some(path) => path,
         None => ticketd_core::default_workspace_path()?,
     };
+    let looked_at = match &command {
+        DesignCommand::Look {
+            design, version, ..
+        } => Some((design.clone(), version.clone())),
+        _ => None,
+    };
     let result = app_channel::call(
         &workspace,
         CallerClaims {
@@ -79,7 +114,16 @@ pub(super) fn run(
         },
         proof,
         AppCommand::new("design", command.words()?),
-    )
+    );
+    let result = match (result, looked_at) {
+        (Err(TerminalIpcError::DesktopNotRunning), Some((design, version))) => {
+            let checked =
+                DesignAnswer::Look(without_desktop(&workspace, &design, version.as_deref())?);
+            writeln!(output, "{}", serde_json::to_string(&checked)?)?;
+            return Ok(());
+        }
+        (result, _) => result,
+    }
     .map_err(|error| match error {
         TerminalIpcError::DesktopNotRunning => format!(
             "ticketd cannot be reached. Open ticketd for this Workspace and try again. {WITHOUT}"
@@ -106,4 +150,18 @@ pub(super) fn run(
     output.flush()?;
     result.acknowledge_printed();
     Ok(())
+}
+
+/// What a look can still say when there is no app to draw with: the check of the list.
+fn without_desktop(
+    workspace: &std::path::Path,
+    design: &str,
+    version: Option<&str>,
+) -> Result<DesignLooked, Box<dyn std::error::Error>> {
+    let workspace = Workspace::open(workspace)?;
+    let looked = workspace.design_list_alone(design, version)?;
+    Ok(DesignLooked::without_pictures(
+        looked,
+        "ticketd is not open for this Workspace.",
+    ))
 }
