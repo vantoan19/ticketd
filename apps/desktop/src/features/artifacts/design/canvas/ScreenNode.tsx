@@ -2,10 +2,10 @@
 import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Node, NodeProps } from "@xyflow/react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
@@ -21,6 +21,7 @@ import {
   type FrameState,
 } from "../design-model";
 import { CanvasContext } from "./canvas-context";
+import { ScreenMenuRows } from "./screen-menu";
 import { useScreenPicture } from "./use-screen-picture";
 
 export type ScreenData = {
@@ -105,6 +106,11 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
     report(item.id, unavailable ? "unavailable" : pictured ? "ready" : "none");
   }, [report, item.id, unavailable, pictured]);
   return (
+    <ContextMenuTarget
+      label={`${item.title} actions`}
+      ring="card"
+      menu={() => <ScreenMenuRows item={item} here={here} />}
+    >
     <div
       className="design-screen"
       data-screen={item.id}
@@ -145,26 +151,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {!here && (
-                <DropdownMenuItem onSelect={() => canvas.open(item.id)}>
-                  <DesktopIcon name="Maximize2" />
-                  Open
-                </DropdownMenuItem>
-              )}
-              {canvas.comment && (
-                <DropdownMenuItem
-                  onSelect={() => canvas.comment!.start(item.id)}
-                >
-                  <DesktopIcon name="MessageSquarePlus" />
-                  Comment
-                </DropdownMenuItem>
-              )}
-              {canvas.play && (
-                <DropdownMenuItem onSelect={() => canvas.play!(item.id)}>
-                  <DesktopIcon name="Play" />
-                  Play from here
-                </DropdownMenuItem>
-              )}
+              <ScreenMenuRows item={item} here={here} />
             </DropdownMenuContent>
           </DropdownMenu>
         </span>
@@ -229,6 +216,7 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         {canvas.slots.marks?.(item)}
       </div>
     </div>
+    </ContextMenuTarget>
   );
 }
 

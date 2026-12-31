@@ -1,7 +1,8 @@
 //! A place inside one version of a file: the one optional fragment of a pinned link.
 //!
-//! `#slide=<number>&id=<the deck's own slide ID>` or `#sheet=<percent encoded name>&range=<A1
-//! or A1:B2>`. The ID keeps a slide's identity beside its number.
+//! `#slide=<number>&id=<the deck's own slide ID>`, `#sheet=<percent encoded name>&range=<A1
+//! or A1:B2>` or `#screen=<percent encoded ID of a Design's screen or state>`. The slide ID
+//! keeps a slide's identity beside its number.
 
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::Serialize;
@@ -13,6 +14,8 @@ use crate::Error;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ArtifactPlace {
     Range { sheet: String, range: String },
+    /// A screen or state of a Design.
+    Screen { id: String },
     Slide { number: u32, id: u32 },
 }
 
@@ -35,6 +38,10 @@ pub(crate) fn range(text: &str) -> bool {
 
 impl ArtifactPlace {
     pub(super) fn parse(fragment: &str) -> Option<Self> {
+        if let Some(id) = fragment.strip_prefix("screen=") {
+            let id = percent_decode_str(id).decode_utf8().ok()?.into_owned();
+            return (!id.is_empty()).then_some(Self::Screen { id });
+        }
         let (first, second) = fragment.split_once('&')?;
         if let Some(number) = first.strip_prefix("slide=") {
             let number = number.parse().ok().filter(|number| *number > 0)?;
@@ -54,6 +61,9 @@ impl ArtifactPlace {
 
     pub(super) fn fragment(&self) -> Result<String, Error> {
         let fragment = match self {
+            Self::Screen { id } => {
+                format!("screen={}", utf8_percent_encode(id, NON_ALPHANUMERIC))
+            }
             Self::Slide { number, id } => format!("slide={number}&id={id}"),
             Self::Range { sheet, range } => format!(
                 "sheet={}&range={range}",
@@ -76,6 +86,9 @@ mod tests {
     fn a_place_survives_its_link_and_a_malformed_one_is_refused() {
         for place in [
             ArtifactPlace::Slide { number: 3, id: 258 },
+            ArtifactPlace::Screen {
+                id: "Card declined (2) #1".into(),
+            },
             ArtifactPlace::Range {
                 sheet: "Q4 (net) & #1".into(),
                 range: "D2:D4".into(),
@@ -91,6 +104,7 @@ mod tests {
             "sheet=Orders&range=d2",
             "sheet=Orders&range=D0",
             "page=2&id=1",
+            "screen=",
         ] {
             assert_eq!(ArtifactPlace::parse(fragment), None, "{fragment}");
         }

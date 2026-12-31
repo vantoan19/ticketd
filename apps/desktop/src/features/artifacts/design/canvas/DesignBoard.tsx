@@ -496,6 +496,23 @@ export function DesignBoard({
     )
       return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (
+      (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) &&
+      here &&
+      !play &&
+      target === event.currentTarget
+    ) {
+      // A clicked screen holds no focus in WebKit: the menu is the open one's.
+      const pick = root!.querySelector<HTMLElement>(
+        `[data-screen="${CSS.escape(here)}"] .design-screen-pick`,
+      );
+      pick?.focus({ preventScroll: true });
+      pick?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ContextMenu", bubbles: true }),
+      );
+      event.preventDefault();
+      return;
+    }
     if (event.key === "Escape") {
       if (picking) leaveComment();
       else if (play) leavePlay();

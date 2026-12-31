@@ -1,6 +1,7 @@
 //! Pictures of a Design's screens (ADR 0080). A screen is asked for once, answered
 //! from the store on this computer, or drawn in a window nobody sees and then kept.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -42,10 +43,12 @@ pub(crate) enum DesignPicture {
     Unavailable,
 }
 
+const PNG_URL: &str = "data:image/png;base64,";
+
 fn ready(png: &[u8]) -> DesignPicture {
     let data = base64::engine::general_purpose::STANDARD.encode(png);
     DesignPicture::Ready {
-        url: format!("data:image/png;base64,{data}"),
+        url: format!("{PNG_URL}{data}"),
     }
 }
 
@@ -412,13 +415,66 @@ async fn take(
     }
 }
 
-command_family![design_picture];
+/// Writes that picture to a file the person chose. `false` when there is none.
+#[tauri::command]
+pub(crate) async fn save_design_picture(
+    app: AppHandle,
+    artifact_id: String,
+    version_id: String,
+    screen: Option<String>,
+    width: u32,
+    dark: bool,
+    destination: String,
+) -> Result<bool, BridgeFailure> {
+    let pictures = app.state::<Pictures>();
+    let picture = design_picture(
+        app.clone(),
+        pictures,
+        artifact_id,
+        version_id,
+        screen,
+        width,
+        dark,
+    )
+    .await?;
+    let DesignPicture::Ready { url } = picture else {
+        return Ok(false);
+    };
+    blocking(move || write_picture(&url, destination.as_ref()))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| BridgeFailure::plain("Could not save the picture."))?;
+    Ok(true)
+}
+
+fn write_picture(url: &str, destination: &Path) -> std::io::Result<()> {
+    let png = url
+        .strip_prefix(PNG_URL)
+        .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())
+        .ok_or(std::io::ErrorKind::InvalidData)?;
+    std::fs::write(destination, png)
+}
+
+command_family![design_picture, save_design_picture];
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn a_saved_picture_is_the_picture_that_was_drawn() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("Payment.png");
+
+        write_picture(&format!("{PNG_URL}cGF5"), &file).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"pay");
+
+        assert!(write_picture("https://example.com", &file).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"pay");
+    }
 
     fn wanted(screen: &str) -> Job {
         Job {
