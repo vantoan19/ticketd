@@ -8,10 +8,11 @@ use std::path::PathBuf;
 
 use ticketd_core::app_channel::AppCaller;
 use ticketd_core::{
-    AgentRequestState, Artifact, ArtifactPin, ArtifactSource, ArtifactType, ChatObservation,
-    ChatOwner, ChatSubmissionIntent, ChatTurnOrigin, ChatTurnStarter, ChatTurnState, DesignAnswer,
-    DesignChanges, DesignCommand, DesignOpened, DesignRequest, Error, FileLocator, NewArtifact,
-    NewArtifactMember, NewChat, Workspace,
+    Addressing, AgentChanges, AgentHarness, AgentRequestState, Artifact, ArtifactPin,
+    ArtifactSource, ArtifactType, ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin,
+    ChatTurnStarter, ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignOpened,
+    DesignRequest, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat, RunsWith,
+    Workspace,
 };
 
 struct Desk {
@@ -194,6 +195,77 @@ fn a_send_keeps_its_comments_through_an_edit_and_gives_no_right_after_a_restore(
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].state, AgentRequestState::Unanswered);
     assert_eq!(requests[0].comments[0].discussion_id, comment);
+}
+
+#[test]
+fn a_later_send_into_a_chat_goes_to_the_agent_of_the_one_before() {
+    let mut desk = desk();
+    let design = desk.artifact("checkout", ArtifactType::Design);
+    let agent = desk
+        .workspace
+        .create_agent(AgentChanges {
+            name: Some("Designer".into()),
+            runs_with: Some(RunsWith {
+                harness: AgentHarness::Codex,
+                model: None,
+            }),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let comments: Vec<String> = ["Make the total bigger", "Say what it costs"]
+        .into_iter()
+        .map(|words| {
+            desk.workspace
+                .start_artifact_discussion(
+                    &design.id,
+                    &design.version.id,
+                    "bag.html",
+                    &FileLocator::Whole,
+                    words,
+                    None,
+                )
+                .unwrap()
+                .id
+        })
+        .collect();
+    let changes = |comment: &str, agent_id: Option<String>| DesignChanges {
+        artifact_id: design.id.clone(),
+        version_id: design.version.id.clone(),
+        discussion_ids: vec![comment.to_owned()],
+        agent_id,
+    };
+    desk.workspace
+        .prepare_chat_input("first", &desk.chat, Some(&agent), &[])
+        .unwrap();
+    desk.workspace
+        .prepare_design_changes(
+            "first",
+            &desk.chat,
+            &changes(&comments[0], Some(agent.clone())),
+        )
+        .unwrap();
+    desk.workspace
+        .save_chat_input(Some("first"), &desk.chat, "Make this change")
+        .unwrap();
+
+    desk.workspace
+        .prepare_design_changes("second", &desk.chat, &changes(&comments[1], None))
+        .unwrap();
+    let message = desk
+        .workspace
+        .save_chat_input(Some("second"), &desk.chat, "And this one")
+        .unwrap();
+
+    let addressing = desk
+        .workspace
+        .address_chat_input(&desk.chat, &message.id)
+        .unwrap();
+    assert!(
+        matches!(&addressing, Addressing::Addressed(to) if to.participant.contains(&agent)),
+        "{addressing:?}"
+    );
 }
 
 const SCREENS: &str = r#"{"screens":[

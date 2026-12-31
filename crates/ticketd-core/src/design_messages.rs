@@ -590,12 +590,15 @@ impl Workspace {
             return Err(Error::EmptyRequestId);
         }
         let comments = self.design_changes_comments(changes)?;
-        // A Send into a Chat goes to whoever that Chat talks to now.
         let recipient = match &changes.agent_id {
             Some(agent) => Some(agent.clone()),
-            None => self
-                .chat_participant(chat_id)?
-                .map(|participant| ParticipantKey::parse(&participant).agent_id.to_owned()),
+            None => {
+                let (agent, address) = self.design_recipient(request_id, chat_id)?;
+                if let Some(agent) = agent.as_deref().filter(|_| address) {
+                    self.prepare_chat_input(request_id, chat_id, Some(agent), &[])?;
+                }
+                agent
+            }
         };
         write_scope::run(&self.connection, |tx| {
             let known: Vec<(String, String, Option<String>, String)> = tx
@@ -651,6 +654,44 @@ impl Workspace {
             }
             Ok(())
         })
+    }
+
+    /// Who a Send into an existing Chat goes to, and whether its message has to be
+    /// addressed to that Agent. A Chat of a discussion passes typed words to whoever
+    /// was asked last. Any other Chat keeps to the Agent of its latest Send, then to
+    /// the one it was started for.
+    fn design_recipient(
+        &self,
+        request_id: &str,
+        chat_id: &str,
+    ) -> Result<(Option<String>, bool), Error> {
+        if self.chat_discussion(chat_id)?.is_some() {
+            let asked = self
+                .connection
+                .prepare_cached(
+                    "SELECT agent_id FROM agent_requests WHERE chat_id = ?1
+                     ORDER BY rowid DESC LIMIT 1",
+                )?
+                .query_row([chat_id], |row| row.get(0))
+                .optional()?;
+            return Ok((asked, false));
+        }
+        let sent: Option<String> = self
+            .connection
+            .prepare_cached(
+                "SELECT sent_to FROM design_messages
+                 WHERE chat_id = ?1 AND request_id != ?2 AND purpose = 'change'
+                   AND message_id IS NOT NULL
+                 ORDER BY rowid DESC LIMIT 1",
+            )?
+            .query_row([chat_id, request_id], |row| row.get(0))
+            .optional()?
+            .flatten();
+        if let Some(agent) = sent.filter(|agent| self.agent(agent).is_ok()) {
+            return Ok((Some(agent), true));
+        }
+        let started_for = self.chat_started_for(chat_id)?.map(|to| to.agent_id);
+        Ok((started_for, false))
     }
 
     /// Each comment's discussion and words, checked against the Design.

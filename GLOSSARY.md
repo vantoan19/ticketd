@@ -158,7 +158,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Artifact grouping** is one confirmed batch that made **Artifacts** from older **Files** after a person reviewed the proposals. It is what undo reverses.
 
-**Artifact revision request** is a person's explicit instruction in a discussion for one designated Agent to revise one **Artifact** from a particular **Artifact version**. An advice request leaves the decision to revise open. For a Design, only the live session of the Chat that got it can save the result, in the turn that got it.
+**Artifact revision request** is a person's explicit instruction in a discussion for one designated Agent to revise one **Artifact** from a particular **Artifact version**. An advice request leaves the decision to revise open. For a Design, a **Send** carries several comments as one Chat message and one request. Each comment gets its own reply, or shows the general answer. Only the live session of the Chat that got it can save the result, in the turn that got it or a turn that goes on with it.
 
 **File home** is the first live owner of a **File** in this order — direct link, ticket description, update or details, then Document, with the earliest reference breaking ties. Trash, drafts and Undo confer no home, so a File with only these references is unused.
 

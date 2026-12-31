@@ -44,12 +44,7 @@ export function DesignSendDialog({
   const [busy, setBusy] = useState(false);
   const recipients = [
     ...(maker
-      ? [
-          {
-            value: CHAT + maker.chat_id,
-            label: `The Chat that made it${maker.title ? `: ${maker.title}` : ""}`,
-          },
-        ]
+      ? [{ value: CHAT + maker.chat_id, label: "The Chat that made it" }]
       : []),
     ...(agents ?? []).map((agent) => ({
       value: AGENT + agent.id,
