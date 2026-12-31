@@ -98,7 +98,7 @@ export function PlayStage({
           <DesktopIcon name="ArrowRight" />
         </IconButton>
         <hr />
-        <Button variant="ghost" size="sm" aria-label="Stop" onClick={onStop}>
+        <Button variant="ghost" size="compact" aria-label="Stop" onClick={onStop}>
           Stop <kbd aria-hidden="true">Esc</kbd>
         </Button>
       </div>
