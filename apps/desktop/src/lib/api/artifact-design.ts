@@ -56,14 +56,7 @@ export const designSchema = lazySchema(() => {
     position,
   });
   const omission = z.object({
-    list: z.enum([
-      "screens",
-      "states",
-      "flows",
-      "pages",
-      "sections",
-      "notes",
-    ]),
+    list: z.enum(["screens", "states", "flows", "pages", "sections", "notes"]),
     entry: z.string(),
     place: z.number().int().nonnegative(),
     name: z.string(),

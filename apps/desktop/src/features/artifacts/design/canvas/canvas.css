@@ -268,33 +268,37 @@
   pointer-events: none;
 }
 
-/* A note: paper in both themes, its letters their size on screen. */
+/*
+ * A note: paper in both themes. Its letters keep their size on screen, drawn at a
+ * step of the type scale and scaled, as titles are. Its width is in canvas units.
+ */
 .design-note {
-  width: 100%;
-  padding: calc(12px * var(--k)) calc(14px * var(--k));
-  border-radius: calc(7px * var(--k));
+  --note-scale: var(--k);
+  width: calc(100% / var(--note-scale));
+  padding: 12px 14px;
+  border-radius: var(--radius);
   background: var(--face-yellow);
   box-shadow: var(--shadow-screen);
   color: var(--paper-ink);
-  font-size: calc(13px * var(--k));
-  line-height: calc(18px * var(--k));
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  scale: var(--note-scale);
+  transform-origin: 0 0;
   outline: none;
   transition: opacity var(--dur-4) var(--ease-out);
 }
 .design-note:focus {
-  outline: calc(1.5px * var(--k)) solid var(--foreground);
-  outline-offset: calc(4px * var(--k));
+  outline: calc(1.5px * var(--k) / var(--note-scale)) solid var(--foreground);
+  outline-offset: calc(4px * var(--k) / var(--note-scale));
 }
 .design-canvas[data-open] .design-note {
   opacity: 0.35;
 }
+/* From far away a note is a small picture, like the screens. */
 .design-canvas[data-small] .design-note {
-  padding: 34px 38px;
-  border-radius: 20px;
-  font-size: 36px;
-  line-height: 50px;
+  --note-scale: 2.77;
 }
 .design-left-out {
   min-height: 0;

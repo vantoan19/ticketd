@@ -56,7 +56,10 @@ export function ArtifactStage(
   // A link to another place in the same version opens the viewer anew, as do the
   // Files it lacked once they are here.
   const place = entry ? JSON.stringify(entry) : "";
-  const lacking = missing.map((file) => file.name).join("/");
+  // A removal also opens it anew: its list then names the screens it lost.
+  const lacking = missingIn(view)
+    .map((file) => file.name)
+    .join("/");
   return (
     <>
       {files && missing.length > 0 && (

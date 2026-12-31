@@ -163,13 +163,13 @@ export function DesignBoard({
     page,
   );
   const { here } = camera;
-  const stop = useCallback(() => {
+  const stop = () => {
     if (playedPage != null)
       setShownAt((now) =>
         now.page === playedPage ? now : { page: playedPage, target: null },
       );
     dispatch({ type: "stop" });
-  }, [playedPage]);
+  };
   const openAnywhere = (id: string) => {
     const on = destinations.get(id)?.page;
     if (on === undefined) return;
@@ -212,7 +212,7 @@ export function DesignBoard({
   // At one screen it would lie over the one beside it.
   const searchOpen =
     searching ?? (large && size.width >= ROOMY && !start && !here);
-  const closeSearch = useCallback(() => setSearching(false), []);
+  const closeSearch = () => setSearching(false);
 
   const at = play?.selected ?? here;
   const report = useRef(onScreen);
@@ -360,8 +360,7 @@ export function DesignBoard({
   const sections: ListSection[] = pages.flatMap((id) =>
     laidPages.get(id)!.sections.map((section) => ({
       title: [
-        pages.length > 1 &&
-          design.pages.find((each) => each.id === id)?.title,
+        pages.length > 1 && design.pages.find((each) => each.id === id)?.title,
         section.title,
       ]
         .filter(Boolean)

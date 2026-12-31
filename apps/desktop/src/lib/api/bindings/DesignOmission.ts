@@ -4,31 +4,31 @@ import type { DesignList } from "./DesignList";
 /**
  * What of the list is not used, and how to fix it.
  */
-export type DesignOmission = { list: DesignList, 
+export type DesignOmission = { list: DesignList,
 /**
  * The entry's ID, or else its place, such as "Screen 7".
  */
-entry: string, 
+entry: string,
 /**
  * Counted from 1; 0 when it is the list itself.
  */
-place: number, 
+place: number,
 /**
  * What a person calls the entry: its title, or else `entry`.
  */
-name: string, 
+name: string,
 /**
  * The line of the list it starts on.
  */
-line: number, 
+line: number,
 /**
  * One sentence on what is wrong.
  */
-problem: string, 
+problem: string,
 /**
  * One sentence on what to do; empty when nothing in the list can fix it.
  */
-fix: string, 
+fix: string,
 /**
  * False when the entry is used and only one of its fields is not.
  */

@@ -9,12 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type {
-  PlacedNote,
-  PlacedScreen,
-  PlacedTitle,
-  Rect,
-} from "./arrange";
+import type { PlacedNote, PlacedScreen, PlacedTitle, Rect } from "./arrange";
 import {
   between,
   fitAll,

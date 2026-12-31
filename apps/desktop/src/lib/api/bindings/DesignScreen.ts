@@ -2,7 +2,7 @@
 import type { DesignDestination } from "./DesignDestination";
 import type { DesignPosition } from "./DesignPosition";
 
-export type DesignScreen = { id: string, title: string, width: number, height: number, destination: DesignDestination, 
+export type DesignScreen = { id: string, title: string, width: number, height: number, destination: DesignDestination,
 /**
  * The page it stands on; empty when the Design has no pages.
  */

@@ -19,8 +19,7 @@ const screen = (
   page,
   position,
 });
-const at = (id: string, x: number, y: number) =>
-  screen(id, 390, 720, { x, y });
+const at = (id: string, x: number, y: number) => screen(id, 390, 720, { x, y });
 const flow = (id: string, steps: string[]) => ({ id, title: id, steps });
 const section = (
   id: string,
@@ -168,10 +167,7 @@ describe("the arrangement of a Design's screens", () => {
       of({
         screens: [at("a", 0, 0), screen("b"), screen("c", 1440, 900)],
         sections: [section("s", ["a", "b"], { x: 0, y: -96 })],
-        notes: [
-          note("fixed", null, { x: 0, y: 900 }),
-          note("after", "s"),
-        ],
+        notes: [note("fixed", null, { x: 0, y: 900 }), note("after", "s")],
       }),
     );
     expect(laid.titles).toContainEqual({ id: "s", title: "s", x: 0, y: -96 });
@@ -179,11 +175,7 @@ describe("the arrangement of a Design's screens", () => {
     for (const one of all)
       for (const other of all)
         if (one !== other) expect(overlap(one, other)).toBe(false);
-    expect(laid.screens.map((each) => each.id).sort()).toEqual([
-      "a",
-      "b",
-      "c",
-    ]);
+    expect(laid.screens.map((each) => each.id).sort()).toEqual(["a", "b", "c"]);
   });
 
   it("starts the rows of a lone placed title right under it", () => {

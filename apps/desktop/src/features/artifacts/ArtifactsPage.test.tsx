@@ -334,3 +334,94 @@ test("a Design whose File was removed says so on its page and leads back to Arti
     expect(screen.queryByText("This File was removed")).toBeNull(),
   );
 });
+
+test("a Design with screens left keeps its canvas and names the one whose File was removed", async () => {
+  const file = (name: string, removed: boolean) => ({
+    name,
+    role: "part",
+    primary: name === "pay.html",
+    file_id: `file-${name}`,
+    filename: name,
+    size_bytes: 1,
+    locator: `file-${name}/${name}`,
+    target: null,
+    missing: removed ? "its File was removed" : null,
+    removed,
+  });
+  const view = {
+    ...artifactView,
+    artifact_type: "design",
+    title: "Checkout",
+    links: [],
+    files: [
+      file("pay.html", false),
+      file("bag.html", true),
+      file("ticketd-design.json", false),
+    ],
+  };
+  const secret = "a".repeat(64);
+  mockIPC((command) => {
+    if (command === "artifact_open") return view;
+    if (command === "artifact_library") return { entries: [], total: 0 };
+    if (command === "artifact_design")
+      return {
+        status: "ready",
+        design: {
+          screens: [
+            {
+              id: "pay",
+              title: "Payment",
+              width: 390,
+              height: 844,
+              destination: { file: "pay.html", query: "", hash: "" },
+            },
+          ],
+          states: [],
+          flows: [],
+          omitted: [
+            {
+              list: "screens",
+              entry: "bag",
+              place: 1,
+              name: "Bag",
+              line: 2,
+              problem: "Bag cannot be shown: its File was removed.",
+              fix: "",
+              left_out: true,
+            },
+          ],
+        },
+      };
+    if (command === "open_artifact_preview")
+      return {
+        url: `http://127.0.0.1:4000/p/${secret}/pay.html`,
+        origin: "http://127.0.0.1:4000",
+        token: secret,
+        nonce: secret,
+        linkNonce: secret,
+        pages: ["pay.html"],
+      };
+    return undefined;
+  });
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <ArtifactsPage
+        places={{
+          recall: <T,>() =>
+            ({
+              ...freshArtifactsPlace,
+              open: { id: view.id, version: null },
+            }) as T,
+          remember: () => {},
+        }}
+        onOpenChat={() => {}}
+        links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
+      />
+    </TestReads>,
+  );
+  await screen.findByText(
+    "Bag cannot be shown: its File was removed. The other screen is ready.",
+  );
+  expect(screen.queryByText("This File was removed")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+});

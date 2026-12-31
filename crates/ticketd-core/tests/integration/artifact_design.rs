@@ -313,7 +313,7 @@ fn what_is_over_a_limit_is_left_out_from_the_end_and_named_once() {
         .iter()
         .map(|omission| (omission.entry.as_str(), omission.left_out))
         .collect();
-    assert_eq!(said, [("s200", true), ("n", false), ("all", false)]);
+    assert_eq!(said, [("Screen 201", true), ("n", false), ("all", false)]);
 }
 
 #[test]

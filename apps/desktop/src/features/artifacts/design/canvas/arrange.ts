@@ -131,8 +131,7 @@ export function arrange(
   };
 
   const loose = pageNotes.filter(
-    (note) =>
-      !note.position && !sections.some(({ id }) => id === note.section),
+    (note) => !note.position && !sections.some(({ id }) => id === note.section),
   );
   if (sections.length) {
     for (const section of sections) {

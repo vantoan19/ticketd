@@ -218,39 +218,38 @@ export function CanvasSurface({
   while (dot > 34) dot /= 2;
   const small = z * (screens[0]?.width ?? 390) < SMALL;
 
-  const nodes: (
-    Node<ScreenData, "screen"> | TitleNodeType | NoteNodeType
-  )[] = view
-    ? [
-        ...titles.map((title) => ({
-          id: `title:${title.id}`,
-          type: "title" as const,
-          position: { x: title.x, y: title.y },
-          width: 1,
-          height: 1,
-          data: { title: title.title },
-        })),
-        ...screens.map((screen) => ({
-          id: screen.id,
-          type: "screen" as const,
-          position: { x: screen.x, y: screen.y },
-          width: screen.width,
-          height: screen.height,
-          data: dataOf(screen.id),
-          // Nodes that neither drag nor select would let the pointer through.
-          style: SEEN,
-        })),
-        ...notes.map((note) => ({
-          id: `note:${note.id}`,
-          type: "note" as const,
-          position: { x: note.x, y: note.y },
-          width: note.width,
-          height: note.height,
-          data: { text: note.text },
-          style: SEEN,
-        })),
-      ]
-    : [];
+  const nodes: (Node<ScreenData, "screen"> | TitleNodeType | NoteNodeType)[] =
+    view
+      ? [
+          ...titles.map((title) => ({
+            id: `title:${title.id}`,
+            type: "title" as const,
+            position: { x: title.x, y: title.y },
+            width: 1,
+            height: 1,
+            data: { title: title.title },
+          })),
+          ...screens.map((screen) => ({
+            id: screen.id,
+            type: "screen" as const,
+            position: { x: screen.x, y: screen.y },
+            width: screen.width,
+            height: screen.height,
+            data: dataOf(screen.id),
+            // Nodes that neither drag nor select would let the pointer through.
+            style: SEEN,
+          })),
+          ...notes.map((note) => ({
+            id: `note:${note.id}`,
+            type: "note" as const,
+            position: { x: note.x, y: note.y },
+            width: note.width,
+            height: note.height,
+            data: { text: note.text },
+            style: SEEN,
+          })),
+        ]
+      : [];
 
   return (
     <div

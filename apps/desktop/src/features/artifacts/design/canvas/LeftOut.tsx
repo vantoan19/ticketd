@@ -21,7 +21,9 @@ function headline(omitted: DesignOmission[]) {
     (each) => each.list === "screens" || each.list === "states",
   );
   if (one)
-    return screens && first ? "One screen was left out" : "One entry was left out";
+    return screens && first
+      ? "One screen was left out"
+      : "One entry was left out";
   return `${omitted.length} ${screens ? "screens" : "entries"} were left out`;
 }
 
