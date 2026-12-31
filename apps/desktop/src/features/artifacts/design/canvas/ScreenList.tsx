@@ -14,7 +14,13 @@ import { CanvasPanel } from "./floats";
 
 export type ListSection = {
   title: string;
-  screens: { id: string; title: string; comments: number }[];
+  screens: {
+    id: string;
+    title: string;
+    comments: number;
+    /** The number the canvas shows it under, in a large Design. */
+    number?: string | undefined;
+  }[];
 };
 
 /** More screens than this are searched in a panel, not listed in a menu. */
@@ -99,9 +105,14 @@ export function ScreenSearch({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const all = sections.flatMap((section) => section.screens);
+  const all = sections.flatMap((section) =>
+    section.screens.map(({ id, title, number }) => ({
+      id,
+      name: number ? `${number} · ${title}` : title,
+    })),
+  );
   const found = all.filter((screen) =>
-    screen.title.toLowerCase().includes(query.trim().toLowerCase()),
+    screen.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
     <CanvasPanel title={`${all.length} screens`} onClose={onClose}>
@@ -120,7 +131,7 @@ export function ScreenSearch({
         {found.map((screen) => (
           <li key={screen.id}>
             <button type="button" onClick={() => onOpen(screen.id)}>
-              {screen.title}
+              {screen.name}
             </button>
           </li>
         ))}

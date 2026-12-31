@@ -27,7 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { MAX_ZOOM, MIN_ZOOM } from "./camera";
-import type { PlacedScreen, PlacedTitle } from "./arrange";
+import { ROW_GAP, type PlacedScreen, type PlacedTitle } from "./arrange";
 import type { CanvasSlots } from "./canvas-context";
 import { ScreenNode, type ScreenData } from "./ScreenNode";
 import type { Camera } from "./use-camera";
@@ -38,8 +38,13 @@ const DRAG = 5;
 /** A screen narrower than this on the glass is small: titles step back. */
 const SMALL = 110;
 const TINY = 0.064;
-/** Rows stand so close that not even a screen's number fits between them. */
-const PACKED = 0.028;
+/** The room a screen's number needs between two rows, on the glass. */
+const NUMBER_ROOM = 13;
+/**
+ * How far the zoom runs before names and edges are sized again while it moves:
+ * sizing them restyles every screen, which is too much for each frame.
+ */
+const RESIZE = 1.5;
 
 type TitleData = { title: string };
 type TitleNodeType = Node<TitleData, "title">;
@@ -192,6 +197,10 @@ export function CanvasSurface({
   while (dot < 16) dot *= 2;
   while (dot > 34) dot /= 2;
   const small = z * (screens[0]?.width ?? 390) < SMALL;
+  const moving = camera.rest !== view;
+  const [sized, setSized] = useState(z);
+  if (sized !== z && (!moving || z > sized * RESIZE || z * RESIZE < sized))
+    setSized(z);
 
   const nodes: (Node<ScreenData, "screen"> | TitleNodeType)[] = view
     ? [
@@ -224,14 +233,15 @@ export function CanvasSurface({
       data-small={small ? "" : undefined}
       // So far out that section titles would lie over the screens.
       data-tiny={z < TINY ? "" : undefined}
-      data-packed={z < PACKED ? "" : undefined}
+      data-packed={ROW_GAP * z < NUMBER_ROOM ? "" : undefined}
       data-space={onSpace ? "" : undefined}
       data-panning={panning ? "" : undefined}
+      data-moving={moving ? "" : undefined}
       data-zoom={view ? Math.round(view.z * 100) : undefined}
       style={
         view
           ? ({
-              "--k": 1 / view.z,
+              "--k": 1 / sized,
               backgroundSize: `${dot}px ${dot}px`,
               backgroundPosition: `${view.x}px ${view.y}px`,
             } as CSSProperties)

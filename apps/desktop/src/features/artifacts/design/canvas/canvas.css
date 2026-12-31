@@ -91,6 +91,10 @@
 .design-canvas .react-flow__viewport-portal {
   overflow: visible;
 }
+/* While it moves, the canvas is one picture to the screen; it sharpens at rest. */
+.design-canvas[data-moving] .react-flow__viewport {
+  will-change: transform;
+}
 .design-canvas .react-flow__node {
   cursor: inherit;
 }
@@ -314,8 +318,7 @@
 }
 /* A number alone sits on its screen, in the little room between two rows. */
 .design-canvas[data-small]:not([data-open]) .design-screen-name[data-numbered] {
-  height: 8px;
-  overflow: visible;
+  height: 13px;
 }
 .design-canvas[data-packed]:not([data-open]) .design-screen-number {
   display: none;

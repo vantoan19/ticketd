@@ -56,6 +56,8 @@ export function useCamera(
   size: Size,
   /** The screen a link names, which the canvas opens at. */
   start: string | null,
+  /** The room a panel at the right takes while everything is shown. */
+  panel: number,
 ) {
   const measured = size.width > 0 && size.height > 0;
   const [spot, setSpot] = useState<Spot | null>(null);
@@ -65,9 +67,9 @@ export function useCamera(
   const from = useRef<View | null>(null);
   const fitted = useRef(true);
   const flight = useRef(0);
-  const scene = useRef({ screens, titles, size });
+  const scene = useRef({ screens, titles, size, panel });
   useLayoutEffect(() => {
-    scene.current = { screens, titles, size };
+    scene.current = { screens, titles, size, panel };
   });
 
   const put = useCallback((view: View, here: string | null) => {
@@ -117,10 +119,10 @@ export function useCamera(
   );
   const fit = useCallback(
     (glide = true) => {
-      const { screens, titles, size } = scene.current;
+      const { screens, titles, size, panel } = scene.current;
       from.current = null;
       fitted.current = true;
-      fly(fitAll(screens, titles, size), null, glide);
+      fly(fitAll(screens, titles, size, panel), null, glide);
     },
     [fly],
   );
@@ -192,7 +194,17 @@ export function useCamera(
       else if (fitted.current) fit(false);
       else move(now.view);
     } else if (fitted.current && !now.here) fit(false);
-  }, [measured, size.width, size.height, laid, start, openScreen, fit, move]);
+  }, [
+    measured,
+    size.width,
+    size.height,
+    panel,
+    laid,
+    start,
+    openScreen,
+    fit,
+    move,
+  ]);
 
   const view = spot?.view ?? null;
   useEffect(() => {

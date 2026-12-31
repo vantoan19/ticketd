@@ -18,6 +18,8 @@ const KEPT = 120;
 const BOTTOM = 80;
 /** How much of the screen beside the open one stays in the window. */
 const PEEK = 24;
+/** What the panel at the right takes of the canvas: its width and margins. */
+export const PANEL_ROOM = 310;
 /** A title's room above the first row. */
 const TITLE = { width: 200, height: 120 };
 
@@ -106,6 +108,8 @@ export function fitAll(
   screens: readonly Rect[],
   titles: readonly PlacedTitle[],
   size: Size,
+  /** The room a panel at the right takes, which no screen may lie under. */
+  panel = 0,
 ): View {
   const rects = [
     ...screens,
@@ -115,17 +119,21 @@ export function fitAll(
     return showRect({ x: 0, y: 0, width: 1200, height: 800 }, size);
   const left = Math.min(...rects.map((r) => r.x));
   const top = Math.min(...rects.map((r) => r.y));
-  return showRect(
-    {
-      x: left,
-      y: top,
-      width: Math.max(...rects.map((r) => r.x + r.width)) - left,
-      height: Math.max(...rects.map((r) => r.y + r.height)) - top,
-    },
-    size,
-    // Seeing everything never counts as being at one screen.
-    openZoom(screens, size) - 0.01,
+  const all = {
+    x: left,
+    y: top,
+    width: Math.max(...rects.map((r) => r.x + r.width)) - left,
+    height: Math.max(...rects.map((r) => r.y + r.height)) - top,
+  };
+  // Seeing everything never counts as being at one screen.
+  const max = openZoom(screens, size) - 0.01;
+  const view = showRect(all, size, max);
+  const covered = screens.some(
+    (s) => view.x + (s.x + s.width) * view.z > size.width - panel,
   );
+  return panel && covered
+    ? showRect(all, { ...size, width: size.width - panel }, max)
+    : view;
 }
 
 /** Moves the view back until some screen is in sight. */
