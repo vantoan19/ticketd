@@ -4,7 +4,11 @@ import {
   ConnectorApprovalDetails,
   ConnectorApprovalWarnings,
 } from "./ConnectorApprovalDetails";
-import { isDeleteApproval } from "./connector-approval-warnings";
+import {
+  deleteLabel,
+  isDeleteApproval,
+  requestedAction,
+} from "./connector-approval-warnings";
 import { useSharedNotes } from "@/features/chats/use-shared-notes";
 import { useChatClient } from "@/features/chats/client";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -152,7 +156,7 @@ function ApprovalTitle({
     service && title?.endsWith(service) ? (
       <>
         {title.slice(0, -service.length)}
-        <span className="inline-flex items-center gap-1 align-baseline">
+        <span className="chat-connector-title-service">
           <ConnectorMark id={approval?.connector ?? ""} />
           {service}
         </span>
@@ -450,7 +454,11 @@ function Request({
             aria-hidden
           />
         )}
-        <span>{deleteChoice ? "Permanently delete" : option.label}</span>
+        <span>
+          {deleteChoice
+            ? deleteLabel(request.title, connectorApproval?.service)
+            : option.label}
+        </span>
         <ButtonKeyHint>
           {selected === option.id ? <Spinner size={12} /> : index + 1}
         </ButtonKeyHint>
@@ -595,8 +603,13 @@ function Request({
       }
       time={
         <>
-          <span className="sr-only">Asked </span>
-          <Time value={request.at} format="compact" />
+          <span className={connectorApproval ? undefined : "sr-only"}>
+            Asked{" "}
+          </span>
+          <Time
+            value={request.at}
+            format={connectorApproval ? "sentence" : "compact"}
+          />
         </>
       }
       aside={pager}
@@ -630,7 +643,10 @@ function Request({
         {request.connector_approval && (
           <ConnectorApprovalDetails
             approval={request.connector_approval}
-            focusable
+            action={requestedAction(
+              request.title,
+              request.connector_approval.service,
+            )}
           />
         )}
         {command && (

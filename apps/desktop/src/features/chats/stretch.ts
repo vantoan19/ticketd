@@ -1,3 +1,8 @@
+import {
+  connectorProblem,
+  connectorProblemCounts,
+  serviceName,
+} from "@/features/chats/connector-steps";
 import type { TurnRow, ViewStep } from "@/features/chats/model";
 
 const CONTEXT_INJECTION_PATTERN =
@@ -90,8 +95,14 @@ const LOOKUPS = new Set(["read", "list", "search"]);
 /** What the stretch did, by kind, in the order each kind began. */
 type Tally = Map<string, { ids: Set<string>; extra: number }>;
 
-/** "Read 6 files and ran 3 commands · 1 failed": every row of a stretch in one line. */
-export function stretchWords(rows: TurnRow[]): string {
+/**
+ * "Read 6 files and ran 3 commands · 1 failed": every row of a stretch in one line.
+ * `connectorNames` names the connectors of installed plugins.
+ */
+export function stretchWords(
+  rows: TurnRow[],
+  connectorNames?: ReadonlyMap<string, string>,
+): string {
   const tally: Tally = new Map();
   // What changed in ticketd, by id, with the reference to name when it is alone.
   const changed = new Map<string, string | undefined>();
@@ -108,6 +119,9 @@ export function stretchWords(rows: TurnRow[]): string {
     changed.set(id, reference);
   };
   let failed = 0;
+  const problems = connectorProblemCounts(
+    rows.flatMap((row) => (row.kind === "step" ? [row.step] : [])),
+  );
   let thought = false;
   let planned = false;
   for (const row of rows) {
@@ -131,8 +145,13 @@ export function stretchWords(rows: TurnRow[]): string {
       const named = (step.targets ?? []).map((target) => target.text);
       // A step with no target still counts once.
       const ids = named.length ? named : [row.key];
-      if (step.state === "failed")
+      if (step.state === "failed" && !connectorProblem(step))
         failed += step.kind === "run" ? 1 : ids.length;
+      const connector = step.ticketd?.[0]?.connector;
+      if (connector) {
+        add("connector", [connector]);
+        continue;
+      }
       if (step.ticketd?.length) {
         let onRecord = false;
         step.ticketd.forEach((call, index) => {
@@ -240,6 +259,13 @@ export function stretchWords(rows: TurnRow[]): string {
         );
         break;
       }
+      case "connector": {
+        const [id = ""] = tally.get(kind)?.ids ?? [];
+        clauses.push(
+          `used ${n === 1 ? serviceName(id, connectorNames) : count(n, "connector")}`,
+        );
+        break;
+      }
       case "other":
         clauses.push(`used ${count(n, "tool")}`);
         break;
@@ -252,5 +278,6 @@ export function stretchWords(rows: TurnRow[]): string {
       : (shown[0] ?? (thought ? "thought" : planned ? "planned" : "worked"));
   const more = clauses.length > 3 ? ` · ${clauses.length - 3} more` : "";
   const sentence = joined.charAt(0).toUpperCase() + joined.slice(1);
-  return `${sentence}${more}${failed ? ` · ${failed} failed` : ""}`;
+  const outcomes = [...problems, ...(failed ? [`${failed} failed`] : [])];
+  return [`${sentence}${more}`, ...outcomes].join(" · ");
 }

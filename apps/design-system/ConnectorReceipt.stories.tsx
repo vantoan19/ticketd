@@ -12,7 +12,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "The receipt beneath a Chat reply shows the saved outcome of each change. Confirmed Notion pages show their approved title and destination. The original action and its approval remain in the Step.",
+          "The receipt beneath a Chat reply shows the saved outcome of each change. A confirmed change shows the item and where it is. The original action and its approval remain in the Step.",
       },
     },
   },
@@ -20,52 +20,81 @@ const meta = {
 
 export default meta;
 
+const words = (target: string, service: string) =>
+  [target, "in", service].map((text) => ({ text }));
+
 export const ChangesOutsideTicketd: StoryObj<typeof meta> = {
   args: {
     id: "receipt",
     rows: [
       {
         id: "notion-page",
-        tool: "notion-create-pages",
-        change: {
+        call: {
+          verb: "create",
+          words: words("“Checkout: retry fix”", "Notion"),
           connector: "notion",
-          target: "Private in Notion",
-          outcome: "made",
-          link: "https://www.notion.so/checkout-retry-fix",
-          why: null,
+          connector_tool: "notion-create-pages",
         },
-        approvedInput: {
-          place: "Private in Notion",
-          before: null,
-          exact:
-            '{"creation_mode":"draft","pages":[{"properties":{"title":"Checkout: retry fix"},"content":"Support notes"}]}',
-          preview: {
-            kind: "page",
-            title: "Checkout: retry fix",
-            markdown: "Support notes",
+        receipt: {
+          summary: {
+            connector: "notion",
+            target: "“Checkout: retry fix”",
+            outcome: "made",
+            link: "https://www.notion.so/checkout-retry-fix",
+            why: null,
           },
+          approved_input: {
+            place: "Private in Notion",
+            before: null,
+            exact:
+              '{"creation_mode":"draft","pages":[{"properties":{"title":"Checkout: retry fix"},"content":"Support notes"}]}',
+            preview: {
+              kind: "page",
+              title: "Checkout: retry fix",
+              markdown: "Support notes",
+            },
+          },
+          allowed_at: "2026-12-26T10:12:00Z",
         },
       },
       {
         id: "linear-comment",
-        tool: "create_comment",
-        change: {
+        call: {
+          verb: "comment",
+          words: [{ text: "on" }, ...words("MOR-128", "Linear")],
           connector: "linear",
-          target: "Comment on MOR-128",
-          outcome: "declined",
-          link: null,
-          why: null,
+          connector_tool: "create_comment",
+        },
+        receipt: {
+          summary: {
+            connector: "linear",
+            target: "MOR-128",
+            outcome: "declined",
+            link: null,
+            why: null,
+          },
+          approved_input: null,
+          allowed_at: null,
         },
       },
       {
         id: "notion-edit",
-        tool: "notion-update-page",
-        change: {
+        call: {
+          verb: "change",
+          words: words("“Checkout brief”", "Notion"),
           connector: "notion",
-          target: "Suggest an edit to “Checkout brief”",
-          outcome: "blocked",
-          link: null,
-          why: "Blocked in Settings",
+          connector_tool: "notion-update-page",
+        },
+        receipt: {
+          summary: {
+            connector: "notion",
+            target: "“Checkout brief”",
+            outcome: "blocked",
+            link: null,
+            why: "This tool is blocked in Settings → Plugins.",
+          },
+          approved_input: null,
+          allowed_at: null,
         },
       },
     ],
@@ -79,9 +108,8 @@ export const ChangesOutsideTicketd: StoryObj<typeof meta> = {
   play: async ({ canvas }) => {
     const receipt = canvas.getByRole("region", { name: "Outside ticketd" });
     await expect(receipt).toBeVisible();
-    await expect(
-      canvas.getByText("New page · Private in Notion"),
-    ).toBeVisible();
+    await expect(canvas.getByText("New page in Notion")).toBeVisible();
+    await expect(canvas.getByText("Comment on MOR-128")).toBeVisible();
     await expect(
       canvas.getByRole("link", { name: "Open Checkout: retry fix in Notion" }),
     ).toBeVisible();

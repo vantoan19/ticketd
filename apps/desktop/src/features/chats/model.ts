@@ -7,7 +7,6 @@ import type {
   ChatSnapshot,
   ChatState,
   ChatStatus,
-  ConnectorChangeReceipt,
   Problem,
   RecordChange,
   Step,
@@ -18,6 +17,10 @@ import type {
   ItemOf,
   ViewResponse,
 } from "@/features/chats/client";
+import {
+  connectorProblem,
+  connectorProblemCounts,
+} from "@/features/chats/connector-steps";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
 import { needsYou } from "@/features/chats/chat-status";
 import { scopeIsPath } from "@/features/chats/scope-path";
@@ -174,6 +177,7 @@ const TICKETD_VERBS: Record<
   change: ["Changing", "Changed", "Change"],
   set: ["Setting", "Set", "Set"],
   post: ["Posting", "Posted", "Post"],
+  comment: ["Commenting", "Commented", "Comment"],
   add: ["Adding", "Added", "Add"],
   move: ["Moving", "Moved", "Move"],
   restore: ["Restoring", "Restored", "Restore"],
@@ -190,32 +194,6 @@ export const recordNamer =
   (links: { kind: string; id: string; title: string }[]): RecordName =>
   (kind, id) =>
     links.find((link) => link.kind === kind && link.id === id)?.title;
-
-// The ledger records the destination before approval. Only a reviewed
-// page preview can supply a title, never the raw input or service reply.
-export function approvedNotionPageTitle(
-  change: ConnectorChangeReceipt["summary"],
-  approvedInput: ConnectorChangeReceipt["approved_input"] | undefined,
-) {
-  const preview = approvedInput?.preview;
-  return change.connector === "notion" &&
-    change.outcome === "made" &&
-    preview?.kind === "page"
-    ? preview.title.trim()
-    : undefined;
-}
-
-function namedConnectorCall(call: TicketdCall): TicketdCall {
-  if (
-    call.receipt?.summary.connector !== "notion" ||
-    call.connector_tool !== "notion-create-pages"
-  )
-    return call;
-  const { summary, approved_input } = call.receipt;
-  const title = approvedNotionPageTitle(summary, approved_input);
-  const text = title ? `${title} in Notion` : `a page · ${summary.target}`;
-  return { ...call, verb: "create", words: [{ text }] };
-}
 
 /**
  * ticketd calls as one sentence, one clause per call: "Read `T-MP4`, then set it to
@@ -237,8 +215,7 @@ export function ticketdParts(
   // A call made again word for word, right after itself, is one clause, "(3 times)",
   // not said again; one made again after another call keeps its place in the order.
   const said: { call: TicketdCall; times: number }[] = [];
-  for (const original of calls) {
-    const call = namedConnectorCall(original);
+  for (const call of calls) {
     const last = said[said.length - 1];
     const again =
       last &&
@@ -289,6 +266,13 @@ export const partsText = (parts: StepWords["parts"]) =>
     .map((part) => part.text)
     .join(" ")
     .replace(/ ,/g, ",");
+
+/** What a connector call does, without its service: "Comment on MOR-128". */
+export function connectorAction(call: TicketdCall, tense: 1 | 2 = 2): string {
+  const words =
+    call.words.at(-2)?.text === "in" ? call.words.slice(0, -2) : call.words;
+  return partsText(ticketdParts([{ ...call, words }], tense));
+}
 
 const OUTCOME_WORDS = {
   failed: "Failed",
@@ -509,7 +493,9 @@ export function stepWords(
       ? { text: "Timed out", outcome: true }
       : state in OUTCOME_WORDS
         ? {
-            text: OUTCOME_WORDS[state as keyof typeof OUTCOME_WORDS],
+            text:
+              connectorProblem(step)?.outcome ??
+              OUTCOME_WORDS[state as keyof typeof OUTCOME_WORDS],
             outcome: true,
           }
         : state === "done" && step.no_matches
@@ -1346,9 +1332,12 @@ export function turns(
       // A count already said by the row's own outcome is not said again.
       if (state === "failed" && words === TURN_WORDS.failed) return [];
       if (state === "unknown" && unconfirmed) return [];
-      const n = steps.filter((step) => step.state === state).length;
+      const n = steps.filter(
+        (step) => step.state === state && !connectorProblem(step),
+      ).length;
       return n ? [`${n} ${word}`] : [];
     });
+    counts.push(...connectorProblemCounts(steps));
     const summaryCounts = counts.filter((text) => !text.endsWith(" failed"));
     const timed =
       started !== undefined && ended !== undefined && ended >= started;

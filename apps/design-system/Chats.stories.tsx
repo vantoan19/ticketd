@@ -207,7 +207,7 @@ export const ConnectorApprovalWarnings: StoryObj<typeof meta> = {
       canvas.getByRole("button", { name: "Short warning" }),
     );
     await expect(await canvas.findByRole("note")).toHaveTextContent(
-      "This tool can’t read the current values",
+      "ticketd can’t see what is there now",
     );
     await userEvent.click(canvas.getByRole("button", { name: "Long warning" }));
     await expect(

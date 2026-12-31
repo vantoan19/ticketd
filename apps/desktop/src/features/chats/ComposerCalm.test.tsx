@@ -1020,14 +1020,16 @@ test("connector approval shows the exact input and a quick second choice cannot 
   ).getByText("Notion");
   expect(service.querySelector("svg[aria-hidden=true]")).toBeTruthy();
   expect(screen.getByText("Launch checklist (launch)")).toBeTruthy();
-  expect(screen.getByText("Prior note")).toBeTruthy();
+  const removed = () =>
+    document.querySelector(".chat-connector-approval del")?.textContent;
+  expect(removed()).toBe("Removed: Prior");
   fireEvent.click(screen.getByRole("radio", { name: "Exact text" }));
   expect(
-    document.querySelector(".chat-connector-approval pre")?.textContent,
-  ).toBe(change.connector_approval?.exact);
+    screen.getAllByRole("definition").map((value) => value.textContent),
+  ).toEqual(["launch", "New note\nWith line breaks"]);
   fireEvent.click(screen.getByRole("radio", { name: "Preview" }));
-  expect(screen.getByText("Prior note")).toBeTruthy();
-  expect(document.querySelector(".chat-connector-approval pre")).toBeNull();
+  expect(removed()).toBe("Removed: Prior");
+  expect(screen.queryByRole("definition")).toBeNull();
   const user = userEvent.setup();
   screen.getByRole("radio", { name: "Exact text" }).focus();
   await user.tab();
@@ -1106,12 +1108,12 @@ test.each([
     );
 
     expect(screen.getByRole("note").textContent).toBe(
-      "This delete can’t be undone.",
+      "Notion can’t undo this.",
     );
-    expect(screen.getByText('{"page_id":"launch"}')).toBeTruthy();
+    expect(screen.getByRole("definition").textContent).toBe("launch");
     const remove = screen.getByRole("button", {
-      name: "Permanently delete",
-      description: "This delete can’t be undone.",
+      name: "Delete the note",
+      description: "Notion can’t undo this.",
     });
     const decline = screen.getByRole("button", { name: "Decline" });
     expect(remove).toHaveProperty("type", "button");

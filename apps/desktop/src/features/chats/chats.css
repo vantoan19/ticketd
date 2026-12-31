@@ -5587,7 +5587,7 @@ button.web-source-pill {
 [data-connector-request] .chat-request-head > [data-slot="status-dot"] {
   --status-dot-size: 8px;
   order: -1;
-  margin: 7px 0 0;
+  margin: 6px 0 0;
 }
 
 /* Let the review shrink if a multi-line composer needs more room. The
@@ -5652,29 +5652,23 @@ button.web-source-pill {
 }
 
 @container (max-width: 480px) {
-  [data-connector-request] .chat-request-head {
+  /* The title needs the whole width once the other requests are beside it. */
+  [data-connector-request] .chat-request-head:has(.chat-request-pager) {
     display: grid;
     grid-template-columns: 8px minmax(0, 1fr) auto;
-    column-gap: 8px;
     row-gap: 4px;
   }
 
-  [data-connector-request] .chat-request-head > [data-slot="status-dot"] {
-    grid-area: 1 / 1;
-    margin-inline: 0;
+  [data-connector-request]
+    .chat-request-head:has(.chat-request-pager)
+    > .chat-request-title-clamp {
+    grid-column: 2 / -1;
   }
 
-  [data-connector-request] .chat-request-title-clamp {
-    grid-area: 1 / 2 / 2 / -1;
-  }
-
-  [data-connector-request] .chat-request-age {
+  [data-connector-request]
+    .chat-request-head:has(.chat-request-pager)
+    > .chat-request-age {
     grid-column: 2;
-    margin-inline-start: 0;
-  }
-
-  [data-connector-request] .chat-request-pager {
-    grid-column: 3;
   }
 }
 
@@ -5689,13 +5683,50 @@ button.web-source-pill {
   min-inline-size: 0;
 }
 
+[data-connector-request] .chat-approval-content {
+  padding: 12px 16px;
+}
+
+[data-connector-request] .chat-request-head {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+[data-connector-request] .chat-request-head > .chat-request-age {
+  margin-block-start: 1px;
+}
+
+.chat-connector-title-service {
+  white-space: nowrap;
+}
+
+.chat-connector-title-service > :first-child {
+  display: inline-flex;
+  inline-size: 16px;
+  block-size: 16px;
+  /* A plugin's icon brings its own size. */
+  max-inline-size: 16px;
+  max-block-size: 16px;
+  margin: -3px 5px 0 1px;
+  vertical-align: middle;
+}
+
+[data-connector-request] .chat-request-pager {
+  block-size: 20px;
+  margin: 0 -4px 0 4px;
+}
+
+[data-connector-request] .chat-request-count {
+  margin-inline-end: 4px;
+  padding-inline-start: 13px;
+}
+
 [data-connector-request] .chat-request-body > .chat-connector-approval {
-  margin-block-start: 8px;
+  margin-block-start: 12px;
 }
 
 .chat-connector-toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
   min-block-size: 40px;
@@ -5703,80 +5734,201 @@ button.web-source-pill {
 }
 
 .chat-connector-place {
-  flex: 1 1 10rem;
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  column-gap: 8px;
   min-inline-size: 0;
   margin: 0;
+}
+
+.chat-connector-place > * {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The title is cut only once nothing is left of the address after it. */
+.chat-connector-place > :nth-child(2) {
+  flex-shrink: 9999;
+}
+
+.chat-connector-place > [data-whole] {
   overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .chat-connector-input {
   min-inline-size: 0;
-  padding: 12px 16px;
+  padding: 16px;
 }
 
-.chat-connector-preview {
-  display: grid;
-  gap: 12px;
-  margin: 0;
+.chat-connector-input[data-exact] {
+  padding-block: 12px;
 }
 
-.chat-connector-preview dd,
-.chat-connector-approval pre {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.chat-connector-clip {
+  max-block-size: 176px;
+  overflow: hidden;
 }
 
-.chat-connector-comparison {
+.chat-connector-step {
   display: grid;
   gap: 8px;
-  margin: 0;
+}
+
+.chat-connector-step .chat-connector-clip {
+  max-block-size: 136px;
+}
+
+.chat-connector-clip[data-open] {
+  max-block-size: none;
+}
+
+.chat-connector-clip[data-cut] {
+  mask-image: linear-gradient(black calc(100% - 36px), transparent);
+}
+
+.chat-connector-input .ui-button[data-command-more] {
+  min-block-size: 28px;
+  margin: 4px 0 -8px -8px;
+}
+
+/* The switch sits on the bar itself, without a tray of its own. */
+.chat-connector-toolbar > .ui-segmented[data-variant="section"] {
+  block-size: auto;
+  gap: 2px;
   padding: 0;
-  list-style: none;
 }
 
-.chat-connector-comparison li {
+.chat-connector-approval
+  .chat-connector-toolbar
+  > .ui-segmented[data-variant="section"]
+  > [role="radio"] {
+  block-size: 24px;
+  padding-inline: 6px;
+}
+
+.chat-connector-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.chat-connector-fields > div {
   display: grid;
-  gap: 4px;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 12px;
 }
 
-.chat-connector-comparison del,
-.chat-connector-comparison ins {
+.chat-connector-changes {
+  display: grid;
+  grid-template-columns: 88px fit-content(45%) 14px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0;
+}
+
+.chat-connector-changes > div,
+.chat-connector-changes dd {
+  display: contents;
+}
+
+:is(.chat-connector-fields, .chat-connector-changes) :is(dd, del, ins) {
   min-inline-size: 0;
-  padding: 4px 8px;
-  white-space: pre-wrap;
+  margin: 0;
   overflow-wrap: anywhere;
   unicode-bidi: isolate;
 }
 
-.chat-connector-paper,
+.chat-connector-passages {
+  display: grid;
+  gap: 14px;
+}
+
+.chat-connector-passages > section > h4 {
+  margin: 0 0 2px;
+}
+
+.chat-connector-passages > section > p {
+  margin: 0;
+  text-wrap: wrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-connector-passages :is(del, ins) {
+  padding: 1px 2px;
+  unicode-bidi: isolate;
+}
+
+.chat-connector-rest {
+  margin: 12px 0 0;
+}
+
+.chat-connector-comment {
+  display: flex;
+  gap: 12px;
+}
+
+.chat-connector-comment > div {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.chat-connector-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+}
+
+.chat-connector-author {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  margin: 0 0 2px;
+  overflow-wrap: anywhere;
+}
+
 .chat-connector-exact {
   min-inline-size: 0;
+  margin: 0;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
   unicode-bidi: isolate;
 }
 
-.chat-connector-paper {
-  display: grid;
-  gap: 8px;
+.chat-connector-page-title {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
 }
 
 .chat-connector-markdown {
   min-inline-size: 0;
 }
 
-.chat-connector-markdown > :is(h1, h2, h3) + p {
-  margin-block-start: 2px;
+.chat-connector-markdown > :is(p, ul, ol),
+.chat-connector-markdown > :is(ul, ol) > li + li {
+  margin: 0;
 }
 
-.chat-connector-markdown > p + :is(ul, ol),
-.chat-connector-markdown > :is(ul, ol) > li + li {
+.chat-connector-markdown > :is(h1, h2, h3, h4, h5, h6) {
+  margin: 14px 0 2px;
+  padding: 0;
+}
+
+.chat-connector-markdown > :first-child {
   margin-block-start: 0;
 }
 
 [data-connector-warnings][data-slot="alert"] {
-  padding-inline: 16px;
-  padding-block: 8px 12px;
+  padding: 0 16px 12px;
 }
 
 [data-connector-warnings] > [data-slot="alert-description"] {
@@ -5785,8 +5937,66 @@ button.web-source-pill {
   gap: 8px;
 }
 
+[data-connector-warnings] > [data-slot="alert-description"] > svg {
+  flex: none;
+  margin-block-start: 1px;
+}
+
+[data-connector-note][data-slot="alert"] {
+  gap: 12px;
+  margin-block: 8px 0;
+  padding: 12px;
+}
+
+[data-connector-note] [data-slot="status-label"] {
+  white-space: normal;
+}
+
+[data-connector-note] [data-slot="alert-description"] {
+  margin-block-start: 2px;
+}
+
+.chat-connector-note-text {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-connector-tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 40px;
+  block-size: 40px;
+}
+
+.chat-connector-tile svg {
+  inline-size: 22px;
+  block-size: 22px;
+}
+
+:where(.chat-pane[data-width~="max-420"]) .chat-connector-fields > div {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+:where(.chat-pane[data-width~="max-420"])
+  [data-connector-note][data-slot="alert"] {
+  flex-wrap: wrap;
+}
+
+:where(.chat-pane[data-width~="max-420"]) .chat-connector-note-text {
+  flex-basis: calc(100% - 52px);
+}
+
+:where(.chat-pane[data-width~="max-420"])
+  [data-connector-note]
+  > [data-slot="alert-actions"] {
+  margin-inline-start: 52px;
+}
+
 .chat-connector-receipt {
-  margin-block-start: calc(var(--spacing) * 3);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
@@ -5824,15 +6034,19 @@ button.web-source-pill {
 
 .chat-connector-receipt-row > svg {
   inline-size: 16px;
+  max-inline-size: 16px;
   block-size: 16px;
+  max-block-size: 16px;
 }
 
 .chat-connector-receipt-target {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 8px;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-connector-receipt-target > .chat-connector-receipt-caption {
+  margin-inline-start: 8px;
 }
 
 .chat-connector-receipt-caption,

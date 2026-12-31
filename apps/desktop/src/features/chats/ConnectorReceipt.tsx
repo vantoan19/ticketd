@@ -2,104 +2,179 @@ import { m } from "motion/react";
 import { useContext } from "react";
 import { arrival, rowTokens, type RowTokens } from "@/components/ui/row-motion";
 import { Button } from "@/components/ui/button";
-import type { ConnectorChangeReceipt } from "@/features/chats/client";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import type {
+  ConnectorChangeReceipt,
+  TicketdCall,
+} from "@/features/chats/client";
 import { ConnectorApprovalDetails } from "@/features/chats/ConnectorApprovalDetails";
 import { useArrived } from "@/features/chats/use-arrivals";
+import { connectorPage } from "@/features/settings/plugins/connector-status";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import {
   isHttpWebUrl,
   useWebLinkNavigation,
 } from "@/features/tabs/web-link-routing";
 import {
-  connectorName,
   connectorOutcomeLabel,
   type ConnectorCallSummary,
 } from "@/lib/api/connector-call";
-import { formatDateTime, plural } from "@/lib/format";
-import { ArrowUpRight, ExternalLink } from "@/lib/icons";
+import type { PluginConnector } from "@/lib/api/plugins";
+import { formatDateTime, formatTime, plural } from "@/lib/format";
+import { ArrowUpRight } from "@/lib/icons";
 import { ConnectorNamesContext } from "./connector-names";
-import { approvedNotionPageTitle } from "./model";
+import { ConnectorNote } from "./ConnectorNote";
+import {
+  blockedInSettings,
+  placeAddress,
+  serviceName,
+} from "./connector-steps";
+import { connectorAction } from "./model";
 
-function OpenConnectorItem({
-  change,
-  target,
-  compact = false,
+type Change = {
+  /** What the receipt says once it is made. */
+  made: string;
+  /** After "Did Linear …" while nobody knows. */
+  asked: string;
+};
+
+const CHANGES: Record<string, Change> = {
+  "notion/notion-create-pages": {
+    made: "New page in Notion",
+    asked: "create the page",
+  },
+  "notion/notion-update-page": {
+    made: "Page changed in Notion",
+    asked: "change the page",
+  },
+  "notion/notion-create-comment": {
+    made: "Comment added in Notion",
+    asked: "add the comment",
+  },
+  "linear/create_issue": {
+    made: "New issue in Linear",
+    asked: "create the issue",
+  },
+  "linear/update_issue": {
+    made: "Issue changed in Linear",
+    asked: "change the issue",
+  },
+  "linear/create_comment": {
+    made: "Comment added in Linear",
+    asked: "add the comment",
+  },
+  "atlassian/createJiraIssue": {
+    made: "New issue in Jira",
+    asked: "create the issue",
+  },
+  "atlassian/editJiraIssue": {
+    made: "Issue changed in Jira",
+    asked: "change the issue",
+  },
+  "atlassian/transitionJiraIssue": {
+    made: "Status changed in Jira",
+    asked: "change the status",
+  },
+  "atlassian/addOrEditJiraIssueComment": {
+    made: "Comment in Jira",
+    asked: "save the comment",
+  },
+  "atlassian/createConfluenceContent": {
+    made: "New page in Confluence",
+    asked: "create the page",
+  },
+  "atlassian/updateConfluenceContent": {
+    made: "Page changed in Confluence",
+    asked: "change the page",
+  },
+  "atlassian/createConfluenceComment": {
+    made: "Comment added in Confluence",
+    asked: "add the comment",
+  },
+};
+
+export type ConnectorReceiptEntry = {
+  id: string;
+  call: TicketdCall;
+  receipt: ConnectorChangeReceipt;
+};
+
+/** "at 10:12 AM", or the whole date once that day is over. */
+function clock(timestamp: string) {
+  const time = new Date(timestamp);
+  return time.toDateString() === new Date().toDateString()
+    ? `at ${formatTime(time)}`
+    : `on ${formatDateTime(timestamp)}`;
+}
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** A title reads without its quotes where it stands alone. */
+const alone = (target: string) => target.replace(/^“(.*)”$/s, "$1");
+
+function ServiceLink({
+  href,
+  label,
+  outline = false,
+  children,
 }: {
-  change: ConnectorCallSummary;
-  target: string;
-  compact?: boolean;
+  href: string;
+  label?: string;
+  outline?: boolean;
+  children: string;
 }) {
   const { openWebLink } = useWebLinkNavigation();
-  const connectorNames = useContext(ConnectorNamesContext);
-  const link = change.link;
-  if (change.outcome !== "made" || !link || !isHttpWebUrl(link)) return null;
-  const service = connectorName(change.connector, connectorNames);
   return (
-    <Button asChild variant="link" size="inline">
+    <Button
+      asChild
+      variant={outline ? "outline" : "link"}
+      size={outline ? "compact" : "inline"}
+    >
       <a
-        href={link}
-        aria-label={`Open ${target} in ${service}`}
+        href={href}
+        aria-label={label}
         onClick={(event) => {
           if (!event.defaultPrevented) {
             event.preventDefault();
-            openWebLink(link, { event, isAgentMessage: true });
+            openWebLink(href, { event, isAgentMessage: true });
           }
         }}
       >
-        <span>{compact ? "Open" : `Open in ${service}`}</span>
-        <ExternalLink data-icon="inline-end" aria-hidden />
+        <span>{children}</span>
+        <DesktopIcon name="ExternalLink" size={14} data-icon="inline-end" />
       </a>
     </Button>
   );
 }
 
-export type ConnectorReceiptEntry = {
-  id: string;
+function OpenConnectorItem({
+  change,
+  compact = false,
+}: {
   change: ConnectorCallSummary;
-  approvedInput?: ConnectorChangeReceipt["approved_input"];
-  tool?: string;
-};
+  compact?: boolean;
+}) {
+  const names = useContext(ConnectorNamesContext);
+  const { link, outcome, target } = change;
+  if (outcome !== "made" || !link || !isHttpWebUrl(link)) return null;
+  const service = serviceName(change.connector, names);
+  return (
+    <ServiceLink href={link} label={`Open ${alone(target)} in ${service}`}>
+      {compact ? "Open" : `Open in ${service}`}
+    </ServiceLink>
+  );
+}
 
-function receiptCaption(
-  { change, tool }: ConnectorReceiptEntry,
-  service: string,
-) {
-  if (change.outcome !== "made" || !tool) return service;
-
-  switch (`${change.connector}/${tool}`) {
-    case "notion/notion-create-pages":
-      return "New page in Notion";
-    case "notion/notion-update-page":
-      return "Page changed in Notion";
-    case "notion/notion-create-comment":
-      return "Comment added in Notion";
-    case "linear/create_issue":
-      return "New issue in Linear";
-    case "linear/update_issue":
-      return "Issue changed in Linear";
-    case "linear/create_comment":
-      return "Comment added in Linear";
-    case "atlassian/createJiraIssue":
-      return "New issue in Jira";
-    case "atlassian/editJiraIssue":
-      return "Issue changed in Jira";
-    case "atlassian/transitionJiraIssue":
-      return "Status changed in Jira";
-    case "atlassian/addOrEditJiraIssueComment":
-      return "Comment in Jira";
-    case "atlassian/createConfluenceContent":
-      return "New page in Confluence";
-    case "atlassian/updateConfluenceContent":
-      return "Page changed in Confluence";
-    case "atlassian/createConfluenceComment":
-      return "Comment added in Confluence";
-    default:
-      return service;
-  }
+function receiptOutcome(change: ConnectorCallSummary) {
+  if (change.outcome === "declined") return "You declined it";
+  if (blockedInSettings(change)) return "Blocked in Settings";
+  // The note above the reply already says why.
+  if (change.outcome === "not_confirmed") return "Not confirmed";
+  return change.why || connectorOutcomeLabel(change.outcome);
 }
 
 function ConnectorReceiptRow({
-  row,
+  row: { id, call, receipt },
   index,
   tokens,
 }: {
@@ -107,13 +182,13 @@ function ConnectorReceiptRow({
   index: number;
   tokens: RowTokens;
 }) {
-  const isNew = useArrived(row.id);
-  const connectorNames = useContext(ConnectorNamesContext);
-  const { change } = row;
-  const target =
-    approvedNotionPageTitle(change, row.approvedInput) || change.target;
+  const isNew = useArrived(id);
+  const names = useContext(ConnectorNamesContext);
+  const change = receipt.summary;
   const made = change.outcome === "made";
-  const service = connectorName(change.connector, connectorNames);
+  const known = made
+    ? CHANGES[`${change.connector}/${call.connector_tool}`]
+    : undefined;
   return (
     <m.li
       className="chat-connector-receipt-row"
@@ -124,24 +199,83 @@ function ConnectorReceiptRow({
     >
       <ConnectorMark id={change.connector} />
       <div className="chat-connector-receipt-target">
-        <span>{target}</span>
+        <span>
+          {known ? alone(change.target) : connectorAction(call, made ? 1 : 2)}
+        </span>
         <span className="chat-connector-receipt-caption">
-          {target === change.target
-            ? receiptCaption(row, service)
-            : `New page · ${change.target}`}
+          {known?.made ?? sentence(serviceName(change.connector, names))}
         </span>
       </div>
       {made ? (
-        <OpenConnectorItem change={change} target={target} compact />
+        <OpenConnectorItem change={change} compact />
       ) : (
         <span className="chat-connector-receipt-outcome">
-          {change.outcome === "declined"
-            ? "You declined it"
-            : change.why || connectorOutcomeLabel(change.outcome)}
+          {receiptOutcome(change)}
         </span>
       )}
     </m.li>
   );
+}
+
+/** The nearest page that can show whether a change was made. */
+function checkAddress({ connector, link }: ConnectorCallSummary, place = "") {
+  const address =
+    link ??
+    placeAddress(place) ??
+    // Atlassian's page is neither Jira nor Confluence, and GitHub's depends on the account.
+    (connector === "linear" || connector === "notion"
+      ? connectorPage({ id: connector, account: null } as PluginConnector)
+      : undefined);
+  return address && isHttpWebUrl(address) ? address : undefined;
+}
+
+const unconfirmed = ({ receipt }: ConnectorReceiptEntry) =>
+  receipt.summary.outcome === "not_confirmed";
+
+/** A change the service never confirmed asks the person to look before anything else. */
+export function UnconfirmedChanges({
+  rows,
+}: {
+  rows: readonly ConnectorReceiptEntry[];
+}) {
+  const names = useContext(ConnectorNamesContext);
+  return rows.filter(unconfirmed).map(({ id, call, receipt }) => {
+    const { connector, target, why } = receipt.summary;
+    const known = CHANGES[`${connector}/${call.connector_tool}`];
+    const service =
+      known?.made.split(" in ").at(-1) ?? serviceName(connector, names);
+    const address = checkAddress(
+      receipt.summary,
+      receipt.approved_input?.place,
+    );
+    const look = call.verb === "create" ? "Look for" : "Check";
+    return (
+      <ConnectorNote
+        key={id}
+        connector={connector}
+        title={`Did ${service} ${known?.asked ?? "make the change"}?`}
+        action={
+          address
+            ? () => (
+                <ServiceLink href={address} outline>
+                  {`Check in ${service}`}
+                </ServiceLink>
+              )
+            : undefined
+        }
+      >
+        {sentence(service)}{" "}
+        {why?.includes("five minutes")
+          ? "stopped answering."
+          : "didn’t confirm this change."}{" "}
+        ticketd won’t send it again by itself.
+        {!address &&
+          (known
+            ? ` ${look} ${target} in ${service}.`
+            : " Check there before you ask again.")}
+      </ConnectorNote>
+    );
+  });
 }
 
 export function ConnectorReceipt({
@@ -153,10 +287,12 @@ export function ConnectorReceipt({
 }) {
   const isNew = useArrived(id);
   const tokens = rowTokens();
-  const made = rows.filter(({ change }) => change.outcome === "made").length;
-  const unclear = rows.filter(
-    ({ change }) => change.outcome === "not_confirmed",
+  // Changes nobody confirmed have their own notes, which already say all of it.
+  if (rows.every(unconfirmed)) return null;
+  const made = rows.filter(
+    ({ receipt }) => receipt.summary.outcome === "made",
   ).length;
+  const unclear = rows.filter(unconfirmed).length;
   const notMade = rows.length - made - unclear;
   const caption = [
     made > 0 && `${plural(made, "change")} made`,
@@ -195,34 +331,62 @@ export function ConnectorReceipt({
   );
 }
 
+/** What a connector Step sent, or why it did not go through. */
 export function ConnectorStepDetails({
   id,
-  receipt,
+  call,
+  result,
 }: {
   id: string;
-  receipt: ConnectorChangeReceipt;
+  call: TicketdCall;
+  result?: string | null | undefined;
 }) {
+  const { receipt, limit } = call;
+  const change = receipt?.summary;
+  const why =
+    change?.outcome === "declined" ? "You declined it." : change?.why || result;
+  const sent = receipt?.approved_input;
+  const allowed = receipt?.allowed_at
+    ? `You allowed it ${clock(receipt.allowed_at)}`
+    : // Only a change that went out was allowed at all.
+      change?.outcome === "made" || change?.outcome === "not_confirmed"
+      ? "Allowed in connector settings"
+      : undefined;
   return (
-    <div id={id} className="chat-steplist" data-step-detail="">
-      {receipt.approved_input && (
-        <ConnectorApprovalDetails approval={receipt.approved_input} />
+    <div id={id} className="chat-connector-step" data-step-detail="">
+      {(why || limit?.retry_at || !sent) && (
+        <div className="chat-connector-approval">
+          <div className="chat-connector-input" data-exact="">
+            <dl className="chat-connector-fields">
+              <div>
+                <dt>Why</dt>
+                <dd>{why || "No reason was given."}</dd>
+              </div>
+              {limit?.retry_at && (
+                <div>
+                  <dt>Try again</dt>
+                  <dd>{sentence(clock(limit.retry_at))}</dd>
+                </div>
+              )}
+            </dl>
+          </div>
+        </div>
       )}
-      <div className="rich-card-footer chat-connector-step-footer">
-        <span className="rich-card-footer-note">
-          {receipt.allowed_at
-            ? `You allowed it at ${formatDateTime(receipt.allowed_at)}`
-            : receipt.approved_input
-              ? "Allowed in connector settings"
-              : connectorOutcomeLabel(receipt.summary.outcome)}
-        </span>
-        <OpenConnectorItem
-          change={receipt.summary}
-          target={
-            approvedNotionPageTitle(receipt.summary, receipt.approved_input) ||
-            receipt.summary.target
+      {sent && (
+        <ConnectorApprovalDetails
+          approval={sent}
+          action={connectorAction(call)}
+          sent
+          footer={
+            allowed && (
+              <div className="rich-card-footer chat-connector-step-footer">
+                <span className="rich-card-footer-note">{allowed}</span>
+                <OpenConnectorItem change={receipt.summary} />
+              </div>
+            )
           }
         />
-      </div>
+      )}
     </div>
   );
 }

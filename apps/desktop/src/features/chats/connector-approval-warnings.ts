@@ -1,4 +1,5 @@
 import type { Nodes } from "mdast";
+import { toString } from "mdast-util-to-string";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -10,8 +11,22 @@ export function isDeleteApproval(
   return approval?.irreversible || approval?.preview?.kind === "delete";
 }
 
+/** A request's title up to its service: "Codex wants to change a job". */
+export function requestedAction(title: string, service = ""): string {
+  const place = ` in ${service}`;
+  return title.endsWith(place) ? title.slice(0, -place.length) : title;
+}
+
+/** What the destructive answer says: "Delete the job" for "Codex wants to delete a job in …". */
+export function deleteLabel(title: string, service?: string): string {
+  const action = requestedAction(title, service);
+  const [, item] = /\bto delete (?:an? |the )?(\S.{0,30})$/u.exec(action) ?? [];
+  return item ? `Delete the ${item}` : "Permanently delete";
+}
+
 const parser = unified().use(remarkParse).use(remarkGfm);
-const invisible = /[\p{Default_Ignorable_Code_Point}\u00a0\u2028\u2029]/gu;
+const invisible =
+  /[\p{Default_Ignorable_Code_Point}\u00a0\u2028\u2029]|(?![\n\t])\p{Cc}/gu;
 
 export function showHiddenCharacters(exact: string): string {
   // JSON uses UTF-16 escapes, including surrogate pairs for characters above U+FFFF.
@@ -29,18 +44,18 @@ export function approvalWarnings(
   place: string,
 ): string[] {
   const definitions = new Map<string, string>();
-  const references: string[] = [];
-  const destinations: string[] = [];
+  const references: { id: string; text: string }[] = [];
+  const links: { url: string; text: string }[] = [];
   let images = false;
   let html = false;
   let hidden = exact.search(invisible) !== -1 || place.search(invisible) !== -1;
   function walk(node: Nodes) {
     switch (node.type) {
       case "link":
-        destinations.push(node.url);
+        links.push({ url: node.url, text: toString(node) });
         break;
       case "linkReference":
-        references.push(node.identifier);
+        references.push({ id: node.identifier, text: toString(node) });
         break;
       case "definition":
         if (!definitions.has(node.identifier))
@@ -60,17 +75,17 @@ export function approvalWarnings(
     if ("children" in node) node.children.forEach(walk);
   }
   if (markdown) walk(parser.parse(markdown));
-  for (const reference of references) {
-    const destination = definitions.get(reference);
-    if (destination !== undefined) destinations.push(destination);
+  for (const { id, text } of references) {
+    const url = definitions.get(id);
+    if (url !== undefined) links.push({ url, text });
   }
 
   const hosts = new Set<string>();
   let other = false;
-  for (const destination of destinations) {
+  for (const link of links) {
     try {
       const url = new URL(
-        destination.startsWith("//") ? `https:${destination}` : destination,
+        link.url.startsWith("//") ? `https:${link.url}` : link.url,
       );
       if (url.protocol === "https:" || url.protocol === "http:") {
         hosts.add(url.host);
@@ -81,6 +96,12 @@ export function approvalWarnings(
     }
     other = true;
   }
+  // The link's own quotes could otherwise end the quoted words early.
+  const words = showHiddenCharacters(links[0]?.text ?? "")
+    .replace(/[“”]/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+  const only = links.length === 1 && words.length <= 80 ? words : "";
   const visibleHosts = [...hosts].slice(0, 3).join(", ");
   const extra = hosts.size > 3 ? ` and ${hosts.size - 3} more` : "";
   return [
@@ -90,7 +111,9 @@ export function approvalWarnings(
       : []),
     ...(hosts.size
       ? [
-          `Links point to ${visibleHosts}${extra}. See Exact text for their addresses.`,
+          only
+            ? `The link “${only}” opens ${visibleHosts}.`
+            : `Links point to ${visibleHosts}${extra}. See Exact text for their addresses.`,
         ]
       : []),
     ...(other ? ["Some link destinations are only shown in Exact text."] : []),

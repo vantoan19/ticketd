@@ -3,26 +3,55 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { Button } from "@/components/ui/button";
 import { ConnectorDialog } from "@/features/settings/plugins/ConnectorDialog";
 import { ShareLinearSignInDialog } from "@/features/settings/plugins/ShareLinearSignInDialog";
-import { updateConnectorDirectory } from "@/features/settings/plugins/connector-reads";
-import { ConnectorRecoveryCard } from "@/features/settings/plugins/ConnectorRecoveryCard";
+import {
+  connectorDirectoryRead,
+  updateConnectorDirectory,
+} from "@/features/settings/plugins/connector-reads";
 import { PausePluginFolderRequests } from "@/features/settings/plugins/plugin-folder-request-pause";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import type { ConnectorRecovery } from "@/lib/api/bindings/ConnectorRecovery";
-import { connectorName } from "@/lib/api/connector-call";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
 import { SettingsNavigation } from "@/lib/settings-navigation";
-import { useWrote } from "@/lib/workspace-reads";
+import { formatDay } from "@/lib/format";
+import { useRead, useWrote } from "@/lib/workspace-reads";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ConnectorNamesContext } from "./connector-names";
+import { ConnectorNote } from "./ConnectorNote";
+import { serviceName } from "./connector-steps";
+
+/** Who ended a sign-in, and when, if ticketd saw it end. */
+function EndedSignIn({
+  connector,
+  service,
+  consequence,
+}: {
+  connector: string;
+  service: string;
+  consequence: string;
+}) {
+  const { value } = useRead(connectorDirectoryRead, null);
+  const endedAt = value?.find(({ id }) => id === connector)?.sign_in_ended_at;
+  const company = connector === "atlassian" ? "Atlassian" : service;
+  return endedAt
+    ? `${company} ended this sign-in on ${formatDay(endedAt)}, so ${consequence}.`
+    : `This sign-in ended, so ${consequence}.`;
+}
 
 export function ChatConnectorRecovery({
   connectorId,
   recovery,
+  agent,
+  attempt,
 }: {
   connectorId: PluginConnector["id"];
   recovery: ConnectorRecovery;
+  /** The agent that asked, such as "Codex". */
+  agent: string;
+  /** What it could not do: "Read comments on FP-214". */
+  attempt: string;
 }) {
   const wrote = useWrote();
   const openSettings = useContext(SettingsNavigation);
@@ -41,7 +70,8 @@ export function ChatConnectorRecovery({
   const [connected, setConnected] = useState<PluginConnector | null>(null);
   const [stopped, setStopped] = useState<PluginConnector | null>(null);
   const [missing, setMissing] = useState(false);
-  const name = connectorName(connectorId, useContext(ConnectorNamesContext));
+  const name = serviceName(connectorId, useContext(ConnectorNamesContext));
+  const ended = recovery === "sign_in_again";
   const hasDialog = dialog !== null;
   useLayoutEffect(() => {
     if (hasDialog) return pauseFolderRequests?.();
@@ -156,12 +186,37 @@ export function ChatConnectorRecovery({
           ready.
         </p>
       ) : (
-        <ConnectorRecoveryCard
-          connector={{ id: connectorId, name }}
-          recovery={recovery}
-          busy={busy}
-          onConnect={(button) => void open(button)}
-        />
+        <ConnectorNote
+          connector={connectorId}
+          title={ended ? `Sign in to ${name} again` : `${agent} needs ${name}`}
+          action={(titleId) => (
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              aria-busy={busy}
+              aria-describedby={titleId}
+              onClick={(event) => void open(event.currentTarget)}
+            >
+              <DesktopIcon
+                name={ended ? "LogIn" : "Plug"}
+                size={14}
+                data-icon="inline-start"
+              />
+              {ended ? "Sign in" : "Connect"}
+            </Button>
+          )}
+        >
+          {ended ? (
+            <EndedSignIn
+              connector={connectorId}
+              service={name}
+              consequence={`${agent} couldn’t ${attempt.charAt(0).toLowerCase()}${attempt.slice(1)}`}
+            />
+          ) : (
+            "Not connected yet. Agents read without asking, and ask before they change anything."
+          )}
+        </ConnectorNote>
       )}
       {missing && (
         <p
@@ -190,7 +245,6 @@ export function ChatConnectorRecovery({
       {dialog?.action === "connect" && (
         <ConnectorDialog
           connector={dialog.connector}
-          action="connect"
           open={dialog.open}
           returnFocus={opener}
           onClose={close}

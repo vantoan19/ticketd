@@ -491,7 +491,11 @@ const ticketdWordSchema = z.object({
 const connectorApprovalSchema = z.object({
   connector: z.string().optional(),
   service: z.string().optional(),
+  /** The account the call signs in with. */
+  account: z.string().optional(),
+  /** The exact identifier or link; `place_title` names it when it is known. */
   place: z.string(),
+  place_title: z.string().optional(),
   before: z.string().nullable(),
   exact: z.string(),
   irreversible: z.boolean().optional(),
@@ -506,7 +510,14 @@ const connectorApprovalSchema = z.object({
       z.object({ kind: z.literal("change"), replacement: z.string() }),
       z.object({
         kind: z.literal("comparison"),
-        passages: z.array(z.object({ before: z.string(), after: z.string() })),
+        passages: z.array(
+          z.object({
+            /** A field's name, or the heading above a page's passage. */
+            label: z.string().optional(),
+            before: z.string(),
+            after: z.string(),
+          }),
+        ),
       }),
       z.object({ kind: z.literal("delete") }),
     ])
@@ -531,6 +542,7 @@ export const ticketdCallSchema = z.object({
     "change",
     "set",
     "post",
+    "comment",
     "add",
     "move",
     "restore",
@@ -543,6 +555,8 @@ export const ticketdCallSchema = z.object({
   connector_tool: z.string().optional(),
   receipt: connectorChangeReceiptSchema.optional(),
   recovery: z.enum(["connect", "sign_in_again"]).optional(),
+  /** The service's own limit, and when it ends if the service said so. */
+  limit: z.object({ retry_at: z.string().optional() }).optional(),
 });
 export type TicketdCall = z.infer<typeof ticketdCallSchema>;
 

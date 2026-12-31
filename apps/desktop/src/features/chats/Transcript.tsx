@@ -3,7 +3,13 @@ import {
   ConnectorReceipt,
   type ConnectorReceiptEntry,
   ConnectorStepDetails,
+  UnconfirmedChanges,
 } from "@/features/chats/ConnectorReceipt";
+import {
+  blockedInSettings,
+  connectorProblem,
+  serviceName,
+} from "@/features/chats/connector-steps";
 import {
   ConnectorNamesContext,
   useInstalledConnectorNames,
@@ -155,6 +161,7 @@ import {
   duration,
   plainOutput,
   receiptLine,
+  connectorAction,
   stepWords,
   targetLines,
   failureMarkerMatches,
@@ -1000,6 +1007,7 @@ const TICKETD_ICONS: Record<TicketdCall["verb"], LucideIcon> = {
   tag: Pencil,
   untag: Pencil,
   post: MessageSquareText,
+  comment: MessageSquareText,
   run: Terminal,
 };
 
@@ -1347,7 +1355,10 @@ export const StepRow = memo(function StepRow({
   const described = useId();
   const call = step.kind === "run" ? step.ticketd?.[0] : undefined;
   const connectorNames = useContext(ConnectorNamesContext);
-  const service = call?.connector && connectorNames.get(call.connector);
+  // The host knows a plugin's connector by its id only.
+  const service =
+    call?.connector?.startsWith("plugin:") &&
+    serviceName(call.connector, connectorNames);
   const namedStep =
     service && call && step.ticketd
       ? {
@@ -1400,14 +1411,10 @@ export const StepRow = memo(function StepRow({
       (step.kind === "run" && Boolean(step.command)) ||
       (step.kind === "web" && (step.targets?.length ?? 0) > 0) ||
       Boolean(step.output) ||
-      Boolean(step.ticketd?.[0]?.receipt) ||
+      Boolean(call?.receipt && !blockedInSettings(call.receipt.summary)) ||
       (step.targets?.length ?? 0) > 2 ||
       Boolean(step.omitted_files && step.targets?.length) ||
-      Boolean(
-        words.detail ||
-        (step.result && (call?.recovery || call?.connector !== "linear")) ||
-        step.truncated,
-      ));
+      Boolean(words.detail || step.result || step.truncated));
   const diffExpandable =
     !task &&
     !detail &&
@@ -1426,6 +1433,7 @@ export const StepRow = memo(function StepRow({
       ? TICKETD_ICONS[call.verb]
       : STEP_ICONS[step.explored ? "read" : step.kind];
   const anchor = anchorGroup("step", step.sourceKeys ?? []);
+  const failed = step.state === "failed" && !connectorProblem(step);
   const line = (
     <RowLine
       line={
@@ -1537,7 +1545,7 @@ export const StepRow = memo(function StepRow({
       data-step-account={
         running && step.kind === "run" && step.description ? "" : undefined
       }
-      data-step-failed={step.state === "failed" ? "" : undefined}
+      data-step-failed={failed ? "" : undefined}
       {...anchor}
       data-chat-search={step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
@@ -1562,7 +1570,7 @@ export const StepRow = memo(function StepRow({
       className="chat-steps"
       data-step-row=""
       data-connector-step={call?.connector ? "" : undefined}
-      data-step-failed={step.state === "failed" ? "" : undefined}
+      data-step-failed={failed ? "" : undefined}
       {...anchor}
       data-chat-search={step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
@@ -1597,9 +1605,6 @@ export const StepRow = memo(function StepRow({
       <Tooltip content={decision} side="right">
         {row}
       </Tooltip>
-      {call?.connector && !call.recovery && step.result && (
-        <p className="chat-fine chat-step-alert">{step.result}</p>
-      )}
       {failure && (
         <p className="chat-fine chat-step-alert" role="alert">
           {failure}
@@ -1607,8 +1612,8 @@ export const StepRow = memo(function StepRow({
       )}
       {open &&
         (detail || diffExpandable) &&
-        (call?.receipt ? (
-          <ConnectorStepDetails id={id} receipt={call.receipt} />
+        (call?.connector && (call.receipt || step.state !== "done") ? (
+          <ConnectorStepDetails id={id} call={call} result={step.result} />
         ) : (
           <StepDetail id={id} step={namedStep} harness={harness} />
         ))}
@@ -1949,7 +1954,11 @@ const StretchView = memo(function StretchView({
   const currentKey = stretch.rows[current]?.key;
   const partitioned = current > 1 && (!always || inspectedIndex >= 0);
   const previous = partitioned ? stretch.rows.slice(0, current) : stretch.rows;
-  const label = partitioned ? stretchWords(previous) : stretch.label;
+  const connectorNames = useContext(ConnectorNamesContext);
+  const label =
+    partitioned || connectorNames.size
+      ? stretchWords(previous, connectorNames)
+      : stretch.label;
   const [summary, failures] = label.split(/ · (?=\d+ failed$)/);
   const members = previous.flatMap((row) =>
     row.kind === "step" ? (row.step.sourceKeys ?? [row.key]) : [row.key],
@@ -2200,29 +2209,31 @@ function connectorReceipt(turn: Turn) {
   if (turn.live) return null;
   const rows = turn.rows.flatMap((row): ConnectorReceiptEntry[] => {
     const call = row.kind === "step" ? row.step.ticketd?.[0] : undefined;
-    if (!call?.receipt) return [];
-    return [
-      {
-        id: `connector-receipt-row:${row.key}`,
-        change: call.receipt.summary,
-        approvedInput: call.receipt.approved_input,
-        ...(call.connector_tool && { tool: call.connector_tool }),
-      },
-    ];
+    return call?.receipt
+      ? [
+          {
+            id: `connector-receipt-row:${row.key}`,
+            call,
+            receipt: call.receipt,
+          },
+        ]
+      : [];
   });
   return rows.length ? { id: `connector-receipt:${turn.key}`, rows } : null;
 }
 
-type RecoveryAction = { connectorId: string; recovery: ConnectorRecovery };
+type RecoveryAction = {
+  connectorId: string;
+  recovery: ConnectorRecovery;
+  /** What the call was for: "Read comments on FP-214". */
+  attempt: string;
+};
 
 const noRecoveryActions: readonly RecoveryAction[] = [];
 
 /** Keep recovery at its affected turn until that connector succeeds. */
 function recoveryActionsByTurn(parts: TranscriptPart[]) {
-  const latest = new Map<
-    string,
-    { turn: string; recovery: ConnectorRecovery }
-  >();
+  const latest = new Map<string, RecoveryAction & { turn: string }>();
   for (const part of parts) {
     if (part.kind !== "turn") continue;
     for (const row of part.turn.rows) {
@@ -2231,8 +2242,10 @@ function recoveryActionsByTurn(parts: TranscriptPart[]) {
         if (!call.connector) continue;
         if (call.recovery) {
           latest.set(call.connector, {
-            turn: part.turn.key,
+            connectorId: call.connector,
             recovery: call.recovery,
+            attempt: connectorAction(call),
+            turn: part.turn.key,
           });
         } else if (row.step.state === "done") {
           latest.delete(call.connector);
@@ -2241,9 +2254,9 @@ function recoveryActionsByTurn(parts: TranscriptPart[]) {
     }
   }
   const byTurn = new Map<string, RecoveryAction[]>();
-  for (const [connectorId, { turn, recovery }] of latest) {
+  for (const { turn, ...action } of latest.values()) {
     const actions = byTurn.get(turn) ?? [];
-    actions.push({ connectorId, recovery });
+    actions.push(action);
     byTurn.set(turn, actions);
   }
   return byTurn;
@@ -2281,6 +2294,7 @@ const TurnView = memo(function TurnView({
   recoveryActions: readonly RecoveryAction[];
 }) {
   const outsideChanges = connectorReceipt(turn);
+  const connectorNames = useContext(ConnectorNamesContext);
   const density = useTranscriptDetail();
   const inSubAgent = useContext(InSubAgent);
   const subAgentBranch = useContext(SubAgentsContext);
@@ -2682,7 +2696,10 @@ const TurnView = memo(function TurnView({
   );
   const workLabel =
     showFoldButton && useMainSummary && !turn.marker
-      ? stretchWords(visibleRows.filter((row) => !keeps(row)))
+      ? stretchWords(
+          visibleRows.filter((row) => !keeps(row)),
+          connectorNames,
+        )
       : "";
   const [summaryDescription, failedSteps] =
     workLabel.split(/ · (?=\d+ failed$)/);
@@ -2814,13 +2831,14 @@ const TurnView = memo(function TurnView({
             </div>
           </div>
         )}
-      {recoveryActions.map(({ connectorId, recovery }) => (
+      {recoveryActions.map((action) => (
         <ChatConnectorRecovery
-          key={`${connectorId}:${recovery}`}
-          connectorId={connectorId}
-          recovery={recovery}
+          key={`${action.connectorId}:${action.recovery}`}
+          {...action}
+          agent={harness}
         />
       ))}
+      {outsideChanges && <UnconfirmedChanges rows={outsideChanges.rows} />}
       {turn.plan && (
         <div data-anchor={turn.plan.id}>
           <PlanCard
