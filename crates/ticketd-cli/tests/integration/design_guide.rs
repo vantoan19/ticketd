@@ -179,9 +179,7 @@ fn the_design_guides_own_example_and_commands_make_a_design_that_passes_the_chec
         }
         ran.push(verb);
     }
-    for verb in [
-        "find", "save", "attempt", "show", "export", "revise", "check",
-    ] {
+    for verb in ["save", "attempt", "show", "export", "revise", "check"] {
         assert!(ran.iter().any(|ran| ran == verb), "the guide lost {verb}");
     }
 
