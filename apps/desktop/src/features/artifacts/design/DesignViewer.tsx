@@ -75,8 +75,16 @@ export function DesignViewer({
       editable: hand.editable,
       keep: hand.keep,
       propose: hand.propose,
+      undo: hand.actions.undo,
+      redo: hand.actions.redo,
     }),
-    [hand.editable, hand.keep, hand.propose],
+    [
+      hand.editable,
+      hand.keep,
+      hand.propose,
+      hand.actions.undo,
+      hand.actions.redo,
+    ],
   );
   const comments = useCanvasComments({
     artifactId,

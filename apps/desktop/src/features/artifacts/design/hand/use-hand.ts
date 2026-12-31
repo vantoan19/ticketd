@@ -70,10 +70,7 @@ export function useHand({
       (changed) => changed === artifactId && setAsked((n) => n + 1),
     );
     return () => {
-      void listening.then(
-        (stop) => stop(),
-        () => {},
-      );
+      void listening.then((stop) => stop()).catch(() => {});
     };
   }, [artifactId]);
   useEffect(() => {

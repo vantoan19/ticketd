@@ -39,6 +39,8 @@ export type HandBoard = {
   editable: boolean;
   /** Keeps one step of the draft. */
   keep: (edits: DesignEdit[]) => void;
+  undo: () => void;
+  redo: () => void;
   /** Shows a new title or note that is still being written; null takes it back. */
   propose: (edits: DesignEdit[] | null) => void;
 };
@@ -433,6 +435,13 @@ export function useHandCanvas({
       event.preventDefault();
       event.stopPropagation();
     };
+    const letter = event.key.toLowerCase();
+    if ((event.metaKey || event.ctrlKey) && (letter === "z" || letter === "y")) {
+      taken();
+      endMove(false);
+      const hand = latest.current.hand!;
+      return letter === "y" || event.shiftKey ? hand.redo() : hand.undo();
+    }
     const arrow = arrows[event.key];
     const node = target
       .closest(".design-section-title, .design-note")
