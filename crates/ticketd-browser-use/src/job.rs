@@ -57,6 +57,9 @@ pub(crate) const LOCK_AGAIN: Duration = Duration::from_secs(1);
 /// How long the end of a program that just died may take to reach the gate.
 const DYING: Duration = Duration::from_millis(200);
 
+/// How long a page that the driver gave up on is asked whether it has loaded after all.
+const ASK_LOADED: Duration = Duration::from_secs(1);
+
 /// A pane that is only drawn anew is back sooner than this.
 const PANE_GONE: Duration = Duration::from_secs(2);
 
@@ -1348,6 +1351,9 @@ impl Room {
             }
             return Ok(told);
         }
+        // The driver can also wait in vain for a page that is there, when its script tried a download or
+        // another app while it loaded.
+        let slow = slow && !self.is_there().await;
         // A page that is still loading has had its time.
         if !slow {
             self.page.settle(None, Duration::ZERO).await;
@@ -1399,6 +1405,15 @@ impl Room {
             .await
             .ok()?;
         Some(true)
+    }
+
+    /// Whether the address that was asked for has arrived and loaded all of it.
+    async fn is_there(&self) -> bool {
+        let arrived = (self.driver.as_ref()).is_some_and(|it| !it.0.navigating() && it.0.arrived());
+        arrived
+            && tokio::time::timeout(ASK_LOADED, self.page.loaded())
+                .await
+                .is_ok()
     }
 
     /// Ends a driver that lost its way, for a new one. One whose background program died gets none:

@@ -1058,6 +1058,7 @@ async fn a_download_a_window_and_another_app_are_named_each_time_the_page_loads(
         "/blank" => page("<a href='/popup?link' target=_blank>a</a><script>document.links[0].click()</script>"),
         "/app" => page("<script>location = 'ticketd-script:private-words'</script>"),
         "/frame" => page("<iframe src='ticketd-frame:private-words'></iframe>"),
+        "/leaves" => page("<h1>Leaves</h1><script>location = '/file'</script>"),
         _ => missing(),
     }
     });
@@ -1078,6 +1079,7 @@ async fn a_download_a_window_and_another_app_are_named_each_time_the_page_loads(
     }
     for (path, line) in [
         ("/link", "downloads nothing: \"named.txt\"".to_owned()),
+        ("/leaves", "downloads nothing: \"report.csv\"".to_owned()),
         (
             "/window",
             format!("opens no second window: \"{origin}/popup?script\""),
@@ -1098,6 +1100,8 @@ async fn a_download_a_window_and_another_app_are_named_each_time_the_page_loads(
     ] {
         let line = format!("ticketd {line}.");
         let mut said = desk.open(path).await.text;
+        // The page is there, whatever it tried while it loaded.
+        assert!(!said.contains("still loading"), "{path}: {said}");
         // A page may try only after it has loaded.
         for _ in 0..20 {
             if said.contains(&line) {
