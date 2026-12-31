@@ -257,6 +257,7 @@ mod tests {
     }
 
     /// What is logged on this thread while the first part is kept, and a way to read it.
+    #[cfg(windows)]
     fn log() -> (tracing::subscriber::DefaultGuard, impl Fn() -> String) {
         let file = tempfile::NamedTempFile::new().unwrap();
         let subscriber = tracing_subscriber::fmt()

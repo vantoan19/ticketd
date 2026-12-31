@@ -2267,7 +2267,6 @@ fn copy_programs(to: &Path) {
     }
 }
 
-#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_pair_that_changes_under_an_open_browser_starts_nothing_more() {
@@ -2296,7 +2295,6 @@ async fn a_pair_that_changes_under_an_open_browser_starts_nothing_more() {
     assert_eq!(desk.left(), 0);
 }
 
-#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
 async fn a_damaged_pair_ends_every_browser_before_it_is_replaced() {
