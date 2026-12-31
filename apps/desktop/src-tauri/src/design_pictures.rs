@@ -431,6 +431,30 @@ mod tests {
     }
 
     #[test]
+    fn no_capability_reaches_the_picture_window() {
+        // Its pages are a Design's own, so it is named by no capability. Tauri then
+        // refuses every command from their loopback address.
+        for capability in [
+            include_str!("../capabilities/default.json"),
+            include_str!("../capabilities/quick-capture.json"),
+            include_str!("../capabilities/browser-scratch.json"),
+        ] {
+            let capability: serde_json::Value = serde_json::from_str(capability).unwrap();
+            assert!(capability.get("remote").is_none());
+            for named in ["webviews", "windows"] {
+                for pattern in capability[named].as_array().into_iter().flatten() {
+                    let pattern = pattern.as_str().unwrap();
+                    let prefix = pattern.trim_end_matches('*');
+                    assert!(!"design-pictures-0".starts_with(prefix), "{pattern}");
+                }
+            }
+        }
+        assert!(!crate::command_dispatch::is_trusted_ipc_webview(
+            "design-pictures-0"
+        ));
+    }
+
+    #[test]
     fn what_was_asked_last_is_drawn_first_and_only_once() {
         let mut queue = Queue::default();
         let (first, mut bag_drawn) = oneshot::channel();
