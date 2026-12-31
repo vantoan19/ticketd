@@ -783,7 +783,11 @@ describe("a Design opened again", () => {
     render(<Opened />);
     await screen.findByRole("button", { name: "Bag" });
     await waitFor(() => expect(openScreens()).toEqual(["Payment"]));
-    expect(moved()).toBe(left);
+    // The same view, apart from what rounding the middle costs.
+    const numbers = (text: string) => text.match(/-?[\d.]+/g)!.map(Number);
+    numbers(left).forEach((value, at) =>
+      expect(numbers(moved())[at]).toBeCloseTo(value, 3),
+    );
   });
 
   it("opens all screens when the screen is gone", async () => {
