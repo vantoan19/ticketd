@@ -110,11 +110,7 @@ impl Workspace {
     /// The page a Design without a usable list of screens is pictured by: the one
     /// its preview opens, the primary page or else the first. None for another
     /// type, or a version with no page.
-    pub fn design_first_page(
-        &self,
-        id: &str,
-        version_id: &str,
-    ) -> Result<Option<String>, Error> {
+    pub fn design_first_page(&self, id: &str, version_id: &str) -> Result<Option<String>, Error> {
         let artifact = self.artifact(id, Some(version_id))?;
         if artifact.artifact_type != artifacts::ArtifactType::Design {
             return Ok(None);
