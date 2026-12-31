@@ -276,6 +276,8 @@ A **tick** records completion of a to-do on a particular day.
 
 **Lead** is the Agent that asked for **Advice**, and stays responsible for the published reply. It is a role in that exchange, not the Harness's **Main agent**.
 
+**Draft of edits by hand** is the list of small edits a person made to a **Design** (a moved screen, a title, a note, a few words) and has not saved as an **Artifact version**. It belongs to this computer, and is put on top of a newer version rather than lost.
+
 **Waiting comment** is a comment on a Design that was typed and not yet sent or added as a note. It belongs to this computer and this person; it has the ID its **Discussion** will have.
 
 **Discussion** is a thread attached to a source record or a location in it. It can contain comments alone. After an invitation, one visible Chat can show replies from several Agents running in separate sessions.
