@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::{
     browser::{Browser, StartError},
-    contract::{Contract, read_contract},
+    contract::{Contract, ContractError, read_contract},
     driver::{AgentBrowser, Driver, DriverError, LOADED_WITHIN, Step, StepReply},
     gate::Gate,
     holding::{GivenBack, Holder, Holding},
@@ -655,10 +655,13 @@ impl Job {
             ));
         }
         let contract = read_contract(&server).await.map_err(|error| {
-            Refused::new(
-                "site_unclear",
-                format!("Nothing was opened. The site has a ticketd file, but it can't be used: {error}."),
-            )
+            let why = match error {
+                ContractError::Broken(_) | ContractError::TooLarge => {
+                    format!("The site has a ticketd file, but it can't be used: {error}.")
+                }
+                _ => format!("{error}. Check its server, then open the page again."),
+            };
+            Refused::new("site_unclear", format!("Nothing was opened. {why}"))
         })?;
         let writes = writes(task, contract.as_ref())?;
         let failed = |what: &'static str| {

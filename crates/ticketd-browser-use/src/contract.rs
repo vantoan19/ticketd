@@ -15,7 +15,8 @@ use crate::site::{Server, Still};
 
 const FILE: &str = "/.well-known/ticketd-test-site";
 const BODY_LIMIT: usize = 64 * 1024;
-const TIME_LIMIT: Duration = Duration::from_secs(2);
+/// A development server often builds a page when it is first asked, also the one that says "not found".
+const TIME_LIMIT: Duration = Duration::from_secs(10);
 /// Ids, versions and builds end up in headers and addresses, so they stay short.
 const WORD_LIMIT: usize = 200;
 
@@ -61,7 +62,7 @@ impl fmt::Display for ContractError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::OtherServer(_) => f.write_str("The site's server was restarted or replaced"),
-            Self::NoAnswer => f.write_str("The site didn't answer in time"),
+            Self::NoAnswer => f.write_str("The site gave no answer"),
             Self::Status(status) => write!(f, "The site answered with status {status}"),
             Self::TooLarge => f.write_str("The site's answer is larger than 64 KiB"),
             Self::Broken(what) => write!(f, "The site's answer is broken: {what}"),
@@ -71,11 +72,14 @@ impl fmt::Display for ContractError {
 
 impl std::error::Error for ContractError {}
 
-/// `None` means the site has no contract, which is normal.
+/// `None` means the site has no contract, which is normal. Many sites answer an address they don't know with
+/// their sign-in page or an error.
 pub(crate) async fn read_contract(server: &Server) -> Result<Option<Contract>, ContractError> {
     let io = connect(server).await?;
-    let Some(body) = get(io, server.site().authority(), FILE).await? else {
-        return Ok(None);
+    let body = match get(io, server.site().authority(), FILE).await {
+        Ok(Some(body)) => body,
+        Ok(None) | Err(ContractError::Status(_)) => return Ok(None),
+        Err(error) => return Err(error),
     };
     #[derive(Deserialize)]
     struct File {
@@ -264,29 +268,25 @@ mod tests {
         for missing in [
             ("404 Not Found", JSON, "{}"),
             ("200 OK", "text/html", "<p>"),
+            ("302 Found\r\nlocation: /login", JSON, "{}"),
+            ("401 Unauthorized", JSON, "{}"),
+            ("500 Oops", JSON, "{}"),
         ] {
             let server = server(missing.0, missing.1, missing.2).await;
             assert_eq!(read_contract(&server).await, Ok(None), "{missing:?}");
         }
 
         let large = format!(r#"{{"contract":1,"build":"{}"}}"#, "8".repeat(BODY_LIMIT));
-        for (status, body) in [
-            ("200 OK", "{"),
-            ("200 OK", r#"{"build":"82"}"#),
-            ("200 OK", r#"{"contract":2,"build":"82"}"#),
-            (
-                "200 OK",
-                r#"{"contract":1,"build":"82","record":"/api/issues"}"#,
-            ),
-            (
-                "200 OK",
-                r#"{"contract":1,"build":"82","record":"//other/{id}"}"#,
-            ),
-            ("200 OK", large.as_str()),
-            ("500 Oops", "{}"),
+        for body in [
+            "{",
+            r#"{"build":"82"}"#,
+            r#"{"contract":2,"build":"82"}"#,
+            r#"{"contract":1,"build":"82","record":"/api/issues"}"#,
+            r#"{"contract":1,"build":"82","record":"//other/{id}"}"#,
+            large.as_str(),
         ] {
-            let server = server(status, JSON, body).await;
-            assert!(read_contract(&server).await.is_err(), "{status} {body:.60}");
+            let server = server("200 OK", JSON, body).await;
+            assert!(read_contract(&server).await.is_err(), "{body:.60}");
         }
     }
 
