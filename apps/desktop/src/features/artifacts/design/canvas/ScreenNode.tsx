@@ -1,5 +1,13 @@
 /** One screen on the canvas: its name over its page. */
-import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Node, NodeProps } from "@xyflow/react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -25,6 +33,8 @@ import { useScreenPicture } from "./use-screen-picture";
 
 export type ScreenData = {
   item: Destination;
+  /** The screen Tab reaches. */
+  tab: boolean;
   here: boolean;
   /** Its place in the list, shown from far away in a large Design. */
   number: string | null;
@@ -101,6 +111,16 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   const frameRef = useMemo(() => ({ current: frame }), [frame]);
   const { report } = canvas;
   const pictured = url !== null;
+  const aboutId = useId();
+  // What a screen reader hears after the name.
+  const about = [
+    item.kind === "state" && `State of ${item.screen.title}`,
+    !ready && words(state),
+    comments > 0 &&
+      `${comments} open ${comments === 1 ? "comment" : "comments"}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
   useEffect(() => {
     report(item.id, unavailable ? "unavailable" : pictured ? "ready" : "none");
   }, [report, item.id, unavailable, pictured]);
@@ -140,7 +160,11 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         <span className="design-screen-actions" data-float="">
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <IconButton label={`More for ${item.title}`} size="icon-compact">
+              <IconButton
+                label={`More for ${item.title}`}
+                size="icon-compact"
+                tabIndex={here ? 0 : -1}
+              >
                 <DesktopIcon name="MoreHorizontal" />
               </IconButton>
             </DropdownMenuTrigger>
@@ -208,8 +232,15 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
           type="button"
           className="design-screen-pick"
           aria-label={item.title}
+          aria-describedby={about ? aboutId : undefined}
           aria-current={here || undefined}
+          tabIndex={data.tab ? 0 : -1}
         />
+        {about && (
+          <span id={aboutId} className="sr-only">
+            {about}
+          </span>
+        )}
         {data.commenting && here && session && frame && (
           <CommentSurface
             session={session}

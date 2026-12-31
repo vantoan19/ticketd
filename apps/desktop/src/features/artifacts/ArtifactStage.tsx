@@ -15,13 +15,17 @@ function PrimaryFile({ view }: Pick<ArtifactViewerProps, "view">) {
 function OpenedStage(props: ArtifactViewerProps) {
   const { view, entry, onPlace } = props;
   const Viewer = artifactViewers[view.artifact_type] ?? PrimaryFile;
-  const [start] = useState(() => entry ?? lastPlace(view.id, view.version_id));
+  // A Design keeps its own place, for the Artifact and not the version.
+  const design = view.artifact_type === "design";
+  const [start] = useState(
+    () => entry ?? (design ? undefined : lastPlace(view.id, view.version_id)),
+  );
   return (
     <Viewer
       {...props}
       entry={start}
       onPlace={(place) => {
-        keepPlace(view.id, view.version_id, place);
+        if (!design) keepPlace(view.id, view.version_id, place);
         onPlace?.(place);
       }}
     />

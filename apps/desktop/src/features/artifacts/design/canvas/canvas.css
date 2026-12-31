@@ -706,3 +706,12 @@
     transition: none;
   }
 }
+
+/* Asked how tall a page is, before it stands on the canvas. */
+.design-solo-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  visibility: hidden;
+}

@@ -17,7 +17,10 @@ export type DesignPreview =
   | {
       state: "open";
       status: ArtifactDesignStatus;
-      /** Only a version with a usable list of screens opens a preview, a moment later. */
+      /**
+       * Only a version with a usable list of screens opens a preview, a moment
+       * later; with `onePage`, one without a list does too, if it can.
+       */
       session: HtmlPreviewSession | null;
     };
 
@@ -25,7 +28,12 @@ export type DesignPreview =
  * The list of screens and the preview session of exactly one version. The session
  * is kept alive while this is mounted, and replaced if the desktop ended it.
  */
-export function useDesignPreview(artifactId: string, versionId: string) {
+export function useDesignPreview(
+  artifactId: string,
+  versionId: string,
+  /** The version may be a single page without a list. */
+  onePage = false,
+) {
   const [attempt, setAttempt] = useState(0);
   const key = `${artifactId}/${versionId}/${attempt}`;
   const [loaded, setLoaded] = useState<{ key: string; value: DesignPreview }>();
@@ -74,10 +82,21 @@ export function useDesignPreview(artifactId: string, versionId: string) {
       try {
         const status = await artifactDesign.status(artifactId, versionId);
         if (cancelled) return;
+        const alone = onePage && status.status === "none";
         // Frames and names are drawn from the list, before the preview is open.
-        setLoaded({ key, value: { state: "open", status, session: null } });
+        if (!alone)
+          setLoaded({ key, value: { state: "open", status, session: null } });
         if (status.status === "ready" && status.design.screens.length > 0)
           await open(status);
+        else if (alone)
+          // Without a preview it stays the ordinary one.
+          await open(status).catch(() => {
+            if (!cancelled)
+              setLoaded({
+                key,
+                value: { state: "open", status, session: null },
+              });
+          });
       } catch (error) {
         fail(error);
       }
@@ -86,7 +105,7 @@ export function useDesignPreview(artifactId: string, versionId: string) {
       cancelled = true;
       release();
     };
-  }, [artifactId, versionId, key]);
+  }, [artifactId, versionId, key, onePage]);
   const preview: DesignPreview =
     loaded?.key === key ? loaded.value : { state: "loading" };
   return { preview, retry: () => setAttempt((count) => count + 1) };

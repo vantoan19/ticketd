@@ -1,11 +1,18 @@
 import { useContext, useEffect, useMemo, type ReactNode } from "react";
 import { FailureState } from "@/components/ui/failure-alert";
+import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
+import {
+  keepDesignPlace,
+  type DesignLastPlace,
+} from "../last-place";
 import { PreviewDiscussionContext } from "../preview-discussion";
 import { DesignBoard } from "./canvas/DesignBoard";
+import { PicturePaneContext } from "./canvas/picture-pane";
 import { CommentsContext } from "./comments/context";
 import { COMMENT_SLOTS } from "./comments/slots";
 import { useCanvasComments } from "./comments/use-canvas-comments";
+import { SOLO_SCREEN, useSoloDesign } from "./SoloDesign";
 import { useDesignPreview } from "./use-design";
 import "./canvas/canvas.css";
 import "./comments/comments.css";
@@ -32,6 +39,16 @@ export type DesignViewerProps = {
   onPage?: ((id: string) => void) | undefined;
   /** An older version: its comments are read, none are written. */
   old?: boolean;
+  /** Where the person was in this Artifact, when nothing names a screen. */
+  resume?: DesignLastPlace | undefined;
+  /** Set when the version may be one page without a list; names its screen. */
+  solo?: string | undefined;
+};
+
+const SOLO_PLACE: DesignLastPlace = {
+  version: "",
+  latest: true,
+  screen: SOLO_SCREEN,
 };
 
 /** A Design's screens, states and flows over the preview of one version. */
@@ -48,13 +65,29 @@ export function DesignViewer({
   page,
   onPage,
   old = false,
+  resume,
+  solo,
 }: DesignViewerProps) {
   const discussion = useContext(PreviewDiscussionContext);
-  const { preview, retry } = useDesignPreview(artifactId, versionId);
+  const picture = useContext(PicturePaneContext);
+  const { preview, retry } = useDesignPreview(
+    artifactId,
+    versionId,
+    solo !== undefined,
+  );
+  const alone =
+    solo !== undefined &&
+    preview.state === "open" &&
+    preview.status.status === "none" &&
+    preview.session?.pages.length === 1;
+  const one = useSoloDesign(
+    alone && preview.state === "open" ? preview.session : null,
+    solo ?? "",
+  );
   const ready =
     preview.state !== "loading" &&
     preview.state !== "failed" &&
-    preview.status.status === "ready";
+    (preview.status.status === "ready" || alone);
   const onFacts = discussion?.onFacts;
   // One object for one version: every screen draws again when it changes.
   const pictures = useMemo(
@@ -70,7 +103,7 @@ export function DesignViewer({
         ? null
         : preview.status.status === "ready"
           ? preview.status.design
-          : null,
+          : (one.design ?? null),
     marks: discussion?.marks,
     old,
   });
@@ -91,17 +124,35 @@ export function DesignViewer({
       </div>
     );
   const { status, session } = preview;
-  if (status.status !== "ready" || !status.design.screens.length)
-    return <>{fallback}</>;
+  const listed = status.status === "ready" && status.design.screens.length > 0;
+  if (!listed && !alone) return <>{fallback}</>;
+  const design = listed ? (status as { design: ArtifactDesign }).design : one.design;
+  if (!design)
+    return (
+      <div ref={one.setRoom} className="design-viewer">
+        <PreviewLoading />
+        {one.probe}
+      </div>
+    );
   const board = (
     <DesignBoard
-      key={`${artifactId}/${versionId}`}
-      design={status.design}
+      key={`${artifactId}/${versionId}/${picture ? "picture" : ""}`}
+      design={design}
       session={session}
-      pictures={pictures}
+      // Without a list there are no screen pictures to ask for.
+      pictures={listed ? pictures : null}
       incomplete={incomplete}
       playHint={playHint}
       screen={screen}
+      // One screen without a list is what it opens at.
+      resume={listed ? resume : (resume ?? SOLO_PLACE)}
+      onStay={(place) =>
+        keepDesignPlace(artifactId, {
+          version: versionId,
+          latest: !old,
+          ...place,
+        })
+      }
       flow={flow}
       onScreen={onScreen}
       page={page}

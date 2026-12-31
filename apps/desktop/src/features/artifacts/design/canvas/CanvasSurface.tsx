@@ -187,6 +187,7 @@ export function CanvasSurface({
   dataOf,
   slots,
   onSpace,
+  onPicture,
 }: {
   camera: Camera;
   screens: PlacedScreen[];
@@ -196,6 +197,11 @@ export function CanvasSurface({
   slots: CanvasSlots;
   /** Space is held, so a drag moves even over a surface that would take it. */
   onSpace: boolean;
+  /**
+   * The canvas is a picture: it takes no wheel, drag or hover, and a click opens
+   * the screen under it, or all screens.
+   */
+  onPicture?: ((screen: string | null) => void) | undefined;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [panning, setPanning] = useState(false);
@@ -209,9 +215,11 @@ export function CanvasSurface({
 
   // The wheel moves, and with Ctrl or a pinch it zooms to the pointer. React's
   // own wheel listener cannot stop the browser from scrolling or zooming.
+  const still = !!onPicture;
   useEffect(() => {
     const element = root.current;
-    if (!element) return;
+    // A picture lets the wheel pass.
+    if (!element || still) return;
     const wheel = (event: WheelEvent) => {
       const target = event.target as Element;
       // A panel over the canvas scrolls its own list.
@@ -237,10 +245,11 @@ export function CanvasSurface({
       capture: true,
     });
     return () => element.removeEventListener("wheel", wheel, { capture: true });
-  }, []);
+  }, [still]);
 
   const press = (event: PointerEvent<HTMLDivElement>) => {
     dragged.current = false;
+    if (still) return;
     const target = event.target as Element;
     const middle = event.button === 1;
     if (!middle) {
@@ -289,7 +298,8 @@ export function CanvasSurface({
     if (!event.currentTarget.contains(target)) return;
     if (target.closest("[data-float], .design-comment")) return;
     const id = target.closest("[data-screen]")?.getAttribute("data-screen");
-    if (id) {
+    if (onPicture) onPicture(id ?? null);
+    else if (id) {
       if (id !== here) camera.openScreen(id);
     } else if (target.closest(ON_THE_DESK)) {
       // WebKit gives a clicked element no focus.
@@ -306,6 +316,7 @@ export function CanvasSurface({
     screen?.setAttribute("data-hover", "");
   };
   const hover = (event: PointerEvent) => {
+    if (still) return;
     const { clientX: x, clientY: y } = event;
     // Content that moved under a resting pointer reports the same place.
     if (x === pointer.current.x && y === pointer.current.y) return;
@@ -369,6 +380,9 @@ export function CanvasSurface({
       ref={root}
       className="design-canvas"
       data-open={here ? "" : undefined}
+      role="group"
+      aria-label={`Canvas, ${screens.length} ${screens.length === 1 ? "screen" : "screens"}`}
+      data-picture={still ? "" : undefined}
       data-space={onSpace ? "" : undefined}
       data-panning={panning ? "" : undefined}
       onPointerDown={press}
@@ -408,7 +422,7 @@ export function CanvasSurface({
           )}
         </ReactFlow>
       )}
-      {rest && (
+      {rest && !still && (
         <div className="wb-float wb-zoom design-zoom" data-float="">
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>

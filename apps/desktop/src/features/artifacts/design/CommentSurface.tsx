@@ -104,15 +104,9 @@ export function CommentSurface({
       width: destination.screen.width,
       height: destination.screen.height,
     });
-  const step = (by: number) => {
-    if (!elements.length) return;
-    const current = hover ? elements.indexOf(hover) : by > 0 ? -1 : 0;
-    setHover(elements[(current + by + elements.length) % elements.length]!);
-  };
   const keys = (event: KeyboardEvent) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowRight") step(1);
-    else if (event.key === "ArrowUp" || event.key === "ArrowLeft") step(-1);
-    else if (event.key === "Enter") {
+    // Arrows go from screen to screen, so they pass to the canvas.
+    if (event.key === "Enter") {
       if (hover) pickByKey();
       else whole();
     } else if (event.key === "Tab") {
