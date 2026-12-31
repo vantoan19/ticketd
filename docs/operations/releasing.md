@@ -363,13 +363,35 @@ has the updater enabled, use it to confirm the new release appears in
 
 ## Security releases of the agent browser
 
-For a fix in agent-browser or Chromium, run
-`node scripts/pin-agent-browser.mjs <driver version> <browser version>`. Put the
-printed lines into `install.rs` and `programs.rs` of `ticketd-browser-use`, run
-`cargo test -p ticketd-browser-use -- --include-ignored` with
-`TICKETD_BROWSER_USE_PROGRAMS` naming a folder that holds the new pair, and publish
-a release. One of these tests fetches the pair as the app does. The app then replaces
-the old pair; ticketd never goes back to an older one (ADR 0019).
+For a fix in agent-browser or Chromium, on a Windows computer in a checkout of
+`main`:
+
+1. Run `node scripts/pin-agent-browser.mjs <driver version> <browser version>`.
+   It downloads both archives from npm and Google, writes `pins.txt` and prints
+   the folder that holds them. It stops when the driver's package holds a new file.
+2. Put the printed lines into `install.rs` and `programs.rs` of
+   `ticketd-browser-use`.
+3. For a new driver version, replace `src/agent-browser-LICENSE` in that crate with
+   the `LICENSE` of its tag in agent-browser's repository, then run step 1 again.
+4. Put the new versions, and for a new driver the commit in the license link, into
+   `THIRD_PARTY_NOTICES.md`.
+5. Lay the new pair out for the tests, in PowerShell, with `$from` set to the
+   folder from step 1:
+
+   ```powershell
+   $pair = "$env:TEMP\agent-browser-pair"
+   New-Item -ItemType Directory -Force "$pair\agent-browser"
+   tar -xzf (Get-Item "$from\*.tgz") -C "$pair\agent-browser" --strip-components=2 package/bin
+   tar -xf "$from\chrome-headless-shell-win64.zip" -C $pair
+   $env:TICKETD_BROWSER_USE_PROGRAMS = $pair
+   cargo test -p ticketd-browser-use -- --include-ignored --test-threads=2
+   ```
+
+   These tests are skipped in CI, so run them here. One of them fetches the pair
+   as the app does.
+
+6. Publish a release as above. The app then replaces the old pair; ticketd never
+   goes back to an older one (ADR 0019).
 
 ## Compatibility and maintenance
 

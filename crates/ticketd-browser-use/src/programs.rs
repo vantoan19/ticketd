@@ -17,8 +17,8 @@ use tokio::process::Command;
 pub(crate) const PINS: &str = include_str!("pins.txt");
 const DRIVER: &str = "agent-browser/agent-browser.exe";
 const BROWSER: &str = "chrome-headless-shell-win64/chrome-headless-shell.exe";
-/// Nothing runs it, so a folder without it is complete too.
-const OPTIONAL: &str = "agent-browser/README.md";
+/// Nothing runs these, so a folder without them is complete too.
+const OPTIONAL: [&str; 2] = ["agent-browser/README.md", "agent-browser/LICENSE"];
 /// The browser may write it. It isn't a program or a library.
 const LOG: &str = "chrome-headless-shell-win64/debug.log";
 
@@ -122,7 +122,7 @@ impl Programs {
             known.insert(name);
             match pinned(&folder.join(name), hash) {
                 Err(ProgramsError::Missing(error))
-                    if name == OPTIONAL && error.kind() == io::ErrorKind::NotFound => {}
+                    if OPTIONAL.contains(&name) && error.kind() == io::ErrorKind::NotFound => {}
                 outcome => outcome?,
             }
         }

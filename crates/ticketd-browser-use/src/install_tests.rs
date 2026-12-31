@@ -141,6 +141,10 @@ fn made_up(driver: &[Entry], browser: &[Entry]) -> (Server, impl Fn() -> Pair + 
         ("agent-browser/agent-browser.exe", "driver"),
         ("agent-browser/README.md", "read me"),
         (
+            "agent-browser/LICENSE",
+            std::str::from_utf8(DRIVER_LICENCE).unwrap(),
+        ),
+        (
             "chrome-headless-shell-win64/chrome-headless-shell.exe",
             "browser",
         ),
@@ -219,6 +223,20 @@ fn started(root: &Path, pair: Pair) -> Install {
 }
 
 #[test]
+fn an_installed_pair_holds_the_licence_texts() {
+    let driver = format!(
+        "\n{} {} agent-browser/LICENSE\n",
+        sha256(DRIVER_LICENCE),
+        DRIVER_LICENCE.len()
+    );
+    assert!(PINS.contains(&driver), "{driver}");
+    for name in ["LICENSE.headless_shell", "ABOUT"] {
+        let line = format!(" chrome-headless-shell-win64/{name}\n");
+        assert!(PINS.contains(&line), "{name}");
+    }
+}
+
+#[test]
 fn it_arrives_once_also_when_two_ask() {
     let (server, pair) = good();
     let root = tempfile::tempdir().unwrap();
@@ -231,6 +249,8 @@ fn it_arrives_once_also_when_two_ask() {
 
     let readme = install.folder().join("agent-browser/README.md");
     assert_eq!(fs::read_to_string(readme).unwrap(), "read me");
+    let licence = install.folder().join("agent-browser/LICENSE");
+    assert_eq!(fs::read(licence).unwrap(), DRIVER_LICENCE);
     assert!(!install.folder().join("package.json").exists());
     assert_eq!(names(root.path()), ["agent-browser-new"]);
     install.fetch();

@@ -27,6 +27,9 @@ use crate::programs::{PINS, Programs, ProgramsError, pins};
 /// Each pair's folder is named like this, followed by both versions.
 const PAIR: &str = "agent-browser-";
 const DOWNLOAD: &str = "download-";
+
+/// agent-browser's own `LICENSE`, as it stands at the pinned version.
+const DRIVER_LICENCE: &[u8] = include_bytes!("agent-browser-LICENSE");
 /// So long without a single byte, and the connection counts as lost.
 const SILENCE: Duration = Duration::from_secs(60);
 const PROGRESS: Duration = Duration::from_millis(250);
@@ -557,7 +560,9 @@ impl Inner {
             };
             self.put(&mut entry, to, part, cancel)?;
         }
-        Ok(())
+        // The driver's package carries no licence text, so ticketd lays its maker's beside it.
+        let mut licence = DRIVER_LICENCE;
+        self.put(&mut licence, "agent-browser/LICENSE", part, cancel)
     }
 
     fn unpack_browser(&self, cancel: &AtomicBool) -> Result<(), String> {

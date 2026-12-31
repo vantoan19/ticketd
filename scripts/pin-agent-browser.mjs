@@ -4,13 +4,18 @@
 // file to pins.txt and prints the lines that install.rs and programs.rs take. Nothing is unpacked to
 // disk and nothing is run.
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, inflateRawSync } from "node:zlib";
 
 const PINS = new URL(
   "../crates/ticketd-browser-use/src/pins.txt",
+  import.meta.url,
+);
+// The driver's package carries no licence text, so ticketd keeps a copy and lays it beside the driver.
+const LICENCE = new URL(
+  "../crates/ticketd-browser-use/src/agent-browser-LICENSE",
   import.meta.url,
 );
 const SHELL = "chrome-headless-shell-win64/";
@@ -99,6 +104,8 @@ if (found.size > 0)
 const shell = [...zipFiles(google.bytes)].sort(([a], [b]) => (a < b ? -1 : 1));
 if (shell.some(([name]) => !name.startsWith(SHELL) || name.includes("..")))
   throw new Error("The browser's archive holds a file outside its folder");
+
+driverLines.push(line(["agent-browser/LICENSE", readFileSync(LICENCE)]));
 
 writeFileSync(PINS, [...driverLines, ...shell.map(line)].join(""));
 
