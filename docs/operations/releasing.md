@@ -361,6 +361,15 @@ After publishing, verify the download links and hashes. Once a previous release
 has the updater enabled, use it to confirm the new release appears in
 **Settings › About**. Point users to GitHub Releases for stable downloads.
 
+## Security releases of the agent browser
+
+For a fix in agent-browser or Chromium, run
+`node scripts/pin-agent-browser.mjs <driver version> <browser version>`. Put the
+printed lines into `install.rs` and `programs.rs` of `ticketd-browser-use`, run
+`cargo test -p ticketd-browser-use` with `TICKETD_BROWSER_USE_PROGRAMS` naming a
+folder that holds the new pair, and publish a release. The app then replaces the
+old pair; ticketd never goes back to an older one (ADR 0019).
+
 ## Compatibility and maintenance
 
 Publish desktop and CLI from the same version. Most workspace commands can migrate

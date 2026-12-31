@@ -136,6 +136,20 @@ exact version is pinned in `package-lock.json`, and the license text ships in th
 package (`node_modules/pdfjs-dist/LICENSE`). It is bundled with the app and loads no
 code, fonts or data from the network.
 
+## agent-browser and the agents' browser
+
+ticketd drives the browser of an agent with
+[agent-browser](https://github.com/vercel-labs/agent-browser) (Vercel), licensed
+under the Apache License 2.0; its
+[license text](https://github.com/vercel-labs/agent-browser/blob/main/LICENSE)
+applies. The browser is Chrome headless shell from
+[Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/).
+
+ticketd ships neither. It fetches both, at pinned versions, from their makers
+when the person turns Browser Use on. The browser's own notices lie beside it, in
+`chrome-headless-shell-win64/LICENSE.headless_shell` of the folder
+`agent-browser-program` in ticketd's local data folder.
+
 ## Package dependencies and distribution
 
 Rust dependencies are recorded in `Cargo.lock`; JavaScript dependencies are
