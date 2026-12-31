@@ -9,6 +9,7 @@ mod driver;
 mod folder;
 mod gate;
 mod holding;
+mod install;
 mod job;
 mod jobs;
 mod launcher;
@@ -21,6 +22,7 @@ mod proxy;
 mod secrets;
 mod site;
 
+pub use install::{Install, InstallState};
 pub use jobs::{
     Allowed, AllowedSite, Answer, Asker, BrowserJobs, BrowserView, Control, Ended, Holder, Input,
     May, MouseAction, MouseButton, PageQuestion, Picture, Pictures, Refused, Setup, Stage, Verdict,

@@ -1,8 +1,9 @@
 //! The two programs ticketd starts for an agent's browser, and nothing else: the driver and the
-//! browser, each pinned to one build.
+//! browser, each pinned to one build, down to every file.
 
 use std::{
-    fs::File,
+    collections::HashSet,
+    fs::{self, File},
     io,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -11,16 +12,23 @@ use std::{
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
 
-/// agent-browser 0.45.1
-const DRIVER: (&str, &str) = (
-    "agent-browser/agent-browser.exe",
-    "a90d64f8b010b0fcba570b4835ccbf8e5b6ca3b0ac9bc325ecb03fa96b19fa29",
-);
-/// Chrome headless shell 160.0.8195.19
-const BROWSER: (&str, &str) = (
-    "chrome-headless-shell-win64/chrome-headless-shell.exe",
-    "6dc26b6f3aa42c81bfce522c9993ab18940b6f71ce6e69fb41c79b78a5fb1408",
-);
+/// Every file of agent-browser 0.45.1 and of Chrome headless shell 160.0.8195.19: SHA-256, size, path.
+pub(crate) const PINS: &str = include_str!("pins.txt");
+const DRIVER: &str = "agent-browser/agent-browser.exe";
+const BROWSER: &str = "chrome-headless-shell-win64/chrome-headless-shell.exe";
+/// Nothing runs it, so a folder without it is complete too.
+const OPTIONAL: &str = "agent-browser/README.md";
+/// The browser may write it. It isn't a program or a library.
+const LOG: &str = "chrome-headless-shell-win64/debug.log";
+
+/// SHA-256, size and path of each line of a list like [`PINS`].
+pub(crate) fn pins(list: &str) -> impl Iterator<Item = (&str, u64, &str)> {
+    list.lines().filter_map(|line| {
+        let (hash, rest) = line.split_once(' ')?;
+        let (size, path) = rest.split_once(' ')?;
+        Some((hash, size.parse().ok()?, path))
+    })
+}
 
 /// Only [`Programs::in_folder`] makes one, so what holds one has been checked.
 #[derive(Clone, Debug)]
@@ -34,7 +42,7 @@ pub enum ProgramsError {
     /// There is no pinned browser for this system.
     Unsupported,
     Missing(io::Error),
-    /// The file is not the pinned build.
+    /// A file is not of the pinned build, or is one too many.
     Changed,
 }
 
@@ -66,7 +74,7 @@ impl Programs {
     pub(crate) fn are_in(folder: &Path) -> bool {
         [DRIVER, BROWSER]
             .iter()
-            .all(|(name, _)| folder.join(name).is_file())
+            .all(|name| folder.join(name).is_file())
     }
 
     /// The programs under `folder`. They are read in full the first time, so don't call this on a
@@ -85,24 +93,55 @@ impl Programs {
         {
             return Ok(programs.clone());
         }
-        let absolute = std::path::absolute(folder).map_err(ProgramsError::Missing)?;
-        let programs = Self {
-            driver: pinned(&absolute, DRIVER)?,
-            browser: pinned(&absolute, BROWSER)?,
-        };
+        let programs = Self::check(folder, PINS)?;
         *checked = Some((folder.to_owned(), programs.clone()));
         Ok(programs)
     }
+
+    /// Reads everything, every time.
+    pub(crate) fn check(folder: &Path, list: &str) -> Result<Self, ProgramsError> {
+        let folder = std::path::absolute(folder).map_err(ProgramsError::Missing)?;
+        let mut known = HashSet::from([LOG]);
+        for (hash, _, name) in pins(list) {
+            known.insert(name);
+            match pinned(&folder.join(name), hash) {
+                Err(ProgramsError::Missing(error))
+                    if name == OPTIONAL && error.kind() == io::ErrorKind::NotFound => {}
+                outcome => outcome?,
+            }
+        }
+        // Windows loads libraries from a program's own folder, so nothing else may lie there.
+        for top in [DRIVER, BROWSER].map(|path| path.split('/').next().unwrap_or(path)) {
+            nothing_else(&folder, top, &known)?;
+        }
+        Ok(Self {
+            driver: folder.join(DRIVER),
+            browser: folder.join(BROWSER),
+        })
+    }
 }
 
-fn pinned(folder: &Path, (name, expected): (&str, &str)) -> Result<PathBuf, ProgramsError> {
-    let path = folder.join(name);
+fn nothing_else(folder: &Path, under: &str, known: &HashSet<&str>) -> Result<(), ProgramsError> {
+    for entry in fs::read_dir(folder.join(under)).map_err(ProgramsError::Missing)? {
+        let entry = entry.map_err(ProgramsError::Missing)?;
+        let name = format!("{under}/{}", entry.file_name().to_string_lossy());
+        let kind = entry.file_type().map_err(ProgramsError::Missing)?;
+        if kind.is_dir() {
+            nothing_else(folder, &name, known)?;
+        } else if !kind.is_file() || !known.contains(name.as_str()) {
+            return Err(ProgramsError::Changed);
+        }
+    }
+    Ok(())
+}
+
+fn pinned(path: &Path, expected: &str) -> Result<(), ProgramsError> {
     let mut hash = Sha256::new();
-    File::open(&path)
+    File::open(path)
         .and_then(|mut file| io::copy(&mut file, &mut hash))
         .map_err(ProgramsError::Missing)?;
     if format!("{:x}", hash.finalize()) == expected {
-        Ok(path)
+        Ok(())
     } else {
         Err(ProgramsError::Changed)
     }
@@ -156,7 +195,7 @@ mod tests {
             Err(ProgramsError::Missing(_))
         ));
         std::fs::create_dir(folder.path().join("agent-browser")).unwrap();
-        std::fs::write(folder.path().join(DRIVER.0), "something else").unwrap();
+        std::fs::write(folder.path().join(DRIVER), "something else").unwrap();
         assert!(matches!(
             Programs::in_folder(folder.path()),
             Err(ProgramsError::Changed)
