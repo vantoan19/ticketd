@@ -1,6 +1,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::json;
 use tempfile::TempDir;
@@ -12,8 +13,10 @@ use super::codec::{
     parse_transcript_line, unquote_transcript_arg,
 };
 use super::observer::{MAX_ACTIVE_CHILDREN, MAX_PENDING_LAUNCHES_PER_PARENT, MAX_RETIRED_CURSORS};
-use super::paths::is_valid_conversation_id;
-use super::paths::{subagent_meta_path, swarm_members_path, transcript_path};
+use super::paths::{
+    FileStat, SHARED_TIMESTAMP_WINDOW, is_valid_conversation_id, subagent_meta_path,
+    swarm_members_path, transcript_path,
+};
 use super::{BrainChildOutcome, BrainDelta, BrainObserver, PollMode};
 
 fn setup_session(root: &Path, id: &str) {
@@ -56,6 +59,66 @@ fn write_subagent_meta(
         "spawnStepIndex": spawn_step_index,
     });
     fs::write(path, payload.to_string()).unwrap();
+}
+
+#[test]
+fn a_folder_is_looked_at_again_until_its_timestamp_can_no_longer_be_shared() {
+    let temp = TempDir::new().unwrap();
+    let meta = fs::metadata(temp.path()).unwrap();
+    let modified = meta.modified().unwrap();
+    let stat_after = |elapsed| FileStat::from_metadata(&meta, modified + elapsed);
+
+    // A second sub-agent written in the same clock tick leaves the same timestamp behind.
+    for elapsed in [
+        Duration::ZERO,
+        Duration::from_millis(16),
+        SHARED_TIMESTAMP_WINDOW,
+    ] {
+        assert_eq!(stat_after(elapsed), None, "{elapsed:?} after the change");
+    }
+    assert_eq!(
+        FileStat::from_metadata(&meta, modified - Duration::from_secs(1)),
+        None,
+        "a clock set back cannot prove the folder is unchanged"
+    );
+
+    // Later looks agree with each other, so an idle folder is skipped.
+    let settled = stat_after(SHARED_TIMESTAMP_WINDOW + Duration::from_millis(1));
+    assert!(settled.is_some());
+    assert_eq!(settled, stat_after(Duration::from_secs(60)));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_idle_subagents_folder_is_skipped_only_after_it_settles() {
+    use super::paths::{CanonicalRoot, list_subagent_ids_bounded, subagents_dir};
+
+    let temp = TempDir::new().unwrap();
+    setup_session(temp.path(), "root");
+    let add = |child| write_subagent_meta(temp.path(), "root", child, "Worker", "worker", "", 1);
+    let root = CanonicalRoot::resolve(temp.path()).unwrap();
+    let scan = |cached| list_subagent_ids_bounded(&root, "root", 0, 16, 16, cached, |_| false);
+    let set_modified = |time| {
+        let folder = subagents_dir(temp.path(), "root").unwrap();
+        fs::File::open(folder).unwrap().set_modified(time).unwrap();
+    };
+
+    add("first");
+    // Ahead of the clock, so a slow runner cannot let the folder settle early.
+    let now = std::time::SystemTime::now();
+    set_modified(now + Duration::from_secs(3600));
+    let fresh = scan(None);
+    assert_eq!(fresh.ids, ["first"]);
+    add("second");
+    set_modified(now + Duration::from_secs(3600));
+    let mut found = scan(fresh.stat).ids;
+    found.sort();
+    assert_eq!(found, ["first", "second"]);
+
+    set_modified(now - Duration::from_secs(3600));
+    let settled = scan(None);
+    assert_eq!(settled.ids.len(), 2);
+    assert!(scan(settled.stat).ids.is_empty());
 }
 
 #[test]

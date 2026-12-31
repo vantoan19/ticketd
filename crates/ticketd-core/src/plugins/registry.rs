@@ -308,7 +308,13 @@ impl PluginRegistry {
         path: &Path,
     ) -> Result<(PreparedPlugin, Option<PluginReview>), FolderError> {
         if !super::bundle::is_bundle(path) || !path.is_file() {
-            return self.prepare(path).map(|prepared| (prepared, None));
+            return match self.prepare(path) {
+                Ok(prepared) => Ok((prepared, None)),
+                Err(FolderError::NameTaken(name)) => Err(self
+                    .added_from(&name, path)
+                    .map_or(FolderError::NameTaken(name), FolderError::AlreadyAdded)),
+                Err(error) => Err(error),
+            };
         }
         let origin = path.canonicalize()?;
         let extracted = super::folder::unpack_bundle(path)?;
@@ -334,6 +340,21 @@ impl PluginRegistry {
         let before = self.read_copy(&registry, &id, false)?;
         let review = Self::review_update(&registry, &record, &before.folder, &mut prepared)?;
         Ok((prepared, Some(review)))
+    }
+
+    /// The display name of the linked plugin that was added from exactly this folder.
+    fn added_from(&self, name: &str, folder: &Path) -> Option<String> {
+        let folder = folder.canonicalize().ok()?;
+        self.list()
+            .ok()?
+            .into_iter()
+            .find(|plugin| {
+                plugin.folder.name == name
+                    && plugin.origin == folder
+                    && !plugin.bundle
+                    && !plugin.removal_pending
+            })
+            .map(|plugin| plugin.folder.display_name)
     }
 
     fn prepare_copy(
@@ -495,10 +516,7 @@ impl PluginRegistry {
         if self.extensions.registration_exists(&id)?
             || (previous.is_none() && self.approved.registration_exists(&id)?)
         {
-            return Err(FolderError::Refused(format!(
-                "A plugin or ticket source already uses {:?}. Choose another name.",
-                folder.name
-            )));
+            return Err(FolderError::NameTaken(folder.name));
         }
         let registry = self.approved.registry_dir()?;
         let bundle = bundle_origin.is_some();
@@ -1634,6 +1652,8 @@ fn log_damaged_approval(id: &str, error: &FolderError) {
     let error_kind = match error {
         FolderError::Bundle(_) => "bundle",
         FolderError::Refused(_) => "refused",
+        FolderError::NameTaken(_) => "name_taken",
+        FolderError::AlreadyAdded(_) => "already_added",
         FolderError::NothingToUse(_) => "nothing_to_use",
         FolderError::Storage(_) => "storage",
     };

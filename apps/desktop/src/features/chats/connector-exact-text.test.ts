@@ -22,6 +22,25 @@ test("every value of the input gets its own name, the title first", () => {
   ]);
 });
 
+test("a nested place and status say what they are", () => {
+  expect(
+    exactFields(
+      exact({
+        issue: { id: "1f" },
+        title: "Launch notes",
+        state: { name: "Done" },
+      }),
+    ),
+  ).toEqual([
+    { label: "Title", value: "Launch notes" },
+    { label: "Issue ID", value: "1f" },
+    { label: "Status", value: "Done" },
+  ]);
+  expect(exactFields(exact({ team: { key: "APP" } }))).toEqual([
+    { label: "Team", value: "APP" },
+  ]);
+});
+
 test("repeated names are numbered, and text that looks like another value keeps its quotes", () => {
   expect(
     exactFields(

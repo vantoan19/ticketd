@@ -163,11 +163,17 @@ describe("arranging a Design by hand", () => {
       ],
     ]);
 
+    const at = () =>
+      name("Payment").closest<HTMLElement>(".react-flow__node")!.style
+        .transform;
+    const moved = at();
     fireEvent.click(screen.getByRole("button", { name: "Save version" }));
     await screen.findByText("Saved as v2.");
     expect(desk.sent("design_hand_save")).toEqual([
       expect.objectContaining({ artifactId: "a", note: "Moved Payment" }),
     ]);
+    // Nothing jumps back while the new version is on its way.
+    expect(at()).toBe(moved);
   });
 
   it("moves only you when the drag starts on the screen itself", async () => {
@@ -215,7 +221,9 @@ describe("arranging a Design by hand", () => {
 
     more();
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move" }));
+    screen.getByText(/^Moving Payment/);
     fireEvent.keyDown(canvas(), { key: "ArrowRight", shiftKey: true });
+    screen.getByText("Payment at 500 across, 0 down");
     fireEvent.keyDown(canvas(), { key: "ArrowDown" });
     screen.getByText("Payment at 500 across, 8 down");
     fireEvent.keyDown(canvas(), { key: "Enter" });

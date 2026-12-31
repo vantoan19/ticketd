@@ -89,6 +89,7 @@ function Box({
 
   const box = (
     <CommentBox
+      inSheet={small && !!comments.sheet}
       name={place.words || place.title}
       why={open.why}
       draft={draft}

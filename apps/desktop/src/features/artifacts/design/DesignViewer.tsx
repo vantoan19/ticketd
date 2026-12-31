@@ -81,6 +81,8 @@ export function DesignViewer({
       propose: hand.propose,
       texts: hand.texts,
       ask: hand.ask,
+      undo: hand.actions.undo,
+      redo: hand.actions.redo,
     }),
     [
       hand.editable,
@@ -89,6 +91,8 @@ export function DesignViewer({
       hand.propose,
       hand.texts,
       hand.ask,
+      hand.actions.undo,
+      hand.actions.redo,
     ],
   );
   const comments = useCanvasComments({
