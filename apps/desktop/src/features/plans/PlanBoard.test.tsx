@@ -485,6 +485,30 @@ test("archiving a Plan on Board preserves ticket editing and restricts Plan memb
   expect(screen.getByRole("button", { name: "Add tickets" })).toBeTruthy();
 });
 
+test("after reactivation, an external archive leaves the current Plan", async () => {
+  render(<App />);
+  await settle();
+  await openPlan();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Plan actions" }), {
+    key: "Enter",
+  });
+  await settle();
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Archive Plan/ }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Reactivate" }));
+  await settle();
+  expect(screen.getByRole("button", { name: "Add tickets" })).toBeTruthy();
+
+  plans = plans.map((plan) =>
+    plan.id === "launch" ? { ...plan, archived: true } : plan,
+  );
+  change++;
+  await settle(2000);
+  expect(
+    screen.getByRole("button", { name: "All tickets", current: "page" }),
+  ).toBeTruthy();
+});
+
 test("Plan ticket details retain their draft and return to the same Board position and card focus after Flow", async () => {
   render(<App />);
   await settle();

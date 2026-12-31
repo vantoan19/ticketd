@@ -309,6 +309,25 @@ export function useTicketWorkspace(
     project: "all",
     plan: "",
   });
+  // Archiving from the Plan itself keeps this visit open for Undo and
+  // ticket edits. A later visit gets a new scope, even for the same Plan.
+  const [archivedVisit, setArchivedVisit] = useState<{
+    scope: TicketScope;
+    before: typeof plans;
+  } | null>(null);
+  const keepArchivedPlan = useCallback(
+    () => setArchivedVisit({ scope: navigation, before: plans }),
+    [navigation, plans],
+  );
+  // Only a fresh read can tell us the Plan was reactivated.
+  if (
+    archivedVisit &&
+    (archivedVisit.scope !== navigation ||
+      (plansState.current &&
+        plans !== archivedVisit.before &&
+        !plans.some((plan) => plan.id === navigation.plan && plan.archived)))
+  )
+    setArchivedVisit(null);
   function scopeUnavailable(key: string | null): boolean {
     const scope = key ? ticketScopeOf(key) : null;
     if (!scope) return false;
@@ -317,7 +336,12 @@ export function useTicketWorkspace(
         plansKnown &&
         !plans.some(
           (plan) =>
-            plan.id === scope.plan && (scope.includeArchived || !plan.archived),
+            plan.id === scope.plan &&
+            (scope.includeArchived ||
+              !plan.archived ||
+              (active &&
+                archivedVisit?.scope === navigation &&
+                key === ticketScopeKey(navigation))),
         ) &&
         plansState.current
       );
@@ -2057,6 +2081,7 @@ export function useTicketWorkspace(
     plansKnown,
     plansFailure,
     refreshPlans,
+    keepArchivedPlan,
     scopeUnavailable,
     leaveUnavailableScope,
     listKnown,
