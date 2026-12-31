@@ -513,7 +513,11 @@ pub(crate) fn open_request(app: &AppHandle, folder: PathBuf) -> Result<(), Strin
 }
 
 fn failure(error: FolderError) -> BridgeFailure {
-    BridgeFailure::rejected(error.to_string())
+    let message = error.to_string();
+    match error {
+        FolderError::AlreadyAdded(_) => BridgeFailure::coded("plugin_already_added", message),
+        _ => BridgeFailure::rejected(message),
+    }
 }
 
 #[tauri::command]
@@ -1270,6 +1274,18 @@ mod tests {
         assert!(sources.plugins().look().unwrap().is_empty());
         plugin_folder_cancel(review.id, app.state()).unwrap();
         assert!(sources.plugins().look().unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_an_added_folder_is_reported_as_already_added() {
+        assert_eq!(
+            failure(FolderError::AlreadyAdded("Sentry".into())).code,
+            "plugin_already_added"
+        );
+        assert_eq!(
+            failure(FolderError::NameTaken("sentry".into())).code,
+            "rejected"
+        );
     }
 
     #[test]

@@ -136,3 +136,13 @@ describe("the camera over a Design", () => {
     expect(half.x).toBeCloseTo(-100);
   });
 });
+
+it("keeps the open screen out from under a panel", () => {
+  const size = { width: 860, height: 800 };
+  const screen = { id: "a", x: 0, y: 0, width: 390, height: 844 };
+  const plain = openView(screen, size, [screen]);
+  const beside = openView(screen, size, [screen], PANEL_ROOM);
+  const right = (view: typeof plain) => view.x + screen.width * view.z;
+  expect(right(plain)).toBeGreaterThan(size.width - PANEL_ROOM);
+  expect(right(beside)).toBeLessThanOrEqual(size.width - PANEL_ROOM);
+});

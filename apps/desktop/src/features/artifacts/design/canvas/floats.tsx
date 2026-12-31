@@ -4,7 +4,12 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 
-export type NoticeAction = { label: string; run: () => void };
+export type NoticeAction = {
+  label: string;
+  run: () => void;
+  /** The one the notice is mostly for. */
+  primary?: boolean;
+};
 
 /** A notice at the top center: what is happening and what to do about it. */
 export function CanvasNotice({
@@ -28,7 +33,7 @@ export function CanvasNotice({
         {actions.map((action) => (
           <Button
             key={action.label}
-            variant="outline"
+            variant={action.primary ? "default" : "outline"}
             size="compact"
             onClick={action.run}
           >

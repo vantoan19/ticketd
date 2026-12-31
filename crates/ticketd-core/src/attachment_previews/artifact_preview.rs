@@ -208,6 +208,8 @@ pub struct ArtifactAttemptHtmlSession {
     /// Whether it shows the combined candidate rather than the work itself.
     candidate: bool,
     members: Vec<ArtifactMember>,
+    /// Members of the starting version that fill in what the attempt does not hold.
+    base: Vec<ArtifactMember>,
 }
 
 impl Workspace {
@@ -252,6 +254,58 @@ impl Workspace {
             attempt_id: attempt_id.to_owned(),
             candidate,
             members,
+            base: Vec::new(),
+        };
+        Ok((
+            AttachmentHtmlBundle {
+                default_entry,
+                pages,
+            },
+            session,
+        ))
+    }
+
+    /// Authorize a preview of an unfinished Design as it would be saved now: what the
+    /// attempt holds, over the version it started from. Only to take pictures of.
+    pub fn open_design_look_preview(
+        &self,
+        attempt_id: &str,
+    ) -> Result<(AttachmentHtmlBundle, ArtifactAttemptHtmlSession), Error> {
+        let detail = self.artifact_attempt(attempt_id)?.attempt;
+        let (_, held) = self.attempt_files(attempt_id, false)?;
+        let base: Vec<ArtifactMember> = detail
+            .artifact_id
+            .as_deref()
+            .zip(detail.starting_version_id.as_deref())
+            .map(|(artifact, version)| {
+                Ok::<_, Error>(self.artifact(artifact, Some(version))?.version)
+            })
+            .transpose()?
+            .into_iter()
+            .flat_map(|version| version.members)
+            .filter(|member| {
+                !held.iter().any(|new| new.name == member.name)
+                    && !self.file_removed(&member.file_id)
+            })
+            .collect();
+        let mut members = held;
+        members.extend(base.iter().cloned());
+        let pages: Vec<String> = members
+            .iter()
+            .filter(|member| is_html_name(&member.name))
+            .map(|member| member.name.clone())
+            .collect();
+        let default_entry = pages
+            .first()
+            .cloned()
+            .ok_or_else(|| Error::Artifact(NO_PAGES.into()))?;
+        let session = ArtifactAttemptHtmlSession {
+            workspace: self.attachment_workspace_id()?,
+            workspace_generation: crate::chats::journal::workspace_generation(&self.connection)?,
+            attempt_id: attempt_id.to_owned(),
+            candidate: false,
+            members,
+            base,
         };
         Ok((
             AttachmentHtmlBundle {
@@ -311,6 +365,20 @@ impl ArtifactAttemptHtmlSession {
         Ok(write_ready())
     }
 
+    /// Whether the attempt and every File it shows are still here, in the same
+    /// Workspace. The caller holds the writer lock that File removal takes.
+    pub(super) fn ensure_unchanged(&self, workspace: &Workspace) -> Result<(), Error> {
+        self.ensure_available(workspace)?;
+        if self
+            .members
+            .iter()
+            .any(|member| workspace.file_removed(&member.file_id))
+        {
+            return Err(Error::Attachment(CHANGED_VERSION.into()));
+        }
+        Ok(())
+    }
+
     /// The member at `path`, while the attempt still holds exactly those contents.
     fn check(&self, workspace: &Workspace, path: &str) -> Result<&ArtifactMember, Error> {
         let changed = || Error::Attachment(CHANGED_VERSION.into());
@@ -328,7 +396,7 @@ impl ArtifactAttemptHtmlSession {
         let (_, now) = workspace
             .attempt_files(&self.attempt_id, self.candidate)
             .map_err(|_| changed())?;
-        if !now.contains(member) {
+        if !now.contains(member) && !self.base.contains(member) {
             return Err(changed());
         }
         Ok(member)

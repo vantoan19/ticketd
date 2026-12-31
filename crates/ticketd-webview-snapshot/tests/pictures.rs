@@ -7,6 +7,8 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::time::Instant;
 
 use tauri::{Manager, Url, test};
+use ticketd_core::DesignFaultKind::{self, Blank, CutOff, MissingFile, PageError};
+use ticketd_core::{DrawnPage, design_faults};
 use ticketd_webview_snapshot::{Missed, PictureWindow, Shot};
 
 const NAME: &str = "a_window_nobody_sees_draws_pages_and_refuses_unfinished_ones";
@@ -18,6 +20,60 @@ canvas{position:fixed;left:100px;top:100px}</style><canvas width=200 height=100>
 c.fillStyle='#f00';c.fillRect(0,0,200,100)})</script>";
 const UNFINISHED: &str = "<!doctype html><p>Waiting</p><img src=/never>";
 const TIMED: u32 = 20;
+
+/// Pages of a Design with one thing wrong each, and what a look says about them.
+const BROKEN: [(&str, &str, &[DesignFaultKind]); 4] = [
+    ("blank", "<!doctype html><body><div></div>", &[Blank]),
+    (
+        "page-error",
+        "<!doctype html><p>Total</p><script>Promise.reject(new Error('no rate'));total()</script>",
+        &[PageError, PageError],
+    ),
+    (
+        "missing-file",
+        "<!doctype html><p>Pay</p><img src=gone.png>\
+         <link rel=stylesheet href=https://styles.example.com/look.css>",
+        &[MissingFile, MissingFile],
+    ),
+    (
+        "cut-off",
+        "<!doctype html><body style=margin:0><div style=width:120px;overflow:hidden;white-space:nowrap>\
+         A long label that its box cuts</div><div style=width:700px;background:#eee>Wide</div>",
+        &[CutOff, CutOff],
+    ),
+];
+/// Pages that do on purpose what looks like a fault.
+const GOOD: [(&str, &str); 4] = [
+    (
+        "dots",
+        "<!doctype html><body style=margin:0><h1>Cart</h1>\
+         <p style=width:90px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis>A very long product name</p>\
+         <span style=position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap>For screen readers</span>\
+         <div style=width:200px;overflow:auto;white-space:nowrap>One, two, three, four, five, six, seven, eight</div>",
+    ),
+    (
+        "carousel",
+        "<!doctype html><style>body{margin:0;overflow-x:hidden}.track{display:flex;width:900px}\
+         .track p{width:300px;flex:none;margin:0}</style><div style=width:300px;overflow:hidden>\
+         <div class=track><p>First</p><p>Second</p><p>Third</p></div></div>\
+         <div style='position:fixed;top:0;left:0;width:200px;transform:translateX(420px)'>Menu</div>\
+         <div style=width:200px;overflow:hidden><div style='width:600px;white-space:nowrap;transform:translateX(-30px)'>\
+         A label on a board that was moved into place</div></div>\
+         <div style=width:200px;overflow:hidden;white-space:nowrap;transform:scale(.1)>\
+         A miniature of a page holds more words than would ever fit in it</div>",
+    ),
+    (
+        "color",
+        "<!doctype html><body style=margin:0;background:#135;color:#fff><p>Paid</p>\
+         <div style=height:900px></div>",
+    ),
+    // What the app's own injected scripts are told in a window with no permissions.
+    (
+        "refused",
+        "<!doctype html><p>Ready</p><script>Promise.reject('notification.is_permission_granted not allowed. \
+         Permissions associated with this command: notification:default')</script>",
+    ),
+];
 
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
@@ -120,6 +176,29 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
             ));
         }
     }
+    let good = GOOD.map(|(name, _)| (name, &[] as &[DesignFaultKind]));
+    for (name, expected) in BROKEN
+        .map(|(name, _, kinds)| (name, kinds))
+        .into_iter()
+        .chain(good)
+    {
+        let looked = window
+            .look(&shot(name, false)?)
+            .await
+            .map_err(|missed| format!("{name}: {missed}"))?;
+        let faults = design_faults(DrawnPage {
+            page: name,
+            width: 400,
+            base: &format!("{base}/"),
+            report: &looked.report,
+            one_color: looked.one_color,
+            not_found: &[],
+        });
+        let kinds: Vec<_> = faults.iter().map(|fault| fault.kind).collect();
+        if kinds != expected {
+            return Err(format!("{name}: {faults:?} from {}", looked.report));
+        }
+    }
     // Never a window a person has to deal with.
     let shown = app
         .get_webview_window("design-pictures-test")
@@ -160,18 +239,34 @@ fn serve() -> String {
             let mut head = [0; 2048];
             let read = stream.read(&mut head).unwrap_or(0);
             let head = String::from_utf8_lossy(&head[..read]);
-            let body = match head.split_whitespace().nth(1) {
+            let path = head.split_whitespace().nth(1);
+            if path == Some("/gone.png") {
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                );
+                continue;
+            }
+            let broken = BROKEN.map(|(name, page, _)| (name, page));
+            let listed = path.and_then(|path| {
+                broken
+                    .iter()
+                    .chain(&GOOD)
+                    .find(|(name, _)| path.strip_prefix('/') == Some(name))
+            });
+            let body = match path {
                 Some("/page") => PAGE,
                 Some("/unfinished") => UNFINISHED,
                 Some("/never") => {
                     held.push(stream);
                     continue;
                 }
-                _ => "",
+                _ => listed.map_or("", |(_, page)| page),
             };
             let _ = write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\
+                 Content-Security-Policy: default-src 'self' 'unsafe-inline' data:\r\n\
                  Content-Length: {}\r\n\r\n{body}",
                 body.len()
             );

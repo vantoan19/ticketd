@@ -40,6 +40,7 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com"
 [dev-dependencies]
 png = "0.18"
 tauri = { workspace = true, features = ["test"] }
+ticketd-core = { path = "../ticketd-core" }
 
 # It runs a real app, whose event loop must own the main thread.
 [[test]]

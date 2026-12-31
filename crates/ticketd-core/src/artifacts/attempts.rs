@@ -13,11 +13,14 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use uuid::Uuid;
 
 mod combine;
 mod design_commands;
+mod design_faults;
+mod design_look;
 mod working_copy;
 pub use combine::{ArtifactCombined, ArtifactCombinedSave};
 pub(crate) use design_commands::DESIGN_TOOL_HINT;
@@ -25,13 +28,15 @@ pub use design_commands::{
     DESIGN_TOOL, DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
     DesignSaved, DesignScreenFile, DesignVersion,
 };
+pub use design_faults::{DesignFault, DesignFaultKind, DrawnPage, design_faults};
+pub use design_look::{DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignSeen};
 pub use working_copy::{DesignCopy, DesignCopySkip, has_design_copy};
 
 type VerifiedAttemptMembers = (Vec<Result<(), Error>>, HashMap<String, Attachment>);
 
 use super::{
-    ARTIFACT_DESIGN_MEMBER, Artifact, ArtifactDesign, ArtifactMember, ArtifactSave,
-    ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, ArtifactVersion,
+    ARTIFACT_DESIGN_MEMBER, Artifact, ArtifactDesign, ArtifactDesignStatus, ArtifactMember,
+    ArtifactSave, ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, ArtifactVersion,
     ArtifactViewFile, NewArtifactMember, PENDING_MARKER, Staged, artifact_type, commit_member,
     design, insert_artifact, insert_version, invalid, json_column, locator, name_members,
     next_number, normalize_note, normalize_summary, one_line, path_digest, read_artifact,
