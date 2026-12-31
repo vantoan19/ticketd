@@ -12,8 +12,8 @@ use serde::Serialize;
 use tauri::http::StatusCode;
 use tauri_plugin_opener::OpenerExt;
 use ticketd_core::{
-    ArtifactDesignStatus, AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentHtmlPreview, Error,
-    Workspace,
+    ArtifactDesignStatus, ArtifactHtmlSession, AttachmentHtmlBundle, AttachmentHtmlEntry,
+    AttachmentHtmlPreview, Error, Workspace,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -90,7 +90,7 @@ enum Network {
 pub(crate) struct PreviewSession {
     pub(crate) url: String,
     origin: String,
-    token: String,
+    pub(crate) token: String,
     nonce: String,
     link_nonce: String,
     pages: Vec<String>,
@@ -124,6 +124,9 @@ pub(crate) struct PreviewHost {
     registry: Mutex<Registry>,
     connections: Arc<Semaphore>,
     reads: Arc<Semaphore>,
+    /// Whether a page may be the whole document, as in the window that takes
+    /// pictures. In the app itself a preview is only ever an iframe.
+    top_level: bool,
 }
 
 impl Default for PreviewHost {
@@ -132,11 +135,51 @@ impl Default for PreviewHost {
             registry: Mutex::default(),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             reads: Arc::new(Semaphore::new(MAX_READS)),
+            top_level: false,
         }
     }
 }
 
 impl PreviewHost {
+    /// The host of the window that takes pictures. Its own sessions leave the
+    /// ones people look at alone.
+    pub(crate) fn for_pictures() -> Self {
+        Self {
+            top_level: true,
+            ..Self::default()
+        }
+    }
+
+    /// A preview of one version's pages to take pictures of, with no network. The
+    /// Artifact session says afterwards whether a picture may still be kept.
+    pub(crate) async fn open_for_pictures<W: std::ops::Deref<Target = Workspace>>(
+        &self,
+        open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+        artifact: String,
+        version: String,
+    ) -> Result<(PreviewSession, Arc<ArtifactHtmlSession>), BridgeFailure> {
+        let slot = Arc::new(Mutex::new(None));
+        let kept = Arc::clone(&slot);
+        let authorize = move || -> Result<PreviewAuthorization, Error> {
+            let (pages, session) = open()?.open_artifact_html_preview(&artifact, &version)?;
+            let session = Arc::new(session);
+            if let Ok(mut kept) = kept.lock() {
+                *kept = Some(Arc::clone(&session));
+            }
+            Ok(version_source(pages, session, open))
+        };
+        let preview = self
+            .open_with_network(authorize, "tauri://localhost".to_owned(), Network::None)
+            .await?;
+        let session = slot.lock().ok().and_then(|mut slot| slot.take());
+        match (preview, session) {
+            (AttachmentHtmlPreview::Session(preview), Some(session)) => Ok((preview, session)),
+            _ => Err(BridgeFailure::plain(
+                "This version has no HTML pages to preview.",
+            )),
+        }
+    }
+
     /// A live preview session whose pages are never read, for tests that need
     /// one of this host's loopback origins.
     #[cfg(test)]
@@ -237,6 +280,7 @@ impl PreviewHost {
             source: Mutex::new(Some(source)),
             connections: Arc::clone(&self.connections),
             reads: Arc::clone(&self.reads),
+            top_level: self.top_level,
         });
 
         let mut registry = self
@@ -296,7 +340,7 @@ impl PreviewHost {
         ))
     }
 
-    fn close(&self, token: &str) {
+    pub(crate) fn close(&self, token: &str) {
         if let Ok(registry) = self.registry.lock()
             && let Some(entry) = registry.listeners.iter().find(|entry| entry.token == token)
         {
@@ -448,6 +492,7 @@ struct Server {
     source: Mutex<Option<PreviewSource>>,
     connections: Arc<Semaphore>,
     reads: Arc<Semaphore>,
+    top_level: bool,
 }
 
 impl Server {
@@ -536,7 +581,7 @@ impl Server {
             .await;
         }
 
-        if request.document {
+        if request.document && !self.top_level {
             // A 204 aborts the navigation without replacing the trusted app document.
             return response(
                 &mut stream,
@@ -1116,13 +1161,11 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
 }
 
 /// A version's pages come from what was checked when it opened, and reach no database.
-fn authorize_artifact<W: std::ops::Deref<Target = Workspace>>(
+fn version_source<W: std::ops::Deref<Target = Workspace>>(
+    pages: AttachmentHtmlBundle,
+    session: Arc<ArtifactHtmlSession>,
     open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
-    artifact: &str,
-    version: &str,
-) -> Result<PreviewAuthorization, Error> {
-    let (pages, session) = open()?.open_artifact_html_preview(artifact, version)?;
-    let session = Arc::new(session);
+) -> PreviewAuthorization {
     let available: Availability = {
         let session = Arc::clone(&session);
         Arc::new(move || session.ensure_available(&*open()?))
@@ -1147,14 +1190,23 @@ fn authorize_artifact<W: std::ops::Deref<Target = Workspace>>(
             reusable: true,
         })
     });
-    Ok(AttachmentHtmlPreview::Session((
+    AttachmentHtmlPreview::Session((
         pages,
         PreviewSource {
             read,
             available,
             ended,
         },
-    )))
+    ))
+}
+
+fn authorize_artifact<W: std::ops::Deref<Target = Workspace>>(
+    open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+    artifact: &str,
+    version: &str,
+) -> Result<PreviewAuthorization, Error> {
+    let (pages, session) = open()?.open_artifact_html_preview(artifact, version)?;
+    Ok(version_source(pages, Arc::new(session), open))
 }
 
 /// An attempt's screens change while they are written, so each read and delivery is

@@ -1,0 +1,181 @@
+//! Takes pictures in a real window, on the platforms that can (ADR 0080). It is its
+//! own program because the event loop must own the main thread. It listens on the
+//! loopback interface only and touches no Workspace.
+
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::time::Instant;
+
+use tauri::{Manager, Url, test};
+use ticketd_webview_snapshot::{Missed, PictureWindow, Shot};
+
+const NAME: &str = "a_window_nobody_sees_draws_pages_and_refuses_unfinished_ones";
+/// White or, in the dark theme, blue, with a red square painted in an animation frame.
+const PAGE: &str = "<!doctype html><meta charset=utf-8><style>
+body{margin:0;background:#fff}@media (prefers-color-scheme:dark){body{background:#00f}}
+canvas{position:fixed;left:100px;top:100px}</style><canvas width=200 height=100></canvas>
+<script>requestAnimationFrame(()=>{const c=document.querySelector('canvas').getContext('2d');
+c.fillStyle='#f00';c.fillRect(0,0,200,100)})</script>";
+const UNFINISHED: &str = "<!doctype html><p>Waiting</p><img src=/never>";
+const TIMED: u32 = 20;
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().collect();
+    // What cargo-nextest asks of a test program of its own.
+    if arguments.iter().any(|argument| argument == "--list") {
+        if !arguments.iter().any(|argument| argument == "--ignored") {
+            println!("{NAME}: test");
+        }
+        return;
+    }
+    if !cfg!(any(target_os = "macos", windows)) {
+        println!("Pictures need WKWebView or WebView2.");
+        return;
+    }
+    std::process::exit(run());
+}
+
+fn run() -> i32 {
+    let base = serve();
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(false);
+    let built = builder
+        .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let code = match check(&app, &base).await {
+                    Ok(()) => 0,
+                    Err(failure) => {
+                        eprintln!("{failure}");
+                        1
+                    }
+                };
+                app.exit(code);
+            });
+            Ok(())
+        })
+        .build(test::mock_context(test::noop_assets()));
+    match built {
+        Ok(app) => app.run_return(|_, _| {}),
+        Err(error) => {
+            eprintln!("could not start: {error}");
+            1
+        }
+    }
+}
+
+async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
+    let window = PictureWindow::open(app, "design-pictures-test")?;
+    let shot = |path: &str, dark| -> Result<Shot, String> {
+        Ok(Shot {
+            url: Url::parse(&format!("{base}/{path}")).map_err(|error| error.to_string())?,
+            viewport: (400, 300),
+            width: 200,
+            dark,
+        })
+    };
+    for (dark, background) in [(false, [true, true, true]), (true, [false, false, true])] {
+        let png = window
+            .picture(&shot("page", dark)?)
+            .await
+            .map_err(|missed| format!("dark={dark}: {missed}"))?;
+        let (width, height, pixels) = decode(&png)?;
+        let strong = |x: u32, y: u32| {
+            let at = ((y * width + x) * 4) as usize;
+            [0, 1, 2].map(|channel| pixels.get(at + channel).is_some_and(|value| *value > 180))
+        };
+        // The picture is as wide as asked and as high as the viewport's shape.
+        if (width, height) != (200, 150) {
+            return Err(format!("dark={dark}: {width}x{height}"));
+        }
+        // The square is there only if an animation frame ran and was drawn.
+        if strong(100, 75) != [true, false, false] || strong(5, 5) != background {
+            return Err(format!(
+                "dark={dark}: square {:?}, background {:?}",
+                strong(100, 75),
+                strong(5, 5)
+            ));
+        }
+    }
+    let started = Instant::now();
+    for number in 1..=TIMED {
+        window
+            .picture(&shot("page", false)?)
+            .await
+            .map_err(|missed| format!("picture {number} of {TIMED}: {missed}"))?;
+    }
+    println!(
+        "{TIMED} pictures at {:.1} a second in one view",
+        f64::from(TIMED) / started.elapsed().as_secs_f64()
+    );
+    match window.picture(&shot("unfinished", false)?).await {
+        Err(Missed::NotDrawn(_)) => {}
+        other => {
+            return Err(format!(
+                "an unfinished page gave {:?}",
+                other.map(|png| png.len())
+            ));
+        }
+    }
+    // Never a window a person has to deal with.
+    let shown = app
+        .get_webview_window("design-pictures-test")
+        .ok_or("the window is gone")?;
+    if shown.is_focused().map_err(|error| error.to_string())? {
+        return Err("the picture window took the focus".into());
+    }
+    Ok(())
+}
+
+/// The picture as 8-bit RGBA.
+fn decode(png: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_transformations(
+        png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
+    );
+    let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
+    let mut pixels = vec![0; reader.output_buffer_size().ok_or("too large")?];
+    let info = reader
+        .next_frame(&mut pixels)
+        .map_err(|error| error.to_string())?;
+    Ok((info.width, info.height, pixels))
+}
+
+/// A loopback server: the page, the unfinished one, and an image that never comes.
+fn serve() -> String {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0));
+    let Ok(listener) = listener else {
+        return String::new();
+    };
+    let base = listener
+        .local_addr()
+        .map(|address| format!("http://{address}"))
+        .unwrap_or_default();
+    std::thread::spawn(move || {
+        let mut held: Vec<TcpStream> = Vec::new();
+        for mut stream in listener.incoming().filter_map(Result::ok) {
+            let mut head = [0; 2048];
+            let read = stream.read(&mut head).unwrap_or(0);
+            let head = String::from_utf8_lossy(&head[..read]);
+            let body = match head.split_whitespace().nth(1) {
+                Some("/page") => PAGE,
+                Some("/unfinished") => UNFINISHED,
+                Some("/never") => {
+                    held.push(stream);
+                    continue;
+                }
+                _ => "",
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\
+                 Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    base
+}

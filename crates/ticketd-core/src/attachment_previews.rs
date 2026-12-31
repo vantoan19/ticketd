@@ -16,10 +16,13 @@ use crate::{
 
 mod artifact_preview;
 pub(crate) mod authorization;
+mod design_pictures;
 mod snapshot_stamp;
 mod standalone;
 mod zip_bundle;
 pub use artifact_preview::{ArtifactAttemptHtmlSession, ArtifactHtmlSession};
+pub use design_pictures::DesignPictureKey;
+pub(crate) use design_pictures::forget_versions;
 use standalone::StandaloneHtml;
 use zip_bundle::{BAD_ZIP, CHANGED_ZIP, LiveZipBundle, ZipBundle};
 

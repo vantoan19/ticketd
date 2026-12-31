@@ -138,6 +138,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Artifact attempt** is a version being handed over part by part on one desktop: a **Design** screen by screen. It is writing, unfinished or finished, and it is never an **Artifact version** until it is finished.
 
+**Design picture** is a still picture of one screen of one **Artifact version**, taken on this computer and kept there as a cache. It stands in wherever the screen is not running.
+
 **Version note** is one optional line saved with an **Artifact version**, saying what it changes. It never changes.
 
 **Archived Artifact**: An **Artifact** set aside from the library's ordinary views and from Agent lookup. It keeps its history, links and marks, and can be reactivated.
@@ -247,6 +249,8 @@ A **tick** records completion of a to-do on a particular day.
 **Chat** is a standalone conversation with optional links to Projects, tickets, Documents and Plans. A Chat can span separate Harness sessions for different participants or a fresh session for the same participant.
 
 **Chat file** means a private snapshot supplied with a draft, queued or sent message in one **Chat**. A deliberate save creates a separate **Workspace** copy.
+
+**Agent's scratchpad** means the folder in the computer's temporary area where the Harness of one Chat may write without asking. It is not the project, holds nothing that lasts, and is not **Scratchpad**, the Whiteboard board.
 
 **Harness** means the installed program that owns sign-in, billing, settings and sessions. Some existing controls label the Harness “Agent”. Use Harness when distinguishing it from a saved profile.
 

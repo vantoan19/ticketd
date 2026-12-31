@@ -825,6 +825,17 @@ export function createBridge(deps: BridgeDeps) {
     openWithSession(command, command.resume_session_id, undefined);
   }
 
+  /**
+   * The rule that lets Claude Code edit inside `folder` without asking. `//` starts
+   * an absolute path, and a Windows path is matched as `/c/...`.
+   */
+  function editRule(folder: string) {
+    const path = folder
+      .replace(/\\/g, "/")
+      .replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`);
+    return `Edit(/${path}/**)`;
+  }
+
   function openWithSession(
     command: Extract<Command, { cmd: "open" }>,
     resumeSessionId: string | undefined,
@@ -871,6 +882,12 @@ export function createBridge(deps: BridgeDeps) {
       systemPrompt: { type: "preset", preset: "claude_code" },
       settingSources: ["user", "project", "local"],
       includePartialMessages: true,
+      // The Agent's scratchpad, for this session only: nothing is saved to the
+      // person's settings, and the project still asks as their settings say.
+      ...(command.scratchpad && {
+        additionalDirectories: [command.scratchpad],
+        allowedTools: [editRule(command.scratchpad)],
+      }),
       canUseTool: (toolName, input, context) =>
         requestDecision(state, toolName, input, context),
       stderr: deps.diagnostic,
@@ -929,7 +946,10 @@ export function createBridge(deps: BridgeDeps) {
         // The SDK replaces the environment when `env` is given, so the bridge's
         // own (with the ticketd CLI's folder on PATH) is passed on whole.
         env: { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
-        allowedTools: command.unattended.allowed_tools,
+        allowedTools: [
+          ...command.unattended.allowed_tools,
+          ...(command.scratchpad ? [editRule(command.scratchpad)] : []),
+        ],
         disallowedTools: command.unattended.disallowed_tools,
         maxTurns: command.unattended.max_turns,
         ...(command.unattended.model && { model: command.unattended.model }),

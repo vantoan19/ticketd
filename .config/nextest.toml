@@ -40,3 +40,8 @@ threads-required = "num-test-threads"
 # The page-load timings under a held write are a result to read, not only a check.
 filter = 'package(=ticketd-desktop) & test(/pages_load_while_another_part_of_ticketd_holds_a_long_write/)'
 success-output = "immediate"
+
+[[profile.ci.overrides]]
+# Its output says how fast a real window takes pictures on this runner.
+filter = 'binary(pictures)'
+success-output = "immediate"

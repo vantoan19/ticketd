@@ -270,6 +270,7 @@ fn fence<'a>(
 /// marker again before the change commits. Generation changes remain effective after
 /// a later Undo.
 pub(crate) fn revoke(connection: &Connection, id: &str, include_kept: bool) -> Result<(), Error> {
+    super::design_pictures::forget_file(connection, id)?;
     fence(connection, || {
         let mut markers = vec![(id.to_owned(), Marker::Current)];
         if include_kept {
@@ -302,6 +303,7 @@ pub(crate) fn expire(connection: &Connection, revisions: &[(String, String)]) ->
 /// A replaced Workspace already has a new generation. Drain the sends under way, then
 /// remove the device-local authorization bookkeeping.
 pub(crate) fn clear_after_restore(workspace: &Path) {
+    super::design_pictures::clear_after_restore(workspace);
     let root = crate::backup_archive::attachment_root(workspace);
     // A send holds the gate only while it writes without waiting. If the lock cannot be
     // taken the files go all the same, which also ends every preview.

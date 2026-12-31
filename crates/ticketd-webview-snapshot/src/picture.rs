@@ -1,0 +1,442 @@
+//! A window that is never seen, which draws pages and takes their pictures.
+//!
+//! The system must count the window as visible, or its pages do not draw (ADR 0080).
+//! On macOS it is fully transparent, on the screen, and ignores the mouse. On
+//! Windows it stands far off the screen. Neither takes the focus. The pages come
+//! from a loopback preview and reach no other address and no part of ticketd.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use tauri::Manager;
+use tauri::{AppHandle, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+use crate::{Reply, SNAPSHOT_TIMEOUT};
+
+const SCRIPT: &str = include_str!("picture.js");
+/// How long a page may take to draw before its picture is refused.
+const DRAW_TIMEOUT: Duration = Duration::from_secs(8);
+const DRAW_POLL: Duration = Duration::from_millis(20);
+/// How long one question to the page may go unanswered before it is asked again: a
+/// question put while the document is being replaced may never be answered.
+const ANSWER_TIMEOUT: Duration = Duration::from_millis(500);
+const BLANK: &str = "about:blank";
+/// A window can drop an address it is sent to while it is still leaving a page. One
+/// it has not reached by now is sent again.
+const SEND_AGAIN: Duration = Duration::from_secs(2);
+
+/// One picture to take.
+pub struct Shot {
+    /// The page, on a loopback origin.
+    pub url: Url,
+    /// The size the page is laid out in, in CSS pixels.
+    pub viewport: (u32, u32),
+    /// The width of the picture in pixels. Its height follows the viewport.
+    pub width: u32,
+    pub dark: bool,
+}
+
+/// Why there is no picture. Nothing is kept in either case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Missed {
+    /// The page did not finish drawing in time, and how far it had got.
+    NotDrawn(&'static str),
+    Failed(String),
+}
+
+impl std::fmt::Display for Missed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotDrawn(stage) => {
+                write!(formatter, "The page did not draw in time ({stage}).")
+            }
+            Self::Failed(reason) => formatter.write_str(reason),
+        }
+    }
+}
+
+/// The unseen window. Dropping it closes it.
+pub struct PictureWindow<R: Runtime> {
+    window: WebviewWindow<R>,
+    /// The only address prefix the window may go to: the current page's origin.
+    allowed: Arc<Mutex<String>>,
+}
+
+impl<R: Runtime> Drop for PictureWindow<R> {
+    fn drop(&mut self) {
+        if let Err(error) = self.window.destroy() {
+            tracing::debug!(%error, "could not close the picture window");
+        }
+    }
+}
+
+impl<R: Runtime> PictureWindow<R> {
+    /// Opens the window. `label` must be one that no capability names.
+    pub fn open(app: &AppHandle<R>, label: &str) -> Result<Self, String> {
+        let allowed = Arc::new(Mutex::new(String::new()));
+        let gate = Arc::clone(&allowed);
+        let blank: Url = BLANK.parse().map_err(|_| "No blank page.".to_owned())?;
+        let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(blank))
+            .title("ticketd pictures")
+            .decorations(false)
+            .focused(false)
+            .skip_taskbar(true)
+            .incognito(true)
+            .initialization_script_for_all_frames(SCRIPT)
+            .on_navigation(move |url| {
+                matches!(url.scheme(), "about" | "data" | "blob")
+                    || url
+                        .as_str()
+                        .starts_with(gate.lock().unwrap_or_else(PoisonError::into_inner).as_str())
+                        && !gate
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .is_empty()
+            })
+            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+            .on_download(|_, _| false);
+        // macOS orders it in itself, transparent first, so it is never seen.
+        #[cfg(target_os = "macos")]
+        let builder = builder.visible(false);
+        #[cfg(windows)]
+        let builder = {
+            let data = app
+                .path()
+                .app_cache_dir()
+                .map_err(|error| error.to_string())?
+                .join("picture-webview");
+            builder
+                .visible(true)
+                .focusable(false)
+                .shadow(false)
+                .position(-32_000.0, -32_000.0)
+                .data_directory(data)
+                // Wry's default options, which setting any replaces, and no
+                // pausing of pages for a window that is off the screen.
+                .additional_browser_args(
+                    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,\
+                     CalculateNativeWinOcclusion --autoplay-policy=user-gesture-required",
+                )
+        };
+        let window = builder.build().map_err(|error| error.to_string())?;
+        let picture = Self { window, allowed };
+        platform::prepare(&picture.window)?;
+        Ok(picture)
+    }
+
+    /// Loads the page afresh, waits until it has drawn, and returns its PNG.
+    pub async fn picture(&self, shot: &Shot) -> Result<Vec<u8>, Missed> {
+        let started = Instant::now();
+        self.go(BLANK)?;
+        self.wait_for(
+            "location.href === 'about:blank' ? 'ok' : ''",
+            "ok",
+            BLANK,
+            started,
+        )
+        .await?;
+        platform::frame(&self.window, shot).map_err(Missed::Failed)?;
+        *self.allowed.lock().unwrap_or_else(PoisonError::into_inner) =
+            format!("{}/", shot.url.origin().ascii_serialization());
+        self.go(shot.url.as_str())?;
+        let drawn = format!(
+            "location.protocol === 'about:' ? '' : (window.__ticketdDrawn?.({}) ?? '')",
+            shot.dark
+        );
+        self.wait_for(&drawn, "drawn", shot.url.as_str(), started)
+            .await?;
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let reply: Reply = Arc::new(Mutex::new(Some(sender)));
+        platform::snapshot(&self.window, shot, reply).map_err(Missed::Failed)?;
+        match tokio::time::timeout(SNAPSHOT_TIMEOUT, receiver).await {
+            Ok(Ok(result)) => result.map_err(Missed::Failed),
+            Ok(Err(_)) | Err(_) => Err(Missed::NotDrawn("no snapshot")),
+        }
+    }
+
+    fn go(&self, url: &str) -> Result<(), Missed> {
+        let url = url
+            .parse()
+            .map_err(|_| Missed::Failed("The page address is invalid.".to_owned()))?;
+        self.window
+            .navigate(url)
+            .map_err(|error| Missed::Failed(error.to_string()))
+    }
+
+    /// Asks the page until it answers `wanted`, or the time is up. An empty answer
+    /// means the window is not at `address` yet.
+    async fn wait_for(
+        &self,
+        script: &str,
+        wanted: &str,
+        address: &str,
+        started: Instant,
+    ) -> Result<(), Missed> {
+        let wanted = format!("\"{wanted}\"");
+        let mut stage = "no answer";
+        let mut sent = Instant::now();
+        loop {
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            let sender = Mutex::new(Some(sender));
+            self.window
+                .eval_with_callback(script, move |answer| {
+                    if let Some(sender) =
+                        sender.lock().unwrap_or_else(PoisonError::into_inner).take()
+                    {
+                        let _ = sender.send(answer);
+                    }
+                })
+                .map_err(|error| Missed::Failed(error.to_string()))?;
+            // A page that hangs its own thread never answers.
+            let left = DRAW_TIMEOUT.saturating_sub(started.elapsed());
+            if let Ok(Ok(answer)) = tokio::time::timeout(left.min(ANSWER_TIMEOUT), receiver).await {
+                if answer == wanted {
+                    return Ok(());
+                }
+                stage = stage_named(&answer);
+                if stage == "blank" && sent.elapsed() >= SEND_AGAIN {
+                    tracing::debug!("the picture window is sent to its page again");
+                    self.go(address)?;
+                    sent = Instant::now();
+                }
+            }
+            if started.elapsed() >= DRAW_TIMEOUT {
+                return Err(Missed::NotDrawn(stage));
+            }
+            tokio::time::sleep(DRAW_POLL).await;
+        }
+    }
+}
+
+/// A page's answer as one of the known stages: what a page says is never passed on.
+fn stage_named(answer: &str) -> &'static str {
+    match answer.trim_matches('"') {
+        "loading" => "loading",
+        "drawing" => "drawing",
+        "theme" => "theme",
+        "hidden" => "hidden",
+        _ => "blank",
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod platform {
+    use std::sync::Arc;
+
+    use block2::RcBlock;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+        NSFloatingWindowLevel, NSImage, NSWindow, NSWindowCollectionBehavior,
+    };
+    use objc2_foundation::{NSError, NSNumber};
+    use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
+    use tauri::{Runtime, WebviewWindow};
+
+    use super::Shot;
+    use crate::{Reply, png_from_image, send};
+
+    /// Makes the window fully transparent, lets the mouse through, and orders it in
+    /// without activating ticketd.
+    pub(super) fn prepare<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+        window
+            .with_webview(|platform| {
+                // SAFETY: `ns_window()` is this live window's NSWindow, and
+                // `with_webview` runs on the main thread, as AppKit requires.
+                let window: &NSWindow = unsafe { &*platform.ns_window().cast::<NSWindow>() };
+                window.setAlphaValue(0.0);
+                window.setOpaque(false);
+                window.setHasShadow(false);
+                window.setIgnoresMouseEvents(true);
+                // Above other windows, so nothing covers it and the system keeps
+                // drawing it; on every Space, and not hidden with ticketd.
+                window.setLevel(NSFloatingWindowLevel);
+                window.setCanHide(false);
+                window.setExcludedFromWindowsMenu(true);
+                window.setCollectionBehavior(
+                    NSWindowCollectionBehavior::CanJoinAllSpaces
+                        | NSWindowCollectionBehavior::Stationary
+                        | NSWindowCollectionBehavior::IgnoresCycle
+                        | NSWindowCollectionBehavior::FullScreenAuxiliary,
+                );
+                window.orderFrontRegardless();
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    /// Sizes the window to the viewport and sets the theme its pages see.
+    pub(super) fn frame<R: Runtime>(window: &WebviewWindow<R>, shot: &Shot) -> Result<(), String> {
+        window
+            .set_size(tauri::LogicalSize::new(shot.viewport.0, shot.viewport.1))
+            .map_err(|error| error.to_string())?;
+        let dark = shot.dark;
+        window
+            .with_webview(move |platform| {
+                // SAFETY: as in `prepare`; the appearance names are constants.
+                let window: &NSWindow = unsafe { &*platform.ns_window().cast::<NSWindow>() };
+                let name = unsafe {
+                    if dark {
+                        NSAppearanceNameDarkAqua
+                    } else {
+                        NSAppearanceNameAqua
+                    }
+                };
+                window.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn snapshot<R: Runtime>(
+        window: &WebviewWindow<R>,
+        shot: &Shot,
+        reply: Reply,
+    ) -> Result<(), String> {
+        let width = f64::from(shot.width);
+        window
+            .with_webview(move |platform| {
+                let Some(thread) = MainThreadMarker::new() else {
+                    return send(&reply, Err("Not on the main thread.".to_owned()));
+                };
+                let done = Arc::clone(&reply);
+                let block = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
+                    // SAFETY: WebKit passes either null or a valid NSImage for the call.
+                    let result = match unsafe { image.as_ref() } {
+                        Some(image) => png_from_image(image),
+                        None => Err("WebKit returned no page snapshot.".to_owned()),
+                    };
+                    send(&done, result);
+                });
+                // SAFETY: `inner()` and `ns_window()` are this live window's
+                // WKWebView and NSWindow, used on the main thread.
+                unsafe {
+                    let view: &WKWebView = &*platform.inner().cast::<WKWebView>();
+                    let window: &NSWindow = &*platform.ns_window().cast::<NSWindow>();
+                    let configuration = WKSnapshotConfiguration::new(thread);
+                    // The width is in points, and a picture has the screen's pixels.
+                    let points = width / window.backingScaleFactor();
+                    configuration.setSnapshotWidth(Some(&NSNumber::new_f64(points)));
+                    view.takeSnapshotWithConfiguration_completionHandler(
+                        Some(&configuration),
+                        &block,
+                    );
+                }
+            })
+            .map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod platform {
+    use tauri::{Runtime, WebviewWindow};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+        ICoreWebView2_8, ICoreWebView2_13,
+    };
+    use windows::core::Interface;
+
+    use super::Shot;
+    use crate::{Reply, send};
+
+    /// Mutes the view and stops the engine from showing its own dialogs.
+    pub(super) fn prepare<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+        window
+            .with_webview(|platform| {
+                let quiet = (|| -> windows::core::Result<()> {
+                    // SAFETY: `with_webview` runs on the WebView2 UI thread that
+                    // owns the controller.
+                    unsafe {
+                        let core = platform.controller().CoreWebView2()?;
+                        core.Settings()?.SetAreDefaultScriptDialogsEnabled(false)?;
+                        core.cast::<ICoreWebView2_8>()?.SetIsMuted(true)
+                    }
+                })();
+                if let Err(error) = quiet {
+                    tracing::warn!(%error, "could not quiet the picture window");
+                }
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    /// CapturePreview returns the view's pixels, so the view is as large as the
+    /// picture, zoomed so that the page is still laid out in its viewport.
+    pub(super) fn frame<R: Runtime>(window: &WebviewWindow<R>, shot: &Shot) -> Result<(), String> {
+        let (viewport_width, viewport_height) = shot.viewport;
+        let height =
+            u64::from(shot.width) * u64::from(viewport_height) / u64::from(viewport_width.max(1));
+        window
+            .set_size(tauri::PhysicalSize::new(
+                shot.width,
+                u32::try_from(height).unwrap_or(u32::MAX),
+            ))
+            .map_err(|error| error.to_string())?;
+        let scale = window.scale_factor().map_err(|error| error.to_string())?;
+        window
+            .set_zoom(f64::from(shot.width) / (f64::from(viewport_width.max(1)) * scale))
+            .map_err(|error| error.to_string())?;
+        let dark = shot.dark;
+        window
+            .with_webview(move |platform| {
+                let themed = (|| -> windows::core::Result<()> {
+                    // SAFETY: as in `prepare`.
+                    unsafe {
+                        platform
+                            .controller()
+                            .CoreWebView2()?
+                            .cast::<ICoreWebView2_13>()?
+                            .Profile()?
+                            .SetPreferredColorScheme(if dark {
+                                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+                            } else {
+                                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
+                            })
+                    }
+                })();
+                if let Err(error) = themed {
+                    tracing::warn!(%error, "could not set the picture window's theme");
+                }
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn snapshot<R: Runtime>(
+        window: &WebviewWindow<R>,
+        _shot: &Shot,
+        reply: Reply,
+    ) -> Result<(), String> {
+        let failed = std::sync::Arc::clone(&reply);
+        crate::request(window.as_ref(), reply)
+            .inspect_err(|error| send(&failed, Err(error.clone())))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+mod platform {
+    use tauri::{Runtime, WebviewWindow};
+
+    use super::Shot;
+    use crate::Reply;
+
+    const UNAVAILABLE: &str = "Pictures of Designs aren't available on this platform.";
+
+    pub(super) fn prepare<R: Runtime>(_window: &WebviewWindow<R>) -> Result<(), String> {
+        Err(UNAVAILABLE.to_owned())
+    }
+
+    pub(super) fn frame<R: Runtime>(
+        _window: &WebviewWindow<R>,
+        _shot: &Shot,
+    ) -> Result<(), String> {
+        Err(UNAVAILABLE.to_owned())
+    }
+
+    pub(super) fn snapshot<R: Runtime>(
+        _window: &WebviewWindow<R>,
+        _shot: &Shot,
+        _reply: Reply,
+    ) -> Result<(), String> {
+        Err(UNAVAILABLE.to_owned())
+    }
+}

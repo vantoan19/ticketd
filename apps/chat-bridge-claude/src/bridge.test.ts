@@ -1139,6 +1139,32 @@ describe("open", () => {
     expect(person.options).not.toHaveProperty("settings");
   });
 
+  it.each([
+    ["/private/var/T/scratch/c1", "Edit(//private/var/T/scratch/c1/**)"],
+    ["C:\\Users\\me\\Temp\\c1", "Edit(//c/Users/me/Temp/c1/**)"],
+  ])(
+    "lets the agent write in its scratchpad %s without asking",
+    async (scratchpad, rule) => {
+      const person = await harness().open(1, { scratchpad });
+      expect(person.options.additionalDirectories).toEqual([scratchpad]);
+      expect(person.options.allowedTools).toEqual([rule]);
+      // Nothing is saved to the person's settings or changes their mode.
+      expect(person.options).not.toHaveProperty("settings");
+      expect(person.options).not.toHaveProperty("permissionMode");
+
+      const automation = await harness().open(1, {
+        scratchpad,
+        unattended: {
+          allowed_tools: ["Edit(./**)"],
+          disallowed_tools: [],
+          max_turns: 5,
+        },
+      });
+      expect(automation.options.additionalDirectories).toEqual([scratchpad]);
+      expect(automation.options.allowedTools).toEqual(["Edit(./**)", rule]);
+    },
+  );
+
   it("leaves the model to Claude Code when an unattended session names none", async () => {
     const h = harness();
     const fake = await h.open(1, {

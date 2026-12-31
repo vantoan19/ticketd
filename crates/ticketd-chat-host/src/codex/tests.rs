@@ -273,6 +273,7 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -1855,6 +1856,7 @@ async fn a_new_session_sends_the_chosen_model_and_effort_with_its_first_turn() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings {
             model: Some("gpt-b".to_owned()),
@@ -1900,6 +1902,7 @@ async fn full_access_goes_out_with_each_turn_and_leaving_it_restores_the_threads
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings {
             permission: Some("full-access".to_owned()),
@@ -2043,6 +2046,7 @@ async fn a_reopened_chat_shows_and_applies_the_choice_its_record_kept() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: Some(kept.to_string()),
         settings: StartSettings::default(),
     };
@@ -2077,6 +2081,7 @@ async fn a_resumed_chat_in_full_access_leaves_it_for_the_recorded_own_settings()
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: Some(json!({"model": "gpt-test", "own": own}).to_string()),
         settings: StartSettings::default(),
     };
@@ -2475,6 +2480,27 @@ fn agent(
     agent
 }
 
+/// An agent that may edit files may write in its scratchpad too; one that may not has
+/// a read-only sandbox, scratchpad or none.
+#[test]
+fn an_unattended_agent_that_edits_may_write_in_its_scratchpad() {
+    let params = |edit_files| {
+        super::unattended_params(
+            &agent(true, edit_files, false, false),
+            Path::new("/work/chat-1"),
+            Some(Path::new("/temp/scratch/chat-1")),
+        )
+    };
+    assert_eq!(
+        params(true).1["sandboxPolicy"]["writableRoots"],
+        json!(["/work/chat-1", "/temp/scratch/chat-1"])
+    );
+    assert_eq!(
+        params(false).1["sandboxPolicy"],
+        json!({"type": "readOnly", "networkAccess": false})
+    );
+}
+
 /// Edit off is a read-only sandbox, Edit on writes only in the step's folder (the
 /// ticketd tool needs no other), Run off removes Codex's shell, and with neither Edit
 /// nor Run the agent has no environment at all: only ticketd's tool. "Read files"
@@ -2489,11 +2515,12 @@ fn the_switches_become_codex_sandbox_shell_and_environment_settings() {
     ] {
         let reading = |read_files| agent(read_files, edit_files, run_commands, use_web);
         assert_eq!(
-            super::unattended_params(&reading(true), Path::new("/work/chat-1")),
-            super::unattended_params(&reading(false), Path::new("/work/chat-1")),
+            super::unattended_params(&reading(true), Path::new("/work/chat-1"), None),
+            super::unattended_params(&reading(false), Path::new("/work/chat-1"), None),
             "reading is not a Codex setting"
         );
-        let (thread, turn) = super::unattended_params(&reading(true), Path::new("/work/chat-1"));
+        let (thread, turn) =
+            super::unattended_params(&reading(true), Path::new("/work/chat-1"), None);
         let policy = if edit_files {
             json!({
                 "type": "workspaceWrite",
@@ -2559,6 +2586,7 @@ async fn an_unattended_thread_never_asks_and_a_declined_tool_fails_its_turn() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -2591,6 +2619,7 @@ async fn open_unattended(fixture: &str) -> Result<OpenedRuntime, Problem> {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -2754,6 +2783,7 @@ async fn open_with_ticketd_tool_at(
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3091,6 +3121,7 @@ async fn a_taken_over_thread_is_resumed_with_its_configuration_read_first() {
         codex_account: None,
         taken_over: true,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3124,6 +3155,7 @@ async fn a_taken_over_chat_still_answers_the_ticketd_tool() {
         codex_account: None,
         taken_over: true,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3205,6 +3237,7 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -4579,6 +4612,7 @@ mod background_tasks {
             codex_account: None,
             taken_over: false,
             isolate_memory: false,
+            scratchpad: None,
             recorded_settings: None,
             settings: StartSettings::default(),
         };
@@ -4725,6 +4759,7 @@ async fn branching_calls_thread_fork_inclusively_and_rejects_same_thread_or_erro
         },
         unattended: None,
         isolate_memory: false,
+        scratchpad: None,
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
@@ -4860,6 +4895,7 @@ async fn open_target_rejects_system_and_profile_account_mismatches() {
         ticketd_cli: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
     };
     let sys_err = adapter
         .open_target(

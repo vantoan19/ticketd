@@ -1408,3 +1408,65 @@ async fn a_removal_stops_a_design_page_in_the_middle_of_its_request() {
         assert!(!host.renew(&session.token).await, "{change}");
     }
 }
+
+#[tokio::test]
+async fn only_the_window_that_takes_pictures_may_load_a_design_as_its_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let page = dir.path().join("index.html");
+    std::fs::write(&page, "<p>pay</p>").unwrap();
+    let saved = Workspace::open(&db)
+        .unwrap()
+        .save_artifact(
+            "save",
+            ticketd_core::NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ticketd_core::ArtifactType::Design,
+                members: vec![ticketd_core::NewArtifactMember {
+                    name: None,
+                    role: "part".into(),
+                    source: ticketd_core::ArtifactSource::Path(page),
+                }],
+                primary: Some("index.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let pictures = PreviewHost::for_pictures();
+    let open = {
+        let db = db.clone();
+        move || Workspace::open(&db).map(Box::new)
+    };
+    let (for_pictures, _) = pictures
+        .open_for_pictures(open, saved.id.clone(), saved.version.id.clone())
+        .await
+        .unwrap();
+    let document = "Sec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\n";
+
+    let (headers, body) = fetch(&for_pictures, "GET", &path(&for_pictures.token), document).await;
+
+    assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"), "{headers}");
+    // No network: the page may load only from its own origin.
+    assert!(headers.contains("default-src 'self' data: blob:;"));
+    assert!(!headers.contains("https:"));
+    assert!(String::from_utf8(body).unwrap().contains("<p>pay</p>"));
+
+    // The preview people look at stays an iframe only.
+    let seen = PreviewHost::default();
+    let (in_app, _) = seen
+        .open_for_pictures(
+            move || Workspace::open(&db).map(Box::new),
+            saved.id,
+            saved.version.id,
+        )
+        .await
+        .unwrap();
+    let (headers, _) = fetch(&in_app, "GET", &path(&in_app.token), document).await;
+    assert!(
+        headers.starts_with("HTTP/1.1 204 No Content\r\n"),
+        "{headers}"
+    );
+}

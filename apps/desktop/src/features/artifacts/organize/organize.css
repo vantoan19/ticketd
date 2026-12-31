@@ -39,12 +39,15 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+.artifact-linked li:has(> .design-card) {
+  padding-block: 4px;
+}
 .artifact-linked ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.artifact-linked button {
+.artifact-linked button:not(.design-card) {
   display: flex;
   width: 100%;
   min-height: 28px;
@@ -58,10 +61,10 @@
   line-height: var(--text-ui-line);
   text-align: start;
 }
-.artifact-linked button:hover {
+.artifact-linked button:not(.design-card):hover {
   background: var(--accent);
 }
-.artifact-linked button:focus-visible {
+.artifact-linked button:not(.design-card):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }

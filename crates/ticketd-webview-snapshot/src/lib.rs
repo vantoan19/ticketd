@@ -9,6 +9,10 @@ use std::time::Duration;
 
 use tauri::{Runtime, Webview};
 
+mod picture;
+
+pub use picture::{Missed, PictureWindow, Shot};
+
 /// How long to wait for the engine before showing a neutral backdrop instead.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(3);
 

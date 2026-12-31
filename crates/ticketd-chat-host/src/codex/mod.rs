@@ -907,14 +907,15 @@ pub(crate) const MINIMUM_VERSION: (u64, u64, u64) = discovery::MINIMUM_VERSION;
 /// policy "never" Codex reports a patch it rejects as nothing at all, 4B1), and the
 /// sandbox the switches ask for, never full access. "Edit files" off is a read-only
 /// sandbox; on, the agent may write in the step's folder (`working_directory`) and
-/// nowhere else, not even the temporary folders Codex would add by itself. The
-/// Workspace data folder is not writable: the agent records its result through
+/// in the Chat's `scratchpad`, and nowhere else, not even the other temporary folders
+/// Codex would add by itself. The Workspace data folder is not writable: the agent records its result through
 /// ticketd's own tool, which does not go through the sandbox. "Use the web" opens the
 /// network, which is closed otherwise. "Run commands" and "Read files" are not sandbox
 /// settings: see `switch_overrides`.
 pub(super) fn unattended_params(
     unattended: &Unattended,
     working_directory: &Path,
+    scratchpad: Option<&Path>,
 ) -> (Value, Value) {
     let tools = &unattended.tools;
     let mut thread = json!({
@@ -928,7 +929,10 @@ pub(super) fn unattended_params(
         json!({
             "type": "workspaceWrite",
             "networkAccess": tools.use_web,
-            "writableRoots": [working_directory.to_string_lossy()],
+            "writableRoots": std::iter::once(working_directory)
+                .chain(scratchpad)
+                .map(|folder| folder.to_string_lossy())
+                .collect::<Vec<_>>(),
             "excludeTmpdirEnvVar": true,
             "excludeSlashTmp": true,
         })

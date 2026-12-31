@@ -72,7 +72,7 @@ fn primary_archive(version: &ArtifactVersion) -> Option<&ArtifactMember> {
 
 impl Workspace {
     /// The File record that opens exactly a member's payload, whatever the File holds now.
-    fn member_target(&self, member: &ArtifactMember) -> Result<Attachment, Error> {
+    pub(super) fn member_target(&self, member: &ArtifactMember) -> Result<Attachment, Error> {
         let mut file = crate::attachments::read_attachment(&self.connection, &member.file_id)?;
         if file.quarantined || file.purge_state != AttachmentPurgeState::Retained {
             return Err(Error::Artifact(format!(
@@ -342,14 +342,7 @@ impl ArtifactHtmlSession {
     /// Whether the preview can still serve its version: nothing it reads was removed,
     /// the version is still held, and no file that was missing has arrived since.
     pub fn ensure_available(&self, workspace: &Workspace) -> Result<(), Error> {
-        if self.revoked.load(Ordering::Acquire)
-            || crate::chats::journal::workspace_generation(&workspace.connection)?
-                != self.workspace_generation
-            || workspace.attachment_workspace_id()? != self.workspace
-        {
-            return Err(self.changed());
-        }
-        artifacts::release::ensure_retained(&workspace.connection, &self.version_id)?;
+        self.check_version(workspace)?;
         for held in &self.files {
             drop(self.authorize(held)?);
             if held.checked.is_none() && workspace.checked_member(&held.member).is_ok() {
@@ -357,6 +350,18 @@ impl ArtifactHtmlSession {
             }
         }
         Ok(())
+    }
+
+    /// The same Workspace, still holding the version.
+    fn check_version(&self, workspace: &Workspace) -> Result<(), Error> {
+        if self.revoked.load(Ordering::Acquire)
+            || crate::chats::journal::workspace_generation(&workspace.connection)?
+                != self.workspace_generation
+            || workspace.attachment_workspace_id()? != self.workspace
+        {
+            return Err(self.changed());
+        }
+        artifacts::release::ensure_retained(&workspace.connection, &self.version_id)
     }
 
     /// Whether the preview has seen that it may serve nothing more.
@@ -375,6 +380,21 @@ impl ArtifactHtmlSession {
         let written = write_ready();
         drop(gate);
         Ok(written)
+    }
+
+    pub(super) fn version_id(&self) -> &str {
+        &self.version_id
+    }
+
+    /// Whether every File this session reads is still as it was when it opened. The
+    /// caller holds the writer lock that File removal takes.
+    pub(super) fn ensure_unchanged(&self, workspace: &Workspace) -> Result<(), Error> {
+        self.check_version(workspace)?;
+        for held in &self.files {
+            drop(self.authorize(held)?);
+            workspace.member_target(&held.member)?;
+        }
+        Ok(())
     }
 
     /// The gate for one send, once the markers say this member may still go out.

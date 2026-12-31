@@ -368,6 +368,9 @@ impl HarnessAdapter for ScriptedAdapter {
             .push(request.clone());
         // The wire recording uses a stable folder name across machines.
         request.working_directory = PathBuf::from(&shared.fixture_folder);
+        // The recorded frames name no folder, and each Chat's is its own. The open
+        // frame's scratchpad is checked by the adapter's and the host's own tests.
+        request.scratchpad = None;
         let process = shared
             .processes
             .lock()
