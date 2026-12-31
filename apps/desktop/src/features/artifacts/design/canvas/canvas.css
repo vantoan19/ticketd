@@ -395,7 +395,8 @@
 }
 /* What shows nothing is not drawn at all: it would still cost a layer. */
 .design-canvas[data-cramped] .design-screen-end,
-.design-canvas[data-packed]:not([data-open]) .design-screen-name[data-numbered] {
+.design-canvas[data-packed]:not([data-open])
+  .design-screen-name[data-numbered] {
   display: none;
 }
 .design-canvas[data-small]:not([data-open]) .design-screen-number ~ b {
