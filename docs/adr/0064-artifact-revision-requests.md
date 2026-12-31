@@ -12,3 +12,13 @@ The shared core validates the live request, the designated attempt and the start
 - If current advances, preserve the draft for a fresh choice. Applying the feedback to current and keeping a separate alternative have different consequences for the original history.
 - If cancellation commits first, the attempt can no longer publish. If the save commits first, its result remains discoverable even when the reply is lost.
 - Visible outcomes can travel with a discussion. Execution authority stays local. Reopening a synced discussion cannot restart a request.
+
+## Amendment, 2026-12-31: a Design is saved through the live session
+
+`ticketd design open` and `ticketd design save` reach the running desktop over the app channel. The session that asks is the one the desktop gave the Chat, so no Chat ID, saved credential or second connection carries permission, and a Personal Agent is not needed.
+
+One rule in the core says who may save: the caller's Chat was sent a request from this Design, in the turn that is running now, and the request was addressed to the agent that asks. A follow-up that joins the turn keeps the permission. A later turn, another Chat, an adviser, an unattended run, a Chat in Trash and any command from a session that Stop ended have none. The core checks the rule again inside the transaction that writes the version, together with the starting version. Every unanswered request of that turn is linked to the one result.
+
+When current has advanced, nothing is published: the work is kept as an [unfinished version](0062-artifact-attempts.md) and the request waits for the person, who saves it again or discards it. A repeated command with the same request ID returns the recorded result.
+
+A caller without permission may look. It gets the files to read, and nothing is started or woken for it.

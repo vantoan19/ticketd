@@ -156,6 +156,10 @@ export function DesignBoard({
   const laid = laidPages.get(page)!;
   const large = destinations.size > SEARCHED;
   const [searching, setSearching] = useState<boolean | null>(null);
+  // Said once per opening; closing it leaves the rest of the notices.
+  const [leftOut, setLeftOut] = useState(design.omitted.length > 0);
+  const [entries, setEntries] = useState(false);
+  const entriesOpen = leftOut && entries && !play;
   // A large Design opens with its search where there is room for both.
   const panel = searching ?? (large && size.width >= ROOMY && !shownAt.target);
   const camera = useCamera(
@@ -163,15 +167,12 @@ export function DesignBoard({
     laid.titles,
     size,
     shownAt.target,
-    panel ? PANEL_ROOM : 0,
+    // The entries of what was left out take the search's place and its room.
+    panel || entriesOpen ? PANEL_ROOM : 0,
     laid.notes,
     page,
   );
   const { here } = camera;
-  // Said once per opening; closing it leaves the rest of the notices.
-  const [leftOut, setLeftOut] = useState(design.omitted.length > 0);
-  const [entries, setEntries] = useState(false);
-  const entriesOpen = leftOut && entries && !play;
   // At one screen it would lie over the one beside it. The entries of what was
   // left out stand in the same place, so only one of the two is open.
   const searchOpen = !entriesOpen && (searching ?? (panel && !here));

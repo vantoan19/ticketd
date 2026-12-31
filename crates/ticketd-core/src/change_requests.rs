@@ -25,6 +25,19 @@ const DRAFTS: Migration = Migration {
     tables: &[],
 };
 
+/// The words a request was approved with are kept, so that new wording in an update does
+/// not hold a request that waits. A Design save that met a newer version waits on its
+/// unfinished version.
+const DESIGNS: Migration = Migration {
+    id: "change_requests.design_commands",
+    requires: &["change_requests.artifact_drafts"],
+    apply: |tx| {
+        add_column_if_missing(tx, "discussion_change_requests", "instruction", "TEXT")?;
+        add_column_if_missing(tx, "discussion_change_requests", "draft_attempt_id", "TEXT")
+    },
+    tables: &[],
+};
+
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
     migrations: &[
@@ -45,6 +58,7 @@ pub(crate) const STORAGE: Storage = Storage {
             )],
         },
         DRAFTS,
+        DESIGNS,
     ],
 };
 
@@ -95,8 +109,13 @@ impl Workspace {
             }
             // Saved first: the context approved with the request names the target.
             workspace.connection.execute(
-                "INSERT INTO discussion_change_requests (request_id, baseline) VALUES (?1, ?2)",
-                params![request.request_id, serde_json::to_string(&baseline)?],
+                "INSERT INTO discussion_change_requests (request_id, baseline, instruction)
+                 VALUES (?1, ?2, ?3)",
+                params![
+                    request.request_id,
+                    serde_json::to_string(&baseline)?,
+                    instruction(&baseline.target)
+                ],
             )?;
             workspace.request_agent_in(&request)
         })
@@ -188,9 +207,20 @@ impl Workspace {
 
     /// What the Harness is told about where a requested change belongs.
     pub(crate) fn change_instruction(&self, request_id: &str) -> Result<Option<String>, Error> {
-        Ok(self
-            .change_baseline(request_id)?
-            .map(|baseline| instruction(&baseline.target)))
+        let stored: Option<Option<String>> = self
+            .connection
+            .prepare_cached(
+                "SELECT instruction FROM discussion_change_requests WHERE request_id = ?1",
+            )?
+            .query_row([request_id], |row| row.get(0))
+            .optional()?;
+        Ok(match stored {
+            Some(Some(words)) => Some(words),
+            // Made before the words were kept.
+            _ => self
+                .change_baseline(request_id)?
+                .map(|baseline| earlier_instruction(&baseline.target)),
+        })
     }
 }
 
@@ -204,20 +234,40 @@ pub(crate) fn instruction(target: &ChangeTarget) -> String {
         ChangeTarget::Artifact { id, version_id } => {
             return format!(
                 "The person asks for one revision of the Artifact `{id}`, starting from version \
-                 `{version_id}`. Read it with `ticketd artifact show {id} --version {version_id}`, \
-                 then save the complete result in this turn with `ticketd artifact revise {id} \
-                 --expect {version_id}`. Only that save answers the request, and it answers it \
-                 once. For a Design, `ticketd artifact attempt start --artifact {id} --expect \
-                 {version_id}` puts its files in your scratchpad to work on, and `ticketd artifact \
-                 attempt finish` of that attempt is the save. Keep `--expect {version_id}` even if a newer version is current: your \
-                 save is then kept aside for the person to decide. If the saved Files already \
-                 contain the change, run the same command without changing them; no version is \
-                 added. If you cannot make the change, say why and save nothing."
+                 `{version_id}`. It is saved once, in this turn.\nFor a Design: run `ticketd \
+                 design open {id}`, change the files in the folder it names, then save with \
+                 `ticketd design save {id}`. Only if that says ticketd cannot be reached, use \
+                 `ticketd artifact attempt start --artifact {id} --expect {version_id}` and \
+                 `ticketd artifact attempt finish`.\nFor any other type: read it with `ticketd \
+                 artifact show {id} --version {version_id}`, then save the complete result with \
+                 `ticketd artifact revise {id} --expect {version_id}`. Keep `--expect \
+                 {version_id}` even if a newer version is current: your save is then kept aside \
+                 for the person to decide.\nIf the saved Files already contain the change, save \
+                 without changing them; no version is added. If you cannot make the change, say \
+                 why and save nothing."
             );
         }
     };
     format!(
         "The person asks for a change.\n{place}\nticketd reads that target itself to see what \
          changed. If you cannot make all of it, say what is left."
+    )
+}
+
+/// [`instruction`] as it was for requests that did not keep their words. Never change it:
+/// such a request is compared with it word for word when it is delivered.
+fn earlier_instruction(target: &ChangeTarget) -> String {
+    let ChangeTarget::Artifact { id, version_id } = target else {
+        return instruction(target);
+    };
+    format!(
+        "The person asks for one revision of the Artifact `{id}`, starting from version \
+         `{version_id}`. Read it with `ticketd artifact show {id} --version {version_id}`, \
+         then save the complete result in this turn with `ticketd artifact revise {id} \
+         --expect {version_id}`. Only that save answers the request, and it answers it \
+         once. Keep `--expect {version_id}` even if a newer version is current: your \
+         save is then kept aside for the person to decide. If the saved Files already \
+         contain the change, run the same command without changing them; no version is \
+         added. If you cannot make the change, say why and save nothing."
     )
 }

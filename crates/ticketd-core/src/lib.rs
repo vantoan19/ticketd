@@ -54,6 +54,10 @@ pub use artifacts::{
     ArtifactViewApproval, ArtifactViewFile, ArtifactViewLink, ArtifactViewPin, ArtifactViewVersion,
     MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
+pub use artifacts::{
+    DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignSaved,
+    DesignScreenFile, DesignVersion,
+};
 pub use artifacts::{DesignCopy, DesignCopySkip, has_design_copy};
 pub use office::{
     Deck, DeckCrop, DeckFill, DeckLine, DeckParagraph, DeckPicture, DeckRun, DeckShape, DeckSlide,
