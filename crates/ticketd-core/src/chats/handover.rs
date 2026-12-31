@@ -384,6 +384,13 @@ impl Workspace {
         })
     }
 
+    pub fn chat_handover(&self, id: &str) -> Result<ChatHandover, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            read_one(connection, "id = ?1", [id])?
+                .ok_or_else(|| invalid("that handoff was not found"))
+        })
+    }
+
     pub fn open_chat_handover(&self, chat_id: &str) -> Result<Option<ChatHandover>, Error> {
         crate::read_scope::run(&self.connection, |connection| open(connection, chat_id))
     }

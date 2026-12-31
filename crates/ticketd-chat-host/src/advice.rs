@@ -38,6 +38,9 @@ struct ChatStop {
     epoch: u64,
     stopped: bool,
     advisers: Vec<Weak<ChatPromptAdmission>>,
+    /// The pending handover that holds the Chat. Its own opening request will be the
+    /// one admission let past it.
+    hold: Option<String>,
 }
 
 #[derive(Default)]
@@ -62,6 +65,35 @@ impl AdviceStops {
 
     pub(crate) fn epoch(&self, chat: &str) -> u64 {
         self.chats.get(chat).map_or(0, |state| state.epoch)
+    }
+
+    pub(crate) fn held(&self, chat: &str) -> Option<&str> {
+        self.chats.get(chat)?.hold.as_deref()
+    }
+
+    pub(crate) fn hold_unless_held(&mut self, chat: &str, handover: &str) {
+        let state = self.chats.entry(chat.to_owned()).or_default();
+        state.hold.get_or_insert_with(|| handover.to_owned());
+    }
+
+    /// Returns whether the mark changed.
+    pub(crate) fn set_hold(&mut self, chat: &str, handover: Option<String>) -> bool {
+        if handover.is_none() && !self.chats.contains_key(chat) {
+            return false;
+        }
+        let state = self.chats.entry(chat.to_owned()).or_default();
+        let changed = state.hold != handover;
+        state.hold = handover;
+        changed
+    }
+
+    pub(crate) fn replace_holds(&mut self, holds: impl Iterator<Item = (String, String)>) {
+        for state in self.chats.values_mut() {
+            state.hold = None;
+        }
+        for (chat, handover) in holds {
+            self.chats.entry(chat).or_default().hold = Some(handover);
+        }
     }
 
     fn mark(&mut self, lead: &str, persist: bool) -> (u64, Vec<String>) {
@@ -156,12 +188,24 @@ impl ChatPromptAdmission {
     pub(crate) fn check(&self) -> Result<(), crate::Refusal> {
         let mut stops = self.lifecycle.advice_stops();
         self.validate(&stops)?;
+        self.unheld(&stops)?;
         self.started(&mut stops);
         Ok(())
     }
 
+    /// A hold is checked here and not at the first byte: once a Harness's protocol
+    /// state holds a message, it goes out and its real delivery is recorded.
     pub(crate) fn before_prepare(&self) -> Result<(), crate::Refusal> {
-        self.validate(&self.lifecycle.advice_stops())
+        let stops = self.lifecycle.advice_stops();
+        self.validate(&stops)?;
+        self.unheld(&stops)
+    }
+
+    fn unheld(&self, stops: &AdviceStops) -> Result<(), crate::Refusal> {
+        match stops.held(&self.chat) {
+            Some(_) => Err(crate::Refusal::Held),
+            None => Ok(()),
+        }
     }
 
     fn validate(&self, stops: &AdviceStops) -> Result<(), crate::Refusal> {
@@ -332,6 +376,9 @@ impl AdviceCoordinator {
     /// The person resumes a lead's Chat.
     pub async fn resume(&self, lead_chat_id: &str) -> Result<(), HostError> {
         self.save_stops().await?;
+        if let Some(handover) = self.host.advice_stops().held(lead_chat_id) {
+            return Err(ticketd_core::Error::ChatHandoverPending(handover.to_owned()).into());
+        }
         let lead = lead_chat_id.to_owned();
         let inputs = self.core(move |core| core.resume_advice(&lead)).await?;
         self.host.resume_queue(lead_chat_id).await?;

@@ -20,6 +20,7 @@ mod connection;
 pub mod context;
 mod contract;
 pub mod diffstat;
+mod handover;
 mod host;
 #[cfg(test)]
 mod host_script;

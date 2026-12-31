@@ -590,6 +590,8 @@ pub enum Refusal {
     AutomationPromptNotAllowed,
     /// The Host could not read Automation ownership at the write boundary.
     AutomationPromptOwnershipUnavailable,
+    /// A pending change of who does the Chat's work holds it.
+    Held,
 }
 
 impl Refusal {
@@ -612,6 +614,7 @@ impl Refusal {
             Self::CodexAccountUnavailable => {
                 "the original Codex account must be checked in Settings"
             }
+            Self::Held => "a handoff is waiting in this Chat",
             Self::AutomationPromptNotAllowed => "the Automation no longer had confirmed ownership",
             Self::AutomationPromptOwnershipUnavailable => {
                 "ticketd could not check whether the Automation still owned this Chat"
