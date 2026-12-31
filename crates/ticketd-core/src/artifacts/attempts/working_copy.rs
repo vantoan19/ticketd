@@ -18,7 +18,7 @@ const PREFIX: &str = "design-";
 const RECORD: &str = ".copy.json";
 /// The saved contents of a file that the folder holds differently.
 const SAVED: &str = ".saved";
-const SCREEN_LIMIT: usize = 2_000;
+const FILE_LIMIT: usize = 2_000;
 /// Files whose text may name another file of the Design.
 const NAMING: [&str; 5] = ["html", "htm", "css", "js", "json"];
 /// New files of these kinds are part of the Design once a page names them.
@@ -192,9 +192,9 @@ fn scan(folder: &Path, staging: &Path, limit: u64) -> Result<Scan, Error> {
     let mut scan = Scan::default();
     let mut entries = fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(fs::DirEntry::file_name);
-    if entries.len() > SCREEN_LIMIT {
+    if entries.len() > FILE_LIMIT {
         return Err(invalid(format!(
-            "the working copy holds more than {SCREEN_LIMIT} files; remove what is not part of the Design"
+            "the working copy holds more than {FILE_LIMIT} files; remove what is not part of the Design"
         )));
     }
     for entry in entries {
@@ -421,16 +421,17 @@ impl Workspace {
         let mut scan = scan(&folder, staging.path(), self.attachment_upload_limit()?)?;
         copy.skipped = std::mem::take(&mut scan.skipped);
 
-        let changed_by_agent = |name: &str, found: &Found, kept: &Record| {
-            saved
-                .get(name)
-                .is_none_or(|member| member.sha256 != found.sha256)
-                && kept.files.get(name) != Some(&found.sha256)
+        // Only the Agent's change: not what is saved already, not what is only behind,
+        // and not a difference, which the files below report.
+        let only_the_agent_changed = |name: &str, found: &Found, kept: &Record| {
+            saved.get(name).is_some_and(|member| {
+                member.sha256 != found.sha256 && kept.files.get(name) == Some(&member.sha256)
+            })
         };
         // A new list of screens decides which files are pages.
         let mut relisted = false;
         if let Some(found) = scan.files.get(ARTIFACT_DESIGN_MEMBER)
-            && changed_by_agent(ARTIFACT_DESIGN_MEMBER, found, &kept)
+            && only_the_agent_changed(ARTIFACT_DESIGN_MEMBER, found, &kept)
         {
             let mut bytes = Vec::new();
             File::open(&found.staged)?
