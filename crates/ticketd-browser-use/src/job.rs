@@ -1813,27 +1813,31 @@ impl Room {
             new.cloned().collect()
         };
         self.blocked += blocked.len();
-        for (kind, why) in [
-            (
-                Blocked::OtherAddress,
-                "ticketd blocked requests to other addresses",
-            ),
-            (
-                Blocked::Tunnel,
-                "ticketd allows no sockets and nothing encrypted, and blocked these",
-            ),
-            (
-                Blocked::ServiceWorker,
-                "ticketd runs no service workers, and blocked the one of",
-            ),
+        for kind in [
+            Blocked::OtherAddress,
+            Blocked::Encrypted,
+            Blocked::Change,
+            Blocked::OnlyListens,
+            Blocked::NoSocket,
+            Blocked::ServiceWorker,
         ] {
-            let hosts: Vec<String> = (blocked.iter())
+            let what: Vec<String> = (blocked.iter())
                 .filter(|(it, _)| *it == kind)
-                .map(|(_, host)| short(host, 80))
+                .map(|(_, what)| short(&self.hidden(what), 80))
                 .collect();
-            if !hosts.is_empty() {
-                said.push_str(&format!("\n{why}: {}.", hosts.join(", ")));
+            if what.is_empty() {
+                continue;
             }
+            let what = what.join(", ");
+            said.push('\n');
+            said.push_str(&match kind {
+                Blocked::OtherAddress => format!("ticketd blocked requests to other addresses: {what}. The page may look different. Data from another port comes only through the site's own server."),
+                Blocked::Encrypted => format!("ticketd passes nothing encrypted on, also not to the site: {what}."),
+                Blocked::Change => format!("ticketd held back what the page wanted to change or send: {what}. Data that the page asks for in this way is missing."),
+                Blocked::OnlyListens => "The page has a live connection (WebSocket) that only listens: ticketd holds back what the page sends over it. After a change to the code, open the page again.".to_owned(),
+                Blocked::NoSocket => "The site refused the page's live connection (WebSocket), so its scripts may not run. Open the address that the site's server prints when it starts.".to_owned(),
+                Blocked::ServiceWorker => format!("ticketd runs no service workers, and blocked the one of {what}."),
+            });
         }
     }
 }

@@ -24,10 +24,16 @@ port. The driver gets one connection through a gate. The gate is open only
 while ticketd runs a step, passes on a fixed list of commands and never takes a
 second connection. The driver doesn't decide whether a step is allowed.
 
-Every request of the page goes through a proxy that knows one site, allows no
-tunnel and decides for each request whether it may change something. One call
-closes the gate and the proxy. Only then are both programs ended, each as a group of
-its own, the driver first.
+Every request of the page goes through a proxy that knows one site and decides
+for each request whether it may change something. One call closes the gate and
+the proxy. Only then are both programs ended, each as a group of its own, the
+driver first.
+
+A page may listen on a WebSocket of its own site. What it wants to say there
+stays in the proxy, also on a site where agents may change anything: nobody can
+tell what a message changes. We first allowed no sockets at all. Pages of
+Next.js then never start in development, because their server sends a part of
+the page that way.
 
 ticketd takes the pictures and sends a person's clicks and keys itself. The
 driver's stream stays off.
@@ -40,5 +46,8 @@ protocol, and each new browser version has to pass the crate's tests with the
 real programs.
 
 A site is an `http` address on this computer. A page that loads its data with
-POST stays empty while an agent may only read. A program that runs with the
+POST or over a socket stays empty while an agent may only read, and the agent is
+told so. A site that changes something on a GET, or when a socket opens, isn't
+stopped. A development server that waits for the page's word updates it only in
+part, so agents open a page again after a change to the code. A program that runs with the
 person's own rights can still read their other programs, this one included.

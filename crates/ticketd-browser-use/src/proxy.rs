@@ -1,5 +1,6 @@
-//! The only way from the agent's browser to the network: an HTTP proxy that knows one site, allows
-//! no tunnel, and decides for every request whether it may change something and whether it left.
+//! The only way from the agent's browser to the network: an HTTP proxy that knows one site, and
+//! decides for every request whether it may change something and whether it left. A tunnel leads
+//! nowhere but to a socket of the site that only listens.
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -11,16 +12,23 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use futures_util::{SinkExt, StreamExt};
 use http_body_util::{Either, Full};
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::service::service_fn;
+use hyper::upgrade::Upgraded;
 use hyper::{Method, Request, Response, StatusCode, Uri};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::{
+    Message,
+    protocol::{Role, WebSocketConfig},
+};
 use url::Url;
 
 use crate::contract;
@@ -33,6 +41,9 @@ const CHECK_AGE: Duration = Duration::from_millis(250);
 const KEPT_REFUSALS: usize = 20;
 // ponytail: a page that posts in a loop pushes out older changes. Keep a step's own if that happens.
 const KEPT_CHANGES: usize = 500;
+/// One message of a socket. A development server may send a whole module in one, and a page has nothing to say.
+const SITE_SAYS: usize = 16 * 1024 * 1024;
+const PAGE_SAYS: usize = 1024 * 1024;
 
 const RECORD: HeaderName = HeaderName::from_static("ticketd-record");
 const RECORD_VERSION: HeaderName = HeaderName::from_static("ticketd-record-version");
@@ -71,10 +82,18 @@ pub(crate) struct Change {
     pub(crate) outcome: Outcome,
 }
 
+/// What a page doesn't get, or not in full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Blocked {
     OtherAddress,
-    Tunnel,
+    /// Anything but a plain socket through a tunnel to the site itself.
+    Encrypted,
+    /// A change that ticketd didn't let go, with its method and path.
+    Change,
+    /// A socket is open, and what the page says over it stays here.
+    OnlyListens,
+    /// The site itself refused a socket.
+    NoSocket,
     ServiceWorker,
 }
 
@@ -84,7 +103,7 @@ pub(crate) struct Report {
     /// The changing requests, oldest first.
     pub(crate) changes: VecDeque<Change>,
     pub(crate) last: u64,
-    /// The first ones of each kind with the host they were for, each once.
+    /// The first ones of each kind with what they were for, mostly a host. Each once.
     pub(crate) refused: Vec<(Blocked, String)>,
     pub(crate) refused_count: u64,
     /// Anything but `Same` means a request found another program, and sent nothing.
@@ -218,9 +237,44 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
             let _ = hyper::server::conn::http1::Builder::new()
                 .max_buf_size(HEAD_LIMIT)
                 .serve_connection(TokioIo::new(stream), service)
+                .with_upgrades()
                 .await;
         });
     }
+}
+
+/// Passes on what the site says over a socket. What the page says stays here.
+async fn listen(page: Upgraded, site: Upgraded) {
+    let speaks = |stream, role, most| {
+        let limits = WebSocketConfig::default()
+            .read_buffer_size(16 * 1024)
+            .max_message_size(Some(most))
+            .max_frame_size(Some(most));
+        WebSocketStream::from_raw_socket(TokioIo::new(stream), role, Some(limits))
+    };
+    let mut page = speaks(page, Role::Server, PAGE_SAYS).await;
+    let mut site = speaks(site, Role::Client, SITE_SAYS).await;
+    let why = loop {
+        tokio::select! {
+            // It answers the site's pings by itself.
+            message = site.next() => match message {
+                Some(Ok(message @ (Message::Text(_) | Message::Binary(_)))) => {
+                    if page.send(message).await.is_err() {
+                        break None;
+                    }
+                }
+                Some(Ok(Message::Close(why))) => break why,
+                Some(Ok(_)) => {}
+                Some(Err(_)) | None => break None,
+            },
+            message = page.next() => match message {
+                Some(Ok(Message::Close(_)) | Err(_)) | None => break None,
+                Some(Ok(_)) => {}
+            },
+        }
+    };
+    // The site hears no code and no words that the page closed with.
+    let _ = tokio::join!(page.close(why), site.close(None));
 }
 
 /// A change that may go.
@@ -245,11 +299,16 @@ impl Shared {
     }
 
     async fn handle(self: Arc<Self>, mut request: Request<Incoming>) -> Response<Body> {
+        let site = self.server.site();
         if request.method() == Method::CONNECT {
             let host = request.uri().to_string();
-            return self.refuse(Blocked::Tunnel, host);
+            if !Url::parse(&format!("http://{host}")).is_ok_and(|url| site.covers(&url)) {
+                return self.refuse(Blocked::OtherAddress, host);
+            }
+            let shared = Arc::clone(&self);
+            self.spawn(async move { shared.tunnel(request).await });
+            return own(StatusCode::OK, "");
         }
-        let site = self.server.site();
         let url = Url::parse(&request.uri().to_string()).ok();
         let Some(url) = url.as_ref().filter(|url| site.covers(url)) else {
             let host = url
@@ -274,10 +333,7 @@ impl Shared {
             );
         };
         *request.uri_mut() = uri;
-        strip(request.headers_mut());
-        let headers = request.headers_mut();
-        headers.insert(header::HOST, host);
-        headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
+        self.address_to_site(request.headers_mut(), host, "close");
 
         if matches!(
             *request.method(),
@@ -292,6 +348,81 @@ impl Shared {
                 .insert(header::CONNECTION, HeaderValue::from_static("close"));
             response
         }
+    }
+
+    /// Leaves only what may reach the site, over a connection of its own.
+    fn address_to_site(
+        &self,
+        headers: &mut HeaderMap,
+        host: HeaderValue,
+        connection: &'static str,
+    ) {
+        strip(headers);
+        headers.insert(header::HOST, host);
+        headers.insert(header::CONNECTION, HeaderValue::from_static(connection));
+    }
+
+    /// What Chromium puts into a tunnel to the site. Anything but the handshake of a plain socket is refused.
+    async fn tunnel(self: Arc<Self>, request: Request<Incoming>) {
+        let Ok(stream) = hyper::upgrade::on(request).await else {
+            return;
+        };
+        let service = service_fn(|request| {
+            let shared = Arc::clone(&self);
+            async move { Ok::<_, Infallible>(shared.socket(request).await) }
+        });
+        let served = hyper::server::conn::http1::Builder::new()
+            .max_buf_size(HEAD_LIMIT)
+            .serve_connection(stream, service)
+            .with_upgrades()
+            .await;
+        if served.is_err_and(|error| error.is_parse()) {
+            // No HTTP at all, so it was encrypted.
+            self.note(
+                Blocked::Encrypted,
+                self.server.site().authority().to_owned(),
+            );
+        }
+    }
+
+    /// The handshake goes on to the site like a request that reads. Afterwards the page only listens.
+    async fn socket(self: Arc<Self>, mut request: Request<Incoming>) -> Response<Body> {
+        let site = self.server.site().authority();
+        let upgrades = (request.headers().get(header::UPGRADE))
+            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"websocket"));
+        let Some(host) = HeaderValue::from_str(site)
+            .ok()
+            .filter(|_| upgrades && request.method() == Method::GET)
+        else {
+            return self.refuse(Blocked::Encrypted, site.to_owned());
+        };
+        let page = hyper::upgrade::on(&mut request);
+        let headers = request.headers_mut();
+        self.address_to_site(headers, host, "upgrade");
+        headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+        // Compressed words can't be read here.
+        headers.remove(header::SEC_WEBSOCKET_EXTENSIONS);
+        let answer = self.send(request, None).await;
+        let Some(mut response) =
+            (answer.ok()).filter(|it| it.status() == StatusCode::SWITCHING_PROTOCOLS)
+        else {
+            self.note(Blocked::NoSocket, site.to_owned());
+            return own(
+                StatusCode::BAD_GATEWAY,
+                "ticketd: the site refused the socket",
+            );
+        };
+        self.note(Blocked::OnlyListens, site.to_owned());
+        let site = hyper::upgrade::on(&mut response);
+        self.spawn(async move {
+            if let (Ok(page), Ok(site)) = tokio::join!(page, site) {
+                listen(page, site).await;
+            }
+        });
+        let headers = response.headers_mut();
+        headers.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
+        headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+        response.map(Either::Left)
     }
 
     async fn read(self: &Arc<Self>, request: Request<Incoming>) -> Response<Body> {
@@ -437,7 +568,11 @@ impl Shared {
     async fn change(self: &Arc<Self>, mut request: Request<Incoming>) -> Response<Body> {
         let admitted = match self.admit(request.headers_mut()) {
             Ok(admitted) => admitted,
-            Err(why) => return own(StatusCode::FORBIDDEN, why),
+            Err(why) => {
+                let change = format!("{} {}", request.method(), request.uri().path());
+                self.note(Blocked::Change, change);
+                return own(StatusCode::FORBIDDEN, why);
+            }
         };
         // A task of its own: what happens to the save is noted even when the page stops waiting.
         let (answer, answered) = oneshot::channel();
@@ -496,7 +631,7 @@ impl Shared {
             .map_err(drop)?;
         self.spawn(async move {
             // Its errors reach the request or the body that is being read.
-            let _ = connection.await;
+            let _ = connection.with_upgrades().await;
         });
         let mut response = sender.send_request(request).await.map_err(drop)?;
         let version = response.headers().get(RECORD_VERSION).cloned();
@@ -542,20 +677,24 @@ impl Shared {
         still
     }
 
-    fn refuse(&self, kind: Blocked, host: String) -> Response<Body> {
+    fn refuse(&self, kind: Blocked, what: String) -> Response<Body> {
+        self.note(kind, what);
+        own(StatusCode::FORBIDDEN, "ticketd: this address isn't allowed")
+    }
+
+    fn note(&self, kind: Blocked, what: String) {
         // Only a new entry wakes whoever watches: a page can ask a thousand times.
         self.report.send_if_modified(|report| {
             report.refused_count += 1;
             let of_this_kind = report.refused.iter().filter(|(it, _)| *it == kind);
-            let new = !host.is_empty()
+            let new = !what.is_empty()
                 && of_this_kind.clone().count() < KEPT_REFUSALS
-                && of_this_kind.clone().all(|(_, known)| *known != host);
+                && of_this_kind.clone().all(|(_, known)| *known != what);
             if new {
-                report.refused.push((kind, host));
+                report.refused.push((kind, what));
             }
             new
         });
-        own(StatusCode::FORBIDDEN, "ticketd: this address isn't allowed")
     }
 }
 
@@ -664,8 +803,9 @@ mod tests {
 
     use http_body_util::BodyExt;
     use hyper::client::conn::http1::SendRequest;
-    use tokio::io::AsyncReadExt;
-    use tokio::sync::Notify;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::sync::{Notify, mpsc};
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
     use super::*;
     use crate::site::Site;
@@ -872,7 +1012,7 @@ mod tests {
             StatusCode::FORBIDDEN
         );
         for _ in 0..20 {
-            let tunnel = request("CONNECT", &format!("127.0.0.1:{port}"), &[]);
+            let tunnel = request("CONNECT", "sealed.invalid:443", &[]);
             let mut browser = self::browser(&job.proxy).await;
             let response = browser.send_request(tunnel).await.unwrap();
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
@@ -885,7 +1025,10 @@ mod tests {
             (Blocked::OtherAddress, "127.0.0.1:1".into())
         );
         assert_eq!(report.refused[4].0, Blocked::ServiceWorker);
-        assert_eq!(report.refused[5].0, Blocked::Tunnel);
+        assert_eq!(
+            report.refused[5],
+            (Blocked::OtherAddress, "sealed.invalid:443".into())
+        );
         for number in 0..40 {
             let address = format!("http://made-up-{number}.invalid/");
             let other = request("GET", &address, &[]);
@@ -894,7 +1037,7 @@ mod tests {
         }
         let report = job.proxy.report().borrow().clone();
         // Twenty other addresses at most, and the other kinds beside them.
-        assert_eq!((report.refused.len(), report.refused_count), (22, 67));
+        assert_eq!((report.refused.len(), report.refused_count), (21, 67));
         assert_eq!(job.seen.lines(), ["GET /"]);
 
         // hyper stops reading at the limit, give or take one read.
@@ -909,6 +1052,123 @@ mod tests {
             );
         }
         assert_eq!(job.seen.lines(), ["GET /"]);
+    }
+
+    /// A tunnel to `address`, as Chromium opens one for a socket.
+    async fn tunnel(proxy: &Proxy, address: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(proxy.address()).await.unwrap();
+        let ask = format!("CONNECT {address} HTTP/1.1\r\nhost: {address}\r\n\r\n");
+        stream.write_all(ask.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        while !answer.ends_with(b"\r\n\r\n") {
+            answer.push(stream.read_u8().await.unwrap());
+        }
+        assert!(answer.starts_with(b"HTTP/1.1 200 "));
+        stream
+    }
+
+    #[tokio::test]
+    async fn a_socket_of_the_site_only_listens_and_ends_with_the_job() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let server = find(listener.local_addr().unwrap().port());
+        let (told, mut heard) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                socket.send(Message::text("Saved by Mara")).await.unwrap();
+                // As webpack's server does, which drops whoever doesn't answer.
+                for number in ["1", "2"] {
+                    socket.send(Message::Ping(number.into())).await.unwrap();
+                    let answer = socket.next().await.unwrap().unwrap();
+                    assert_eq!(answer, Message::Pong(number.into()));
+                }
+                // A whole module in one message.
+                let module = "x".repeat(2 * PAGE_SAYS);
+                socket.send(Message::text(module)).await.unwrap();
+                while let Some(Ok(message)) = socket.next().await {
+                    told.send(message).unwrap();
+                }
+                told.send(Message::text("(gone)")).unwrap();
+            }
+        });
+        let proxy = Proxy::start(server).await.unwrap();
+        // Also when everything may be changed: nobody could tell what a message changes.
+        proxy.allow(Writes::Anything);
+        let open = async || {
+            let stream = tunnel(&proxy, &address).await;
+            let request = format!("ws://{address}/live");
+            let (mut page, _) = tokio_tungstenite::client_async(request, stream)
+                .await
+                .unwrap();
+            for size in ["Saved by Mara".len(), 2 * PAGE_SAYS] {
+                assert_eq!(page.next().await.unwrap().unwrap().len(), size);
+            }
+            page
+        };
+
+        let mut page = open().await;
+        page.send(Message::text("save this")).await.unwrap();
+        page.send(Message::binary(b"and this".to_vec()))
+            .await
+            .unwrap();
+        let why = CloseFrame {
+            code: 4001.into(),
+            reason: "and this too".into(),
+        };
+        page.close(Some(why)).await.unwrap();
+        // More than a page may say at once ends its socket.
+        let mut flooding = open().await;
+        let _ = flooding
+            .send(Message::text("x".repeat(2 * PAGE_SAYS)))
+            .await;
+        for _ in 0..2 {
+            assert_eq!(heard.recv().await, Some(Message::Close(None)));
+            assert_eq!(heard.recv().await, Some(Message::text("(gone)")));
+        }
+        let report = proxy.report().borrow().clone();
+        assert_eq!(report.refused, [(Blocked::OnlyListens, address.clone())]);
+
+        let mut page = open().await;
+        proxy.cut();
+        let gone = tokio::time::timeout(Duration::from_millis(100), async {
+            (heard.recv().await, page.next().await)
+        });
+        let (site, page) = gone.await.unwrap();
+        assert_eq!(site, Some(Message::text("(gone)")));
+        assert!(page.is_none_or(|message| message.is_err()));
+    }
+
+    #[tokio::test]
+    async fn a_tunnel_carries_nothing_but_a_socket_that_the_site_wants() {
+        let job = job(Writes::Anything).await;
+        let address = job.origin.trim_start_matches("http://");
+        for asked in [
+            "GET /a HTTP/1.1\r\nhost: x\r\n\r\n",
+            "POST /a HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\ncontent-length: 0\r\n\r\n",
+            // The first bytes of something encrypted.
+            "\u{16}\u{3}\u{1}\u{2}\u{0}\u{1}\u{0}",
+        ] {
+            let mut stream = tunnel(&job.proxy, address).await;
+            stream.write_all(asked.as_bytes()).await.unwrap();
+            let mut answer = [0; 12];
+            stream.read_exact(&mut answer).await.unwrap();
+            assert!(answer.starts_with(b"HTTP/1.1 40"), "{asked:?}");
+        }
+        assert_eq!(job.seen.lines(), [""; 0]);
+        let report = job.proxy.report().borrow().clone();
+        assert_eq!(report.refused, [(Blocked::Encrypted, address.to_owned())]);
+        assert_eq!(report.refused_count, 3);
+
+        let stream = tunnel(&job.proxy, address).await;
+        let refused = tokio_tungstenite::client_async(format!("ws://{address}/live"), stream).await;
+        assert!(refused.is_err());
+        assert_eq!(job.seen.lines(), ["GET /live"]);
+        let report = job.proxy.report().borrow().clone();
+        assert_eq!(
+            report.refused[1..],
+            [(Blocked::NoSocket, address.to_owned())]
+        );
     }
 
     #[tokio::test]
@@ -933,6 +1193,9 @@ mod tests {
         }
         assert_eq!(job.seen.lines(), ["GET /a", "HEAD /a", "OPTIONS /a"]);
         assert_eq!(job.outcomes(), [Outcome::Refused; 4]);
+        let held_back = job.proxy.report().borrow().refused.clone();
+        assert_eq!(held_back.len(), 4);
+        assert_eq!(held_back[0], (Blocked::Change, "POST /a".into()));
         let read = job.seen.headers("GET /a");
         assert_eq!(read["host"], job.origin.trim_start_matches("http://"));
         assert_eq!(read["x-kept"], "1");

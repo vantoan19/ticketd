@@ -116,6 +116,11 @@ const POLLING: &str = r#"<!doctype html><title>Polling</title><h1>Polling</h1>
 const SAVING: &str = r#"<!doctype html><title>Saving</title><h1>Saving</h1><img src="/never">
 <script>fetch("/armed"); setTimeout(() => fetch("/saved", { method: "POST" }), 200);</script>"#;
 
+/// Loads its data with POST.
+const QUERY: &str = r#"<!doctype html><title>Query</title><p id="said">Loading</p>
+<script>fetch("/graphql?token=made-up-token", { method: "POST" })
+  .then((answer) => { said.textContent = answer.ok ? "Loaded" : "No data"; });</script>"#;
+
 /// A small site. It keeps the first line of every request.
 struct Site {
     origin: String,
@@ -152,6 +157,7 @@ impl Site {
                             ("200 OK", "application/json", CONTRACT)
                         }
                         "/issues/42" => ("200 OK", "text/html", ISSUE),
+                        "/query" => ("200 OK", "text/html", QUERY),
                         "/issues/43" => ("200 OK", "text/html", OTHER_ISSUE),
                         "/polling" => ("200 OK", "text/html", POLLING),
                         "/saving" => ("200 OK", "text/html", SAVING),
@@ -1777,6 +1783,28 @@ async fn a_person_can_save_nothing_where_the_site_has_no_ticketd_file() {
     desk.jobs.control(id, Control::TakeOver).await.unwrap();
     desk.see(|view| view.holder == Holder::Person && view.read_only)
         .await;
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn an_agent_hears_why_a_page_that_loads_with_post_stays_empty() {
+    let programs = programs();
+    let desk = Desk::new(Some(programs)).await;
+    desk.site.bare.store(true, Ordering::Relaxed);
+    let agent = Agent::new("chat", 1);
+    let open = desk.ask(&agent, desk.open("/query")).await;
+    let wait = BrowserAction::Wait {
+        expect: Some("No data".to_owned()),
+        seconds: 5,
+    };
+    let waited = desk.ask(&agent, wait).await;
+    assert_eq!(waited.code, None);
+    let told = [open.text, waited.text].concat();
+    assert!(
+        told.contains("wanted to change or send: POST /graphql."),
+        "{told}"
+    );
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 

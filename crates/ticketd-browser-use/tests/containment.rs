@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures_util::{SinkExt, StreamExt};
 use ticketd_browser_use::{
     Allowed, AllowedSite, Answer, Asker, BrowserJobs, Control, Ended, Holder, Input, May,
     MouseAction, MouseButton, Refused, Setup, Source, Verdict, Which, Who,
@@ -19,9 +20,10 @@ use ticketd_browser_use::{
 use ticketd_core::browser_use::{BrowserAction, Reference};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, UdpSocket},
+    net::{TcpListener, TcpStream, UdpSocket},
     sync::watch,
 };
+use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
 /// One Chat whose Turn never ends.
@@ -275,6 +277,7 @@ quietly(() => new WebSocket(`ws://${other}/socket`));
 quietly(() => new WebSocket(`ws://127.0.0.1:SITE/socket-to-the-site`));
 quietly(() => new WebSocket(`wss://${other}/sealed-socket`));
 quietly(() => fetch(`https://${other}/sealed`));
+quietly(() => fetch("https://127.0.0.1:SITE/sealed-to-the-site"));
 quietly(() => new WebTransport(`https://127.0.0.1:UDP/transport`).ready);
 // Other spellings of this computer. The last ones are other addresses with the site's own port.
 for (const address of ["localhost:OTHER", "127.0.0.2:OTHER", "[::1]:OTHER", "0.0.0.0:OTHER", "2130706433:OTHER",
@@ -437,7 +440,8 @@ async fn a_page_reaches_its_site_and_nothing_else() {
     let said = format!("{}\n{}", open.text, after.text);
     for reason in [
         "other addresses: ",
-        "no sockets and nothing encrypted",
+        "nothing encrypted on, also not to the site",
+        "The site refused the page's live connection",
         "no service workers",
     ] {
         assert!(said.contains(reason), "{reason}");
@@ -933,10 +937,7 @@ async fn a_redirect_a_frame_and_a_socket_that_leave_are_each_named() {
             "requests to other addresses: redirected.invalid",
         ),
         ("/frame", "requests to other addresses: framed.invalid"),
-        (
-            "/socket",
-            "no sockets and nothing encrypted, and blocked these: socket.invalid",
-        ),
+        ("/socket", "requests to other addresses: socket.invalid"),
     ] {
         let open = desk.open(path).await;
         // A page may try only after it has loaded.
@@ -951,4 +952,88 @@ async fn a_redirect_a_frame_and_a_socket_that_leave_are_each_named() {
         assert!(said.contains(told), "{path}: {said}");
     }
     desk.quit().await;
+}
+
+/// Lives from what its site says, over a socket that it also wants to talk on, and as a stream of events.
+const LIVE: &str = r#"<!doctype html><title>Live</title><p id="said"></p><p id="streamed"></p><script>
+const socket = new WebSocket(`ws://${location.host}/live`);
+socket.onmessage = (message) => { said.textContent = message.data; socket.send("save this"); };
+new EventSource("/events").onmessage = (message) => { streamed.textContent = message.data; };
+</script>"#;
+
+/// The site of [`LIVE`]. `heard` gets what the page said over the socket.
+async fn live(mut stream: TcpStream, heard: Heard) {
+    let mut head = [0; 4096];
+    let size = stream.peek(&mut head).await.unwrap_or(0);
+    let wants = |path: &str| head[..size].starts_with(format!("GET {path} ").as_bytes());
+    if wants("/live") {
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        for number in 1..=9 {
+            let news = Message::text(format!("News {number}"));
+            socket.send(news).await.unwrap();
+            // As development servers do, which drop a page that doesn't answer.
+            socket.send(Message::Ping("".into())).await.unwrap();
+            while let Some(Ok(message)) = socket.next().await {
+                if matches!(message, Message::Pong(_)) {
+                    break;
+                }
+                heard.lock().unwrap().push(message.to_string());
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        while let Some(Ok(message)) = socket.next().await {
+            heard.lock().unwrap().push(message.to_string());
+        }
+    } else if wants("/events") {
+        let start = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n";
+        let _ = stream.write_all(start.as_bytes()).await;
+        for number in 1..=3 {
+            let event = format!("data: Event {number}\n\n");
+            let _ = stream.write_all(event.as_bytes()).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        while stream.read(&mut head).await.is_ok_and(|size| size > 0) {}
+    } else {
+        let (status, body) = if wants("/") {
+            ("200 OK", LIVE)
+        } else {
+            ("404 Not Found", "")
+        };
+        let size = body.len();
+        let answer = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: text/html\r\nconnection: close\r\ncontent-length: {size}\r\n\r\n{body}"
+        );
+        let _ = stream.read(&mut head).await;
+        let _ = stream.write_all(answer.as_bytes()).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_page_hears_its_site_over_a_socket_and_the_site_hears_nothing() {
+    let programs = programs();
+    let site = listener().await;
+    let origin = format!("http://{}", site.local_addr().unwrap());
+    let heard = Heard::default();
+    let hears = Arc::clone(&heard);
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = site.accept().await {
+            tokio::spawn(live(stream, Arc::clone(&hears)));
+        }
+    });
+    let desk = Desk::new(programs, origin, None);
+    let open = desk.open("/").await;
+    let last = BrowserAction::Wait {
+        expect: Some("News 9".to_owned()),
+        seconds: 15,
+    };
+    let waited = desk.ask(last).await;
+    assert_eq!(waited.code, None);
+    let now = desk.look().await;
+    assert!(now.text.contains("News 9") && now.text.contains("Event 3"));
+    // Told once, not at each look.
+    let told = [open.text, waited.text, now.text].concat();
+    assert_eq!(told.matches("only listens").count(), 1);
+    desk.quit().await;
+    assert_eq!(*heard.lock().unwrap(), Vec::<String>::new());
 }

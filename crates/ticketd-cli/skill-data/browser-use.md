@@ -24,6 +24,7 @@ couldn't check.
    `snapshot e3` shows that part, `snapshot --find "Save"` only the lines with
    those words. Use only references from the latest look.
 4. When something comes late: `ticketd browser wait --expect "Ready" --seconds 15`.
+   After a change to the code, open the page again: it may update only in part.
 5. When looks matter, take a picture.
 6. `ticketd browser close` when done.
 
