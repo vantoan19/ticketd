@@ -372,6 +372,66 @@ impl Desk {
     }
 }
 
+/// Stops the browser's processes where they are, so that it answers nothing. Their end still works.
+#[cfg(windows)]
+fn hang(folder: &std::path::Path) {
+    let mut system = sysinfo::System::new().unwrap();
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always),
+    );
+    let folder = folder.file_name().unwrap().to_str().unwrap();
+    let ids: Vec<String> = system
+        .processes()
+        .values()
+        .filter(|process| {
+            process.name().to_string_lossy().starts_with("chrome")
+                && process
+                    .cmd()
+                    .iter()
+                    .any(|word| word.to_string_lossy().contains(folder))
+        })
+        .map(|process| process.pid().to_string())
+        .collect();
+    assert!(!ids.is_empty());
+    let script = format!(
+        "$n = Add-Type -PassThru -Name N -Namespace T -MemberDefinition \
+         '[DllImport(\"ntdll.dll\")] public static extern int NtSuspendProcess(IntPtr h);'; \
+         Get-Process -Id {} -ErrorAction SilentlyContinue | \
+         ForEach-Object {{ [void]$n::NtSuspendProcess($_.Handle) }}",
+        ids.join(",")
+    );
+    let done = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .status()
+        .unwrap();
+    assert!(done.success());
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_picture_stays_lost_while_nobody_watches() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/touch")).await;
+    let id = desk.see(|view| view.live).await.id;
+    let watching = desk.jobs.pictures(id).unwrap();
+    let job = std::fs::read_dir(desk.folder.path()).unwrap().next();
+    hang(&job.unwrap().unwrap().path());
+    let mut views = desk.jobs.browsers();
+    let lost = views.wait_for(|views| views.iter().any(|view| !view.live));
+    let lost = tokio::time::timeout(Duration::from_secs(20), lost).await;
+    drop(lost.unwrap().unwrap());
+
+    drop(watching);
+    // Longer than the wait between two looks at the browser.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(!desk.views()[0].live);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
 fn snapshot(find: Option<&str>) -> BrowserAction {
     BrowserAction::Snapshot {
         part: None,
@@ -643,7 +703,17 @@ async fn a_new_title_is_shown_while_a_person_holds_the_page() {
     let _watching = desk.jobs.pictures(id).unwrap();
     desk.jobs.control(id, Control::TakeOver).await.unwrap();
     desk.see(|view| view.title == "After").await;
-    desk.jobs.end(Which::All, Ended::Quitting).await;
+    let end = desk.jobs.end(Which::All, Ended::Quitting);
+    tokio::pin!(end);
+    // Polled once: the access is gone, the job is still being cleared away.
+    tokio::select! {
+        biased;
+        () = &mut end => {}
+        () = std::future::ready(()) => {}
+    }
+    // What the pointer sends then is late, not a failure to tell the person about.
+    assert_eq!(desk.click(id, 2, 0.5).unwrap_err().code, "not_yours");
+    end.await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

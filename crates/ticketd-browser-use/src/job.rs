@@ -427,7 +427,8 @@ impl Job {
     /// comes late counts.
     pub(crate) fn input(&self, number: u64, input: &Input) -> Result<(), Refused> {
         let mut state = self.state();
-        if !state.holding.accepts_input(number, Instant::now()) {
+        // What comes after the end is late, not a failure to tell the person about.
+        if self.is_over() || !state.holding.accepts_input(number, Instant::now()) {
             return Err(Refused::new(
                 "not_yours",
                 "You don't have control of this page.",
@@ -771,8 +772,12 @@ impl Job {
                 }
                 let watched = job.pictures.receiver_count() > 0;
                 let asked = line.call(None, "Browser.getVersion", json!({}));
-                let live =
-                    !watched || matches!(tokio::time::timeout(NO_ANSWER, asked).await, Ok(Ok(_)));
+                // Nobody watches, so nothing is asked and what was known stays.
+                let live = if watched {
+                    matches!(tokio::time::timeout(NO_ANSWER, asked).await, Ok(Ok(_)))
+                } else {
+                    job.state().view.live
+                };
                 let page = job.state().ways.as_ref().map(|ways| ways.page.clone());
                 if let Some(page) = page.filter(|_| watched && live) {
                     // Nobody else asks for a new title while a person holds the page.
@@ -784,7 +789,8 @@ impl Job {
                     if let Some(ways) = &job.state().ways {
                         // Off takes the last picture away, on brings a fresh one.
                         ways.page.take_pictures(false);
-                        ways.page.take_pictures(live);
+                        ways.page
+                            .take_pictures(live && job.pictures.receiver_count() > 0);
                     }
                 }
             }
