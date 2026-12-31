@@ -90,6 +90,15 @@ impl Queue {
         self.waiting.pop()
     }
 
+    /// The number of the window to open beside window `number`, when one would help.
+    /// It is the other of the two, since window `number` still has its label.
+    fn second_window(&mut self, number: usize, took: Duration) -> Option<usize> {
+        let helps =
+            self.windows == 1 && self.waiting.len() > SECOND_WINDOW_QUEUE && took > SLOW_PICTURE;
+        self.windows += usize::from(helps);
+        helps.then_some(1 - number)
+    }
+
     fn answer(&mut self, job: &Job, picture: &DesignPicture) {
         let id = (job.version.clone(), job.key.clone());
         if let Some(at) = self.asked.iter().position(|(asked, _)| *asked == id) {
@@ -310,22 +319,21 @@ async fn draw(app: AppHandle, number: usize) {
         let second = {
             let mut queue = pictures.queue();
             queue.answer(&job, &picture);
-            let second = queue.windows == 1
-                && queue.waiting.len() > SECOND_WINDOW_QUEUE
-                && started.elapsed() > SLOW_PICTURE;
-            queue.windows += usize::from(second);
-            second
+            queue.second_window(number, started.elapsed())
         };
-        if second {
-            tauri::async_runtime::spawn(draw_second(app.clone()));
+        if let Some(number) = second {
+            tauri::async_runtime::spawn(draw_second(app.clone(), number));
         }
     }
     close(&pictures.previews, versions);
 }
 
 /// `draw` cannot spawn itself: its future would contain its own type.
-fn draw_second(app: AppHandle) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
-    Box::pin(draw(app, 1))
+fn draw_second(
+    app: AppHandle,
+    number: usize,
+) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+    Box::pin(draw(app, number))
 }
 
 fn close(
@@ -452,6 +460,24 @@ mod tests {
         assert!(!crate::command_dispatch::is_trusted_ipc_webview(
             "design-pictures-0"
         ));
+    }
+
+    #[test]
+    fn a_second_window_never_takes_the_number_of_the_one_still_open() {
+        let slow = SLOW_PICTURE * 2;
+        // The first window has closed and the one opened beside it is left.
+        for open in [0, 1] {
+            let mut queue = Queue {
+                windows: 1,
+                ..Queue::default()
+            };
+            for screen in 0..=SECOND_WINDOW_QUEUE {
+                queue.ask(wanted(&screen.to_string()), oneshot::channel().0);
+            }
+            assert_eq!(queue.second_window(open, slow), Some(1 - open));
+            // There are never more than two.
+            assert_eq!(queue.second_window(open, slow), None);
+        }
     }
 
     #[test]
