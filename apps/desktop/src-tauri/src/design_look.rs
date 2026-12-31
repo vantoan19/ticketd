@@ -132,7 +132,13 @@ impl Looker {
             })
             .await?
         };
-        if plan.screens.is_empty() {
+        let Some(camera) = &self.camera else {
+            return Ok(DesignLooked::without_pictures(
+                plan,
+                "this computer cannot draw them.",
+            ));
+        };
+        let Some(pages) = plan.pages.clone().filter(|_| !plan.screens.is_empty()) else {
             return Ok(DesignLooked {
                 artifact_id: plan.artifact_id,
                 screens: Vec::new(),
@@ -140,12 +146,6 @@ impl Looker {
                 next: Vec::new(),
                 note: plan.note,
             });
-        }
-        let (Some(camera), Some(pages)) = (&self.camera, plan.pages.clone()) else {
-            return Ok(DesignLooked::without_pictures(
-                plan,
-                "this computer cannot draw them.",
-            ));
         };
         let (preview, pages) = self
             .open_pages(&open_workspace, &plan.artifact_id, pages)
