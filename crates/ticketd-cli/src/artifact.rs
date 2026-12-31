@@ -12,6 +12,10 @@ use ticketd_core::{
 
 pub(crate) type Failure = Box<dyn std::error::Error>;
 
+/// Ends the help of the commands that make or change a Design.
+pub(crate) const DESIGN_GUIDE_HINT: &str =
+    "Before you make or change a Design, read `ticketd skills get design`.";
+
 #[derive(Clone, Copy, ValueEnum)]
 pub enum TypeArg {
     Design,
@@ -191,6 +195,7 @@ pub enum ArtifactCommand {
         artifact_type: Option<TypeArg>,
     },
     /// Save a new Artifact: one complete, immutable first version of one or more Files
+    #[command(after_help = DESIGN_GUIDE_HINT)]
     Save {
         #[arg(long)]
         title: String,
@@ -227,6 +232,7 @@ pub enum ArtifactCommand {
     /// changes to the expected version with --add, --replace, --remove, --role or
     /// --primary. If another save became current first, yours is kept as a non-current
     /// version and the command exits with an error
+    #[command(after_help = DESIGN_GUIDE_HINT)]
     Revise {
         id: String,
         /// The version ID your change started from
@@ -294,6 +300,7 @@ pub enum ArtifactCommand {
     },
     /// Check again that every exact member of a version is available, naming the
     /// missing ones. It changes nothing, so use it to retry after restoring contents
+    #[command(after_help = DESIGN_GUIDE_HINT)]
     Check {
         id: String,
         /// A version ID
@@ -320,6 +327,7 @@ pub enum ArtifactCommand {
     #[command(flatten)]
     Cleanup(crate::artifact_cleanup::CleanupCommand),
     /// Hand a version over part by part, so people can follow it while it is written
+    #[command(after_help = DESIGN_GUIDE_HINT)]
     Attempt {
         #[command(subcommand)]
         command: crate::artifact_attempt::AttemptCommand,
