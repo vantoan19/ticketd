@@ -192,6 +192,8 @@ struct Room {
     driver: Option<(Arc<Gate>, AgentBrowser, u64)>,
     /// The latest look. Only its references may be used.
     look: Outline,
+    /// The latest look was held back, so it has no references.
+    unchecked: bool,
     /// How many were told to the agent.
     looks: u32,
     /// When the request that is being handled came to its turn.
@@ -734,6 +736,7 @@ impl Job {
             browser,
             driver: None,
             look: Outline::default(),
+            unchecked: false,
             looks: 0,
             asked: Instant::now(),
             taken: 0,
@@ -983,6 +986,7 @@ impl Job {
             }
             room.numbers.forget();
             room.look = Outline::default();
+            room.unchecked = false;
         }
     }
 }
@@ -1622,7 +1626,13 @@ impl Room {
                 format!("{part} isn't on the page any more. Look at the whole page again."),
             )
         };
-        let control = self.look.control(part).ok_or_else(gone)?;
+        let control = self.look.control(part).ok_or_else(|| {
+            if self.unchecked {
+                Refused::new("held_back", format!("Nothing was pictured. {HELD_BACK}"))
+            } else {
+                gone()
+            }
+        })?;
         // The driver measures from the frame's own corner.
         if self.look.in_frame(part) {
             return Err(Refused::new(
@@ -1709,6 +1719,7 @@ impl Room {
         job.unsure.store(false, Ordering::Relaxed);
         let Seen { address, title, .. } = self.page.seen().borrow().clone();
         // Its references must not work when nobody could see them.
+        self.unchecked = held_back;
         self.look = if held_back {
             Outline::default()
         } else {
@@ -1911,9 +1922,12 @@ impl Room {
     }
 }
 
+const HELD_BACK: &str = "ticketd could not check every part of this page for passwords, so it shows nothing of it. Look again in a moment. If it stays like this, tell the person.";
+
 /// The answer when a part of the page could not be checked for passwords: nothing of the page.
 fn held_back(mut said: String) -> Told {
-    said.push_str("\nticketd could not check every part of this page for passwords, so it shows nothing of it. Look again in a moment. If it stays like this, tell the person.");
+    said.push('\n');
+    said.push_str(HELD_BACK);
     Told {
         code: Some("held_back"),
         said,

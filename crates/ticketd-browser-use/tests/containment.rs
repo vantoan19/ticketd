@@ -1132,5 +1132,15 @@ async fn a_part_of_a_page_that_is_held_back_is_held_back_too() {
         find: None,
     };
     assert_eq!(desk.ask(part).await.code, Some("held_back"));
+    // A picture of a control says the same: the reference isn't old, and looking again wouldn't help.
+    desk._allowed
+        .send_modify(|allowed| allowed.sites[0].pictures = true);
+    let picture = BrowserAction::Screenshot {
+        part: Some("e1".parse().unwrap()),
+        scale: 1,
+    };
+    let picture = desk.ask(picture).await;
+    assert_eq!(picture.code, Some("held_back"), "{}", picture.text);
+    assert!(picture.text.contains("for passwords"), "{}", picture.text);
     desk.quit().await;
 }
