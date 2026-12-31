@@ -4257,6 +4257,7 @@ pub(crate) fn delete_where(
         "chat_artifact_versions",
         "chat_changes",
         "chat_context_receipts",
+        "chat_handover_briefs",
         "chat_handovers",
         "chat_agent_requests",
         "chat_input_notes",

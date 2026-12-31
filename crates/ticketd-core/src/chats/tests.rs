@@ -720,6 +720,13 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
         workspace
             .connection
             .execute(
+                "INSERT INTO chat_handover_briefs (handover_id, chat_id, edits) VALUES (?1, ?1, '{}')",
+                [&c.id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
                 "INSERT INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, 'sa-1', ?2)",
                 params![c.id, ticket.id],
             )
@@ -771,6 +778,7 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
         "chat_sub_agent_link_suppressions",
         "chat_link_observations",
         "chat_handovers",
+        "chat_handover_briefs",
     ] {
         let expired: i64 = workspace
             .connection

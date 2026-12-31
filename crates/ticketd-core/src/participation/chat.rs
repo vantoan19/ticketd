@@ -117,9 +117,9 @@ pub struct ChatAgentChoice {
     pub handle: String,
 }
 
-pub(super) struct Recipient {
-    pub(super) agent_id: String,
-    pub(super) agent_name: String,
+pub(crate) struct Recipient {
+    pub(crate) agent_id: String,
+    pub(crate) agent_name: String,
 }
 
 impl Workspace {

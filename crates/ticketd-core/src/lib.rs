@@ -410,8 +410,9 @@ pub use chats::artifacts::{
     ArtifactCard, ArtifactOriginChat, ChatArtifact, ChatArtifactFile, ChatFileCopy,
 };
 pub use chats::handover::{
-    BeginHandover, ChatHandover, HandoverPhase, HandoverSource, HandoverTarget, HandoverTiming,
-    HandoverTo,
+    BeginHandover, BriefEdit, BriefKind, BriefOmission, BriefRoom, BriefSection, BriefSource,
+    ChatHandover, HandoverBrief, HandoverPhase, HandoverSource, HandoverTarget, HandoverTiming,
+    HandoverTo, LeftOut,
 };
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
