@@ -323,9 +323,11 @@ fn command_of(input: &str) -> Option<(String, Option<i64>)> {
         .iter()
         .find_map(|key| input[*key].as_str())?
         .to_owned();
-    let exit = [&input, &input["rawOutput"]]
-        .iter()
-        .find_map(|facts| facts["exitCode"].as_i64().or_else(|| facts["exit_code"].as_i64()));
+    let exit = [&input, &input["rawOutput"]].iter().find_map(|facts| {
+        facts["exitCode"]
+            .as_i64()
+            .or_else(|| facts["exit_code"].as_i64())
+    });
     Some((command, exit))
 }
 
@@ -509,10 +511,9 @@ impl Chat<'_> {
              WHERE chat_id = ?1 AND position > ?2 ORDER BY position DESC LIMIT ?3",
         )?;
         let turns = statement
-            .query_map(
-                params![self.id, self.floor, TURNS_READ as i64 + 1],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-            )?
+            .query_map(params![self.id, self.floor, TURNS_READ as i64 + 1], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         let mut exchanges = Vec::new();
         // Messages that steered a Turn older than the window they stand in.
@@ -595,9 +596,7 @@ impl Chat<'_> {
                 (
                     BriefKind::Effect,
                     "Unfinished command",
-                    format!(
-                        "`{shown}`: No result was recorded. Check before running it again."
-                    ),
+                    format!("`{shown}`: No result was recorded. Check before running it again."),
                     true,
                 )
             } else if !runs_tests(&command) {
@@ -843,7 +842,11 @@ impl Workspace {
                     "INSERT INTO chat_handover_briefs (handover_id, chat_id, edits)
                      VALUES (?1, ?2, ?3)
                      ON CONFLICT (handover_id) DO UPDATE SET edits = excluded.edits",
-                    params![handover_id, handover.chat_id, serde_json::to_string(&edits)?],
+                    params![
+                        handover_id,
+                        handover.chat_id,
+                        serde_json::to_string(&edits)?
+                    ],
                 )?;
             }
             workspace.brief(handover_id)
@@ -1132,11 +1135,8 @@ impl Workspace {
             .into_iter()
             .map(|(_, _, section)| section)
             .collect();
-        let mut left_out: Vec<LeftOut> = filling
-            .left_out
-            .into_iter()
-            .map(|(_, left)| left)
-            .collect();
+        let mut left_out: Vec<LeftOut> =
+            filling.left_out.into_iter().map(|(_, left)| left).collect();
         // The list stays readable; what the person removed is always in it.
         let mut surplus = left_out
             .iter()

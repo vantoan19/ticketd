@@ -66,15 +66,18 @@ pub(crate) const STORAGE: Storage = Storage {
             )?;
             Ok(())
         },
-        tables: &[Table::omitted(
-            "chat_handovers",
-            "device-local authority to change who does a Chat's work",
-            Unchanged,
-        ), Table::omitted(
-            "chat_handover_briefs",
-            "what the person changed in a pending change of who does a Chat's work",
-            Unchanged,
-        )],
+        tables: &[
+            Table::omitted(
+                "chat_handovers",
+                "device-local authority to change who does a Chat's work",
+                Unchanged,
+            ),
+            Table::omitted(
+                "chat_handover_briefs",
+                "what the person changed in a pending change of who does a Chat's work",
+                Unchanged,
+            ),
+        ],
     }],
 };
 

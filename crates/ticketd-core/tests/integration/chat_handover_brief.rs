@@ -4,9 +4,9 @@
 
 use rusqlite::{Connection, params};
 use ticketd_core::{
-    AgentChanges, AgentHarness, BeginHandover, BriefEdit, BriefKind, BriefOmission, ChatObservation,
-    ChatOwner, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState, ChatTurnState,
-    HandoverBrief, HandoverTiming, HandoverTo, NewChat, RunsWith, Workspace,
+    AgentChanges, AgentHarness, BeginHandover, BriefEdit, BriefKind, BriefOmission,
+    ChatObservation, ChatOwner, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState,
+    ChatTurnState, HandoverBrief, HandoverTiming, HandoverTo, NewChat, RunsWith, Workspace,
 };
 
 struct Fixture {
@@ -74,12 +74,7 @@ impl Fixture {
         let attempt = format!("attempt-{}", self.said);
         let turn = format!("turn-{}", self.said);
         self.workspace
-            .record_chat_submission(
-                &self.chat,
-                message,
-                &attempt,
-                ChatSubmissionIntent::NewTurn,
-            )
+            .record_chat_submission(&self.chat, message, &attempt, ChatSubmissionIntent::NewTurn)
             .unwrap();
         let state = match sent {
             Sent::Answered => ChatTurnState::Completed,
@@ -253,13 +248,20 @@ fn the_request_latest_message_and_answer_come_first_then_earlier_exchanges_in_or
     assert_eq!(brief.room.over, 0);
     assert_eq!(
         brief.room.used,
-        bodies(&brief).iter().map(|body| body.chars().count()).sum::<usize>()
+        bodies(&brief)
+            .iter()
+            .map(|body| body.chars().count())
+            .sum::<usize>()
     );
     let sent = brief.as_context();
     assert_eq!(sent.len(), brief.sections.len());
     for (section, context) in brief.sections.iter().zip(&sent) {
         assert_eq!(context.id, format!("handover:{handover}:{}", section.id));
-        assert!(context.body.starts_with("Background from earlier in this Chat."));
+        assert!(
+            context
+                .body
+                .starts_with("Background from earlier in this Chat.")
+        );
         assert!(context.body.ends_with(&format!("> {}", section.body)));
     }
 }
@@ -388,7 +390,10 @@ fn an_exchange_with_an_invited_agent_names_it_and_starts_left_out() {
     let included = f.edit(&handover, BriefEdit::Include { id });
     assert!(bodies(&included).contains(&"It is fine."));
     let sent = included.as_context();
-    assert!(sent.iter().any(|section| section.body.contains("Reviewer answered:")));
+    assert!(
+        sent.iter()
+            .any(|section| section.body.contains("Reviewer answered:"))
+    );
 }
 
 #[test]
@@ -496,7 +501,11 @@ fn a_large_attachment_is_named_and_not_copied() {
         .map(|left| (left.section.kind, left.section.title.as_str()))
         .collect();
     assert_eq!(named, [(BriefKind::Attachment, "trace.log")]);
-    let sent: usize = brief.as_context().iter().map(|section| section.body.len()).sum();
+    let sent: usize = brief
+        .as_context()
+        .iter()
+        .map(|section| section.body.len())
+        .sum();
     assert!(sent < 2_000);
 }
 
@@ -552,9 +561,14 @@ fn test_results_and_open_effects_come_from_records_and_missing_ones_read_as_unkn
     };
     let failed = record("`npm test` ended with exit code 1.");
     assert!(!failed.caution);
-    assert_eq!(failed.source, Some(ticketd_core::BriefSource::Turn(turn.clone())));
+    assert_eq!(
+        failed.source,
+        Some(ticketd_core::BriefSource::Turn(turn.clone()))
+    );
     assert!(record("`cargo test -p core`: No exit code was recorded").caution);
-    assert!(record("`./deploy.sh`: No result was recorded. Check before running it again.").caution);
+    assert!(
+        record("`./deploy.sh`: No result was recorded. Check before running it again.").caution
+    );
     assert!(record("A change in Linear (comment: ENG-1) was sent and never confirmed.").caution);
     assert!(record("A question to Reviewer was withdrawn").caution);
     let everything = format!("{brief:?}");
@@ -581,10 +595,16 @@ fn edits_and_removals_are_kept_after_reopening_and_can_be_undone() {
     f.edit(&handover, BriefEdit::Remove { id: answer.clone() });
 
     let path = f.dir.path().join("workspace.sqlite3");
-    let reopened = Workspace::open(&path).unwrap().chat_handover_brief(&handover).unwrap();
+    let reopened = Workspace::open(&path)
+        .unwrap()
+        .chat_handover_brief(&handover)
+        .unwrap();
     assert_eq!(bodies(&reopened), ["Goal, narrowed"]);
     assert_eq!(reopened.sections[0].original.as_deref(), Some("Goal"));
-    assert_eq!(omitted(&reopened, BriefOmission::Removed), ["A secret detail."]);
+    assert_eq!(
+        omitted(&reopened, BriefOmission::Removed),
+        ["A secret detail."]
+    );
     assert!(!format!("{:?}", reopened.as_context()).contains("secret detail"));
 
     f.edit(&handover, BriefEdit::Undo { id: goal });
@@ -644,7 +664,12 @@ fn excerpts_cannot_be_changed_once_the_handoff_has_left_review() {
             text: "  ".into()
         }
     ));
-    assert!(refused(&mut f, BriefEdit::Remove { id: "msg:none".into() }));
+    assert!(refused(
+        &mut f,
+        BriefEdit::Remove {
+            id: "msg:none".into()
+        }
+    ));
     f.workspace.cancel_chat_handover(&handover).unwrap();
     assert!(refused(&mut f, BriefEdit::Remove { id: goal }));
 }
@@ -722,7 +747,10 @@ fn the_request_reviewed_at_the_last_handoff_is_offered_again_and_not_added_by_it
     let included = f.edit(&second, BriefEdit::Include { id });
     assert_eq!(
         bodies(&included)[..2],
-        ["Review the retry path", "The first goal, without publishing"]
+        [
+            "Review the retry path",
+            "The first goal, without publishing"
+        ]
     );
 }
 
