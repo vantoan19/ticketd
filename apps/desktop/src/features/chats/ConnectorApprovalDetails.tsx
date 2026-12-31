@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -199,6 +199,33 @@ export function ConnectorApprovalDetails({
   );
 }
 
+function WarningText({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [scrollable, setScrollable] = useState(false);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const measure = () => setScrollable(box.scrollHeight > box.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [text]);
+
+  return (
+    <span
+      ref={ref}
+      className="chat-connector-warning-text q-scroll"
+      role={scrollable ? "region" : undefined}
+      aria-label={scrollable ? "Approval warning" : undefined}
+      tabIndex={scrollable ? 0 : undefined}
+    >
+      {text}
+    </span>
+  );
+}
+
 /** Stays beside the decision buttons while the preview scrolls. */
 export function ConnectorApprovalWarnings({
   approval,
@@ -231,7 +258,7 @@ export function ConnectorApprovalWarnings({
     >
       <AlertDescription id={id}>
         <DesktopIcon name="TriangleAlert" size={16} />
-        <span>{warnings.join(" ")}</span>
+        <WarningText text={warnings.join(" ")} />
       </AlertDescription>
     </Alert>
   );

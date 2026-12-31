@@ -5573,8 +5573,8 @@ button.web-source-pill {
   min-block-size: 0;
 }
 
-[data-connector-request] .chat-approval-content {
-  min-block-size: min(200px, 40vh);
+[data-connector-request] .chat-approval-content,
+.chat-connector-warning-text {
   /* Show the lower edge of the scrollable area when input continues below it.
      The surface cover scrolls away with the input, and returns at the end. */
   background:
@@ -5590,32 +5590,64 @@ button.web-source-pill {
   margin: 7px 0 0;
 }
 
-@media (max-height: 720px) {
-  .chat-dock .chat-activity:has(> [data-connector-request]) {
-    /* Keep room for the Chat header and composer as the window shortens. */
-    --connector-request-height: min(74vh, calc(100vh - 164px));
-    max-height: var(--connector-request-height);
-  }
-
-  .chat-dock .chat-activity > [data-connector-request] {
-    max-height: calc(var(--connector-request-height) - 8px);
-  }
-
-  [data-connector-request] .chat-approval-content {
-    min-block-size: 0;
-  }
+/* Let the review shrink if a multi-line composer needs more room. The
+   decision buttons remain outside the scrollable review. */
+.chat-dock:has([data-connector-request]),
+.chat-tray:has([data-connector-request]),
+.chat-dock-slot:has([data-connector-request]),
+.chat-dock .chat-dock-slot-content:has([data-connector-request]) {
+  flex-shrink: 1;
+  min-block-size: 0;
 }
 
-@media (max-width: 480px) and (max-height: 520px) {
-  .chat-dock .chat-connector-review {
-    /* Keep the decision buttons below one scrollable review, warnings included. */
+.chat-dock .chat-dock-slot:has([data-connector-request]) {
+  /* DockSlot measures its child. Using the previous measured height here
+     would constrain a newly arrived approval to an empty slot. */
+  height: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-dock .chat-activity:has(> [data-connector-request]) {
+  /* Reserve the header and composer without a jump at short window heights. */
+  --connector-request-height: min(clamp(480px, 62vh, 640px), 100vh - 164px);
+  max-height: var(--connector-request-height);
+  min-block-size: 0;
+}
+
+.chat-dock .chat-activity > [data-connector-request] {
+  max-height: calc(var(--connector-request-height) - 8px);
+  min-block-size: 0;
+}
+
+/* Keep the warning icon in view. Only long text scrolls, independently
+   of the proposed change, so its links cannot push the preview out. */
+.chat-connector-warning-text {
+  min-inline-size: 0;
+  max-block-size: clamp(3lh, 4lh + (100vh - 720px) / 4, 8lh);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  overflow-wrap: anywhere;
+}
+
+@media (max-height: 580px) {
+  /* Below the desktop minimum, allow the composer to scroll into view
+     instead of squeezing the warning across a decision button. */
+  .chat-dock:has([data-connector-request]) {
     overflow-y: auto;
   }
 
-  .chat-dock [data-connector-request] .chat-approval-content {
-    flex: none;
-    max-height: none;
-    overflow: visible;
+  .chat-dock .chat-tray:has([data-connector-request]),
+  .chat-dock > .chat-dock-slot:has([data-connector-request]) {
+    flex-shrink: 0;
+  }
+
+  .chat-dock .chat-activity:has(> [data-connector-request]) {
+    --connector-request-height: max(300px, 100vh - 164px);
+  }
+
+  .chat-connector-warning-text {
+    max-block-size: 2lh;
   }
 }
 
@@ -5646,6 +5678,7 @@ button.web-source-pill {
   }
 }
 
+.chat-connector-warning-text:focus-visible,
 .chat-connector-input:focus-visible,
 .chat-connector-markdown .markdown-table-scroll:focus-visible {
   outline: 2px solid var(--ring);

@@ -84,6 +84,10 @@ export function approvalWarnings(
   const visibleHosts = [...hosts].slice(0, 3).join(", ");
   const extra = hosts.size > 3 ? ` and ${hosts.size - 3} more` : "";
   return [
+    // A long list of link destinations may need to scroll in a short window.
+    ...(hidden
+      ? ["Hidden characters can affect how this appears. Check Exact text."]
+      : []),
     ...(hosts.size
       ? [
           `Links point to ${visibleHosts}${extra}. See Exact text for their addresses.`,
@@ -97,8 +101,5 @@ export function approvalWarnings(
         : html
           ? ["Embedded content is omitted from the preview."]
           : []),
-    ...(hidden
-      ? ["Hidden characters can affect how this appears. Check Exact text."]
-      : []),
   ];
 }

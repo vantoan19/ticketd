@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import {
   ConnectorApprovalDetails,
   ConnectorApprovalWarnings,
@@ -83,6 +83,45 @@ test("a comment shows link destinations, blocked content and hidden characters w
     exact.replace("\u202e", "\\u202e"),
   );
   expect(container.querySelector("a, img, iframe, [src], [href]")).toBeNull();
+});
+
+test("a long warning can be read by keyboard without adding a stop for a short one", async () => {
+  const user = userEvent.setup();
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get");
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get");
+  try {
+    const warning = (markdown: string) => (
+      <ConnectorApprovalWarnings
+        approval={{
+          place: "Issue 42",
+          before: null,
+          exact: JSON.stringify({ body: markdown }),
+          preview: { kind: "comment", markdown },
+        }}
+      />
+    );
+    height.mockReturnValue(54);
+    scroll.mockReturnValue(54);
+    const { rerender } = render(warning("[Review](https://docs.example)"));
+    expect(
+      screen.queryByRole("region", { name: "Approval warning" }),
+    ).toBeNull();
+    scroll.mockReturnValue(126);
+    rerender(
+      warning(
+        "[Review](https://docs.example) [More](../details) ![Image](image.jpg) \u202e",
+      ),
+    );
+    await user.tab();
+    const region = screen.getByRole("region", { name: "Approval warning" });
+    expect(document.activeElement).toBe(region);
+    expect(region.textContent).toMatch(/^Hidden characters/);
+    expect(region.textContent).toContain("docs.example");
+    expect(region.textContent).toContain("Images");
+  } finally {
+    scroll.mockRestore();
+    height.mockRestore();
+  }
 });
 
 test("a wide Markdown table has its own keyboard-scrollable region in the preview", async () => {
