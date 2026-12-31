@@ -1,0 +1,620 @@
+//! Turns the driver's outline of a page into what an agent reads: short lines, one name for each control,
+//! nothing said twice.
+
+use std::collections::HashMap;
+
+use serde::Deserialize;
+use ticketd_core::browser_use::Reference;
+
+/// What stands in for a value the agent must not read.
+pub(crate) const HIDDEN: &str = "[hidden]";
+
+/// Parts that only carry layout. Without a name they say nothing.
+const WRAPPERS: [&str; 10] = [
+    "InlineTextBox",
+    "LabelText",
+    "RootWebArea",
+    "emphasis",
+    "generic",
+    "none",
+    "paragraph",
+    "presentation",
+    "sectioncontent",
+    "strong",
+];
+
+/// What a person has to deal with before anything else.
+const URGENT: [&str; 4] = ["alert", "alertdialog", "dialog", "status"];
+
+/// What the driver says about one control beside its outline.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub(crate) struct Named {
+    pub role: String,
+    pub name: String,
+}
+
+/// A control as the agent saw it. The gate compares this with the page at the moment of a press.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Control {
+    pub role: String,
+    pub name: String,
+    /// The named parts around it, outermost first, each as role and name.
+    pub inside: Vec<(String, String)>,
+    /// The driver's own number for it.
+    pub driver: u32,
+}
+
+#[derive(Clone, Debug)]
+struct Line {
+    depth: usize,
+    role: String,
+    name: String,
+    value: String,
+    state: Vec<String>,
+    text: String,
+    control: Option<Reference>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Outline {
+    lines: Vec<Line>,
+    controls: HashMap<Reference, Control>,
+}
+
+/// One line of the driver, for example `  - textbox "Title" [disabled, ref=e5]: Oak`.
+struct Raw {
+    depth: usize,
+    role: String,
+    name: String,
+    notes: Vec<String>,
+    value: String,
+}
+
+fn raw_line(text: &str) -> Option<Raw> {
+    let line = text.trim_start_matches(' ');
+    let depth = (text.len() - line.len()) / 2;
+    let line = line.strip_prefix("- ")?;
+    let end = line.find([' ', ':']).unwrap_or(line.len());
+    let (role, mut rest) = line.split_at(end);
+    let mut name = String::new();
+    if let Some(quoted) = rest.strip_prefix(' ').filter(|rest| rest.starts_with('"')) {
+        let mut strings = serde_json::Deserializer::from_str(quoted).into_iter::<String>();
+        name = strings.next()?.ok()?;
+        rest = &quoted[strings.byte_offset()..];
+    }
+    let mut notes = Vec::new();
+    if let Some((inside, after)) = rest
+        .strip_prefix(" [")
+        .and_then(|bracket| bracket.split_once(']'))
+    {
+        notes = inside.split(", ").map(str::to_owned).collect();
+        rest = after;
+    }
+    let value = rest.split_once(": ").map_or("", |(_, value)| value);
+    Some(Raw {
+        depth,
+        role: role.to_owned(),
+        name: name.trim().to_owned(),
+        notes,
+        value: value.to_owned(),
+    })
+}
+
+fn raw_lines(outline: &str) -> Vec<Raw> {
+    let mut lines: Vec<Raw> = Vec::new();
+    for text in outline.lines() {
+        match (raw_line(text), lines.last_mut()) {
+            (Some(line), _) => lines.push(line),
+            // A value of several lines goes on here.
+            (None, Some(last)) => {
+                last.value.push(' ');
+                last.value.push_str(text.trim());
+            }
+            (None, None) => {}
+        }
+    }
+    lines
+}
+
+impl Outline {
+    /// `named` is the driver's own table. Text on a page can look like an outline, so only what the table
+    /// confirms becomes a control. `first` is added to the driver's numbers, which start again with each
+    /// driver, so that a number never comes back with another meaning.
+    pub(crate) fn read(outline: &str, named: &HashMap<String, Named>, first: u32) -> Self {
+        let mut read = Self::default();
+        // Named parts that are still open, and the printed lines they belong to.
+        let mut open: Vec<(usize, Option<usize>, String, String)> = Vec::new();
+        for raw in raw_lines(outline) {
+            while open.last().is_some_and(|(depth, ..)| *depth >= raw.depth) {
+                open.pop();
+            }
+            let parent = open.iter().rev().find_map(|(_, printed, ..)| *printed);
+            if raw.role == "StaticText" {
+                read.text(parent, &raw.name);
+                continue;
+            }
+            let control = raw
+                .notes
+                .iter()
+                .find_map(|note| note.strip_prefix("ref="))
+                .filter(|key| {
+                    named.get(*key).is_some_and(|known| {
+                        known.role == raw.role && known.name.trim() == raw.name
+                    })
+                })
+                .and_then(|key| key.strip_prefix('e')?.parse::<u32>().ok())
+                .and_then(|driver| Some((Reference::new(driver.checked_add(first)?), driver)));
+            if let Some((reference, driver)) = control {
+                read.controls.entry(reference).or_insert_with(|| Control {
+                    role: raw.role.clone(),
+                    name: raw.name.clone(),
+                    inside: open
+                        .iter()
+                        .filter(|(.., role, name)| {
+                            !name.is_empty() && !WRAPPERS.contains(&role.as_str())
+                        })
+                        .map(|(.., role, name)| (role.clone(), name.clone()))
+                        .collect(),
+                    driver,
+                });
+            }
+            let says_nothing = raw.name.is_empty()
+                && raw.value.is_empty()
+                && control.is_none()
+                && WRAPPERS.contains(&raw.role.as_str());
+            let printed = (!says_nothing).then(|| {
+                read.lines.push(Line {
+                    depth: parent.map_or(0, |parent| read.lines[parent].depth + 1),
+                    role: raw.role.clone(),
+                    name: raw.name.clone(),
+                    value: if raw.value == raw.name {
+                        String::new()
+                    } else {
+                        raw.value
+                    },
+                    state: raw
+                        .notes
+                        .iter()
+                        .filter(|note| {
+                            !["ref=", "level=", "url="]
+                                .iter()
+                                .any(|key| note.starts_with(key))
+                        })
+                        .cloned()
+                        .collect(),
+                    text: String::new(),
+                    control: control.map(|(reference, _)| reference),
+                });
+                read.lines.len() - 1
+            });
+            open.push((raw.depth, printed, raw.role, raw.name));
+        }
+        read.drop_empty_parts();
+        read
+    }
+
+    /// Text joins the part it stands in, unless that part already says it.
+    fn text(&mut self, parent: Option<usize>, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        // Text after other parts keeps its own place.
+        let comes_first = parent.is_some_and(|parent| parent + 1 == self.lines.len());
+        let depth = match parent.map(|parent| &mut self.lines[parent]) {
+            Some(line) if line.name.contains(text) || line.value.contains(text) => return,
+            Some(line) if comes_first && line.name.is_empty() && line.control.is_none() => {
+                if !line.text.is_empty() {
+                    line.text.push(' ');
+                }
+                line.text.push_str(text);
+                return;
+            }
+            Some(line) => line.depth + 1,
+            None => 0,
+        };
+        self.lines.push(Line {
+            depth,
+            role: "text".to_owned(),
+            name: String::new(),
+            value: String::new(),
+            state: Vec::new(),
+            text: text.to_owned(),
+            control: None,
+        });
+    }
+
+    /// A list or a status without a name, a text or anything inside tells the agent nothing.
+    fn drop_empty_parts(&mut self) {
+        let mut kept = Vec::with_capacity(self.lines.len());
+        let mut inside = usize::MAX;
+        for line in std::mem::take(&mut self.lines).into_iter().rev() {
+            let holds_something = inside != usize::MAX && inside > line.depth;
+            let says_something = !line.name.is_empty()
+                || !line.text.is_empty()
+                || !line.value.is_empty()
+                || line.control.is_some();
+            if holds_something || says_something {
+                inside = line.depth;
+                kept.push(line);
+            }
+        }
+        kept.reverse();
+        self.lines = kept;
+    }
+
+    pub(crate) fn control(&self, reference: Reference) -> Option<&Control> {
+        self.controls.get(&reference)
+    }
+
+    /// The highest number given out, so that the next driver's numbers can start after it.
+    pub(crate) fn last_number(&self, first: u32) -> u32 {
+        self.controls
+            .values()
+            .map(|control| control.driver.saturating_add(first))
+            .max()
+            .unwrap_or(first)
+    }
+
+    /// Takes out what the agent must not read: the values of protected fields, and these words wherever
+    /// they stand.
+    pub(crate) fn hide(&mut self, protected: &[Reference], secrets: &[String]) {
+        let hide = |text: &mut String| {
+            for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+                if text.contains(secret.as_str()) {
+                    *text = text.replace(secret.as_str(), HIDDEN);
+                }
+            }
+        };
+        for line in &mut self.lines {
+            if line
+                .control
+                .is_some_and(|control| protected.contains(&control))
+                && !line.value.is_empty()
+            {
+                line.value = HIDDEN.to_owned();
+            }
+            hide(&mut line.name);
+            hide(&mut line.value);
+            hide(&mut line.text);
+        }
+    }
+
+    /// The whole page, or what fits: first what blocks the work, then the controls, then the rest.
+    pub(crate) fn show(&self, limit: usize) -> Shown {
+        let whole: Vec<String> = self.lines.iter().map(Line::show).collect();
+        if whole.iter().map(|line| line.len() + 1).sum::<usize>() <= limit {
+            return Shown {
+                text: whole.join("\n"),
+                left_out: 0,
+            };
+        }
+        let mut order: Vec<usize> = (0..whole.len()).collect();
+        order.sort_by_key(|&index| self.lines[index].rank());
+        let mut size = 0;
+        let mut chosen: Vec<usize> = order
+            .into_iter()
+            .take_while(|&index| {
+                size += whole[index].len() + 1;
+                size <= limit
+            })
+            .collect();
+        chosen.sort_unstable();
+        Shown {
+            left_out: whole.len() - chosen.len(),
+            text: chosen
+                .into_iter()
+                .map(|index| whole[index].as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
+
+    /// Only the lines that hold these words, each below the parts it stands in.
+    pub(crate) fn find(&self, words: &str) -> Self {
+        let words = words.to_lowercase();
+        let mut kept = vec![false; self.lines.len()];
+        for index in 0..self.lines.len() {
+            if self.lines[index].show().to_lowercase().contains(&words) {
+                self.keep_with_parents(index, &mut kept);
+            }
+        }
+        self.only(&kept)
+    }
+
+    /// One control, everything inside it, and everything beside it in the same part of the page.
+    pub(crate) fn around(&self, reference: Reference) -> Option<Self> {
+        let at = self
+            .lines
+            .iter()
+            .position(|line| line.control == Some(reference))?;
+        let start = (0..at)
+            .rev()
+            .find(|&index| self.lines[index].depth < self.lines[at].depth)
+            .unwrap_or(at);
+        let end = (start + 1..self.lines.len())
+            .find(|&index| self.lines[index].depth <= self.lines[start].depth)
+            .unwrap_or(self.lines.len());
+        let mut kept = vec![false; self.lines.len()];
+        kept[start..end].fill(true);
+        self.keep_with_parents(start, &mut kept);
+        Some(self.only(&kept))
+    }
+
+    fn keep_with_parents(&self, index: usize, kept: &mut [bool]) {
+        kept[index] = true;
+        let mut depth = self.lines[index].depth;
+        for above in (0..index).rev() {
+            if self.lines[above].depth < depth {
+                depth = self.lines[above].depth;
+                kept[above] = true;
+            }
+        }
+    }
+
+    fn only(&self, kept: &[bool]) -> Self {
+        Self {
+            lines: self
+                .lines
+                .iter()
+                .zip(kept)
+                .filter(|(_, kept)| **kept)
+                .map(|(line, _)| line.clone())
+                .collect(),
+            controls: self.controls.clone(),
+        }
+    }
+
+    /// What is new and what is gone since an earlier look, in the order of the page.
+    pub(crate) fn changes_since(&self, earlier: &Self) -> Changes {
+        fn left_over(from: &Outline, others: &Outline) -> Vec<String> {
+            let mut known: HashMap<String, usize> = HashMap::new();
+            for line in &others.lines {
+                *known.entry(line.said()).or_default() += 1;
+            }
+            from.lines
+                .iter()
+                .filter(|line| match known.get_mut(&line.said()) {
+                    Some(count) if *count > 0 => {
+                        *count -= 1;
+                        false
+                    }
+                    _ => true,
+                })
+                .map(|line| line.show().trim_start().to_owned())
+                .collect()
+        }
+        Changes {
+            new: left_over(self, earlier),
+            gone: left_over(earlier, self),
+        }
+    }
+
+    /// Whether these words stand anywhere on the page.
+    pub(crate) fn says(&self, words: &str) -> bool {
+        self.lines
+            .iter()
+            .any(|line| line.said().contains(words) || line.text.contains(words))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Shown {
+    pub text: String,
+    pub left_out: usize,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Changes {
+    pub new: Vec<String>,
+    pub gone: Vec<String>,
+}
+
+impl Line {
+    fn rank(&self) -> u8 {
+        if URGENT.contains(&self.role.as_str()) {
+            0
+        } else if self.control.is_some() {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// Without its number and place, to compare two looks.
+    fn said(&self) -> String {
+        let mut said = self.role.clone();
+        if !self.name.is_empty() {
+            said.push_str(&format!(" {:?}", self.name));
+        }
+        if !self.value.is_empty() {
+            said.push_str(&format!(" = {:?}", self.value));
+        }
+        if !self.state.is_empty() {
+            said.push_str(&format!(" ({})", self.state.join(", ")));
+        }
+        if !self.text.is_empty() {
+            said.push_str(": ");
+            said.push_str(&self.text);
+        }
+        said
+    }
+
+    fn show(&self) -> String {
+        let mut line = "  ".repeat(self.depth);
+        line.push_str(&self.said());
+        if let Some(control) = self.control {
+            line.push_str(&format!(" {control}"));
+        }
+        line
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Recorded from agent-browser 0.45.1 on the practice site.
+    const ISSUE: &str = r#"- banner
+  - heading "Issue 42" [level=1, ref=e2]
+- main
+  - paragraph
+    - link "All issues" [ref=e3]
+  - form "Rename issue 42"
+    - LabelText
+      - StaticText "Title "
+      - textbox "Title" [ref=e5]: Oak
+        - StaticText "Oak"
+    - button "Save" [ref=e4]
+  - status
+  - alert
+  - paragraph
+    - StaticText "Version 1"
+- contentinfo
+  - StaticText "Build 82""#;
+
+    fn named(pairs: &[(&str, &str, &str)]) -> HashMap<String, Named> {
+        pairs
+            .iter()
+            .map(|(key, role, name)| {
+                (
+                    (*key).to_owned(),
+                    Named {
+                        role: (*role).to_owned(),
+                        name: (*name).to_owned(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn issue_names() -> HashMap<String, Named> {
+        named(&[
+            ("e2", "heading", "Issue 42"),
+            ("e3", "link", "All issues"),
+            ("e4", "button", "Save"),
+            ("e5", "textbox", "Title"),
+        ])
+    }
+
+    fn issue(outline: &str) -> Outline {
+        Outline::read(outline, &issue_names(), 0)
+    }
+
+    #[test]
+    fn a_page_reads_as_short_lines() {
+        assert_eq!(
+            issue(ISSUE).show(4096).text,
+            r#"banner
+  heading "Issue 42" @e2
+main
+  link "All issues" @e3
+  form "Rename issue 42"
+    text: Title
+    textbox "Title" = "Oak" @e5
+    button "Save" @e4
+  text: Version 1
+contentinfo: Build 82"#
+        );
+    }
+
+    #[test]
+    fn a_save_shows_only_what_changed() {
+        let saved = ISSUE
+            .replace("Oak", "Cedar")
+            .replace("  - status\n", "  - status\n    - StaticText \"Saved\"\n")
+            .replace("Version 1", "Version 2");
+        let changes = issue(&saved).changes_since(&issue(ISSUE));
+        assert_eq!(
+            changes.new,
+            [
+                r#"textbox "Title" = "Cedar" @e5"#,
+                "status: Saved",
+                "text: Version 2"
+            ]
+        );
+        assert_eq!(
+            changes.gone,
+            [r#"textbox "Title" = "Oak" @e5"#, "text: Version 1"]
+        );
+        assert_eq!(
+            issue(ISSUE).changes_since(&issue(ISSUE)),
+            Changes::default()
+        );
+    }
+
+    #[test]
+    fn a_control_knows_the_parts_around_it() {
+        let outline = Outline::read(ISSUE, &issue_names(), 100);
+        assert_eq!(
+            outline.control(Reference::new(104)),
+            Some(&Control {
+                role: "button".to_owned(),
+                name: "Save".to_owned(),
+                inside: vec![("form".to_owned(), "Rename issue 42".to_owned())],
+                driver: 4,
+            })
+        );
+        assert_eq!(outline.control(Reference::new(4)), None);
+        assert_eq!(outline.last_number(100), 105);
+    }
+
+    #[test]
+    fn text_that_looks_like_an_outline_makes_no_control() {
+        // The value of a text area, with a line that pretends to be a button of its own.
+        let faked = "- textbox \"Notes\" [ref=e1]: first\n- button \"Delete all\" [ref=e2]\n- button \"Save\" [ref=e3]";
+        let names = named(&[("e1", "textbox", "Notes"), ("e3", "button", "Save")]);
+        let outline = Outline::read(faked, &names, 0);
+        assert_eq!(outline.control(Reference::new(2)), None);
+        assert!(outline.control(Reference::new(3)).is_some());
+        assert!(!outline.show(4096).text.contains("@e2"));
+    }
+
+    #[test]
+    fn protected_values_and_known_secrets_are_hidden() {
+        let page = "- textbox \"Password\" [ref=e1]: hunter2\n- StaticText \"Your key is made-up-key-123, keep it\"\n- textbox \"Name\" [ref=e2]: Ann";
+        let names = named(&[("e1", "textbox", "Password"), ("e2", "textbox", "Name")]);
+        let mut outline = Outline::read(page, &names, 0);
+        outline.hide(&[Reference::new(1)], &["made-up-key-123".to_owned()]);
+        assert_eq!(
+            outline.show(4096).text,
+            "textbox \"Password\" = \"[hidden]\" @e1\ntext: Your key is [hidden], keep it\ntextbox \"Name\" = \"Ann\" @e2"
+        );
+    }
+
+    #[test]
+    fn a_long_page_keeps_what_matters_and_says_what_is_missing() {
+        let mut page = String::from("- table \"Issues\"\n");
+        for number in 0..200 {
+            page.push_str(&format!("  - row\n    - cell\n      - StaticText \"Issue {number} with a long title that fills the page\"\n"));
+        }
+        page.push_str(
+            "- alert\n  - StaticText \"The session has ended\"\n- button \"Sign in\" [ref=e1]",
+        );
+        let outline = Outline::read(&page, &named(&[("e1", "button", "Sign in")]), 0);
+        let shown = outline.show(1000);
+        assert!(shown.text.len() <= 1000);
+        assert!(
+            shown
+                .text
+                .ends_with("alert: The session has ended\nbutton \"Sign in\" @e1")
+        );
+        assert!(shown.left_out > 150);
+        assert_eq!(
+            outline.find("issue 150 ").show(1000).text,
+            "table \"Issues\"\n  row\n    cell: Issue 150 with a long title that fills the page"
+        );
+    }
+
+    #[test]
+    fn one_part_of_a_page_is_the_control_and_its_neighbours() {
+        assert_eq!(
+            issue(ISSUE)
+                .around(Reference::new(4))
+                .unwrap()
+                .show(4096)
+                .text,
+            "main\n  form \"Rename issue 42\"\n    text: Title\n    textbox \"Title\" = \"Oak\" @e5\n    button \"Save\" @e4"
+        );
+        assert!(issue(ISSUE).around(Reference::new(9)).is_none());
+    }
+}
