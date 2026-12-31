@@ -7,15 +7,15 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use ticketd_core::{
     AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
-    DiscussionHistory, DiscussionOutcome, DiscussionSource, MessageReferences, NewSelection,
-    Ticket,
+    DesignRequests, DiscussionHistory, DiscussionOutcome, DiscussionSource, MessageReferences,
+    NewSelection, Ticket,
 };
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
-    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, FileAsk, LinkRef,
-    StartTicketInput, asked_on,
+    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, DesignSendInput, FileAsk,
+    LinkRef, StartTicketInput, asked_on,
 };
 
 /// Enough recent questions to fill every list; older ones are found in their discussion.
@@ -205,6 +205,23 @@ async fn agent_request_send(
     bridge.chats().request_agent(send).await
 }
 
+/// Sends the chosen comments of a Design as one Chat message.
+#[tauri::command]
+async fn design_send(
+    bridge: State<'_, ChatBridge>,
+    send: DesignSendInput,
+) -> Result<Created, ChatFailure> {
+    bridge.chats().send_design_changes(send).await
+}
+
+/// The Sends of a Design and where each stands.
+#[tauri::command]
+fn design_requests(artifact_id: String) -> Result<DesignRequests, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_requests(&artifact_id))
+        .map_err(BridgeFailure::from)
+}
+
 /// Starts the Agent assigned to a ticket in a Chat of its own.
 #[tauri::command]
 async fn chat_start_on_ticket(
@@ -281,6 +298,8 @@ command_family![
     chat_message_references: blocking,
     chat_assign_to_start: blocking,
     discussion_change_requests: blocking,
+    design_requests: blocking,
+    design_send,
     discussion_record_change: blocking,
     chat_agents: blocking,
     chat_context_preview: blocking,
