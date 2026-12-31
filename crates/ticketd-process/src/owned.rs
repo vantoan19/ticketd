@@ -199,7 +199,9 @@ impl OwnedChild {
 }
 
 #[cfg(windows)]
-async fn wait_for_empty_job(active_processes: impl Fn() -> io::Result<u32>) -> io::Result<()> {
+pub(crate) async fn wait_for_empty_job(
+    active_processes: impl Fn() -> io::Result<u32>,
+) -> io::Result<()> {
     while active_processes()? != 0 {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
@@ -229,16 +231,16 @@ mod tests {
 }
 
 #[cfg(unix)]
-struct Guardian {
-    child: tokio::process::Child,
-    group: rustix::process::Pid,
+pub(crate) struct Guardian {
+    pub(crate) child: tokio::process::Child,
+    pub(crate) group: rustix::process::Pid,
     _lease: ChildStdin,
     killed: bool,
 }
 
 #[cfg(unix)]
 impl Guardian {
-    fn spawn() -> io::Result<Self> {
+    pub(crate) fn spawn() -> io::Result<Self> {
         use std::process::Stdio;
 
         // The desktop's lease is independent of the protocol pipe. The guardian
@@ -271,7 +273,7 @@ impl Guardian {
         })
     }
 
-    fn kill(&mut self) -> io::Result<()> {
+    pub(crate) fn kill(&mut self) -> io::Result<()> {
         if !self.killed {
             self.signal(rustix::process::Signal::KILL)?;
             // A later wait must not signal a group already terminating.
