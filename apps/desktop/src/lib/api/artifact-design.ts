@@ -78,7 +78,7 @@ export const designSchema = lazySchema(() => {
     sections: z.array(section).default([]),
     notes: z.array(note).default([]),
     omitted: z.array(omission).default([]),
-    missing: z.array(missing).optional(),
+    missing: z.array(missing).default([]),
   });
 });
 const statusSchema = lazySchema(() =>
