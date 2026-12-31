@@ -325,28 +325,20 @@ pub(crate) fn profile_section(agent: &Agent, opening: String) -> ContextSection 
     )
 }
 
-/// The records a Chat is linked to, named for someone new to it.
-pub(crate) fn quoted_records(records: &[crate::ChatLinkedRecord]) -> Option<String> {
-    let lines: Vec<String> = records
-        .iter()
-        .filter(|record| !record.trashed)
-        .map(|record| {
-            let kind = match record.kind {
-                ChatLinkKind::Project => "Project",
-                ChatLinkKind::Ticket => "Ticket",
-                ChatLinkKind::Document => "Document",
-                ChatLinkKind::Plan => "Plan",
-            };
-            let name = record.reference.as_deref().unwrap_or(&record.id);
-            format!("{kind} {name}: {}", record.title)
-        })
-        .collect();
-    (!lines.is_empty()).then(|| {
-        format!(
-            "Records linked to this Chat:\n\n{}",
-            crate::chats::addressing::quoted(&lines.join("\n"))
-        )
-    })
+/// What a linked record is, as a person says it.
+pub(crate) fn kind_word(kind: ChatLinkKind) -> &'static str {
+    match kind {
+        ChatLinkKind::Project => "Project",
+        ChatLinkKind::Ticket => "Ticket",
+        ChatLinkKind::Document => "Document",
+        ChatLinkKind::Plan => "Plan",
+    }
+}
+
+/// One linked record as an Agent is told of it.
+pub(crate) fn record_line(record: &crate::ChatLinkedRecord) -> String {
+    let name = record.reference.as_deref().unwrap_or(&record.id);
+    format!("{} {name}: {}", kind_word(record.kind), record.title)
 }
 
 /// The versions of the source material a person approved. Defaults and memories are

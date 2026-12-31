@@ -41,6 +41,7 @@ import {
   type TranscriptItem,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
+import { handoverAccessSchema } from "@/features/chats/handover/access";
 import {
   canSteer,
   changeLine,
@@ -1678,6 +1679,22 @@ export function createMockChatClient(
       });
       return { chat_id: id };
     },
+    // Invented, like everything here: the mock holds no handoff to read.
+    handoverAccess: async () =>
+      handoverAccessSchema.parse({
+        folder: { path: "/work/app", worktree: null, available: true },
+        records: [],
+        terminals: [],
+        services: [],
+        unknown: [
+          {
+            kind: "computer",
+            sentence:
+              "ticketd doesn’t check which other programs and files on this computer the next Agent can use.",
+          },
+        ],
+        version: "mock",
+      }),
     async openChat(id, _signal, history) {
       const entry = get(id);
       // Opening a Chat any way marks it seen.

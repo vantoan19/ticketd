@@ -3,6 +3,7 @@ import {
   projectStatusRefZodSchema as projectStatusRefSchema,
   retentionZodSchema,
 } from "@/lib/api/zod-shared";
+import type { HandoverAccess } from "@/features/chats/handover/access";
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
 import type { ChatAgents, ContextAsk } from "@/features/chats/recipient";
@@ -1900,6 +1901,8 @@ export interface ChatClient {
   ): Promise<void>;
   /** The notes each message shared. Refetch on `revision`. */
   sharedNotes?(id: string): Promise<ChatSharedNotes[]>;
+  /** What a pending handoff's destination can still open. Reads only. */
+  handoverAccess?(handoverId: string): Promise<HandoverAccess>;
   /** Who this Chat can address and which of its inputs were addressed. */
   agents?(id: string): Promise<ChatAgents>;
   /** Exactly what a message typed now would be given, in order. Reads only. */

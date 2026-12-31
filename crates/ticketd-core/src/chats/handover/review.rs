@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{ChatHandover, HandoverPhase, HandoverTarget, read_one};
-use crate::chats::{journal::workspace_generation, read_chat, workflow_guide};
-use crate::participation::{profile_section, quoted_records};
+use crate::chats::{addressing::quoted, journal::workspace_generation, read_chat, workflow_guide};
+use crate::participation::{kind_word, profile_section, record_line};
 use crate::{Agent, ContextSection, ContextSectionKind, Error, Workspace};
 
 /// One part of what will be sent.
@@ -114,14 +114,25 @@ impl Workspace {
                 false,
             ));
         }
-        if let Some(records) = quoted_records(&self.chat_linked_records(chat_id)?) {
+        // Each record on its own, so one can be left out. That says nothing about what
+        // the Agent may open: see `access_of`.
+        for record in self.chat_linked_records(chat_id)? {
+            if record.trashed {
+                continue;
+            }
+            let kind = kind_word(record.kind);
+            let name = record.reference.as_deref().unwrap_or(kind);
             sections.push(HandoverSection::new(
                 ContextSection::new(
-                    format!("chat:{chat_id}:records"),
+                    format!(
+                        "chat:{chat_id}:record:{}:{}",
+                        kind.to_ascii_lowercase(),
+                        record.id
+                    ),
                     ContextSectionKind::TaskContext,
-                    records,
+                    quoted(&record_line(&record)),
                 ),
-                "Linked records",
+                format!("{name} {}", record.title),
                 true,
             ));
         }
@@ -185,6 +196,7 @@ impl Workspace {
             &chat.execution_folder,
             chat.folder_managed,
             self.chat_worktree_id(chat_id)?,
+            self.access_of(&chat)?.version,
             sections
                 .iter()
                 .map(|section| (&section.id, &section.version))
@@ -258,7 +270,7 @@ impl Workspace {
     }
 }
 
-fn fingerprint(value: &impl Serialize) -> Result<String, Error> {
+pub(super) fn fingerprint(value: &impl Serialize) -> Result<String, Error> {
     Ok(Sha256::digest(serde_json::to_vec(value)?)
         .iter()
         .take(16)

@@ -42,6 +42,7 @@ mod extension_requests;
 mod folder_probe;
 mod github_commands;
 mod graph_commands;
+mod handover_access;
 mod html_preview;
 mod inbox_commands;
 mod instruction_commands;

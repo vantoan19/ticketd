@@ -628,6 +628,7 @@ pub(crate) fn migrate_autonomous_linking(connection: &Connection) -> Result<(), 
     Ok(())
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatLinkKind {

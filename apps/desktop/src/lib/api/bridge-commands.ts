@@ -189,6 +189,7 @@ export type BridgeCommand =
   | "chat_git_commit"
   | "chat_git_open_pr"
   | "chat_git_status"
+  | "chat_handover_access"
   | "chat_harness_catalog"
   | "chat_harness_options"
   | "chat_harness_skills"

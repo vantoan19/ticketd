@@ -67,6 +67,7 @@ mod chat_credit;
 mod chat_follow_ups;
 mod chat_guests;
 mod chat_handover;
+mod chat_handover_access;
 mod chat_handover_brief;
 mod chat_handover_continue;
 mod chat_turn_harness;

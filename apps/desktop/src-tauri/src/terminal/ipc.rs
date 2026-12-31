@@ -136,7 +136,7 @@ fn to_summary(info: TerminalInfo) -> TerminalSummary {
 /// Re-reads the Workspace on every request so link/unlink/trash changes take effect immediately.
 /// Allowed owners are strictly:
 ///   `{ Chat(chat_id) } U { directly linked non-trashed Tickets } U { directly linked Plans }`.
-fn resolve_allowed_owners(
+pub(crate) fn resolve_allowed_owners(
     open_workspace: &OpenWorkspaceFn,
     chat_id: &str,
 ) -> Result<Vec<MainObjectOwner>, (String, String)> {

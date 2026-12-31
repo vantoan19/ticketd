@@ -299,6 +299,7 @@ const LAZY_ASYNC_METHODS = [
   "loadEarlier",
   "send",
   "agents",
+  "handoverAccess",
   "continueChat",
   "startTicketAgent",
   "previewContext",

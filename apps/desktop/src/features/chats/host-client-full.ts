@@ -6,6 +6,7 @@ import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import { sectionSchema } from "@/lib/api/agent-requests";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
+import { handoverAccessSchema } from "@/features/chats/handover/access";
 import {
   ChatError,
   attentionChatsSchema,
@@ -472,6 +473,10 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
         ...(excluded?.length && { excluded }),
         ...(notes?.length && { notes }),
       }),
+    handoverAccess: async (handoverId) =>
+      handoverAccessSchema.parse(
+        await call("chat_handover_access", { handoverId }),
+      ),
     agents: async (chatId) =>
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),
     continueChat: async (input) =>

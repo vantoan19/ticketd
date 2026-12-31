@@ -13,12 +13,14 @@ use super::{
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{Addressing, Error, Workspace};
 
+mod access;
 mod brief;
 mod claim;
 mod owner;
 mod review;
 mod settle;
 
+pub use access::{HandoverAccess, HandoverFolder, HandoverService, HandoverWorktree};
 pub use brief::{
     BriefEdit, BriefKind, BriefOmission, BriefRoom, BriefSection, BriefSource, HandoverBrief,
     LeftOut,

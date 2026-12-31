@@ -1,0 +1,94 @@
+//! What the destination of a handover can still open with its tools, whether or not
+//! any of it is sent. It is read with the functions that later answer the Agent, so
+//! the list and the answers cannot differ.
+
+use serde::Serialize;
+
+use super::review::{fingerprint, pending};
+use crate::chats::read_chat;
+use crate::connector_calls::{ConnectorToolKey, ToolChoice, ToolKindChoices, policy};
+use crate::{Chat, ChatLinkedRecord, Error, Workspace};
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HandoverWorktree {
+    pub path: String,
+    pub branch: String,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HandoverFolder {
+    pub path: String,
+    // The worktree this folder is, when ticketd manages it.
+    pub worktree: Option<HandoverWorktree>,
+    // Whether a session could be opened in it now.
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoverService {
+    pub connector: String,
+    pub choices: ToolKindChoices,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoverAccess {
+    pub folder: HandoverFolder,
+    /// The linked records outside Trash, in their usual order.
+    pub records: Vec<ChatLinkedRecord>,
+    /// Every service with tools in use on this computer, connected or not.
+    pub services: Vec<HandoverService>,
+    /// Changes when anything above does, and when any tool's choice or revision does.
+    pub version: String,
+}
+
+impl Workspace {
+    pub fn chat_handover_access(&self, handover_id: &str) -> Result<HandoverAccess, Error> {
+        self.read(|workspace| {
+            let handover = pending(workspace, handover_id)?;
+            workspace.access_of(&read_chat(&workspace.connection, &handover.chat_id)?)
+        })
+    }
+
+    pub(super) fn access_of(&self, chat: &Chat) -> Result<HandoverAccess, Error> {
+        let folder = HandoverFolder {
+            worktree: self
+                .chat_folder_worktree(chat)?
+                .map(|worktree| HandoverWorktree {
+                    path: worktree.path.to_string_lossy().into_owned(),
+                    branch: worktree.branch,
+                }),
+            available: self.chat_execution_folder_available(chat)?,
+            path: chat.execution_folder.clone(),
+        };
+        let records: Vec<ChatLinkedRecord> = self
+            .chat_linked_records(&chat.id)?
+            .into_iter()
+            .filter(|record| !record.trashed)
+            .collect();
+        let tools: Vec<(ConnectorToolKey, ToolChoice)> = policy::active_choices(&self.connection)?;
+        let services = tools
+            .chunk_by(|(a, _), (b, _)| a.connector == b.connector)
+            .filter_map(|service| {
+                Some(HandoverService {
+                    connector: service.first()?.0.connector.clone(),
+                    choices: ToolKindChoices::of(
+                        service.iter().map(|(key, choice)| (key.kind, *choice)),
+                    ),
+                })
+            })
+            .collect();
+        let version = fingerprint(&(
+            (&folder.path, &folder.worktree, folder.available),
+            &records,
+            &tools,
+        ))?;
+        Ok(HandoverAccess {
+            folder,
+            records,
+            services,
+            version,
+        })
+    }
+}
