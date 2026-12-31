@@ -36,7 +36,7 @@ mod view_history;
 pub use attempts::{
     ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
-    NewArtifactAttempt,
+    DesignCopy, DesignCopySkip, NewArtifactAttempt, has_design_copy,
 };
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,

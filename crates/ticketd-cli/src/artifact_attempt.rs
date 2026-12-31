@@ -1,10 +1,15 @@
 //! `artifact attempt`: hand a version over part by part while people follow it.
 
-use std::{io::Write, path::PathBuf};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 use clap::Subcommand;
 use ticketd_core::{
-    ArtifactAttemptAdd, ArtifactAttemptFinish, ArtifactAttemptTarget, NewArtifactAttempt, Workspace,
+    ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptFinish, ArtifactAttemptState,
+    ArtifactAttemptTarget, ArtifactType, DesignCopy, NewArtifactAttempt, SCRATCHPAD_VARIABLE,
+    Workspace,
 };
 
 use crate::artifact::{Failure, TypeArg, member, report, request_or_new};
@@ -12,7 +17,8 @@ use crate::artifact::{Failure, TypeArg, member, report, request_or_new};
 #[derive(Subcommand)]
 pub enum AttemptCommand {
     /// Open an attempt on an Artifact (--artifact) or a new one (--title and --type) and
-    /// reserve its version number. Nothing becomes a version until finish
+    /// reserve its version number. Nothing becomes a version until finish. For a Design,
+    /// inside a ticketd Chat, its files are put into your scratchpad to work on
     Start {
         /// The Artifact whose next version this writes
         #[arg(long, value_name = "ID", conflicts_with_all = ["title", "summary", "artifact_type"])]
@@ -29,7 +35,8 @@ pub enum AttemptCommand {
         /// What a new Artifact is
         #[arg(long = "type", value_enum)]
         artifact_type: Option<TypeArg>,
-        /// The ticketd-design.json that declares a Design's screens; required for a Design
+        /// The ticketd-design.json that declares a Design's screens; required for a new
+        /// Design, and for one whose current version has none
         #[arg(long, value_name = "FILE")]
         design: Option<PathBuf>,
         /// What another type counts, such as pages, rows or seconds
@@ -50,7 +57,9 @@ pub enum AttemptCommand {
         request_id: Option<String>,
     },
     /// Hand over one screen of a Design with all of its Files, or the newest Files and
-    /// progress of another type. Repeating it changes nothing; other contents replace it
+    /// progress of another type. Repeating it changes nothing; other contents replace it.
+    /// With a working copy in your scratchpad, what you changed there is saved, and
+    /// --screen alone hands that screen over
     Add {
         id: String,
         /// The screen ID from ticketd-design.json
@@ -93,7 +102,8 @@ pub enum AttemptCommand {
     },
     /// Stop writing. The delivered parts are kept
     Stop { id: String },
-    /// Take up an unfinished attempt again, on purpose
+    /// Take up an unfinished attempt again, on purpose. For a Design, inside a ticketd
+    /// Chat, your scratchpad is filled with its files again, and you are told what came back
     Continue { id: String },
     /// Remove an unfinished attempt and the Files only it holds. Ask the person first
     Discard { id: String },
@@ -108,6 +118,56 @@ impl AttemptCommand {
             _ => None,
         }
     }
+}
+
+/// Where this Chat's Agent may keep a working copy, when it has a scratchpad.
+fn scratchpad() -> Option<PathBuf> {
+    std::env::var_os(SCRATCHPAD_VARIABLE)
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute() && folder.is_dir())
+}
+
+/// The attempt, with what happened to its working copy.
+fn answer(attempt: &impl serde::Serialize, copy: Option<DesignCopy>) -> Result<String, Failure> {
+    let Some(copy) = copy else {
+        return Ok(serde_json::to_string(attempt)?);
+    };
+    let mut answer = serde_json::to_value(attempt)?;
+    answer["copy"] = serde_json::to_value(copy)?;
+    Ok(answer.to_string())
+}
+
+fn fill(
+    workspace: &mut Workspace,
+    attempt: &ArtifactAttempt,
+) -> Result<Option<DesignCopy>, Failure> {
+    let Some(folder) = scratchpad() else {
+        return Ok(None);
+    };
+    // A replayed start can name an attempt that has finished since.
+    if attempt.artifact_type != ArtifactType::Design
+        || attempt.state == ArtifactAttemptState::Finished
+    {
+        return Ok(None);
+    }
+    Ok(Some(workspace.fill_design_copy(&attempt.id, &folder)?))
+}
+
+/// Save the working copy of an attempt that is being written, if there is one.
+fn take_over(
+    workspace: &mut Workspace,
+    folder: Option<&Path>,
+    id: &str,
+    hand_over: &[String],
+) -> Result<Option<DesignCopy>, Failure> {
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    if workspace.artifact_attempt(id)?.attempt.state != ArtifactAttemptState::Writing {
+        return Ok(None);
+    }
+    let copy = workspace.take_over_design_copy(id, folder, hand_over)?;
+    Ok(Some(copy).filter(|copy| copy.folder.is_dir()))
 }
 
 pub fn run(
@@ -141,7 +201,7 @@ pub fn run(
                     artifact_type: artifact_type.map(Into::into).unwrap_or_default(),
                 },
             };
-            serde_json::to_string(&workspace.start_artifact_attempt(
+            let attempt = workspace.start_artifact_attempt(
                 &request_or_new(request_id),
                 NewArtifactAttempt {
                     target,
@@ -152,7 +212,9 @@ pub fn run(
                     note,
                     agent,
                 },
-            )?)?
+            )?;
+            let copy = fill(workspace, &attempt)?;
+            answer(&attempt, copy)?
         }
         AttemptCommand::Add {
             id,
@@ -163,15 +225,33 @@ pub fn run(
             let members = members
                 .iter()
                 .map(|text| member(workspace, text))
-                .collect::<Result<_, _>>()?;
-            serde_json::to_string(&workspace.add_artifact_attempt_part(
-                &id,
-                ArtifactAttemptAdd {
-                    screen,
-                    members,
-                    done,
-                },
-            )?)?
+                .collect::<Result<Vec<_>, _>>()?;
+            // Without members, the screen is handed over from the working copy.
+            let from_copy = members.is_empty() && done.is_none();
+            let hand_over: Vec<String> = screen.clone().filter(|_| from_copy).into_iter().collect();
+            let copy = take_over(workspace, scratchpad().as_deref(), &id, &hand_over)?;
+            let attempt = match &copy {
+                Some(copy) if from_copy => {
+                    if let Some(missing) = hand_over.iter().find(|id| !copy.screens.contains(id)) {
+                        return Err(format!(
+                            "artifact: screen '{missing}' is not in the working copy; write its page into {} first. {}",
+                            copy.folder.display(),
+                            copy.note
+                        )
+                        .into());
+                    }
+                    workspace.artifact_attempt(&id)?.attempt
+                }
+                _ => workspace.add_artifact_attempt_part(
+                    &id,
+                    ArtifactAttemptAdd {
+                        screen,
+                        members,
+                        done,
+                    },
+                )?,
+            };
+            answer(&attempt, copy)?
         }
         AttemptCommand::Status { id, artifact } => match id {
             Some(id) => serde_json::to_string(&workspace.artifact_attempt(&id)?)?,
@@ -186,6 +266,27 @@ pub fn run(
             agent,
             request_id,
         } => {
+            if let Some(folder) = scratchpad() {
+                let screens: Vec<String> = workspace
+                    .artifact_attempt(&id)?
+                    .parts
+                    .into_iter()
+                    .map(|part| part.screen.id)
+                    .collect();
+                // First without handing anything over by name, which would settle
+                // differences the Agent has not looked at.
+                for hand_over in [&[][..], &screens] {
+                    if let Some(copy) = take_over(workspace, Some(&folder), &id, hand_over)?
+                        && !(copy.differing.is_empty() && copy.skipped.is_empty())
+                    {
+                        return Err(format!(
+                            "artifact: the working copy was not saved whole, so nothing was made a version. {}",
+                            copy.note
+                        )
+                        .into());
+                    }
+                }
+            }
             let outcome = workspace.finish_artifact_attempt(
                 &request_or_new(request_id),
                 &id,
@@ -213,10 +314,13 @@ pub fn run(
             })?
         }
         AttemptCommand::Stop { id } => {
-            serde_json::to_string(&workspace.stop_artifact_attempt(&id)?)?
+            let copy = take_over(workspace, scratchpad().as_deref(), &id, &[])?;
+            answer(&workspace.stop_artifact_attempt(&id)?, copy)?
         }
         AttemptCommand::Continue { id } => {
-            serde_json::to_string(&workspace.continue_artifact_attempt(&id)?)?
+            let attempt = workspace.continue_artifact_attempt(&id)?;
+            let copy = fill(workspace, &attempt)?;
+            answer(&attempt, copy)?
         }
         AttemptCommand::Discard { id } => {
             workspace.discard_artifact_attempt(&id)?;

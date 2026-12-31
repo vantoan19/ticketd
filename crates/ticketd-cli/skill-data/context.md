@@ -216,6 +216,14 @@ With several Files, name the one that opens first: `finish --primary NAME`.
 `finish` makes one ordinary version. If current moved meanwhile nothing is saved:
 ask the person, then `finish --expect CURRENT_ID` or `--alternative`.
 
+In a ticketd Chat, `start` and `continue` on a Design also put its files into a
+folder in your scratchpad (`copy.folder` in the answer; an existing Design needs
+no `--design`). Change the files there. ticketd saves what you changed when you
+hand a screen over with `add ATTEMPT_ID --screen ID` (no `--member`), at `finish`
+and when your turn ends, and keeps it through Stop and a restart. After one, run
+`continue`, read `copy.note`, and check the screens it names. Where the folder and
+the saved work differ, the saved file is beside yours as `NAME.saved`.
+
 An attempt is unfinished after a stop, the end of its Chat, a failed save or 10
 quiet minutes. A call that says so means stop; run `attempt continue ID` only if
 you should go on, then add what is missing (`attempt status ID` lists it).

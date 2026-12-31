@@ -138,6 +138,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Artifact attempt** is a version being handed over part by part on one desktop: a **Design** screen by screen. It is writing, unfinished or finished, and it is never an **Artifact version** until it is finished.
 
+**Working copy** is the files of a **Design** attempt as ordinary files in one Chat's Agent scratchpad. ticketd saves what changes there into the attempt; the folder itself keeps nothing.
+
 **Design picture** is a still picture of one screen of one **Artifact version**, taken on this computer and kept there as a cache. It stands in wherever the screen is not running.
 
 **Version note** is one optional line saved with an **Artifact version**, saying what it changes. It never changes.

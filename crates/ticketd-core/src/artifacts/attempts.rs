@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use uuid::Uuid;
 
+mod working_copy;
+pub use working_copy::{DesignCopy, DesignCopySkip, has_design_copy};
+
 type VerifiedAttemptMembers = (Vec<Result<(), Error>>, HashMap<String, Attachment>);
 
 use super::{
@@ -1115,11 +1118,7 @@ impl Workspace {
                 }
                 Some(design::parse(&bytes, None)?)
             }
-            (None, ArtifactType::Design) => {
-                return Err(invalid(format!(
-                    "give the Design's screens: --design {ARTIFACT_DESIGN_MEMBER}"
-                )));
-            }
+            (None, ArtifactType::Design) => Some(self.base_design(base.as_ref())?),
             (Some(_), _) => return Err(invalid("only a Design declares screens")),
             (None, _) => {
                 if new.total == Some(0) {
@@ -1144,6 +1143,18 @@ impl Workspace {
                 Ok::<_, Error>(incoming)
             })
             .transpose()?;
+        // Without a list of its own an attempt keeps the starting version's.
+        let manifest = match manifest {
+            None if design.is_some() => {
+                let member = NewArtifactMember {
+                    name: Some(ARTIFACT_DESIGN_MEMBER.into()),
+                    role: DESIGN_ROLE.into(),
+                    source: ArtifactSource::Member(ARTIFACT_DESIGN_MEMBER.into()),
+                };
+                Some(self.hold(&root, &member, &[], base.as_ref())?)
+            }
+            manifest => manifest,
+        };
         let id = Uuid::new_v4().to_string();
         self.publish(request_id, &request, |tx, published| {
             let time = provenance::now(tx)?;
@@ -1181,6 +1192,27 @@ impl Workspace {
             }
             Ok(read_record(tx, &id)?.attempt)
         })
+    }
+
+    /// The list of screens of the version an attempt starts from.
+    fn base_design(&self, base: Option<&ArtifactVersion>) -> Result<ArtifactDesign, Error> {
+        let member = base
+            .and_then(|version| {
+                version
+                    .members
+                    .iter()
+                    .find(|member| member.name == ARTIFACT_DESIGN_MEMBER)
+            })
+            .ok_or_else(|| {
+                invalid(format!(
+                    "give the Design's screens: --design {ARTIFACT_DESIGN_MEMBER}"
+                ))
+            })?;
+        let mut bytes = Vec::new();
+        self.open_member(member)?
+            .take(design::MANIFEST_BYTES)
+            .read_to_end(&mut bytes)?;
+        design::parse(&bytes, None)
     }
 
     /// Hand over one screen, or the newest complete set of another type. Repeating it

@@ -23,6 +23,9 @@ pub fn for_chat(
     if let Some(folder) = scratchpad {
         // Writing to a String cannot fail.
         let _ = write!(text, "\n\n{}", crate::scratchpad::instructions(folder));
+        if let Some(reminder) = workspace.design_copy_reminder(chat_id)? {
+            let _ = write!(text, "\n\n{reminder}");
+        }
     }
     Ok(text)
 }
