@@ -167,7 +167,7 @@ it(
       .spyOn(window, "matchMedia")
       .mockImplementation((query) => ({
         ...matchMedia(query),
-        matches: query === "(max-width: 767px)",
+        matches: query === "(width < 768px)",
       }));
     try {
       const user = userEvent.setup();

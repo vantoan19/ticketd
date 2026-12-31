@@ -11,7 +11,11 @@ import {
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import { preloadAllLazyViews } from "@/app/lazy-view";
-import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import {
+  bridgeDefault,
+  sidebarCountsFixture,
+  unknownCommands,
+} from "@/test/bridge-defaults";
 import { compactFixture } from "@/test/ticket-row-fixtures";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -193,23 +197,27 @@ test("a column shows who starts there while that is on, and leads to the status 
 
 test("No project shows exact Workspace starts and opens the Workspace Workflow step", async () => {
   const answer = bridge.invoke.getMockImplementation()!;
+  const unlinked = { ...ticket, project_id: null };
   bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "sidebar_counts") return sidebarCountsFixture([unlinked]);
     if (command === "workspace_status_columns") return statuses;
     if (command === "workspace_statuses")
       return {
         own: true,
         statuses: statuses.map((item) => ({ ...item, tickets: 1 })),
       };
-    if (command === "find_ticket_rows" && args?.filter?.unlinked) {
-      const rows = args.filter.project_statuses?.includes("drafting")
-        ? [
-            {
-              ...compactFixture({ ...ticket, project_id: null }),
-              project_status: ticket.project_status,
-            },
-          ]
-        : [];
-      return args.withContinuation ? { rows, next_offset: null } : rows;
+    if (command === "find_ticket_rows") {
+      const filter = args?.filter;
+      const rows =
+        !filter?.unlinked || filter.project_statuses?.includes("drafting")
+          ? [
+              {
+                ...compactFixture(unlinked),
+                project_status: unlinked.project_status,
+              },
+            ]
+          : [];
+      return args?.withContinuation ? { rows, next_offset: null } : rows;
     }
     return answer(command, args);
   });

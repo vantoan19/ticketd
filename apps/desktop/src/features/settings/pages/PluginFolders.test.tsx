@@ -92,7 +92,7 @@ test("canceling a pointer review returns to the development switch even when the
 
 test("the narrow plugin navigation label can shorten without losing its full name", async () => {
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === "(max-width: 767px)",
+    matches: query === "(width < 768px)",
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},

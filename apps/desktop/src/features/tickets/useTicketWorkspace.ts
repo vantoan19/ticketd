@@ -96,6 +96,7 @@ import {
   type FlowPlace,
   type PlanViewMode,
   type TicketLayout,
+  type TicketScope,
   type TicketsPlace,
 } from "./tickets-place";
 export { PAGE_SIZE } from "./ticket-workspace-reads";
@@ -304,11 +305,63 @@ export function useTicketWorkspace(
     projects.some(
       ({ id, status_source }) => id === filter && status_source === "workspace",
     );
-  const [navigation, setNavigation] = useState<{
-    kind: "all" | "ready" | "progress" | "trash";
-    project: string;
-    plan: string;
-  }>({ kind: "all", project: "all", plan: "" });
+  const [navigation, setNavigation] = useState<TicketScope>({
+    kind: "all",
+    project: "all",
+    plan: "",
+  });
+  // Archiving from the Plan itself keeps this visit open for Undo and
+  // ticket edits. A later visit gets a new scope, even for the same Plan.
+  const [archivedVisit, setArchivedVisit] = useState<{
+    scope: TicketScope;
+    confirmed: boolean;
+  } | null>(null);
+  const keepArchivedPlan = useCallback(
+    () => setArchivedVisit({ scope: navigation, confirmed: false }),
+    [navigation],
+  );
+  if (archivedVisit && archivedVisit.scope !== navigation) {
+    setArchivedVisit(null);
+  } else if (archivedVisit && plansState.current) {
+    // An unrelated refresh can still show the active Plan while Archive runs.
+    // Only treat an active read as reactivation after observing the archive.
+    const archived = plans.some(
+      (plan) => plan.id === navigation.plan && plan.archived,
+    );
+    if (archived !== archivedVisit.confirmed)
+      setArchivedVisit(
+        archived ? { scope: navigation, confirmed: true } : null,
+      );
+  }
+  function scopeUnavailable(key: string | null): boolean {
+    const scope = key ? ticketScopeOf(key) : null;
+    if (!scope) return false;
+    if (scope.plan)
+      return (
+        plansKnown &&
+        !plans.some(
+          (plan) =>
+            plan.id === scope.plan &&
+            (scope.includeArchived ||
+              !plan.archived ||
+              (active &&
+                archivedVisit?.scope === navigation &&
+                key === ticketScopeKey(navigation))),
+        ) &&
+        plansState.current
+      );
+    return (
+      scope.project !== "all" &&
+      scope.project !== "unlinked" &&
+      projectsKnown &&
+      !projects.some(
+        (project) =>
+          project.id === scope.project &&
+          (scope.includeArchived || !project.archived),
+      ) &&
+      projectsState.current
+    );
+  }
   const [query, setSearchQuery] = useState("");
   // How many pages of PAGE_SIZE the list shows: "Show 50 more" adds one
   // (P17); every change of scope, search or filter starts again at one.
@@ -1781,25 +1834,44 @@ export function useTicketWorkspace(
     project = "all",
     planId = "",
   ) {
-    setView("tickets", { key: showScope(next, project, planId) });
+    const archived = planId
+      ? plans.find((plan) => plan.id === planId)?.archived
+      : projects.find((item) => item.id === project)?.archived;
+    setView("tickets", {
+      key: showScope({
+        kind: next,
+        project,
+        plan: planId,
+        ...(archived && { includeArchived: true }),
+      }),
+    });
+  }
+  function leaveUnavailableScope() {
+    showScope(
+      { kind: "all", project: "all", plan: "" },
+      { skipSelection: true },
+    );
   }
   /** Show a scope as it was left, and return its key; the caller adds the step. */
   function showScope(
-    next: "all" | "ready" | "progress" | "trash",
-    project: string,
-    planId: string,
-    afresh = true,
+    target: TicketScope,
+    { afresh = true, skipSelection = false } = {},
   ): string {
     // Choosing the scope already on screen starts it afresh; coming back to a
     // scope shows it as it was left. Checks of earlier recalls no longer apply.
     recall.current++;
     cancelJump();
     skipInboxRecall.current = true;
-    const key = ticketScopeKey({ kind: next, project, plan: planId });
-    const place =
+    const { kind: next, project, plan: planId } = target;
+    const key = ticketScopeKey(target);
+    const remembered =
       key === scopeKey && active && afresh
         ? undefined
         : places?.recall("tickets", key);
+    const place =
+      skipSelection && remembered
+        ? { ...remembered, selected: null, expanded: false }
+        : remembered;
     const filters: Filters = place?.filters ?? {
       ...NO_FILTERS,
       plan: planId,
@@ -1814,14 +1886,10 @@ export function useTicketWorkspace(
     if ((next === "trash") !== trash) selectTicket(null);
     // A new scope opens on its own list, not on a ticket left over from the
     // previous one (it would sit full-width as "outside the current results").
-    if (
-      next !== navigation.kind ||
-      project !== navigation.project ||
-      planId !== navigation.plan
-    ) {
+    if (key !== scopeKey) {
       setSelected(null);
     }
-    setNavigation({ kind: next, project, plan: planId });
+    setNavigation(target);
     setPlanView(place?.planView ?? "overview");
     setPlanLayout(place?.layout ?? null);
     setTrashState(next === "trash");
@@ -1831,7 +1899,7 @@ export function useTicketWorkspace(
       setSelected(place.selected);
       setExpanded(place.expanded);
       if (place.selected) resolveSelected(place.selected, next === "trash");
-    } else if (!active) {
+    } else if (!active || skipSelection) {
       setSelected(null);
       setExpanded(false);
     }
@@ -1864,7 +1932,10 @@ export function useTicketWorkspace(
    * scope's key; the caller adds the history step.
    */
   function jump(reference: string, trashed: boolean): string {
-    const key = showScope(trashed ? "trash" : "all", "all", "", false);
+    const key = showScope(
+      { kind: trashed ? "trash" : "all", project: "all", plan: "" },
+      { afresh: false },
+    );
     if (key === scopeKey) settling.current = null;
     skipInboxRecall.current = true;
     setSelected(reference);
@@ -1992,8 +2063,7 @@ export function useTicketWorkspace(
   function restore(key: string | null, record: string | null) {
     skipInboxRecall.current = true;
     const target = key ? ticketScopeOf(key) : null;
-    if (target && !(key === scopeKey && active))
-      showScope(target.kind, target.project, target.plan);
+    if (target && !(key === scopeKey && active)) showScope(target);
     else if (revealing.current && record !== revealing.current) cancelJump();
     setSelected(record);
     if (record)
@@ -2050,6 +2120,9 @@ export function useTicketWorkspace(
     plansKnown,
     plansFailure,
     refreshPlans,
+    keepArchivedPlan,
+    scopeUnavailable,
+    leaveUnavailableScope,
     listKnown,
     filter,
     setFilter,

@@ -1,2 +1,2 @@
-// The Workspace graph page. Desktop 73 shows it under Context in the sidebar.
+// Workspace graph routes and shortcuts.
 export const workspaceGraphEnabled = true;

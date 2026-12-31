@@ -22,7 +22,7 @@ import { planViewRead } from "./plan-reads";
  * view cleanly; each change reports a write (`useTicketChanged`) so the Plan
  * and open tickets reflect it before `apply` resolves.
  */
-export function usePlanView(planId: string) {
+export function usePlanView(planId: string, onArchived?: () => void) {
   const changed = useTicketChanged();
   const read = useRead(planViewRead, planId ? planId : skip);
   const [pending, setPending] = useState(false);
@@ -103,8 +103,20 @@ export function usePlanView(planId: string) {
       setAdding,
       run,
       apply,
+      ...(onArchived && { onArchived }),
     }),
-    [view, loadError, reload, pending, actionError, retry, adding, run, apply],
+    [
+      view,
+      loadError,
+      reload,
+      pending,
+      actionError,
+      retry,
+      adding,
+      run,
+      apply,
+      onArchived,
+    ],
   );
 }
 
@@ -165,7 +177,10 @@ export function usePlanArchive(plan: Plan, state: PlanViewState) {
       },
       async () => {
         await act(
-          () => plansClient.change(plan.id, null, true),
+          async () => {
+            await plansClient.change(plan.id, null, true);
+            state.onArchived?.();
+          },
           `archive ${plan.name}`,
           {
             message: `Archived ${plan.name}`,

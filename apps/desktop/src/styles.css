@@ -2163,13 +2163,15 @@ html[data-window-bar] {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* The scrollbar uses the sidebar's right gutter, so the rows keep their width. */
-  margin-right: -9px;
+  /* Keep the scrollbar in its own lane even when a list starts overflowing. */
+  margin-right: -8px;
+  scrollbar-gutter: stable;
   scroll-padding-block: 6px;
-  --scrollbar-size: 9px;
+  --scrollbar-size: 8px;
 }
 /* Quiet like `.q-scroll`: no thumb until the sidebar is in use. */
 .sidebar-body::-webkit-scrollbar-thumb {
+  border-width: 2px;
   background: var(--scrollbar-thumb-idle) padding-box;
 }
 .sidebar-body:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
@@ -2260,6 +2262,9 @@ html[data-window-bar] {
 .sidebar-jump {
   margin: 0 0 8px;
 }
+.sidebar:not([data-collapsed]) .sidebar-jump {
+  margin-right: 8px;
+}
 .sidebar .sidebar-jump button {
   height: 32px;
   background: var(--recessed);
@@ -2278,10 +2283,7 @@ html[data-window-bar] {
   padding-inline: 0;
   margin-inline-start: auto;
   color: var(--muted-foreground);
-  font-family: inherit;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
+  font: inherit;
 }
 /* What the rail drops fades with a slight blur: out first, in once the width
    has arrived. The elements stay in the row and the narrowing clips them. The
@@ -2406,6 +2408,7 @@ html[data-window-bar] {
 }
 .sidebar-nav {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
   margin-top: 0;
 }
@@ -2429,7 +2432,7 @@ html[data-window-bar] {
   text-align: left;
   color: var(--foreground);
   font-size: var(--text-sidebar);
-  font-weight: 400;
+  font-weight: 350;
   line-height: var(--text-sidebar-line);
   overflow: hidden;
   white-space: nowrap;
@@ -2456,16 +2459,53 @@ html[data-window-bar] {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.sidebar-nav [data-sidebar-record] > [data-slot="sidebar-menu-button"] {
+  padding-inline-end: var(--sidebar-row-height);
+}
+.sidebar-nav [data-sidebar-pin] {
+  position: absolute;
+  inset-inline-end: var(--spacing);
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  width: calc(var(--spacing) * 6);
+  height: calc(var(--spacing) * 6);
+  padding: 0;
+  justify-content: center;
+  color: var(--icon-foreground);
+}
+.sidebar-nav
+  [data-sidebar-pin][aria-pressed="true"]:not(:hover, :focus-visible) {
+  background: transparent;
+}
+@media (hover: hover) {
+  [data-sidebar-record]:not(:hover, :focus-within)
+    > [data-sidebar-pin][aria-pressed="false"] {
+    opacity: 0;
+  }
+}
+[data-sidebar-list-hint] {
+  padding-inline-start: calc(var(--spacing) * 8);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
 .sidebar-count {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 6px;
   margin-left: auto;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
+}
+.sidebar-nav[aria-label="Personal Agents"] .sidebar-count {
+  flex: 0 1000 auto;
+  min-width: 0;
+}
+.sidebar-nav[aria-label="Personal Agents"] .sidebar-count > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sidebar-nav button:hover {
   /* Hover is quieter than the current row (--accent). */
@@ -2505,6 +2545,9 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   flex-shrink: 0;
   width: 100cqi;
 }
+.sidebar:not([data-collapsed]) .sidebar-body > * {
+  width: calc(100cqi - 8px);
+}
 .sidebar-scroll {
   flex: none;
 }
@@ -2517,7 +2560,11 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   margin: 0 0 var(--sidebar-row-gap);
   padding: 0 2px 0 8px;
   font-size: var(--text-sidebar);
+  font-weight: 500;
   line-height: var(--text-sidebar-line);
+}
+.sidebar-heading [data-slot="button"] {
+  color: var(--icon-foreground);
 }
 /* Projects and Plans headings open their page: the nav row's hover and
    current fills around the label, with the text where it rests. */
@@ -2586,13 +2633,13 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .sidebar-scroll .ui-expand-body {
   overflow: clip;
 }
-.sidebar-nav .sidebar-more button {
+.sidebar-nav [data-sidebar-more] button {
   color: var(--muted-foreground);
 }
-.sidebar-nav .sidebar-more button:hover {
+.sidebar-nav [data-sidebar-more] button:hover {
   color: var(--foreground);
 }
-.sidebar-more .sidebar-count {
+[data-sidebar-more] .sidebar-count {
   gap: 8px;
 }
 .sidebar:not([data-collapsed]) .sidebar-group[data-open] .sidebar-heading {
@@ -2602,23 +2649,11 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   background: var(--background);
   border-radius: 0;
 }
-/* The row pitch never changes with height: short windows give up space between
-   groups first, then scroll. */
-@media (max-height: 859px) {
-  .sidebar-group {
-    padding-top: 12px;
-  }
-}
 /* Collapsed: a 48px icon column. Names stay on the buttons as tooltips and
    accessible names; counts give way to the unread dot at the icon's corner. */
 .sidebar[data-collapsed] {
   width: var(--workspace-navigation-rail-width);
   padding-inline: 9px;
-}
-/* The folded rail holds a few fixed destinations (Projects and Plans fold into
-   one menu each) and does not scroll; the window's minimum height fits it. */
-.sidebar[data-collapsed] [data-sidebar="content"] {
-  overflow: hidden;
 }
 .sidebar[data-collapsed] .brand {
   flex-direction: column;
@@ -2666,14 +2701,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   button[data-active="true"]
   [data-slot="status-dot"] {
   box-shadow: 0 0 0 2px var(--accent);
-}
-/* One line between groups: work views │ Projects │ Context │ Plans. */
-.sidebar[data-collapsed] .sidebar-group::before {
-  content: "";
-  display: block;
-  height: 1px;
-  margin: 0 4px 6px;
-  background: var(--border);
 }
 .sidebar[data-collapsed] .new-ticket-split {
   flex-direction: column;
@@ -2972,7 +2999,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 :root {
   --page-gutter: 32px;
 }
-@media (max-width: 767px) {
+@media (width < 768px) {
   :root {
     --page-gutter: 16px;
   }
@@ -3014,7 +3041,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 .ticket-workspace:where([data-narrow]) .expand-ticket {
   display: none;
 }
-@media (max-width: 767px) {
+@media (width < 768px) {
   [data-mobile="true"].sidebar {
     width: min(280px, calc(100vw - 32px));
     padding: 0 12px;
@@ -3579,6 +3606,9 @@ kbd,
   }
   .sidebar-nav button {
     min-height: var(--target-coarse);
+  }
+  .sidebar-nav [data-sidebar-record] > [data-slot="sidebar-menu-button"] {
+    padding-inline-end: calc(var(--target-coarse) + var(--spacing));
   }
   .sidebar-heading:has(.sidebar-heading-link) {
     height: 44px;

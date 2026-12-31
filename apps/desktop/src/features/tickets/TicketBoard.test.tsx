@@ -20,7 +20,11 @@ import {
 } from "@/features/chats/host-client";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import type { FindFilter, Ticket, ExternalSource } from "@/lib/api/client";
-import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import {
+  bridgeDefault,
+  sidebarCountsFixture,
+  unknownCommands,
+} from "@/test/bridge-defaults";
 import { applyTokens, rootTokens } from "@/test/motion-tokens";
 import { spring } from "@/lib/motion-tokens";
 import { MotionProvider } from "@/components/ui/motion";
@@ -168,6 +172,7 @@ beforeEach(() => {
       },
     ) => {
       if (command === "workspace_change_token") return change;
+      if (command === "sidebar_counts") return sidebarCountsFixture(saved);
       if (command === "list_projects")
         return [
           {

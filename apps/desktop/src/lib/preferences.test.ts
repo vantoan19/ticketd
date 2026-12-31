@@ -5,7 +5,9 @@ import {
   applyTheme,
   loadPreferences,
   resolveTheme,
+  setSidebarPin,
   setPreference,
+  sidebarPinsFor,
   useSidebarFolded,
 } from "@/lib/preferences";
 
@@ -29,6 +31,28 @@ test("an old folded sidebar stays folded; an old open one was never a choice", (
   expect(stored({ sidebarCollapsed: true })).toBe("folded");
   expect(stored({ sidebarCollapsed: false })).toBe("auto");
   expect(stored({ sidebar: "open", sidebarCollapsed: true })).toBe("open");
+});
+
+test("sidebar pins start empty and persist in order for each Workspace and record type", () => {
+  localStorage.setItem("ticketd.preferences", '{"sidebar":"open"}');
+  expect(sidebarPinsFor(loadPreferences(), "one", "projects")).toEqual([]);
+  expect(setSidebarPin("one", "projects", "shared", true)).toBe(true);
+  expect(setSidebarPin("one", "projects", "other", true)).toBe(true);
+  expect(setSidebarPin("one", "projects", "shared", true)).toBe(true);
+  expect(setSidebarPin("two", "projects", "other", true)).toBe(true);
+  expect(sidebarPinsFor(loadPreferences(), "one", "projects")).toEqual([
+    "shared",
+    "other",
+  ]);
+  expect(sidebarPinsFor(loadPreferences(), "one", "agents")).toEqual([]);
+  expect(sidebarPinsFor(loadPreferences(), "two", "projects")).toEqual([
+    "other",
+  ]);
+  expect(setSidebarPin("one", "projects", "shared", false)).toBe(true);
+  expect(sidebarPinsFor(loadPreferences(), "one", "projects")).toEqual([
+    "other",
+  ]);
+  expect(loadPreferences().sidebar).toBe("open");
 });
 
 test("an unchosen sidebar follows the window; a choice holds at every width", () => {
@@ -75,6 +99,7 @@ test("choices persist and unknown stored values fall back to defaults", () => {
     sidebar: "auto",
     sidebarGroups: {},
     sidebarOpened: {},
+    sidebarPins: {},
     followCreated: true,
     notifyChats: true,
     attachmentDetails: false,

@@ -492,7 +492,7 @@ test("below 768px the nav is a sheet opened from the page name in the panel bar"
   vi.spyOn(window, "matchMedia").mockImplementation(
     (query: string) =>
       ({
-        matches: query === "(max-width: 767px)",
+        matches: query === "(width < 768px)",
         media: query,
         addEventListener: () => {},
         removeEventListener: () => {},
@@ -546,7 +546,7 @@ test("below 768px Cmd+F opens the nav sheet and focuses the search field in it",
   vi.spyOn(window, "matchMedia").mockImplementation(
     (query: string) =>
       ({
-        matches: query === "(max-width: 767px)",
+        matches: query === "(width < 768px)",
         media: query,
         addEventListener: () => {},
         removeEventListener: () => {},
@@ -587,7 +587,7 @@ test("the narrow Settings search shows results in its sheet until the user opens
   vi.spyOn(window, "matchMedia").mockImplementation(
     (query: string) =>
       ({
-        matches: query === "(max-width: 767px)",
+        matches: query === "(width < 768px)",
         media: query,
         addEventListener: () => {},
         removeEventListener: () => {},

@@ -43,6 +43,7 @@ import {
   bulkTicket,
   counted,
   graphAvailability,
+  setupWorkspaceGraph,
   paletteTickets,
   setupAppTestLifecycle,
   sidebarNewTicket,
@@ -248,6 +249,96 @@ test("folded Plans keep the last good progress until a Workspace change succeeds
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(last("3/3 completed")).toBeTruthy();
 });
+
+test.each(["Plan", "Project"])(
+  "opens an archived %s from its directory and can go Back and Forward",
+  async (kind) => {
+    vi.useFakeTimers();
+    const name = "Past launch";
+    const archived = { id: "p1", name, archived: true };
+    bridge.invoke.mockImplementation((command: string, args) => {
+      if (command === "list_plans" && kind === "Plan") return [archived];
+      if (command === "list_projects" && kind === "Project")
+        return [{ ...archived, path: "", paths: [] }];
+      if (command === "show_plan" && kind === "Plan")
+        return { plan: archived, members: [], counts: counted({}) };
+      return bridgeDefault(command, args);
+    });
+    render(<App />);
+    const settle = () => act(async () => vi.advanceTimersByTimeAsync(30));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: kind + "s" }));
+    await settle();
+    fireEvent.click(screen.getByRole("radio", { name: "Archived" }));
+    await settle();
+    const open =
+      kind === "Plan" ? "Open Plan " + name : "Open tickets of " + name;
+    fireEvent.click(screen.getByRole("button", { name: open }));
+    await settle();
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("heading", { name })).toBeTruthy();
+    expect(
+      within(
+        screen.getByRole("navigation", { name: kind + " scopes" }),
+      ).queryByRole("button", { name }),
+    ).toBeNull();
+
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+    await settle();
+    expect(screen.getByRole("button", { name: open })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+    await settle();
+    expect(main.getByRole("heading", { name })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "All tickets", current: "page" }),
+    ).toBeNull();
+  },
+);
+
+test.each(["Plan", "Project"])(
+  "when the current %s is archived, Back skips the stale scope",
+  async (kind) => {
+    vi.useFakeTimers();
+    let archived = false;
+    bridge.invoke.mockImplementation((command: string, args) => {
+      if (command === "list_plans" && kind === "Plan")
+        return [{ id: "p1", name: "Launch", archived }];
+      if (command === "list_projects" && kind === "Project")
+        return [{ id: "p1", name: "Launch", archived, path: "", paths: [] }];
+      return bridgeDefault(command, args);
+    });
+    render(<App />);
+    const settle = () => act(async () => vi.advanceTimersByTimeAsync(30));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+    await settle();
+    const scopes = within(
+      screen.getByRole("navigation", { name: kind + " scopes" }),
+    );
+    fireEvent.click(scopes.getByRole("button", { name: "Launch" }));
+    await settle();
+    expect(
+      scopes.getByRole("button", { name: "Launch", current: "page" }),
+    ).toBeTruthy();
+    archived = true;
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(scopes.queryByRole("button", { name: "Launch" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "All tickets", current: "page" }),
+    ).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+    await settle();
+    expect(
+      screen.getByRole("button", { name: "Inbox", current: "page" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+    await settle();
+    expect(
+      screen.getByRole("button", { name: "All tickets", current: "page" }),
+    ).toBeTruthy();
+  },
+);
 
 test("New Plan is reachable from the palette and its registered page key", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
@@ -1571,7 +1662,7 @@ test("Workspace graph bounds many Plan reads and exposes omitted islands for exp
   // The read budget is for opening and expanding the graph on an unchanged Workspace.
   const workspaceToken = vi.spyOn(bridge.token, "next").mockReturnValue(0);
   onTestFinished(() => workspaceToken.mockRestore());
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const plans = Array.from({ length: 12 }, (_, index) => ({
     id: `budget-plan-${index}`,
     name: `Budget Plan ${index}`,
@@ -1607,9 +1698,9 @@ test("Workspace graph bounds many Plan reads and exposes omitted islands for exp
     },
   );
   render(<App />);
-  await screen.findByRole("button", { name: "Workspace graph" });
+  await screen.findByRole("button", { name: "All tickets" });
   reads.length = 0;
-  fireEvent.click(screen.getByRole("button", { name: "Workspace graph" }));
+  await openWorkspaceGraph();
   const graph = screen.getByRole("region", { name: "Workspace graph" });
   await within(graph).findByText(/Some Plan islands are not loaded/);
   expect(reads.length).toBeLessThanOrEqual(8);
@@ -1619,7 +1710,7 @@ test("Workspace graph bounds many Plan reads and exposes omitted islands for exp
 });
 
 test("Workspace graph opens Graph, groups Plan members and keeps identical items in List", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const plan = { id: "P-island", name: "Island example", archived: false };
   const tickets = [
     bulkTicket(1, { title: "Island member", plan_id: plan.id }),
@@ -1671,9 +1762,7 @@ test("Workspace graph opens Graph, groups Plan members and keeps identical items
     },
   );
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   const graph = screen.getByRole("region", { name: "Workspace graph" });
   expect(
     within(graph)
@@ -1735,7 +1824,7 @@ test("Workspace graph opens Graph, groups Plan members and keeps identical items
 test("Workspace graph pages a large Plan without losing membership when connections expand", async ({
   onTestFinished,
 }) => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
   onTestFinished(() => token.mockRestore());
   const user = userEvent.setup();
@@ -1805,9 +1894,7 @@ test("Workspace graph pages a large Plan without losing membership when connecti
     },
   );
   render(<App />);
-  await user.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   const graph = await screen.findByRole("region", { name: "Workspace graph" });
   await within(graph).findByText("119 tickets, 0 Documents");
   expect(
@@ -1840,7 +1927,7 @@ test("Workspace graph pages a large Plan without losing membership when connecti
 });
 
 test("Workspace graph retries an incomplete island and preserves members and mandatory links across hydration batches", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const plan = {
     id: "P-complete-island",
     name: "Complete island",
@@ -1951,9 +2038,7 @@ test("Workspace graph retries an incomplete island and preserves members and man
     },
   );
   render(<App />);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   incomplete = false;
   const graph = screen.getByRole("region", { name: "Workspace graph" });

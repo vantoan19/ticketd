@@ -5,6 +5,7 @@ const countSchema = g.number().int().nonnegative();
 const sidebarCountsSchema = g.object({
   unread_inbox: countSchema,
   total: countSchema.optional(),
+  has_projectless_tickets: g.boolean().optional(),
   ready: countSchema,
   in_progress: countSchema,
   /** Automation runs that need attention and have not been acted on. */

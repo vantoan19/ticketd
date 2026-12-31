@@ -3691,6 +3691,33 @@ fn sidebar_counts_follow_readiness_rules_and_unread_inbox() {
 }
 
 #[test]
+fn sidebar_reports_a_no_project_scope_only_for_non_trashed_unlinked_tickets() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let project = workspace
+        .create_project("App", dir.path().to_str().unwrap())
+        .unwrap();
+    let assigned = workspace.create_ticket("Assigned").unwrap();
+    workspace
+        .change_ticket(
+            &assigned.reference,
+            TicketPatch {
+                project_id: Some(Some(project.id)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(!workspace.sidebar_counts().unwrap().has_projectless_tickets);
+
+    let unlinked = workspace.create_ticket("Unlinked").unwrap();
+    assert!(workspace.sidebar_counts().unwrap().has_projectless_tickets);
+    workspace
+        .set_trashed(&unlinked.reference, true, None)
+        .unwrap();
+    assert!(!workspace.sidebar_counts().unwrap().has_projectless_tickets);
+}
+
+#[test]
 fn unread_inbox_filter_pages_over_unread_entries_only() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();

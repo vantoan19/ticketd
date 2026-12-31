@@ -48,7 +48,7 @@ import {
   bridge,
   bulkTicket,
   counted,
-  graphAvailability,
+  setupWorkspaceGraph,
   openMenu,
   renderBulk,
   setupAppTestLifecycle,
@@ -2140,7 +2140,7 @@ test("switching to the board drops a selection the board cannot act on (list B-0
 test.each(["ticket", "document", "plan"] as const)(
   "returns to workspace graph filters after opening a %s",
   async (kind) => {
-    graphAvailability.workspaceGraphEnabled = true;
+    const openWorkspaceGraph = setupWorkspaceGraph();
     const ticket = bulkTicket(1);
     await renderBulk({
       find_tickets: () => [ticket],
@@ -2165,7 +2165,7 @@ test.each(["ticket", "document", "plan"] as const)(
         omitted_groups: [],
       }),
     });
-    fireEvent.click(screen.getByRole("button", { name: "Workspace graph" }));
+    await openWorkspaceGraph();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
@@ -2200,7 +2200,7 @@ test.each(["ticket", "document", "plan"] as const)(
 );
 
 test("a sidebar view leaves an open workspace graph", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const ticket = bulkTicket(1);
   await renderBulk({
     find_tickets: () => [ticket],
@@ -2215,7 +2215,7 @@ test("a sidebar view leaves an open workspace graph", async () => {
       omitted_groups: [],
     }),
   });
-  fireEvent.click(screen.getByRole("button", { name: "Workspace graph" }));
+  await openWorkspaceGraph();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
@@ -2275,7 +2275,7 @@ test("a narrow window keeps the sheet and offers no collapse button", async () =
 });
 
 test("opening the workspace graph from Plans does not stack the Plans list", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const ticket = bulkTicket(1);
   await renderBulk({
     find_tickets: () => [ticket],
@@ -2292,7 +2292,7 @@ test("opening the workspace graph from Plans does not stack the Plans list", asy
   });
   fireEvent.click(screen.getByRole("button", { name: "Plans" }));
   expect(screen.getByRole("heading", { name: "Plans" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Workspace graph" }));
+  await openWorkspaceGraph();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
@@ -2301,7 +2301,7 @@ test("opening the workspace graph from Plans does not stack the Plans list", asy
 });
 
 test("returns to local graph state after opening an item", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const ticket = bulkTicket(1);
   const node = {
     id: "1",
@@ -2338,7 +2338,7 @@ test("returns to local graph state after opening an item", async () => {
       max_work: 1000,
     }),
   });
-  fireEvent.click(screen.getByRole("button", { name: "Workspace graph" }));
+  await openWorkspaceGraph();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });

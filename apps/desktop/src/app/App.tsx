@@ -101,6 +101,7 @@ import {
 } from "./navigation";
 import { useHistoryKeys } from "./use-history-keys";
 import {
+  ALL_TICKETS,
   ticketScopeKey,
   ticketScopeOf,
 } from "@/features/tickets/tickets-place";
@@ -114,6 +115,9 @@ import {
 } from "@/lib/preferences";
 import { useInputModality } from "@/lib/input-modality";
 import { SidebarProvider } from "@/components/ui/sidebar";
+import { useSidebarLists } from "@/components/layout/use-sidebar-lists";
+import { restoreSidebarOffset } from "@/components/layout/sidebar-scroll";
+import { useWorkspaceScope } from "@/lib/workspace-change";
 import { ReturnCrumb, ShellSlotProvider } from "@/components/ui/list-header";
 import { NarrowNav } from "@/components/layout/NarrowNav";
 import { pageCommands } from "./page-commands";
@@ -566,6 +570,11 @@ function AppContent() {
   const inboxAttention = useInboxAttention();
   const [todayWork, setTodayWork] = useState<{ reference: string }>();
   const workspaceReplaced = useReplaced();
+  const workspaceScope = useWorkspaceScope();
+  const [replacingSidebarScope, setReplacingSidebarScope] = useState<symbol>();
+  const sidebarLists = useSidebarLists(
+    replacingSidebarScope === workspaceScope,
+  );
   const [chatWorkspace, setChatWorkspace] = useState(0);
   const pageZoom = usePageZoom();
   useEffect(keepWebviewInStep, []);
@@ -780,6 +789,16 @@ function AppContent() {
     if ("agentId" in route && route.agentId) rememberOpened(route.agentId);
     nav.openRecord("agents", { key: agentRouteKey(route) });
   });
+  const discardUnavailableAgent = useSteady((agentId: string) => {
+    nav.replaceUnavailable(
+      "agents",
+      agentRouteKey({ page: "directory" }),
+      (key) => {
+        const route = agentRouteOf(key);
+        return "agentId" in route && route.agentId === agentId;
+      },
+    );
+  });
   /** The status a Board column asked the workflow page to show open. */
   const [workflowStep, setWorkflowStep] = useState<{
     projectId: string;
@@ -831,6 +850,17 @@ function AppContent() {
     key: number;
   } | null>(null);
   const sidebarFolded = useSidebarFolded();
+  const fullChats = shownView === "chats" && shownGraphOrigin === null;
+  const [chatSidebarFolded, setChatSidebarFolded] = useState<boolean>();
+  // The visit has its own layout and never needs to write the desktop preference.
+  if (fullChats !== (chatSidebarFolded !== undefined)) {
+    setChatSidebarFolded(fullChats ? true : undefined);
+  }
+  const toggleChatSidebar = useCallback(() => {
+    setChatSidebarFolded((folded) => !folded);
+  }, []);
+  const sidebarScroll = useRef(0);
+  const stopSidebarRestore = useRef<(() => void) | undefined>(undefined);
   // The window opening, and a workspace switch, play the launch cascade; coming
   // back to the window does not.
   const workspaceRoot = useRef<HTMLDivElement>(null);
@@ -860,7 +890,12 @@ function AppContent() {
     () => setColdStartPending(false),
     [],
   );
-  const [counts, setCounts] = useState<SidebarCounts | null>(null);
+  const [countsAnswer, setCounts] = useState<{
+    scope: symbol;
+    value: SidebarCounts;
+  }>();
+  const counts =
+    countsAnswer?.scope === workspaceScope ? countsAnswer.value : null;
   const loadCounts = useRef(() => {});
   useEffect(() => {
     let active = true;
@@ -868,14 +903,16 @@ function AppContent() {
       void countsClient
         .sidebar()
         .then((value) => {
-          if (active) setCounts((previous) => keepUnchanged(previous, value));
+          if (active)
+            setCounts((previous) =>
+              keepUnchanged(previous, { scope: workspaceScope, value }),
+            );
         })
         .catch(() => {});
-    loadCounts.current();
     return () => {
       active = false;
     };
-  }, []);
+  }, [workspaceScope]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteReference, setPaletteReference] = useState<string | null>(null);
   const [paletteScope, setPaletteScope] = useState<TicketCommandScope | null>(
@@ -1057,10 +1094,19 @@ function AppContent() {
   // The place on screen, for the way back a jump or link leaves.
   const placeName =
     shownView === "tickets" ? workspace.scopeName : destinationName(shownView);
+  const discardUnavailableTicketScope = useSteady(() => {
+    if (
+      nav.replaceUnavailable("tickets", ALL_TICKETS, workspace.scopeUnavailable)
+    )
+      workspace.leaveUnavailableScope();
+  });
   useEffect(() => {
     arrive.current = (place) => {
-      if (place.view === "tickets") workspace.restore(place.key, place.record);
-      else if (place.view === "documents") {
+      if (place.view === "tickets") {
+        if (workspace.scopeUnavailable(place.key))
+          discardUnavailableTicketScope();
+        else workspace.restore(place.key, place.record);
+      } else if (place.view === "documents") {
         // A Documents step with no record returns to the list; one with a
         // record opens it unless the reader already shows it.
         if (!place.record)
@@ -1383,7 +1429,7 @@ function AppContent() {
     },
   );
   useNativeTabsShortcut("command-palette", () => openPalette());
-  useEffect(() => loadCounts.current(), [revision]);
+  useEffect(() => loadCounts.current(), [revision, workspaceScope]);
   const openGraphItem = (node: GraphData["nodes"][number]) =>
     nav.keepGraph(() => openGraphTarget(node));
   const openGraphTarget = (node: GraphData["nodes"][number]) => {
@@ -1457,6 +1503,33 @@ function AppContent() {
   const scopeFromSidebar = useSteady((...args: Parameters<typeof scope>) => {
     scope(...args);
   });
+  const projectRead = useMemo(
+    () => ({
+      known: workspace.projectsKnown,
+      failure: workspace.projectsFailure,
+      retry: workspace.retryProjects,
+    }),
+    [
+      workspace.projectsKnown,
+      workspace.projectsFailure,
+      workspace.retryProjects,
+    ],
+  );
+  const planRead = useMemo(
+    () => ({
+      known: workspace.plansKnown,
+      failure: workspace.plansFailure,
+      retry: workspace.refreshPlans,
+    }),
+    [workspace.plansKnown, workspace.plansFailure, workspace.refreshPlans],
+  );
+  const selectedScopeMissing =
+    view === "tickets" &&
+    !shownWorkspaceGraphOpen &&
+    workspace.scopeUnavailable(nav.place.key);
+  useEffect(() => {
+    if (selectedScopeMissing) discardUnavailableTicketScope();
+  }, [selectedScopeMissing, discardUnavailableTicketScope]);
   const createFromSidebar = useCallback((value: boolean) => {
     if (value) setCreateStatus(undefined);
     setCreating(value);
@@ -1559,6 +1632,7 @@ function AppContent() {
   // selection, the opened pages and a failed bulk change describe the old one.
   // The report reloads the list through the shared version.
   const replaceWorkspace = async () => {
+    setReplacingSidebarScope(workspaceScope);
     setInboxPausedForEvidence(false);
     settingsEvidenceOrigin.current = null;
     setProjectSource(null);
@@ -1567,6 +1641,9 @@ function AppContent() {
     clearOpened();
     bulk.reset();
     mainObjectTabs.registry.reset();
+    stopSidebarRestore.current?.();
+    stopSidebarRestore.current = undefined;
+    sidebarScroll.current = 0;
     nav.reset();
     await workspaceReplaced();
     // After the reads are dropped, so the launch does not animate the old
@@ -1582,8 +1659,32 @@ function AppContent() {
   };
   useReminderNotifications(openNotifiedTicket);
   const isMobile = useIsMobile();
-  const { resolvePaletteFocus, resolveSettingsFocus } =
-    useResponsiveNavigationFocus(isMobile, paletteReturn);
+  const restoreSidebarScroll = useCallback(
+    (body: HTMLDivElement | null) => {
+      stopSidebarRestore.current?.();
+      stopSidebarRestore.current = undefined;
+      if (body && !isMobile && !fullChats) {
+        stopSidebarRestore.current = restoreSidebarOffset(
+          body,
+          sidebarScroll.current,
+          (top) => {
+            stopSidebarRestore.current = undefined;
+            sidebarScroll.current = top;
+          },
+        );
+      }
+    },
+    [fullChats, isMobile],
+  );
+  const rememberSidebarScroll = useCallback(
+    (position: number) => {
+      if (!isMobile && !fullChats && !stopSidebarRestore.current)
+        sidebarScroll.current = position;
+    },
+    [fullChats, isMobile],
+  );
+  const { resolvePaletteFocus, resolveSettingsFocus, resolveNavigationFocus } =
+    useResponsiveNavigationFocus(isMobile, paletteReturn, shownView);
   /**
    * The run a ticket, the Inbox or a notification asked to see, opened by the
    * Automations page.
@@ -1620,7 +1721,7 @@ function AppContent() {
     const attempt = (async () => {
       await recovery.flush();
       // sidebar_counts delivers due reminders in a write transaction: reads alone cannot prove recovery.
-      setCounts(await countsClient.sidebar());
+      setCounts({ scope: workspaceScope, value: await countsClient.sidebar() });
       clearWorkspaceFailure(failed);
       await refresh({ reportFailure: true });
     })();
@@ -2000,7 +2101,9 @@ function AppContent() {
                             onOpenPage={setSettingsSection}
                             needsPageRef={needsPageRef}
                           >
-                            <SidebarProvider open={!sidebarFolded}>
+                            <SidebarProvider
+                              open={!(chatSidebarFolded ?? sidebarFolded)}
+                            >
                               <StatusLineBoundary>
                                 <a
                                   className="skip-link"
@@ -2347,16 +2450,22 @@ function AppContent() {
                                     />
                                   ) : (
                                     <WorkspaceSidebar
+                                      chatSidebarFolded={chatSidebarFolded}
+                                      onToggleChatSidebar={toggleChatSidebar}
+                                      restoreScroll={restoreSidebarScroll}
+                                      rememberScroll={rememberSidebarScroll}
+                                      resolveReturnFocus={
+                                        resolveNavigationFocus
+                                      }
                                       onOpenPalette={openPaletteFrom}
                                       onPreloadView={preloadDestination}
                                       createDisabledReason={
                                         createDisabledReason
                                       }
                                       counts={counts}
-                                      hasTickets={
-                                        workspace.tickets.length > 0 ||
-                                        (counts?.total ?? 0) > 0
-                                      }
+                                      lists={sidebarLists}
+                                      projectRead={projectRead}
+                                      planRead={planRead}
                                       view={view}
                                       workflowProject={
                                         view === "workflow"
@@ -3185,6 +3294,9 @@ function AppContent() {
                                                       preparedPlace.key,
                                                     )}
                                                     onRoute={openAgents}
+                                                    onMissing={
+                                                      discardUnavailableAgent
+                                                    }
                                                     onPlanningAgent={async (
                                                       agent,
                                                     ) => {

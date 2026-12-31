@@ -8,4 +8,4 @@ export type SidebarCounts = { unread_inbox: number, total: number, ready: number
  * Automation runs that ended as Needs attention and the person has not yet run
  * again, taken over or dismissed.
  */
-runs_needing_you: number, };
+runs_needing_you: number, has_projectless_tickets: boolean, };
