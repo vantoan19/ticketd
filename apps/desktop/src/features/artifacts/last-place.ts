@@ -77,7 +77,8 @@ export function keepPlace(
   keep(keyOf(artifactId, versionId), place);
 }
 
-const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+const text = (value: unknown) =>
+  typeof value === "string" ? value : undefined;
 
 /** Where this Design was left; what an older ticketd stored or broke is dropped. */
 export function lastDesignPlace(

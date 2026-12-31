@@ -756,10 +756,6 @@
     display: none;
   }
 }
-.design-open {
-  margin-right: 6px;
-}
-
 /* A small window keeps the zoom out of the way. */
 .design-body {
   container: design-body / inline-size;

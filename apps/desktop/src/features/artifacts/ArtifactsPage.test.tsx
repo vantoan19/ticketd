@@ -503,9 +503,7 @@ test("a Design beside the list is a picture, and Open and Escape go there and ba
   fireEvent.click(open);
   const back = await screen.findByRole("button", { name: "Return to library" });
   expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
-  expect(
-    screen.queryByRole("region", { name: "Artifacts" }),
-  ).toBeNull();
+  expect(screen.queryByRole("region", { name: "Artifacts" })).toBeNull();
 
   // Nothing under the header takes Escape here, so it steps back to the list.
   fireEvent.click(back);

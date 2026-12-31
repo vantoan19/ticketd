@@ -721,7 +721,9 @@ describe("a Design by keyboard", () => {
     await screen.findByRole("button", { name: "Bag" });
     pick("Card declined").focus();
     key(pick("Card declined"), "Tab");
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Zoom" }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Zoom" }),
+    );
     const before = zoom();
     for (const letter of ["p", "c", "f"]) key(pick("Bag"), letter);
     expect(zoom()).toBe(before);

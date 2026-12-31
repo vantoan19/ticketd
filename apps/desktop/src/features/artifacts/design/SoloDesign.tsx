@@ -93,7 +93,7 @@ export function useSoloDesign(
   const probe = session && file && first && !design && (
     <iframe
       ref={frame}
-      title={title}
+      aria-label={title}
       className="design-solo-probe"
       style={{ width: first.width, height: first.height }}
       src={previewPageUrl(session, file)}

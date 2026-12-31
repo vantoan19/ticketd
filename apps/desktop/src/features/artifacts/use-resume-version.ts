@@ -1,5 +1,5 @@
 /** A Design left on an older version opens on it again. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ArtifactView } from "@/lib/api/artifacts";
 import { skip, useRead } from "@/lib/workspace-reads";
 import { artifactVersionsRead } from "./artifact-reads";
@@ -23,14 +23,17 @@ export function useResumeVersion(
   }
   const wanted = opened.id === id ? opened.version : undefined;
   const versions = useRead(artifactVersionsRead, wanted ? id! : skip).value;
+  // Once for each opening, so the person can choose another version after.
+  const done = useRef<object>(undefined);
   useEffect(() => {
-    if (!wanted || !versions || view?.id !== id) return;
-    setOpened(({ id }) => (id === undefined ? {} : { id }));
+    if (!wanted || !versions || view?.id !== id || done.current === opened)
+      return;
+    done.current = opened;
     // A version that is gone leaves the newest one, quietly.
     if (
       wanted !== view?.current_version_id &&
       versions.some((each) => each.id === wanted)
     )
       onVersion(wanted);
-  }, [wanted, versions, view, id, onVersion]);
+  }, [wanted, versions, view, id, onVersion, opened]);
 }

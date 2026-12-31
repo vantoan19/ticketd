@@ -287,8 +287,7 @@ export function useCamera(
     } else if (fitted.current && !now.here) fit(false);
   }, [
     measured,
-    size.width,
-    size.height,
+    size,
     panel,
     laid,
     page,

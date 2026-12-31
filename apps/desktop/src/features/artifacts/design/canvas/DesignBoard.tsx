@@ -100,7 +100,7 @@ export type DesignBoardProps = {
   onPage?: ((id: string) => void) | undefined;
   /** Where the person was, when no screen is named. */
   resume?:
-    | Pick<DesignLastPlace, "screen" | "page"> & { view?: Middle | undefined }
+    | (Pick<DesignLastPlace, "screen" | "page"> & { view?: Middle | undefined })
     | undefined;
   /** Told each place the canvas comes to rest at. */
   onStay?:
@@ -180,9 +180,7 @@ export function DesignBoard({
   const large = destinations.size > SEARCHED;
   const [searching, setSearching] = useState<boolean | null>(null);
   // Said once per opening; closing it leaves the rest of the notices.
-  const [leftOut, setLeftOut] = useState(
-    design.omitted.length > 0 && !picture,
-  );
+  const [leftOut, setLeftOut] = useState(design.omitted.length > 0 && !picture);
   const [entries, setEntries] = useState(false);
   const entriesOpen = leftOut && entries && !play;
   // A large Design opens with its search where there is room for both.
@@ -209,14 +207,15 @@ export function DesignBoard({
   useEffect(() => {
     stay.current = onStay;
   });
+  const { rest: restAt, place } = camera;
   useEffect(() => {
-    if (!camera.rest || picture) return;
+    if (!restAt || picture) return;
     stay.current?.({
       page: pages.length > 1 ? page : undefined,
       screen: here ?? undefined,
-      view: camera.place(),
+      view: place(),
     });
-  }, [camera.rest, camera.place, here, page, pages, picture]);
+  }, [restAt, place, here, page, pages, picture]);
   // At one screen it would lie over the one beside it. The entries of what was
   // left out stand in the same place, so only one of the two is open.
   const searchOpen = !entriesOpen && (searching ?? (panel && !here));

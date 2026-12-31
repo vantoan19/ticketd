@@ -19,10 +19,7 @@ export const DesignMenu = forwardRef<
     /** Absent where there is no other version to compare with. */
     compare?: { on: boolean; run: () => void } | undefined;
   }
->(function DesignMenu(
-  { favorite, size, onDetails, onFavorite, compare },
-  ref,
-) {
+>(function DesignMenu({ favorite, size, onDetails, onFavorite, compare }, ref) {
   // Details takes the focus itself, so the menu must not take it back.
   const opened = useRef(false);
   return (

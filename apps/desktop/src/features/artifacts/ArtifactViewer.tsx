@@ -153,7 +153,7 @@ export function ArtifactViewer({
               <Button
                 variant="outline"
                 size="compact"
-                className="design-open"
+                className="mr-1.5"
                 onClick={() => onOpenDesign(null)}
               >
                 Open
@@ -237,26 +237,26 @@ export function ArtifactViewer({
           <PicturePaneContext.Provider
             value={picture ? { open: onOpenDesign } : null}
           >
-          <CanvasHeaderContext.Provider value={design ? canvas.header : null}>
-            {attempt ? (
-              attempt.stage
-            ) : file ? (
-              <MemberFile
-                view={view}
-                file={file}
-                onBack={() => onMember(null)}
-              />
-            ) : (
-              <div className="artifact-stage">
-                <ArtifactStage
+            <CanvasHeaderContext.Provider value={design ? canvas.header : null}>
+              {attempt ? (
+                attempt.stage
+              ) : file ? (
+                <MemberFile
                   view={view}
-                  expanded={expanded}
-                  entry={entry}
-                  onBack={onBack}
+                  file={file}
+                  onBack={() => onMember(null)}
                 />
-              </div>
-            )}
-          </CanvasHeaderContext.Provider>
+              ) : (
+                <div className="artifact-stage">
+                  <ArtifactStage
+                    view={view}
+                    expanded={expanded}
+                    entry={entry}
+                    onBack={onBack}
+                  />
+                </div>
+              )}
+            </CanvasHeaderContext.Provider>
           </PicturePaneContext.Provider>
         </div>
         {compared && (

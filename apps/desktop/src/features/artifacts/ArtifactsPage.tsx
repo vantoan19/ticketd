@@ -195,14 +195,6 @@ export function ArtifactsPage({
   const [picked, setPicked] = useState<{ id: string; entry: ViewerPlace }>();
   const chosen = picked && picked.id === openId ? picked.entry : undefined;
   const at = shown.entry ?? (place.expanded ? chosen : undefined) ?? entry;
-  // A Design that opens without naming a version or place opens where it was.
-  useResumeVersion(
-    (place.expanded || narrow) && !place.open?.version && !at
-      ? openId
-      : undefined,
-    opened,
-    (version) => show(openId!, version),
-  );
   const listScroll = useRef(0);
   const focusChosen = () =>
     requestAnimationFrame(() =>
@@ -248,6 +240,14 @@ export function ArtifactsPage({
       }),
     });
   };
+  // A Design that opens without naming a version or place opens where it was.
+  useResumeVersion(
+    (place.expanded || narrow) && !place.open?.version && !at
+      ? openId
+      : undefined,
+    opened,
+    (version) => show(openId!, version),
+  );
   const openedId = opened?.id;
   const openedCover = useMemo(
     () =>
@@ -425,7 +425,7 @@ export function ArtifactsPage({
           onGallery={handleGallery}
           onAdd={handleAdd}
           onOpen={handleOpen}
-          scroll={listScroll}
+          scrollRef={listScroll}
         />
       )}
       {showViewer && (

@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type RefObject,
 } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -200,7 +201,7 @@ export function ArtifactLibrary({
   onGallery,
   onAdd,
   onOpen,
-  scroll,
+  scrollRef,
 }: {
   list: PagedState<ArtifactList>;
   /** What is being written or was left unfinished, among what matches. */
@@ -218,7 +219,7 @@ export function ArtifactLibrary({
   onAdd: () => void;
   onOpen: (id: string) => void;
   /** Where the list is scrolled to, kept while it is away. */
-  scroll: { current: number };
+  scrollRef: RefObject<number>;
 }) {
   const today = useNowSelector((now) => startOfLocalDay(new Date(now)));
   const [filtering, setFiltering] = useState(false);
@@ -255,8 +256,8 @@ export function ArtifactLibrary({
   // The list comes back where it was, after the whole window had its place.
   const ledger = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (ledger.current) ledger.current.scrollTop = scroll.current;
-  }, [scroll]);
+    if (ledger.current) ledger.current.scrollTop = scrollRef.current;
+  }, [scrollRef]);
   useEffect(() => {
     const element = sentinel.current;
     if (!element || !more || loadingMore) return;
@@ -480,7 +481,7 @@ export function ArtifactLibrary({
         key={gallery ? "gallery" : "list"}
         ref={ledger}
         onScroll={(event) => {
-          scroll.current = event.currentTarget.scrollTop;
+          scrollRef.current = event.currentTarget.scrollTop;
         }}
         className="artifacts-ledger"
         data-gallery={gallery || undefined}

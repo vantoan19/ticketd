@@ -2,10 +2,7 @@ import { useContext, useEffect, useMemo, type ReactNode } from "react";
 import { FailureState } from "@/components/ui/failure-alert";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
-import {
-  keepDesignPlace,
-  type DesignLastPlace,
-} from "../last-place";
+import { keepDesignPlace, type DesignLastPlace } from "../last-place";
 import { PreviewDiscussionContext } from "../preview-discussion";
 import { DesignBoard } from "./canvas/DesignBoard";
 import { PicturePaneContext } from "./canvas/picture-pane";
@@ -80,7 +77,11 @@ export function DesignViewer({
     preview.state === "open" &&
     preview.status.status === "none" &&
     preview.session?.pages.length === 1;
-  const one = useSoloDesign(
+  const {
+    design: soloDesign,
+    probe,
+    setRoom: setSoloRoom,
+  } = useSoloDesign(
     alone && preview.state === "open" ? preview.session : null,
     solo ?? "",
   );
@@ -103,7 +104,7 @@ export function DesignViewer({
         ? null
         : preview.status.status === "ready"
           ? preview.status.design
-          : (one.design ?? null),
+          : (soloDesign ?? null),
     marks: discussion?.marks,
     old,
   });
@@ -126,12 +127,14 @@ export function DesignViewer({
   const { status, session } = preview;
   const listed = status.status === "ready" && status.design.screens.length > 0;
   if (!listed && !alone) return <>{fallback}</>;
-  const design = listed ? (status as { design: ArtifactDesign }).design : one.design;
+  const design = listed
+    ? (status as { design: ArtifactDesign }).design
+    : soloDesign;
   if (!design)
     return (
-      <div ref={one.setRoom} className="design-viewer">
+      <div ref={setSoloRoom} className="design-viewer">
         <PreviewLoading />
-        {one.probe}
+        {probe}
       </div>
     );
   const board = (

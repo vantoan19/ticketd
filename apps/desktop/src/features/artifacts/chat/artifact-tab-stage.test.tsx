@@ -206,9 +206,7 @@ test("A Design's tab keeps Details and favorite in More, and Escape closes the c
     </TestReads>,
   );
   const more = await screen.findByRole("button", { name: "More" });
-  expect(
-    screen.queryByRole("button", { name: "Artifact details" }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Artifact details" })).toBeNull();
 
   await userEvent.click(more);
   screen.getByRole("menuitem", { name: "Add favorite" });
