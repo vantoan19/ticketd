@@ -380,7 +380,7 @@ fn agent_browser_turn(
     browsers.sites.turn(on).map_err(|error| {
         tracing::warn!(%error, "could not save the agent browser settings");
         BridgeFailure::coded(
-            "unavailable",
+            "not_saved",
             String::from(if on {
                 "Browser Use stays off, because ticketd could not save that."
             } else {
@@ -400,7 +400,7 @@ fn agent_browser_forget(
     browsers.sites.forget(&origin).map_err(|error| {
         tracing::warn!(%error, "could not save the agent browser settings");
         BridgeFailure::coded(
-            "unavailable",
+            "not_saved",
             "The site is removed now, but ticketd could not save that. It may be allowed again after a restart."
                 .into(),
         )
