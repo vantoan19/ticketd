@@ -7,11 +7,13 @@ use std::{
     time::Duration,
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::{
+    browser::SIZE,
     line::{Line, LineError},
     secrets::names_a_secret,
 };
@@ -183,11 +185,7 @@ struct State {
     /// Answered beyond [`LISTED`]. A page can ask without end.
     unlisted: usize,
     watched: bool,
-    /// No live picture is taken meanwhile, although somebody watches.
-    still: bool,
     number: u64,
-    /// Width and height of the page behind the latest picture.
-    size: (f64, f64),
 }
 
 impl Page {
@@ -249,28 +247,6 @@ impl Page {
         }
     }
 
-    /// Chromium's picture of the page. For a clipped one it draws the page at another size, which the person
-    /// would see, so the live picture stops until it answers, also when nobody waits for that any more.
-    pub(crate) async fn screenshot(&self, params: Value) -> Result<Value, LineError> {
-        let session = self.session()?;
-        let shared = Arc::clone(&self.shared);
-        let clipped = params.get("clip").is_some();
-        if clipped {
-            shared.hold_still(true);
-        }
-        let taken = tokio::spawn(async move {
-            let answer = shared
-                .line
-                .call(Some(&session), "Page.captureScreenshot", params)
-                .await;
-            if clipped {
-                shared.hold_still(false);
-            }
-            answer
-        });
-        taken.await.map_err(|_| LineError::Gone)?
-    }
-
     /// Who answers from now on. A question that waits for a person is answered by the change.
     pub(crate) fn answer_with(&self, answers: Answers) {
         let mut state = self.shared.state();
@@ -322,7 +298,7 @@ impl Page {
     pub(crate) fn input(&self, input: &Input) -> Result<(), LineError> {
         let state = self.shared.state();
         let session = state.session().ok_or(LineError::Gone)?;
-        let Some((method, params)) = input.command(state.size) else {
+        let Some((method, params)) = input.command() else {
             return Ok(());
         };
         self.shared.line.send(Some(session), method, params, |_| {})
@@ -475,13 +451,9 @@ impl Shared {
 
     fn cast(&self, state: &mut State, on: bool) {
         state.watched = on;
-        self.screencast(state, on && !state.still);
         if !on {
             self.pictures.send_replace(None);
         }
-    }
-
-    fn screencast(&self, state: &State, on: bool) {
         let Some(session) = state.session() else {
             return;
         };
@@ -490,15 +462,6 @@ impl Shared {
             self.tell(session, "Page.startScreencast", size);
         } else {
             self.tell(session, "Page.stopScreencast", json!({}));
-        }
-    }
-
-    /// Unlike [`Shared::cast`], the last picture stays.
-    fn hold_still(&self, still: bool) {
-        let mut state = self.state();
-        state.still = still;
-        if state.watched {
-            self.screencast(&state, !still);
         }
     }
 
@@ -596,10 +559,11 @@ impl Shared {
                         "Page.screencastFrameAck",
                         json!({"sessionId": params["sessionId"]}),
                     );
-                    let size = |of: &str| params["metadata"][of].as_f64().unwrap_or_default();
-                    state.size = (size("deviceWidth"), size("deviceHeight"));
+                    // For a moment around a clipped picture, Chromium draws the page at that size, and its
+                    // metadata doesn't tell.
                     if state.watched
                         && let Some(jpeg) = params["data"].as_str()
+                        && size(jpeg).is_none_or(|size| size == SIZE)
                     {
                         state.number += 1;
                         self.pictures.send_replace(Some(Arc::new(Picture {
@@ -632,9 +596,10 @@ impl Shared {
 }
 
 impl Input {
-    /// Chromium's command for it, on a page of this size. A press outside the page is none. Letting go there
-    /// counts at the edge, or the button would stay down.
-    fn command(&self, (width, height): (f64, f64)) -> Option<(&'static str, Value)> {
+    /// Chromium's command for it. A press outside the page is none. Letting go there counts at the edge, or
+    /// the button would stay down.
+    fn command(&self) -> Option<(&'static str, Value)> {
+        let (width, height) = (f64::from(SIZE.0), f64::from(SIZE.1));
         let place = |x: f64, y: f64, any: bool| {
             let inside = (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y);
             (any || inside).then(|| (x.clamp(0.0, 1.0) * width, y.clamp(0.0, 1.0) * height))
@@ -713,6 +678,25 @@ impl Input {
     }
 }
 
+/// Width and height of a JPEG in base64, from its header.
+fn size(jpeg: &str) -> Option<(u16, u16)> {
+    let start = STANDARD.decode(jpeg.get(..4096).unwrap_or(jpeg)).ok()?;
+    let mut rest = start.get(2..)?;
+    loop {
+        let [0xFF, kind, a, b, segment @ ..] = rest else {
+            return None;
+        };
+        if matches!(kind, 0xC0..=0xC2) {
+            let [_, height, h, width, w, ..] = segment else {
+                return None;
+            };
+            let number = |high, low| u16::from_be_bytes([high, low]);
+            return Some((number(*width, *w), number(*height, *h)));
+        }
+        rest = rest.get(2 + usize::from(u16::from_be_bytes([*a, *b]))..)?;
+    }
+}
+
 /// Node and value of each field that holds something secret, in every document of the snapshot.
 pub(crate) fn secret_fields(snapshot: &Value) -> Vec<(i64, String)> {
     let word = |index: &Value| -> &str {
@@ -782,16 +766,50 @@ fn is_secret(attributes: &[(&str, &str)]) -> bool {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn a_frame_inside_a_frame_belongs_to_its_page() {
+    fn shared() -> Shared {
         let (ours, _theirs) = tokio::io::duplex(1024);
         let (read, write) = tokio::io::split(ours);
-        let shared = Shared {
+        Shared {
             line: Line::new(read, write),
             state: Mutex::default(),
             seen: watch::Sender::default(),
             pictures: watch::Sender::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_live_picture_of_another_size_is_not_shown() {
+        let shared = shared();
+        shared.event(&json!({
+            "method": "Target.attachedToTarget",
+            "params": {"sessionId": "page", "targetInfo": {"targetId": "page"}},
+        }));
+        shared.cast(&mut shared.state(), true);
+        // One segment, and then the one that names the size.
+        let jpeg = |(width, height): (u16, u16)| {
+            let ([w, x], [h, y]) = (width.to_be_bytes(), height.to_be_bytes());
+            STANDARD.encode([
+                0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xC0, 0, 17, 8, h, y, w, x,
+            ])
         };
+        let now = |jpeg: String| {
+            shared.event(&json!({
+                "method": "Page.screencastFrame",
+                "sessionId": "page",
+                "params": {"data": jpeg, "sessionId": 1},
+            }));
+            shared.pictures.borrow().as_ref().unwrap().number
+        };
+        assert_eq!(now(jpeg(SIZE)), 1);
+        assert_eq!(now(jpeg((1280, 186))), 1);
+        assert_eq!(now(jpeg(SIZE)), 2);
+        // Better one that jumps than none.
+        assert_eq!(now("no JPEG".to_owned()), 3);
+    }
+
+    #[tokio::test]
+    async fn a_frame_inside_a_frame_belongs_to_its_page() {
+        let shared = shared();
         // Who attached it, and its own session.
         for (by, new) in [
             (None, "page"),

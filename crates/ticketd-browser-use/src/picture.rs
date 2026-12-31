@@ -202,7 +202,10 @@ impl Page {
                 "width": part.width(), "height": part.height(), "scale": 2,
             });
         }
-        let answer = self.screenshot(params).await?;
+        let session = self.session()?;
+        let answer = self
+            .call(&session, "Page.captureScreenshot", params)
+            .await?;
         answer["data"]
             .as_str()
             .and_then(|data| STANDARD.decode(data).ok())

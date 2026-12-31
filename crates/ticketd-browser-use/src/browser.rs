@@ -15,6 +15,9 @@ use crate::{
 /// A first start on a slow or scanned disk takes a while.
 const START: Duration = Duration::from_secs(30);
 
+/// The size of every page.
+pub const SIZE: (u16, u16) = (1280, 720);
+
 pub struct Browser {
     line: Line,
     // Declared before the folder: the programs end before anything lets go of it.
@@ -162,12 +165,13 @@ fn flags(profile: &Path, proxy_port: u16) -> Vec<std::ffi::OsString> {
     let mut user_data = std::ffi::OsString::from("--user-data-dir=");
     user_data.push(profile);
     let proxy = format!("--proxy-server=http://127.0.0.1:{proxy_port}");
+    let size = format!("--window-size={},{}", SIZE.0, SIZE.1);
     let rest = [
         "--no-first-run",
         "--no-default-browser-check",
         "--mute-audio",
         "--disable-audio-output",
-        "--window-size=1280,720",
+        &size,
         "--disable-background-networking",
         "--disable-component-update",
         "--disable-default-apps",
