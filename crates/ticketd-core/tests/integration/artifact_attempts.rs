@@ -542,10 +542,7 @@ fn a_bad_screen_in_the_working_copys_list_drops_no_handed_over_screen() {
     let id = desk.start(&mut workspace, &artifact).id;
     desk.add(&mut workspace, &id, 1).unwrap();
     let scratchpad = desk.dir.path().join("scratch");
-    let folder = workspace
-        .fill_design_copy(&id, &scratchpad)
-        .unwrap()
-        .folder;
+    let folder = workspace.fill_design_copy(&id, &scratchpad).unwrap().folder;
     let list = folder.join("ticketd-design.json");
     let broken = fs::read_to_string(&list)
         .unwrap()
