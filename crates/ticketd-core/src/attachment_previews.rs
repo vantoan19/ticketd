@@ -190,6 +190,13 @@ impl AttachmentHtmlSession {
         Ok(entry)
     }
 
+    /// Whether the preview can still serve its File: nothing replaced or removed it.
+    pub fn ensure_available(&self, workspace: &Workspace) -> Result<(), Error> {
+        self.check_workspace(workspace)?;
+        let attachment = self.fence_errors(self.current_target(workspace))?;
+        self.check_live_target(workspace, &attachment)
+    }
+
     /// Serialize a nonblocking response write with target changes. The caller
     /// keeps its Workspace guard until this returns to fence Workspace replacement.
     /// The delivery gate remains held through the write after SQLite is released.

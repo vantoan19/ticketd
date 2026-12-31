@@ -1,3 +1,4 @@
+import { previewPageUrl } from "@/features/attachments/html-preview-session";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { DesignDestination } from "@/lib/api/bindings/DesignDestination";
@@ -105,7 +106,7 @@ export function frameSource(
   { file, query, hash }: DesignDestination,
 ) {
   return (
-    `${session.origin}/p/${session.token}/${encodeURIComponent(file)}` +
+    previewPageUrl(session, file) +
     (query && `?${query}`) +
     (hash && `#${hash}`)
   );

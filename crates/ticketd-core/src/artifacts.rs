@@ -312,6 +312,18 @@ pub struct ArtifactMember {
     pub sha256: String,
 }
 
+impl ArtifactMember {
+    /// What a person calls this member in an error. A ZIP keeps the name it was first
+    /// saved under after another File replaces it, so it goes by its File.
+    pub(crate) fn known_as(&self) -> &str {
+        if crate::attachment_previews::is_zip_name(&self.filename) {
+            &self.filename
+        } else {
+            &self.name
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactVersion {
     pub id: String,
@@ -1523,8 +1535,12 @@ impl Workspace {
 
     /// The exact stored bytes of a member, checked against its digest.
     pub(crate) fn open_member(&self, member: &ArtifactMember) -> Result<File, Error> {
-        let missing =
-            |reason: String| invalid(format!("member '{}' is unavailable: {reason}", member.name));
+        let missing = |reason: String| {
+            invalid(format!(
+                "member '{}' is unavailable: {reason}",
+                member.known_as()
+            ))
+        };
         let mut file = attachments::read_attachment(&self.connection, &member.file_id)?;
         file.locator = locator(&member.file_id, &member.payload_id, &member.filename);
         file.original_filename.clone_from(&member.filename);
@@ -1719,7 +1735,10 @@ impl Workspace {
             |member: &ArtifactMember, snapshot: Result<Attachment, Error>| -> Result<(), Error> {
                 let snapshot = snapshot?;
                 let missing = |reason: String| {
-                    invalid(format!("member '{}' is unavailable: {reason}", member.name))
+                    invalid(format!(
+                        "member '{}' is unavailable: {reason}",
+                        member.known_as()
+                    ))
                 };
                 let root = root_ref.map_err(|failure| missing(failure.message.clone()))?;
                 let (_, mut source) =
@@ -1781,7 +1800,7 @@ impl Workspace {
             if !missing.is_empty() {
                 let labels: Vec<_> = missing
                     .iter()
-                    .map(|member| format!("'{}' ({})", member.name, member.reason))
+                    .map(|missing| review::missing_label(&artifact.version.members, missing))
                     .collect();
                 return Err(invalid(format!(
                     "version {} is incomplete; unavailable: {}",
@@ -1973,8 +1992,12 @@ pub(super) fn member_snapshot_file(
     by_id: &HashMap<String, Attachment>,
     member: &ArtifactMember,
 ) -> Result<Attachment, Error> {
-    let missing =
-        |reason: String| invalid(format!("member '{}' is unavailable: {reason}", member.name));
+    let missing = |reason: String| {
+        invalid(format!(
+            "member '{}' is unavailable: {reason}",
+            member.known_as()
+        ))
+    };
     let current = match by_id.get(&member.file_id) {
         Some(attachment) => attachment.clone(),
         None => attachments::read_attachment(tx, &member.file_id)?,
@@ -2003,8 +2026,12 @@ pub(super) fn verify_member_under(
     member: &ArtifactMember,
 ) -> Result<(), Error> {
     let snapshot = snapshot?;
-    let missing =
-        |reason: String| invalid(format!("member '{}' is unavailable: {reason}", member.name));
+    let missing = |reason: String| {
+        invalid(format!(
+            "member '{}' is unavailable: {reason}",
+            member.known_as()
+        ))
+    };
     let root = canonical_root.map_err(|failure| missing(failure.message.clone()))?;
     let (_, mut bytes) = crate::attachment_previews::open_retained_snapshot_under(root, &snapshot)
         .map_err(|failure| missing(failure.message))?;

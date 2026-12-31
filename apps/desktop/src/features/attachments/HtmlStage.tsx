@@ -38,6 +38,11 @@ import {
   type HtmlPreviewFindResult,
   type HtmlPreviewMetrics,
 } from "./html-preview-bridge";
+import {
+  keepPreviewAlive,
+  previewPageBase,
+  previewPageUrl,
+} from "./html-preview-session";
 import { stepZoom } from "./pdf-layout";
 
 // Wait for the local response and first layout, without waiting on authored assets.
@@ -53,15 +58,6 @@ export type HtmlStageCommands = {
   captureReadingPosition: () => Promise<void> | undefined;
   restoreReadingPosition: () => void;
 };
-
-function previewPageBase(session: HtmlPreviewSession) {
-  return `/p/${session.token}/`;
-}
-
-function previewPageUrl(session: HtmlPreviewSession, path: string) {
-  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-  return session.origin + previewPageBase(session) + encodedPath;
-}
 
 /** The iframe reveals its own text. The outer viewport may still clip the scaled page. */
 function revealFindResult(
@@ -222,6 +218,12 @@ function HtmlReport({
 
   const session = opened?.revision === sessionRevision ? opened.session : null;
   const manifest = opened?.session;
+  const keepToken = session?.token;
+  // A preview the desktop ended is opened again, at the same page.
+  const reopen = useEffectEvent(() => renewPage());
+  useEffect(() => {
+    if (keepToken) return keepPreviewAlive(keepToken, () => reopen());
+  }, [keepToken]);
   const start = manifest
     ? decodeURIComponent(
         new URL(manifest.url).pathname.slice(previewPageBase(manifest).length),
