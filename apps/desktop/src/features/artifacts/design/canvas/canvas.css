@@ -516,6 +516,7 @@
   color: var(--faint);
 }
 [data-path-list] {
+  flex-shrink: 1;
   gap: 6px;
   min-width: 0;
   color: var(--foreground);
