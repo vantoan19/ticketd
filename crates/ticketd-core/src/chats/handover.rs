@@ -1,0 +1,424 @@
+//! One change of who does the work in a Chat: to another Agent or to another Harness.
+//! While one is pending the Chat is held: nothing starts or feeds a Turn there. The
+//! record is device-local and belongs to the Workspace generation that made it.
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::{
+    addressing, invalid, journal::workspace_generation, log, name, named, owns_running_chat,
+    read_chat, set_queue_paused, trim,
+};
+use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
+use crate::{Error, Workspace};
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[],
+    migrations: &[Migration {
+        id: "chats.handover",
+        requires: &[],
+        apply: |tx| {
+            tx.execute_batch(
+                "CREATE TABLE chat_handovers (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL UNIQUE,
+                    generation TEXT NOT NULL,
+                    phase TEXT NOT NULL,
+                    timing TEXT NOT NULL,
+                    from_agent_id TEXT,
+                    from_agent_name TEXT,
+                    from_participant TEXT,
+                    from_harness TEXT NOT NULL,
+                    from_account TEXT,
+                    from_settings TEXT,
+                    to_agent_id TEXT,
+                    to_agent_name TEXT,
+                    to_participant TEXT,
+                    to_harness TEXT NOT NULL,
+                    to_account TEXT,
+                    to_model TEXT,
+                    to_effort TEXT,
+                    to_permission TEXT,
+                    continue_at TEXT,
+                    released_at TEXT,
+                    draft TEXT NOT NULL DEFAULT '',
+                    message_id TEXT,
+                    refusal TEXT,
+                    accepted_turn_id TEXT,
+                    started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                    settled_at TEXT
+                );
+                CREATE UNIQUE INDEX chat_handovers_open ON chat_handovers(chat_id)
+                    WHERE settled_at IS NULL;
+                CREATE INDEX chat_handovers_message ON chat_handovers(message_id);",
+            )?;
+            Ok(())
+        },
+        tables: &[Table::omitted(
+            "chat_handovers",
+            "device-local authority to change who does a Chat's work",
+            Unchanged,
+        )],
+    }],
+};
+
+/// Where a handover stands. The last three are settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoverPhase {
+    Waiting,
+    Review,
+    Starting,
+    Sending,
+    Unknown,
+    Accepted,
+    Cancelled,
+    SetAside,
+}
+
+/// When the source gives up the Chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoverTiming {
+    Now,
+    AfterTurn,
+    Stop,
+}
+
+/// What the person picked to take over. At least the Agent or the Harness differs from
+/// the Chat's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoverTo {
+    pub agent_id: Option<String>,
+    pub harness: Option<String>,
+    pub account_id: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub permission: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeginHandover {
+    pub request_id: String,
+    pub chat_id: String,
+    pub to: HandoverTo,
+    pub timing: HandoverTiming,
+}
+
+/// The Chat as it was when the handover began.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoverSource {
+    pub agent_id: Option<String>,
+    pub agent_name: Option<String>,
+    pub participant: Option<String>,
+    pub harness: String,
+    /// The saved account and settings, as the Chat held them.
+    pub account: Option<String>,
+    pub settings: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoverTarget {
+    pub agent_id: Option<String>,
+    pub agent_name: Option<String>,
+    pub participant: Option<String>,
+    pub harness: String,
+    pub account_id: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub permission: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatHandover {
+    pub id: String,
+    pub request_id: String,
+    pub chat_id: String,
+    pub generation: String,
+    pub phase: HandoverPhase,
+    pub timing: HandoverTiming,
+    pub from: HandoverSource,
+    pub to: HandoverTarget,
+    /// The scheduled restart the hold keeps. A settled handover still names it.
+    pub continue_at: Option<String>,
+    pub released_at: Option<String>,
+    pub draft: String,
+    pub message_id: Option<String>,
+    pub refusal: Option<String>,
+    pub accepted_turn_id: Option<String>,
+    pub started_at: String,
+    pub settled_at: Option<String>,
+}
+
+const COLUMNS: &str = "id, request_id, chat_id, generation, phase, timing, from_agent_id, from_agent_name, from_participant, from_harness, from_account, from_settings, to_agent_id, to_agent_name, to_participant, to_harness, to_account, to_model, to_effort, to_permission, continue_at, released_at, draft, message_id, refusal, accepted_turn_id, started_at, settled_at";
+
+fn from_row(row: &Row<'_>) -> rusqlite::Result<ChatHandover> {
+    Ok(ChatHandover {
+        id: row.get(0)?,
+        request_id: row.get(1)?,
+        chat_id: row.get(2)?,
+        generation: row.get(3)?,
+        phase: named(row, 4)?,
+        timing: named(row, 5)?,
+        from: HandoverSource {
+            agent_id: row.get(6)?,
+            agent_name: row.get(7)?,
+            participant: row.get(8)?,
+            harness: row.get(9)?,
+            account: row.get(10)?,
+            settings: row.get(11)?,
+        },
+        to: HandoverTarget {
+            agent_id: row.get(12)?,
+            agent_name: row.get(13)?,
+            participant: row.get(14)?,
+            harness: row.get(15)?,
+            account_id: row.get(16)?,
+            model: row.get(17)?,
+            effort: row.get(18)?,
+            permission: row.get(19)?,
+        },
+        continue_at: row.get(20)?,
+        released_at: row.get(21)?,
+        draft: row.get(22)?,
+        message_id: row.get(23)?,
+        refusal: row.get(24)?,
+        accepted_turn_id: row.get(25)?,
+        started_at: row.get(26)?,
+        settled_at: row.get(27)?,
+    })
+}
+
+fn read_one(
+    connection: &Connection,
+    condition: &str,
+    values: impl rusqlite::Params,
+) -> Result<Option<ChatHandover>, Error> {
+    Ok(connection
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM chat_handovers WHERE {condition}"),
+            values,
+            from_row,
+        )
+        .optional()?)
+}
+
+/// The Chat's pending handover. One from before a restore has no authority.
+fn open(connection: &Connection, chat_id: &str) -> Result<Option<ChatHandover>, Error> {
+    read_one(
+        connection,
+        "chat_id = ?1 AND settled_at IS NULL AND generation = ?2",
+        params![chat_id, workspace_generation(connection)?],
+    )
+}
+
+/// Refuses whatever would start or feed a Turn in a held Chat.
+pub(super) fn require_unheld(connection: &Connection, chat_id: &str) -> Result<(), Error> {
+    match open(connection, chat_id)? {
+        Some(pending) => Err(Error::ChatHandoverPending(pending.id)),
+        None => Ok(()),
+    }
+}
+
+/// A Stop, or the person cancelling the restart, takes the kept one with it.
+pub(super) fn drop_restart(connection: &Connection, chat_id: &str) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE chat_handovers SET continue_at = NULL WHERE chat_id = ?1 AND settled_at IS NULL",
+        [chat_id],
+    )?;
+    Ok(())
+}
+
+/// Settles the Chat's pending handover without giving anything back.
+pub(super) fn cancel_for_chat(connection: &Connection, chat_id: &str) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE chat_handovers
+         SET phase = ?2, settled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE chat_id = ?1 AND settled_at IS NULL",
+        params![chat_id, name(HandoverPhase::Cancelled)?],
+    )?;
+    Ok(())
+}
+
+/// A restored backup carries no authority to move a Chat. A staged file may be older
+/// than the table.
+pub(crate) fn end_restored(staged: &Connection) -> Result<(), Error> {
+    if crate::backup::table_exists(staged, "chat_handovers")? {
+        staged.execute(
+            "UPDATE chat_handovers
+             SET phase = ?1, continue_at = NULL,
+                 settled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE settled_at IS NULL",
+            [name(HandoverPhase::Cancelled)?],
+        )?;
+    }
+    Ok(())
+}
+
+impl Workspace {
+    /// Holds the Chat for a change of who does its work: the Queue pauses and the
+    /// scheduled restart moves into the record. Repeating the request returns it.
+    pub fn begin_chat_handover(&mut self, request: &BeginHandover) -> Result<ChatHandover, Error> {
+        if request.request_id.trim().is_empty() {
+            return Err(Error::EmptyRequestId);
+        }
+        self.chat_write(|connection| {
+            let chat_id = request.chat_id.as_str();
+            let to = &request.to;
+            if let Some(saved) = read_one(connection, "request_id = ?1", [&request.request_id])? {
+                let same = saved.chat_id == request.chat_id
+                    && saved.timing == request.timing
+                    && saved.to.agent_id == to.agent_id
+                    && saved.to.harness == *to.harness.as_ref().unwrap_or(&saved.from.harness)
+                    && saved.to.account_id == to.account_id
+                    && saved.to.model == to.model
+                    && saved.to.effort == to.effort
+                    && saved.to.permission == to.permission;
+                return if same {
+                    Ok(saved)
+                } else {
+                    Err(Error::RequestConflict(request.request_id.clone()))
+                };
+            }
+            let chat = read_chat(connection, chat_id)?;
+            if chat.trashed {
+                return Err(Error::ChatTrashed(chat_id.to_owned()));
+            }
+            let run: Option<String> = connection.query_row(
+                "SELECT automation_run_id FROM chats WHERE id = ?1",
+                [chat_id],
+                |row| row.get(0),
+            )?;
+            if let Some(run) = run
+                && owns_running_chat(connection, chat_id, &run)?
+            {
+                return Err(invalid(
+                    "An Automation is running this Chat. Stop it before you hand off.",
+                ));
+            }
+            require_unheld(connection, chat_id)?;
+
+            let participant = addressing::participant(connection, chat_id)?;
+            let from_agent = match &participant {
+                Some(key) => Some(addressing::ParticipantKey::parse(key).agent_id.to_owned()),
+                None => crate::agent_home::home_agent_of(connection, chat_id)?,
+            };
+            let changes_agent = to.agent_id.is_some() && to.agent_id != from_agent;
+            let changes_harness = to
+                .harness
+                .as_ref()
+                .is_some_and(|harness| *harness != chat.harness);
+            if !changes_agent && !changes_harness {
+                return Err(invalid("Choose a different Agent or Harness to take over."));
+            }
+            let to_name = to
+                .agent_id
+                .as_deref()
+                .map(|id| crate::agents::read_agent(connection, id).map(|agent| agent.name))
+                .transpose()?;
+            // A deleted Agent has no name left to keep.
+            let from_name = from_agent
+                .as_deref()
+                .and_then(|id| crate::agents::read_agent(connection, id).ok())
+                .map(|agent| agent.name);
+            let account: Option<String> = connection.query_row(
+                "SELECT codex_account FROM chats WHERE id = ?1",
+                [chat_id],
+                |row| row.get(0),
+            )?;
+            // Pausing clears the restart, so it is read first.
+            let continue_at = chat.continue_at;
+            set_queue_paused(connection, chat_id, true)?;
+            let id = Uuid::new_v4().to_string();
+            connection.execute(
+                "INSERT INTO chat_handovers (
+                    id, chat_id, request_id, generation, phase, timing,
+                    from_agent_id, from_agent_name, from_participant, from_harness, from_account,
+                    from_settings, to_agent_id, to_agent_name, to_harness, to_account, to_model,
+                    to_effort, to_permission, continue_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                    ?17, ?18, ?19, ?20)",
+                params![
+                    id,
+                    chat_id,
+                    request.request_id,
+                    workspace_generation(connection)?,
+                    name(HandoverPhase::Waiting)?,
+                    name(request.timing)?,
+                    from_agent,
+                    from_name,
+                    participant,
+                    chat.harness,
+                    account,
+                    chat.effective_settings,
+                    to.agent_id,
+                    to_name,
+                    to.harness.as_ref().unwrap_or(&chat.harness),
+                    to.account_id,
+                    to.model,
+                    to.effort,
+                    to.permission,
+                    continue_at,
+                ],
+            )?;
+            log(connection, chat_id, "chat", chat_id)?;
+            trim(connection, chat_id)?;
+            read_one(connection, "id = ?1", [&id])?
+                .ok_or_else(|| invalid("the handoff was not saved"))
+        })
+    }
+
+    pub fn open_chat_handover(&self, chat_id: &str) -> Result<Option<ChatHandover>, Error> {
+        crate::read_scope::run(&self.connection, |connection| open(connection, chat_id))
+    }
+
+    /// Every pending handover, for the hold to be in place before anything runs.
+    pub fn open_chat_handovers(&self) -> Result<Vec<ChatHandover>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let generation = workspace_generation(connection)?;
+            let mut statement = connection.prepare(&format!(
+                "SELECT {COLUMNS} FROM chat_handovers
+                 WHERE settled_at IS NULL AND generation = ?1 ORDER BY rowid"
+            ))?;
+            Ok(statement
+                .query_map([generation], from_row)?
+                .collect::<Result<_, _>>()?)
+        })
+    }
+
+    /// Releases the hold. The Queue stays paused, and the scheduled restart comes back
+    /// only while its time is still ahead: cancelling never starts work.
+    pub fn cancel_chat_handover(&mut self, id: &str) -> Result<ChatHandover, Error> {
+        self.chat_write(|connection| {
+            let missing = || invalid("that handoff was not found");
+            let handover = read_one(connection, "id = ?1", [id])?.ok_or_else(missing)?;
+            match handover.phase {
+                HandoverPhase::Waiting | HandoverPhase::Review => {}
+                HandoverPhase::Cancelled => return Ok(handover),
+                HandoverPhase::Starting | HandoverPhase::Sending | HandoverPhase::Unknown => {
+                    return Err(invalid(
+                        "The handoff may already have been sent and cannot be cancelled.",
+                    ));
+                }
+                HandoverPhase::Accepted | HandoverPhase::SetAside => {
+                    return Err(invalid("This handoff has already finished."));
+                }
+            }
+            let chat_id = handover.chat_id.as_str();
+            cancel_for_chat(connection, chat_id)?;
+            let ahead = handover.continue_at.as_deref().filter(|at| {
+                chrono::DateTime::parse_from_rfc3339(at).is_ok_and(|at| at > chrono::Utc::now())
+            });
+            connection.execute(
+                "UPDATE chats SET queue_paused = 1, continue_at = COALESCE(?2, continue_at)
+                 WHERE id = ?1",
+                params![chat_id, ahead],
+            )?;
+            log(connection, chat_id, "chat", chat_id)?;
+            trim(connection, chat_id)?;
+            read_one(connection, "id = ?1", [id])?.ok_or_else(missing)
+        })
+    }
+}

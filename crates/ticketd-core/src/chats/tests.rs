@@ -702,6 +702,17 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
 
     for c in [&chat, &retained] {
         workspace
+            .begin_chat_handover(&BeginHandover {
+                request_id: format!("handover-{}", c.id),
+                chat_id: c.id.clone(),
+                to: HandoverTo {
+                    harness: Some("codex".into()),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::Now,
+            })
+            .unwrap();
+        workspace
             .connection
             .execute(
                 "INSERT INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, 'sa-1', ?2)",
@@ -754,6 +765,7 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
         "chat_link_suppressions",
         "chat_sub_agent_link_suppressions",
         "chat_link_observations",
+        "chat_handovers",
     ] {
         let expired: i64 = workspace
             .connection

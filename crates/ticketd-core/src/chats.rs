@@ -270,6 +270,7 @@ pub use background_tasks::{
     BACKGROUND_TASK_OUTPUT_LIMIT, BACKGROUND_TASK_TEXT_LIMIT, BackgroundTaskKind,
     BackgroundTaskState, BackgroundTaskStopper, ChatBackgroundTask, ChatBackgroundTaskRuns,
 };
+pub(crate) mod handover;
 pub(crate) mod journal;
 mod observation_batch;
 pub(crate) mod sub_agents;
@@ -4152,6 +4153,7 @@ pub(crate) fn delete_where(
         "chat_artifact_versions",
         "chat_changes",
         "chat_context_receipts",
+        "chat_handovers",
         "chat_agent_requests",
         "chat_input_notes",
         "chat_boards",
@@ -5308,6 +5310,7 @@ impl Workspace {
             )?;
             if trashed {
                 clear_continue_at(connection, id)?;
+                handover::cancel_for_chat(connection, id)?;
                 crate::artifacts::attempts::end_for_chat(connection, id)?;
             }
             Ok(())
@@ -5326,12 +5329,14 @@ impl Workspace {
                 if read_chat(connection, id)?.trashed {
                     return Err(Error::ChatTrashed(id.to_owned()));
                 }
+                handover::require_unheld(connection, id)?;
                 connection.execute(
                     "UPDATE chats SET continue_at = ?2 WHERE id = ?1",
                     params![id, at],
                 )?;
             } else {
                 clear_continue_at(connection, id)?;
+                handover::drop_restart(connection, id)?;
             }
             Ok(())
         })
@@ -6396,6 +6401,7 @@ impl Workspace {
             if unattended {
                 return Err(invalid("direct sub-agent input is unavailable in Automation Chats"));
             }
+            handover::require_unheld(connection, chat_id)?;
             let record = sub_agents::record_id(chat_id, native_id);
             if !owned(connection, "chat_sub_agents", chat_id, &record)? {
                 return Err(invalid("the sub-agent does not belong to this Chat"));
@@ -6580,6 +6586,7 @@ impl Workspace {
                 Some(_) => return Err(Error::RequestConflict(attempt_id.to_owned())),
                 None => {}
             }
+            handover::require_unheld(connection, chat_id)?;
             review_handoff::require_original_session(connection, &chat, message_id)?;
             let intent = match dispatch {
                 ChatDispatch::Direct(intent) | ChatDispatch::Queued(intent) => intent,

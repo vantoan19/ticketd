@@ -85,7 +85,10 @@ fn read_home(connection: &Connection, agent_id: &str) -> Result<AgentHome, Error
     })
 }
 
-fn home_agent_of(connection: &Connection, chat_id: &str) -> Result<Option<String>, Error> {
+pub(crate) fn home_agent_of(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<Option<String>, Error> {
     Ok(connection
         .prepare_cached("SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1")?
         .query_row([chat_id], |row| row.get(0))
