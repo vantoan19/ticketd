@@ -268,6 +268,14 @@
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
+/* A long name ends in an ellipsis instead of being cut through a letter. */
+.design-box-foot [data-slot="select-value"] {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .design-box kbd {
   color: color-mix(in srgb, currentColor 75%, transparent);
   font-family: inherit;
