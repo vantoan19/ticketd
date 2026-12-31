@@ -36,6 +36,10 @@ pub struct ItemName {
     pub title: String,
     /// Replaces the Step's target when the request identified the item by link.
     pub target: Option<String>,
+    /// The key people know, shown when the request used the service's own ID.
+    pub key: Option<String>,
+    /// Opens the item when the service confirms a change without a link.
+    pub link: Option<String>,
 }
 
 impl ItemName {
@@ -45,6 +49,8 @@ impl ItemName {
         (!title.is_empty()).then(|| Self {
             title: title.to_owned(),
             target: Some(super::named(title)),
+            key: None,
+            link: None,
         })
     }
 
@@ -64,6 +70,8 @@ pub struct ComparisonSource {
     pub input: Input,
     /// Plugin change inputs whose existing values must appear in the helper reply.
     pub snapshot_fields: Vec<String>,
+    /// The change replaces nothing. The read only names its exact destination.
+    pub names_only: bool,
 }
 
 /// Only the explicitly registered development Connector can use this approval.
@@ -356,7 +364,11 @@ fn affected_passages(
     current: ReadAnswer,
 ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
     let passages = adapter.compare(change, current)?;
-    if passages.is_empty() {
+    let names_only = change
+        .comparison
+        .as_ref()
+        .is_some_and(|source| source.names_only);
+    if passages.is_empty() != names_only {
         return Err(comparison_missing());
     }
     Ok(passages)
@@ -851,11 +863,16 @@ impl ReadBroker {
             Err(_) => Ok(None),
             Ok(comparison) => {
                 if let Some(comparison) = comparison {
-                    approval.preview = Some(ConnectorApprovalPreview::Comparison {
-                        passages: comparison.passages.clone(),
-                    });
+                    if !comparison.passages.is_empty() {
+                        approval.preview = Some(ConnectorApprovalPreview::Comparison {
+                            passages: comparison.passages.clone(),
+                        });
+                    }
                     if let Some(item) = &comparison.item {
                         approval.place_title = Some(item.title.clone());
+                        if let Some(key) = &item.key {
+                            approval.place.clone_from(key);
+                        }
                     }
                     if let Some(target) = comparison.target(&call.target) {
                         self.name_change(&call, target).await;
@@ -987,6 +1004,16 @@ impl ReadBroker {
                                             refusal = Some(error.why.to_string());
                                         }
                                         unconfirmed_with_guidance(error)
+                                    }
+                                    Delivery::Confirmed(mut answer) => {
+                                        answer.link = answer.link.or_else(|| {
+                                            comparison.as_ref()?.item.as_ref()?.link.clone()
+                                        });
+                                        self.finish_delivery(
+                                            id,
+                                            &owner,
+                                            Delivery::Confirmed(answer),
+                                        )
                                     }
                                     outcome => self.finish_delivery(id, &owner, outcome),
                                 }
@@ -1472,6 +1499,8 @@ mod tests {
         Some(ItemName {
             title: "Checkout brief".into(),
             target: target.map(str::to_owned),
+            key: None,
+            link: None,
         })
     }
 
