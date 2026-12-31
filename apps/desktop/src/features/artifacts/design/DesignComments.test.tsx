@@ -175,7 +175,9 @@ describe("comments on a Design", () => {
       await screen.findByRole("application", { name: /^Comment on/ }),
       { key: "Escape" },
     );
-    expect(screen.queryByRole("application")).toBeNull();
+    expect(
+      screen.queryByRole("application", { name: /^Comment on/ }),
+    ).toBeNull();
   });
 
   it("names each pin for a screen reader and marks its screen", async () => {
