@@ -1,7 +1,8 @@
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import type { AgentBrowser } from "@/lib/api/agent-browsers";
 import type { AgentBrowserControl } from "@/lib/api/bindings/AgentBrowserControl";
@@ -15,6 +16,8 @@ import {
 } from "@/lib/icons";
 import { useVisible } from "@/lib/workspace-reads/visibility-context";
 import { BrowserActor } from "./actor";
+import { createInputQueue } from "./input-queue";
+import { PageInput } from "./PageInput";
 import { Picture } from "./Picture";
 import {
   AgentBrowserClientContext,
@@ -148,6 +151,18 @@ function Pane({
   const [retries, setRetries] = useState(0);
   const [holder, setHolder] = useState(browser.holder);
   const [handedBack, setHandedBack] = useState(false);
+  const takeFocus = useRef(false);
+  const handBack = useRef<HTMLButtonElement>(null);
+  const [queue] = useState(() =>
+    createInputQueue(async (number, input) => {
+      try {
+        const client = await loadAgentBrowserClient(given);
+        await client.input(browser.id, number, input);
+      } catch (reason) {
+        setFailure(String(reason));
+      }
+    }),
+  );
   if (holder !== browser.holder) {
     setHolder(browser.holder);
     setHandedBack(holder === "person" && browser.holder === "agent");
@@ -182,8 +197,10 @@ function Pane({
     try {
       const client = await loadAgentBrowserClient(given);
       await client.control(browser.id, what);
+      return true;
     } catch (reason) {
       setFailure(String(reason));
+      return false;
     } finally {
       setPending((current) => (current === what ? null : current));
     }
@@ -307,7 +324,12 @@ function Pane({
         {!ended && (
           <>
             {person ? (
-              <Button type="button" size="compact" {...press("give_back")}>
+              <Button
+                ref={handBack}
+                type="button"
+                size="compact"
+                {...press("give_back")}
+              >
                 Hand back
               </Button>
             ) : (
@@ -329,7 +351,13 @@ function Pane({
                     type="button"
                     variant="outline"
                     size="compact"
-                    {...press("take_over")}
+                    busy={pending === "take_over"}
+                    onClick={() => {
+                      takeFocus.current = true;
+                      void control("take_over").then((done) => {
+                        if (!done) takeFocus.current = false;
+                      });
+                    }}
                   >
                     Take over
                   </Button>
@@ -353,6 +381,11 @@ function Pane({
         <span className="sr-only" role="status">
           {spoken}
         </span>
+        {person && (
+          <span className="ab-key">
+            <Kbd>F6</Kbd> leaves the page
+          </span>
+        )}
         {acting && (
           <span className="ab-live">
             <i aria-hidden />
@@ -394,7 +427,15 @@ function Pane({
               watching={open && active && visible}
               live={browser.live}
               label={`Picture of ${browser.title || site}.${acting ? ` ${name} is using it.` : ""}`}
-            />
+            >
+              {person && active && !lost && (
+                <PageInput
+                  send={(input) => queue(browser.number, input)}
+                  onLeave={() => handBack.current?.focus()}
+                  takeFocusRef={takeFocus}
+                />
+              )}
+            </Picture>
           </div>
         )}
         {body && (

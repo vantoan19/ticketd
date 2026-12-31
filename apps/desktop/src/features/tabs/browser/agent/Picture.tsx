@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentBrowserPicture } from "@/lib/api/agent-browsers";
 import { AgentBrowserClientContext, loadAgentBrowserClient } from "./store";
 
@@ -23,12 +23,15 @@ export function Picture({
   watching,
   live,
   label,
+  children,
 }: {
   id: string;
   watching: boolean;
   /** False clears at once: the last picture no longer counts. */
   live: boolean;
   label: string;
+  /** Lies over the picture, in its box. */
+  children?: ReactNode;
 }) {
   const given = useContext(AgentBrowserClientContext);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -54,7 +57,13 @@ export function Picture({
             canvas.width = bitmap.width;
             canvas.height = bitmap.height;
             canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
-            setSize({ width: bitmap.width, height: bitmap.height });
+            const { width, height } = bitmap;
+            // The same object for the same size: a picture alone renders nothing.
+            setSize((was) =>
+              was.width === width && was.height === height
+                ? was
+                : { width, height },
+            );
           }
           bitmap?.close();
         }
@@ -89,6 +98,7 @@ export function Picture({
     >
       {/* Its size is set where it is drawn: a size from React would clear it. */}
       <canvas ref={canvasRef} role="img" aria-label={label} />
+      {children}
     </div>
   );
 }

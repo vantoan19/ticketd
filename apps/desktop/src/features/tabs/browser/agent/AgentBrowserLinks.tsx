@@ -3,12 +3,12 @@ import { IconButton } from "@/components/ui/icon-button";
 import { AppWindow } from "@/lib/icons";
 import type { TabTarget } from "../../owner-tabs";
 import { agentBrowserTarget } from "./placement";
-import { isEnded, useAgentBrowsers } from "./store";
+import { isEnded, useAgentBrowsers, useSelectedAgentBrowsers } from "./store";
 
 /** In the list of Chats: this one has a browser open. */
 export function ChatRowBrowser({ chatId }: { chatId: string }) {
-  const open = useAgentBrowsers().some(
-    (one) => one.chat === chatId && !isEnded(one),
+  const open = useSelectedAgentBrowsers((list) =>
+    list.some((one) => one.chat === chatId && !isEnded(one)),
   );
   return (
     open && (

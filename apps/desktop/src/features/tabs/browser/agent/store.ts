@@ -66,14 +66,23 @@ function createStore(given: AgentBrowserClient | null): Store {
   return store;
 }
 
+const all = (list: readonly AgentBrowser[]) => list;
+
 export function useAgentBrowsers(): readonly AgentBrowser[] {
+  return useSelectedAgentBrowsers(all);
+}
+
+/** Renders again only when what `select` returns changes. */
+export function useSelectedAgentBrowsers<T>(
+  select: (list: readonly AgentBrowser[]) => T,
+): T {
   const given = useContext(AgentBrowserClientContext);
   let store = stores.get(given ?? APP);
   if (!store) {
     store = createStore(given);
     stores.set(given ?? APP, store);
   }
-  return useSyncExternalStore(store.subscribe, () => store.list);
+  return useSyncExternalStore(store.subscribe, () => select(store.list));
 }
 
 export const isEnded = (browser: AgentBrowser) =>

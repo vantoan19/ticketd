@@ -116,3 +116,23 @@
   border: 2px solid var(--ring);
   pointer-events: none;
 }
+.ab-input {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+}
+/* Holds the focus and takes what an input method writes; never seen. */
+.ab-keys {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  overflow: hidden;
+  pointer-events: none;
+}

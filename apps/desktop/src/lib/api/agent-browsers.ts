@@ -1,7 +1,7 @@
-import { Channel } from "@tauri-apps/api/core";
+import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { z } from "zod";
-import { invoke } from "@/lib/api/bridge-failure";
+import { invoke, toFailure } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 import type { AgentBrowser as WireAgentBrowser } from "@/lib/api/bindings/AgentBrowser";
@@ -115,6 +115,13 @@ export const agentBrowserClient: AgentBrowserClient = {
     await invoke("agent_browser_control", { id, control });
   },
   async input(id, number, input) {
-    await invoke("agent_browser_input", { id, number, input });
+    try {
+      await tauriInvoke("agent_browser_input", { id, number, input });
+    } catch (reason) {
+      // Normal for what was on its way when the page was handed back. Read
+      // here: a BridgeFailure keeps only the codes of the core.
+      if ((reason as { code?: unknown }).code === "not_yours") return;
+      throw toFailure(reason);
+    }
   },
 };
