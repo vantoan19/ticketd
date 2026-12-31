@@ -6283,6 +6283,7 @@ dependencies = [
  "objc2-web-kit",
  "tauri",
  "tokio",
+ "tracing",
  "webview2-com",
  "windows",
 ]
