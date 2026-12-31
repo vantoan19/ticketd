@@ -754,6 +754,11 @@ impl Job {
                 let asked = line.call(None, "Browser.getVersion", json!({}));
                 let live =
                     !watched || matches!(tokio::time::timeout(NO_ANSWER, asked).await, Ok(Ok(_)));
+                let page = job.state().ways.as_ref().map(|ways| ways.page.clone());
+                if let Some(page) = page.filter(|_| watched && live) {
+                    // Nobody else asks for a new title while a person holds the page.
+                    page.refresh().await;
+                }
                 let was = job.state().view.live;
                 if live != was {
                     job.change(|state| state.view.live = live);

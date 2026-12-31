@@ -58,6 +58,10 @@ width: 100vw; height: 50vh } input { top: 0 } button { top: 50vh }</style><p rol
 
 const SLOW: &str = "<!doctype html><title>Slow</title><p>Too late</p>";
 
+/// Its title changes without a navigation, which Chromium tells nobody.
+const RENAMED: &str = r#"<!doctype html><title>Before</title>
+<script>setTimeout(() => { document.title = "After"; }, 1500);</script>"#;
+
 /// Its worker starts after the page has loaded, between two steps of the agent.
 const WORKER: &str = r#"<!doctype html><title>Worker</title><p role="status" id="said"></p>
 <script>onload = () => setTimeout(() => {
@@ -101,6 +105,7 @@ impl Site {
                         "/slow" => ("200 OK", "text/html", SLOW),
                         "/unfinished" => ("200 OK", "text/html", UNFINISHED),
                         "/worker" => ("200 OK", "text/html", WORKER),
+                        "/renamed" => ("200 OK", "text/html", RENAMED),
                         "/private" => ("200 OK", "text/html", PRIVATE),
                         "/reset?token=made-up-token" => ("200 OK", "text/html", UNTITLED),
                         _ => ("404 Not Found", "text/plain", "nothing here"),
@@ -480,6 +485,19 @@ async fn what_the_page_told_a_person_is_not_told_to_the_agent() {
     assert!(after.text.contains("button \"Show\""));
     assert!(!after.text.contains("4471"));
     assert!(!after.text.contains("private.example"));
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_title_is_shown_while_a_person_holds_the_page() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/renamed")).await;
+    let id = desk.jobs.browsers().borrow()[0].id;
+    let _watching = desk.jobs.pictures(id).unwrap();
+    desk.jobs.control(id, Control::TakeOver).await.unwrap();
+    desk.see(|view| view.title == "After").await;
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 
