@@ -14,6 +14,7 @@ struct Fixture {
     workspace: Workspace,
     chat: String,
     said: usize,
+    handovers: usize,
 }
 
 /// How one input ended up.
@@ -46,6 +47,7 @@ fn fixture() -> Fixture {
         workspace,
         chat,
         said: 0,
+        handovers: 0,
     }
 }
 
@@ -146,10 +148,10 @@ impl Fixture {
     }
 
     fn handover(&mut self) -> String {
-        self.said += 1;
+        self.handovers += 1;
         self.workspace
             .begin_chat_handover(&BeginHandover {
-                request_id: format!("handover-{}", self.said),
+                request_id: format!("handover-{}", self.handovers),
                 chat_id: self.chat.clone(),
                 to: HandoverTo {
                     harness: Some("codex".into()),
