@@ -16,7 +16,6 @@ export type CommentState = {
   replyEntryId: string | null;
   /** The reply is the Agent's general answer, not one for this comment. */
   general: boolean;
-  requestId: string;
 };
 
 type Request = DesignRequests["requests"][number];
@@ -61,9 +60,28 @@ export function commentStates(
           request.state === "unconfirmed",
         replyEntryId: comment.reply_entry_id,
         general: comment.general,
-        requestId: request.request_id,
       });
   return states;
+}
+
+/** The reply under which each request's result for a comment belongs, by outcome. */
+export function outcomeReplies(
+  requests: Request[],
+): ReadonlyMap<string, string> {
+  return new Map(
+    requests.flatMap((request) =>
+      request.comments.flatMap((comment): [string, string][] =>
+        comment.reply_entry_id
+          ? [
+              [
+                `${request.request_id}:${comment.discussion_id}`,
+                comment.reply_entry_id,
+              ],
+            ]
+          : [],
+      ),
+    ),
+  );
 }
 
 /** Null until read, and for what is not a Design. */

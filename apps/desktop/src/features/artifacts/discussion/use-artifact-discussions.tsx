@@ -43,7 +43,11 @@ import type { ViewerPlace } from "../viewer-place";
 import { ArtifactDiscussionList } from "./ArtifactDiscussionList";
 import { ArtifactThread } from "./ArtifactThread";
 import { DesignSendDialog } from "./DesignSendDialog";
-import { commentStates, useDesignRequests } from "./design-states";
+import {
+  commentStates,
+  outcomeReplies,
+  useDesignRequests,
+} from "./design-states";
 import {
   placeHeading,
   placeIdentity,
@@ -256,6 +260,7 @@ export function useArtifactDiscussions({
     open && active,
   );
   const states = design.found && commentStates(design.found.requests);
+  const replyOf = outcomeReplies(design.found?.requests ?? []);
   // The comments the open send dialog is about.
   const [together, setTogether] = useState<{
     artifactId: string;
@@ -625,6 +630,7 @@ export function useArtifactDiscussions({
             states
               ? {
                   state: states.get(item.id),
+                  replyOf,
                   ask: () => sendTogether([item]),
                 }
               : undefined

@@ -37,6 +37,8 @@ export function ArtifactThread({
   design?:
     | {
         state: CommentState | undefined;
+        /** The reply each request's result closes. */
+        replyOf: ReadonlyMap<string, string>;
         /** Opens the dialog that sends this comment. */
         ask: () => void;
       }
@@ -72,9 +74,7 @@ export function ArtifactThread({
   const canAsk =
     !thread.readOnly && discussion.resolved_at === null && !state?.busy;
   // What a Send led to closes the reply that answers this comment.
-  const sent = state?.replyEntryId
-    ? made.filter((each) => each.id === `${state.requestId}:${discussion.id}`)
-    : [];
+  const sentUnder = (outcomeId: string) => design?.replyOf.get(outcomeId);
   // Said under the general answer; otherwise under the thread.
   const stateLine = state?.words && (
     <p className="artifact-state-line">{state.words}</p>
@@ -143,7 +143,7 @@ export function ArtifactThread({
         <>
           {found.filter((each) => !answerOf(each.request.id)).map(waiting)}
           {made
-            .filter((each) => !answerOf(each.id) && !sent.includes(each))
+            .filter((each) => !answerOf(each.id) && !sentUnder(each.id))
             .map(version)}
           {!state?.replyEntryId && stateLine}
         </>
@@ -162,12 +162,10 @@ export function ArtifactThread({
     return (
       <>
         {made.filter((each) => answerOf(each.id) === entry.id).map(version)}
-        {state?.replyEntryId === entry.id && (
-          <>
-            {sent.map(version)}
-            {(state.general || state.busy) && stateLine}
-          </>
-        )}
+        {made.filter((each) => sentUnder(each.id) === entry.id).map(version)}
+        {state?.replyEntryId === entry.id &&
+          (state.general || state.busy) &&
+          stateLine}
         {found
           .filter(({ request }) => answerOf(request.id) === entry.id)
           .map(waiting)}
