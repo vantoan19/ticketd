@@ -194,6 +194,8 @@ export function CanvasSurface({
       return;
     }
     const target = event.target as Element;
+    // React bubbles a menu's clicks up to here, though it floats outside.
+    if (!event.currentTarget.contains(target)) return;
     if (target.closest("[data-float], .design-comment")) return;
     const id = target.closest("[data-screen]")?.getAttribute("data-screen");
     if (id) {

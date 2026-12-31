@@ -388,6 +388,13 @@
   + .design-screen-end {
   height: 13px;
 }
+/* Its menu is hidden here, so a name has that room. */
+.design-canvas[data-small] .design-screen-name {
+  padding-right: 2px;
+}
+.design-canvas[data-small] .design-screen-name[data-counted] {
+  padding-right: 40px;
+}
 .design-canvas[data-cramped] .design-screen-end {
   visibility: hidden;
 }

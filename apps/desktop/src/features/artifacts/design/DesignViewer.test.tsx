@@ -183,6 +183,17 @@ describe("a Design on its canvas", () => {
     expect(zoom()).toBe(all);
   });
 
+  it("stays at a screen when something is chosen in a menu", async () => {
+    backend();
+    render(viewer({ screen: "declined" }));
+    await screen.findByRole("button", { name: "Screens: Card declined" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Zoom" }), {
+      key: "Enter",
+    });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Zoom in" }));
+    expect(openScreens()).toEqual(["declined"]);
+  });
+
   it("keeps a name's size while a zoom is still moving", async () => {
     backend();
     render(viewer());
