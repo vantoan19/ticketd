@@ -151,9 +151,12 @@ export function ThreadBox({
   const thread = useRef<HTMLUListElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const ready = !!read;
-  // The line to answer comes with the thread, and takes the keys.
+  // The line to answer comes with the thread, and takes the keys, after what
+  // already waits there.
   useEffect(() => {
-    if (ready) field.current?.focus({ preventScroll: true });
+    const element = ready ? field.current : null;
+    element?.focus({ preventScroll: true });
+    element?.setSelectionRange(element.value.length, element.value.length);
   }, [ready]);
   useEffect(() => box.current?.focus({ preventScroll: true }), []);
   const said = read?.entries.length ?? 0;
