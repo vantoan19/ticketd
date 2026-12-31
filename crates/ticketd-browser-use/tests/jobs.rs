@@ -5,7 +5,10 @@
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -127,6 +130,7 @@ impl Asker for Agent {
 struct Desk {
     jobs: BrowserJobs,
     allowed: watch::Sender<Allowed>,
+    locked: Arc<AtomicBool>,
     folder: tempfile::TempDir,
     site: Site,
 }
@@ -150,16 +154,22 @@ impl Desk {
             }],
         });
         let folder = tempfile::tempdir().unwrap();
+        let locked = Arc::new(AtomicBool::new(false));
         let jobs = BrowserJobs::start(Setup {
             programs,
             launcher: env!("CARGO_BIN_EXE_ticketd-browser-launcher").into(),
             folder: folder.path().to_owned(),
             allowed: allowed.subscribe(),
             never: None,
+            is_locked: Box::new({
+                let locked = Arc::clone(&locked);
+                move || locked.load(Ordering::Relaxed)
+            }),
         });
         Self {
             jobs,
             allowed,
+            locked,
             folder,
             site,
         }
@@ -452,6 +462,28 @@ async fn taking_a_site_back_closes_its_browser() {
     assert_eq!(after.code, Some("not_allowed"));
     desk.jobs.end(Which::All, Ended::Quitting).await;
     assert_eq!(desk.left(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_computer_has_no_browser() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/issues/42")).await;
+    let view = desk.see(|view| view.title == "Issue 42").await;
+    // Whoever holds the page has left it too.
+    desk.jobs.control(view.id, Control::TakeOver).await.unwrap();
+    desk.locked.store(true, Ordering::Relaxed);
+    desk.see(|view| view.stage == Stage::Ended(Ended::Locked))
+        .await;
+    for asked in [snapshot(None), desk.open("/issues/42")] {
+        let told = desk.ask(&agent, asked).await;
+        assert_eq!(told.code, Some("stopped"));
+        assert!(told.text.contains("Windows was locked"));
+    }
+    let next = Agent::new("chat", 2);
+    let told = desk.ask(&next, desk.open("/issues/42")).await;
+    assert_eq!(told.code, Some("stopped"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

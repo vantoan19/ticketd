@@ -1,6 +1,9 @@
 //! Whether Windows is locked. Whoever locks it leaves, and nobody can watch an agent then.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Mutex, PoisonError},
+};
 
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System};
 
@@ -8,9 +11,15 @@ use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System};
 /// Ctrl+Alt+Del does.
 const LOCK_SCREEN: &str = "LogonUI.exe";
 
+/// Says for each call whether this computer is locked now. Blocks for a few milliseconds.
+pub fn computer_is_locked() -> impl Fn() -> bool + Send + Sync + 'static {
+    let lock = Mutex::new(Lock::default());
+    move || lock.lock().unwrap_or_else(PoisonError::into_inner).is_on()
+}
+
 /// Remembers what it saw, because the lock screen of another person's session can stay for days.
 #[derive(Default)]
-pub(crate) struct Lock {
+struct Lock {
     system: Option<System>,
     /// Whether each lock screen is ours.
     screens: HashMap<Pid, bool>,
@@ -18,7 +27,7 @@ pub(crate) struct Lock {
 
 impl Lock {
     /// Reads the list of programs, so it blocks for a few milliseconds.
-    pub(crate) fn is_on(&mut self) -> bool {
+    fn is_on(&mut self) -> bool {
         if !cfg!(windows) {
             return false;
         }

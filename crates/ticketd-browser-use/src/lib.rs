@@ -26,3 +26,4 @@ pub use jobs::{
     MouseAction, MouseButton, PageQuestion, Picture, Pictures, Refused, Setup, Stage, Which, Who,
 };
 pub use launcher::launch_if_asked;
+pub use lock::computer_is_locked;

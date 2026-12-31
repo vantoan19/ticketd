@@ -17,7 +17,6 @@ use uuid::Uuid;
 use crate::{
     folder::sweep,
     job::{Job, Task},
-    lock::Lock,
     site::Site,
 };
 pub use crate::{
@@ -47,6 +46,9 @@ pub struct Setup {
     pub allowed: watch::Receiver<Allowed>,
     /// The process whose own pages no agent may open: ticketd.
     pub never: Option<u32>,
+    /// Whether nobody can watch now. Asked once a second while a browser lives. The desktop passes
+    /// [`crate::computer_is_locked`].
+    pub is_locked: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 /// What the person allows now.
@@ -332,7 +334,6 @@ pub struct BrowserJobs {
 pub(crate) struct Inner {
     pub(crate) setup: Setup,
     pub(crate) places: Arc<Semaphore>,
-    lock: Mutex<Lock>,
     views: watch::Sender<Vec<BrowserView>>,
     registry: Mutex<Registry>,
 }
@@ -366,7 +367,6 @@ impl BrowserJobs {
         let inner = Arc::new(Inner {
             setup,
             places: Arc::new(Semaphore::new(0)),
-            lock: Mutex::default(),
             views: watch::Sender::default(),
             registry: Mutex::default(),
         });
@@ -627,12 +627,6 @@ impl Registry {
 impl Inner {
     fn registry(&self) -> MutexGuard<'_, Registry> {
         self.registry.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Blocks for a few milliseconds.
-    pub(crate) fn is_locked(&self) -> bool {
-        let mut lock = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        lock.is_on()
     }
 
     /// The caller has the registry back before it asks the browser.

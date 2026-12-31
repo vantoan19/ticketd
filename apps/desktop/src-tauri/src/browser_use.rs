@@ -93,6 +93,7 @@ pub(crate) fn start(app: &AppHandle) -> Result<Arc<AgentBrowsers>, tauri::Error>
             folder,
             allowed,
             never: Some(std::process::id()),
+            is_locked: Box::new(is_locked()),
         }),
         viewers: Mutex::default(),
         handed_back: tokio::sync::Mutex::default(),
@@ -120,6 +121,14 @@ fn programs() -> Option<std::path::PathBuf> {
 #[cfg(not(debug_assertions))]
 fn programs() -> Option<std::path::PathBuf> {
     None
+}
+
+/// A development build may run where nobody watches, for its own checks.
+fn is_locked() -> impl Fn() -> bool + Send + Sync + 'static {
+    let watched =
+        !cfg!(debug_assertions) || std::env::var_os("TICKETD_BROWSER_USE_UNWATCHED").is_none();
+    let locked = ticketd_browser_use::computer_is_locked();
+    move || watched && locked()
 }
 
 #[cfg(debug_assertions)]

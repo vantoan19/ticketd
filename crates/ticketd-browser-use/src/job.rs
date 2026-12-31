@@ -312,7 +312,7 @@ impl Job {
         tokio::spawn(async move {
             while let Some(job) = job.upgrade().filter(|job| !job.is_over()) {
                 let inner = Arc::clone(&job.inner);
-                let locked = tokio::task::spawn_blocking(move || inner.is_locked()).await;
+                let locked = tokio::task::spawn_blocking(move || (inner.setup.is_locked)()).await;
                 if locked.unwrap_or(true) {
                     job.cut(Ended::Locked);
                 }
