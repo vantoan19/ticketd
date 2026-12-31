@@ -204,7 +204,8 @@ export function useCanvasComments({
           waiting.find((each) => each.discussion_id === id)?.locator ??
           marks?.pins.find((each) => each.items?.some((item) => item.id === id))
             ?.locator;
-        return at && isDesignPlace(at) ? at.words : "";
+        // "2 comments here", not "on Area".
+        return at && isDesignPlace(at) && at.words !== "Area" ? at.words : "";
       }),
     );
     const [name] = parts;
