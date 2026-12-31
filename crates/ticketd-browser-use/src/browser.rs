@@ -28,6 +28,8 @@ pub enum StartError {
     Io(io::Error),
     Line(LineError),
     TooSlow,
+    /// Nobody wants it any more.
+    Unwanted,
 }
 
 impl std::fmt::Display for StartError {
@@ -36,6 +38,7 @@ impl std::fmt::Display for StartError {
             Self::Io(_) => "the browser could not be started",
             Self::Line(_) => "the browser did not start properly",
             Self::TooSlow => "the browser did not answer in time",
+            Self::Unwanted => "the browser was not wanted any more",
         })
     }
 }
@@ -45,7 +48,7 @@ impl std::error::Error for StartError {
         match self {
             Self::Io(error) => Some(error),
             Self::Line(error) => Some(error),
-            Self::TooSlow => None,
+            Self::TooSlow | Self::Unwanted => None,
         }
     }
 }
@@ -59,12 +62,14 @@ impl From<io::Error> for StartError {
 impl Browser {
     /// Starts a browser in a new folder under `jobs`. All its traffic goes to the proxy on
     /// `proxy_port` of this computer. `launcher` is a program that calls
-    /// [`crate::launch_if_asked`]: the desktop program passes itself.
+    /// [`crate::launch_if_asked`]: the desktop program passes itself. When `unwanted` finishes first, the
+    /// browser is ended again.
     pub async fn start(
         programs: &Programs,
         launcher: &Path,
         jobs: &Path,
         proxy_port: u16,
+        unwanted: impl Future<Output = ()>,
     ) -> Result<Self, StartError> {
         let folder = JobFolder::create(jobs)?;
         let group = OwnedGroup::new()?;
@@ -97,13 +102,19 @@ impl Browser {
                 )
                 .await
         };
-        match tokio::time::timeout(START, ready).await {
-            Ok(Ok(_)) => Ok(browser),
+        let outcome = tokio::select! {
+            biased;
+            () = unwanted => None,
+            outcome = tokio::time::timeout(START, ready) => Some(outcome),
+        };
+        match outcome {
+            Some(Ok(Ok(_))) => Ok(browser),
             outcome => {
                 browser.end().await;
                 Err(match outcome {
-                    Ok(Err(error)) => StartError::Line(error),
-                    _ => StartError::TooSlow,
+                    None => StartError::Unwanted,
+                    Some(Ok(Err(error))) => StartError::Line(error),
+                    Some(_) => StartError::TooSlow,
                 })
             }
         }

@@ -44,10 +44,21 @@ const TOUCH: &str = r#"<!doctype html><title>Touch</title><style>input, button {
 width: 100vw; height: 50vh } input { top: 0 } button { top: 50vh }</style><p role="status" id="said"></p>
 <input aria-label="Name"><button onclick="said.textContent = 'Pressed by hand'">Press</button>"#;
 
+const SLOW: &str = "<!doctype html><title>Slow</title><p>Too late</p>";
+
+/// Its worker starts after the page has loaded, between two steps of the agent.
+const WORKER: &str = r#"<!doctype html><title>Worker</title><p role="status" id="said"></p>
+<script>onload = () => setTimeout(() => {
+new Worker(URL.createObjectURL(new Blob(['postMessage("Worker answered")'])))
+  .onmessage = (message) => said.textContent = message.data;
+}, 1000);</script>"#;
+
 /// A small site. It keeps the first line of every request.
 struct Site {
     origin: String,
     asked: Arc<Mutex<Vec<String>>>,
+    /// Makes the site take a second to say what it is.
+    slow: Arc<AtomicBool>,
 }
 
 impl Site {
@@ -56,9 +67,12 @@ impl Site {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(Vec::new()));
         let requests = Arc::clone(&asked);
+        let slow = Arc::new(AtomicBool::new(false));
+        let slowly = Arc::clone(&slow);
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let requests = Arc::clone(&requests);
+                let slowly = Arc::clone(&slowly);
                 tokio::spawn(async move {
                     let mut request = vec![0; 8192];
                     let size = stream.read(&mut request).await.unwrap_or(0);
@@ -72,9 +86,17 @@ impl Site {
                         "/issues/42" => ("200 OK", "text/html", ISSUE),
                         "/asking" => ("200 OK", "text/html", ASKING),
                         "/touch" => ("200 OK", "text/html", TOUCH),
+                        "/slow" => ("200 OK", "text/html", SLOW),
+                        "/worker" => ("200 OK", "text/html", WORKER),
                         _ => ("404 Not Found", "text/plain", "nothing here"),
                     };
-                    requests.lock().unwrap().push(line);
+                    let wait = match path {
+                        "/slow" => 3,
+                        "/.well-known/ticketd-test-site" if slowly.load(Ordering::Relaxed) => 1,
+                        _ => 0,
+                    };
+                    requests.lock().unwrap().push(line.clone());
+                    tokio::time::sleep(Duration::from_secs(wait)).await;
                     let answer = format!(
                         "HTTP/1.1 {status}\r\ncontent-type: {kind}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
                         body.len()
@@ -83,7 +105,11 @@ impl Site {
                 });
             }
         });
-        Self { origin, asked }
+        Self {
+            origin,
+            asked,
+            slow,
+        }
     }
 }
 
@@ -169,6 +195,11 @@ fn programs() -> Option<PathBuf> {
 
 impl Desk {
     async fn new(programs: Option<PathBuf>) -> Self {
+        let launcher = env!("CARGO_BIN_EXE_ticketd-browser-launcher").into();
+        Self::launching(programs, launcher).await
+    }
+
+    async fn launching(programs: Option<PathBuf>, launcher: PathBuf) -> Self {
         let site = Site::start().await;
         let allowed = watch::Sender::new(Allowed {
             on: true,
@@ -182,7 +213,7 @@ impl Desk {
         let locked = Arc::new(AtomicBool::new(false));
         let jobs = BrowserJobs::start(Setup {
             programs,
-            launcher: env!("CARGO_BIN_EXE_ticketd-browser-launcher").into(),
+            launcher,
             folder: folder.path().to_owned(),
             allowed: allowed.subscribe(),
             never: None,
@@ -718,5 +749,86 @@ async fn always_needs_the_site_among_the_allowed_and_off_closes_one_task() {
     desk.see(|view| view.stage == Stage::Ended(Ended::NotAllowed))
         .await;
     desk.jobs.end(Which::All, Ended::Quitting).await;
+    assert_eq!(desk.left(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_on_its_way_does_not_land_under_a_person() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/touch")).await;
+    let id = desk.see(|view| view.title == "Touch").await.id;
+    let take_over = async {
+        while !(desk.site.asked.lock().unwrap().iter()).any(|line| line.contains("/slow")) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        desk.jobs.control(id, Control::TakeOver).await.unwrap();
+    };
+    let (answer, ()) = tokio::join!(desk.ask(&agent, desk.open("/slow")), take_over);
+    assert_eq!(answer.code, Some("taken_over"));
+    // Longer than the server takes.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let view = desk.views().pop().unwrap();
+    assert!(view.address.ends_with("/touch"), "{}", view.address);
+    assert_eq!(view.title, "Touch");
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_starts_between_two_steps_runs() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/worker")).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let wait = BrowserAction::Wait {
+        expect: Some("Worker answered".to_owned()),
+        seconds: 5,
+    };
+    assert_eq!(desk.ask(&agent, wait).await.code, None);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+/// On one thread, so that the step can't run between the pause and the resume.
+#[tokio::test]
+async fn a_pause_that_is_taken_back_at_once_still_stops_the_step() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/touch")).await;
+    let wait = BrowserAction::Wait {
+        expect: Some("never".to_owned()),
+        seconds: 8,
+    };
+    let pause = async {
+        let id = desk.see(|view| view.doing.is_some()).await.id;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        desk.jobs.control(id, Control::Pause).await.unwrap();
+        desk.jobs.control(id, Control::GiveBack).await.unwrap();
+    };
+    let (answer, ()) = tokio::join!(desk.ask(&agent, wait), pause);
+    assert_eq!(answer.code, Some("paused"));
+    assert_eq!(desk.ask(&agent, snapshot(None)).await.code, None);
+    assert_eq!(desk.stages(), [Stage::Open]);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+/// The launcher here is none, so starting a browser would be told as a failure. This shows that no start
+/// is tried after a Stop. A Stop during the start itself is covered by `engine.rs`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_before_the_browser_runs_starts_none() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::launching(Some(programs), "no-launcher-here".into()).await;
+    desk.site.slow.store(true, Ordering::Relaxed);
+    let agent = Agent::new("chat", 1);
+    let stop = async {
+        let id = desk.see(|view| view.stage == Stage::Opening).await.id;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        desk.jobs.control(id, Control::Stop).await.unwrap();
+    };
+    let (answer, ()) = tokio::join!(desk.ask(&agent, desk.open("/touch")), stop);
+    assert_eq!(answer.code, Some("stopped"));
     assert_eq!(desk.left(), 0);
 }

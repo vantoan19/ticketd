@@ -127,6 +127,7 @@ impl Setup {
             Path::new(env!("CARGO_BIN_EXE_ticketd-browser-launcher")),
             self.jobs.path(),
             self.site.port,
+            std::future::pending(),
         )
         .await
         .unwrap()
@@ -663,4 +664,19 @@ async fn two_browsers_share_no_cookies() {
     assert_eq!(page(&second.browser, "document.cookie").await, json!(""));
     end(first).await;
     end(second).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_that_nobody_wants_any_more_leaves_nothing() {
+    let Some(setup) = setup().await else { return };
+    let started = Browser::start(
+        &setup.programs,
+        Path::new(env!("CARGO_BIN_EXE_ticketd-browser-launcher")),
+        setup.jobs.path(),
+        setup.site.port,
+        std::future::ready(()),
+    )
+    .await;
+    assert!(matches!(started, Err(browser::StartError::Unwanted)));
+    assert_eq!(std::fs::read_dir(setup.jobs.path()).unwrap().count(), 0);
 }

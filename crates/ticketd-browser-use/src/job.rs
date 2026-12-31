@@ -13,7 +13,7 @@ use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use crate::{
-    browser::Browser,
+    browser::{Browser, StartError},
     contract::{Contract, read_contract},
     driver::{AgentBrowser, Driver, DriverError, Step, StepReply},
     gate::Gate,
@@ -137,6 +137,8 @@ impl Ways {
 struct Now {
     ended: Option<Ended>,
     holder: Holder,
+    /// Also tells a pause that was taken back before anybody looked.
+    number: u64,
 }
 
 struct Request {
@@ -153,7 +155,8 @@ struct Room {
     proxy: Arc<Proxy>,
     page: Arc<Page>,
     browser: Browser,
-    driver: Option<(Arc<Gate>, AgentBrowser)>,
+    /// With the number of the holding that it was made for.
+    driver: Option<(Arc<Gate>, AgentBrowser, u64)>,
     /// The latest look. Only its references may be used.
     look: Outline,
     /// How many were told to the agent.
@@ -180,6 +183,7 @@ impl Job {
             now: watch::Sender::new(Now {
                 ended: None,
                 holder: holding.holder(),
+                number: holding.number(),
             }),
             requests,
             pictures: watch::Sender::default(),
@@ -239,7 +243,8 @@ impl Job {
             .then(|| in_milliseconds(holding.closes_at()))
             .flatten();
         self.now.send_if_modified(|now| {
-            std::mem::replace(&mut now.holder, holding.holder()) != holding.holder()
+            now.holder = holding.holder();
+            std::mem::replace(&mut now.number, holding.number()) != holding.number()
         });
         self.inner.show(view.clone());
     }
@@ -476,12 +481,14 @@ impl Job {
             .await;
     }
 
-    /// Finishes when the agent may not go on with what it does.
-    async fn interrupted(&self) {
+    /// Finishes when the agent may not go on with what it began at this number.
+    async fn interrupted(&self, number: u64) {
         let _ = self
             .now
             .subscribe()
-            .wait_for(|now| now.ended.is_some() || now.holder != Holder::Agent)
+            .wait_for(|now| {
+                now.ended.is_some() || now.holder != Holder::Agent || now.number != number
+            })
             .await;
     }
 
@@ -572,19 +579,36 @@ impl Job {
         let proxy = Proxy::start(server.clone())
             .await
             .map_err(|error| failed("its way to the site could not be set up")(&error))?;
+        if self.is_over() {
+            return Err(self.why().told());
+        }
         let browser = Browser::start(
             &programs,
             &setup.launcher,
             &setup.folder,
             proxy.address().port(),
+            self.over(),
         )
         .await
-        .map_err(|error| failed("the browser did not start")(&error))?;
-        let page = match Page::watch(browser.line(), self.pictures.clone()).await {
+        .map_err(|error| match error {
+            StartError::Unwanted => self.why().told(),
+            error => failed("the browser did not start")(&error),
+        })?;
+        let watched = tokio::select! {
+            biased;
+            () = self.over() => Err(self.why().told()),
+            page = tokio::time::timeout(STEP, Page::watch(browser.line(), self.pictures.clone())) => {
+                match page {
+                    Ok(page) => page.map_err(|error| failed("the browser did not answer")(&error)),
+                    Err(late) => Err(failed("the browser did not answer")(&late)),
+                }
+            }
+        };
+        let page = match watched {
             Ok(page) => page,
-            Err(error) => {
+            Err(refused) => {
                 browser.end().await;
-                return Err(failed("the browser did not answer")(&error));
+                return Err(refused);
             }
         };
         let room = Room {
@@ -699,13 +723,11 @@ impl Job {
     async fn serve(&self, room: &mut Room, requests: &mut mpsc::Receiver<Request>) {
         let mut now = self.now.subscribe();
         loop {
-            let Now { ended, holder } = *now.borrow_and_update();
+            let Now { ended, number, .. } = *now.borrow_and_update();
             if ended.is_some() {
                 return;
             }
-            if holder != Holder::Agent {
-                self.end_driver(room).await;
-            }
+            self.end_old_driver(room, number).await;
             let closes_at = self.state().holding.closes_at().into();
             let request = tokio::select! {
                 biased;
@@ -741,9 +763,10 @@ impl Job {
             state.view.doing = Some(doing(&action, &room.look));
             state.holding.touch(Instant::now());
         });
+        let number = self.now.borrow().number;
         let told = tokio::select! {
             biased;
-            () = self.interrupted() => None,
+            () = self.interrupted(number) => None,
             told = room.perform(self, permit, action) => Some(told),
         };
         let told = match told {
@@ -775,7 +798,7 @@ impl Job {
             let back = now.wait_for(|now| now.ended.is_some() || now.holder == Holder::Agent);
             let _ = tokio::time::timeout(Duration::from_secs((*seconds).into()), back).await;
         }
-        let Now { ended, holder } = *self.now.borrow();
+        let Now { ended, holder, .. } = *self.now.borrow();
         match (ended, holder) {
             (Some(why), _) => Err(why.told()),
             (None, Holder::Agent) => Ok(()),
@@ -783,8 +806,15 @@ impl Job {
         }
     }
 
+    /// A driver that was made before the page changed hands knows nothing any more, and its gate is shut.
+    async fn end_old_driver(&self, room: &mut Room, number: u64) {
+        if room.driver.as_ref().is_some_and(|it| it.2 != number) {
+            self.end_driver(room).await;
+        }
+    }
+
     async fn end_driver(&self, room: &mut Room) {
-        if let Some((gate, mut driver)) = room.driver.take() {
+        if let Some((gate, mut driver, _)) = room.driver.take() {
             gate.close();
             driver.end().await;
             if let Some(ways) = &mut self.state().ways {
@@ -811,13 +841,18 @@ async fn blocking<T: Send + 'static>(
         .map_err(|_| Ended::Quitting.told())
 }
 
+/// Why the agent may not go on. It holds the page again when a pause was taken back at once.
 pub(crate) fn held(holder: Holder) -> Refused {
     match holder {
+        Holder::Agent => Refused::new(
+            "paused",
+            "The person paused your browser and let you go on, so this step stopped where it was. Look again, old references don't count any more.",
+        ),
         Holder::Person => Refused::new(
             "taken_over",
             "The person has taken over the page. You see nothing of it until they hand it back. `ticketd browser wait --seconds 15` waits for that. Then look again, old references don't count any more.",
         ),
-        _ => Refused::new(
+        Holder::Nobody => Refused::new(
             "paused",
             "The person has paused your browser. `ticketd browser wait --seconds 15` waits until they let you go on. Then look again, old references don't count any more.",
         ),
@@ -887,7 +922,7 @@ struct Look {
 
 impl Room {
     async fn end(mut self) -> bool {
-        if let Some((gate, mut driver)) = self.driver.take() {
+        if let Some((gate, mut driver, _)) = self.driver.take() {
             gate.close();
             driver.end().await;
         }
@@ -960,6 +995,8 @@ impl Room {
             job.cut(Ended::Failed);
             Ended::Failed.told()
         };
+        let number = job.state().holding.number();
+        job.end_old_driver(self, number).await;
         if self.driver.is_none() {
             let gate = Gate::new(self.browser.line())
                 .await
@@ -967,24 +1004,32 @@ impl Room {
             let gate = Arc::new(gate);
             let driver = AgentBrowser::new(&self.programs, self.browser.folder(), gate.url())
                 .map_err(|error| failed(&error))?;
-            match &mut job.state().ways {
-                Some(ways) => ways.gate = Some(Arc::clone(&gate)),
-                None => return Err(job.why().told()),
-            }
-            self.driver = Some((gate, driver));
+            let number = {
+                let mut state = job.state();
+                let number = state.holding.number();
+                match &mut state.ways {
+                    Some(ways) => ways.gate = Some(Arc::clone(&gate)),
+                    None => return Err(job.why().told()),
+                }
+                number
+            };
+            self.driver = Some((gate, driver, number));
         }
-        let Some((gate, driver)) = &mut self.driver else {
+        let Some((gate, driver, number)) = &mut self.driver else {
             return Err(Ended::Failed.told());
         };
         // Under the same lock as everything that takes the access away, so that none of it slips in between.
         let open = permit.run(|| {
             let state = job.state();
-            let mine = state.ways.is_some() && state.holding.holder() == Holder::Agent;
-            mine.then(|| gate.open())
-        })?;
-        let Some(open) = open else {
-            return Err(job.why().told());
-        };
+            let holder = state.holding.holder();
+            if state.ways.is_none() {
+                Err(job.why().told())
+            } else if holder != Holder::Agent || state.holding.number() != *number {
+                Err(held(holder))
+            } else {
+                Ok(gate.open())
+            }
+        })??;
         let replies = driver.run(steps, tokio::time::Instant::now() + limit).await;
         drop(open);
         replies.map_err(|error| match error {

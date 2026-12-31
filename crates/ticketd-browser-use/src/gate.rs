@@ -84,6 +84,8 @@ struct Shared {
 #[derive(Default)]
 struct State {
     open: bool,
+    /// The session of a page load that was passed on and not yet answered.
+    navigating: Option<String>,
     /// The sessions that belong to the driver.
     sessions: HashSet<String>,
     /// Answers that came while the gate was closed.
@@ -157,7 +159,14 @@ impl Gate {
 
     /// Never waits: Stop calls this. Once it returns, no further command reaches the browser.
     pub fn close(&self) {
-        self.shared.state().open = false;
+        let mut state = self.shared.state();
+        state.open = false;
+        // A page that is still on its way would land under whoever holds it next. One that has begun to
+        // show is answered already, and loads on.
+        if let Some(session) = state.navigating.take() {
+            let line = &self.shared.line;
+            let _ = line.send(Some(&session), "Page.stopLoading", json!({}), |_| {});
+        }
     }
 }
 
@@ -245,14 +254,21 @@ impl Shared {
         let id = command["id"].clone();
         let session = command["sessionId"].as_str().map(str::to_owned);
         let method = command["method"].as_str().unwrap_or_default();
-        let params = command.get("params").cloned().unwrap_or_else(|| json!({}));
+        let mut params = command.get("params").cloned().unwrap_or_else(|| json!({}));
 
         let allowed = match self.allowed(method, &params, session.as_deref()) {
             Ok(()) => self.last_look(method, &params, session.as_deref()).await,
             refused => refused,
         };
 
-        let state = self.state();
+        // The driver lets a new worker or frame run only when it hears of it, and between two steps it
+        // hears nothing: the page would wait for good.
+        if method == "Target.setAutoAttach" {
+            params["waitForDebuggerOnStart"] = false.into();
+        }
+        let target = session.clone().unwrap_or_else(|| self.root.clone());
+
+        let mut state = self.state();
         // Checked and sent under one lock: a Stop during the last look still counts.
         let passed = allowed.and_then(|()| {
             if !state.open {
@@ -260,7 +276,7 @@ impl Shared {
             }
             let shared = Arc::downgrade(self);
             let (id, session) = (id.clone(), session.clone());
-            let target = session.clone().unwrap_or_else(|| self.root.clone());
+            let navigates = method == "Page.navigate";
             self.line
                 .send(Some(&target), method, params, move |answer| {
                     let Some(shared) = shared.upgrade() else {
@@ -275,6 +291,9 @@ impl Shared {
                         answer["sessionId"] = session.into();
                     }
                     let mut state = shared.state();
+                    if navigates {
+                        state.navigating = None;
+                    }
                     if state.open {
                         state.deliver(answer);
                     } else if state.held.len() < HELD {
@@ -283,6 +302,9 @@ impl Shared {
                 })
                 .map_err(|_| "the browser is gone")
         });
+        if passed.is_ok() && method == "Page.navigate" {
+            state.navigating = Some(target);
+        }
         if let Err(why) = passed {
             tracing::debug!(method, why, "the gate refused a command");
             let mut answer = refusal(why);
