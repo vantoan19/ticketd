@@ -56,6 +56,8 @@ export function useCamera(
   size: Size,
   /** The screen a link names, which the canvas opens at. */
   start: string | null,
+  /** The room a panel at the right takes while everything is shown. */
+  panel: number,
   notes: PlacedNote[] = [],
   /** A change of page starts the view anew. */
   page = "",
@@ -68,9 +70,9 @@ export function useCamera(
   const from = useRef<View | null>(null);
   const fitted = useRef(true);
   const flight = useRef(0);
-  const scene = useRef({ screens, titles, size, notes });
+  const scene = useRef({ screens, titles, size, panel, notes });
   useLayoutEffect(() => {
-    scene.current = { screens, titles, size, notes };
+    scene.current = { screens, titles, size, panel, notes };
   });
 
   const put = useCallback((view: View, here: string | null) => {
@@ -120,10 +122,10 @@ export function useCamera(
   );
   const fit = useCallback(
     (glide = true) => {
-      const { screens, titles, size, notes } = scene.current;
+      const { screens, titles, size, panel, notes } = scene.current;
       from.current = null;
       fitted.current = true;
-      fly(fitAll(screens, titles, size, notes), null, glide);
+      fly(fitAll(screens, titles, size, panel, notes), null, glide);
     },
     [fly],
   );
@@ -202,6 +204,7 @@ export function useCamera(
     measured,
     size.width,
     size.height,
+    panel,
     laid,
     page,
     start,

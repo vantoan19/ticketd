@@ -10,7 +10,7 @@ export type PlacedNote = Rect & { id: string; text: string };
 
 const GAP = 80;
 /** Between the rows of one section, and between sections, which have a title. */
-const ROW_GAP = 230;
+export const ROW_GAP = 230;
 const SECTION_GAP = 280;
 const PER_ROW = 12;
 /** A title's place above its first row. */

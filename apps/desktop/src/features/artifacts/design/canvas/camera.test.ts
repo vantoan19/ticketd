@@ -5,6 +5,7 @@ import {
   keepInSight,
   located,
   openView,
+  PANEL_ROOM,
   visible,
   zoomTo,
 } from "./camera";
@@ -81,6 +82,26 @@ describe("the camera over a Design", () => {
     expect(openView(screens[1]!, size, screens)).toEqual(
       openView(screens[1]!, size),
     );
+  });
+
+  it.each([
+    ["beside the panel where a row would run under it", 12, true],
+    ["centred where the panel covers no screen", 3, false],
+  ])("fits a large Design %s", (_, length, moved) => {
+    const window = { width: 1181, height: 820 };
+    const row = Array.from({ length }, (_, at) => ({
+      x: at * 470,
+      y: 0,
+      width: 390,
+      height: 720,
+    }));
+    const tall = [...row, { x: 0, y: 4000, width: 390, height: 720 }];
+    const view = fitAll(tall, [], window, PANEL_ROOM);
+    const rightmost = Math.max(
+      ...tall.map((s) => view.x + (s.x + s.width) * view.z),
+    );
+    expect(rightmost).toBeLessThanOrEqual(window.width - PANEL_ROOM);
+    expect(view.x !== fitAll(tall, [], window).x).toBe(moved);
   });
 
   it("keeps the point under the pointer where it is while zooming", () => {

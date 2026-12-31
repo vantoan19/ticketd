@@ -32,7 +32,7 @@ import {
 } from "../design-model";
 import { useElementSize } from "../use-design";
 import { arrange } from "./arrange";
-import { visible } from "./camera";
+import { PANEL_ROOM, visible } from "./camera";
 import {
   CanvasContext,
   type CanvasActions,
@@ -56,9 +56,9 @@ import { useCamera } from "./use-camera";
 import type { PictureSource } from "./use-screen-picture";
 import "./canvas.css";
 
-/** Pictures come in these widths, so zooming does not ask for new ones all the time. */
 /** Narrower than this on the glass, a screen's number would run into the next. */
 const NUMBERED = 18;
+/** Pictures come in these widths, so zooming does not ask for new ones all the time. */
 const WIDTHS = [200, 400, 800] as const;
 /** Live pages where there are no pictures to show instead. */
 const MOST_LIVE = 4;
@@ -154,15 +154,22 @@ export function DesignBoard({
   const playedPage = play && destinations.get(play.selected)?.page;
   const page = playedPage ?? shownAt.page;
   const laid = laidPages.get(page)!;
+  const large = destinations.size > SEARCHED;
+  const [searching, setSearching] = useState<boolean | null>(null);
+  // A large Design opens with its search where there is room for both.
+  const panel = searching ?? (large && size.width >= ROOMY && !shownAt.target);
   const camera = useCamera(
     laid.screens,
     laid.titles,
     size,
     shownAt.target,
+    panel ? PANEL_ROOM : 0,
     laid.notes,
     page,
   );
   const { here } = camera;
+  // At one screen it would lie over the one beside it.
+  const searchOpen = searching ?? (panel && !here);
   const stop = () => {
     if (playedPage != null)
       setShownAt((now) =>
@@ -206,12 +213,6 @@ export function DesignBoard({
     dispatch({ type: "play", from: from ?? first ?? null, flow: flow ?? null });
   };
 
-  const large = destinations.size > SEARCHED;
-  // A large Design opens with its search where there is room for both.
-  const [searching, setSearching] = useState<boolean | null>(null);
-  // At one screen it would lie over the one beside it.
-  const searchOpen =
-    searching ?? (large && size.width >= ROOMY && !start && !here);
   const closeSearch = () => setSearching(false);
 
   const at = play?.selected ?? here;
@@ -282,6 +283,7 @@ export function DesignBoard({
       .flatMap((id) => laidPages.get(id)!.sections.flatMap(({ ids }) => ids))
       .map((id, index) => [id, index]),
   );
+  const numberOf = (id: string) => String(order.get(id)! + 1).padStart(3, "0");
   const dataOf = (id: string): ScreenData => {
     const item = destinations.get(id)!;
     return {
@@ -289,7 +291,7 @@ export function DesignBoard({
       here: id === here,
       number:
         large && item.screen.width * (rest?.z ?? 1) >= NUMBERED
-          ? String(order.get(id)! + 1).padStart(3, "0")
+          ? numberOf(id)
           : null,
       width: widthOf(id, item.screen.width),
       live: live.has(id),
@@ -369,6 +371,7 @@ export function DesignBoard({
         id,
         title: destinations.get(id)!.title,
         comments: commentsOn(marks?.pins, id),
+        number: large ? numberOf(id) : undefined,
       })),
     })),
   );
