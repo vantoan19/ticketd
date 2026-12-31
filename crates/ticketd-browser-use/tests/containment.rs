@@ -780,15 +780,23 @@ async fn another_program_or_build_ends_the_browser_before_anything_more() {
     let build = Arc::new(Mutex::new("82"));
     let served = Arc::clone(&build);
     serve(site, Heard::default(), move |path| match path {
-        "/.well-known/ticketd-test-site" => reply(
-            "200 OK",
-            "application/json",
-            format!(r#"{{"contract":1,"build":"{}"}}"#, served.lock().unwrap()),
-        ),
+        "/.well-known/ticketd-test-site" => match *served.lock().unwrap() {
+            "busy" => reply("503 Service Unavailable", "text/plain", ""),
+            build => reply(
+                "200 OK",
+                "application/json",
+                format!(r#"{{"contract":1,"build":"{build}"}}"#),
+            ),
+        },
         _ => page("<title>Here</title><h1>Here</h1>"),
     });
     let desk = Desk::new(programs, origin, None);
     assert!(desk.open("/").await.text.contains("Build 82"));
+    // Too busy to say it is no other build: nothing is done, and the page stays.
+    *build.lock().unwrap() = "busy";
+    assert_eq!(desk.look().await.code, Some("site_busy"));
+    *build.lock().unwrap() = "82";
+    assert!(desk.look().await.text.contains("heading \"Here\""));
     *build.lock().unwrap() = "83";
     let after = desk.look().await;
     assert!(!after.text.contains("heading"));

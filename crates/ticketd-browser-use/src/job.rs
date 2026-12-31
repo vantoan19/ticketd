@@ -1200,9 +1200,17 @@ impl Room {
         let server = self.server.clone();
         let mut same = blocking(move || server.check()).await? == Still::Same;
         if same && let Some(contract) = &self.contract {
-            same = read_contract(&self.server)
-                .await
-                .is_ok_and(|now| now.as_ref() == Some(contract));
+            same = match read_contract(&self.server).await {
+                Ok(now) => now.as_ref() == Some(contract),
+                // The same program, only busy. The page stays, and nothing is done until it is known.
+                Err(ContractError::NoAnswer | ContractError::Status(_)) => {
+                    return Err(Refused::new(
+                        "site_busy",
+                        "Nothing was done: the site's server didn't say which build it serves. Try again in a moment.",
+                    ));
+                }
+                Err(_) => false,
+            };
         }
         if !same {
             job.cut(Ended::SiteChanged);
