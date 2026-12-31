@@ -22,7 +22,11 @@ import type { DesignVersion } from "./use-versions";
 import "./timeline.css";
 
 function Maker({ version }: { version: DesignVersion }) {
-  const harness = useHarnessCatalog().find((each) => each.name === version.by);
+  // A save names its maker by the harness's name or, from the CLI, by its id.
+  const by = version.by?.toLowerCase();
+  const harness = useHarnessCatalog().find(
+    (each) => each.name.toLowerCase() === by || each.id === by,
+  );
   if (harness)
     return (
       <HarnessMark
