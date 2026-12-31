@@ -221,6 +221,13 @@ type Action =
   | { type: "back" }
   | { type: "forward" };
 
+const closedGraphs: StepGraph = {
+  local: null,
+  localDependencies: false,
+  workspaceOpen: false,
+  workspacePlan: null,
+};
+
 const initial: State = {
   steps: [
     { view: "tickets", graphOrigin: null, key: ALL_TICKETS, record: null },
@@ -229,11 +236,8 @@ const initial: State = {
   used: { tickets: { key: ALL_TICKETS, record: null } },
   shown: null,
   graph: {
-    local: null,
-    localDependencies: false,
-    workspaceOpen: false,
+    ...closedGraphs,
     workspaceMounted: false,
-    workspacePlan: null,
   },
 };
 
@@ -266,6 +270,33 @@ const stepGraphOf = (graph: GraphState): StepGraph => ({
   workspaceOpen: graph.workspaceOpen,
   workspacePlan: graph.workspacePlan,
 });
+
+function restoredGraphs(step: Step): StepGraph {
+  const saved = step.graph ?? closedGraphs;
+  if (step.graphOrigin === WORKSPACE_GRAPH)
+    return { ...saved, workspaceOpen: true };
+  if (step.graphOrigin) return { ...saved, local: step.graphOrigin };
+  return saved;
+}
+
+/** Pruning can merge visits only when Back or Forward would restore the same state. */
+function sameHistoryStep(a: Step, b: Step): boolean {
+  if (
+    !samePlace(a, b) ||
+    a.from !== b.from ||
+    a.origin?.label !== b.origin?.label ||
+    a.origin?.preferReturnCrumb !== b.origin?.preferReturnCrumb
+  )
+    return false;
+  const left = restoredGraphs(a);
+  const right = restoredGraphs(b);
+  return (
+    left.local === right.local &&
+    left.localDependencies === right.localDependencies &&
+    left.workspaceOpen === right.workspaceOpen &&
+    left.workspacePlan === right.workspacePlan
+  );
+}
 
 /** Show `id` over its view, opening the graph it names if it was not open. */
 function withGraph(
@@ -409,23 +440,11 @@ function wayBackOf(state: State, places?: PlaceStore): WayBack | null {
 function moveTo(state: State, index: number): State {
   const step = state.steps[index];
   if (!step) return state;
-  const saved = step.graph;
-  const base: GraphState = {
-    local: saved?.local ?? null,
-    localDependencies: saved?.localDependencies ?? false,
-    workspaceOpen: saved?.workspaceOpen ?? false,
-    workspaceMounted:
-      state.graph.workspaceMounted ||
-      Boolean(saved?.workspaceOpen) ||
-      step.graphOrigin === WORKSPACE_GRAPH,
-    workspacePlan: saved?.workspacePlan ?? null,
+  const saved = restoredGraphs(step);
+  const graph = {
+    ...saved,
+    workspaceMounted: state.graph.workspaceMounted || saved.workspaceOpen,
   };
-  const graph = step.graphOrigin
-    ? withGraph(base, step.graphOrigin, {
-        workspacePlan: base.workspacePlan,
-        dependencies: base.localDependencies,
-      })
-    : base;
   // Back and Forward move the history cursor without overwriting what each
   // destination was last used with.
   return { ...state, index, shown: step.graphOrigin, graph };
@@ -557,11 +576,8 @@ function reduce(state: State, action: Action): State {
         used: { tickets: { key: ALL_TICKETS, record: null } },
         shown: null,
         graph: {
-          local: null,
-          localDependencies: false,
-          workspaceOpen: false,
+          ...closedGraphs,
           workspaceMounted: state.graph.workspaceMounted,
-          workspacePlan: null,
         },
       };
     }
@@ -596,21 +612,21 @@ function reduce(state: State, action: Action): State {
         for (const step of steps) {
           if (step.view === view && action.unavailable(step.key)) continue;
           const previous = kept.at(-1);
-          if (!previous || !samePlace(previous, step)) kept.push(step);
+          if (!previous || !sameHistoryStep(previous, step)) kept.push(step);
         }
         return kept;
       };
       const before = keepSteps(state.steps.slice(0, state.index));
       const after = keepSteps(state.steps.slice(state.index + 1));
-      const fallback = {
+      const fallback: Step = {
         view,
         key: action.key,
         record: null,
         graphOrigin: null,
       };
       const previous = before.at(-1);
-      if (previous && samePlace(previous, fallback)) before.pop();
-      if (after[0] && samePlace(after[0], fallback)) after.shift();
+      if (previous && sameHistoryStep(previous, fallback)) before.pop();
+      if (after[0] && sameHistoryStep(after[0], fallback)) after.shift();
       return using(
         moveTo(
           { ...state, steps: [...before, fallback, ...after] },

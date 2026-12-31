@@ -398,7 +398,7 @@ test("Chats keeps the open Chat, its unsent draft and the ticket beside it acros
   await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
   await openFiles();
   expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
-  expect(sidebar.scrollTop).toBe(80);
+  await vi.waitFor(() => expect(sidebar.scrollTop).toBe(80));
   await user.click(screen.getByRole("button", { name: "Chats" }));
   expect(
     await screen.findByRole("button", { name: "Expand sidebar" }),
