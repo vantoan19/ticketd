@@ -5248,6 +5248,10 @@ pub fn sub_agent_summary<'a>(
 }
 
 #[cfg(test)]
+#[path = "chat_view_harness_tests.rs"]
+mod harness_history_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         BackgroundTaskState, BackgroundTaskStopper, Chat, ChatBackgroundTask, ChatInteraction,
@@ -5262,8 +5266,7 @@ mod tests {
     use ticketd_chat_host::{
         ApprovalDecision, ProblemKind, STOPPED_BY_TICKETD, StopReason, TurnEnding,
     };
-    use ticketd_core::{
-        TurnHarnesses,BackgroundTaskKind, ChatSessionOrigin};
+    use ticketd_core::{BackgroundTaskKind, ChatSessionOrigin, TurnHarnesses};
     use ticketd_core::{ChatItem, ChatOwner, ChatTurnStarter};
 
     #[test]
