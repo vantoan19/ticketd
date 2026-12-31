@@ -32,6 +32,7 @@ mod cli_status;
 mod codex_install_commands;
 mod codex_sign_in_commands;
 mod connector_ipc;
+mod design_commands;
 mod design_pictures;
 #[cfg(test)]
 mod desktop_bindings;
@@ -1024,6 +1025,7 @@ pub fn run() -> Result<(), tauri::Error> {
                                 chat.chats(),
                             ),
                             advice_commands::part(terminal_registry.open_workspace_fn()),
+                            design_commands::part(terminal_registry.open_workspace_fn()),
                         ],
                     ) {
                         Ok(server) => {

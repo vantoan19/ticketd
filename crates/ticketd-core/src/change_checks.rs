@@ -84,6 +84,9 @@ pub enum ChangeCheck {
     ArtifactUnchanged,
     /// Current moved on: the Agent's save is kept beside it for the person to decide.
     ArtifactStale { draft_version_id: String },
+    /// Current moved on before a Design save: the unfinished version `number` is kept for
+    /// the person to decide.
+    ArtifactWaiting { attempt_id: String, number: u32 },
     /// The target cannot be read, so no result can be confirmed.
     Unverifiable { reason: String },
 }

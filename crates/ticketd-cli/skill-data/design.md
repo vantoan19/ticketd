@@ -126,6 +126,15 @@ every field of the list you do not know. For a new screen,
 `ticketd artifact revise --add` its page and `--replace` the list. On a
 conflict, show the person both versions.
 
+## Asked from the Design
+
+When the request came from the Design itself, work through the running app:
+`ticketd design open ARTIFACT_ID` puts the files in your scratchpad and says
+what is asked and whether you may save. Change them there, then save one version
+with `ticketd design save ARTIFACT_ID --note "What changed"`. Stop ends that
+permission. If it says you may not save, do not work around it: tell the person
+why.
+
 ## Final check
 
 1. Every page you made is in the list, and every state opens from its address.
