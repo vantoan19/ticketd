@@ -259,3 +259,25 @@ test("a step that would submit a form is not taken", async () => {
   expect(result.restored).toBe(false);
   expect(submitted).not.toHaveBeenCalled();
 });
+
+test("a card is a thing of its own, named by its title", () => {
+  document.body.innerHTML = `
+    <div id="card" style="border: 1px solid">
+      <strong>Fern print</strong><p>A4, matte.</p>
+    </div>
+    <div><p>Not drawn as a box.</p><p>So only its lines are things.</p></div>`;
+  for (const element of document.body.querySelectorAll("*"))
+    element.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 200, bottom: 90, width: 200, height: 90 }) as
+        DOMRect;
+  const picker = previewPicker(document, {
+    send: () => {},
+    trusted: () => true,
+  }) as unknown as { targets: () => { name?: string; box: boolean }[] };
+  expect(
+    picker
+      .targets()
+      .filter((each) => each.box)
+      .map((each) => each.name),
+  ).toEqual(["Fern print card"]);
+});

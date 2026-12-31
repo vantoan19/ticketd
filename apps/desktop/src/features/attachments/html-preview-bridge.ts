@@ -44,6 +44,8 @@ export type HtmlPreviewElement = {
   name?: string | undefined;
   /** A picture: it can be asked to have another size. */
   picture?: boolean | undefined;
+  /** A card or a panel: it can be asked to have another size. */
+  box?: boolean | undefined;
   control: boolean;
   x: number;
   y: number;
@@ -213,6 +215,7 @@ const previewMessage = z.discriminatedUnion("type", [
           words: z.string().max(600),
           name: z.string().max(100).optional(),
           picture: z.boolean().optional(),
+          box: z.boolean().optional(),
           control: z.boolean(),
           x: coordinate,
           y: coordinate,

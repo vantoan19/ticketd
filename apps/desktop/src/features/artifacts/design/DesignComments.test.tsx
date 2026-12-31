@@ -408,4 +408,23 @@ describe("comments on a Design", () => {
     expect(given.open).toHaveBeenCalledWith("d1");
     screen.getByLabelText("2 open comments");
   });
+
+  it("marks an area by dragging on the open screen, and Escape ends the drag", async () => {
+    open(marks());
+    await comment();
+    const { surface } = await answer();
+    const drag = (to: number) => {
+      fireEvent.pointerDown(surface, { button: 0, clientX: 20, clientY: 300 });
+      fireEvent.pointerMove(surface, { clientX: to, clientY: to + 280 });
+    };
+
+    drag(200);
+    fireEvent.keyDown(surface, { key: "Escape" });
+    fireEvent.pointerUp(surface, { clientX: 200, clientY: 480 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    drag(200);
+    fireEvent.pointerUp(surface, { clientX: 200, clientY: 480 });
+    await screen.findByRole("dialog", { name: "Comment on Area" });
+  });
 });

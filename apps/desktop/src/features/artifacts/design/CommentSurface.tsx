@@ -3,6 +3,7 @@
  * page is never activated, and asks the page only what stands where.
  */
 import {
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -15,11 +16,13 @@ import {
   type HtmlPreviewElement,
 } from "@/features/attachments/html-preview-bridge";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
+import { CommentsContext } from "./comments/context";
+import { nameSide } from "./comments/part";
 import { elementAt } from "./design-comments";
 import type { Destination } from "./design-model";
 
 /** A shorter drag is a click. */
-const DRAG = 6;
+const DRAG = 5;
 
 export type Target =
   | { element: HtmlPreviewElement; x: number; y: number }
@@ -52,10 +55,10 @@ export function CommentSurface({
   const from = useRef<{
     x: number;
     y: number;
-    /** On the glass: the surface itself moves under a drag that pans. */
     client: [number, number];
-    area: boolean;
   } | null>(null);
+  // While a box is open its outline says which part; nothing else is named.
+  const boxed = !!useContext(CommentsContext)?.open;
   const bridge = useHtmlPreviewBridge(session, frame, {
     onElements: setElements,
   });
@@ -90,6 +93,13 @@ export function CommentSurface({
     width: Math.abs(a.x - b.x),
     height: Math.abs(a.y - b.y),
   });
+  /** On the glass: up to five pixels is still a click. */
+  const dragged = (event: PointerEvent) =>
+    !!from.current &&
+    Math.hypot(
+      event.clientX - from.current.client[0],
+      event.clientY - from.current.client[1],
+    ) >= DRAG;
   const pick = (element: HtmlPreviewElement | null, x: number, y: number) =>
     onPick({ element, x, y });
   // The keyboard pins toward the lower right of the element, clear of its words.
@@ -109,8 +119,13 @@ export function CommentSurface({
     const current = hover ? elements.indexOf(hover) : by > 0 ? -1 : 0;
     setHover(elements[(current + by + elements.length) % elements.length]!);
   };
+  const stopDrawing = () => {
+    from.current = null;
+    setDrag(null);
+  };
   const keys = (event: KeyboardEvent) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowRight") step(1);
+    if (event.key === "Escape" && from.current) stopDrawing();
+    else if (event.key === "ArrowDown" || event.key === "ArrowRight") step(1);
     else if (event.key === "ArrowUp" || event.key === "ArrowLeft") step(-1);
     else if (event.key === "Enter") {
       if (hover) pickByKey();
@@ -130,66 +145,55 @@ export function CommentSurface({
     event.preventDefault();
     event.stopPropagation();
   };
-  const shown = drag ?? hover;
+  const shown = drag ?? (boxed ? null : hover);
 
   return (
     <div
       className="design-point"
       role="application"
-      aria-label={`Comment on ${destination.title}. Tab chooses a part, Enter comments. Hold Shift and drag to mark an area.`}
+      aria-label={`Comment on ${destination.title}. Tab chooses a part, Enter comments. Click a part, or drag to mark an area.`}
       tabIndex={0}
       onKeyDown={keys}
       onFocus={() => bridge.listElements()}
       onPointerEnter={() => elements.length || bridge.listElements()}
       onPointerDown={(event) => {
+        // The middle button and Space and drag still move the canvas.
         if (event.button !== 0) return;
-        // With Shift the drag is an area; without, the canvas moves you around.
+        if (event.currentTarget.closest("[data-space]")) return;
+        event.stopPropagation();
+        // WebKit gives a pressed element no focus, and Escape ends a drag.
+        event.currentTarget.focus({ preventScroll: true });
+        event.currentTarget.setPointerCapture?.(event.pointerId);
         from.current = {
           ...at(event),
           client: [event.clientX, event.clientY],
-          area: event.shiftKey,
         };
-        if (!event.shiftKey) return;
-        event.stopPropagation();
-        event.currentTarget.setPointerCapture?.(event.pointerId);
       }}
       onPointerMove={(event) => {
         const to = at(event);
-        const box = from.current && between(from.current, to);
-        if (
-          box &&
-          from.current!.area &&
-          (box.width > DRAG || box.height > DRAG)
-        )
-          setDrag(box);
-        else if (!from.current) setHover(elementAt(elements, to.x, to.y));
+        if (!from.current) setHover(elementAt(elements, to.x, to.y));
+        else if (dragged(event)) setDrag(between(from.current, to));
       }}
       onPointerUp={(event) => {
         if (!from.current) return;
-        const { area, client } = from.current;
+        const moved = dragged(event);
         const to = at(event);
         const box = between(from.current, to);
-        from.current = null;
-        setDrag(null);
-        const dragged =
-          Math.hypot(event.clientX - client[0], event.clientY - client[1]) >
-          DRAG;
-        if (dragged) {
-          if (area) onPick({ element: null, ...box });
+        stopDrawing();
+        if (moved) {
+          onPick({ element: null, ...box });
           return;
         }
         const element = elementAt(elements, to.x, to.y);
         if (element) pick(element, to.x, to.y);
         else whole();
       }}
-      onPointerCancel={() => {
-        from.current = null;
-        setDrag(null);
-      }}
+      onPointerCancel={stopDrawing}
     >
       {shown && (
         <span
           className="design-comment-target"
+          data-area={drag ? "" : undefined}
           style={{
             left: shown.x,
             top: shown.y,
@@ -197,11 +201,22 @@ export function CommentSurface({
             height: shown.height,
           }}
         >
-          {!drag && hover?.name && <b data-keep-size="">{hover.name}</b>}
+          {!drag && hover?.name && (
+            <b
+              data-keep-size=""
+              data-side={nameSide(hover, elements, destination.screen)}
+            >
+              {hover.name}
+            </b>
+          )}
         </span>
       )}
       <span className="sr-only" role="status">
-        {hover ? (hover.name ?? hover.words) || "Unnamed control" : ""}
+        {drag
+          ? "Marking an area"
+          : hover
+            ? (hover.name ?? hover.words) || "Unnamed control"
+            : ""}
       </span>
     </div>
   );
