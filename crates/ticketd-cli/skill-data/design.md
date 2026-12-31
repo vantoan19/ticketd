@@ -79,8 +79,8 @@ Work in your scratchpad folder, not in the Project.
 - Several ideas are screens beside each other in **one** Design, each titled by
   its idea, not several Artifacts.
 - A large Design may use `pages`, `sections` (a titled row of screens and
-  states, in reading order) and plain-text `notes` in a `section`. Name a `page`
-  where the section's or the first one is wrong. A `position` such as
+  states, in reading order) and plain-text `notes` in a `section`. Naming a
+  `page` on the screens is enough: states and sections follow. A `position` such as
   `{"x":0,"y":0}` fixes a top left corner; ticketd arranges the rest.
 
 ## The pages

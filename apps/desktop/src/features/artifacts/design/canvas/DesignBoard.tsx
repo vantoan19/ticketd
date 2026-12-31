@@ -168,8 +168,13 @@ export function DesignBoard({
     page,
   );
   const { here } = camera;
-  // At one screen it would lie over the one beside it.
-  const searchOpen = searching ?? (panel && !here);
+  // Said once per opening; closing it leaves the rest of the notices.
+  const [leftOut, setLeftOut] = useState(design.omitted.length > 0);
+  const [entries, setEntries] = useState(false);
+  const entriesOpen = leftOut && entries && !play;
+  // At one screen it would lie over the one beside it. The entries of what was
+  // left out stand in the same place, so only one of the two is open.
+  const searchOpen = !entriesOpen && (searching ?? (panel && !here));
   const stop = () => {
     if (playedPage != null)
       setShownAt((now) =>
@@ -369,9 +374,6 @@ export function DesignBoard({
       })),
     })),
   );
-  // Said once per opening; closing it leaves the rest of the notices.
-  const [leftOut, setLeftOut] = useState(design.omitted.length > 0);
-
   // Pictures that take long are counted, so an empty frame is not a mystery.
   // Only the screens in sight: far ones are not asked for.
   const counted = laid.screens.filter(
@@ -398,7 +400,7 @@ export function DesignBoard({
   useEffect(() => {
     if (document.activeElement === document.body)
       root?.focus({ preventScroll: true });
-  }, [root, searchOpen, playingNow, quiet]);
+  }, [root, searchOpen, entriesOpen, leftOut, playingNow, quiet]);
 
   const goAll = () => {
     stop();
@@ -425,7 +427,10 @@ export function DesignBoard({
       aria-label={`Screens: ${name}`}
       {...(large && {
         "aria-expanded": searchOpen,
-        onClick: () => setSearching(!searchOpen),
+        onClick: () => {
+          setEntries(false);
+          setSearching(!searchOpen);
+        },
       })}
     >
       <span className="truncate">{name}</span>
@@ -482,6 +487,7 @@ export function DesignBoard({
     if (event.key === "Escape") {
       if (commenting) leaveComment();
       else if (play) stop();
+      else if (entriesOpen) setEntries(false);
       else if (searchOpen) closeSearch();
       else if (camera.canShowAll()) goAll();
       else return;
@@ -583,6 +589,11 @@ export function DesignBoard({
           <LeftOut
             omitted={design.omitted}
             ready={destinations.size}
+            shown={entries}
+            onShown={(shown) => {
+              if (shown) closeSearch();
+              setEntries(shown);
+            }}
             onClose={() => setLeftOut(false)}
           />
         )}

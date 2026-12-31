@@ -383,12 +383,55 @@ describe("a Design with pages", () => {
     screen.getByText(
       "Refused points to '../x.html', which is not a page. The other 3 screens are ready.",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Show entry" }));
+    const show = screen.getByRole("button", { name: "Show entry" });
+    show.focus();
+    fireEvent.click(show);
     screen.getByText("Screen 7 · ticketd-design.json, line 12");
     screen.getByText("Name an HTML file that is part of this Design.");
-    fireEvent.click(screen.getByRole("button", { name: "Close Refused" }));
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    // The keys stay with the canvas, and Esc closes the entries first.
+    expect(document.activeElement).not.toBe(document.body);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Refused" })).toBeNull();
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    dismiss.focus();
+    fireEvent.click(dismiss);
     expect(screen.queryByText("One screen was left out")).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("opens the entries of what was left out in place of the search, and back", async () => {
+    const many = Array.from({ length: 31 }, (_, index) => ({
+      ...design.screens[0]!,
+      id: `s${index}`,
+      title: `Screen ${index}`,
+    }));
+    backend({
+      ...design,
+      screens: many,
+      states: [],
+      flows: [],
+      omitted: [
+        {
+          list: "screens",
+          entry: "declined",
+          place: 32,
+          name: "Refused",
+          line: 40,
+          problem: "Refused has no title.",
+          fix: "Add one.",
+          left_out: true,
+        },
+      ],
+    });
+    render(viewer());
+    await screen.findByRole("searchbox");
+    fireEvent.click(screen.getByRole("button", { name: "Show entry" }));
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Screens: All screens" }),
+    );
+    screen.getByRole("searchbox");
+    expect(screen.queryByRole("region", { name: "Refused" })).toBeNull();
   });
 });
 

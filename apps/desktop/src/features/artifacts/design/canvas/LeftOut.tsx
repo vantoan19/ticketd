@@ -1,5 +1,4 @@
 /** What of the list of screens is not used: a notice, and the entries behind it. */
-import { useState } from "react";
 import type { DesignOmission } from "@/lib/api/bindings/DesignOmission";
 import { CanvasNotice, CanvasPanel } from "./floats";
 
@@ -44,19 +43,23 @@ function sentence(omitted: DesignOmission[], ready: number) {
 export function LeftOut({
   omitted,
   ready,
+  shown,
+  onShown,
   onClose,
 }: {
   omitted: DesignOmission[];
   /** How many screens and states the canvas has. */
   ready: number;
+  /** The entries are open in their panel, in place of the notice. */
+  shown: boolean;
+  onShown: (shown: boolean) => void;
   onClose: () => void;
 }) {
-  const [shown, setShown] = useState(false);
   if (shown)
     return (
       <CanvasPanel
         title={omitted.length === 1 ? omitted[0]!.name : "Left out"}
-        onClose={() => setShown(false)}
+        onClose={() => onShown(false)}
       >
         <ul className="design-left-out">
           {omitted.map((each, index) => (
@@ -79,7 +82,7 @@ export function LeftOut({
       actions={[
         {
           label: omitted.length === 1 ? "Show entry" : "Show entries",
-          run: () => setShown(true),
+          run: () => onShown(true),
         },
       ]}
       onClose={onClose}
