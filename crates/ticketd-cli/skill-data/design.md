@@ -145,8 +145,9 @@ permission. If you may not save, tell the person why; do not work around it.
 In a ticketd Chat, `ticketd design look ARTIFACT_ID` pictures the screens you
 added or changed, from your folder if you opened the Design, and names faults.
 Before you finish, look at every new or changed screen: open the pictures, fix
-what is wrong, look again, then save. Add `--dark` when the Design has a dark
-theme, and `--screen ID` for one screen, such as those in `next`.
+what is wrong, look again, then save. With a dark theme or for single screens,
+such as those in `next`, use
+`ticketd design look ARTIFACT_ID --dark --screen SCREEN_ID`.
 
 ## Final check
 
