@@ -11,12 +11,13 @@ use crate::supervisor::{recorded, settings};
 use ticketd_chat_host::{
     Activity, AdviceCoordinator, ApprovalDecision, ChatHost, EventKind, HostError,
     InteractionAnswer, InteractionKind, InteractionRequest, NativeRequestId, NativeSessionId,
-    NativeSubAgentId, NativeTurnId, ResumeMode, SendMode, SettingKey, SettingOutcome,
+    NativeSubAgentId, NativeTurnId, Refusal, ResumeMode, SendMode, SettingKey, SettingOutcome,
     StartSettings, SubAgentOutcome, SubAgentStart, TurnOutcome, WorkspaceOpener,
 };
 use ticketd_core::{
-    BeginHandover, ChatAttachmentContent, ChatDelivery, ChatHandover, ChatItem, ChatMessage, Error,
-    HandoverTiming, HandoverTo, NewChat, Workspace, WorkspaceSession,
+    AgentChanges, AgentHarness, BeginHandover, ChatAttachmentContent, ChatDelivery, ChatHandover,
+    ChatItem, ChatMessage, Error, HandoverTiming, HandoverTo, NewChat, RunsWith, Workspace,
+    WorkspaceSession,
 };
 use ticketd_test_support::chat::{FakeAdapter, Written, chat_host_with_memory};
 use ticketd_test_support::workspace::temp_workspace;
@@ -418,6 +419,138 @@ async fn a_restart_prompt_refused_at_the_write_is_dropped_quietly() {
     settle(&f.host).await;
 
     f.assert_waits_quietly(&["first"], &[]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hold_that_lands_before_the_write_keeps_sub_agent_input_unsent() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.fake.accept_sub_agent_input();
+    f.send("first").await;
+    f.emit(EventKind::SubAgentStarted(SubAgentStart {
+        sub_agent: NativeSubAgentId::new("child"),
+        run: Some("run".into()),
+        parent: None,
+        tool: None,
+        started_by_person: false,
+        background: true,
+        native: serde_json::json!({"description": "Worker"}),
+    }))
+    .await;
+    f.emit(EventKind::SubAgentDirectInput {
+        sub_agent: NativeSubAgentId::new("child"),
+        available: true,
+    })
+    .await;
+    let (boundary, release) = f.fake.hold_next_submit_write();
+    let (host, chat) = (f.host.clone(), f.chat.clone());
+    let send = tokio::spawn(async move { host.send_sub_agent(&chat, "child", "look").await });
+    boundary.await.unwrap();
+
+    let handover = f.begin().await;
+    release.send(()).unwrap();
+
+    assert!(matches!(
+        send.await.unwrap(),
+        Err(HostError::SubAgentInputRefused(Refusal::Held))
+    ));
+    assert_eq!(f.fake.sub_agent_inputs(), Vec::<String>::new());
+    f.cancel(&handover).await;
+    f.host
+        .send_sub_agent(&f.chat, "child", "look again")
+        .await
+        .unwrap();
+    assert_eq!(f.fake.sub_agent_inputs(), ["look again"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hold_the_host_has_not_marked_yet_is_met_by_the_workspace() {
+    let f = Fixture::new(FakeAdapter::codex());
+    // Saved without the host, so only the transaction that records a send can refuse.
+    f.core()
+        .begin_chat_handover(&request("handover", &f.chat))
+        .unwrap();
+
+    f.send("waits").await;
+
+    f.assert_waits_quietly(&[], &["waits"]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_cancel_a_queued_message_keeps_its_recipient_attachment_and_open_edit() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let reviewer = f
+        .core()
+        .create_agent(AgentChanges {
+            name: Some("Reviewer".into()),
+            instructions: Some("REVIEWER-DEFAULTS".into()),
+            runs_with: Some(RunsWith {
+                harness: AgentHarness::Codex,
+                model: None,
+            }),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    f.host.set_addressing(Arc::new(|core, chat, message| {
+        core.address_chat_input(chat, message)
+            .map_err(|error| error.to_string())
+    }));
+    f.send("first").await;
+    f.core()
+        .address_chat_agent("addressed", &f.chat, &reviewer)
+        .unwrap();
+    let file = ChatAttachmentContent::from_data_url(
+        "saved.txt",
+        "data:text/plain;base64,c25hcHNob3Q=",
+        100,
+    )
+    .unwrap();
+    f.host
+        .send_identified(
+            &f.chat,
+            "addressed",
+            "for the reviewer",
+            SendMode::Queue,
+            vec![file],
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    let edited = f
+        .host
+        .send(&f.chat, None, "being edited", SendMode::Queue)
+        .await
+        .unwrap();
+    f.host
+        .prepare_queue_edit(&f.chat, &edited.id)
+        .await
+        .unwrap();
+    f.host
+        .confirm_queue_edit(&f.chat, &edited.id, "edit")
+        .await
+        .unwrap();
+    let handover = f.begin().await;
+    f.end_turn().await;
+
+    f.cancel(&handover).await;
+    assert!(f.message(&edited.id).editing);
+    f.resume_queue().await;
+
+    let last = f
+        .fake
+        .written()
+        .into_iter()
+        .filter_map(|written| match written {
+            Written::Submit(submission) => Some(submission),
+            _ => None,
+        })
+        .next_back()
+        .unwrap();
+    assert_eq!(last.text, "for the reviewer");
+    assert!(last.context.concat().contains("REVIEWER-DEFAULTS"));
+    assert_eq!(last.attachments.len(), 1);
+    assert!(f.message(&edited.id).editing);
 }
 
 #[tokio::test(start_paused = true)]

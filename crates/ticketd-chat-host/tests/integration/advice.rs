@@ -795,6 +795,45 @@ async fn stopping_the_lead_withdraws_advice_and_no_late_reply_counts() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn advice_sent_into_a_held_chat_waits_in_its_queue() {
+    let f = Fixture::new();
+    f.ask_lead().await;
+    f.request("a1").unwrap();
+    // The adviser's Chat exists before anything is sent into it; the next tick sends.
+    let adviser_chat = f
+        .core()
+        .dispatch_advice(1_000, ticketd_core::ADVICE_TIMEOUT_MS, |_| false)
+        .unwrap()
+        .remove(0)
+        .chat_id;
+    f.host
+        .begin_handover(ticketd_core::BeginHandover {
+            request_id: "handover".into(),
+            chat_id: adviser_chat.clone(),
+            to: ticketd_core::HandoverTo {
+                harness: Some("antigravity".into()),
+                ..ticketd_core::HandoverTo::default()
+            },
+            timing: ticketd_core::HandoverTiming::AfterTurn,
+        })
+        .await
+        .unwrap();
+
+    f.tick().await;
+
+    let queued: Vec<String> = f
+        .core()
+        .chat_queue(&adviser_chat)
+        .unwrap()
+        .into_iter()
+        .map(|message| message.text)
+        .collect();
+    assert_eq!(queued, ["Is the retry idempotent?"]);
+    assert_eq!(submits(&f.adviser).len(), 0);
+    assert_eq!(f.adviser.opens().len(), 0);
+}
+
+#[tokio::test(start_paused = true)]
 async fn after_a_quit_a_manual_resume_reuses_saved_advice_once() {
     let f = Fixture::new();
     f.ask_lead().await;

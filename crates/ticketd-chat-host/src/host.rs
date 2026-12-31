@@ -195,6 +195,7 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
             | Error::ChatNotFound(_)
             | Error::ChatTrashed(_)
             | Error::ChatSubmissionUnresolved(_)
+            | Error::ChatHandoverPending(_)
             | Error::RequestConflict(_)
             | Error::UploadLimit { .. }
             | Error::NotFound(_)
