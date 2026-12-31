@@ -105,120 +105,120 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
   useEffect(() => {
     report(item.id, unavailable ? "unavailable" : pictured ? "ready" : "none");
   }, [report, item.id, unavailable, pictured]);
+  const body = (
+    <div
+      className="design-screen"
+      data-screen={item.id}
+      data-here={here || undefined}
+    >
+      <div
+        className="design-screen-name"
+        data-numbered={data.number ? "" : undefined}
+        data-counted={comments > 0 ? "" : undefined}
+        data-keep-size=""
+      >
+        {data.number && (
+          <span className="design-screen-number" aria-hidden="true">
+            {data.number}
+          </span>
+        )}
+        <Tooltip content={item.title} overflowOnly>
+          <b>{item.title}</b>
+        </Tooltip>
+        {canvas.slots.besideName?.(item.id)}
+      </div>
+      {/* Apart from the name, so that it stays at the corner in every frame. */}
+      <div className="design-screen-end" data-keep-size="">
+        {comments > 0 && (
+          <span
+            className="design-screen-count"
+            aria-label={`${comments} open ${comments === 1 ? "comment" : "comments"}`}
+          >
+            <DesktopIcon name="MessageSquare" size={13} />
+            {comments}
+          </span>
+        )}
+        <span className="design-screen-actions" data-float="">
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <IconButton label={`More for ${item.title}`} size="icon-compact">
+                <DesktopIcon name="MoreHorizontal" />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <ScreenMenuRows item={item} here={here} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+      </div>
+      <div
+        className="design-screen-page"
+        data-frame={ready ? undefined : state}
+      >
+        {url && <img src={url} alt="" draggable={false} />}
+        {!url && (
+          <span className="design-screen-blank">
+            {state === "ready" || state === "loading" ? (
+              <>
+                <i />
+                <i />
+                <i />
+              </>
+            ) : (
+              <>
+                {state === "writing" ? (
+                  <Spinner size={16} />
+                ) : (
+                  <DesktopIcon name="Frame" />
+                )}
+                <span className="design-screen-words" data-keep-size="">
+                  {words(state)}
+                </span>
+              </>
+            )}
+          </span>
+        )}
+        {data.live && ready && session && (
+          <LivePage
+            key={data.liveKey}
+            session={session}
+            item={item}
+            onFrame={setFrame}
+          />
+        )}
+        <button
+          type="button"
+          className="design-screen-pick"
+          aria-label={item.title}
+          aria-current={here || undefined}
+        />
+        {data.commenting && here && session && frame && (
+          <CommentSurface
+            session={session}
+            destination={item}
+            frame={frameRef}
+            onPick={(target: Target) => canvas.comment!.pick(item, target)}
+            onLeave={canvas.comment!.leave}
+          />
+        )}
+        {marks && ready && (
+          <DesignPins
+            pins={marks.pins}
+            destination={item.id}
+            onOpen={marks.open}
+          />
+        )}
+        {canvas.slots.marks?.(item)}
+      </div>
+    </div>
+  );
   return (
     <ContextMenuTarget
       label={`${item.title} actions`}
       ring="card"
       menu={() => <ScreenMenuRows item={item} here={here} />}
     >
-      <div
-        className="design-screen"
-        data-screen={item.id}
-        data-here={here || undefined}
-      >
-        <div
-          className="design-screen-name"
-          data-numbered={data.number ? "" : undefined}
-          data-counted={comments > 0 ? "" : undefined}
-          data-keep-size=""
-        >
-          {data.number && (
-            <span className="design-screen-number" aria-hidden="true">
-              {data.number}
-            </span>
-          )}
-          <Tooltip content={item.title} overflowOnly>
-            <b>{item.title}</b>
-          </Tooltip>
-          {canvas.slots.besideName?.(item.id)}
-        </div>
-        {/* Apart from the name, so that it stays at the corner in every frame. */}
-        <div className="design-screen-end" data-keep-size="">
-          {comments > 0 && (
-            <span
-              className="design-screen-count"
-              aria-label={`${comments} open ${comments === 1 ? "comment" : "comments"}`}
-            >
-              <DesktopIcon name="MessageSquare" size={13} />
-              {comments}
-            </span>
-          )}
-          <span className="design-screen-actions" data-float="">
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
-                <IconButton
-                  label={`More for ${item.title}`}
-                  size="icon-compact"
-                >
-                  <DesktopIcon name="MoreHorizontal" />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <ScreenMenuRows item={item} here={here} />
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </span>
-        </div>
-        <div
-          className="design-screen-page"
-          data-frame={ready ? undefined : state}
-        >
-          {url && <img src={url} alt="" draggable={false} />}
-          {!url && (
-            <span className="design-screen-blank">
-              {state === "ready" || state === "loading" ? (
-                <>
-                  <i />
-                  <i />
-                  <i />
-                </>
-              ) : (
-                <>
-                  {state === "writing" ? (
-                    <Spinner size={16} />
-                  ) : (
-                    <DesktopIcon name="Frame" />
-                  )}
-                  <span className="design-screen-words" data-keep-size="">
-                    {words(state)}
-                  </span>
-                </>
-              )}
-            </span>
-          )}
-          {data.live && ready && session && (
-            <LivePage
-              key={data.liveKey}
-              session={session}
-              item={item}
-              onFrame={setFrame}
-            />
-          )}
-          <button
-            type="button"
-            className="design-screen-pick"
-            aria-label={item.title}
-            aria-current={here || undefined}
-          />
-          {data.commenting && here && session && frame && (
-            <CommentSurface
-              session={session}
-              destination={item}
-              frame={frameRef}
-              onPick={(target: Target) => canvas.comment!.pick(item, target)}
-              onLeave={canvas.comment!.leave}
-            />
-          )}
-          {marks && ready && (
-            <DesignPins
-              pins={marks.pins}
-              destination={item.id}
-              onOpen={marks.open}
-            />
-          )}
-          {canvas.slots.marks?.(item)}
-        </div>
-      </div>
+      {body}
     </ContextMenuTarget>
   );
 }
