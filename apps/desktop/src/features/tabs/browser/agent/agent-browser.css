@@ -170,6 +170,10 @@
   overflow: hidden;
 }
 
+.ab-text dd.ab-whole {
+  display: block;
+}
+
 /* The tab: one pane, or two. Its own width decides how two are arranged. */
 .ab-set {
   flex: 1 1 0;

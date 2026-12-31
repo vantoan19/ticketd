@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { AgentBrowser } from "@/lib/api/agent-browsers";
 import type { AgentBrowserControl } from "@/lib/api/bindings/AgentBrowserControl";
 import type { AgentBrowserEnded } from "@/lib/api/bindings/AgentBrowserEnded";
@@ -280,14 +281,15 @@ function Pane({
   let line: ReactNode = task;
   let spoken = `${name}, ${browser.purpose}`;
   if (person) {
+    const unsaved = browser.read_only ? " Nothing can be saved here." : "";
     line = (
       <>
-        <b>You have control.</b> {name} sees nothing.
+        <b>You have control.</b> {name} sees nothing.{unsaved}
       </>
     );
     spoken = browser.question
       ? `The page asks: ${browser.question.words}`
-      : `You have control. ${name} sees nothing.`;
+      : `You have control. ${name} sees nothing.${unsaved}`;
   } else if (returning) {
     line = (
       <>
@@ -378,10 +380,12 @@ function Pane({
       }}
     >
       <div className="ab-bar" role="toolbar" aria-label={label}>
-        <span className="ab-site">
-          <b>{site}</b>
-          {!ended && <span>{path}</span>}
-        </span>
+        <Tooltip content={browser.address} overflowOnly>
+          <span className="ab-site">
+            <b>{site}</b>
+            {!ended && <span>{path}</span>}
+          </span>
+        </Tooltip>
         {browser.build && (
           <span className="ab-build">Build {browser.build}</span>
         )}
@@ -455,7 +459,10 @@ function Pane({
       </div>
       <div className="ab-who">
         {mark}
-        <p className="ab-line">{line}</p>
+        {/* Two lines may not hold the whole task. */}
+        <Tooltip content={person ? null : browser.purpose} overflowOnly>
+          <p className="ab-line">{line}</p>
+        </Tooltip>
         <span className="sr-only" role="status">
           {spoken}
         </span>
@@ -554,6 +561,11 @@ function Pane({
           <dl>
             <dt>Page</dt>
             <dd>{browser.title || browser.address}</dd>
+            {/* Whole here: the two lines above may cut them. */}
+            <dt>Address</dt>
+            <dd className="ab-whole">{browser.address}</dd>
+            <dt>Task</dt>
+            <dd className="ab-whole">{browser.purpose}</dd>
             <dt>State</dt>
             <dd>{paused ? spoken : "Live"}</dd>
             {acting && browser.doing && (

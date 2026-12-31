@@ -38,6 +38,7 @@ const browserSchema = lazySchema(() =>
     build: z.string().nullable(),
     purpose: z.string(),
     record: z.string().nullable(),
+    read_only: z.boolean(),
     doing: z.string().nullable(),
     holder: z.enum(["agent", "nobody", "person"]),
     returning: z.boolean(),

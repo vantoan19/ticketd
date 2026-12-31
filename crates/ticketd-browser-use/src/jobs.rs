@@ -364,6 +364,8 @@ pub struct BrowserView {
     pub purpose: String,
     /// The one record it may change.
     pub record: Option<String>,
+    /// This browser may only look: the site gets no change from it, also none of the person's.
+    pub read_only: bool,
     /// The step that runs now, in the agent's own words and the page's.
     pub doing: Option<String>,
     pub holder: Holder,

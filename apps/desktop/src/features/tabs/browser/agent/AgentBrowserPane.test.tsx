@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
 import type { AgentBrowser } from "@/lib/api/agent-browsers";
+import { ChatRowBrowser } from "./AgentBrowserLinks";
 import { AgentBrowserPane } from "./AgentBrowserPane";
 import { browser, fakeClient } from "./fake-client";
 import { AgentBrowserClientContext } from "./store";
@@ -122,6 +123,32 @@ describe("an agent's browser", () => {
     expect(pane.onClose).toHaveBeenCalled();
   });
 
+  it("tells whoever has control that nothing can be saved", async () => {
+    const pane = await open(browser({ read_only: true }));
+    const said = () => screen.getByRole("status").textContent;
+    expect(screen.queryByText(/Nothing can be saved/)).toBeNull();
+    await pane.change({ read_only: true, holder: "person" });
+    expect(said()).toBe(
+      "You have control. Codex sees nothing. Nothing can be saved here.",
+    );
+    expect(
+      screen.getByText(/Nothing can be saved here/, { selector: ".ab-line" }),
+    ).toBeTruthy();
+  });
+
+  it("marks a Chat only once its browser has a page", async () => {
+    const desktop = fakeClient([browser({ stage: "queued" })]);
+    render(
+      <AgentBrowserClientContext value={desktop.client}>
+        <ChatRowBrowser chatId={browser().chat} />
+      </AgentBrowserClientContext>,
+    );
+    await act(async () => {});
+    expect(screen.queryByText("Browser")).toBeNull();
+    await act(async () => desktop.change(browser()));
+    expect(screen.getByText("Browser")).toBeTruthy();
+  });
+
   it("says the page in words for whoever asks", async () => {
     const pane = await open(browser({ doing: "Typing in Title" }));
     const toggle = screen.getByRole("button", { name: "Page as text" });
@@ -129,12 +156,12 @@ describe("an agent's browser", () => {
     await pane.user.click(toggle);
     const text = () =>
       screen.queryByRole("group", { name: "Page as text" })?.textContent;
-    expect(text()).toBe("PageAcme TrackerStateLiveNowTyping in Title…");
+    expect(text()).toBe(
+      `PageAcme TrackerAddress${browser().address}Task${browser().purpose}StateLiveNowTyping in Title…`,
+    );
 
     await pane.change({ holder: "nobody" });
-    expect(text()).toBe(
-      "PageAcme TrackerStatePaused. Codex can’t act until you resume.",
-    );
+    expect(text()).toContain("StatePaused. Codex can’t act until you resume.");
 
     // While the person holds the page, nothing of it is said here.
     await pane.change({ holder: "person" });

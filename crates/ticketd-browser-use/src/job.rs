@@ -235,6 +235,7 @@ impl Job {
                     build: None,
                     purpose: task.purpose.clone(),
                     record: task.record.clone(),
+                    read_only: false,
                     doing: None,
                     holder: holding.holder(),
                     returning: false,
@@ -720,6 +721,7 @@ impl Job {
             let mut state = self.state();
             let open = !self.is_over();
             if open {
+                state.view.read_only = matches!(writes, Writes::Nothing | Writes::ReadOnly);
                 state.ways = Some(Ways {
                     page: Arc::clone(&room.page),
                     proxy: Arc::clone(&room.proxy),
@@ -861,6 +863,20 @@ impl Job {
     }
 
     async fn handle(&self, room: &mut Room, permit: &Permit, action: BrowserAction) -> Told {
+        let waits = matches!(action, BrowserAction::Wait { .. });
+        let mut told = self.step(room, permit, action).await;
+        // A wait that is over while the person still has the page is an answer, not a failure.
+        if waits
+            && !self.is_over()
+            && self.now.borrow().holder != Holder::Agent
+            && matches!(told.code, Some("paused" | "taken_over"))
+        {
+            told.code = None;
+        }
+        told
+    }
+
+    async fn step(&self, room: &mut Room, permit: &Permit, action: BrowserAction) -> Told {
         if let Err(refused) = self.wait_for_the_page(&action).await {
             return refused.into();
         }

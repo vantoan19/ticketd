@@ -20,6 +20,10 @@ purpose: string,
  */
 record: string | null,
 /**
+ * This browser may only look: the site gets no change from it, also none of the person's.
+ */
+read_only: boolean,
+/**
  * The step that runs now, in the agent's own words and the page's.
  */
 doing: string | null, holder: AgentBrowserHolder,

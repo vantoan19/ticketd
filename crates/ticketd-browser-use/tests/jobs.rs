@@ -823,6 +823,16 @@ async fn a_person_takes_over_and_only_their_hand_back_lets_the_agent_in() {
     assert!(mine.closes_at.is_some());
     let kept_out = desk.ask(&agent, snapshot(None)).await;
     assert_eq!(kept_out.code, Some("taken_over"));
+    // A site without a ticketd file only lets itself be looked at.
+    assert!(mine.read_only);
+    // A wait that is over while the person still has the page did not fail.
+    let wait = BrowserAction::Wait {
+        expect: None,
+        seconds: 1,
+    };
+    let waited = desk.ask(&agent, wait).await;
+    assert_eq!(waited.code, None);
+    assert!(waited.text.contains("taken over"));
     desk.click(id, mine.number, 0.25).unwrap();
     desk.write(id, mine.number, "Hi");
     desk.click(id, mine.number, 0.75).unwrap();

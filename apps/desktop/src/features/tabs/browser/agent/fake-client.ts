@@ -17,6 +17,7 @@ export function browser(over: Partial<AgentBrowser> = {}): AgentBrowser {
     build: "82",
     purpose: "Rename issue 43",
     record: "43",
+    read_only: false,
     doing: null,
     holder: "agent",
     returning: false,
