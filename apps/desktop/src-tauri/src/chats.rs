@@ -5069,22 +5069,28 @@ impl Chats {
                 folder_managed: source.folder_managed,
                 links: merged_links,
             };
-            // The Chat's recorded settings are those of the Harness it is on now.
-            let effective_settings = source
-                .effective_settings
-                .clone()
-                .filter(|_| on.harness == source.harness);
+            // The Chat's recorded settings, and what the composer shows, are those of the
+            // Harness it is on now.
+            let same_harness = on.harness == source.harness;
+            let effective_settings = source.effective_settings.clone().filter(|_| same_harness);
             let recorded = recorded_start_settings(effective_settings.as_deref());
-            let asking = (on.harness != source.harness)
+            let asking = (!same_harness)
                 .then(|| asking_permission(&on.harness))
                 .flatten();
-            let model_changed = input.model.is_some() && input.model != recorded.model;
+            let model = input.model.filter(|_| same_harness);
+            let model_changed = model.is_some() && model != recorded.model;
             let picks = StartSettings {
-                model: input.model.or(recorded.model),
-                effort: input
-                    .effort
-                    .or(if model_changed { None } else { recorded.effort }),
-                permission: input.permission.or(recorded.permission).or(asking),
+                model: model.or(recorded.model),
+                effort: input.effort.filter(|_| same_harness).or(if model_changed {
+                    None
+                } else {
+                    recorded.effort
+                }),
+                permission: input
+                    .permission
+                    .filter(|_| same_harness)
+                    .or(recorded.permission)
+                    .or(asking),
                 ..StartSettings::default()
             };
             chats.check_agent_app(&on.harness)?;

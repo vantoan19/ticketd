@@ -5608,7 +5608,7 @@ mod tests {
                 state,
                 None,
             );
-            steps(&tool, "Codex", &chat(Some("turn")), None)[0].state
+            steps(&tool, "codex", &chat(Some("turn")), None)[0].state
         });
         assert_eq!(states, ["running", "done", "failed", "declined", "unknown"]);
         // The turn ended before the step did.
@@ -5630,7 +5630,7 @@ mod tests {
             {"path": "/work/limiter/old.ts", "kind": {"type": "delete"}},
         ]});
         let change = tool("Edit a", &input.to_string(), ChatToolState::Completed, None);
-        let rows = steps(&change, "Codex", &chat(None), None);
+        let rows = steps(&change, "codex", &chat(None), None);
         assert_eq!(
             super::asked_to(&rows).map(|(_, _, subject)| subject),
             Some("edit src/a.ts, src/c.ts, edit src/b.ts, delete old.ts".to_owned())
@@ -5711,7 +5711,7 @@ mod tests {
             {"path": "/work/limiter/src/d.ts", "kind": {"type": "update"}},
         ]});
         let change = tool("Edit a", &input.to_string(), ChatToolState::Completed, None);
-        let counts: Vec<_> = steps(&change, "Codex", &chat(None), None)
+        let counts: Vec<_> = steps(&change, "codex", &chat(None), None)
             .iter()
             .map(|row| (row.kind, row.added_lines, row.removed_lines))
             .collect();
@@ -6833,7 +6833,7 @@ mod tests {
             None,
         );
         running.started_at = Some("2026-11-10T10:00:05Z".to_owned());
-        let step = &steps(&running, "Claude Code", &claude_chat(Some("turn")), None)[0];
+        let step = &steps(&running, "claude-code", &claude_chat(Some("turn")), None)[0];
         assert_eq!(
             (step.state, step.started_at.as_deref()),
             ("running", Some("2026-11-10T10:00:05Z"))

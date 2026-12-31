@@ -6,10 +6,12 @@
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
+use ticketd_core::connector_calls::{CallState, CallStep, FinishedRead};
 use ticketd_core::{
-    ChatBranchHome, ChatBranchTarget, ChatItem, ChatObservation, ChatSessionOrigin,
-    ChatSubmissionIntent, ChatTurnState, CodexAccount, NewChat, Workspace,
+    ChatAgentChange, ChatBranchHome, ChatBranchTarget, ChatItem, ChatObservation,
+    ChatSessionOrigin, ChatSubmissionIntent, ChatTurnState, CodexAccount, NewChat, Workspace,
 };
+use uuid::Uuid;
 
 fn on(harness: &str) -> ChatBranchHome {
     ChatBranchHome {
@@ -454,4 +456,89 @@ fn a_message_answered_on_another_harness_branches_with_that_turns_account() {
     // The account stays on this computer.
     let export = f.workspace.export().unwrap();
     assert!(export["chat_sessions"][0].get("codex_account").is_none());
+}
+
+#[test]
+fn a_turns_receipt_credits_untagged_writes_to_the_harness_that_ran_it() {
+    let mut f = Fixture::new();
+    let reference = f
+        .workspace
+        .create_ticket("Limit requests")
+        .unwrap()
+        .reference;
+    let write = |f: &mut Fixture, brief: &str, agent: &str| {
+        f.workspace
+            .add_activity(&reference, brief, Some(agent))
+            .unwrap();
+    };
+    let update = |excerpt: &str| ChatAgentChange::Update {
+        reference: reference.clone(),
+        excerpt: excerpt.into(),
+    };
+    let receipt =
+        |f: &Fixture, turn: &str| f.workspace.chat_turn_agent_changes(&f.chat, turn).unwrap();
+
+    f.observe(vec![turn_started("first", Some("codex"), None)]);
+    write(&mut f, "Codex added the limiter", "codex");
+    f.observe(vec![turn_ended("first")]);
+    f.move_to("claude-code");
+    assert_eq!(receipt(&f, "first"), [update("Codex added the limiter")]);
+
+    f.observe(vec![turn_started("second", Some("claude-code"), None)]);
+    write(&mut f, "Claude Code tested the limiter", "claude-code");
+    // Another Codex process, outside this Chat.
+    write(&mut f, "A terminal Codex wrote this", "codex");
+    f.observe(vec![turn_ended("second")]);
+    assert_eq!(
+        receipt(&f, "second"),
+        [update("Claude Code tested the limiter")]
+    );
+    assert_eq!(receipt(&f, "first"), [update("Codex added the limiter")]);
+}
+
+#[test]
+fn recent_service_activity_names_the_harness_that_asked() {
+    let mut f = Fixture::new();
+    let read = |f: &mut Fixture, turn: &str, harness: &str, minute: u8| {
+        f.observe(vec![turn_started(turn, Some(harness), None)]);
+        let generation = f.workspace.chat_change_cursor().unwrap().0;
+        f.workspace
+            .finish_connector_read(FinishedRead {
+                id: Uuid::new_v4(),
+                chat_id: f.chat.clone(),
+                turn_id: turn.into(),
+                generation,
+                participant_id: None,
+                run_id: None,
+                agent_id: None,
+                advice_lead_chat_id: None,
+                link: None,
+                state: CallState::Made,
+                started_at: format!("2026-01-01T00:0{minute}:00.000Z"),
+                step: CallStep {
+                    blocked: false,
+                    connector: "linear".into(),
+                    tool: "read_issue".into(),
+                    target: turn.into(),
+                    why: None,
+                    recovery: None,
+                    limit: None,
+                },
+            })
+            .unwrap();
+        f.observe(vec![turn_ended(turn)]);
+    };
+    read(&mut f, "first", "codex", 1);
+    f.move_to("claude-code");
+    read(&mut f, "second", "claude-code", 2);
+
+    // Newest first.
+    let asked: Vec<_> = f
+        .workspace
+        .recent_connector_calls("linear")
+        .unwrap()
+        .into_iter()
+        .map(|call| call.harness)
+        .collect();
+    assert_eq!(asked, ["claude-code", "codex"]);
 }

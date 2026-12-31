@@ -29,8 +29,9 @@ is elsewhere. A session is resumed only by the Harness that issued it, also when
 two Harnesses report the same ID.
 
 Editing an earlier message branches on the Harness and account of the work the
-new Chat continues. The source Chat's recorded model, effort and permission
-apply only when that Harness is still its current one.
+new Chat continues. The source Chat's recorded model, effort and permission,
+and what the person picked in its composer, apply only when that Harness is
+still its current one.
 
 ## Consequences
 

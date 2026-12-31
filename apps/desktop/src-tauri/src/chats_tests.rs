@@ -12463,7 +12463,7 @@ async fn today_second_agent_gets_its_own_git_worktree_or_a_warning_in_a_shared_f
 }
 
 /// Editing a message goes back to where it was answered: that Harness and account, without
-/// the settings of the Harness the Chat moved to.
+/// the settings or picks of the Harness the Chat moved to.
 #[tokio::test]
 async fn editing_a_message_from_before_the_chat_moved_branches_on_that_turns_harness_and_account() {
     let claude = FakeAdapter::claude();
@@ -12562,9 +12562,10 @@ async fn editing_a_message_from_before_the_chat_moved_branches_on_that_turns_har
             source_attachment_ids: Vec::new(),
             attachments: Vec::new(),
             notes: Vec::new(),
-            model: None,
-            effort: None,
-            permission: None,
+            // The composer still shows what was picked for Claude Code.
+            model: Some("opus".into()),
+            effort: Some("high".into()),
+            permission: Some("bypassPermissions".into()),
         })
         .await
         .unwrap();
