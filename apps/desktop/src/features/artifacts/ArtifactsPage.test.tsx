@@ -419,6 +419,8 @@ test("a Design with screens left keeps its canvas and names the one whose File w
       />
     </TestReads>,
   );
+  // Beside the list it is only a picture; the whole window names what is gone.
+  fireEvent.click(await screen.findByRole("button", { name: "Open" }));
   await screen.findByText(
     "Bag cannot be shown: its File was removed. The other screen is ready.",
   );

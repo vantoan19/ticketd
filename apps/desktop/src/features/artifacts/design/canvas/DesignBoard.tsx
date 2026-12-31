@@ -203,19 +203,22 @@ export function DesignBoard({
     },
   );
   const { here } = camera;
-  const stay = useRef(onStay);
+  // Written when the camera rests, not as it flies to where it rests.
+  const stay = useRef(() => {});
   useEffect(() => {
-    stay.current = onStay;
+    stay.current = () => {
+      if (picture) return;
+      onStay?.({
+        page: pages.length > 1 ? page : undefined,
+        screen: camera.here ?? undefined,
+        view: camera.place(),
+      });
+    };
   });
-  const { rest: restAt, place } = camera;
+  const restAt = camera.rest;
   useEffect(() => {
-    if (!restAt || picture) return;
-    stay.current?.({
-      page: pages.length > 1 ? page : undefined,
-      screen: here ?? undefined,
-      view: place(),
-    });
-  }, [restAt, place, here, page, pages, picture]);
+    if (restAt) stay.current();
+  }, [restAt, page]);
   // At one screen it would lie over the one beside it. The entries of what was
   // left out stand in the same place, so only one of the two is open.
   const searchOpen = !entriesOpen && (searching ?? (panel && !here));

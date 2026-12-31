@@ -20,8 +20,8 @@ export const DesignMenu = forwardRef<
     compare?: { on: boolean; run: () => void } | undefined;
   }
 >(function DesignMenu({ favorite, size, onDetails, onFavorite, compare }, ref) {
-  // Details takes the focus itself, so the menu must not take it back.
-  const opened = useRef(false);
+  // Details takes the focus itself, so it opens once the menu has let go.
+  const details = useRef(false);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -32,16 +32,13 @@ export const DesignMenu = forwardRef<
       <DropdownMenuContent
         align="end"
         onCloseAutoFocus={(event) => {
-          if (opened.current) event.preventDefault();
-          opened.current = false;
+          if (!details.current) return;
+          details.current = false;
+          event.preventDefault();
+          onDetails();
         }}
       >
-        <DropdownMenuItem
-          onSelect={() => {
-            opened.current = true;
-            onDetails();
-          }}
-        >
+        <DropdownMenuItem onSelect={() => (details.current = true)}>
           <DesktopIcon name="PanelRight" />
           Details
         </DropdownMenuItem>

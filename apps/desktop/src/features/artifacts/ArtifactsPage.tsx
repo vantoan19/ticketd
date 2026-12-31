@@ -400,7 +400,7 @@ export function ArtifactsPage({
           event.key !== "Escape" ||
           event.defaultPrevented ||
           !design ||
-          !(event.target as Element).closest(".artifacts-details")
+          !(place.details || place.history)
         )
           return;
         event.preventDefault();

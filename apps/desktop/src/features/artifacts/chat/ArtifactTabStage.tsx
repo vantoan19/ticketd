@@ -261,7 +261,7 @@ export function ArtifactTabStage({
           event.key !== "Escape" ||
           event.defaultPrevented ||
           shown.artifact_type !== "design" ||
-          !(event.target as Element).closest(".artifacts-details")
+          panel !== "details"
         )
           return;
         event.preventDefault();
