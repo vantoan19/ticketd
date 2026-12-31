@@ -1,7 +1,7 @@
 #!/bin/sh
 
 if [ "$1" = "--version" ]; then
-    printf 'agy 1.5.15\n'
+    printf 'agy 1.6.4\n'
     exit 0
 fi
 [ "$1" = "acp" ] || exit 1
