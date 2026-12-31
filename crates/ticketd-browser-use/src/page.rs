@@ -24,7 +24,7 @@ const LONGEST: Duration = Duration::from_millis(1500);
 const HUNG: Duration = Duration::from_secs(4);
 
 /// Shorter secrets are hidden only in their own field: taking every "7" out of a page helps nobody.
-const SHORTEST_SECRET: usize = 4;
+pub(crate) const SHORTEST_SECRET: usize = 4;
 
 /// One picture of the page, as Chromium sent it.
 #[derive(Debug)]
@@ -463,10 +463,15 @@ impl Shared {
                             self.cast(&mut state, true);
                         }
                     }
-                    Some(page) if state.pages.values().any(|it| it == page) => {
-                        state.frames.insert(new.to_owned(), page.to_owned());
+                    Some(parent) => {
+                        // A frame inside a frame belongs to the same page.
+                        let page = state.frames.get(parent).map_or(parent, String::as_str);
+                        if !state.pages.values().any(|it| it == page) {
+                            return;
+                        }
+                        let page = page.to_owned();
+                        state.frames.insert(new.to_owned(), page);
                     }
-                    Some(_) => return,
                 }
                 self.tell(new, "Page.enable", json!({}));
                 self.tell(
@@ -685,6 +690,38 @@ fn is_secret(attributes: &[(&str, &str)]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_frame_inside_a_frame_belongs_to_its_page() {
+        let (ours, _theirs) = tokio::io::duplex(1024);
+        let (read, write) = tokio::io::split(ours);
+        let shared = Shared {
+            line: Line::new(read, write),
+            state: Mutex::default(),
+            seen: watch::Sender::default(),
+            pictures: watch::Sender::default(),
+        };
+        // Who attached it, and its own session.
+        for (by, new) in [
+            (None, "page"),
+            (Some("page"), "frame"),
+            (Some("frame"), "inner"),
+            (Some("elsewhere"), "stray"),
+        ] {
+            shared.event(&json!({
+                "method": "Target.attachedToTarget",
+                "sessionId": by,
+                "params": {"sessionId": new, "targetInfo": {"targetId": new}},
+            }));
+        }
+        let frames = shared.state().frames.clone();
+        assert_eq!(
+            frames,
+            HashMap::from(
+                [("frame", "page"), ("inner", "page")].map(|(a, b)| (a.into(), b.into()))
+            )
+        );
+    }
 
     #[test]
     fn secret_fields_are_found_by_what_they_are() {

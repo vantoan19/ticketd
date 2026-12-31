@@ -43,6 +43,14 @@ const ASKING: &str = r#"<!doctype html><title>Asking</title><p id="said"></p>
 const UNFINISHED: &str =
     r#"<!doctype html><title>Unfinished</title><h1>Slow issue</h1><img src="/never">"#;
 
+/// Its one button shows a person something private.
+const PRIVATE: &str = r#"<!doctype html><title>Private</title><style>button { position: fixed; inset: 0;
+width: 100vw; height: 100vh }</style><button onclick="alert('Your recovery code is 4471'); new Image().src =
+'http://private.example/seen'">Show</button>"#;
+
+/// Without a title, so that Chromium makes one of the address.
+const UNTITLED: &str = r#"<!doctype html><h1>Reset</h1>"#;
+
 /// The upper half is a field, the lower half a button.
 const TOUCH: &str = r#"<!doctype html><title>Touch</title><style>input, button { position: fixed; left: 0;
 width: 100vw; height: 50vh } input { top: 0 } button { top: 50vh }</style><p role="status" id="said"></p>
@@ -93,6 +101,8 @@ impl Site {
                         "/slow" => ("200 OK", "text/html", SLOW),
                         "/unfinished" => ("200 OK", "text/html", UNFINISHED),
                         "/worker" => ("200 OK", "text/html", WORKER),
+                        "/private" => ("200 OK", "text/html", PRIVATE),
+                        "/reset?token=made-up-token" => ("200 OK", "text/html", UNTITLED),
                         _ => ("404 Not Found", "text/plain", "nothing here"),
                     };
                     let wait = match path {
@@ -447,6 +457,44 @@ async fn a_page_that_never_finishes_loading_is_read_anyway() {
     assert!(next.text.contains("heading \"Issue 42\""));
     assert!(!next.text.contains("still loading"));
     assert_eq!(desk.stages(), [Stage::Open]);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_page_told_a_person_is_not_told_to_the_agent() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/private")).await;
+    let id = desk.see(|view| view.title == "Private").await.id;
+    desk.jobs.control(id, Control::TakeOver).await.unwrap();
+    let mine = desk.see(|view| view.holder == Holder::Person).await;
+    desk.click(id, mine.number, 0.5).unwrap();
+    desk.see(|view| view.question.is_some()).await;
+    desk.jobs.control(id, Control::Yes).await.unwrap();
+    desk.see(|view| view.question.is_none()).await;
+    // The request that the page tried with it has to arrive first.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    desk.jobs.control(id, Control::GiveBack).await.unwrap();
+    let after = desk.ask(&agent, snapshot(None)).await;
+    assert!(after.text.contains("button \"Show\""));
+    assert!(!after.text.contains("4471"));
+    assert!(!after.text.contains("private.example"));
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_title_made_of_an_address_keeps_its_secret() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    let open = desk
+        .ask(&agent, desk.open("/reset?token=made-up-token"))
+        .await;
+    assert!(open.text.contains("/reset?token=[hidden] \""));
+    assert!(!open.text.contains("made-up-token"));
+    let view = desk.see(|view| view.title.contains("/reset")).await;
+    assert!(!view.title.contains("made-up-token"), "{}", view.title);
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 

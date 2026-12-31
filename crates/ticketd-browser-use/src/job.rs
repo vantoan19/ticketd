@@ -20,7 +20,7 @@ use crate::{
     holding::{GivenBack, Holder, Holding},
     jobs::{Allowed, BrowserView, Ended, Inner, PageQuestion, Permit, Refused, Stage, Told, Who},
     line::Line,
-    outline::{Changes, Named, Numbers, Outline},
+    outline::{Changes, Named, Numbers, Outline, hide_secrets},
     page::{Answers, Input, Page, Picture, Seen},
     programs::Programs,
     proxy::{Blocked, Proxy, Writes},
@@ -728,7 +728,7 @@ impl Job {
                     let view = &mut state.view;
                     if address.starts_with("http") {
                         view.address = shown_address(&address);
-                        view.title = title;
+                        view.title = hide_in_addresses(&title);
                     }
                     view.question = question.map(|question| PageQuestion {
                         kind: question.kind,
@@ -1045,6 +1045,9 @@ impl Room {
         let number = job.state().holding.number();
         job.end_old_driver(self, number).await;
         if self.driver.is_none() {
+            // The first step after a hold. What the page asked and tried before it was the person's.
+            self.page.answered();
+            self.blocked = self.proxy.report().borrow().refused.len();
             let gate = Gate::new(self.browser.line())
                 .await
                 .map_err(|error| failed(&error))?;
@@ -1119,7 +1122,7 @@ impl Room {
                 "not_loaded",
                 "The page did not load. Its error is below.",
             ));
-            told.page = Some(short(&hide_in_addresses(error), 300));
+            told.page = Some(short(&self.hidden(error), 300));
             return Ok(told);
         }
         // A page that is still loading has had its time.
@@ -1233,7 +1236,7 @@ impl Room {
                 }
             }
         }
-        outline.hide(&fields, &self.secrets);
+        outline.hide(&fields, &mut self.secrets);
         self.page.refresh().await;
         let Seen { address, title, .. } = self.page.seen().borrow().clone();
         // Its references must not work when nobody could see them.
@@ -1244,9 +1247,14 @@ impl Room {
         };
         Ok(Look {
             address: shown_address(&address),
-            title,
+            title: self.hidden(&title),
             held_back,
         })
+    }
+
+    /// The page's words outside its outline, without what nobody may read.
+    fn hidden(&self, text: &str) -> String {
+        hide_secrets(text, &self.secrets)
     }
 
     fn show_part(
@@ -1272,10 +1280,9 @@ impl Room {
         Ok(self.tell(said, look, shown.show(LONG)))
     }
 
-    /// ticketd's words, and below them the page's. A line of the page always starts with a role, so no page
-    /// can write a line that looks like ticketd's.
+    /// ticketd's words, and below them what came of the page: what it asked and tried, then its lines. A line
+    /// of the page always starts with a role, so no page can write a line that looks like ticketd's.
     fn tell(&mut self, mut said: String, look: &Look, shown: crate::outline::Shown) -> Told {
-        self.add_events(&mut said);
         if look.held_back {
             said.push_str("\nticketd could not check every part of this page for passwords, so it shows nothing of it. Look again in a moment. If it stays like this, tell the person.");
             return Told {
@@ -1285,12 +1292,18 @@ impl Room {
             };
         }
         self.looks += 1;
-        let mut page = format!(
+        let mut events = String::new();
+        self.add_events(&mut events);
+        let mut page = events.trim_start().to_owned();
+        if !page.is_empty() {
+            page.push('\n');
+        }
+        page.push_str(&format!(
             "Look {} at {} {:?}:",
             self.looks,
             look.address,
             short(&look.title, 120)
-        );
+        ));
         if shown.text.is_empty() {
             page.push_str("\n(nothing)");
         } else {
@@ -1336,7 +1349,7 @@ impl Room {
     /// What the page asked and what ticketd kept from it since the last answer.
     fn add_events(&mut self, said: &mut String) {
         for (question, yes) in self.page.answered() {
-            let words = short(&question.words, 200);
+            let words = short(&self.hidden(&question.words), 200);
             said.push_str(&match (question.kind.as_str(), yes) {
                 ("alert", _) => format!("\nThe page showed a message: {words:?}."),
                 ("beforeunload", false) => {

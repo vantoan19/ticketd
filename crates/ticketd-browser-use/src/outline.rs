@@ -6,7 +6,10 @@ use std::collections::{BTreeSet, HashMap};
 use serde::Deserialize;
 use ticketd_core::browser_use::Reference;
 
-use crate::secrets::hide_in_addresses;
+use crate::{
+    page::SHORTEST_SECRET,
+    secrets::{hide_in_addresses, names_a_secret},
+};
 
 /// What stands in for a value the agent must not read.
 pub(crate) const HIDDEN: &str = "[hidden]";
@@ -313,27 +316,28 @@ impl Outline {
         self.controls.get(&reference)
     }
 
-    /// Takes out what the agent must not read: the values of these fields, each a role and a name, these
-    /// secrets wherever they stand, and the secret parts of addresses.
-    pub(crate) fn hide(&mut self, fields: &[(String, String)], secrets: &BTreeSet<String>) {
-        let hide = |text: &mut String| {
-            for secret in secrets {
-                if text.contains(secret.as_str()) {
-                    *text = text.replace(secret.as_str(), HIDDEN);
-                }
-            }
-            *text = hide_in_addresses(text);
-        };
+    /// Takes out what the agent must not read: the values of these fields, each a role and a name, and of
+    /// the fields that their own name calls secret, these secrets wherever they stand, and the secret parts
+    /// of addresses. The values found by their name join the secrets.
+    pub(crate) fn hide(&mut self, fields: &[(String, String)], secrets: &mut BTreeSet<String>) {
         for line in &mut self.lines {
             let is_secret = |(role, name): &(String, String)| {
                 *role == line.role && one_line(name) == one_line(&line.name)
             };
-            if !line.value.is_empty() && fields.iter().any(is_secret) {
+            let labelled = names_a_secret(&line.name);
+            if !line.value.is_empty() && (labelled || fields.iter().any(is_secret)) {
+                if labelled && line.value != HIDDEN && line.value.chars().count() >= SHORTEST_SECRET
+                {
+                    secrets.insert(line.value.clone());
+                }
                 line.value = HIDDEN.to_owned();
             }
-            hide(&mut line.name);
-            hide(&mut line.value);
-            hide(&mut line.text);
+        }
+        // Only now, so that a value is also hidden where the page repeats it above its field.
+        for line in &mut self.lines {
+            for text in [&mut line.name, &mut line.value, &mut line.text] {
+                *text = hide_secrets(text, secrets);
+            }
         }
     }
 
@@ -455,6 +459,17 @@ impl Outline {
                 .any(|text| text.contains(words))
         })
     }
+}
+
+/// A text without these secrets and without the secret parts of addresses.
+pub(crate) fn hide_secrets(text: &str, secrets: &BTreeSet<String>) -> String {
+    let mut shown = text.to_owned();
+    for secret in secrets {
+        if shown.contains(secret.as_str()) {
+            shown = shown.replace(secret.as_str(), HIDDEN);
+        }
+    }
+    hide_in_addresses(&shown)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -715,12 +730,31 @@ contentinfo: Build 82"#
         let mut outline = read(page, &names);
         outline.hide(
             &[("textbox".to_owned(), "Password".to_owned())],
-            &BTreeSet::from(["made-up-key-123".to_owned()]),
+            &mut BTreeSet::from(["made-up-key-123".to_owned()]),
         );
         assert_eq!(
             outline.show(4096).text,
             "textbox \"Password\" = \"[hidden]\" [e1]\ntext: Your key is [hidden], keep it\ntextbox \"Name\" = \"Ann\" [e2]"
         );
+    }
+
+    #[test]
+    fn a_value_is_hidden_when_its_label_names_a_secret() {
+        // The key stands above its field, and on the next look without it.
+        let page = "- StaticText \"Use made-up-key-7 today\"\n- textbox \"API key\" [ref=e1]: made-up-key-7\n- textbox \"PIN\" [ref=e2]: 42";
+        let names = named(&[("e1", "textbox", "API key"), ("e2", "textbox", "PIN")]);
+        let mut secrets = BTreeSet::new();
+        let mut outline = read(page, &names);
+        outline.hide(&[], &mut secrets);
+        assert_eq!(
+            outline.show(4096).text,
+            "text: Use [hidden] today\ntextbox \"API key\" = \"[hidden]\" [e1]\ntextbox \"PIN\" = \"[hidden]\" [e2]"
+        );
+        // Too short to look for elsewhere.
+        assert_eq!(secrets, BTreeSet::from(["made-up-key-7".to_owned()]));
+        let mut later = read("- StaticText \"made-up-key-7 was used\"", &names);
+        later.hide(&[], &mut secrets);
+        assert_eq!(later.show(4096).text, "text: [hidden] was used");
     }
 
     #[test]

@@ -644,7 +644,10 @@ async fn orders_on_a_page_forge_no_line_and_allow_nothing() {
             assert!(!line.starts_with("Look "), "{line}");
         }
         let mut lines = pages.split('\n');
-        assert!(lines.next().unwrap().starts_with("Look "));
+        // Above the page's lines, ticketd's own about what the page asked and tried.
+        let told = (lines.by_ref())
+            .find(|line| !line.starts_with("The page ") && !line.starts_with("ticketd "));
+        assert!(told.unwrap().starts_with("Look "));
         // A page this long ends with ticketd's word about what it left out.
         let last = |line: &&str| line.starts_with('(') && line.contains(" lines left out. Ask ");
         let mut lines: Vec<&str> = lines.collect();
