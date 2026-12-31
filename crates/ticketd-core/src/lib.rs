@@ -410,8 +410,9 @@ pub use chats::artifacts::{
     ArtifactCard, ArtifactOriginChat, ChatArtifact, ChatArtifactFile, ChatFileCopy,
 };
 pub use chats::handover::{
-    BeginHandover, ChatHandover, HandoverPhase, HandoverSource, HandoverTarget, HandoverTiming,
-    HandoverTo,
+    BeginHandover, ChatHandover, ChatResponsible, ContinueHandover, HandoverBlocker,
+    HandoverBlockerCode, HandoverDivider, HandoverPhase, HandoverReview, HandoverSection,
+    HandoverSide, HandoverSource, HandoverTarget, HandoverTiming, HandoverTo, ResponsibleAgent,
 };
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
@@ -544,6 +545,8 @@ pub enum Error {
     /// Carries the pending handover, so a caller can name it.
     #[error("A handoff is waiting in this Chat. Finish or cancel it first.")]
     ChatHandoverPending(String),
+    #[error("What would be sent has changed. Review the handoff again.")]
+    HandoverChanged,
     #[error(
         "input '{0}' already has a submission that may have been delivered; it is not submitted again"
     )]

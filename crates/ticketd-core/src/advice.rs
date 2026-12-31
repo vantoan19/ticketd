@@ -1245,6 +1245,10 @@ impl Workspace {
             return Ok(base);
         };
         self.read(|workspace| {
+            // A handover's message goes with exactly the sections that were reviewed.
+            if crate::chats::handover::opening_under_way(&workspace.connection, chat_id)? {
+                return Ok(Addressing::Addressed(address));
+            }
             let lead = workspace.agent(ParticipantKey::parse(&address.participant).agent_id)?;
             // An input without its recipient's defaults is a Home Chat's, whose defaults
             // carry the advisers. Adding a defaults section here would replace them.

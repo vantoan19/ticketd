@@ -119,6 +119,7 @@ impl Error {
             Self::ChatSubmissionUnresolved(_) => "chat_submission_unresolved",
             Self::ChatTrashed(_) => "chat_trashed",
             Self::ChatHandoverPending(_) => "chat_handover_pending",
+            Self::HandoverChanged => "handover_changed",
             Self::CheckoutNotRegistered(_) => "checkout_not_registered",
             Self::CheckoutTaken(_) => "checkout_taken",
             Self::ConflictingActivitySupport => "conflicting_activity_support",
@@ -365,6 +366,7 @@ impl Error {
             | Self::TodayUndoChanged
             | Self::RequestConflict(_)
             | Self::ChatHandoverPending(_)
+            | Self::HandoverChanged
             | Self::ConnectSourceChanged
             | Self::ProjectAlreadyHasRemote(_)
             | Self::ProjectCheckoutRequired(_)

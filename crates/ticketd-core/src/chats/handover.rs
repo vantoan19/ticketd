@@ -11,14 +11,31 @@ use super::{
     read_chat, set_queue_paused, trim,
 };
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
-use crate::{Error, Workspace};
+use crate::{Addressing, Error, Workspace};
+
+mod claim;
+mod owner;
+mod review;
+mod settle;
+
+pub use claim::ContinueHandover;
+pub(crate) use owner::accepted_owner;
+pub use owner::{ChatResponsible, HandoverBlocker, HandoverBlockerCode, ResponsibleAgent};
+pub use review::{HandoverReview, HandoverSection};
+pub(crate) use settle::{Evidence, settle_opening};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
     migrations: &[Migration {
         id: "chats.handover",
-        requires: &[],
+        requires: &["chats.dismiss-turn-attention"],
         apply: |tx| {
+            crate::format::add_column_if_missing(
+                tx,
+                "chats",
+                "binding",
+                "INTEGER NOT NULL DEFAULT 0",
+            )?;
             tx.execute_batch(
                 "CREATE TABLE chat_handovers (
                     id TEXT NOT NULL PRIMARY KEY,
@@ -50,6 +67,9 @@ pub(crate) const STORAGE: Storage = Storage {
                     attempt_id TEXT,
                     sessions_through INTEGER,
                     position INTEGER,
+                    sections TEXT,
+                    claim_request_id TEXT,
+                    left_out TEXT NOT NULL DEFAULT '[]',
                     started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
                     settled_at TEXT
                 );
@@ -59,11 +79,14 @@ pub(crate) const STORAGE: Storage = Storage {
             )?;
             Ok(())
         },
-        tables: &[Table::omitted(
-            "chat_handovers",
-            "device-local authority to change who does a Chat's work",
-            Unchanged,
-        )],
+        tables: &[
+            Table::omitted(
+                "chat_handovers",
+                "device-local authority to change who does a Chat's work",
+                Unchanged,
+            ),
+            super::CHATS_WITH_BINDING_TABLE,
+        ],
     }],
 };
 
@@ -151,11 +174,146 @@ pub struct ChatHandover {
     pub message_id: Option<String>,
     pub refusal: Option<String>,
     pub accepted_turn_id: Option<String>,
+    /// Sections of the review the person left out of what they sent.
+    pub left_out: Vec<String>,
     pub started_at: String,
     pub settled_at: Option<String>,
 }
 
-const COLUMNS: &str = "id, request_id, chat_id, generation, phase, timing, from_agent_id, from_agent_name, from_participant, from_harness, from_account, from_settings, to_agent_id, to_agent_name, to_participant, to_harness, to_account, to_model, to_effort, to_permission, continue_at, released_at, draft, message_id, refusal, accepted_turn_id, started_at, settled_at";
+/// One side of a handover, under the names it had then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoverSide {
+    /// `None` is the Chat's ordinary Agent.
+    pub agent_id: Option<String>,
+    pub agent_name: Option<String>,
+    pub harness: String,
+}
+
+/// An accepted handover as the history shows it, right before its message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoverDivider {
+    pub handover_id: String,
+    pub message_id: String,
+    pub position: i64,
+    pub at: String,
+    pub from: HandoverSide,
+    pub to: HandoverSide,
+    /// How many sections went with the message.
+    pub sections: usize,
+}
+
+/// Holds for message `m` while it is a handover's message that is not yet accepted: it
+/// is not queued, not history and not the person's to change.
+pub(crate) const PENDING_OPENING: &str =
+    "EXISTS (SELECT 1 FROM chat_handovers h WHERE h.message_id = m.id AND h.settled_at IS NULL)";
+
+/// Which of these messages are handover messages that are not yet accepted.
+pub(crate) fn pending_openings(
+    connection: &Connection,
+    message_ids: &[&str],
+) -> Result<Vec<String>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT message_id FROM chat_handovers
+         WHERE settled_at IS NULL AND message_id IN (SELECT value FROM json_each(?1))",
+    )?;
+    Ok(statement
+        .query_map([serde_json::to_string(message_ids)?], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+/// The dividers that stand before any of these messages, oldest first.
+pub(crate) fn dividers(
+    connection: &Connection,
+    chat_id: &str,
+    message_ids: &[&str],
+) -> Result<Vec<HandoverDivider>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT id, message_id, position, settled_at, from_agent_id, from_agent_name,
+                from_harness, to_agent_id, to_agent_name, to_harness,
+                COALESCE(json_array_length(sections), 0)
+         FROM chat_handovers
+         WHERE chat_id = ?1 AND phase = 'accepted'
+           AND message_id IN (SELECT value FROM json_each(?2))
+         ORDER BY position",
+    )?;
+    Ok(statement
+        .query_map(
+            params![chat_id, serde_json::to_string(message_ids)?],
+            |row| {
+                Ok(HandoverDivider {
+                    handover_id: row.get(0)?,
+                    message_id: row.get(1)?,
+                    position: row.get(2)?,
+                    at: row.get(3)?,
+                    from: HandoverSide {
+                        agent_id: row.get(4)?,
+                        agent_name: row.get(5)?,
+                        harness: row.get(6)?,
+                    },
+                    to: HandoverSide {
+                        agent_id: row.get(7)?,
+                        agent_name: row.get(8)?,
+                        harness: row.get(9)?,
+                    },
+                    sections: row.get(10)?,
+                })
+            },
+        )?
+        .collect::<Result<_, _>>()?)
+}
+
+/// Whether the Chat's handover message is on its way: claimed and not yet settled.
+pub(crate) fn opening_under_way(connection: &Connection, chat_id: &str) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM chat_handovers
+             WHERE chat_id = ?1 AND settled_at IS NULL
+               AND phase IN ('starting', 'sending', 'unknown'))",
+        )?
+        .query_row([chat_id], |row| row.get(0))?)
+}
+
+impl Workspace {
+    /// How a handover's own message is addressed: to the destination, with exactly
+    /// the sections that were reviewed. `None` for every other message.
+    pub(crate) fn handover_addressing(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<Option<Addressing>, Error> {
+        let Some(handover) = read_one(
+            &self.connection,
+            "chat_id = ?1 AND message_id = ?2
+             AND phase IN ('starting', 'sending', 'unknown', 'accepted')",
+            params![chat_id, message_id],
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(participant) = handover.to.participant else {
+            return Ok(None);
+        };
+        let model = match &handover.to.model {
+            Some(model) => Some(model.clone()),
+            None => match &handover.to.agent_id {
+                Some(id) => match self.agent(id) {
+                    Ok(agent) => agent.runs_with.model,
+                    Err(Error::AutomationAgentNotFound(_)) => None,
+                    Err(error) => return Err(error),
+                },
+                None => None,
+            },
+        };
+        Ok(Some(Addressing::Addressed(crate::AddressedInput {
+            participant,
+            sections: settle::frozen(&self.connection, &handover.id)?,
+            retire_session: false,
+            model: crate::SessionModel::Own(model),
+        })))
+    }
+}
+
+const COLUMNS: &str = "id, request_id, chat_id, generation, phase, timing, from_agent_id, from_agent_name, from_participant, from_harness, from_account, from_settings, to_agent_id, to_agent_name, to_participant, to_harness, to_account, to_model, to_effort, to_permission, continue_at, released_at, draft, message_id, refusal, accepted_turn_id, started_at, settled_at, left_out";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<ChatHandover> {
     Ok(ChatHandover {
@@ -191,6 +349,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ChatHandover> {
         accepted_turn_id: row.get(25)?,
         started_at: row.get(26)?,
         settled_at: row.get(27)?,
+        left_out: serde_json::from_str(&row.get::<_, String>(28)?).unwrap_or_default(),
     })
 }
 
@@ -225,6 +384,40 @@ pub(super) fn require_unheld(connection: &Connection, chat_id: &str) -> Result<(
     }
 }
 
+/// Whether this dispatch is the one write that sends the handover's own message: the
+/// only thing let past the hold, and only while nothing has been attempted.
+pub(super) fn is_unsent_opening(
+    connection: &Connection,
+    chat_id: &str,
+    message_id: &str,
+) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM chat_handovers
+             WHERE chat_id = ?1 AND message_id = ?2 AND settled_at IS NULL
+               AND phase = 'starting' AND attempt_id IS NULL AND refusal IS NULL
+               AND generation = ?3)",
+        )?
+        .query_row(
+            params![chat_id, message_id, workspace_generation(connection)?],
+            |row| row.get(0),
+        )?)
+}
+
+/// From here the message may have arrived, and only this attempt can say.
+pub(super) fn record_attempt(
+    connection: &Connection,
+    chat_id: &str,
+    attempt_id: &str,
+) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE chat_handovers SET phase = ?3, attempt_id = ?2
+         WHERE chat_id = ?1 AND settled_at IS NULL",
+        params![chat_id, attempt_id, name(HandoverPhase::Sending)?],
+    )?;
+    Ok(())
+}
+
 /// A Stop, a newer message or the person cancelling the restart takes the kept one too.
 pub(super) fn drop_restart(connection: &Connection, chat_id: &str) -> Result<(), Error> {
     connection.execute(
@@ -234,8 +427,12 @@ pub(super) fn drop_restart(connection: &Connection, chat_id: &str) -> Result<(),
     Ok(())
 }
 
-/// Settles the Chat's pending handover without giving anything back.
+/// Settles the Chat's pending handover as cancelled. The source has the Chat again,
+/// also when the message was already claimed.
 pub(super) fn cancel_for_chat(connection: &Connection, chat_id: &str) -> Result<(), Error> {
+    if let Some(pending) = open(connection, chat_id)? {
+        claim::give_back(connection, &pending)?;
+    }
     connection.execute(
         "UPDATE chat_handovers
          SET phase = ?2, settled_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -249,6 +446,18 @@ pub(super) fn cancel_for_chat(connection: &Connection, chat_id: &str) -> Result<
 /// than the table.
 pub(crate) fn end_restored(staged: &Connection) -> Result<(), Error> {
     if crate::backup::table_exists(staged, "chat_handovers")? {
+        let claimed = {
+            let mut statement = staged.prepare(&format!(
+                "SELECT {COLUMNS} FROM chat_handovers
+                 WHERE settled_at IS NULL AND phase IN ('starting', 'sending', 'unknown')"
+            ))?;
+            statement
+                .query_map([], from_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        for pending in &claimed {
+            claim::give_back(staged, pending)?;
+        }
         staged.execute(
             "UPDATE chat_handovers
              SET phase = ?1, continue_at = NULL,
@@ -267,7 +476,8 @@ impl Workspace {
         if request.request_id.trim().is_empty() {
             return Err(Error::EmptyRequestId);
         }
-        self.chat_write(|connection| {
+        self.in_immediate_write(|workspace| {
+            let connection = &workspace.connection;
             let chat_id = request.chat_id.as_str();
             let to = &request.to;
             if let Some(saved) = read_one(connection, "request_id = ?1", [&request.request_id])? {
@@ -307,10 +517,8 @@ impl Workspace {
             require_unheld(connection, chat_id)?;
 
             let participant = addressing::participant(connection, chat_id)?;
-            let from_agent = match &participant {
-                Some(key) => Some(addressing::ParticipantKey::parse(key).agent_id.to_owned()),
-                None => crate::agent_home::home_agent_of(connection, chat_id)?,
-            };
+            // The one responsible, who need not be the one who answered last.
+            let from_agent = workspace.chat_owner(chat_id)?.agent.map(|agent| agent.id);
             let changes_agent = to.agent_id.is_some() && to.agent_id != from_agent;
             let changes_harness = to
                 .harness

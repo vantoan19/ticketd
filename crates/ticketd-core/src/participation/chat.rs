@@ -117,9 +117,9 @@ pub struct ChatAgentChoice {
     pub handle: String,
 }
 
-pub(super) struct Recipient {
-    pub(super) agent_id: String,
-    pub(super) agent_name: String,
+pub(crate) struct Recipient {
+    pub(crate) agent_id: String,
+    pub(crate) agent_name: String,
 }
 
 impl Workspace {
@@ -218,11 +218,14 @@ impl Workspace {
     ) -> Result<Vec<ContextSection>, Error> {
         self.read(|workspace| {
             let chat = workspace.chat(chat_id)?;
-            let started_for = match recipient {
+            let unnamed = match recipient {
                 Some(_) => None,
-                None => workspace.chat_started_for(chat_id)?,
+                None => match workspace.chat_owner(chat_id)? {
+                    owner if owner.handover_id.is_some() => owner.agent.map(|agent| agent.id),
+                    _ => workspace.chat_started_for(chat_id)?.map(|to| to.agent_id),
+                },
             };
-            let recipient = recipient.or(started_for.as_ref().map(|to| to.agent_id.as_str()));
+            let recipient = recipient.or(unnamed.as_deref());
             if let Some(agent_id) = recipient {
                 let agent = workspace.agent(agent_id)?;
                 if chat.harness != agent.runs_with.harness.as_str() {
@@ -306,7 +309,7 @@ impl Workspace {
 
     /// `sections` with what the host adds to every addressed input as it sends it:
     /// the advisers and any advice still owed.
-    pub(super) fn as_sent(
+    pub(crate) fn as_sent(
         &self,
         chat_id: &str,
         participant: String,
@@ -356,20 +359,7 @@ impl Workspace {
                 }
                 _ => None,
             };
-            let answering = match workspace.chat_discussion(chat_id)? {
-                Some(_) => workspace
-                    .connection
-                    .prepare_cached(
-                        "SELECT agent_id FROM agent_requests
-                         WHERE chat_id = ?1 ORDER BY rowid DESC LIMIT 1",
-                    )?
-                    .query_row([chat_id], |row| row.get::<_, String>(0))
-                    .optional()?,
-                None => match workspace.chat_started_for(chat_id)? {
-                    Some(to) => Some(to.agent_id),
-                    None => home_owner.clone(),
-                },
-            };
+            let answering = workspace.chat_owner(chat_id)?.agent.map(|agent| agent.id);
             let (follows, followed_by) = workspace.chat_follow_ups(chat_id)?;
             let mut agents = ChatAgents {
                 choices: Vec::new(),
@@ -478,7 +468,7 @@ impl Workspace {
     }
 
     /// The saved facts a Home Chat's input is given.
-    pub(super) fn home_memory_sections(
+    pub(crate) fn home_memory_sections(
         &self,
         agent_id: &str,
         project_id: Option<&str>,
@@ -616,7 +606,7 @@ impl Workspace {
     /// The session a guest answers in, and the Project whose facts belong there. A
     /// session is only resumed for the Project it was opened under. A discussion's
     /// Chat keeps one session per Agent, shared with requests from the discussion.
-    pub(super) fn guest_scope(
+    pub(crate) fn guest_scope(
         &self,
         chat_id: &str,
         agent: &Agent,

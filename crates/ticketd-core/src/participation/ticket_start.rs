@@ -197,7 +197,7 @@ impl Workspace {
     }
 
     /// Who a Chat was started for: by following another Chat, or on a ticket.
-    pub(super) fn chat_started_for(&self, chat_id: &str) -> Result<Option<Recipient>, Error> {
+    pub(crate) fn chat_started_for(&self, chat_id: &str) -> Result<Option<Recipient>, Error> {
         if let Some(followed) = self.chat_followed(chat_id)? {
             return Ok(Some(followed.to));
         }

@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::{NEW_DISCUSSION, THREAD_CHARS, chat::Recipient};
-use crate::chats::{QUEUED_CHAT_INPUT, addressing::quoted};
+use crate::chats::{QUEUED_CHAT_INPUT, addressing::quoted, handover::PENDING_OPENING};
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{ChatLink, ContextSection, ContextSectionKind, Error, Workspace};
 
@@ -181,7 +181,7 @@ impl Workspace {
         ))
     }
 
-    fn last_chat_position(&self, chat_id: &str) -> Result<i64, Error> {
+    pub(crate) fn last_chat_position(&self, chat_id: &str) -> Result<i64, Error> {
         Ok(self.connection.query_row(
             "SELECT COALESCE(MAX(position), 0) FROM chat_messages WHERE chat_id = ?1",
             [chat_id],
@@ -190,7 +190,7 @@ impl Workspace {
     }
 
     /// The messages and finished replies of a Chat as the person sees them, newest kept.
-    fn earlier_chat(
+    pub(crate) fn earlier_chat(
         &self,
         chat_id: &str,
         through: i64,
@@ -204,6 +204,7 @@ impl Workspace {
             "SELECT m.id, m.role = 'user', m.text, m.position FROM chat_messages m
              WHERE m.chat_id = ?1 AND m.position <= ?2 AND m.sub_agent_id IS NULL
                AND m.complete = 1 AND trim(m.text) <> '' AND NOT ({QUEUED_CHAT_INPUT})
+               AND NOT {PENDING_OPENING}
              ORDER BY m.position DESC"
         ))?;
         let mut rows = statement.query(params![chat_id, through])?;
