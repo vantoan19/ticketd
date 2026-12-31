@@ -22,6 +22,7 @@ mod artifact_choice;
 mod artifact_cleanup;
 mod artifact_links;
 mod board;
+mod browser;
 mod connector;
 mod instructions;
 mod output;
@@ -57,6 +58,15 @@ enum CliCommand {
     Connector {
         #[command(subcommand)]
         command: connector::Command,
+    },
+    /// Use the agent's own temporary browser (not the person's Browser tabs)
+    ///
+    /// ticketd opens a separate, visible browser for this Chat's agent and removes it
+    /// afterwards. It never touches the person's Browser tabs, sign-ins or own browser.
+    /// Read `ticketd skills get browser-use` first.
+    Browser {
+        #[command(subcommand)]
+        command: browser::Command,
     },
     /// Manage the current ticketd Chat
     Chat {
@@ -4007,6 +4017,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             command: PluginCommand::Check { target },
         } => return plugin::check(output, origin, target),
         CliCommand::Connector { command } => return connector::run(command, output, origin),
+        CliCommand::Browser { command } => return browser::run(command, output, origin),
         CliCommand::Chat { command } => return chat_command(output, origin, command),
         CliCommand::Terminal { command } => return terminal_command(output, origin, command),
         CliCommand::Advice { command } => return advice::run(output, origin, command),

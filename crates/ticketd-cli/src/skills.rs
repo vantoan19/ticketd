@@ -40,6 +40,14 @@ struct Guide {
     content: &'static str,
 }
 
+/// Guides for what is still switched off: `get` finds them by name and `list` leaves
+/// them out. A guide moves to `GUIDES` when its feature can be turned on.
+const UNLISTED: &[Guide] = &[Guide {
+    name: "browser-use",
+    description: "For a website interaction, a rendered defect or a layout check in the agent's own temporary browser",
+    content: include_str!("../skill-data/browser-use.md"),
+}];
+
 const GUIDES: &[Guide] = &[
     Guide {
         name: "core",
@@ -146,6 +154,7 @@ pub fn run(command: Command, output: &mut impl Write) -> Result<(), Box<dyn std:
         Command::Get { name } => {
             let guide = GUIDES
                 .iter()
+                .chain(UNLISTED)
                 .find(|guide| guide.name == name)
                 .ok_or_else(|| {
                     format!(
@@ -212,6 +221,13 @@ pub fn run(command: Command, output: &mut impl Write) -> Result<(), Box<dyn std:
 mod tests {
     use super::*;
     use ticketd_core::harnesses::{CLAUDE_CODE, HarnessDescriptor, SkillLocation};
+
+    #[test]
+    fn the_browser_guide_stays_short() {
+        let guide = &UNLISTED[0];
+        assert!(guide.description.split_whitespace().count() < 80);
+        assert!(guide.content.split_whitespace().count() < 500);
+    }
 
     #[test]
     #[allow(clippy::unwrap_used)]

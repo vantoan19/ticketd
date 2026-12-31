@@ -33,9 +33,10 @@ pub enum BrowserAction {
         /// Leave a page that asks whether to lose unsaved input.
         confirm: bool,
     },
-    /// Look at the page again, or at one part of it.
+    /// Look at the page again, or at one part of it, or only at the lines with some words.
     Snapshot {
         part: Option<Reference>,
+        find: Option<String>,
     },
     /// Wait for a text. Only reads.
     Wait {
@@ -91,7 +92,8 @@ pub enum ScrollTo {
     Control(Reference),
 }
 
-/// A control as the latest look named it, written `@e12`.
+/// A control as the latest look named it, written `e12`. Some agents know `@e12` from other tools, so
+/// that is read too, but never written: PowerShell drops a bare word that starts with `@`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
 pub struct Reference(u32);
@@ -104,7 +106,7 @@ impl Reference {
 
 impl fmt::Display for Reference {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "@e{}", self.0)
+        write!(f, "e{}", self.0)
     }
 }
 
@@ -119,7 +121,7 @@ pub struct NotAReference;
 
 impl fmt::Display for NotAReference {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a control is written like @e3, as the latest look names it")
+        f.write_str("a control is written like e3, as the latest look names it")
     }
 }
 
@@ -129,7 +131,11 @@ impl FromStr for Reference {
     type Err = NotAReference;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let digits = text.strip_prefix("@e").ok_or(NotAReference)?;
+        let digits = text
+            .strip_prefix('@')
+            .unwrap_or(text)
+            .strip_prefix('e')
+            .ok_or(NotAReference)?;
         // `parse` would also take a plus sign.
         if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
             return Err(NotAReference);
@@ -218,7 +224,7 @@ mod tests {
         assert_eq!(
             sent.words,
             [
-                r#"{"version":1,"action":{"do":"act","step":{"step":"fill","on":"@e3","text":"Cedar"},"expect":"Saved","confirm":false}}"#
+                r#"{"version":1,"action":{"do":"act","step":{"step":"fill","on":"e3","text":"Cedar"},"expect":"Saved","confirm":false}}"#
             ]
         );
         assert_eq!(BrowserAction::from_command(&sent), Ok(action));
@@ -247,18 +253,12 @@ mod tests {
     }
 
     #[test]
-    fn a_control_has_one_spelling() {
-        assert_eq!("@e12".parse(), Ok(Reference::new(12)));
-        for other in [
-            "e12",
-            "12",
-            "@e",
-            "@e+1",
-            "@e-1",
-            "@e1 ",
-            "@E1",
-            "@e99999999999",
-        ] {
+    fn a_control_is_written_one_way() {
+        assert_eq!(Reference::new(12).to_string(), "e12");
+        for known in ["e12", "@e12"] {
+            assert_eq!(known.parse(), Ok(Reference::new(12)));
+        }
+        for other in ["12", "e", "e+1", "e-1", "e1 ", "E1", "@@e1", "e99999999999"] {
             assert_eq!(other.parse::<Reference>(), Err(NotAReference), "{other}");
         }
     }

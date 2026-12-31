@@ -1,7 +1,9 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
-use ticketd_core::app_channel::{self, AppReply, CallerClaims, SessionSecret};
+use ticketd_core::app_channel::{
+    self, AppCommand, AppReply, CallerClaims, CommandResult, SessionSecret,
+};
 use ticketd_core::connector_calls::{CallPage, CallState, ConnectorAction};
 use ticketd_core::terminal_ipc::{MAX_REQUEST_BYTES, TerminalIpcError};
 use uuid::Uuid;
@@ -54,7 +56,7 @@ pub struct PrintedOutcome;
 
 impl std::fmt::Display for PrintedOutcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("connector returned a result other than made")
+        f.write_str("the command printed an outcome other than success")
     }
 }
 
@@ -149,46 +151,13 @@ pub fn run(
         },
         Command::Result { id, from } => ConnectorAction::Result { id, from },
     };
-    let workspace = match ticketd_core::test_workspace_env() {
-        Some(path) => path,
-        None => ticketd_core::default_workspace_path()?,
-    };
-
-    // A closed app should say how to open it even when invoked from a shell
-    // that could not have received a live proof.
-    let endpoint = ticketd_core::terminal_ipc::load_endpoint_metadata(
-        &ticketd_core::terminal_ipc::endpoint_path_for_workspace(&workspace),
-    )
-    .map_err(channel_error)?;
-    let proof = std::env::var(app_channel::SESSION_VARIABLE)
-        .ok()
-        .and_then(|secret| SessionSecret::parse(&secret))
-        .ok_or(TerminalIpcError::MissingSessionProof)?;
-    let mut command = action.command()?;
-    command.step.clone_from(&origin.call_id);
+    let command = action.command()?;
     let id = match &action {
         ConnectorAction::Result { id, .. } => *id,
         ConnectorAction::Call { .. } | ConnectorAction::Tools { .. } => command.id,
     };
-    if matches!(action, ConnectorAction::Call { .. }) {
-        let mut stderr = std::io::stderr().lock();
-        writeln!(stderr, "call {id}")?;
-        stderr.flush()?;
-    }
-    let result = app_channel::call_endpoint(
-        &endpoint,
-        CallerClaims {
-            chat_id: origin.chat_id.clone(),
-            run_id: origin.automation_run_id.clone(),
-            ..CallerClaims::default()
-        },
-        proof,
-        command,
-    )
-    .map_err(|error| match error {
-        TerminalIpcError::RequestTooLarge => invalid_input(&error.to_string()),
-        other => channel_error(other),
-    })?;
+    let announce = matches!(action, ConnectorAction::Call { .. }).then_some("call");
+    let result = send(command, origin, announce)?;
     let successful = match &result.reply {
         AppReply::Success { output: value } if matches!(action, ConnectorAction::Tools { .. }) => {
             writeln!(output, "{}", serde_json::to_string(value)?)?;
@@ -215,6 +184,50 @@ pub fn run(
     } else {
         Err(PrintedOutcome.into())
     }
+}
+
+/// Sends a command to the desktop of this Workspace with the agent's proof. With
+/// `announce`, standard error gets the command's ID under that word before it leaves.
+pub fn send(
+    mut command: AppCommand,
+    origin: &super::Origin,
+    announce: Option<&str>,
+) -> Result<CommandResult, Box<dyn std::error::Error>> {
+    let workspace = match ticketd_core::test_workspace_env() {
+        Some(path) => path,
+        None => ticketd_core::default_workspace_path()?,
+    };
+
+    // A closed app should say how to open it even when invoked from a shell
+    // that could not have received a live proof.
+    let endpoint = ticketd_core::terminal_ipc::load_endpoint_metadata(
+        &ticketd_core::terminal_ipc::endpoint_path_for_workspace(&workspace),
+    )
+    .map_err(channel_error)?;
+    let proof = std::env::var(app_channel::SESSION_VARIABLE)
+        .ok()
+        .and_then(|secret| SessionSecret::parse(&secret))
+        .ok_or(TerminalIpcError::MissingSessionProof)?;
+    command.step.clone_from(&origin.call_id);
+    if let Some(word) = announce {
+        let mut stderr = std::io::stderr().lock();
+        writeln!(stderr, "{word} {}", command.id)?;
+        stderr.flush()?;
+    }
+    Ok(app_channel::call_endpoint(
+        &endpoint,
+        CallerClaims {
+            chat_id: origin.chat_id.clone(),
+            run_id: origin.automation_run_id.clone(),
+            ..CallerClaims::default()
+        },
+        proof,
+        command,
+    )
+    .map_err(|error| match error {
+        TerminalIpcError::RequestTooLarge => invalid_input(&error.to_string()),
+        other => channel_error(other),
+    })?)
 }
 
 fn invalid_input(message: &str) -> ! {
