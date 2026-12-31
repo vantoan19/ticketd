@@ -17,13 +17,15 @@
 //! assertions are the same for every harness, so a harness that leaves something running
 //! fails here whatever its protocol looks like.
 
+use std::time::Duration;
+
 use ticketd_core::{
-    ChatInteractionState, ChatItem, ChatSubAgentState, ChatSubAgentStopper, ChatToolState,
-    ChatTurnState,
+    BeginHandover, ChatInteractionState, ChatItem, ChatSubAgentState, ChatSubAgentStopper,
+    ChatToolState, ChatTurnState, HandoverTiming, HandoverTo,
 };
 
 use crate::host_script::{Builder, Fixture, HostScript, fixture};
-use crate::{HostError, InteractionAnswer};
+use crate::{HostError, InteractionAnswer, OutstandingKind, Release};
 
 /// What the person does, in order, to bring a Chat to the moment they press Stop.
 #[derive(Clone, Copy)]
@@ -488,9 +490,137 @@ async fn stop_one_leaves_only_that_one_stopped(declared: Declared) {
     }
 }
 
+/// What the person does to release the Chat for someone else.
+async fn hold(h: &HostScript) {
+    let harness = h.core().chat(h.chat_id()).unwrap().harness;
+    let other = if harness == "codex" {
+        "antigravity"
+    } else {
+        "codex"
+    };
+    h.host()
+        .begin_handover(BeginHandover {
+            request_id: "handover".to_owned(),
+            chat_id: h.chat_id().to_owned(),
+            to: HandoverTo {
+                harness: Some(other.to_owned()),
+                ..HandoverTo::default()
+            },
+            timing: HandoverTiming::Stop,
+        })
+        .await
+        .unwrap();
+}
+
+/// Asks for the release. A program that is closed exits once its input does.
+async fn release(h: &mut HostScript) -> Release {
+    let (host, chat) = (h.host().clone(), h.chat_id().to_owned());
+    let mut answer = tokio::spawn(async move { host.release(&chat).await });
+    let answer = tokio::select! {
+        answer = &mut answer => answer,
+        true = h.harness_input_closed() => {
+            h.lose_process(0).await;
+            answer.await
+        }
+    };
+    h.settle().await;
+    answer.unwrap().unwrap()
+}
+
+fn outstanding(release: &Release, kind: OutstandingKind) -> usize {
+    release
+        .outstanding
+        .iter()
+        .filter(|work| work.kind == kind)
+        .count()
+}
+
+/// Release names the Turn and every sub-agent while they run, closing nothing, and
+/// once they have ended closes the program and leaves nothing running.
+async fn release_names_what_runs_then_leaves_nothing_running(declared: Declared) {
+    let mut h = reach(&declared.in_turn).await;
+    hold(&h).await;
+
+    let running = release(&mut h).await;
+    assert_eq!(
+        outstanding(&running, OutstandingKind::Turn),
+        1,
+        "{running:?}"
+    );
+    assert_eq!(
+        outstanding(&running, OutstandingKind::SubAgent),
+        declared.in_turn.running,
+        "{running:?}"
+    );
+    assert!(
+        running
+            .outstanding
+            .iter()
+            .all(|work| !work.title.is_empty())
+    );
+    assert!(h.live().await.running);
+
+    h.stop().await;
+    h.play_all().await;
+    // Claude Code may go on by itself for a moment after a sub-agent ends.
+    h.pass(Duration::from_secs(15)).await;
+
+    assert_eq!(release(&mut h).await.outstanding, []);
+    h.finish().await;
+    assert_nothing_runs(&h).await;
+    assert!(!h.live().await.running, "the harness process still runs");
+}
+
+/// A child and a Background task at once, both named, then ending on their own.
+#[tokio::test(start_paused = true)]
+async fn release_waits_for_sub_agents_and_a_background_task_of_claude() {
+    let mut h = HostScript::claude()
+        .process([
+            fixture!("claude", "handshake"),
+            fixture!("claude", "release_with_background"),
+        ])
+        .start();
+    h.send(CLAUDE_PROMPT).await;
+    for mark in [
+        "the SDK took the input",
+        "the turn ended",
+        "a sub-agent works after the turn ended",
+        "two sub-agents and a command work",
+    ] {
+        h.play_to(mark).await;
+    }
+    hold(&h).await;
+
+    let running = release(&mut h).await;
+    assert_eq!(
+        outstanding(&running, OutstandingKind::SubAgent),
+        2,
+        "{running:?}"
+    );
+    let task = running
+        .outstanding
+        .iter()
+        .find(|work| work.kind == OutstandingKind::BackgroundTask)
+        .expect("the command");
+    assert_eq!((task.title.as_str(), task.stoppable), ("npm test", true));
+
+    h.play_to("everything ended").await;
+    h.pass(Duration::from_secs(15)).await;
+
+    assert_eq!(release(&mut h).await.outstanding, []);
+    h.finish().await;
+    assert_nothing_runs(&h).await;
+    assert!(!h.live().await.running);
+}
+
 macro_rules! stops {
     ($harness:ident) => {
         mod $harness {
+            #[tokio::test(start_paused = true)]
+            async fn release_names_what_runs_then_leaves_nothing_running() {
+                super::release_names_what_runs_then_leaves_nothing_running(super::$harness()).await;
+            }
+
             #[tokio::test(start_paused = true)]
             async fn stop_in_a_turn_leaves_nothing_running() {
                 super::stop_in_a_turn_leaves_nothing_running(super::$harness()).await;

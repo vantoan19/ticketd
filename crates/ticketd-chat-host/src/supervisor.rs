@@ -213,6 +213,8 @@ pub(crate) enum Command {
     },
     /// The Chat's handover hold began or ended.
     HandoverChanged(Reply<()>),
+    /// Proves the held Chat's work has ended, closing its program once it can.
+    Release(Reply<crate::Release>),
     Changed,
     #[cfg(test)]
     StallNextClaimedWrite(Box<dyn FnOnce() + Send + Sync>),
@@ -1333,6 +1335,7 @@ impl Supervisor {
             | Command::StartWith(_)
             | Command::PrepareFirstSend { .. }
             | Command::HandoverChanged(_)
+            | Command::Release(_)
             | Command::Changed
             | Command::LinksChanged => true,
             #[cfg(test)]
@@ -1348,6 +1351,10 @@ impl Supervisor {
             Command::HandoverChanged(reply) => {
                 self.on_handover_changed();
                 let _ = reply.send(Ok(()));
+            }
+            Command::Release(reply) => {
+                let release = self.release().await;
+                let _ = reply.send(release);
             }
             Command::Attach {
                 start,
@@ -6264,6 +6271,7 @@ impl Supervisor {
             stop: self.stop,
             can_retry_stop,
             held: self.held(),
+            held_idle: self.held_idle(),
             // A failed drain blocks every Chat behind it, including one with
             // nothing of its own waiting to be saved.
             problem: match self.journal.failure().or(shared_failure.as_ref()) {
@@ -6360,6 +6368,7 @@ impl Supervisor {
             || prev.stop != self.stop
             || prev.can_retry_stop != can_retry_stop
             || prev.held != self.held()
+            || prev.held_idle != self.held_idle()
         {
             return false;
         }

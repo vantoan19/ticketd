@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+mod release;
+
 use crate::settle::settle;
 use crate::supervisor::{recorded, settings};
 use ticketd_chat_host::{

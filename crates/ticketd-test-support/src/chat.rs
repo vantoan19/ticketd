@@ -565,6 +565,8 @@ impl HarnessAdapter for FakeAdapter {
 
     /// Opening replaces any live runtime, whose stream then ends.
     async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
+        // A real program is marked as it is spawned, before the open is answered.
+        let program = ticketd_chat_host::test_hooks::mark_opening_program();
         let hold = self.state().open_holds.pop_front();
         self.open_attempts.send_modify(|seen| *seen += 1);
         if let Some(hold) = hold {
@@ -572,9 +574,11 @@ impl HarnessAdapter for FakeAdapter {
         }
         let mut state = self.state();
         if let Some(problem) = state.open_failures.pop_front() {
+            if let Some(mark) = program {
+                mark.confirm_exit();
+            }
             return Err(problem);
         }
-        let program = ticketd_chat_host::test_hooks::mark_opening_program();
         let (sender, events) = mpsc::channel(EVENT_BUFFER);
         let generation = request.generation;
         if matches!(

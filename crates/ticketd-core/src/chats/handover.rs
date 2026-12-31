@@ -6,6 +6,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod release;
+pub use release::ChatReleaseRecords;
+
 use super::{
     addressing, invalid, journal::workspace_generation, log, name, named, owns_running_chat,
     read_chat, set_queue_paused, trim,

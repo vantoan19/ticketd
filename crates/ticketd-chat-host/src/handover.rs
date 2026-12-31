@@ -7,7 +7,43 @@ use std::sync::{Arc, Mutex, PoisonError};
 use ticketd_core::{BeginHandover, ChatHandover, Error, Workspace};
 
 use crate::host::HostLifecycle;
+use crate::supervisor::Command;
 use crate::{ChatHost, HostError};
+
+/// The answer to whether a held Chat's last work has ended. Nothing outstanding is the
+/// proof, and it is then saved.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Release {
+    pub outstanding: Vec<OutstandingWork>,
+    /// A Turn that ended without a recorded result, for the review to say so.
+    pub lost_turn: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutstandingKind {
+    Turn,
+    SubAgent,
+    BackgroundTask,
+    /// A message nothing says was received or not.
+    Message,
+    /// A change being sent to a service.
+    ServiceChange,
+    /// What was observed is still being saved.
+    Saving,
+    /// The program's exit is not confirmed.
+    Program,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutstandingWork {
+    pub id: String,
+    pub kind: OutstandingKind,
+    /// What the person already sees for it.
+    pub title: String,
+    /// The Harness can be asked to stop this one.
+    pub stoppable: bool,
+    pub stopping: bool,
+}
 
 /// One change of the hold at a time per Chat.
 #[derive(Default)]
@@ -65,6 +101,15 @@ impl ChatHost {
         })
         .await
         .map_err(|_| HostError::Quitting)?
+    }
+
+    /// Asks whether the held Chat's program and everything it started have ended, and
+    /// closes the program when nothing is left for it to do. It works on whichever
+    /// program the Chat names now, and can be asked again.
+    pub async fn release(&self, chat_id: &str) -> Result<Release, HostError> {
+        self.serving()?;
+        let _turn = self.handover_turns().take(chat_id).await;
+        self.ask(chat_id, Command::Release).await
     }
 
     /// Releases the hold. The Queue stays paused.

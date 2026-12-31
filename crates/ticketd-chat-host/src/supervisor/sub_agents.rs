@@ -90,6 +90,14 @@ impl SubAgents {
         self.running.is_empty()
     }
 
+    /// The running ones by native ID, with what the Chat calls each.
+    pub(super) fn running_titles(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        self.running.keys().map(|native| {
+            let title = self.sub_agent_notes.get(native).map(|note| &*note.title);
+            (native.as_str(), title)
+        })
+    }
+
     pub(super) fn len(&self) -> usize {
         self.running.len()
     }

@@ -317,6 +317,9 @@ pub struct ChatLive {
     pub can_retry_stop: bool,
     /// A pending handover holds the Chat: nothing starts or feeds a Turn in it.
     pub held: bool,
+    /// Held, with no work left that this Chat's program reports: the moment to ask for
+    /// its release.
+    pub held_idle: bool,
     pub problem: Option<ChatProblem>,
     /// The live session's last context report; a new session starts without one.
     pub context: Option<ContextReport>,
@@ -333,6 +336,7 @@ impl ChatLive {
         Self {
             activity: Activity::Idle,
             running: false,
+            held_idle: false,
             sub_agents: 0,
             background_tasks: 0,
             sub_agent_starting: false,
@@ -1352,6 +1356,10 @@ impl ChatHost {
             recorded_settings,
         } = branch;
         self.serving()?;
+        // A branch opens a program on the source's session, which a handover is closing.
+        if let Some(held) = self.inner.lifecycle.advice_stops().held(&source_chat_id) {
+            return Err(ticketd_core::Error::ChatHandoverPending(held.to_owned()).into());
+        }
         let adapter = self
             .inner
             .adapters
@@ -2080,7 +2088,7 @@ impl ChatHost {
         self.inner.lifecycle.serving()
     }
 
-    async fn ask<T>(
+    pub(crate) async fn ask<T>(
         &self,
         chat_id: &str,
         command: impl FnOnce(Reply<T>) -> Command,
