@@ -153,9 +153,7 @@ describe("following an Agent on the canvas", () => {
     const { client, calls } = chats();
     open(client);
 
-    expect(
-      await screen.findByText("Codex is changing Payment"),
-    ).toBeDefined();
+    expect(await screen.findByText("Codex is changing Payment")).toBeDefined();
     expect(
       await screen.findByLabelText("Codex is working on this screen"),
     ).toBeDefined();
@@ -184,9 +182,7 @@ describe("following an Agent on the canvas", () => {
     ]);
     open(client);
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Allow once/ }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: /Allow once/ }));
     await waitFor(() =>
       expect(calls.answer).toHaveBeenCalledWith("chat", "r1", {
         option_id: "allow",

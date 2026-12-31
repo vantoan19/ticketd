@@ -1,22 +1,15 @@
 /** The line above the field: who works, waits for an answer or stopped. */
-import { lazy, Suspense, useContext } from "react";
+import { lazy, Suspense, useContext, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
-import { HarnessMark } from "@/features/chats/HarnessMark";
 import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import { RunningTime } from "../../writing/RunningTime";
 import { CommentsContext } from "../comments/context";
 import { FieldLine } from "../comments/FieldLine";
-import { useSend } from "../comments/use-send";
 import { useActions, useDismiss } from "./actions";
-import { WorkContext, type Work, type WorkJob } from "./context";
+import { WorkContext } from "./context";
+import { ChooseAnother, Mark, Next } from "./parts";
 import { about, phaseOf, shownJob } from "./phase";
 import "./work.css";
 
@@ -29,92 +22,14 @@ const clock = (at: number) =>
     minute: "2-digit",
   });
 
-function Mark({ job }: { job: WorkJob }) {
-  return (
-    <HarnessMark
-      harness={job.chat?.harness.id}
-      markId={job.chat?.harness.mark_id}
-      name={job.name}
-      decorative
-    />
-  );
-}
-
-/** Who else could be asked. */
-function ChooseAnother({
-  work,
-  job,
-  onChoose,
-}: {
-  work: Work;
-  job: WorkJob;
-  onChoose: (to: string) => void;
-}) {
-  const send = useSend(work.artifactId, work.versionId);
-  const others = send.recipients.filter(
-    (each) => each.value !== `chat:${job.chat_id}`,
-  );
-  if (!job.comments.length || !others.length) return null;
-  return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <Button variant="edge" size="compact">
-          Choose another
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {others.map((each) => (
-          <DropdownMenuItem
-            key={each.value}
-            onSelect={() => onChoose(each.value)}
-          >
-            {each.label}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/** Requests that wait behind what the Chat is doing. */
-function Next({
-  jobs,
-  takeBack,
-}: {
-  jobs: WorkJob[];
-  takeBack: (job: WorkJob) => void;
-}) {
-  if (!jobs.length) return null;
-  return (
-    <ul className="design-queue" aria-label="Queued">
-      {jobs.map((job) => (
-        <li key={job.request_id}>
-          <DesktopIcon name="ListPlus" size={14} />
-          <p>
-            <span>Next</span>{" "}
-            {job.words.length > 1
-              ? `${job.words.length} comments`
-              : job.words[0]}
-          </p>
-          <IconButton
-            label="Take back"
-            size="icon-compact"
-            onClick={() => takeBack(job)}
-          >
-            <DesktopIcon name="X" />
-          </IconButton>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 export function useWorkLine() {
   const work = useContext(WorkContext);
   const comments = useContext(CommentsContext);
   const requests = useContext(ChatRequestsContext);
   const actions = useActions(work);
   const { gone, dismiss } = useDismiss();
+  // Whether a limit has ended is judged when the line appears.
+  const [now] = useState(() => Date.now());
   if (!work) return null;
   const chosen = comments?.send.chosen?.replace(/^chat:/, "");
   const job = shownJob(
@@ -127,7 +42,9 @@ export function useWorkLine() {
       !!each.message_id &&
       !!each.chat?.queue.some((item) => item.id === each.message_id),
   );
-  const next = <Next jobs={queued} takeBack={(each) => void actions.takeBack(each)} />;
+  const next = (
+    <Next jobs={queued} takeBack={(each) => void actions.takeBack(each)} />
+  );
   if (!job) return queued.length ? next : null;
   const phase = phaseOf(job);
   const name = job.name;
@@ -143,7 +60,11 @@ export function useWorkLine() {
   const mark = <Mark job={job} />;
   const failed = actions.failure && <span> {actions.failure}</span>;
   const stop = (
-    <Button variant="edge" size="compact" onClick={() => void actions.stop(job)}>
+    <Button
+      variant="edge"
+      size="compact"
+      onClick={() => void actions.stop(job)}
+    >
       <DesktopIcon name="Square" size={14} />
       Stop
     </Button>
@@ -224,7 +145,7 @@ export function useWorkLine() {
     case "limit": {
       const resets = job.chat?.problem?.resets_at;
       const at = job.chat?.continue_at;
-      const passed = resets != null && resets * 1000 <= Date.now();
+      const passed = resets != null && resets * 1000 <= now;
       return (
         <FieldLine
           mark={mark}

@@ -60,9 +60,7 @@ const COUNTED_PART: &str = "";
 pub(super) const ATTEMPT_STOPS: Migration = Migration {
     id: "artifacts.attempt_stops",
     requires: &["artifacts.attempts"],
-    apply: |tx| {
-        Ok(tx.execute_batch("ALTER TABLE artifact_attempts ADD COLUMN stopped_turn TEXT")?)
-    },
+    apply: |tx| Ok(tx.execute_batch("ALTER TABLE artifact_attempts ADD COLUMN stopped_turn TEXT")?),
     tables: &[],
 };
 

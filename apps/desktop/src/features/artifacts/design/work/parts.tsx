@@ -1,0 +1,93 @@
+/** What the line and its queue are drawn from. */
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { IconButton } from "@/components/ui/icon-button";
+import { HarnessMark } from "@/features/chats/HarnessMark";
+import { useSend } from "../comments/use-send";
+import type { Work, WorkJob } from "./context";
+
+export function Mark({ job }: { job: WorkJob }) {
+  return (
+    <HarnessMark
+      harness={job.chat?.harness.id}
+      markId={job.chat?.harness.mark_id}
+      name={job.name}
+      decorative
+    />
+  );
+}
+
+/** Who else could be asked. */
+export function ChooseAnother({
+  work,
+  job,
+  onChoose,
+}: {
+  work: Work;
+  job: WorkJob;
+  onChoose: (to: string) => void;
+}) {
+  const send = useSend(work.artifactId, work.versionId);
+  const others = send.recipients.filter(
+    (each) => each.value !== `chat:${job.chat_id}`,
+  );
+  if (!job.comments.length || !others.length) return null;
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button variant="edge" size="compact">
+          Choose another
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {others.map((each) => (
+          <DropdownMenuItem
+            key={each.value}
+            onSelect={() => onChoose(each.value)}
+          >
+            {each.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Requests that wait behind what the Chat is doing. */
+export function Next({
+  jobs,
+  takeBack,
+}: {
+  jobs: WorkJob[];
+  takeBack: (job: WorkJob) => void;
+}) {
+  if (!jobs.length) return null;
+  return (
+    <ul className="design-queue" aria-label="Queued">
+      {jobs.map((job) => (
+        <li key={job.request_id}>
+          <DesktopIcon name="ListPlus" size={14} />
+          <p>
+            <span>Next</span>{" "}
+            {job.words.length > 1
+              ? `${job.words.length} comments`
+              : job.words[0]}
+          </p>
+          <IconButton
+            label="Take back"
+            size="icon-compact"
+            onClick={() => takeBack(job)}
+          >
+            <DesktopIcon name="X" />
+          </IconButton>
+        </li>
+      ))}
+    </ul>
+  );
+}

@@ -56,10 +56,7 @@ export function WorkNotice() {
   const work = useContext(WorkContext);
   const comments = useContext(CommentsContext);
   if (!work) return null;
-  const job = shownJob(
-    work.jobs,
-    comments?.send.chosen?.replace(/^chat:/, ""),
-  );
+  const job = shownJob(work.jobs, comments?.send.chosen?.replace(/^chat:/, ""));
   if (!job) return null;
   const phase = phaseOf(job);
   if (phase !== "failed" && phase !== "lost") return null;

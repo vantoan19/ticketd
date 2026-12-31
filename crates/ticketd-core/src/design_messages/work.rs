@@ -11,8 +11,7 @@ use super::{DesignPurpose, Sent, sent_rows, states};
 use crate::chats::addressing::{continued_turns, turns_answering};
 use crate::{
     AgentRequestState, ArtifactAttemptReason, ArtifactAttemptState, ChatSettledResult,
-    ChatTurnState, Error,
-    FileLocator, Workspace,
+    ChatTurnState, Error, FileLocator, Workspace,
 };
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -58,9 +57,7 @@ pub struct DesignWork {
 fn open(state: AgentRequestState) -> bool {
     matches!(
         state,
-        AgentRequestState::Waiting
-            | AgentRequestState::Working
-            | AgentRequestState::Unconfirmed
+        AgentRequestState::Waiting | AgentRequestState::Working | AgentRequestState::Unconfirmed
     )
 }
 
@@ -181,8 +178,7 @@ impl Workspace {
             let mut screens = Vec::new();
             for (comment, said) in sent.comments(&self.connection)? {
                 words.push(said);
-                let (pinned, _) =
-                    self.carried_comment(&sent.request_id, &comment.discussion_id)?;
+                let (pinned, _) = self.carried_comment(&sent.request_id, &comment.discussion_id)?;
                 screens.extend(pinned.and_then(|pinned| screen_of(&pinned.locator)));
                 comments.push(comment.discussion_id);
             }

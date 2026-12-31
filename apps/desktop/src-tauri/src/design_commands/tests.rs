@@ -682,7 +682,13 @@ async fn continue_after_the_persons_stop_goes_on_with_the_request_and_may_save()
     let desk = Desk::sending(Sends::Comments).await;
     let opened = desk.open().await;
     fs::write(opened.folder.join("bag.html"), "<p>half</p>").unwrap();
-    let turn = desk.workspace().chat(&desk.chat).unwrap().active_turn.unwrap().id;
+    let turn = desk
+        .workspace()
+        .chat(&desk.chat)
+        .unwrap()
+        .active_turn
+        .unwrap()
+        .id;
 
     desk.host.stop(&desk.chat).await.unwrap();
     desk.end_turn("turn-1").await;

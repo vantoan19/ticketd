@@ -24,7 +24,8 @@ use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::participation::answered_by;
 use crate::{
     AgentRequestState, ArtifactOriginChat, ArtifactType, ChatSettledResult, ChatTurnState,
-    DiscussionEntry, DiscussionThread, Error, FileLocator, FileRevisionRef, Workspace, artifact_links, write_scope,
+    DiscussionEntry, DiscussionThread, Error, FileLocator, FileRevisionRef, Workspace,
+    artifact_links, write_scope,
 };
 
 /// The entry of a turn that answered a comment with its last words is cut here.

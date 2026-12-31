@@ -45,7 +45,10 @@ export function useActions(work: Work | null) {
      */
     sendAgain: (job: WorkJob, to = `chat:${job.chat_id}`) =>
       run("send it again", async () => {
-        const [kind, id] = [to.slice(0, to.indexOf(":")), to.slice(to.indexOf(":") + 1)];
+        const [kind, id] = [
+          to.slice(0, to.indexOf(":")),
+          to.slice(to.indexOf(":") + 1),
+        ];
         const key = `${job.request_id}:${to}`;
         if (request.current?.key !== key)
           request.current = { key, id: crypto.randomUUID() };

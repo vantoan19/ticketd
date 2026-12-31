@@ -3,7 +3,7 @@ import { useContext, useEffect } from "react";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
-import { useWorkLine } from "../work/lines";
+import { useWorkLine } from "../work/use-work-line";
 import { useFailedLine, useOnTheWayLine, useRemovedLine } from "./lines";
 
 export function FieldSlot() {

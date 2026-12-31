@@ -157,8 +157,7 @@ export function ArtifactsPage({
       ? undefined
       : (attempts.value?.find(
           (each) => each.state === "writing" && !onItsCanvas(each),
-        ) ??
-        attempts.value?.find((each) => each.reason === "save_failed"));
+        ) ?? attempts.value?.find((each) => each.reason === "save_failed"));
   const created = useRead(
     artifactAttemptRead,
     place.open?.attempt && !place.open.id ? place.open.attempt : skip,

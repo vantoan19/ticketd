@@ -11,8 +11,8 @@ use ticketd_core::{
     Addressing, AgentChanges, AgentHarness, AgentRequestState, Artifact, ArtifactPin,
     ArtifactSource, ArtifactType, ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin,
     ChatTurnStarter, ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignOpened,
-    DesignRequest, DesignWorkJob, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat, RunsWith,
-    Workspace,
+    DesignRequest, DesignWorkJob, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat,
+    RunsWith, Workspace,
 };
 
 struct Desk {
@@ -671,13 +671,13 @@ fn stopping_only_the_unfinished_version_also_stops_the_turn_that_writes_it() {
     sent.open("1");
     let attempt = sent.work().remove(0).attempt_id.unwrap();
 
-    sent.desk
-        .workspace
-        .stop_artifact_attempt(&attempt)
-        .unwrap();
+    sent.desk.workspace.stop_artifact_attempt(&attempt).unwrap();
 
     let refused = sent.save("1").unwrap_err().to_string();
-    assert!(refused.contains("the person stopped this request"), "{refused}");
+    assert!(
+        refused.contains("the person stopped this request"),
+        "{refused}"
+    );
     assert!(!sent.open("1").may_save);
     assert!(sent.save("1").is_err());
     assert!(sent.reply("1", "Done").is_err());
