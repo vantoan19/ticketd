@@ -27,7 +27,7 @@ import {
   flowFor,
   matchDestination,
   playReducer,
-  previousStep,
+  stepsOf,
   type FrameState,
 } from "../design-model";
 import { useElementSize } from "../use-design";
@@ -44,6 +44,7 @@ import { LeftOut } from "./LeftOut";
 import { PageMenu } from "./PageMenu";
 import { CanvasNotice } from "./floats";
 import { CanvasHeaderContext } from "./header";
+import { PlayButton } from "./PlayButton";
 import { PlayStage } from "./PlayStage";
 import {
   ScreenMenu,
@@ -151,10 +152,21 @@ export function DesignBoard({
     target: start,
   }));
 
-  const reducer = useMemo(() => playReducer(design), [design]);
+  // Reading order through all pages: what the numbers, Play and the list follow.
+  const reading = useMemo(
+    () =>
+      pages.flatMap((id) =>
+        laidPages.get(id)!.sections.flatMap(({ ids }) => ids),
+      ),
+    [pages, laidPages],
+  );
+  const reducer = useMemo(
+    () => playReducer(design, reading),
+    [design, reading],
+  );
   const [play, dispatch] = useReducer(reducer, null);
   // A flow may lead to another page, which then is the one shown.
-  const playedPage = play && destinations.get(play.selected)?.page;
+  const playedPage = play && destinations.get(play.id)?.page;
   const page = playedPage ?? shownAt.page;
   const laid = laidPages.get(page)!;
   const large = destinations.size > SEARCHED;
@@ -192,6 +204,12 @@ export function DesignBoard({
     if (on === page) camera.openScreen(id);
     else setShownAt({ page: on, target: id });
   };
+  // You leave Play at the screen you reached.
+  const leavePlay = () => {
+    const reached = play?.id;
+    stop();
+    if (reached) openAnywhere(reached);
+  };
   const toPage = (id: string) => {
     stop();
     setShownAt({ page: id, target: null });
@@ -214,16 +232,18 @@ export function DesignBoard({
   const leaveComment = useCallback(() => {
     cancel.current?.();
   }, []);
-  const startPlay = (from: string | null) => {
+  const startPlay = (from: string | null, chosen?: string) => {
     leaveComment();
-    // Without flows, Play starts where reading starts.
-    const first = design.flows.length ? null : laid.sections[0]?.ids[0];
-    dispatch({ type: "play", from: from ?? first ?? null, flow: flow ?? null });
+    // The flow a comment was read in stays the one, while it has this screen.
+    const read = design.flows.find(
+      (each) => each.id === flow && !!from && each.steps.includes(from),
+    );
+    dispatch({ type: "play", from, flow: chosen ?? read?.id ?? null });
   };
 
   const closeSearch = () => setSearching(false);
 
-  const at = play?.selected ?? here;
+  const at = play?.id ?? here;
   const report = useRef(onScreen);
   useEffect(() => {
     report.current = onScreen;
@@ -233,7 +253,7 @@ export function DesignBoard({
   }, [at]);
 
   useBackLayer(!!here, camera.allScreens);
-  useBackLayer(!!play, stop);
+  useBackLayer(!!play, leavePlay);
   useBackLayer(picking, leaveComment);
 
   // Which pictures have arrived, for the notice about those that have not.
@@ -279,12 +299,7 @@ export function DesignBoard({
     const needed = width * rest.z * (window.devicePixelRatio || 1);
     return WIDTHS.find((each) => each >= needed) ?? WIDTHS[2];
   };
-  // Numbers follow the reading order through all pages.
-  const order = new Map(
-    pages
-      .flatMap((id) => laidPages.get(id)!.sections.flatMap(({ ids }) => ids))
-      .map((id, index) => [id, index]),
-  );
+  const order = new Map(reading.map((id, index) => [id, index]));
   const numberOf = (id: string) => String(order.get(id)! + 1).padStart(3, "0");
   const dataOf = (id: string): ScreenData => {
     const item = destinations.get(id)!;
@@ -462,17 +477,14 @@ export function DesignBoard({
     </>
   );
   const playButton = (
-    <Button
-      variant="outline"
-      size="compact"
-      data-play-button=""
+    <PlayButton
+      flows={design.flows}
+      playing={!!play}
       disabled={!play && !playable}
-      title={incomplete ? playHint : undefined}
-      onClick={() => (play ? stop() : startPlay(here))}
-    >
-      <DesktopIcon name={play ? "Square" : "Play"} />
-      {play ? "Stop" : "Play"}
-    </Button>
+      hint={incomplete ? playHint : undefined}
+      onPlay={(chosen) => startPlay(here, chosen)}
+      onStop={leavePlay}
+    />
   );
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -485,12 +497,16 @@ export function DesignBoard({
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "Escape") {
       if (picking) leaveComment();
-      else if (play) stop();
+      else if (play) leavePlay();
       else if (entriesOpen) setEntries(false);
       else if (searchOpen) closeSearch();
       else if (camera.canShowAll()) goAll();
       else return;
-    } else if (play) return;
+    } else if (play) {
+      if (event.key === "ArrowRight") dispatch({ type: "next" });
+      else if (event.key === "ArrowLeft") dispatch({ type: "back" });
+      else return;
+    }
     else if (event.key === "0") camera.fit();
     else if (event.key === "+" || event.key === "=") camera.zoomBy(1.25);
     else if (event.key === "-") camera.zoomBy(0.8);
@@ -506,7 +522,7 @@ export function DesignBoard({
   };
   const [space, setSpace] = useState(false);
 
-  const playing = play && destinations.get(play.selected);
+  const playing = play && destinations.get(play.id);
   return (
     <div
       ref={setRoot}
@@ -567,21 +583,26 @@ export function DesignBoard({
         </CanvasContext.Provider>
         {play && playing && session && (
           <PlayStage
-            design={design}
             session={session}
             destination={playing}
-            flow={play.flow}
+            step={play.at}
+            steps={stepsOf(design, play.flow, reading).length}
             command={play.command}
-            run={play.run}
-            canGoBack={previousStep(design, play) !== undefined}
             onBack={() => dispatch({ type: "back" })}
-            onRestart={() => dispatch({ type: "restart" })}
-            onFlow={(id) => dispatch({ type: "flow", id })}
+            onNext={() => dispatch({ type: "next" })}
             onReached={(reached) => {
-              const id = matchDestination(destinations, reached);
-              if (id) dispatch({ type: "reached", id });
+              // Screens may share an address: staying put is not a move.
+              const { file, query, hash } = playing.location;
+              const stayed =
+                file === reached.path &&
+                query === reached.query &&
+                hash === reached.hash;
+              const id = stayed
+                ? play.id
+                : matchDestination(destinations, reached);
+              dispatch(id ? { type: "reached", id } : { type: "away" });
             }}
-            onStop={stop}
+            onStop={leavePlay}
           />
         )}
         {leftOut && !play && (
