@@ -136,7 +136,10 @@ export function ArtifactViewer({
                   </IconButton>
                 ),
               }
-            : { icon: <DesktopIcon name={typeIcons[view.artifact_type]} /> })}
+            : // Beside the list a Design's header is its name alone (canvas v9).
+              picture
+              ? {}
+              : { icon: <DesktopIcon name={typeIcons[view.artifact_type]} /> })}
         actions={
           <>
             {!full && !picture && (

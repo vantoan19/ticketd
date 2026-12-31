@@ -729,6 +729,19 @@
 .artifact-tab-bar > .design-path {
   flex: 0 1 auto;
 }
+/* Beside a Chat the path is quieter than the tab over it (canvas v9). */
+.artifact-tab-bar:has(> .design-path) > .artifact-tab-title {
+  height: 28px;
+  padding-inline: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 400;
+}
+.artifact-tab-bar [data-path-list] {
+  height: 28px;
+  padding-inline: 6px;
+}
 .artifact-tab [data-play-button] {
   width: 28px;
   min-width: 28px;

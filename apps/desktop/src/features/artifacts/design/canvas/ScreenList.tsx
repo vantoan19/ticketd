@@ -1,5 +1,5 @@
 /** Every screen by name: a menu from the header, or a panel you search. */
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
@@ -105,6 +105,13 @@ export function ScreenSearch({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
+  // The search takes the keys, but not from a screen: going back from one
+  // leaves them on it, though the panel comes back with All screens.
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!document.activeElement?.closest(".react-flow__node"))
+      field.current?.focus();
+  }, []);
   const all = sections.flatMap((section) =>
     section.screens.map(({ id, title, number }) => ({
       id,
@@ -117,10 +124,10 @@ export function ScreenSearch({
   return (
     <CanvasPanel title={`${all.length} screens`} onClose={onClose}>
       <input
+        ref={field}
         type="search"
         aria-label="Find a screen"
         placeholder="Find a screen…"
-        autoFocus
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {

@@ -338,6 +338,13 @@ describe("a Design on its canvas", () => {
     // The panel took the focused field with it; the keys still work.
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(openScreens()).toEqual([]);
+    // The search comes back with All screens and leaves the keys on the screen.
+    screen.getByRole("searchbox", { name: "Find a screen" });
+    expect(
+      document.activeElement
+        ?.closest("[data-screen]")
+        ?.getAttribute("data-screen"),
+    ).toBe("s37");
   });
 });
 
@@ -790,6 +797,16 @@ describe("a Design opened again", () => {
     numbers(left).forEach((value, at) =>
       expect(numbers(moved())[at]).toBeCloseTo(value, 3),
     );
+  });
+
+  // Fitted anew where it comes back, which may be a narrower Chat tab.
+  it("keeps only the screen while nothing has moved it", async () => {
+    backend();
+    render(viewer());
+    await screen.findByRole("button", { name: "Bag" });
+    fireEvent.click(pick("Payment"));
+    await waitFor(() => expect(kept()).toMatchObject({ screen: "Payment" }));
+    expect(kept().view).toBeUndefined();
   });
 
   it("opens all screens when the screen is gone", async () => {

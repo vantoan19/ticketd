@@ -41,6 +41,11 @@ const calm = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
   typeof requestAnimationFrame !== "function";
 
+const same = (a: View, b: View) =>
+  Math.abs(a.x - b.x) < 1 &&
+  Math.abs(a.y - b.y) < 1 &&
+  Math.abs(a.z - b.z) < 0.001;
+
 function springEase() {
   const points = (
     getComputedStyle(document.documentElement)
@@ -218,11 +223,17 @@ export function useCamera(
     },
     [fly],
   );
-  /** The place to come back to; absent while everything is shown. */
+  /**
+   * The place to come back to. Absent while everything is shown, and at a screen
+   * as it opens: that one is fitted anew to the room it comes back to.
+   */
   const place = useCallback(() => {
     const now = current.current;
-    const { size } = scene.current;
+    const { screens, size, panel } = scene.current;
     if (!now || (fitted.current && !now.here)) return undefined;
+    const screen = screens.find((each) => each.id === now.here);
+    if (screen && same(now.view, openView(screen, size, screens, panel)))
+      return undefined;
     return middleOf(now.view, size);
   }, []);
   const zoomed = (factor: number, point?: { x: number; y: number }) => {
