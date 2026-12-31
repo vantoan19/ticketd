@@ -2,11 +2,12 @@
 //! browser, each pinned to one build, down to every file.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs::{self, File},
     io,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, PoisonError},
+    time::SystemTime,
 };
 
 use sha2::{Digest, Sha256};
@@ -77,24 +78,39 @@ impl Programs {
             .all(|name| folder.join(name).is_file())
     }
 
-    /// The programs under `folder`. They are read in full the first time, so don't call this on a
-    /// thread that must not wait.
+    /// The programs under `folder`. They are read in full the first time and after any change, so
+    /// don't call this on a thread that must not wait.
     pub fn in_folder(folder: &Path) -> Result<Self, ProgramsError> {
-        static CHECKED: Mutex<Option<(PathBuf, Programs)>> = Mutex::new(None);
+        static CHECKED: Mutex<Option<Checked>> = Mutex::new(None);
 
         if !cfg!(all(windows, target_arch = "x86_64")) {
             return Err(ProgramsError::Unsupported);
         }
-        let mut checked = CHECKED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((found, programs)) = checked.as_ref()
-            && found == folder
+        let mut checked = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
+        Self::remembered(&mut checked, folder, PINS)
+    }
+
+    /// [`Programs::check`], unless no file has changed since the check in `checked`.
+    fn remembered(
+        checked: &mut Option<Checked>,
+        folder: &Path,
+        list: &str,
+    ) -> Result<Self, ProgramsError> {
+        // Taken before the files are read, so that a change during the check counts the next time.
+        let files = files(folder);
+        if let Some(known) = checked.as_ref()
+            && known.folder == folder
+            && files.as_ref().is_ok_and(|files| *files == known.files)
         {
-            return Ok(programs.clone());
+            return Ok(known.programs.clone());
         }
-        let programs = Self::check(folder, PINS)?;
-        *checked = Some((folder.to_owned(), programs.clone()));
+        *checked = None;
+        let programs = Self::check(folder, list)?;
+        *checked = Some(Checked {
+            folder: folder.to_owned(),
+            files: files.map_err(ProgramsError::Missing)?,
+            programs: programs.clone(),
+        });
         Ok(programs)
     }
 
@@ -111,8 +127,9 @@ impl Programs {
             }
         }
         // Windows loads libraries from a program's own folder, so nothing else may lie there.
-        for top in [DRIVER, BROWSER].map(|path| path.split('/').next().unwrap_or(path)) {
-            nothing_else(&folder, top, &known)?;
+        let there = files(&folder).map_err(ProgramsError::Missing)?;
+        if !there.keys().all(|name| known.contains(name.as_str())) {
+            return Err(ProgramsError::Changed);
         }
         Ok(Self {
             driver: folder.join(DRIVER),
@@ -121,18 +138,43 @@ impl Programs {
     }
 }
 
-fn nothing_else(folder: &Path, under: &str, known: &HashSet<&str>) -> Result<(), ProgramsError> {
-    for entry in fs::read_dir(folder.join(under)).map_err(ProgramsError::Missing)? {
-        let entry = entry.map_err(ProgramsError::Missing)?;
-        let name = format!("{under}/{}", entry.file_name().to_string_lossy());
-        let kind = entry.file_type().map_err(ProgramsError::Missing)?;
-        if kind.is_dir() {
-            nothing_else(folder, &name, known)?;
-        } else if !kind.is_file() || !known.contains(name.as_str()) {
-            return Err(ProgramsError::Changed);
+struct Checked {
+    folder: PathBuf,
+    files: Files,
+    programs: Programs,
+}
+
+/// Every file beside the two programs, with its size and time. A link or anything else that is no
+/// plain file has no time, and no name of one is expected.
+type Files = BTreeMap<String, (u64, Option<SystemTime>)>;
+
+fn files(folder: &Path) -> io::Result<Files> {
+    let mut found = Files::new();
+    let mut folders: Vec<String> = [DRIVER, BROWSER]
+        .iter()
+        .filter_map(|path| path.split_once('/'))
+        .map(|(top, _)| top.to_owned())
+        .collect();
+    while let Some(under) = folders.pop() {
+        for entry in fs::read_dir(folder.join(&under))? {
+            let entry = entry?;
+            let mut name = format!("{under}/{}", entry.file_name().to_string_lossy());
+            let data = entry.metadata()?;
+            if data.is_dir() {
+                folders.push(name);
+                continue;
+            }
+            if !data.is_file() {
+                // So that it is never taken for a pinned file.
+                name.push('?');
+            }
+            // The browser writes its log while it runs.
+            if name != LOG {
+                found.insert(name, (data.len(), data.modified().ok()));
+            }
         }
     }
-    Ok(())
+    Ok(found)
 }
 
 fn pinned(path: &Path, expected: &str) -> Result<(), ProgramsError> {
@@ -186,6 +228,34 @@ pub(crate) fn contained(program: &Path, folder: &Path) -> Command {
 #[cfg(all(test, windows, target_arch = "x86_64"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_comes_after_the_first_check_is_seen() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut list = String::new();
+        for name in [DRIVER, BROWSER] {
+            let path = folder.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, name).unwrap();
+            let hash = format!("{:x}", Sha256::digest(name));
+            list.push_str(&format!("{hash} {} {name}\n", name.len()));
+        }
+        let mut checked = None;
+        let mut look = || Programs::remembered(&mut checked, folder.path(), &list).map(drop);
+        look().unwrap();
+        fs::write(folder.path().join(LOG), "the browser wrote this").unwrap();
+        look().unwrap();
+
+        let library = folder.path().join("agent-browser/version.dll");
+        fs::write(&library, "planted").unwrap();
+        assert!(matches!(look(), Err(ProgramsError::Changed)));
+        fs::remove_file(library).unwrap();
+        look().unwrap();
+        // Of the same size, so only its time tells.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(folder.path().join(DRIVER), DRIVER.to_uppercase()).unwrap();
+        assert!(matches!(look(), Err(ProgramsError::Changed)));
+    }
 
     #[test]
     fn a_missing_and_a_changed_program_are_told_apart() {
