@@ -578,6 +578,11 @@ export function useArtifactDiscussions({
 
   // Where the panel covers the preview, it steps aside while a place is picked.
   const aside = narrow && (found.picking || preview.picking);
+  // An earlier version of a Design takes no words.
+  const closed =
+    view?.artifact_type === "design" &&
+    !view.unresolved &&
+    view.version_id !== view.current_version_id;
   const panel = view && open && !aside && (
     <DiscussionPanel
       className="artifact-discussions"
@@ -595,7 +600,22 @@ export function useArtifactDiscussions({
       resolved={list.resolved}
       onResolved={list.setResolved}
       onClose={found.close}
-      fresh={found.fresh}
+      fresh={closed ? null : found.fresh}
+      below={
+        closed && (
+          <div className="artifact-discussion-old">
+            <span>You are looking at v{view.number}.</span>
+            <Button
+              type="button"
+              variant="edge"
+              size="compact"
+              onClick={() => onOpenVersion(view.id, view.current_version_id)}
+            >
+              Back to v{view.current_number}
+            </Button>
+          </div>
+        )
+      }
       ownList={{
         body: (
           <ArtifactDiscussionList
@@ -619,25 +639,7 @@ export function useArtifactDiscussions({
             }}
           />
         ),
-        // An earlier version of a Design takes no words.
-        footer:
-          view.artifact_type === "design" &&
-          !view.unresolved &&
-          view.version_id !== view.current_version_id ? (
-            <div className="artifact-discussion-old">
-              <span>You are looking at v{view.number}.</span>
-              <Button
-                type="button"
-                variant="edge"
-                size="compact"
-                onClick={() => onOpenVersion(view.id, view.current_version_id)}
-              >
-                Back to v{view.current_number}
-              </Button>
-            </div>
-          ) : (
-            found.composer(null)
-          ),
+        footer: closed ? null : found.composer(null),
       }}
       thread={(item, chrome) => (
         <ArtifactThread

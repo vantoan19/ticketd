@@ -287,6 +287,7 @@ export function useCamera(
     openScreen,
     fit,
     move,
+    put,
   ]);
 
   useEffect(

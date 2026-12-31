@@ -6,7 +6,7 @@ export type TimeLineControl = {
   open: boolean;
   close: () => void;
   /** Where on the canvas the line is drawn. */
-  place: (element: HTMLElement | null) => void;
+  setPlace: (element: HTMLElement | null) => void;
 };
 
 export const TimeLineContext = createContext<TimeLineControl | null>(null);

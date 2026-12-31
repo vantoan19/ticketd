@@ -80,7 +80,7 @@ export function useTimeLine({
 
   const closing = useSteady(close);
   const control = useMemo<TimeLineControl>(
-    () => ({ open, close: closing, place }),
+    () => ({ open, close: closing, setPlace: place }),
     [open, closing],
   );
 

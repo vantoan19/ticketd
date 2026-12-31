@@ -4,6 +4,8 @@ import { TimeLineContext } from "./context";
 
 export function TimeLinePlace({ children }: { children?: ReactNode }) {
   const line = useContext(TimeLineContext);
-  if (!line?.open) return <>{children}</>;
-  return <div ref={line.place} />;
+  const open = line?.open;
+  const setPlace = line?.setPlace;
+  if (!open) return <>{children}</>;
+  return <div ref={setPlace} />;
 }

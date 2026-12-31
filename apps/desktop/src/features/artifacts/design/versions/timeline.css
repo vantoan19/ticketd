@@ -79,7 +79,7 @@
 .design-time-track i {
   flex: 1 0 16px;
   height: 2px;
-  border-radius: 1px;
+  border-radius: var(--radius-pill);
   background: var(--track);
   transition: background-color var(--dur-3) var(--ease-out);
 }
@@ -94,7 +94,7 @@
   height: 28px;
   padding: 0 10px 0 6px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted-foreground);
   font: inherit;

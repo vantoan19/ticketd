@@ -13,6 +13,7 @@ import {
 } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useNow } from "@/lib/use-now";
@@ -148,6 +149,9 @@ export function TimeLine({
 
   if (!shown) return null;
   const old = !shown.current && !shown.contender;
+  const words = shown.released
+    ? "Removed by cleanup"
+    : (shown.note ?? shown.label);
   return (
     <div
       className="design-time"
@@ -162,9 +166,9 @@ export function TimeLine({
       }}
     >
       <div className="design-time-line">
-        <p title={shown.note ?? undefined}>
-          {shown.released ? "Removed by cleanup" : (shown.note ?? shown.label)}
-        </p>
+        <Tooltip content={words} overflowOnly>
+          <p>{words}</p>
+        </Tooltip>
         <span className="design-time-when">
           {shown.maker}, {lower(savedAgo(shown.savedAt, now))}
         </span>
