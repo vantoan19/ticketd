@@ -100,6 +100,12 @@ export const fileLocatorSchema = lazySchema(() =>
       y: z.number().int().nonnegative(),
       width: z.number().int().nonnegative(),
       height: z.number().int().nonnegative(),
+      wish: z
+        .object({
+          width: z.number().int().positive(),
+          height: z.number().int().positive(),
+        })
+        .exactOptional(),
     }),
     z.object({
       kind: z.literal("slide"),

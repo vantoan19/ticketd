@@ -47,6 +47,7 @@ pub(crate) const STORAGE: Storage = Storage {
     }],
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Where on a version a new comment sits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignSpot {
@@ -54,6 +55,7 @@ pub struct DesignSpot {
     pub locator: FileLocator,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What a window keeps of a comment that waits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignDraft {
