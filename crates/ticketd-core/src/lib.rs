@@ -221,6 +221,8 @@ pub use managed_worktrees::{
     WorktreeRemovalOutcome, WorktreeRemovalPreview,
 };
 pub use worktree_storage::WorktreeStorageMeasurement;
+mod program_marks;
+pub use program_marks::{ChatProgramMarks, ProgramMark};
 mod project_remote;
 mod projects;
 mod relationships;

@@ -5086,6 +5086,7 @@ impl Chats {
             ticketd_core::ChatBranchTarget::NewSession => None,
             ticketd_core::ChatBranchTarget::Fork { session, up_to } => Some(
                 host.branch_session(ticketd_chat_host::BranchSessionRequest {
+                    source_chat_id: source.id.clone(),
                     harness: source.harness.clone(),
                     codex_account: source.codex_account.clone(),
                     working_directory: PathBuf::from(&source.execution_folder),

@@ -15,13 +15,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use ticketd_core::ManagedWorktreeUse;
+use ticketd_core::{ChatProgramMarks, ManagedWorktreeUse};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Semaphore, TryAcquireError};
 use tokio::time::timeout;
 
 use crate::json_rpc::Response;
-use crate::stdio::{Process, Serving, command, opening_worktree_use};
+use crate::stdio::{Process, Serving, command, opening_chat_marks, opening_worktree_use};
 
 /// The request Codex sends to run a tool the client declared on `thread/start`.
 pub(super) const CALL_METHOD: &str = "item/tool/call";
@@ -80,6 +80,8 @@ pub(super) struct TicketTool {
     /// The step's folder.
     working_directory: PathBuf,
     worktree_use: Option<ManagedWorktreeUse>,
+    /// The command runs in a process group of its own, so it is marked like the Harness.
+    marks: Option<ChatProgramMarks>,
     chat_id: String,
     /// `None` for a Chat the person took over from a run.
     run_id: Option<String>,
@@ -171,6 +173,7 @@ impl TicketTool {
             cli,
             working_directory,
             worktree_use: opening_worktree_use(),
+            marks: opening_chat_marks(),
             chat_id,
             run_id,
             secret,
@@ -236,7 +239,7 @@ impl TicketTool {
             if self.slots.is_closed() {
                 return Err(CLOSED.to_owned());
             }
-            Process::spawn(process, self.worktree_use.as_ref())
+            Process::spawn(process, self.worktree_use.as_ref(), self.marks.as_ref())
         }
         .map_err(|error| format!("could not start the ticketd command line: {error}"))?;
         let raw_child = child.child().map_err(|error| error.to_string())?;

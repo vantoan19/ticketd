@@ -570,6 +570,9 @@ pub(crate) struct HostLifecycle {
     // the Chat, its settings and its queue from the current Workspace.
     retired_permission_runtimes: Mutex<HashMap<String, RetiredRuntime>>,
     pending_open_cleanup: Mutex<HashSet<String>>,
+    /// Lost programs of ordinary Chats whose exit isn't confirmed yet. Unlike a retired
+    /// one, they don't keep the Chat from opening again.
+    lost_runtimes: Mutex<HashMap<String, Vec<Arc<dyn HarnessRuntime>>>>,
 }
 
 impl HostLifecycle {
@@ -738,6 +741,53 @@ impl HostLifecycle {
         self.restoring.load(Ordering::SeqCst) || self.quitting.load(Ordering::SeqCst)
     }
 
+    /// Keeps the handle of a program ticketd lost contact with and closes it in the
+    /// background. One whose exit isn't confirmed stays here to be closed again.
+    pub(crate) fn keep_lost_runtime(
+        self: &Arc<Self>,
+        chat_id: &str,
+        handle: Arc<dyn HarnessRuntime>,
+    ) {
+        self.lost_runtimes()
+            .entry(chat_id.to_owned())
+            .or_default()
+            .push(handle);
+        let lifecycle = Arc::clone(self);
+        let chat_id = chat_id.to_owned();
+        tokio::spawn(async move { lifecycle.close_lost_runtimes(&chat_id).await });
+    }
+
+    fn lost_runtimes(&self) -> MutexGuard<'_, HashMap<String, Vec<Arc<dyn HarnessRuntime>>>> {
+        self.lost_runtimes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Closes this Chat's lost programs again, and answers why one is still not
+    /// confirmed to have exited.
+    pub(crate) async fn close_lost_runtimes(&self, chat_id: &str) -> Option<String> {
+        let lost = self
+            .lost_runtimes()
+            .get(chat_id)
+            .cloned()
+            .unwrap_or_default();
+        let mut unconfirmed = None;
+        for handle in lost {
+            if let Some(reason) = bounded_close(handle.as_ref()).await {
+                unconfirmed = Some(reason);
+                continue;
+            }
+            let mut all = self.lost_runtimes();
+            if let Some(kept) = all.get_mut(chat_id) {
+                kept.retain(|other| !Arc::ptr_eq(other, &handle));
+                if kept.is_empty() {
+                    all.remove(chat_id);
+                }
+            }
+        }
+        unconfirmed
+    }
+
     pub(crate) async fn close_retired_permission_runtime(&self, chat_id: &str) -> Option<String> {
         let previous = self.retired_permission_runtimes().get(chat_id)?.clone();
         self.close_retired_runtime(chat_id, previous).await
@@ -774,6 +824,8 @@ impl HostLifecycle {
 /// Inputs for non-destructively forking a harness session through an inclusive turn/message boundary.
 #[derive(Debug, Clone)]
 pub struct BranchSessionRequest {
+    /// The Chat the source session belongs to: the program opened on it is marked there.
+    pub source_chat_id: String,
     pub harness: String,
     pub codex_account: Option<ticketd_core::CodexAccount>,
     pub working_directory: std::path::PathBuf,
@@ -1281,6 +1333,7 @@ impl ChatHost {
         branch: BranchSessionRequest,
     ) -> Result<NativeSessionId, HostError> {
         let BranchSessionRequest {
+            source_chat_id,
             harness,
             codex_account,
             working_directory,
@@ -1324,7 +1377,23 @@ impl ChatHost {
             ticketd_cli: None,
             taken_over: false,
         };
-        let mut opened = adapter.open(request).await.map_err(HostError::Harness)?;
+        let open_workspace = self.inner.open_workspace.clone();
+        let marks = tokio::task::spawn_blocking(move || {
+            Ok::<_, HostError>(open_workspace()?.chat_program_marks(&source_chat_id)?)
+        })
+        .await
+        .map_err(|error| {
+            HostError::Harness(Problem {
+                kind: ProblemKind::Other,
+                message: error.to_string(),
+                detail: None,
+                resets_at: None,
+            })
+        })??;
+        let mut opened = crate::stdio::OPENING_CHAT_MARKS
+            .scope(marks, adapter.open(request))
+            .await
+            .map_err(HostError::Harness)?;
         let result = timeout(Duration::from_secs(30), async {
             while let Some(event) = opened.events.recv().await {
                 if let EventKind::SessionIdentified { native_session } = event.kind {

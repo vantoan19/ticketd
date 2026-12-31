@@ -561,6 +561,7 @@ impl HarnessAdapter for FakeAdapter {
         if let Some(problem) = state.open_failures.pop_front() {
             return Err(problem);
         }
+        let program = ticketd_chat_host::test_hooks::mark_opening_program();
         let (sender, events) = mpsc::channel(EVENT_BUFFER);
         let generation = request.generation;
         if matches!(
@@ -588,6 +589,7 @@ impl HarnessAdapter for FakeAdapter {
             runtime: Arc::new(FakeRuntime {
                 generation,
                 fake: self.clone(),
+                program: Mutex::new(program),
             }),
             events,
             capabilities: state.capabilities.clone(),
@@ -599,6 +601,8 @@ impl HarnessAdapter for FakeAdapter {
 struct FakeRuntime {
     generation: RuntimeGeneration,
     fake: FakeAdapter,
+    /// The mark a real program would leave, until a close confirms its exit.
+    program: Mutex<Option<ticketd_core::ProgramMark>>,
 }
 
 impl Drop for FakeRuntime {
@@ -819,6 +823,15 @@ impl HarnessRuntime for FakeRuntime {
         tokio::task::yield_now().await;
         if let Some(hold) = hold {
             let _ = hold.await;
+        }
+        if matches!(outcome, CloseOutcome::Confirmed { .. })
+            && let Some(mark) = self
+                .program
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+        {
+            mark.confirm_exit();
         }
         outcome
     }
