@@ -77,11 +77,13 @@ fn harness_off(statuses: &[HarnessStatus], limited: &[&str], harness: &str) -> O
         return Some("Not installed".into());
     };
     if !status.usable {
+        // The short word New Chat shows; the message can be a command's own output.
         return Some(
             status
-                .message
-                .clone()
-                .unwrap_or_else(|| format!("{} is not ready.", status.name)),
+                .word
+                .as_ref()
+                .map_or("Not ready", |word| word.word)
+                .to_owned(),
         );
     }
     limited

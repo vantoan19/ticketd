@@ -1,15 +1,32 @@
 /**
  * The field at the bottom of the canvas: who answers, what waits, your words and Send.
  */
-import { useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ArrowUp } from "@/lib/icons";
+import { destinationsOf } from "../design-model";
 import type { CanvasComments } from "./context";
 import { lookingAt } from "./looking";
 import { toSend } from "./use-send";
 import { WhoAnswers } from "./WhoAnswers";
+
+/** The screen the person is at. The canvas marks it on its viewer as it moves. */
+function useHere(viewer: Element | null) {
+  const subscribe = useCallback(
+    (changed: () => void) => {
+      const watch = new MutationObserver(changed);
+      if (viewer) watch.observe(viewer, { attributeFilter: ["data-here"] });
+      return () => watch.disconnect();
+    },
+    [viewer],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => viewer?.getAttribute("data-here") ?? null,
+  );
+}
 
 /** What was typed, by Design, so that leaving the canvas loses nothing. */
 const typed = new Map<string, string>();
@@ -26,12 +43,20 @@ export function CommentField({
     () => typed.get(comments.artifactId) ?? "",
   );
   const [listed, setListed] = useState(false);
+  const [viewer, setViewer] = useState<Element | null>(null);
+  const attach = useCallback(
+    (form: HTMLFormElement | null) =>
+      setViewer(form?.closest(".design-viewer") ?? null),
+    [],
+  );
+  const here = useHere(viewer);
   const { waiting, send, design, artifactId } = comments;
   const write = (value: string) => {
     typed.set(artifactId, value);
     setWords(value);
   };
   if (inChat || !comments.writable) return null;
+  const at = design && here ? destinationsOf(design).get(here)?.title : null;
   const count = toSend(waiting).length;
   const said = words.trim();
   const ready = !!(count || said) && !!send.chosen && !send.busy;
@@ -72,6 +97,7 @@ export function CommentField({
         </ul>
       )}
       <form
+        ref={attach}
         className="design-field-row"
         onSubmit={(event) => {
           event.preventDefault();
@@ -101,7 +127,9 @@ export function CommentField({
           placeholder={
             waiting.length
               ? "Add anything else…"
-              : "Click a part to comment, or ask for a change…"
+              : at
+                ? `Click a part to comment, or ask about ${at}…`
+                : "Ask for a change or a new screen…"
           }
           value={words}
           onChange={(event) => write(event.target.value)}

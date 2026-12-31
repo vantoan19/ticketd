@@ -162,18 +162,20 @@
   line-height: var(--text-ui-line);
 }
 
+/* Clear of the zoom control: in the middle where there is room, else beside it. */
 .design-foot {
   position: absolute;
-  left: 50%;
+  right: 0;
+  left: 0;
   bottom: 16px;
   z-index: 5;
   display: grid;
-  justify-items: stretch;
-  gap: 8px;
-  width: 620px;
-  max-width: calc(100% - 24px);
-  translate: -50% 0;
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 620px) minmax(16px, 1fr);
+  gap: 8px 0;
   pointer-events: none;
+}
+.design-foot > * {
+  grid-column: 2;
 }
 .design-field {
   display: grid;
@@ -207,7 +209,7 @@
   flex: none;
   color: var(--icon-foreground);
 }
-.design-line > span {
+.design-line > p + span {
   display: flex;
   flex: none;
   align-items: center;
@@ -216,23 +218,29 @@
 }
 .design-field-row {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 8px;
+  align-items: flex-end;
+  gap: 4px;
+  min-height: 44px;
+  padding: 8px;
 }
-.design-field-row textarea {
+.design-field-row textarea,
+.design-field-row textarea:focus-visible {
   flex: 1;
   min-width: 0;
+  min-height: 20px;
   max-height: 120px;
+  margin: 4px 4px 4px 8px;
+  padding: 0;
   field-sizing: content;
   resize: none;
   border: 0;
+  border-radius: 0;
   outline: none;
+  box-shadow: none;
   background: transparent;
   color: var(--foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  padding: 4px 8px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 .design-field:has(textarea:focus) {
   outline: 1px solid var(--control-boundary);
@@ -280,7 +288,8 @@
 }
 @media (max-width: 640px) {
   .design-foot {
-    width: calc(100% - 24px);
+    grid-template-columns: 82px minmax(0, 1fr) 12px;
+    bottom: 12px;
   }
   .design-field-row {
     flex-wrap: wrap;
@@ -299,12 +308,17 @@
   text-overflow: ellipsis;
 }
 [data-who-list] {
-  min-width: 296px;
+  width: 296px;
 }
 .design-who-row {
   display: grid;
   flex: 1;
   min-width: 0;
+}
+.design-who-row > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .design-who-row small {
   color: var(--muted-foreground);

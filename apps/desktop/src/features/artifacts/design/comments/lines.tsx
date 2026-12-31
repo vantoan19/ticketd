@@ -76,6 +76,8 @@ export function useNewChatLine() {
   const { row, found, chosen } = comments.send;
   if (!row || !chosen || row.kind === "chat") return null;
   const earlier = found?.continues?.title;
+  // With nothing to continue and nothing to explain, there is nothing to warn of.
+  if (!earlier && !row.uses) return null;
   return (
     <FieldLine
       mark={
