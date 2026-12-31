@@ -290,6 +290,13 @@ html.qc-window body {
   object-fit: cover;
 }
 
+.qc-file-preview-failed {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--muted-foreground);
+}
+
 .qc-file-meta {
   display: flex;
   flex-direction: column;

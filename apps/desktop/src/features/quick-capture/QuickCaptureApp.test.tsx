@@ -261,6 +261,31 @@ describe("QuickCaptureApp", () => {
     expect(screen.queryByText("clip.mkv")).toBeNull();
   });
 
+  it("says when a staged video has no preview", async () => {
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: () => "blob:recording",
+        revokeObjectURL: vi.fn(),
+      }),
+    );
+    render(<QuickCaptureApp client={makeClient()} />);
+    fireEvent.change(screen.getByLabelText("Attach images or videos"), {
+      target: {
+        files: [new File(["b"], "phone.mov", { type: "video/quicktime" })],
+      },
+    });
+    const card = await screen.findByRole("button", {
+      name: "Preview phone.mov",
+    });
+    const video = card.querySelector("video")!;
+    // What makes WebKit draw the first frame.
+    expect(video.getAttribute("preload")).toBe("auto");
+    expect(video.getAttribute("src")).toBe("blob:recording#t=0.001");
+    fireEvent.error(video);
+    expect(card.textContent).toBe("No preview");
+  });
+
   it("offers Record only where the page can capture the screen", async () => {
     render(<QuickCaptureApp client={makeClient()} />);
     await screen.findByRole("button", { name: "Screenshot" });

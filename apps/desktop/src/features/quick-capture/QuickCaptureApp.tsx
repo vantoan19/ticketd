@@ -81,6 +81,22 @@ function captureFailure(reason: unknown, action: string): string {
   return `${title}. ${sentence}`;
 }
 
+/** A staged recording's first frame, or that it cannot be shown. */
+function VideoThumbnail({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <span className="qc-file-preview-failed">No preview</span>;
+  return (
+    <video
+      // WebKit draws no frame until it has loaded data and been asked for a time.
+      src={`${src}#t=0.001`}
+      className="qc-file-preview-img"
+      preload="auto"
+      muted
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 function syncDocumentTheme() {
   const { theme } = loadPreferences();
   const dark =
@@ -874,12 +890,7 @@ export function QuickCaptureApp({
                     onClick={() => setPreviewImage(image)}
                   >
                     {isVideo(image) ? (
-                      <video
-                        src={image.previewUrl}
-                        className="qc-file-preview-img"
-                        preload="metadata"
-                        muted
-                      />
+                      <VideoThumbnail src={image.previewUrl} />
                     ) : (
                       <img
                         src={image.previewUrl}
