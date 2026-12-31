@@ -360,7 +360,16 @@ impl Canvas {
 
     /// The page that stands in for a screen whose file is not there.
     pub(crate) fn placeholder(&self, board: &str) -> Vec<u8> {
-        placeholder(self.shown(board))
+        let title = serde_json::from_slice::<Value>(&self.list(|file| Some(file.to_owned())))
+            .ok()
+            .and_then(|list| {
+                let screen = list["screens"]
+                    .as_array()?
+                    .iter()
+                    .find(|screen| screen["file"].as_str() == Some(board))?;
+                screen["title"].as_str().map(str::to_owned)
+            });
+        placeholder(title.as_deref().unwrap_or("This screen"), self.shown(board))
     }
 
     /// The text of the file at `path`, with each uploaded file named by its path here.
@@ -373,17 +382,20 @@ impl Canvas {
     }
 }
 
-fn placeholder(file: &str) -> Vec<u8> {
-    let file = file
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
+fn placeholder(title: &str, file: &str) -> Vec<u8> {
+    let text = |value: &str| {
+        value
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    let (title, file) = (text(title), text(file));
     format!(
         "<!doctype html>\n<meta charset=\"utf-8\">\n<title>This screen is missing</title>\n\
          <body style=\"margin:0;min-height:100vh;display:flex;flex-direction:column;\
          justify-content:center;gap:12px;padding:24px;box-sizing:border-box;\
          font:16px/1.5 system-ui,sans-serif;color:#45554e;background:#fff\">\n\
-         <strong style=\"font-size:20px;color:#1d2a26\">This screen couldn’t open</strong>\n\
+         <strong style=\"font-size:20px;color:#1d2a26\">{title} couldn’t open</strong>\n\
          <span>The ZIP is missing <b style=\"overflow-wrap:anywhere\">{file}</b>.</span>\n\
          <span>Include the file when you export the Design again.</span>\n</body>\n"
     )
