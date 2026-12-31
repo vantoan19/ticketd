@@ -650,6 +650,22 @@ async fn looking_does_not_wake_stopped_work() {
 }
 
 #[tokio::test]
+async fn a_stop_of_the_unfinished_version_alone_holds_for_the_turn_that_writes_it() {
+    let desk = Desk::new().await;
+    let opened = desk.open().await;
+    fs::write(opened.folder.join("bag.html"), "<p>half</p>").unwrap();
+
+    desk.workspace()
+        .stop_artifact_attempt(&opened.attempt_id.unwrap())
+        .unwrap();
+
+    assert!(desk.save("s1").await.is_err());
+    assert!(!desk.open().await.may_save);
+    assert!(desk.save("s2").await.is_err());
+    assert_eq!(desk.versions(), 1);
+}
+
+#[tokio::test]
 async fn stop_and_trash_end_the_permission() {
     let desk = Desk::new().await;
     desk.open().await;
