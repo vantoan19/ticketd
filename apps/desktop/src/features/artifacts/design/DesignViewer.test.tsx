@@ -232,7 +232,7 @@ describe("a Design on its canvas", () => {
           session={null}
           pictures={null}
           incomplete={false}
-          slots={{ between, besideName }}
+          slots={{ between: [between], besideName }}
         />
       </TestReads>,
     );
