@@ -217,7 +217,11 @@ export function useCamera(
   // The first view, and what you look at staying in sight when the room changes.
   const sized = useRef("");
   const shownPage = useRef(page);
-  const laid = screens.map((each) => each.id).join("\n");
+  // Which screens, not where: arranging one by hand does not move the view.
+  const laid = screens
+    .map((each) => each.id)
+    .sort()
+    .join("\n");
   useLayoutEffect(() => {
     if (!measured) return;
     const key = `${size.width}x${size.height}`;

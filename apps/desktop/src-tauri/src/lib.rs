@@ -33,6 +33,7 @@ mod codex_install_commands;
 mod codex_sign_in_commands;
 mod connector_ipc;
 mod design_commands;
+mod design_hand_commands;
 mod design_pictures;
 #[cfg(test)]
 mod desktop_bindings;

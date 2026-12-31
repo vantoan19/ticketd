@@ -183,6 +183,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         ticketd_core::DesignRequests,
         ticketd_core::DesignWaiting,
         ticketd_core::DesignDraft,
+        ticketd_core::DesignHand,
+        ticketd_core::DesignHandSave,
         ticketd_core::ArtifactSaveLink,
         artifact_organize_commands::ArtifactOwnerInput,
         artifact_organize_commands::ArtifactLinked,

@@ -28,6 +28,8 @@ export type CanvasActions = {
   report: (id: string, picture: PictureReport) => void;
   open: (id: string) => void;
   play?: ((id: string) => void) | undefined;
+  /** Starts moving a screen by keyboard; absent where nothing is arranged. */
+  move?: ((id: string) => void) | undefined;
   comment?:
     | {
         start: (id: string) => void;

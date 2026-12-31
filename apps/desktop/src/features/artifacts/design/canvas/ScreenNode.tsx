@@ -159,6 +159,12 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
                   Comment
                 </DropdownMenuItem>
               )}
+              {canvas.move && (
+                <DropdownMenuItem onSelect={() => canvas.move!(item.id)}>
+                  <DesktopIcon name="Move" />
+                  Move
+                </DropdownMenuItem>
+              )}
               {canvas.play && (
                 <DropdownMenuItem onSelect={() => canvas.play!(item.id)}>
                   <DesktopIcon name="Play" />

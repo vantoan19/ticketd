@@ -39,6 +39,8 @@ import {
   type PlacedTitle,
 } from "./arrange";
 import type { CanvasSlots } from "./canvas-context";
+import { EditableText, type Editing } from "../hand/EditableText";
+import type { HandSurface } from "../hand/use-hand-canvas";
 import { ScreenNode, type ScreenData } from "./ScreenNode";
 import type { Camera } from "./use-camera";
 import { keepSize } from "./use-keep-size";
@@ -60,18 +62,31 @@ const RESIZE = 1.25;
 /** A screen narrower than this has no room for its count beside its number. */
 const CRAMPED = 64;
 
-type TitleData = { title: string };
+type TitleData = {
+  title: string;
+  /** Focus reaches it, to move and name it by keyboard. */
+  editable: boolean;
+  editing: Editing | null;
+};
 type TitleNodeType = Node<TitleData, "title">;
 
 function TitleNode({ data }: NodeProps<TitleNodeType>) {
   return (
-    <h3 className="design-section-title" data-keep-size="k">
-      {data.title}
+    <h3
+      className="design-section-title"
+      data-keep-size="k"
+      tabIndex={data.editable ? 0 : undefined}
+    >
+      {data.editing ? (
+        <EditableText editing={data.editing} line label="Section title" />
+      ) : (
+        data.title
+      )}
     </h3>
   );
 }
 
-type NoteNodeType = Node<{ text: string }, "note">;
+type NoteNodeType = Node<{ text: string; editing: Editing | null }, "note">;
 
 /** Text only, never read as HTML. Focus is how it is selected. */
 function NoteNode({ data }: NodeProps<NoteNodeType>) {
@@ -83,7 +98,11 @@ function NoteNode({ data }: NodeProps<NoteNodeType>) {
       aria-label={`Note: ${data.text}`}
       tabIndex={0}
     >
-      {data.text}
+      {data.editing ? (
+        <EditableText editing={data.editing} label="Note" />
+      ) : (
+        data.text
+      )}
     </div>
   );
 }
@@ -188,6 +207,7 @@ export function CanvasSurface({
   dataOf,
   slots,
   onSpace,
+  hand,
 }: {
   camera: Camera;
   screens: PlacedScreen[];
@@ -197,6 +217,8 @@ export function CanvasSurface({
   slots: CanvasSlots;
   /** Space is held, so a drag moves even over a surface that would take it. */
   onSpace: boolean;
+  /** Arranging by hand, where this Design allows it. */
+  hand: HandSurface;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [panning, setPanning] = useState(false);
@@ -247,6 +269,8 @@ export function CanvasSurface({
     if (!middle) {
       if (event.button !== 0) return;
       if (!onSpace && target.closest("[data-float], .design-comment")) return;
+      // A screen's name, a title or a note is picked up instead.
+      if (!onSpace && hand.press(event, () => (dragged.current = true))) return;
     }
     if (middle) event.preventDefault();
     const element = event.currentTarget;
@@ -294,9 +318,10 @@ export function CanvasSurface({
       if (id !== here) camera.openScreen(id);
     } else if (target.closest(ON_THE_DESK)) {
       // WebKit gives a clicked element no focus.
-      target.closest<HTMLElement>(".design-note")?.focus({
-        preventScroll: true,
-      });
+      if (!target.closest("[contenteditable]"))
+        target.closest<HTMLElement>(ON_THE_DESK)?.focus({
+          preventScroll: true,
+        });
     } else if (here) camera.allScreens();
   };
 
@@ -334,7 +359,14 @@ export function CanvasSurface({
             position: { x: title.x, y: title.y },
             width: 1,
             height: 1,
-            data: { title: title.title },
+            data: {
+              title: title.title,
+              editable: hand.editable,
+              editing:
+                hand.editing?.node === `title:${title.id}`
+                  ? hand.editing
+                  : null,
+            },
           })),
           ...screens.map((screen) => ({
             id: screen.id,
@@ -352,7 +384,11 @@ export function CanvasSurface({
             position: { x: note.x, y: note.y },
             width: note.width,
             height: note.height,
-            data: { text: note.text },
+            data: {
+              text: note.text,
+              editing:
+                hand.editing?.node === `note:${note.id}` ? hand.editing : null,
+            },
             style: SEEN,
           })),
         ]
@@ -372,6 +408,9 @@ export function CanvasSurface({
       data-open={here ? "" : undefined}
       data-space={onSpace ? "" : undefined}
       data-panning={panning ? "" : undefined}
+      data-hand={hand.editable ? "" : undefined}
+      onDoubleClick={hand.doubleClick}
+      onContextMenu={hand.contextMenu}
       onPointerDown={press}
       onPointerMove={hover}
       onPointerLeave={() => light(null)}
@@ -437,6 +476,12 @@ export function CanvasSurface({
               <DropdownMenuItem onSelect={() => camera.fit()}>
                 All screens
               </DropdownMenuItem>
+              {hand.items.length > 0 && <DropdownMenuSeparator />}
+              {hand.items.map((item) => (
+                <DropdownMenuItem key={item.label} onSelect={item.run}>
+                  {item.label}
+                </DropdownMenuItem>
+              ))}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

@@ -5,6 +5,8 @@ import { PreviewDiscussionContext } from "../preview-discussion";
 import { DesignBoard } from "./canvas/DesignBoard";
 import { CommentsContext } from "./comments/context";
 import { COMMENT_SLOTS } from "./comments/slots";
+import { HandContext } from "./hand/context";
+import { useHand } from "./hand/use-hand";
 import { useCanvasComments } from "./comments/use-canvas-comments";
 import { useDesignPreview } from "./use-design";
 import "./canvas/canvas.css";
@@ -61,16 +63,26 @@ export function DesignViewer({
     () => ({ artifactId, versionId }),
     [artifactId, versionId],
   );
+  const saved =
+    preview.state !== "loading" &&
+    preview.state !== "failed" &&
+    preview.status.status === "ready"
+      ? preview.status.design
+      : null;
+  const hand = useHand({ artifactId, versionId, design: saved, old });
+  const board = useMemo(
+    () => ({
+      editable: hand.editable,
+      keep: hand.keep,
+      propose: hand.propose,
+    }),
+    [hand.editable, hand.keep, hand.propose],
+  );
   const comments = useCanvasComments({
     artifactId,
     versionId,
     member,
-    design:
-      preview.state === "loading" || preview.state === "failed"
-        ? null
-        : preview.status.status === "ready"
-          ? preview.status.design
-          : null,
+    design: hand.design,
     marks: discussion?.marks,
     old,
   });
@@ -93,10 +105,11 @@ export function DesignViewer({
   const { status, session } = preview;
   if (status.status !== "ready" || !status.design.screens.length)
     return <>{fallback}</>;
-  const board = (
+  const canvas = (
     <DesignBoard
       key={`${artifactId}/${versionId}`}
-      design={status.design}
+      design={hand.design ?? status.design}
+      hand={board}
       session={session}
       pictures={pictures}
       incomplete={incomplete}
@@ -107,12 +120,13 @@ export function DesignViewer({
       page={page}
       onPage={onPage}
       marks={comments.marks}
-      slots={comments.marks ? COMMENT_SLOTS : undefined}
+      // The field stands for your unsaved edits too.
+      slots={COMMENT_SLOTS}
     />
   );
   return (
     <CommentsContext.Provider value={comments.marks ? comments.context : null}>
-      {board}
+      <HandContext.Provider value={hand.actions}>{canvas}</HandContext.Provider>
     </CommentsContext.Provider>
   );
 }
