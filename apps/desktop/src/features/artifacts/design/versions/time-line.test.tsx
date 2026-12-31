@@ -245,6 +245,16 @@ describe("the time line of a Design", () => {
     press("ArrowLeft");
     await arrived("Restore v2");
     expect(await offered()).not.toContain("Comment");
+    press("End");
+    await arrived("Approve v3");
+    // Standing at a screen whose page runs, its parts can be picked.
+    fireEvent.click(screen.getByRole("button", { name: "Bag" }));
+    await waitFor(() =>
+      expect(document.querySelector("iframe.design-page")).not.toBeNull(),
+    );
+    press("ArrowLeft");
+    await arrived("Restore v2");
+    expect(openScreens()).toEqual(["Bag"]);
   });
 
   it("says in the Discussion which version you see, and leads back", async () => {

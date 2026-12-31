@@ -210,13 +210,14 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
           aria-label={item.title}
           aria-current={here || undefined}
         />
-        {data.commenting && here && session && frame && (
+        {/* The canvas hands a screen its data a moment after its context. */}
+        {data.commenting && canvas.comment && here && session && frame && (
           <CommentSurface
             session={session}
             destination={item}
             frame={frameRef}
             onPick={(target: Target) => canvas.comment!.pick(item, target)}
-            onLeave={canvas.comment!.leave}
+            onLeave={canvas.comment.leave}
           />
         )}
         {marks && ready && (
