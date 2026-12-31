@@ -119,6 +119,14 @@
   transform-origin: 100% 100%;
   translate: calc(-100% - 16px) -100%;
 }
+.design-box[data-side-x="under"] {
+  transform-origin: 100% 0;
+  translate: -100% 8px;
+}
+.design-box[data-side-x="under"][data-side-y="up"] {
+  transform-origin: 100% 100%;
+  translate: -100% calc(-100% - 8px);
+}
 .design-box-text {
   display: flex;
   align-items: flex-start;
@@ -217,7 +225,7 @@
 .design-sheet:empty {
   display: none;
 }
-.design-sheet > .design-box {
+.design-sheet > .design-box[data-side-x][data-side-y] {
   position: static;
   width: min(420px, calc(100vw - 24px));
   scale: none;

@@ -29,6 +29,7 @@ export function useDraft(start: DraftStart, onKept: () => void) {
     wish: wishOf(start),
   }));
   const [failed, setFailed] = useState(false);
+  const [id, setId] = useState(start.discussion_id);
   const latest = useRef(held);
   const state = useRef({
     id: start.discussion_id,
@@ -71,6 +72,7 @@ export function useDraft(start: DraftStart, onKept: () => void) {
               : spot,
         });
         now.id = now.kept.discussion_id;
+        setId(now.id);
         now.revision = now.kept.revision;
         now.saved = { words, note, wish };
         now.unsaved = false;
@@ -109,6 +111,8 @@ export function useDraft(start: DraftStart, onKept: () => void) {
 
   return {
     ...held,
+    /** Null until the words are kept once. */
+    id,
     failed,
     change,
     resize,

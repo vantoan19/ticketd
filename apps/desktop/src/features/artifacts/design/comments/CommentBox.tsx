@@ -20,7 +20,11 @@ import { sendingWords } from "./part";
 const NOTE = "note";
 
 /** Which way the box grows from its anchor, so that it stays on the canvas. */
-export type BoxSide = { x: "right" | "left"; y: "down" | "up" };
+export type BoxSide = {
+  /** "under" stands below or above the part, where neither side has room. */
+  x: "right" | "left" | "under";
+  y: "down" | "up";
+};
 
 export function CommentBox({
   name,

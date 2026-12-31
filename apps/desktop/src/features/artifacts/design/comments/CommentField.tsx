@@ -98,7 +98,11 @@ export function CommentField({
             onSend();
           }}
         >
-          <Select value={send.chosen ?? ""} onValueChange={send.choose}>
+          <Select
+            value={send.chosen ?? ""}
+            disabled={!send.recipients.length}
+            onValueChange={send.choose}
+          >
             <SelectTrigger size="sm" aria-label="Who answers">
               <SelectValue placeholder="Who answers" />
             </SelectTrigger>

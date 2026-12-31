@@ -29,13 +29,18 @@ function sideFor(place: DesignPlace): BoxSide {
     }))
     .find(({ page }) => page.width > 0);
   if (!page?.canvas) return { x: "right", y: "down" };
-  const right =
-    page.page.left + ((place.x + place.width) / 10_000) * page.page.width;
+  const left = page.page.left + (place.x / 10_000) * page.page.width;
+  const right = left + (place.width / 10_000) * page.page.width;
   const top = page.page.top + (place.y / 10_000) * page.page.height;
-  return {
-    x: right + BOX.width > page.canvas.right ? "left" : "right",
-    y: top + BOX.height > page.canvas.bottom ? "up" : "down",
-  };
+  const bottom = top + (place.height / 10_000) * page.page.height;
+  const x =
+    right + BOX.width <= page.canvas.right
+      ? "right"
+      : left - BOX.width >= page.canvas.left
+        ? "left"
+        : "under";
+  const from = x === "under" ? bottom : top;
+  return { x, y: from + BOX.height > page.canvas.bottom ? "up" : "down" };
 }
 
 /** The waiting comments as pins, together with the shared ones at the same part. */
@@ -173,15 +178,28 @@ export function useCanvasComments({
       pick: (locator) => {
         if (marks.relocating || !member || !isDesignPlace(locator))
           marks.pick(locator);
-        else if (!old)
-          openAt(locator, {
-            artifact_id: artifactId,
-            version_id: versionId,
-            discussion_id: null,
-            spot: { member, locator },
-            words: "",
-            note: false,
-          });
+        else if (!old) {
+          // A part that already has a comment waiting opens that one.
+          const there = [...waiting]
+            .reverse()
+            .find(
+              (each) =>
+                !each.reply &&
+                !each.gone &&
+                isDesignPlace(each.locator) &&
+                partKey(each.locator) === partKey(locator),
+            );
+          if (there) show(there);
+          else
+            openAt(locator, {
+              artifact_id: artifactId,
+              version_id: versionId,
+              discussion_id: null,
+              spot: { member, locator },
+              words: "",
+              note: false,
+            });
+        }
       },
     };
   }, [

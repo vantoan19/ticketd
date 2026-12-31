@@ -57,9 +57,11 @@ function Box({
   const held = comments.waiting.find(
     (each) => each.discussion_id === open.start.discussion_id,
   );
+  // Beside the part the edges line up; under or over it the box leaves it free.
+  const low = side.x === "under" ? side.y === "down" : side.y === "up";
   const at = {
-    x: screen.x + part.x + (side.x === "right" ? part.width : 0),
-    y: screen.y + part.y + (side.y === "up" ? part.height : 0),
+    x: screen.x + part.x + (side.x === "left" ? 0 : part.width),
+    y: screen.y + part.y + (low ? part.height : 0),
   };
 
   const add = async () => {
@@ -94,7 +96,7 @@ function Box({
       send={send}
       waiting={
         toSend(comments.waiting).filter(
-          (each) => each.discussion_id !== open.start.discussion_id,
+          (each) => each.discussion_id !== draft.id,
         ).length
       }
       sending={held?.sending ?? null}

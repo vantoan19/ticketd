@@ -40,6 +40,10 @@ export function PartOutline({
       onWish({ width: next.width, height: next.height });
     };
     const end = () => {
+      // A pull that ends beside the screen is not a click on the canvas.
+      const swallow = (click: Event) => click.stopPropagation();
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, true));
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
