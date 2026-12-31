@@ -75,6 +75,16 @@ struct Record {
     /// Digests of files ticketd does not know, so that they count as seen.
     #[serde(default)]
     ignored: BTreeMap<String, String>,
+    /// Differences the Agent was told of and has not settled.
+    #[serde(default)]
+    disputed: BTreeMap<String, Dispute>,
+}
+
+/// Both sides of a difference as they were when it was reported.
+#[derive(Serialize, Deserialize)]
+struct Dispute {
+    folder: String,
+    saved: String,
 }
 
 /// One regular file of the folder, copied where nothing else writes.
@@ -86,6 +96,7 @@ struct Found {
 #[derive(Default)]
 struct Scan {
     files: BTreeMap<String, Found>,
+    folders: Vec<String>,
     skipped: Vec<DesignCopySkip>,
 }
 
@@ -187,7 +198,15 @@ fn stage_copy(path: &Path, staging: &Path, name: &str, limit: u64) -> Result<Fou
     Ok(Found { staged, sha256 })
 }
 
-/// The files of one copy. Folders and hidden files are the Agent's own.
+/// Whether a page or stylesheet asks for something in `folder`.
+fn names_a_file_in(texts: &[String], folder: &str) -> bool {
+    ["\"", "'", "(", "=", "./"]
+        .iter()
+        .map(|before| format!("{before}{folder}/"))
+        .any(|named| texts.iter().any(|text| text.contains(&named)))
+}
+
+/// The files of one copy. Hidden files and folders are the Agent's own.
 fn scan(folder: &Path, staging: &Path, limit: u64) -> Result<Scan, Error> {
     let mut scan = Scan::default();
     let mut entries = fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
@@ -201,7 +220,11 @@ fn scan(folder: &Path, staging: &Path, limit: u64) -> Result<Scan, Error> {
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if name.starts_with('.') || name.ends_with(SAVED) || entry.file_type()?.is_dir() {
+        if name.starts_with('.') || name.ends_with(SAVED) {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            scan.folders.push(name);
             continue;
         }
         if !attachments::valid_filename(&name) || name.chars().any(char::is_control) {
@@ -243,7 +266,8 @@ fn told(copy: &DesignCopy) -> String {
     if !copy.differing.is_empty() {
         lines.push(format!(
             "The folder and the saved work differ in {}. Nothing was overwritten: the saved \
-             contents are beside each as NAME{SAVED}. Put what you want to keep into NAME.",
+             contents are beside each as NAME{SAVED}. Neither is saved until you change NAME, \
+             remove NAME{SAVED} to keep yours, or hand its screen over by name.",
             copy.differing.join(", ")
         ));
     }
@@ -286,6 +310,30 @@ fn saved_members<'a>(
 }
 
 impl Workspace {
+    /// Put the saved contents beside a file that differs from them, and remember both, so
+    /// that nothing is saved over either until the Agent settles it.
+    fn dispute(
+        &self,
+        folder: &Path,
+        member: &ArtifactMember,
+        found: &str,
+        record: &mut Record,
+    ) -> Result<(), Error> {
+        put(
+            folder,
+            &format!("{}{SAVED}", member.name),
+            &mut self.open_attempt_member(member)?,
+        )?;
+        record.disputed.insert(
+            member.name.clone(),
+            Dispute {
+                folder: found.to_owned(),
+                saved: member.sha256.clone(),
+            },
+        );
+        Ok(())
+    }
+
     /// Fill, or fill again, the working copy of one unfinished Design attempt in an
     /// Agent's scratchpad. What the folder holds that is not saved is saved first, and
     /// no file the Agent changed is overwritten. No version is made.
@@ -322,6 +370,10 @@ impl Workspace {
         let base = self.attempt_base(&record.attempt)?;
         let held = files(&self.connection, attempt_id)?;
         let mut kept = read_copy_record(scratchpad, &key).unwrap_or_default();
+        if kept.attempt != attempt_id {
+            // Differences with another attempt's work are not this one's.
+            kept.disputed.clear();
+        }
         kept.attempt = attempt_id.to_owned();
         if let Some(design) = &record.design {
             copy.screens =
@@ -345,19 +397,21 @@ impl Workspace {
                     let found = path_digest(&path);
                     if found.as_ref() == Some(&member.sha256) {
                         false
-                    } else if found.is_some() && found.as_ref() == kept.files.get(name) {
+                    } else if found.is_some()
+                        && found.as_ref() == kept.files.get(name)
+                        && !kept.disputed.contains_key(name)
+                    {
                         // Behind the saved work and untouched since.
                         true
                     } else {
-                        put(
-                            &folder,
-                            &format!("{name}{SAVED}"),
-                            &mut self.open_attempt_member(member)?,
-                        )?;
+                        if !kept.disputed.contains_key(name) {
+                            let found = found.unwrap_or_default();
+                            self.dispute(&folder, member, &found, &mut kept)?;
+                        }
                         if !copy.differing.iter().any(|differing| differing == name) {
                             copy.differing.push(name.to_owned());
                         }
-                        false
+                        continue;
                     }
                 }
             };
@@ -365,7 +419,7 @@ impl Workspace {
                 put(&folder, name, &mut self.open_attempt_member(member)?)?;
                 copy.restored.push(name.to_owned());
             }
-            // The Agent is told about a difference, so what it does next counts.
+            kept.disputed.remove(name);
             kept.files.insert(name.to_owned(), member.sha256.clone());
         }
         write_record(scratchpad, &key, &kept)?;
@@ -464,11 +518,56 @@ impl Workspace {
             .filter_map(|(_, found)| fs::read_to_string(&found.staged).ok())
             .collect();
 
+        for named in &scan.folders {
+            if names_a_file_in(&texts, named) {
+                copy.skipped.push(skip(
+                    &format!("{named}/"),
+                    "is a folder that a page names: files of a Design lie beside the pages",
+                ));
+            }
+        }
+
+        // Handing a screen over by name settles a difference in its page and in the
+        // files every screen shares.
+        let asked_pages: BTreeSet<&str> = design
+            .screens
+            .iter()
+            .filter(|screen| hand_over.contains(&screen.id))
+            .map(|screen| screen.destination.file.as_str())
+            .collect();
+        // A file the Agent removed is no longer a difference.
+        kept.disputed.retain(|name, _| {
+            scan.files.contains_key(name)
+                || copy.skipped.iter().any(|skipped| skipped.name == *name)
+        });
+
         let mut changed: BTreeSet<&str> = BTreeSet::new();
         for (name, found) in &scan.files {
             let member = saved.get(name.as_str());
             if member.is_some_and(|member| member.sha256 == found.sha256) {
                 kept.files.insert(name.clone(), found.sha256.clone());
+                kept.disputed.remove(name);
+                continue;
+            }
+            if let (Some(member), Some(dispute)) = (member, kept.disputed.get(name)) {
+                let handed_over = !asked_pages.is_empty()
+                    && (asked_pages.contains(name.as_str()) || !pages.contains(name.as_str()));
+                let beside = folder.join(format!("{name}{SAVED}"));
+                // Saved work that moved again is shown before anything counts.
+                let settled = dispute.saved == member.sha256
+                    && (dispute.folder != found.sha256
+                        || handed_over
+                        || fs::symlink_metadata(beside)
+                            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound));
+                if settled {
+                    kept.disputed.remove(name);
+                    changed.insert(name);
+                } else {
+                    if dispute.saved != member.sha256 {
+                        self.dispute(&folder, member, &found.sha256, &mut kept)?;
+                    }
+                    copy.differing.push(name.clone());
+                }
                 continue;
             }
             let last = kept.files.get(name);
@@ -480,6 +579,7 @@ impl Workspace {
                 if last == Some(&member.sha256) {
                     changed.insert(name);
                 } else {
+                    self.dispute(&folder, member, &found.sha256, &mut kept)?;
                     copy.differing.push(name.clone());
                 }
             } else if pages.contains(name.as_str())
@@ -685,6 +785,7 @@ impl Workspace {
                 }
                 let found = path_digest(&entry.path());
                 found.is_none()
+                    || record.disputed.contains_key(name)
                     || found.as_ref() != record.files.get(name)
                         && found.as_ref() != record.ignored.get(name)
             })

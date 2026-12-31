@@ -502,6 +502,41 @@ fn a_working_copy_is_kept_in_backups_without_the_right_to_save_and_left_out_of_e
 }
 
 #[test]
+fn an_open_difference_counts_as_unsaved_and_shows_the_newest_saved_work() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    let (first, second) = (
+        desk.dir.path().join("first"),
+        desk.dir.path().join("second"),
+    );
+    let one = workspace.fill_design_copy(&id, &first).unwrap().folder;
+    let two = workspace.fill_design_copy(&id, &second).unwrap().folder;
+    let mut draw = |folder: &Path, scratchpad: &Path, text: &str| {
+        fs::write(folder.join("s1.html"), text).unwrap();
+        workspace.take_over_design_copies(scratchpad);
+    };
+    draw(&one, &first, "first");
+    draw(&two, &second, "second");
+    draw(&one, &first, "first again");
+
+    // As at the end of a turn, twice, with nothing done in between.
+    workspace.take_over_design_copies(&second);
+    workspace.take_over_design_copies(&second);
+
+    assert_eq!(fs::read_to_string(two.join("s1.html")).unwrap(), "second");
+    assert_eq!(
+        fs::read_to_string(two.join("s1.html.saved")).unwrap(),
+        "first again"
+    );
+    assert!(workspace.design_copies_hold_unsaved_work(&second));
+    let (_, preview) = workspace.open_artifact_attempt_html_preview(&id).unwrap();
+    assert_eq!(
+        preview.read(&workspace, "s1.html").unwrap().bytes,
+        b"first again"
+    );
+}
+
+#[test]
 fn the_library_lists_an_attempt_by_the_query_its_artifact_matches() {
     let (desk, mut workspace, artifact) = Desk::new();
     let id = desk.eight(&mut workspace, &artifact);

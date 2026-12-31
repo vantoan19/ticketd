@@ -273,14 +273,18 @@ pub fn run(
                     .into_iter()
                     .map(|part| part.screen.id)
                     .collect();
-                if let Some(copy) = take_over(workspace, Some(&folder), &id, &screens)?
-                    && !(copy.differing.is_empty() && copy.skipped.is_empty())
-                {
-                    return Err(format!(
-                        "artifact: the working copy was not saved whole, so nothing was made a version. {}",
-                        copy.note
-                    )
-                    .into());
+                // First without handing anything over by name, which would settle
+                // differences the Agent has not looked at.
+                for hand_over in [&[][..], &screens] {
+                    if let Some(copy) = take_over(workspace, Some(&folder), &id, hand_over)?
+                        && !(copy.differing.is_empty() && copy.skipped.is_empty())
+                    {
+                        return Err(format!(
+                            "artifact: the working copy was not saved whole, so nothing was made a version. {}",
+                            copy.note
+                        )
+                        .into());
+                    }
                 }
             }
             let outcome = workspace.finish_artifact_attempt(

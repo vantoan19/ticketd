@@ -247,3 +247,69 @@ fn a_link_that_leads_out_of_the_copy_is_never_followed() {
     assert!(refused.contains("pay.html"), "{refused}");
     assert_eq!(desk.versions(), 1);
 }
+
+#[test]
+fn a_reported_difference_stays_open_until_the_agent_settles_it() {
+    let desk = Desk::new();
+    let first = desk.scratchpad("first");
+    let second = desk.scratchpad("second");
+    let (id, one) = desk.open(&first);
+    let other = desk.run(Some(&second), &["artifact", "attempt", "continue", &id]);
+    let two = PathBuf::from(other["copy"]["folder"].as_str().unwrap());
+    fs::write(one.join("bag.html"), "<p>from the first</p>").unwrap();
+    desk.run(
+        Some(&first),
+        &["artifact", "attempt", "add", &id, "--screen", "bag"],
+    );
+    fs::write(two.join("bag.html"), "<p>from the second</p>").unwrap();
+    let told = desk.run(Some(&second), &["artifact", "attempt", "continue", &id]);
+    assert_eq!(names(&told["copy"]["differing"]), ["bag.html"]);
+
+    // What the saved work holds, as a third Chat gets it.
+    let saved = |name: &str| {
+        let scratchpad = desk.scratchpad(name);
+        desk.run(Some(&scratchpad), &["artifact", "attempt", "continue", &id]);
+        read(
+            &scratchpad.join(format!("design-{}", desk.artifact)),
+            "bag.html",
+        )
+    };
+    // Nothing done: saving again takes neither side over the other.
+    let stopped = desk.run(Some(&second), &["artifact", "attempt", "stop", &id]);
+    assert_eq!(names(&stopped["copy"]["differing"]), ["bag.html"]);
+    assert_eq!(saved("third"), "<p>from the first</p>");
+    let refused = desk.refused(Some(&second), &["artifact", "attempt", "finish", &id]);
+    assert!(refused.contains("differ in bag.html"), "{refused}");
+
+    // Keeping its own is the Agent's act.
+    fs::remove_file(two.join("bag.html.saved")).unwrap();
+    let stopped = desk.run(Some(&second), &["artifact", "attempt", "stop", &id]);
+    assert_eq!(names(&stopped["copy"]["saved"]), ["bag.html"]);
+    assert_eq!(saved("fourth"), "<p>from the second</p>");
+}
+
+#[test]
+fn a_folder_that_a_page_names_is_reported_and_another_is_the_agents_own() {
+    let desk = Desk::new();
+    let scratchpad = desk.scratchpad("chat");
+    let (id, folder) = desk.open(&scratchpad);
+    fs::create_dir(folder.join("assets")).unwrap();
+    fs::write(folder.join("assets/logo.svg"), "<svg/>").unwrap();
+    fs::create_dir(folder.join("drafts")).unwrap();
+    fs::write(folder.join("bag.html"), "<img src=\"assets/logo.svg\">").unwrap();
+
+    let added = desk.run(
+        Some(&scratchpad),
+        &["artifact", "attempt", "add", &id, "--screen", "bag"],
+    );
+    let skipped = added["copy"]["skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0]["name"], "assets/");
+    let note = added["copy"]["note"].as_str().unwrap();
+    assert!(note.contains("beside the pages"), "{note}");
+    desk.refused(Some(&scratchpad), &["artifact", "attempt", "finish", &id]);
+
+    fs::write(folder.join("bag.html"), "<p>no picture</p>").unwrap();
+    let finished = desk.run(Some(&scratchpad), &["artifact", "attempt", "finish", &id]);
+    assert_eq!(finished["status"], "saved");
+}
