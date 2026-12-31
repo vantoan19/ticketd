@@ -4183,7 +4183,12 @@ async fn every_chat_has_a_scratchpad_its_agent_is_told_and_that_outlasts_the_ses
     assert_ne!(f.fake.opens()[1].scratchpad.as_ref(), Some(&folder));
 
     // The same folder after a restart, with what was in it.
-    f.host.stop_all(StopReason::Quit).await;
+    assert!(f.host.quit().await.is_empty());
+    // The old host holds the Workspace's Chat journal until it is dropped.
+    let elsewhere = temp_workspace().unwrap();
+    let idle = start_durable_host(&elsewhere.1, &f.storage_up, &f.fake);
+    drop(std::mem::replace(&mut f.host, idle));
+    settle(&f.host).await;
     f.host = telling_host(&f.path, &f.fake);
     f.send("again").await;
     assert_eq!(f.fake.opens()[2].scratchpad.as_ref(), Some(&folder));

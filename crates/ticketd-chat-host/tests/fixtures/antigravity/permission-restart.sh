@@ -5,7 +5,12 @@ if [ "$1" = "--version" ]; then
     exit 0
 fi
 [ "$1" = "acp" ] || exit 1
-printf 'launch %s\n' "$*" >> agy.calls
+# The scratchpad is each Chat's own: log it by the variable that must hold the same path.
+args=$*
+if [ -n "${TICKETD_SCRATCHPAD:-}" ]; then
+  args=$(printf '%s' "$args" | sed "s|$TICKETD_SCRATCHPAD|\$TICKETD_SCRATCHPAD|")
+fi
+printf 'launch %s\n' "$args" >> agy.calls
 
 id=0
 permission=default
