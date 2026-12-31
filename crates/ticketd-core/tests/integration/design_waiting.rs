@@ -112,7 +112,7 @@ impl Desk {
             version_id: self.design.version.id.clone(),
             discussion_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
             agent_id: None,
-                  ..DesignChanges::default()
+            ..DesignChanges::default()
         }
     }
 

@@ -7,7 +7,9 @@ use std::path::Path;
 
 use rusqlite::params;
 
-use crate::{Agent, ChatLink, ChatLinkKind, Error, RecordOrigin, Workspace, provenance::OriginChannel};
+use crate::{
+    Agent, ChatLink, ChatLinkKind, Error, RecordOrigin, Workspace, provenance::OriginChannel,
+};
 
 /// A Chat on this computer that made a version of the Design or was sent from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +17,9 @@ pub struct DesignChatAnswerer {
     pub chat_id: String,
     pub title: Option<String>,
     pub harness: String,
+    /// The saved Agent that answers there: the one it was started for, or whose Home it
+    /// is.
+    pub agent_name: Option<String>,
     pub trashed: bool,
     /// The folder it works in is not there any more.
     pub folder_gone: bool,
@@ -79,9 +84,18 @@ impl Workspace {
             let mut chats = Vec::with_capacity(found.len());
             for (chat_id, _, _) in &found {
                 let chat = workspace.chat(chat_id)?;
+                let agent_name = match workspace.started_chat_agent_name(chat_id)? {
+                    Some(name) => Some(name),
+                    None => workspace
+                        .home_chat_agent(chat_id)?
+                        .and_then(|id| workspace.agent(&id).ok())
+                        .map(|agent| agent.name),
+                };
                 chats.push(DesignChatAnswerer {
+                    agent_name,
                     // A folder ticketd made is made again when the Chat goes on.
-                    folder_gone: !chat.folder_managed && !Path::new(&chat.execution_folder).is_dir(),
+                    folder_gone: !chat.folder_managed
+                        && !Path::new(&chat.execution_folder).is_dir(),
                     chat_id: chat.id,
                     title: chat.title,
                     harness: chat.harness,

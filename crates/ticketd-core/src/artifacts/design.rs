@@ -8,7 +8,7 @@ pub(crate) mod combine;
 pub(crate) mod list;
 mod read;
 
-pub use changes::{DesignVersionChanges, DesignGoneScreen};
+pub use changes::{DesignGoneScreen, DesignVersionChanges};
 pub use combine::{CombineChoice, CombineSide};
 
 use std::{collections::HashSet, io::Read};
