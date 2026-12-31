@@ -250,10 +250,10 @@ pub(crate) fn moved_request(conn: &Connection, from: &str, to: &str) -> Result<(
     Ok(())
 }
 
-/// Make shared what the harness has confirmed: the comments of the message of one
-/// submission, or, for repair, of every confirmed one. Runs in the caller's write.
-pub(crate) fn publish_confirmed(conn: &Connection, attempt_id: Option<&str>) -> Result<(), Error> {
-    let confirmed: Vec<String> = conn
+/// The waiting comments whose message the harness has confirmed: those of one
+/// submission, or all of them.
+pub(crate) fn confirmed(conn: &Connection, attempt_id: Option<&str>) -> Result<Vec<String>, Error> {
+    Ok(conn
         .prepare_cached(
             "SELECT w.discussion_id FROM design_waiting_comments w
              JOIN design_messages m ON m.request_id = w.sent_with
@@ -267,8 +267,12 @@ pub(crate) fn publish_confirmed(conn: &Connection, attempt_id: Option<&str>) -> 
         .query_map(params![attempt_id, workspace_generation(conn)?], |row| {
             row.get(0)
         })?
-        .collect::<Result<_, _>>()?;
-    for id in confirmed {
+        .collect::<Result<_, _>>()?)
+}
+
+/// Make shared what the harness has confirmed. Runs in the caller's write.
+pub(crate) fn publish_confirmed(conn: &Connection, attempt_id: Option<&str>) -> Result<(), Error> {
+    for id in confirmed(conn, attempt_id)? {
         if let Some(row) = find(conn, &id)? {
             publish(conn, &row)?;
         }

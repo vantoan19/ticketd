@@ -958,9 +958,12 @@ impl Workspace {
     pub fn publish_design_answers(&mut self) -> Result<(), Error> {
         // A comment whose message arrived is shared in that write. This repairs one
         // that a crash left waiting.
-        self.in_immediate_write(|workspace| {
-            crate::design_waiting::publish_confirmed(&workspace.connection, None)
-        })?;
+        // Read first: this runs on every change, and mostly there is nothing to write.
+        if !crate::design_waiting::confirmed(&self.connection, None)?.is_empty() {
+            self.in_immediate_write(|workspace| {
+                crate::design_waiting::publish_confirmed(&workspace.connection, None)
+            })?;
+        }
         let sent = read_sent(
             &self.connection,
             "request_id IN (SELECT request_id FROM design_message_comments
