@@ -13,9 +13,21 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QuickCaptureApp } from "./QuickCaptureApp";
 
+/** Gives a staged video an address to preview from, which jsdom cannot. */
+function stubObjectUrls() {
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = () => "blob:recording";
+      static revokeObjectURL = vi.fn();
+    },
+  );
+}
+
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.unstubAllGlobals();
 });
 import type {
   QuickCaptureClient,
@@ -120,13 +132,7 @@ const onWindows: Partial<QuickCaptureClient> = {
 
 describe("QuickCaptureApp", () => {
   it("records the screen from a small bar and attaches the recording to the kept draft", async () => {
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, {
-        createObjectURL: () => "blob:recording",
-        revokeObjectURL: vi.fn(),
-      }),
-    );
+    stubObjectUrls();
     const user = userEvent.setup();
     let finish: (reachedLimit: boolean) => void = () => {};
     const stop = vi.fn(() => finish(false));
@@ -161,7 +167,11 @@ describe("QuickCaptureApp", () => {
     expect(fireEvent.keyDown(stopButton, { key: "Enter" })).toBe(true);
     await user.click(stopButton);
     await screen.findByRole("button", { name: "Preview recording-1.mp4" });
-    expect(fireEvent.contextMenu(document.body)).toBe(true);
+    // Blank space offers no engine menu, and so no Refresh; a text field does.
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    expect(
+      fireEvent.contextMenu(screen.getByRole("textbox", { name: "Note" })),
+    ).toBe(true);
     // Stopping gives the keyboard back, and the recording is not saved yet.
     expect(fireEvent.keyDown(document.body, { key: "F5" })).toBe(false);
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
@@ -180,13 +190,7 @@ describe("QuickCaptureApp", () => {
   });
 
   it("attaches a recording that stopped at the limit and says so", async () => {
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, {
-        createObjectURL: () => "blob:recording",
-        revokeObjectURL: vi.fn(),
-      }),
-    );
+    stubObjectUrls();
     const user = userEvent.setup();
     const client = makeClient({
       ...onWindows,
@@ -240,14 +244,21 @@ describe("QuickCaptureApp", () => {
     );
   });
 
+  it("keeps the web engine's own wording out of a failure", async () => {
+    const user = userEvent.setup();
+    const fails = vi.fn(async () => {
+      throw new DOMException("Could not start source", "NotReadableError");
+    });
+    const client = makeClient({ ...onWindows, recordDisplay: fails });
+    render(<QuickCaptureApp client={client} />);
+    await user.click(await screen.findByRole("button", { name: "Record" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Couldn't record the screen.");
+    expect(alert.textContent).not.toContain("Could not start source");
+  });
+
   it("attaches only videos ticketd can play", async () => {
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, {
-        createObjectURL: () => "blob:recording",
-        revokeObjectURL: vi.fn(),
-      }),
-    );
+    stubObjectUrls();
     render(<QuickCaptureApp client={makeClient()} />);
     fireEvent.change(screen.getByLabelText("Attach images or videos"), {
       target: {
@@ -261,14 +272,12 @@ describe("QuickCaptureApp", () => {
     expect(screen.queryByText("clip.mkv")).toBeNull();
   });
 
-  it("says when a staged video has no preview", async () => {
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, {
-        createObjectURL: () => "blob:recording",
-        revokeObjectURL: vi.fn(),
-      }),
-    );
+  it.each([
+    ["does not load", fireEvent.error],
+    // jsdom gives every video a width of 0, as an unknown codec does.
+    ["has no picture", fireEvent.loadedMetadata],
+  ])("says when a staged video %s", async (_, happen) => {
+    stubObjectUrls();
     render(<QuickCaptureApp client={makeClient()} />);
     fireEvent.change(screen.getByLabelText("Attach images or videos"), {
       target: {
@@ -282,7 +291,7 @@ describe("QuickCaptureApp", () => {
     // What makes WebKit draw the first frame.
     expect(video.getAttribute("preload")).toBe("auto");
     expect(video.getAttribute("src")).toBe("blob:recording#t=0.001");
-    fireEvent.error(video);
+    happen(video);
     expect(card.textContent).toBe("No preview");
   });
 

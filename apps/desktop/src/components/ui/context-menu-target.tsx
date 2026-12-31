@@ -75,6 +75,8 @@ function trackPendingLoad(): () => void {
 /** The synthetic contextmenu events the keyboard path dispatches (they skip the pointer policy). */
 const fromKeyboard = new WeakSet<Event>();
 /** Synthetic contextmenu events forwarded to the hidden Radix trigger (ignored by ancestor targets). */
+const internalTriggerEvents = new WeakSet<Event>();
+
 /**
  * A dialog opened from inside a record is drawn elsewhere, but React still
  * passes its events up through the record, whose menu it is not.
@@ -82,7 +84,6 @@ const fromKeyboard = new WeakSet<Event>();
 const drawnElsewhere = (event: React.SyntheticEvent<Element>) =>
   !event.currentTarget.contains(event.target as Node);
 
-const internalTriggerEvents = new WeakSet<Event>();
 /** A native contextmenu this soon after a keyboard open is the same gesture's echo. */
 const KEY_ECHO_MS = 400;
 /** Every right-click menu's width (context-menu.css) and its window clearance. */

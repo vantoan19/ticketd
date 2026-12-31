@@ -16,6 +16,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatusDot } from "@/components/ui/status-dot";
+import { useContextMenuGuard } from "@/app/use-context-menu-guard";
 import { DraftPropertyPicker } from "@/features/tickets/DraftPropertyPicker";
 import { useTextareaHash } from "@/features/whiteboards/use-hash-tags";
 import type { NoteTagChoice } from "@/features/whiteboards/note-tags";
@@ -73,10 +74,13 @@ function countWords(files: StagedImage[]): string {
   return `${files.length} ${noun}${files.length === 1 ? "" : "s"}`;
 }
 
-/** The page's own capture says in plain words what stopped it. */
+/**
+ * The page's own capture says in plain words what stopped it. The web engine's
+ * errors do not, so they get the usual sentence.
+ */
 function captureFailure(reason: unknown, action: string): string {
   const { title, sentence } = describeFailure(reason, action, {
-    readable: true,
+    readable: !(reason instanceof DOMException),
   });
   return `${title}. ${sentence}`;
 }
@@ -93,6 +97,10 @@ function VideoThumbnail({ src }: { src: string }) {
       preload="auto"
       muted
       onError={() => setFailed(true)}
+      // A codec the system lacks can fail silently: sound, and no picture size.
+      onLoadedMetadata={(event) => {
+        if (!event.currentTarget.videoWidth) setFailed(true);
+      }}
     />
   );
 }
@@ -303,13 +311,8 @@ export function QuickCaptureApp({
     window.addEventListener("keydown", keep, true);
     return () => window.removeEventListener("keydown", keep, true);
   }, []);
-  // The engine's own menu offers Refresh too, beside Copy and Paste.
-  useEffect(() => {
-    if (!capturing) return;
-    const keep = (event: Event) => event.preventDefault();
-    window.addEventListener("contextmenu", keep, true);
-    return () => window.removeEventListener("contextmenu", keep, true);
-  }, [capturing]);
+  // The engine's own menu offers Refresh too. Text fields keep theirs.
+  useContextMenuGuard();
 
   // Dynamically resize the frameless native window to fit content cleanly.
   useEffect(() => {
@@ -1042,10 +1045,7 @@ export function QuickCaptureApp({
       </div>
 
       <footer className="qc-footer">
-        <div
-          className="qc-footer-left"
-          data-crowded={displayCapture ? "" : undefined}
-        >
+        <div className="qc-footer-left">
           {(interactiveCapture || displayCapture) && (
             <Button
               type="button"
@@ -1087,16 +1087,29 @@ export function QuickCaptureApp({
               }
             }}
           />
-          <Button
-            type="button"
-            variant="ghost"
-            size="compact"
-            disabled={submitting || capturing}
-            onClick={handleAttachClick}
-          >
-            <DesktopIcon name="Paperclip" size={15} />
-            <span>Attach</span>
-          </Button>
+          {displayCapture ? (
+            // Beside Screenshot and Record there is room for the icon alone.
+            <IconButton
+              type="button"
+              label="Attach"
+              size="icon-compact"
+              disabled={submitting || capturing}
+              onClick={handleAttachClick}
+            >
+              <DesktopIcon name="Paperclip" size={15} />
+            </IconButton>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              disabled={submitting || capturing}
+              onClick={handleAttachClick}
+            >
+              <DesktopIcon name="Paperclip" size={15} />
+              <span>Attach</span>
+            </Button>
+          )}
         </div>
 
         <div className="qc-footer-right">

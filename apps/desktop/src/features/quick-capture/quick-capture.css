@@ -454,13 +454,8 @@ html.qc-window body {
   color: var(--icon-foreground);
 }
 
-/* Beside Screenshot and Record, Attach is its icon alone; the word stays its name. */
-.qc-footer-left[data-crowded] .ui-button:last-of-type span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+.qc-footer-left .ui-button[data-icon-action] {
+  padding: 0;
 }
 
 .qc-footer-left .ui-button:hover {
