@@ -231,6 +231,7 @@ pub(crate) async fn design_picture(
     screen: Option<String>,
     width: u32,
     dark: bool,
+    stored: Option<bool>,
 ) -> Result<DesignPicture, BridgeFailure> {
     if !cfg!(any(target_os = "macos", windows)) {
         return Ok(DesignPicture::Unavailable);
@@ -259,6 +260,10 @@ pub(crate) async fn design_picture(
         (Some(job), None) => job,
         (None, None) => return Ok(DesignPicture::Unavailable),
     };
+    // Walking past a version draws nothing: it is asked for again where you stop.
+    if stored == Some(true) {
+        return Ok(DesignPicture::Later);
+    }
     let (answer, drawn) = oneshot::channel();
     let start = {
         let mut queue = pictures.queue();

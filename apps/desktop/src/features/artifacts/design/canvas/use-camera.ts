@@ -62,6 +62,8 @@ export function useCamera(
   notes: PlacedNote[] = [],
   /** A change of page starts the view anew. */
   page = "",
+  /** Another saved version of the same Design keeps the view. */
+  version?: string,
 ) {
   const measured = size.width > 0 && size.height > 0;
   const [here, setHere] = useState<string | null>(null);
@@ -75,6 +77,8 @@ export function useCamera(
   const from = useRef<View | null>(null);
   const fitted = useRef(true);
   const flight = useRef(0);
+  /** The screen you were at that another version did not have. */
+  const missed = useRef<string | null>(null);
   const scene = useRef({ screens, titles, size, panel, notes });
   useLayoutEffect(() => {
     scene.current = { screens, titles, size, panel, notes };
@@ -118,6 +122,7 @@ export function useCamera(
   const move = useCallback(
     (view: View) => {
       flight.current += 1;
+      missed.current = null;
       const { screens, size } = scene.current;
       put(view, located(view, screens, size));
     },
@@ -127,6 +132,7 @@ export function useCamera(
   const fly = useCallback(
     (to: View, here: string | null, glide = true) => {
       const run = ++flight.current;
+      missed.current = null;
       const begin = current.current?.view;
       if (!glide || !begin || calm()) return put(to, here);
       const ease = springEase();
@@ -218,10 +224,43 @@ export function useCamera(
   const sized = useRef("");
   const shownPage = useRef(page);
   const laid = screens.map((each) => each.id).join("\n");
+  const drawn = useRef({ version, screens });
   useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = { version, screens };
     if (!measured) return;
     const key = `${size.width}x${size.height}`;
     const now = current.current;
+    if (now && before.version !== version && shownPage.current === page) {
+      sized.current = key;
+      // Where each version put its screens may differ: hold on to the one in
+      // front of you, so that it does not move on the glass.
+      const { view } = now;
+      const middle = (size.width / 2 - view.x) / view.z;
+      const center = (each: PlacedScreen) => each.x + each.width / 2;
+      const at = new Map(screens.map((each) => [each.id, each]));
+      const held = before.screens
+        .filter((each) => at.has(each.id))
+        .sort(
+          (a, b) =>
+            Number(b.id === now.here) - Number(a.id === now.here) ||
+            Math.abs(center(a) - middle) - Math.abs(center(b) - middle),
+        )[0];
+      const to = held && at.get(held.id)!;
+      const kept = to
+        ? {
+            x: view.x + (held.x - to.x) * view.z,
+            y: view.y + (held.y - to.y) * view.z,
+            z: view.z,
+          }
+        : view;
+      const wanted = now.here ?? missed.current;
+      const here = wanted && at.has(wanted) ? wanted : null;
+      flight.current += 1;
+      put(kept, here);
+      missed.current = here ? null : wanted;
+      return;
+    }
     if (!now || shownPage.current !== page) {
       shownPage.current = page;
       from.current = null;
@@ -242,6 +281,8 @@ export function useCamera(
     panel,
     laid,
     page,
+    version,
+    screens,
     start,
     openScreen,
     fit,

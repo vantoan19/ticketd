@@ -25,6 +25,8 @@ export type DesignPictureRequest = {
   /** The width of the picture in pixels. */
   width: number;
   dark: boolean;
+  /** Answer with what is already drawn, and draw nothing. */
+  stored?: boolean;
 };
 
 /**

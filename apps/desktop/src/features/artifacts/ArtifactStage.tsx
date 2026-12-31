@@ -68,7 +68,8 @@ export function ArtifactStage(
         <MissingFilesNotice missing={missing} files={files} />
       )}
       <OpenedStage
-        key={`${view.id}~${view.version_id}~${lacking}${place}`}
+        // A Design walks through its versions on one canvas.
+        key={`${view.id}~${design ? "" : view.version_id}~${lacking}${place}`}
         {...props}
       />
     </>

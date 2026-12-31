@@ -1,12 +1,18 @@
-import { useContext, useEffect, useMemo, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { FailureState } from "@/components/ui/failure-alert";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { PreviewDiscussionContext } from "../preview-discussion";
 import { DesignBoard } from "./canvas/DesignBoard";
 import { CommentsContext } from "./comments/context";
-import { COMMENT_SLOTS } from "./comments/slots";
 import { useCanvasComments } from "./comments/use-canvas-comments";
 import { useDesignPreview } from "./use-design";
+import { DESIGN_SLOTS, PLAIN_SLOTS } from "./versions/slots";
 import "./canvas/canvas.css";
 import "./comments/comments.css";
 
@@ -34,6 +40,18 @@ export type DesignViewerProps = {
   old?: boolean;
 };
 
+/** Longer without another version, and the one shown is the one wanted. */
+const REST_MS = 250;
+
+function useSettled<T>(value: T, after: number) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), after);
+    return () => clearTimeout(timer);
+  }, [value, after]);
+  return settled;
+}
+
 /** A Design's screens, states and flows over the preview of one version. */
 export function DesignViewer({
   artifactId,
@@ -50,20 +68,25 @@ export function DesignViewer({
   old = false,
 }: DesignViewerProps) {
   const discussion = useContext(PreviewDiscussionContext);
-  const { preview, retry } = useDesignPreview(artifactId, versionId);
+  // Walking the versions passes many of them; only where you stop is loaded.
+  const settled = useSettled(versionId, REST_MS);
+  const { preview, retry } = useDesignPreview(artifactId, versionId, settled);
   const ready =
     preview.state !== "loading" &&
     preview.state !== "failed" &&
     preview.status.status === "ready";
   const onFacts = discussion?.onFacts;
+  // The version on the canvas; the one asked for may still be read.
+  const drawn = "versionId" in preview ? preview.versionId : versionId;
+  const stored = drawn !== settled;
   // One object for one version: every screen draws again when it changes.
   const pictures = useMemo(
-    () => ({ artifactId, versionId }),
-    [artifactId, versionId],
+    () => ({ artifactId, versionId: drawn, stored }),
+    [artifactId, drawn, stored],
   );
   const comments = useCanvasComments({
     artifactId,
-    versionId,
+    versionId: drawn,
     member,
     design:
       preview.state === "loading" || preview.state === "failed"
@@ -74,6 +97,9 @@ export function DesignViewer({
     marks: discussion?.marks,
     old,
   });
+  // A box opened on one version does not follow to another.
+  const { close } = comments.context;
+  useEffect(() => close, [close, drawn]);
   useEffect(() => {
     if (ready && member)
       onFacts?.({ member, picture: false, places: null, exact: "design" });
@@ -95,7 +121,10 @@ export function DesignViewer({
     return <>{fallback}</>;
   const board = (
     <DesignBoard
-      key={`${artifactId}/${versionId}`}
+      // The canvas keeps its place from one version to the next.
+      key={artifactId}
+      version={drawn}
+      old={old}
       design={status.design}
       session={session}
       pictures={pictures}
@@ -107,7 +136,7 @@ export function DesignViewer({
       page={page}
       onPage={onPage}
       marks={comments.marks}
-      slots={comments.marks ? COMMENT_SLOTS : undefined}
+      slots={comments.marks ? DESIGN_SLOTS : PLAIN_SLOTS}
     />
   );
   return (

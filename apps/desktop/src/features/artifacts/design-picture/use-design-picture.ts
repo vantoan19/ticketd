@@ -25,7 +25,7 @@ const useDark = () =>
  * is one; `unavailable` says there never will be, so something else should stand.
  */
 export function useDesignPicture(
-  of: { artifactId: string; versionId: string } | null,
+  of: { artifactId: string; versionId: string; stored?: boolean } | null,
   {
     screen = null,
     width,
@@ -43,7 +43,8 @@ export function useDesignPicture(
     of ? { ...of, screen, width, dark } : skip,
     { discardWhenUnused },
   );
-  const later = picture.value?.status === "later";
+  // Who asks only for what is drawn does not wait for the rest.
+  const later = picture.value?.status === "later" && !of?.stored;
   const [asked, setAsked] = useState(0);
   const retry = picture.retry;
   useEffect(() => {
@@ -58,6 +59,8 @@ export function useDesignPicture(
     return () => clearTimeout(timer);
   }, [later, asked, retry]);
   return {
+    /** Answered that there is none. */
+    missing: !!picture.value && picture.value.status !== "ready",
     url: picture.value?.status === "ready" ? picture.value.url : null,
     unavailable:
       picture.value?.status === "unavailable" ||

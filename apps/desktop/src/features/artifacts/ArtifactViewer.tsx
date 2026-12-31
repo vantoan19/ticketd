@@ -20,6 +20,8 @@ import { MemberFile } from "./MemberFile";
 import { comparedFile, comparisonStart } from "./compare/compare-model";
 import type { ViewerPlace } from "./viewer-place";
 import { CanvasHeaderContext } from "./design/canvas/header";
+import { TimeLineContext } from "./design/versions/context";
+import type { useTimeLine } from "./design/versions/use-time-line";
 import { useCanvasHeader } from "./design/canvas/use-header";
 import { EarlierVersion } from "./history/EarlierVersion";
 import type { HistoryDialog } from "./history/HistoryDialogs";
@@ -45,8 +47,11 @@ export function ArtifactViewer({
   onFavorite,
   onRestored,
   attempt,
+  timeLine,
 }: {
   view: ArtifactView;
+  /** A Design's versions, opened from the version in the path. */
+  timeLine: ReturnType<typeof useTimeLine>;
   /** The File shown instead of the viewer, by name. */
   member: string | null;
   /** The slide or range to open at, from a link. */
@@ -199,8 +204,8 @@ export function ArtifactViewer({
       >
         <VersionButton
           view={view}
-          open={history}
-          onToggle={onHistory}
+          open={history || timeLine.open}
+          onToggle={design && !attempt ? timeLine.toggle : onHistory}
           writing={attempt?.number}
         />
         {design && canvas.path}
@@ -215,7 +220,7 @@ export function ArtifactViewer({
           {view.archived && (
             <ArchivedStrip view={view} onRestored={onRestored} />
           )}
-          {!attempt && (
+          {!attempt && !timeLine.line && (
             <EarlierVersion
               view={view}
               narrow={narrow}
@@ -235,12 +240,15 @@ export function ArtifactViewer({
               />
             ) : (
               <div className="artifact-stage">
-                <ArtifactStage
-                  view={view}
-                  expanded={expanded}
-                  entry={entry}
-                  onBack={onBack}
-                />
+                <TimeLineContext.Provider value={timeLine.control}>
+                  <ArtifactStage
+                    view={view}
+                    expanded={expanded}
+                    entry={entry}
+                    onBack={onBack}
+                  />
+                </TimeLineContext.Provider>
+                {timeLine.line}
               </div>
             )}
           </CanvasHeaderContext.Provider>

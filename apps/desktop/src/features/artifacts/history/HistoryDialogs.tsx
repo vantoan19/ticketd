@@ -241,6 +241,8 @@ export function HistoryDialogs({
   onClose: () => void;
 }) {
   const versions = useRead(artifactVersionsRead, view.id);
+  // What was current when the person chose: a later save refuses the restore.
+  const [expected] = useState(view.current_version_id);
   if (dialog.kind === "cleanup")
     return (
       <CleanupDialog
@@ -298,7 +300,7 @@ export function HistoryDialogs({
             request,
             view.id,
             version.id,
-            view.current_version_id,
+            expected,
           )
         }
         onDone={done(null)}
