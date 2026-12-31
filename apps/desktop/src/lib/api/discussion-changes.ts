@@ -38,6 +38,11 @@ const changeSchema = lazySchema(() =>
         state: z.literal("artifact_stale"),
         draft_version_id: z.string(),
       }),
+      z.object({
+        state: z.literal("artifact_waiting"),
+        attempt_id: z.string(),
+        number: z.number(),
+      }),
       z.object({ state: z.literal("unverifiable"), reason: z.string() }),
     ]),
   }),

@@ -98,6 +98,13 @@ export function ArtifactThread({
           </Button>
         </div>
       );
+    if (check.state === "artifact_waiting")
+      return (
+        <p key={request.id} className="artifact-result-note">
+          A newer version came first. v{check.number} is kept as unfinished
+          work: choose Save again on it.
+        </p>
+      );
     if (check.state === "unchanged" && !running(request.state))
       return (
         <p key={request.id} className="artifact-result-note">
