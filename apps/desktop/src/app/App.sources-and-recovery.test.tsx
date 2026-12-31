@@ -404,6 +404,12 @@ test("setting up the source from a project pre-fills discovery and resumes backf
   expect(
     bridge.invoke.mock.calls.some(([command]) => command === "connect_source"),
   ).toBe(false);
+  expect(
+    sidebar
+      .getByText(project.name)
+      .closest("button")
+      ?.getAttribute("aria-current"),
+  ).toBe("page");
 
   archived = true;
   await screen.findByRole("button", { name: "All tickets", current: "page" });
