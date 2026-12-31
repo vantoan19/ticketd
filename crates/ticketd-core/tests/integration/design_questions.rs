@@ -5,9 +5,8 @@
 use std::fs;
 
 use ticketd_core::{
-    ChatObservation, ChatSubmissionIntent, ChatTurnState, DesignAnswer, DesignAsked,
-    DesignChanges, DesignCommand, DesignPartFound, DesignQuestion, DiscussionSource, Error,
-    FileLocator,
+    ChatObservation, ChatSubmissionIntent, ChatTurnState, DesignAnswer, DesignAsked, DesignChanges,
+    DesignCommand, DesignPartFound, DesignQuestion, DiscussionSource, Error, FileLocator,
 };
 
 use super::design_messages::{Sent, sent};

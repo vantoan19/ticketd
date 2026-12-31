@@ -2,8 +2,8 @@
 //! work is saved. The turn does not wait for the answer.
 
 use super::*;
-use crate::design_questions;
 use crate::DesignDestination;
+use crate::design_questions;
 use crate::discussions::REGION_SCALE;
 
 /// Where a question about a whole screen stands: by its top right corner.
@@ -241,8 +241,7 @@ impl Workspace {
             check()?;
             workspace.may_ask(&artifact_id, caller)?;
             let conn = &workspace.connection;
-            if let Some(open) =
-                design_questions::open_of_chat(conn, &caller.chat_id, &artifact_id)?
+            if let Some(open) = design_questions::open_of_chat(conn, &caller.chat_id, &artifact_id)?
             {
                 return Err(invalid(format!(
                     "you already asked “{}” (comment {}). Ask one question at a time: the next \
@@ -259,13 +258,7 @@ impl Workspace {
                 &body,
                 &name,
             )?;
-            design_questions::asked(
-                conn,
-                &id,
-                &artifact_id,
-                &caller.chat_id,
-                sent_to.as_deref(),
-            )?;
+            design_questions::asked(conn, &id, &artifact_id, &caller.chat_id, sent_to.as_deref())?;
             let asked = DesignAsked {
                 artifact_id: artifact_id.clone(),
                 comment: id,
@@ -353,7 +346,10 @@ mod tests {
         );
         assert_eq!(found("Total"), None);
         assert_eq!(found("Basket"), None);
-        assert_eq!(found("pay").map(|part| part.selector), Some("h1".to_owned()));
+        assert_eq!(
+            found("pay").map(|part| part.selector),
+            Some("h1".to_owned())
+        );
         assert_eq!(design_part("not a list", "Pay", (390, 800)), None);
     }
 }

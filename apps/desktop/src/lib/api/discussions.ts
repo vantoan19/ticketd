@@ -123,7 +123,7 @@ export const fileLocatorSchema = lazySchema(() =>
   ]),
 );
 
-const fileRevisionSchema = lazySchema(() =>
+export const fileRevisionSchema = lazySchema(() =>
   z.object({
     revision_id: z.string().nullable(),
     payload_id: z.string().nullable(),

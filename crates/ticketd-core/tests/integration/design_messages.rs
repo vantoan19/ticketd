@@ -469,7 +469,11 @@ impl Sent {
         self.desk.workspace.publish_agent_answers().unwrap();
     }
 
-    pub(crate) fn command(&mut self, turn: &str, command: DesignCommand) -> Result<DesignAnswer, Error> {
+    pub(crate) fn command(
+        &mut self,
+        turn: &str,
+        command: DesignCommand,
+    ) -> Result<DesignAnswer, Error> {
         let caller = AppCaller {
             chat_id: self.desk.chat.clone(),
             turn_id: Some(turn.into()),

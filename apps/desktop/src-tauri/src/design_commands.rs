@@ -27,12 +27,7 @@ pub(crate) fn part(open_workspace: OpenWorkspaceFn, looker: Looker) -> AppPart {
                     ..
                 }) => {
                     looker
-                        .find_part(
-                            open_workspace.clone(),
-                            design.clone(),
-                            screen.clone(),
-                            part,
-                        )
+                        .find_part(open_workspace.clone(), design.clone(), screen.clone(), part)
                         .await
                 }
                 _ => None,
@@ -46,7 +41,7 @@ pub(crate) fn part(open_workspace: OpenWorkspaceFn, looker: Looker) -> AppPart {
             match tokio::task::spawn_blocking(move || {
                 process(open_workspace, caller, command, found)
             })
-                .await
+            .await
             {
                 Ok(reply) => reply,
                 Err(_) => AppReply::error("internal_error", "Could not process the Design."),
@@ -88,9 +83,7 @@ fn process(
                 &scratchpad,
                 &check,
             )?),
-            command => {
-                workspace.design_command(command, &caller.caller(), &scratchpad, &check)?
-            }
+            command => workspace.design_command(command, &caller.caller(), &scratchpad, &check)?,
         };
         Ok(serde_json::to_value(answer)?)
     };

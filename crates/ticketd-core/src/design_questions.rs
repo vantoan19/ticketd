@@ -107,6 +107,8 @@ pub(crate) fn read(body: &str) -> (String, Vec<String>) {
 pub struct DesignQuestion {
     pub discussion_id: String,
     pub artifact_id: String,
+    /// The Design's title.
+    pub title: String,
     pub question: String,
     pub answers: Vec<String>,
     /// The Agent's name.
@@ -123,9 +125,10 @@ pub struct DesignQuestion {
 }
 
 const QUESTIONS: &str = "SELECT d.id, d.source_id, e.body, e.editing_agent, e.created_at,
-        d.resolved_at IS NULL, f.pinned, c.id, q.sent_to, q.generation
+        d.resolved_at IS NULL, f.pinned, c.id, q.sent_to, q.generation, a.title
     FROM discussion_entries e
     JOIN discussions d ON d.id = e.discussion_id AND d.source_kind = 'artifact'
+    JOIN artifacts a ON a.id = d.source_id AND a.type = 'design'
     LEFT JOIN discussion_file_anchors f ON f.discussion_id = d.id
     LEFT JOIN design_questions q ON q.discussion_id = d.id
     LEFT JOIN chats c ON c.id = q.chat_id AND NOT c.trashed
@@ -139,8 +142,9 @@ fn questions(
     params: &[&dyn rusqlite::ToSql],
 ) -> Result<Vec<DesignQuestion>, Error> {
     let generation = workspace_generation(conn)?;
-    let mut statement =
-        conn.prepare_cached(&format!("{QUESTIONS} AND {filter} ORDER BY e.created_at, e.id"))?;
+    let mut statement = conn.prepare_cached(&format!(
+        "{QUESTIONS} AND {filter} ORDER BY e.created_at, e.id"
+    ))?;
     let mut rows = statement.query(params)?;
     let mut found = Vec::new();
     while let Some(row) = rows.next()? {
@@ -149,11 +153,7 @@ fn questions(
         // A Chat that came back from a backup is not the one that asked.
         let here = row.get::<_, Option<String>>(9)?.as_deref() == Some(generation.as_str());
         let chat_id: Option<String> = row.get::<_, Option<String>>(7)?.filter(|_| here);
-        let agent_id = if chat_id.is_some() {
-            row.get(8)?
-        } else {
-            None
-        };
+        let agent_id = if chat_id.is_some() { row.get(8)? } else { None };
         found.push(DesignQuestion {
             discussion_id: row.get(0)?,
             artifact_id: row.get(1)?,
@@ -165,6 +165,7 @@ fn questions(
             pinned: pinned.map(|text| serde_json::from_str(&text)).transpose()?,
             chat_id,
             agent_id,
+            title: row.get(10)?,
         });
     }
     Ok(found)
@@ -234,11 +235,33 @@ pub(crate) fn chat_is_about(
 }
 
 impl Workspace {
+    /// The questions that wait for the person, on any Design whose File is still there,
+    /// oldest first. A question that arrived through sync is one of them.
+    pub fn open_design_questions(&self) -> Result<Vec<DesignQuestion>, Error> {
+        self.read(|workspace| {
+            let mut found = questions(&workspace.connection, "d.resolved_at IS NULL", &[])?;
+            found.retain(|question| !workspace.asks_about_a_removed_file(question));
+            Ok(found)
+        })
+    }
+
+    fn asks_about_a_removed_file(&self, question: &DesignQuestion) -> bool {
+        let Some(spot) = question.pinned.as_ref().and_then(|p| p.artifact.as_ref()) else {
+            return false;
+        };
+        self.artifact(&question.artifact_id, Some(&spot.version_id))
+            .is_ok_and(|artifact| {
+                artifact
+                    .version
+                    .members
+                    .iter()
+                    .any(|member| member.name == spot.member && self.file_removed(&member.file_id))
+            })
+    }
+
     /// The questions Agents asked about a Design, oldest first.
     pub fn design_questions(&self, artifact_id: &str) -> Result<Vec<DesignQuestion>, Error> {
-        self.read(|workspace| {
-            questions(&workspace.connection, "d.source_id = ?1", &[&artifact_id])
-        })
+        self.read(|workspace| questions(&workspace.connection, "d.source_id = ?1", &[&artifact_id]))
     }
 }
 
@@ -292,7 +315,10 @@ mod tests {
             ("Which?", vec!["a", "b", "c", "d"]),
         ] {
             let answers: Vec<String> = answers.into_iter().map(str::to_owned).collect();
-            assert!(written(question, &answers).is_err(), "{question:?} {answers:?}");
+            assert!(
+                written(question, &answers).is_err(),
+                "{question:?} {answers:?}"
+            );
         }
     }
 }

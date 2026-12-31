@@ -8,15 +8,15 @@ use std::time::{Duration, Instant};
 
 use ticketd_chat_host::{CallerAdmission, caller_scratchpad};
 use ticketd_core::{
-    DesignPartFound, design_part,
     ArtifactAttemptHtmlSession, ArtifactHtmlSession, DesignCommand, DesignLook, DesignLookPages,
-    DesignLookScreen, DesignLooked, DesignSeen, DrawnPage, Error, Workspace, design_faults,
+    DesignLookScreen, DesignLooked, DesignPartFound, DesignSeen, DrawnPage, Error, Workspace,
+    design_faults, design_part,
 };
 use ticketd_webview_snapshot::{Looked, Missed, Shot};
 
-use crate::html_preview::ANCHOR;
 use crate::command_dispatch::blocking;
 use crate::design_pictures::address;
+use crate::html_preview::ANCHOR;
 use crate::html_preview::{PreviewHost, PreviewSession};
 use crate::terminal::registry::OpenWorkspaceFn;
 

@@ -10,7 +10,6 @@ use std::{collections::BTreeMap, path::Path};
 use super::working_copy::copy_folder;
 
 mod ask;
-pub use ask::{DesignAsked, DesignPartFound, DesignPartPage, design_part};
 use super::*;
 use crate::app_channel::AppCaller;
 use crate::chats::addressing::ParticipantKey;
@@ -18,6 +17,7 @@ use crate::design_messages::{self, Sent};
 use crate::discussions::revisions::{self, Request};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::{FileLocator, artifacts};
+pub use ask::{DesignAsked, DesignPartFound, DesignPartPage, design_part};
 
 /// The failure kind of a save that met a newer current version.
 const NEWER_VERSION: &str = "newer_version";

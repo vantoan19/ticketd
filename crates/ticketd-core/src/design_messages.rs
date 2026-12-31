@@ -9,9 +9,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::DesignQuestion;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
-use crate::DesignQuestion;
 
 use crate::chats::addressing::{ParticipantKey, SettledStatus, settled_statuses, turns_answering};
 use crate::chats::journal::workspace_generation;
@@ -866,10 +866,9 @@ impl Workspace {
                 Some(serde_json::to_string(&self.looked(changes)?)?),
             ),
             None => match &answered {
-                Some((question, words)) => (
-                    vec![(question.discussion_id.clone(), words.clone())],
-                    None,
-                ),
+                Some((question, words)) => {
+                    (vec![(question.discussion_id.clone(), words.clone())], None)
+                }
                 None => (self.design_changes_comments(changes)?, None),
             },
         };

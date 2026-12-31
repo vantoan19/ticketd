@@ -645,6 +645,8 @@ The place in a location is its `locator`, named by `kind`: `whole`, `image_regio
 
 A comment or reply starts with the line `<!-- ticketd:comment -->`, then a header and the comment's Markdown: `id`, `parent` (the GUID of the comment in this file that it answers), `kind` (left out for a comment), `created_at`, `updated_at` and `agent`.
 
+The `kind` `question` marks an Agent's design question: the first entry of a Discussion on a Design, with `agent`. Everything a person reads is in its Markdown: the question as one line, then, after an empty line, the ready answers as a list numbered from `1.` with at most three items. The kind is free text and the format number did not change for it: a ticketd that does not know it keeps the entry as it is and shows the question and the list. An answer is one more entry, and resolves the Discussion.
+
 An outcome, what the conclusion became, starts with `<!-- ticketd:outcome -->`, then a header and, when there was one, the passage it was drawn from: `id` (a GUID made from `action`), `action` (what the outcome is recorded under), `kind` (`ticket`, `document`, `implementation` or `artifact`), `target` (the ticket, Document or Artifact GUID, or the name of the folder an implementation was seen in, never its path), `created_at`, `agent`, `revision` and `partial`. For an `artifact` outcome, the result of a revision request, `revision` is the version GUID and is absent when no new version was created; the request and its right to publish stay on the computer that made it. A target that has not arrived is shown as not here yet.
 
 Comments and outcomes added on different desktops are all kept, oldest first, and no file removes one by leaving it out. Two different values under one `id` go to Needs review.
