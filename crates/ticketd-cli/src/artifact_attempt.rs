@@ -141,7 +141,7 @@ pub fn run(
                     artifact_type: artifact_type.map(Into::into).unwrap_or_default(),
                 },
             };
-            serde_json::to_string(&workspace.start_artifact_attempt(
+            let attempt = workspace.start_artifact_attempt(
                 &request_or_new(request_id),
                 NewArtifactAttempt {
                     target,
@@ -152,7 +152,20 @@ pub fn run(
                     note,
                     agent,
                 },
-            )?)?
+            )?;
+            // A screen left out of the list is not planned: say so before it is written.
+            let left_out = workspace
+                .artifact_attempt(&attempt.id)?
+                .design
+                .map(|design| design.omitted)
+                .unwrap_or_default();
+            if left_out.is_empty() {
+                serde_json::to_string(&attempt)?
+            } else {
+                let mut value = serde_json::to_value(&attempt)?;
+                value["design_left_out"] = serde_json::to_value(left_out)?;
+                value.to_string()
+            }
         }
         AttemptCommand::Add {
             id,

@@ -3,8 +3,9 @@
 use std::{fs, path::Path};
 
 use ticketd_core::{
-    ARTIFACT_DESIGN_MEMBER, Artifact, ArtifactDesignStatus, ArtifactRevision, ArtifactSource,
-    ArtifactType, NewArtifact, NewArtifactMember, Workspace,
+    ARTIFACT_DESIGN_MEMBER, Artifact, ArtifactDesign, ArtifactDesignStatus, ArtifactRevision,
+    ArtifactSource, ArtifactType, DesignOmission, DesignPosition, NewArtifact, NewArtifactMember,
+    Workspace,
 };
 
 fn workspace() -> (tempfile::TempDir, Workspace) {
@@ -73,39 +74,327 @@ fn a_version_names_its_screens_states_and_flows() {
     assert_eq!(design.screens[0].destination.hash, "payment");
     assert_eq!(design.states[0].destination.file, "index.html");
     assert_eq!(design.flows[0].steps, ["payment", "declined"]);
-    assert_eq!(workspace.artifact_design_problem(&saved), None);
+    assert!(design.omitted.is_empty(), "{:?}", design.omitted);
+}
+
+/// What the version that holds `list` says about it.
+fn read_list(list: &str) -> ArtifactDesignStatus {
+    let (dir, mut workspace) = workspace();
+    let saved = save(
+        &mut workspace,
+        dir.path(),
+        "one",
+        &[("index.html", "<p>pay</p>"), (ARTIFACT_DESIGN_MEMBER, list)],
+    );
+    workspace.artifact_design_check(&saved)
+}
+
+fn ready(list: &str) -> ArtifactDesign {
+    match read_list(list) {
+        ArtifactDesignStatus::Ready { design } => design,
+        other => panic!("the list should be usable: {other:?}"),
+    }
+}
+
+/// A list of `bag` and `pay` with `rest` added to it.
+fn shop(rest: &str) -> String {
+    let screen = |id: &str| {
+        format!(
+            r#"{{"id":"{id}","title":"{id}","size":{{"width":390,"height":844}},"file":"index.html"}}"#
+        )
+    };
+    format!(
+        "{{\"screens\":[{},{}]{rest}}}",
+        screen("bag"),
+        screen("pay")
+    )
 }
 
 #[test]
-fn a_list_that_does_not_check_out_is_not_used_and_says_why() {
+fn a_list_that_cannot_be_read_or_has_no_usable_screen_is_not_used() {
     let cases = [
+        ("{".to_owned(), "not a list"),
+        (r#"{"screens":{}}"#.into(), "not a list"),
+        (r#"{"screens":[]}"#.into(), "names no screen"),
         (LIST.replace("\"index.html\"", "\"pay.html\""), "not a page"),
-        (
-            LIST.replace("\"steps\": [\"payment\", ", "\"steps\": [\"bag\", "),
-            "no screen or state",
-        ),
-        (
-            LIST.replace("\"id\": \"declined\"", "\"id\": \"payment\""),
-            "twice",
-        ),
-        (
-            LIST.replace("\"screen\": \"payment\"", "\"screen\": \"bag\""),
-            "not a screen",
-        ),
         (LIST.replace("648", "12"), "size outside"),
-        ("{".into(), "not a list"),
     ];
-    let (dir, mut workspace) = workspace();
-    for (index, (list, expected)) in cases.iter().enumerate() {
-        let saved = save(
-            &mut workspace,
-            dir.path(),
-            &format!("case-{index}"),
-            &[("index.html", "<p>pay</p>"), (ARTIFACT_DESIGN_MEMBER, list)],
-        );
-        let problem = workspace.artifact_design_problem(&saved).unwrap();
+    for (list, expected) in cases {
+        let ArtifactDesignStatus::Invalid { problem } = read_list(&list) else {
+            panic!("{list} should not be used");
+        };
         assert!(problem.contains(expected), "{problem}");
     }
+}
+
+#[test]
+fn one_bad_entry_leaves_out_only_itself_and_is_named() {
+    // What is added to a list of two screens, and the one thing said about it.
+    let cases: &[(&str, &str, &str, bool)] = &[
+        (
+            r#","states":[{"id":"bag","title":"Again","screen":"pay"}]"#,
+            "bag",
+            "which an earlier entry has",
+            true,
+        ),
+        (
+            r#","states":[{"id":"no","title":"Declined","screen":"card"}]"#,
+            "no",
+            "not a screen",
+            true,
+        ),
+        (r#","states":[7]"#, "State 1", "not an object", true),
+        (r#","states":7"#, "states", "not a list", true),
+        (
+            r#","flows":[{"id":"buy","title":"Buy","steps":["bag","card","pay"]}]"#,
+            "buy",
+            "'card', which is no screen or state",
+            false,
+        ),
+        (
+            r#","flows":[{"id":"buy","title":"Buy","steps":[]}]"#,
+            "buy",
+            "no steps",
+            true,
+        ),
+        (
+            r#","pages":[{"id":"shop"}]"#,
+            "shop",
+            "no one-line title",
+            true,
+        ),
+        (
+            r#","sections":[{"id":"s","title":"Buy"}]"#,
+            "s",
+            "neither screens nor a position",
+            true,
+        ),
+        (
+            r#","sections":[{"id":"s","title":"Buy","screens":["bag"],"page":"nowhere"}]"#,
+            "s",
+            "names a page",
+            false,
+        ),
+        (
+            r#","notes":[{"id":"n","text":"  "}]"#,
+            "n",
+            "has no text",
+            true,
+        ),
+        (
+            r#","notes":[{"id":"n","text":"Hi","width":90}]"#,
+            "n",
+            "width outside",
+            false,
+        ),
+        (
+            r#","notes":[{"id":"n","text":"Hi","section":"gone"}]"#,
+            "n",
+            "names a section",
+            false,
+        ),
+        (
+            r#","notes":[{"id":"n","text":"Hi","position":{"x":1.5,"y":0}}]"#,
+            "n",
+            "position",
+            false,
+        ),
+    ];
+    for (rest, entry, said, left_out) in cases {
+        let design = ready(&shop(rest));
+        assert_eq!(design.screens.len(), 2, "{rest}");
+        let [omission] = &design.omitted[..] else {
+            panic!("{rest}: {:?}", design.omitted);
+        };
+        assert_eq!(omission.entry, *entry, "{rest}");
+        assert!(omission.problem.contains(said), "{}", omission.problem);
+        assert_eq!(omission.left_out, *left_out, "{rest}");
+        assert!(!omission.fix.is_empty(), "{rest}");
+    }
+}
+
+#[test]
+fn what_follows_from_a_screen_that_is_left_out_is_not_named_again() {
+    let list = r#"{
+  "screens": [
+    {"id": "bag", "title": "Bag", "size": {"width": 390, "height": 844}, "file": "index.html"},
+    {"id": "declined", "title": "Card declined", "size": {"width": 390, "height": 844},
+     "file": "../declined.html"}
+  ],
+  "states": [{"id": "again", "title": "Again", "screen": "declined"}],
+  "sections": [{"id": "s", "title": "Buy", "screens": ["bag", "declined", "again"]}],
+  "flows": [{"id": "buy", "title": "Buy", "steps": ["bag", "declined", "again"]}]
+}"#;
+    let design = ready(list);
+    assert!(design.states.is_empty());
+    assert_eq!(design.sections[0].screens, ["bag"]);
+    assert_eq!(design.flows[0].steps, ["bag"]);
+    let [omission] = &design.omitted[..] else {
+        panic!("only the cause: {:?}", design.omitted);
+    };
+    let DesignOmission {
+        entry,
+        place,
+        name,
+        line,
+        problem,
+        ..
+    } = omission;
+    assert_eq!(
+        (entry.as_str(), *place, name.as_str(), *line),
+        ("declined", 2, "Card declined", 4)
+    );
+    assert!(problem.starts_with("Card declined points to '../declined.html'"));
+}
+
+#[test]
+fn pages_sections_notes_and_places_are_read_and_resolved() {
+    let design = ready(&shop(
+        r#",
+  "pages":[{"id":"shop","title":"Shop"},{"id":"trouble","title":"Trouble"}],
+  "sections":[{"id":"card","title":"Card","page":"trouble","screens":["pay"],"position":{"x":0,"y":-96}}],
+  "states":[{"id":"no","title":"Declined","screen":"pay","position":{"x":-100000,"y":100000}}],
+  "notes":[{"id":"n","text":"Test\nfirst.","section":"card"},{"id":"m","text":"Loose","width":800}],
+  "controls":[{"id":"later"}]"#,
+    ));
+    let pages: Vec<_> = design.screens.iter().map(|s| s.page.as_str()).collect();
+    // A screen takes the page of the section that lists it, else the first.
+    assert_eq!(pages, ["shop", "trouble"]);
+    assert_eq!(design.states[0].page, "shop");
+    assert_eq!(
+        design.states[0].position,
+        Some(DesignPosition {
+            x: -100_000,
+            y: 100_000
+        })
+    );
+    assert_eq!(
+        design.sections[0].position,
+        Some(DesignPosition { x: 0, y: -96 })
+    );
+    let notes: Vec<_> = design
+        .notes
+        .iter()
+        .map(|note| (note.page.as_str(), note.text.as_str(), note.width))
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            ("trouble", "Test\nfirst.", None),
+            ("shop", "Loose", Some(800))
+        ]
+    );
+    assert!(design.omitted.is_empty(), "{:?}", design.omitted);
+}
+
+#[test]
+fn what_is_over_a_limit_is_left_out_from_the_end_and_named_once() {
+    let many = |count: usize, entry: &dyn Fn(usize) -> String| {
+        (0..count).map(entry).collect::<Vec<_>>().join(",")
+    };
+    let screens = many(202, &|at| {
+        format!(
+            r#"{{"id":"s{at}","title":"S","size":{{"width":390,"height":844}},"file":"index.html"}}"#
+        )
+    });
+    let long = "a".repeat(2_001);
+    let design = ready(&format!(
+        r#"{{"screens":[{screens}],
+"states":[{{"id":"late","title":"Late","screen":"s201"}}],
+"flows":[{{"id":"all","title":"All","steps":[{}]}}],
+"notes":[{{"id":"n","text":"{long}"}}]}}"#,
+        many(101, &|_| "\"s0\"".into())
+    ));
+    assert_eq!(design.screens.len(), 200);
+    assert_eq!(design.flows[0].steps.len(), 100);
+    assert_eq!(design.notes[0].text.len(), 2_000);
+    let said: Vec<_> = design
+        .omitted
+        .iter()
+        .map(|omission| (omission.entry.as_str(), omission.left_out))
+        .collect();
+    assert_eq!(said, [("s200", true), ("n", false), ("all", false)]);
+}
+
+#[test]
+fn a_screen_whose_file_was_removed_is_named_and_the_others_stay() {
+    let (dir, mut workspace) = workspace();
+    let list = shop("").replacen("index.html", "bag.html", 1);
+    let saved = save(
+        &mut workspace,
+        dir.path(),
+        "one",
+        &[
+            ("index.html", "<p>pay</p>"),
+            ("bag.html", "<p>bag</p>"),
+            (ARTIFACT_DESIGN_MEMBER, &list),
+        ],
+    );
+    let bag = saved
+        .version
+        .members
+        .iter()
+        .find(|member| member.name == "bag.html")
+        .unwrap();
+    // A File that the current version holds cannot be removed.
+    let next = dir.path().join("later");
+    fs::create_dir(&next).unwrap();
+    fs::write(next.join("bag.html"), "<p>new bag</p>").unwrap();
+    workspace
+        .revise_artifact(
+            "two",
+            &saved.id,
+            ArtifactRevision {
+                expected_version_id: saved.version.id.clone(),
+                members: saved
+                    .version
+                    .members
+                    .iter()
+                    .map(|member| NewArtifactMember {
+                        name: Some(member.name.clone()),
+                        role: member.role.clone(),
+                        source: if member.name == "bag.html" {
+                            ArtifactSource::Path(next.join("bag.html"))
+                        } else {
+                            ArtifactSource::Path(dir.path().join(&member.name))
+                        },
+                    })
+                    .collect(),
+                primary: None,
+                agent: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    workspace
+        .release_artifact_versions(
+            "release",
+            &saved.id,
+            std::slice::from_ref(&saved.version.id),
+            None,
+        )
+        .unwrap();
+    workspace.quarantine_attachment(&bag.file_id).unwrap();
+
+    let ArtifactDesignStatus::Ready { design } = workspace
+        .artifact_design(&saved.id, Some(&saved.version.id))
+        .unwrap()
+    else {
+        panic!("the other screen is still there");
+    };
+    assert_eq!(design.screens.len(), 1);
+    assert_eq!(design.screens[0].id, "pay");
+    assert_eq!(
+        design.omitted[0].problem,
+        "bag cannot be shown: its File was removed."
+    );
+    // And it can still be shown: the preview holds the Files that are left.
+    let (_, session) = workspace
+        .open_artifact_html_preview(&saved.id, &saved.version.id)
+        .unwrap();
+    assert_eq!(session.read("index.html").unwrap().bytes, b"<p>pay</p>");
+    assert!(session.read("bag.html").is_err());
+    session.ensure_available(&workspace).unwrap();
 }
 
 #[test]
@@ -177,7 +466,9 @@ fn a_damaged_zip_is_named_by_its_file() {
         )
         .unwrap();
 
-    let problem = workspace.artifact_design_problem(&saved).unwrap();
+    let ArtifactDesignStatus::Invalid { problem } = workspace.artifact_design_check(&saved) else {
+        panic!("a damaged ZIP has no usable list");
+    };
     let refused = workspace
         .open_artifact_html_preview(&saved.id, &saved.version.id)
         .map(|_| ())

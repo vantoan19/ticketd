@@ -1113,7 +1113,7 @@ impl Workspace {
                         "{ARTIFACT_DESIGN_MEMBER} is larger than 256 KiB"
                     )));
                 }
-                Some(design::parse(&bytes, None)?)
+                Some(design::parse(&bytes, None, &Default::default())?)
             }
             (None, ArtifactType::Design) => {
                 return Err(invalid(format!(

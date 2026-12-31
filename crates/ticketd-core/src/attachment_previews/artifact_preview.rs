@@ -113,9 +113,10 @@ impl Workspace {
         id: &str,
         version_id: &str,
     ) -> Result<(AttachmentHtmlBundle, ArtifactHtmlSession), Error> {
-        let version = self.artifact(id, Some(version_id))?.version;
+        let artifact = self.artifact(id, Some(version_id))?;
+        let version = artifact.version;
         artifacts::release::ensure_retained(&self.connection, &version.id)?;
-        let (bundle, pages, members) = if let Some(member) = primary_archive(&version) {
+        let (bundle, pages, mut members) = if let Some(member) = primary_archive(&version) {
             let (path, file) = self.archive_snapshot(member)?;
             let (zip, pages) = LiveZipBundle::inspect(path, &file)
                 .map_err(|failure| named(member, &failure.message))?;
@@ -140,6 +141,12 @@ impl Workspace {
                 version.members.clone(),
             )
         };
+        // A Design shows the screens it still has; any other type needs all its Files.
+        if artifact.artifact_type == artifacts::ArtifactType::Design
+            && matches!(bundle, Bundle::Members)
+        {
+            members.retain(|member| !self.file_removed(&member.file_id));
+        }
         // Hashed before the writer lock is taken: a change in between turns a marker
         // or fails the record check below.
         let checked: Vec<_> = members

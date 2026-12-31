@@ -40,7 +40,8 @@ pub use attempts::{
 };
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
-    DesignScreen, DesignState,
+    DesignList, DesignNote, DesignOmission, DesignPage, DesignPosition, DesignScreen,
+    DesignSection, DesignState,
 };
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,

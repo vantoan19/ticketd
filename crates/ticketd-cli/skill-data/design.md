@@ -7,8 +7,7 @@ first: every screen, state and flow a person should be able to open.
 ## Before you draw
 
 1. **Continue or start.** `ticketd artifact find --query "card checkout" --type design`
-   names the Design to continue, if one exists. `ticketd skills get context` says
-   how to act on the answer.
+   names a Design to continue. `ticketd skills get context` says what to do.
 2. **Ask only what changes what you make**, such as who it is for or which
    device: at most three questions, once. Then decide the rest yourself and say
    what you assumed.
@@ -59,6 +58,13 @@ Work in your scratchpad folder, not in the Project.
   ],
   "flows": [
     { "id": "buy", "title": "Buy", "steps": ["cart", "pay", "pay-declined"] }
+  ],
+  "pages": [{ "id": "shop", "title": "Shop" }],
+  "sections": [
+    { "id": "checkout", "title": "Checkout", "screens": ["cart", "pay"] }
+  ],
+  "notes": [
+    { "id": "test", "text": "Try it with shoppers.", "section": "checkout" }
   ]
 }
 ```
@@ -72,13 +78,16 @@ Work in your scratchpad folder, not in the Project.
 - A flow lists screen and state IDs in the order a person walks them.
 - Several ideas are screens beside each other in **one** Design, each titled by
   its idea, not several Artifacts.
+- A large Design may use `pages`, `sections` (a titled row of screens and
+  states, in reading order) and plain-text `notes` in a `section`. Name a `page`
+  where the section's or the first one is wrong. A `position` such as
+  `{"x":0,"y":0}` fixes a top left corner; ticketd arranges the rest.
 
 ## The pages
 
 - **Self-contained.** The preview has no network: ship every style, script, font
   and image as a member or inline. Members link to each other by member name.
-- Fit the stated width without sideways scrolling. Give a long screen its real
-  height.
+- Fit the stated width; give a long screen its real height.
 - **Real words and data**, never filler text. One main action per screen, and a
   clear order of title, content and action.
 - Draw the states people forget: empty, loading, error, very long names, and
@@ -98,8 +107,8 @@ ticketd artifact save --title "Checkout" --type design \
   --note "Cart and payment, colors from the app's theme" --agent NAME
 ```
 
-Say in the note what look you used. When there are many screens and a person is
-waiting, hand them over one at a time instead, each with every file it needs:
+Say in the note what look you used. With many screens and a person waiting,
+hand them over one at a time instead, each with every file it needs:
 
 ```sh
 ticketd artifact attempt start --title "Checkout" --type design \
@@ -129,8 +138,8 @@ conflict, show the person both versions.
 ## Final check
 
 1. Every page you made is in the list, and every state opens from its address.
-2. The command that saved printed no `design_problem`. If it did, fix what it
-   names and save the next version.
+2. The command that saved printed no `design_problem` or `design_left_out`. If
+   it did, fix what it names and save the next version.
 3. `ticketd artifact check ARTIFACT_ID` prints `"complete":true`.
 
 ```sh
