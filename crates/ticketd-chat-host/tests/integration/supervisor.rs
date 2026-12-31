@@ -4929,6 +4929,44 @@ async fn resuming_the_queue_with_no_session_opens_one_and_sends_in_queue_order()
     assert_eq!(texts(f.wait_for_submissions(2).await), ["older", "old"]);
 }
 
+/// A message for a click outside the composer, such as handing a browser page back.
+#[tokio::test(start_paused = true)]
+async fn a_message_for_a_click_starts_a_turn_after_a_stop_and_never_joins_one() {
+    use ticketd_core::app_channel::CallerClaims;
+
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.queue("held").await;
+    f.host.stop(&f.chat.id).await.unwrap();
+    f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
+    let texts = |f: &Fixture| f.submits().into_iter().map(|s| s.text).collect::<Vec<_>>();
+    let click = async |text: &str| {
+        let person = f.host.from_person();
+        let sent = person.send(&f.chat.id, None, text, SendMode::Start);
+        let sent = sent.await.unwrap();
+        settle(&f.host).await;
+        sent
+    };
+
+    let started = click("click").await;
+    assert_eq!(texts(&f), ["first", "click"]);
+    assert_eq!(f.queued(), ["held"]);
+    let claims = CallerClaims {
+        chat_id: Some(f.chat.id.clone()),
+        ..Default::default()
+    };
+    let proof = f.fake.opens().last().unwrap().secret;
+    let caller = f.host.admit_caller(proof, &claims).unwrap();
+    let turn = caller.person_turn().await.unwrap();
+    assert_eq!(turn.message_id, Some(started.id));
+
+    // While that Turn runs, the next one waits: it doesn't steer.
+    let written = f.fake.written().len();
+    click("again").await;
+    assert_eq!(f.fake.written().len(), written);
+    assert_eq!(f.queued(), ["held", "again"]);
+}
+
 /// L6: a message sent while older input waits in a queue that is not paused goes after
 /// it, and the queue runs.
 #[tokio::test(start_paused = true)]

@@ -36,16 +36,28 @@ async fn turning_the_switch_on_fetches_the_browser_and_on_again_retries() {
     let mut state = install.state();
     let failed = |state: &InstallState| matches!(state, InstallState::Failed { .. });
 
-    browsers.turn(false).unwrap();
+    browsers.turn(false, async {}).await.unwrap();
     assert_eq!(*state.borrow(), InstallState::Missing);
 
     for _ in 0..2 {
         state.borrow_and_update();
-        browsers.turn(true).unwrap();
+        browsers.turn(true, async {}).await.unwrap();
         // A new attempt: the state has moved since the switch was turned.
         state.changed().await.unwrap();
         state.wait_for(failed).await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn off_pressed_while_on_still_waits_stays_off() {
+    let data = tempfile::tempdir().unwrap();
+    let browsers = browsers(data.path(), Source::Folder(data.path().to_owned()));
+    let off = async { browsers.turn(false, async {}).await.unwrap() };
+    browsers.turn(true, off).await.unwrap();
+    assert!(!browsers.sites.now().on);
+    // A later "on" counts again.
+    browsers.turn(true, async {}).await.unwrap();
+    assert!(browsers.sites.now().on);
 }
 
 #[test]

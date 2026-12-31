@@ -1948,7 +1948,7 @@ impl Supervisor {
         }
         let chat = self.chat_id.clone();
         let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
-        let auto = mode == SendMode::Auto;
+        let sends = mode != SendMode::Queue;
         let (receipt, linked, older) = self
             .write_user_input(move |core| {
                 let (receipt, linked) = if let Some(check) = admission {
@@ -1972,7 +1972,7 @@ impl Supervisor {
                 if let Some(note) = &input.note {
                     core.record_chat_message_note(&chat, &receipt.id, note)?;
                 }
-                let older = auto
+                let older = sends
                     && receipt.message.as_ref().is_some_and(|message| {
                         Self::older_input_waits(core, &chat, &message.id).unwrap_or(false)
                     });
@@ -1983,7 +1983,7 @@ impl Supervisor {
             self.refresh_context(ContextRefreshScope::LinkedInput);
         }
         self.continue_state.cancel();
-        if auto
+        if sends
             && self.stop_revision == stop_revision
             && runtime == self.runtime.as_ref().map(|runtime| runtime.generation)
             && let Some(message) = &receipt.message
@@ -1991,8 +1991,14 @@ impl Supervisor {
             self.discard_held_direct();
             // Use the turn that is live now. A loss during the write leaves
             // the input saved for explicit recovery.
-            let steers = self.can_steer_input(has_images) && !is_slash_command(&message.text);
-            self.schedule_saved(message, self.active.is_none() || steers, older);
+            let intent = match mode {
+                SendMode::Start => DirectSend::AfterTurn,
+                _ => DirectSend::Auto,
+            };
+            let steers = intent == DirectSend::Auto
+                && self.can_steer_input(has_images)
+                && !is_slash_command(&message.text);
+            self.schedule_saved(message, self.active.is_none() || steers, older, intent);
         }
         Ok(receipt)
     }
@@ -2077,7 +2083,13 @@ impl Supervisor {
         .await
     }
 
-    fn schedule_saved(&mut self, message: &ChatMessage, immediate: bool, older: bool) {
+    fn schedule_saved(
+        &mut self,
+        message: &ChatMessage,
+        immediate: bool,
+        older: bool,
+        intent: DirectSend,
+    ) {
         if immediate && self.can_schedule_saved(message) {
             if self.active.is_none() && older {
                 // Older input waits in a queue that is not paused: this goes after
@@ -2085,7 +2097,7 @@ impl Supervisor {
                 self.queue_start = Some(QueueStart::Person);
             } else {
                 let input = self.pending_input(message);
-                self.direct.push_back((input, DirectSend::Auto));
+                self.direct.push_back((input, intent));
             }
         }
     }

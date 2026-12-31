@@ -6319,8 +6319,8 @@ impl Chats {
         Ok(())
     }
 
-    /// Writes to one agent of a Chat for a person's click outside the composer. The message never joins a
-    /// running Turn: it waits and opens the next one. Returns its ID.
+    /// Writes to one agent of a Chat for a person's click outside the composer. The message opens a Turn, also
+    /// after a Stop, and never joins one that runs: then it waits. Returns its ID.
     pub async fn send_for_click(
         self: &Arc<Self>,
         chat_id: &str,
@@ -6346,7 +6346,7 @@ impl Chats {
                 chat_id,
                 &command_id,
                 text,
-                SendMode::Queue,
+                SendMode::Start,
                 Vec::new(),
                 Vec::new(),
             )

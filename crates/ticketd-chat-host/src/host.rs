@@ -222,6 +222,8 @@ pub enum SendMode {
     Auto,
     /// Save to the visible queue without steering.
     Queue,
+    /// Start a turn when none runs, also after a Stop; otherwise queue. Never steers.
+    Start,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

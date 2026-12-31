@@ -68,7 +68,7 @@ pub(crate) struct AgentBrowsers {
     /// Where the pinned programs come from. `None` when there is no browser for agents here.
     programs: Option<Source>,
     /// One turn of the switch at a time, so that a download follows the last one.
-    turning: Mutex<()>,
+    turning: Mutex<u64>,
 }
 
 /// An agent in the Turn that a person started.
@@ -195,7 +195,7 @@ pub(crate) fn start(app: &AppHandle) -> Result<Arc<AgentBrowsers>, tauri::Error>
     let sites = Sites::load(&data);
     let programs = programs(&data);
     follow_settings(app, sites.subscribe(), programs.clone());
-    follow_switch(programs.as_ref(), sites.now().on);
+    follow_switch(programs.as_ref(), sites.now().on, false);
     let browsers = Arc::new(AgentBrowsers {
         jobs: BrowserJobs::start(Setup {
             programs: programs.clone(),
@@ -243,13 +243,14 @@ fn programs(_data: &Path) -> Option<Source> {
 }
 
 /// Fetches what is missing while Browser Use is on, and stops a download when it is off. This is the
-/// only way to a download: nothing that an agent asks starts one.
-fn follow_switch(programs: Option<&Source>, on: bool) {
+/// only way to a download: nothing that an agent asks starts one. `clicked` is false at a start of the app,
+/// which leaves a browser that it can't read where it is.
+fn follow_switch(programs: Option<&Source>, on: bool, clicked: bool) {
     if let Some(Source::Install(install)) = programs {
-        if on {
-            install.fetch();
-        } else {
-            install.cancel();
+        match (on, clicked) {
+            (true, true) => install.fetch(),
+            (true, false) => install.resume(),
+            (false, _) => install.cancel(),
         }
     }
 }
@@ -456,10 +457,8 @@ async fn agent_browser_turn(
     browsers: State<'_, Arc<AgentBrowsers>>,
     on: bool,
 ) -> Result<AgentBrowserSettings, BridgeFailure> {
-    if on {
-        browsers.jobs.end_if_damaged().await;
-    }
-    browsers.turn(on).map_err(|error| {
+    let turned = browsers.turn(on, browsers.jobs.end_if_damaged()).await;
+    turned.map_err(|error| {
         tracing::warn!(%error, "could not save the agent browser settings");
         BridgeFailure::coded(
             "not_saved",
@@ -698,11 +697,26 @@ impl AgentBrowsers {
         AgentBrowserSettings::new(self.programs.as_ref(), &self.sites.now())
     }
 
-    fn turn(&self, on: bool) -> io::Result<()> {
-        let _turning = self.turning.lock().unwrap_or_else(PoisonError::into_inner);
+    /// "On" first runs `clear`, which ends the browsers of a damaged pair and can take a while. "Off" pressed
+    /// meanwhile wins.
+    async fn turn(&self, on: bool, clear: impl Future<Output = ()>) -> io::Result<()> {
+        let offs = *self.turning();
+        if on {
+            clear.await;
+        }
+        let mut turning = self.turning();
+        if !on {
+            *turning += 1;
+        } else if *turning != offs {
+            return Ok(());
+        }
         let saved = self.sites.turn(on);
-        follow_switch(self.programs.as_ref(), self.sites.now().on);
+        follow_switch(self.programs.as_ref(), self.sites.now().on, true);
         saved
+    }
+
+    fn turning(&self) -> std::sync::MutexGuard<'_, u64> {
+        self.turning.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn viewers(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, watch::Sender<u64>>> {
