@@ -1,19 +1,23 @@
 /**
  * The canvas itself: the screens, their section titles and the zoom button, and
  * what the wheel and the pointer do. Where the camera is belongs to `useCamera`.
+ * A move renders none of it: what follows the view watches the camera.
  * The screens never take the pointer's events for themselves, so Ctrl and wheel
  * zooms and a drag moves you wherever it starts.
  */
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
+  useSyncExternalStore,
   type MouseEvent,
   type PointerEvent,
 } from "react";
 import {
   ReactFlow,
+  useStore,
+  useStoreApi,
   ViewportPortal,
   type Node,
   type NodeProps,
@@ -26,7 +30,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MAX_ZOOM, MIN_ZOOM } from "./camera";
+import { MAX_ZOOM, MIN_ZOOM, type View } from "./camera";
 import {
   ROW_GAP,
   type PlacedNote,
@@ -36,6 +40,7 @@ import {
 import type { CanvasSlots } from "./canvas-context";
 import { ScreenNode, type ScreenData } from "./ScreenNode";
 import type { Camera } from "./use-camera";
+import { keepSize } from "./use-keep-size";
 import "@/features/whiteboards/whiteboards.css";
 
 /** A press that moves this far is a drag. */
@@ -46,16 +51,23 @@ const TINY = 0.064;
 /** The room a screen's number needs between two rows, on the glass. */
 const NUMBER_ROOM = 13;
 /**
- * How far the zoom runs before names and edges are sized again while it moves:
- * sizing them restyles every screen, which is too much for each frame.
+ * How far the zoom runs before edges are sized again while it moves: sizing them
+ * restyles every screen, which is too much for each frame. What must keep its
+ * exact size says so (`keepSize`).
  */
-const RESIZE = 2.5;
+const RESIZE = 1.25;
+/** A screen narrower than this has no room for its count beside its number. */
+const CRAMPED = 64;
 
 type TitleData = { title: string };
 type TitleNodeType = Node<TitleData, "title">;
 
 function TitleNode({ data }: NodeProps<TitleNodeType>) {
-  return <h3 className="design-section-title">{data.title}</h3>;
+  return (
+    <h3 className="design-section-title" data-keep-size="k">
+      {data.title}
+    </h3>
+  );
 }
 
 type NoteNodeType = Node<{ text: string }, "note">;
@@ -65,6 +77,7 @@ function NoteNode({ data }: NodeProps<NoteNodeType>) {
   return (
     <div
       className="design-note"
+      data-keep-size="k"
       role="note"
       aria-label={`Note: ${data.text}`}
       tabIndex={0}
@@ -74,6 +87,93 @@ function NoteNode({ data }: NodeProps<NoteNodeType>) {
   );
 }
 
+type CanvasNode = Node<ScreenData, "screen"> | TitleNodeType | NoteNodeType;
+
+const same = (a: object, b: object) =>
+  Object.keys(a).length === Object.keys(b).length &&
+  Object.entries(a).every(
+    ([key, value]) => (b as Record<string, unknown>)[key] === value,
+  );
+
+/** Each node stays the same object until something about it changes. */
+function useKeptNodes(nodes: CanvasNode[]) {
+  const [before] = useState(() => new Map<string, CanvasNode>());
+  const [list, setList] = useState<CanvasNode[]>([]);
+  const kept = nodes.map((node) => {
+    const old = before.get(node.id);
+    if (
+      old &&
+      old.width === node.width &&
+      old.height === node.height &&
+      same(old.position, node.position) &&
+      same(old.data, node.data)
+    )
+      return old;
+    before.set(node.id, node);
+    return node;
+  });
+  const changed =
+    kept.length !== list.length || kept.some((node, i) => node !== list[i]);
+  if (changed) setList(kept);
+  return changed ? kept : list;
+}
+
+/**
+ * Shows each view on the canvas element itself: the desk's dots, what is hidden
+ * from far away, and the sizes that are kept. Nothing is rendered for it.
+ */
+function painter(element: HTMLElement, screenWidth: number) {
+  let sized = 0;
+  let zoomed = 0;
+  return ({ x, y, z }: View, moving: boolean) => {
+    let dot = 24 * z;
+    while (dot < 16) dot *= 2;
+    while (dot > 34) dot /= 2;
+    const drawn = z * screenWidth;
+    element.toggleAttribute("data-small", drawn < SMALL);
+    element.toggleAttribute("data-cramped", drawn < CRAMPED);
+    // So far out that section titles would lie over the screens.
+    element.toggleAttribute("data-tiny", z < TINY);
+    element.toggleAttribute("data-packed", ROW_GAP * z < NUMBER_ROOM);
+    element.toggleAttribute("data-moving", moving);
+    element.dataset.zoom = String(Math.round(z * 100));
+    element.style.backgroundSize = `${dot}px ${dot}px`;
+    element.style.backgroundPosition = `${x}px ${y}px`;
+    if (!moving || z > sized * RESIZE || z * RESIZE < sized) {
+      sized = z;
+      element.style.setProperty("--k", String(1 / z));
+    }
+    if (z !== zoomed) {
+      zoomed = z;
+      keepSize(element, z);
+    }
+  };
+}
+
+/** Takes React Flow's viewport along, without rendering it. */
+function Follow({ watch }: { watch: Camera["watch"] }) {
+  const store = useStoreApi();
+  const panZoom = useStore((state) => state.panZoom);
+  useLayoutEffect(
+    () =>
+      watch(({ x, y, z }) => {
+        panZoom?.syncViewport({ x, y, zoom: z });
+        store.setState({ transform: [x, y, z] });
+      }),
+    [watch, panZoom, store],
+  );
+  return null;
+}
+
+function Percent({ camera }: { camera: Camera }) {
+  return useSyncExternalStore(
+    camera.watch,
+    () => `${Math.round((camera.viewNow()?.z ?? 1) * 100)}%`,
+  );
+}
+
+const NO_EDGES: never[] = [];
+const PRO = { hideAttribution: true };
 const SEEN = { pointerEvents: "all" } as const;
 const NODE_TYPES = { screen: ScreenNode, title: TitleNode, note: NoteNode };
 /** What a press on does not count as a press on the empty desk. */
@@ -101,7 +201,7 @@ export function CanvasSurface({
   const [panning, setPanning] = useState(false);
   const dragged = useRef(false);
   const pointer = useRef({ x: -1, y: -1 });
-  const { view, here } = camera;
+  const { rest, here, watch } = camera;
   const latest = useRef(camera);
   useEffect(() => {
     latest.current = camera;
@@ -185,6 +285,8 @@ export function CanvasSurface({
       return;
     }
     const target = event.target as Element;
+    // React bubbles a menu's clicks up to here, though it floats outside.
+    if (!event.currentTarget.contains(target)) return;
     if (target.closest("[data-float], .design-comment")) return;
     const id = target.closest("[data-screen]")?.getAttribute("data-screen");
     if (id) {
@@ -222,18 +324,8 @@ export function CanvasSurface({
         : "";
   };
 
-  const z = view?.z ?? 1;
-  let dot = 24 * z;
-  while (dot < 16) dot *= 2;
-  while (dot > 34) dot /= 2;
-  const small = z * (screens[0]?.width ?? 390) < SMALL;
-  const moving = camera.rest !== view;
-  const [sized, setSized] = useState(z);
-  if (sized !== z && (!moving || z > sized * RESIZE || z * RESIZE < sized))
-    setSized(z);
-
-  const nodes: (Node<ScreenData, "screen"> | TitleNodeType | NoteNodeType)[] =
-    view
+  const nodes = useKeptNodes(
+    rest
       ? [
           ...titles.map((title) => ({
             id: `title:${title.id}`,
@@ -263,41 +355,34 @@ export function CanvasSurface({
             style: SEEN,
           })),
         ]
-      : [];
+      : [],
+  );
+
+  const screenWidth = screens[0]?.width ?? 390;
+  useLayoutEffect(
+    () => watch(painter(root.current!, screenWidth)),
+    [watch, screenWidth],
+  );
 
   return (
     <div
       ref={root}
       className="design-canvas"
       data-open={here ? "" : undefined}
-      data-small={small ? "" : undefined}
-      // So far out that section titles would lie over the screens.
-      data-tiny={z < TINY ? "" : undefined}
-      data-packed={ROW_GAP * z < NUMBER_ROOM ? "" : undefined}
       data-space={onSpace ? "" : undefined}
       data-panning={panning ? "" : undefined}
-      data-moving={moving ? "" : undefined}
-      data-zoom={view ? Math.round(view.z * 100) : undefined}
-      style={
-        view
-          ? ({
-              "--k": 1 / sized,
-              backgroundSize: `${dot}px ${dot}px`,
-              backgroundPosition: `${view.x}px ${view.y}px`,
-            } as CSSProperties)
-          : undefined
-      }
       onPointerDown={press}
       onPointerMove={hover}
       onPointerLeave={() => light(null)}
       onClick={click}
     >
-      {view && (
+      {rest && (
         <ReactFlow
           nodes={nodes}
-          edges={[]}
+          edges={NO_EDGES}
           nodeTypes={NODE_TYPES}
-          viewport={{ x: view.x, y: view.y, zoom: view.z }}
+          // Only where it starts: `Follow` takes it from there.
+          defaultViewport={{ x: rest.x, y: rest.y, zoom: rest.z }}
           minZoom={MIN_ZOOM}
           maxZoom={MAX_ZOOM}
           panOnDrag={false}
@@ -315,19 +400,20 @@ export function CanvasSurface({
           panActivationKeyCode={null}
           zoomActivationKeyCode={null}
           disableKeyboardA11y
-          proOptions={{ hideAttribution: true }}
+          proOptions={PRO}
         >
+          <Follow watch={watch} />
           {slots.between && (
             <ViewportPortal>{slots.between(screens)}</ViewportPortal>
           )}
         </ReactFlow>
       )}
-      {view && (
+      {rest && (
         <div className="wb-float wb-zoom design-zoom" data-float="">
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <button type="button" className="wb-percent" aria-label="Zoom">
-                {Math.round(view.z * 100)}%
+                <Percent camera={camera} />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="start">
@@ -337,7 +423,9 @@ export function CanvasSurface({
               <DropdownMenuItem onSelect={() => camera.zoomBy(0.8)}>
                 Zoom out
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => camera.zoomBy(1 / view.z)}>
+              <DropdownMenuItem
+                onSelect={() => camera.zoomBy(1 / camera.viewNow()!.z)}
+              >
                 Real size
               </DropdownMenuItem>
               <DropdownMenuSeparator />

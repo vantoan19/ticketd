@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DesignBoard } from "./canvas/DesignBoard";
 import { DesignViewer } from "./DesignViewer";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -183,6 +184,76 @@ describe("a Design on its canvas", () => {
     expect(zoom()).toBe(all);
   });
 
+  it("stays at a screen when something is chosen in a menu", async () => {
+    backend();
+    render(viewer({ screen: "declined" }));
+    await screen.findByRole("button", { name: "Screens: Card declined" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Zoom" }), {
+      key: "Enter",
+    });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Zoom in" }));
+    expect(openScreens()).toEqual(["declined"]);
+  });
+
+  it("keeps a name's size while a zoom is still moving", async () => {
+    backend();
+    render(viewer());
+    await screen.findByRole("button", { name: "Screens: All screens" });
+    fireEvent.wheel(canvas(), { deltaY: -300, ctrlKey: true });
+    const name = canvas().querySelector<HTMLElement>(".design-screen-name")!;
+    expect(canvas().dataset.moving).toBe("");
+    expect((Number(name.style.scale) * zoom()) / 100).toBeCloseTo(1, 1);
+  });
+
+  it("moves the view without drawing the canvas or a screen again", async () => {
+    // Asked for again each time the canvas, or a screen's name, is drawn.
+    const between = vi.fn(() => null);
+    const besideName = vi.fn(() => null);
+    render(
+      <TestReads>
+        <DesignBoard
+          design={{
+            flows: [],
+            screens: design.screens.map((each) => ({
+              ...each,
+              page: "",
+              position: null,
+            })),
+            states: design.states.map((each) => ({
+              ...each,
+              page: "",
+              position: null,
+            })),
+            pages: [],
+            sections: [],
+            notes: [],
+            omitted: [],
+          }}
+          session={null}
+          pictures={null}
+          incomplete={false}
+          slots={{ between, besideName }}
+        />
+      </TestReads>,
+    );
+    await screen.findByRole("button", { name: "Bag" });
+    const viewport = () =>
+      document.querySelector<HTMLElement>(".react-flow__viewport")!.style
+        .transform;
+    const before = { zoom: zoom(), transform: viewport() };
+    between.mockClear();
+    besideName.mockClear();
+
+    fireEvent.wheel(canvas(), { deltaX: 40, deltaY: 30 });
+    fireEvent.wheel(canvas(), { deltaY: 100, ctrlKey: true });
+
+    expect(zoom()).toBeLessThan(before.zoom);
+    expect(viewport()).not.toBe(before.transform);
+    screen.getByText(`${zoom()}%`);
+    expect(between).not.toHaveBeenCalled();
+    expect(besideName).not.toHaveBeenCalled();
+  });
+
   it("opens at the screen a link names", async () => {
     backend();
     render(viewer({ screen: "declined" }));
@@ -236,6 +307,10 @@ describe("a Design on its canvas", () => {
     backend(many, { status: "unavailable" });
     render(viewer());
     await waitFor(() => expect(pages()).toHaveLength(4));
+    // A scroll bar would take room that the picture does not.
+    expect(
+      document.querySelector("iframe.design-page")?.getAttribute("scrolling"),
+    ).toBe("no");
   });
 
   it("searches a large Design and opens what was found", async () => {

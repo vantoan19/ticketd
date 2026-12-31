@@ -72,6 +72,9 @@ function LivePage({
       // A page on the canvas stays silent.
       allow="autoplay 'none'"
       referrerPolicy="no-referrer"
+      // Nobody scrolls a page here, and a scroll bar would take room that the
+      // picture does not, so the text would wrap anew as the page turns live.
+      scrolling="no"
       tabIndex={-1}
       aria-hidden="true"
       inert
@@ -110,6 +113,8 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
       <div
         className="design-screen-name"
         data-numbered={data.number ? "" : undefined}
+        data-counted={comments > 0 ? "" : undefined}
+        data-keep-size=""
       >
         {data.number && (
           <span className="design-screen-number" aria-hidden="true">
@@ -120,6 +125,9 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
           <b>{item.title}</b>
         </Tooltip>
         {canvas.slots.besideName?.(item.id)}
+      </div>
+      {/* Apart from the name, so that it stays at the corner in every frame. */}
+      <div className="design-screen-end" data-keep-size="">
         {comments > 0 && (
           <span
             className="design-screen-count"
@@ -181,7 +189,9 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
                 ) : (
                   <DesktopIcon name="Frame" />
                 )}
-                <span className="design-screen-words">{words(state)}</span>
+                <span className="design-screen-words" data-keep-size="">
+                  {words(state)}
+                </span>
               </>
             )}
           </span>
