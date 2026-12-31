@@ -1,6 +1,6 @@
 @import "../../components/ui/surface-roles/agents-agent-face.css";
 
-/* Saved Agents face badge and sidebar heading/row rules needed at startup. */
+/* Saved Agents face badge. */
 .agent-face {
   display: inline-grid;
   place-items: center;
@@ -54,20 +54,4 @@
   padding: 5px;
   border-radius: var(--radius-panel);
   font-size: 32px;
-}
-
-/* The sidebar's add button stands in the heading's 30px row. */
-.sidebar-heading [data-slot="button"] {
-  color: var(--icon-foreground);
-}
-
-/* In the sidebar the handle gives way to the name, as in the directory. */
-.sidebar-nav[aria-label="Personal Agents"] .sidebar-count {
-  flex: 0 1000 auto;
-  min-width: 0;
-}
-.sidebar-nav[aria-label="Personal Agents"] .sidebar-count > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }

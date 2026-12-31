@@ -13,7 +13,11 @@ import { App } from "@/app/App";
 import { preloadAllLazyViews } from "@/app/lazy-view";
 import type { FindFilter, Ticket } from "@/lib/api/client";
 import { deferred } from "@/lib/workspace-reads/test-support";
-import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import {
+  bridgeDefault,
+  sidebarCountsFixture,
+  unknownCommands,
+} from "@/test/bridge-defaults";
 import { compactFixture } from "@/test/ticket-row-fixtures";
 import { chooseFilter } from "@/test/filters";
 import { openMenu, openNewTicket } from "@/app/app-test-harness";
@@ -182,6 +186,7 @@ beforeEach(() => {
       },
     ) => {
       if (command === "workspace_change_token") return token;
+      if (command === "sidebar_counts") return sidebarCountsFixture(saved);
       if (command === "workspace_status_columns") {
         if (failStatusCatalog) throw new Error("Catalog unavailable");
         if (pendingCatalog) await pendingCatalog;

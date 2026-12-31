@@ -192,7 +192,7 @@ export function PlanWorkspaceShell({
           .join(",")
       : "";
 
-  const planState = usePlanView(planScope);
+  const planState = usePlanView(planScope, workspace.keepArchivedPlan);
   const filtersMenu = useFiltersMenu();
   const dependenciesOpen = planView === "dependencies";
   const overviewPlan = planView === "overview" ? scopedPlan : undefined;

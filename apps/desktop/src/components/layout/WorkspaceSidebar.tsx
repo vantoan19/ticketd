@@ -1,16 +1,19 @@
 import { Spinner } from "@/components/ui/spinner";
-import { m } from "motion/react";
-import { arrival, departure, rowTokens } from "@/components/ui/row-motion";
-import { ArrivingGroup } from "./ArrivingGroup";
 import { FoldingGroup } from "./FoldingGroup";
-import { useFoldedRows, useMoreBelow, useRecentFirst } from "./use-folded-rows";
+import { useMoreBelow } from "./use-folded-rows";
+import { orderSidebarList } from "./sidebar-list-order";
+import { SidebarList, SidebarRecordLabel } from "./SidebarList";
+import {
+  sidebarListRead,
+  type SidebarListRead,
+  type SidebarLists,
+} from "./use-sidebar-lists";
 import { useInboxBadge } from "@/features/tickets/use-inbox-attention";
 import { GROUPED_CONFLICTS, useSyncStatus } from "@/features/sync/sync-status";
 import {
   DesktopIcon,
   type DesktopIconName,
 } from "@/components/ui/desktop-icon";
-import { useVisited } from "@/hooks/use-visited";
 import { usePlanProgress } from "@/features/plans/plan-progress-read";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { PlanRing } from "@/features/plans/PlanProgress";
@@ -28,7 +31,7 @@ import {
 } from "@/components/ui/sidebar";
 import { useSidebar } from "@/components/ui/use-sidebar";
 import { formatCount } from "@/lib/format";
-import { CrossfadeText, Presence } from "@/components/ui/motion";
+import { CrossfadeText } from "@/components/ui/motion";
 import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -36,13 +39,12 @@ import type { Project } from "@/lib/api/client";
 import type { SidebarCounts } from "@/lib/api/counts";
 import {
   memo,
-  useContext,
+  useCallback,
   useId,
   useMemo,
   type ReactElement,
   type RefObject,
 } from "react";
-import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { setPreference, useSidebarFolded } from "@/lib/preferences";
 import { SidebarSettingsButton } from "@/components/layout/SidebarSettingsButton";
 import { SidebarSyncStatus } from "@/features/sync-status/SidebarSyncStatus";
@@ -50,7 +52,7 @@ import {
   useChatOverview,
   useChatRequests,
 } from "@/features/chats/chat-contexts";
-import { SidebarAgents } from "@/features/agents/SidebarAgents";
+import { SidebarAgents } from "./SidebarAgents";
 import type { AgentRoute } from "@/features/agents/route";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { lazyView } from "@/lib/lazy-view";
@@ -61,10 +63,7 @@ import type {
 } from "@/components/layout/SidebarMenus";
 import { inboxClient } from "@/lib/api/inbox";
 import { useInboxAction } from "@/features/tickets/use-inbox-action";
-import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
-
-const ProjectSidebarItem = m.create(SidebarMenuItem);
 
 /** The content pane, where the status line posts for the whole window. */
 const mainPane = {
@@ -95,7 +94,7 @@ function CollapsedGroupMenuFallback({
   manage: { label: string; current: boolean; onSelect: () => void };
 }) {
   const current = entries.find((entry) => entry.active);
-  const name = current ? `${label}, ${current.label}` : label;
+  const name = current ? `${label}, ${current.name}` : label;
   return (
     <SidebarMenuItem>
       <Tooltip content={name} side="right">
@@ -207,97 +206,40 @@ function GroupHeading({
 
 type GroupEntry = CollapsedGroupEntry;
 
-/** Keep visited rows alive so a resize or reorder cannot discard an open Plan dialog. */
-function PlanSidebarItem({
+function PlanSidebarButton({
   entry,
-  hidden,
   descriptionId,
 }: {
   entry: GroupEntry;
-  hidden: boolean;
   descriptionId: string;
 }) {
-  const visited = useVisited(!hidden);
-  if (!visited) return null;
   return (
-    <SidebarMenuItem hidden={hidden}>
-      <PlanRowMenu
-        plan={{
-          id: entry.key,
-          name: entry.label,
-          archived: false,
-        }}
-        selected={entry.active}
-        onOpen={entry.onSelect}
-      >
-        <SidebarMenuButton
-          isActive={entry.active}
-          aria-label={entry.label}
-          aria-describedby={entry.count ? descriptionId : undefined}
-          onClick={entry.onSelect}
-        >
-          {entry.icon}{" "}
-          <Tooltip content={entry.label} overflowOnly>
-            <span className="sidebar-label">{entry.label}</span>
-          </Tooltip>
-          {entry.count && (
-            <>
-              <span className="sidebar-count" aria-hidden="true">
-                {!!entry.reviewCount && <StatusDot tone="attention" size={6} />}
-                {entry.count}
-              </span>
-              <span id={descriptionId} hidden>
-                {entry.reviewCount ? `${entry.reviewCount} in review · ` : ""}
-                {entry.count} completed
-              </span>
-            </>
-          )}
-        </SidebarMenuButton>
-      </PlanRowMenu>
-    </SidebarMenuItem>
-  );
-}
-
-/** "Show 22 more" at the end of a long group; "Show fewer" once it is open. */
-function MoreRow({
-  open,
-  hidden,
-  waiting,
-  onToggle,
-}: {
-  open: boolean;
-  hidden: number;
-  /** Hidden Plans with work to review. */
-  waiting: number;
-  onToggle: () => void;
-}) {
-  const label = open ? "Show fewer" : `Show ${hidden} more`;
-  return (
-    <li
-      className="sidebar-more group/menu-item relative"
-      data-slot="sidebar-menu-item"
-      data-key={label + waiting}
+    <PlanRowMenu
+      plan={{ id: entry.id, name: entry.name, archived: false }}
+      selected={entry.active}
+      onOpen={entry.onSelect}
     >
       <SidebarMenuButton
-        aria-expanded={open}
-        data-sidebar-dismiss="false"
-        onClick={onToggle}
+        isActive={entry.active}
+        aria-label={entry.name}
+        aria-describedby={entry.count ? descriptionId : undefined}
+        onClick={entry.onSelect}
       >
-        <DesktopIcon name={open ? "ChevronUp" : "ChevronDown"} />{" "}
-        <span className="sidebar-label">{label}</span>
-        {!open && waiting > 0 && (
+        {entry.icon} <SidebarRecordLabel name={entry.name} />
+        {entry.count && (
           <>
-            <Tooltip content={`${waiting} of these Plans have work to review`}>
-              <span className="sidebar-count" aria-hidden="true">
-                <StatusDot tone="attention" size={6} />
-                {waiting}
-              </span>
-            </Tooltip>
-            <span className="sr-only">, {waiting} with work to review</span>
+            <span className="sidebar-count" aria-hidden="true">
+              {!!entry.reviewCount && <StatusDot tone="attention" size={6} />}
+              {entry.count}
+            </span>
+            <span id={descriptionId} hidden>
+              {entry.reviewCount ? entry.reviewCount + " in review · " : ""}
+              {entry.count} completed
+            </span>
           </>
         )}
       </SidebarMenuButton>
-    </li>
+    </PlanRowMenu>
   );
 }
 
@@ -329,7 +271,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   onOpenPalette,
   createDisabledReason,
   counts,
-  hasTickets,
+  lists,
+  projectRead,
+  planRead,
   setView,
   projects,
   plans,
@@ -344,10 +288,19 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   workflowProject = null,
   onOpenAgents,
   onPreloadView,
+  chatSidebarFolded,
+  onToggleChatSidebar,
+  restoreScroll,
+  rememberScroll,
+  resolveReturnFocus,
 }: {
+  chatSidebarFolded?: boolean | undefined;
+  onToggleChatSidebar?: () => void;
+  restoreScroll?: (body: HTMLDivElement | null) => void;
+  rememberScroll?: (position: number) => void;
+  resolveReturnFocus?: (() => HTMLElement | null) | undefined;
   /** Preloads a sidebar destination's lazy view chunk on hover/focus. */
-  onPreloadView?:
-    ((view: View, graphOrigin?: string | null) => void) | undefined;
+  onPreloadView?: ((view: View) => void) | undefined;
   /** The Agents page on screen, if Agents is. */
   agentRoute?: AgentRoute | null;
   /** The Project whose workflow page is open. */
@@ -365,7 +318,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   createDisabledReason: string | null;
   /** Work-view counts; Projects and Plans carry none (DESIGN.md section 6). */
   counts: SidebarCounts | null;
-  hasTickets: boolean;
+  lists: SidebarLists;
+  projectRead: SidebarListRead;
+  planRead: SidebarListRead;
   setView: (view: View) => void;
   projects: Project[];
   plans: { id: string; name: string; archived: boolean }[];
@@ -388,8 +343,15 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const { isMobile, setOpenMobile } = useSidebar();
   const sidebarFolded = useSidebarFolded();
   // The sheet below 768px is never collapsed to icons.
-  const collapsed = !isMobile && sidebarFolded;
-  const openGraph = useContext(ContextGraphNavigation);
+  const collapsed = !isMobile && (chatSidebarFolded ?? sidebarFolded);
+  const activePlanId =
+    view === "tickets" && navigation.kind !== "trash" ? navigation.plan : "";
+  const activeProjectId =
+    view === "workflow"
+      ? workflowProject
+      : view === "tickets" && navigation.kind !== "trash" && !activePlanId
+        ? navigation.project
+        : null;
   const planProgress = usePlanProgress(plans).value;
   const attention = useInboxBadge();
   const { perform: performInbox } = useInboxAction(
@@ -444,37 +406,43 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   ].filter((part): part is string => Boolean(part));
   const chatsLabel = ["Chats", ...chatCounts].join(" · ");
   const chatsName = ["Chats", ...chatCounts].join(", ");
-  const projectRowTokens = rowTokens();
-  const recentFirst = useRecentFirst();
+  const projectRows = orderSidebarList(
+    lists.workspaceId ? projects.filter((project) => !project.archived) : [],
+    lists.pins?.projects ?? [],
+    lists.opened,
+    lists.selectionForOrder("projects", activeProjectId),
+  );
+  const projectEntry = (project: Project): GroupEntry => ({
+    id: project.id,
+    name: project.name,
+    active: activeProjectId === project.id,
+    icon: projectIcon(),
+    onSelect: () => scope("all", project.id),
+  });
+  const projectVisible = projectRows.visible.map(projectEntry);
+  const projectHidden = projectRows.hidden.map(projectEntry);
+  const unlinked: GroupEntry | null =
+    lists.workspaceId &&
+    (activeProjectId === "unlinked" || counts?.has_projectless_tickets)
+      ? {
+          id: "unlinked",
+          name: "No project",
+          active: activeProjectId === "unlinked",
+          icon: projectIcon(true),
+          onSelect: () => scope("all", "unlinked"),
+        }
+      : null;
   const projectsById = useMemo(
-    () => new Map(projects.map((project) => [project.id, project])),
+    () =>
+      new Map(
+        projects
+          .filter((project) => !project.archived)
+          .map((project) => [project.id, project]),
+      ),
     [projects],
   );
-  const projectEntries = useMemo<GroupEntry[]>(
-    () => [
-      ...recentFirst(projects)
-        .filter((project) => !project.archived)
-        .map((p) => ({
-          key: p.id,
-          label: p.name,
-          active:
-            (navigation.project === p.id && view === "tickets") ||
-            workflowProject === p.id,
-          icon: projectIcon(),
-          onSelect: () => scope("all", p.id),
-        })),
-      {
-        key: "unlinked",
-        label: "No project",
-        active: navigation.project === "unlinked" && view === "tickets",
-        icon: projectIcon(true),
-        onSelect: () => scope("all", "unlinked"),
-      },
-    ],
-    [projects, recentFirst, navigation.project, view, workflowProject, scope],
-  );
   const withProjectMenu = (entry: GroupEntry, button: ReactElement) => {
-    const project = projectsById.get(entry.key);
+    const project = projectsById.get(entry.id);
     return project ? (
       <ProjectSidebarMenu
         project={project}
@@ -490,58 +458,64 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       button
     );
   };
+  const projectButton = (entry: GroupEntry) =>
+    withProjectMenu(
+      entry,
+      <SidebarMenuButton isActive={entry.active} onClick={entry.onSelect}>
+        {entry.icon} <SidebarRecordLabel name={entry.name} />
+      </SidebarMenuButton>,
+    );
   const planScopeDescription = useId();
-  const planEntries = useMemo<GroupEntry[]>(
-    () =>
-      recentFirst(plans)
-        .filter((plan) => !plan.archived)
-        .map((plan) => {
-          const progress = planProgress(plan.id);
-          return {
-            key: plan.id,
-            label: plan.name,
-            active: navigation.plan === plan.id && view === "tickets",
-            icon: progress ? (
-              <PlanRing name={plan.name} counts={progress} decorative />
-            ) : (
-              <DesktopIcon name="Layers" />
-            ),
-            count: progress
-              ? `${progress.done}/${progress.todo + progress.in_progress + progress.in_review + progress.done}`
-              : "",
-            reviewCount: progress?.in_review ?? 0,
-            onSelect: () => scope("all", "all", plan.id),
-          };
-        }),
-    [plans, recentFirst, planProgress, navigation.plan, view, scope],
+  const planRows = orderSidebarList(
+    lists.workspaceId ? plans.filter((plan) => !plan.archived) : [],
+    lists.pins?.plans ?? [],
+    lists.opened,
+    lists.selectionForOrder("plans", activePlanId),
   );
+  const planEntry = (plan: (typeof plans)[number]): GroupEntry => {
+    const progress = planProgress(plan.id);
+    return {
+      id: plan.id,
+      name: plan.name,
+      active: activePlanId === plan.id,
+      icon: progress ? (
+        <PlanRing name={plan.name} counts={progress} decorative />
+      ) : (
+        <DesktopIcon name="Layers" />
+      ),
+      count: progress
+        ? progress.done +
+          "/" +
+          (progress.todo +
+            progress.in_progress +
+            progress.in_review +
+            progress.done)
+        : "",
+      reviewCount: progress?.in_review ?? 0,
+      onSelect: () => scope("all", "all", plan.id),
+    };
+  };
+  const planVisible = planRows.visible.map(planEntry);
+  const planHidden = planRows.hidden.map(planEntry);
   const { setBody, more: moreBelow } = useMoreBelow();
-  const projectFold = useFoldedRows("projects");
-  const planFold = useFoldedRows("plans");
-  // "No project" goes with the hidden rows of a long list.
-  const listed = projectEntries.length - 1;
-  const projectsLong = listed > projectFold.limit;
-  // One more row is shown: "Show 1 more" would take the same line.
-  const planLong = planEntries.length > planFold.limit + 1;
-  const projectHidden = (entry: GroupEntry, index: number) =>
-    projectsLong &&
-    !projectFold.open &&
-    !entry.active &&
-    (index >= projectFold.limit || entry.key === "unlinked");
-  const planHidden = (entry: GroupEntry, index: number) =>
-    planLong && !planFold.open && !entry.active && index >= planFold.limit;
-  const hiddenPlans = planEntries.filter(planHidden);
+  const attachBody = useCallback(
+    (body: HTMLDivElement | null) => {
+      setBody(body);
+      restoreScroll?.(body);
+    },
+    [setBody, restoreScroll],
+  );
   // Ended as Needs attention, and not yet run again, taken over or dismissed.
   const runsWaiting = counts?.runs_needing_you ?? 0;
   const automationsLabel =
     runsWaiting > 0
       ? `Automations, ${runsWaiting} ${runsWaiting === 1 ? "run needs" : "runs need"} you`
       : "Automations";
-  const warm = (target: View, graphOrigin?: string | null) =>
+  const warm = (target: View) =>
     onPreloadView
       ? {
-          onPointerEnter: () => onPreloadView(target, graphOrigin),
-          onFocus: () => onPreloadView(target, graphOrigin),
+          onPointerEnter: () => onPreloadView(target),
+          onFocus: () => onPreloadView(target),
         }
       : {};
   return (
@@ -555,6 +529,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         data-collapsed={collapsed || undefined}
         data-more-below={moreBelow || undefined}
         closeOnAction
+        resolveReturnFocus={resolveReturnFocus}
         mobileSheetDescription="Workspace views, projects, and Plans."
       >
         <SidebarHeader
@@ -571,13 +546,17 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             {!isMobile && (
               <IconButton
                 label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-                onClick={() =>
+                onClick={() => {
+                  if (chatSidebarFolded !== undefined) {
+                    onToggleChatSidebar?.();
+                    return;
+                  }
                   onError(
                     setPreference("sidebar", collapsed ? "open" : "folded")
                       ? ""
                       : "Couldn't save the sidebar state. This window can't store preferences right now.",
-                  )
-                }
+                  );
+                }}
               >
                 {collapsed ? (
                   <DesktopIcon name="PanelLeftOpen" />
@@ -638,7 +617,10 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           </div>
         </SidebarHeader>
         <SidebarContent
-          ref={setBody}
+          ref={attachBody}
+          onScroll={(event) => {
+            rememberScroll?.(event.currentTarget.scrollTop);
+          }}
           className="sidebar-body"
           data-responsive-navigation="navigation"
         >
@@ -774,13 +756,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton
-                  isActive={view === "agents"}
-                  tooltip="Agents"
-                  onClick={() => setView("agents")}
-                  {...warm("agents")}
+                  isActive={view === "whiteboards"}
+                  tooltip="Whiteboard"
+                  onClick={() => setView("whiteboards")}
+                  {...warm("whiteboards")}
                 >
-                  <DesktopIcon name="Bot" />{" "}
-                  <span className="sidebar-label">Agents</span>
+                  <DesktopIcon name="Whiteboard" />{" "}
+                  <span className="sidebar-label">Whiteboard</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
@@ -815,149 +797,142 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               : ""}
           </span>
           <div className="sidebar-scroll">
-            {!collapsed && onOpenAgents && (
-              <SidebarAgents
-                current={agentRoute}
-                onOpen={onOpenAgents}
-                onOpenDirectory={() => setView("agents")}
-              />
+            {collapsed ? (
+              <nav aria-label="Personal Agents" className="sidebar-nav">
+                <SidebarMenu>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      isActive={view === "agents"}
+                      tooltip="Personal Agents"
+                      aria-label="Personal Agents"
+                      onClick={() => setView("agents")}
+                      {...warm("agents")}
+                    >
+                      <DesktopIcon name="Bot" />
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                </SidebarMenu>
+              </nav>
+            ) : (
+              onOpenAgents && (
+                <SidebarAgents
+                  current={view === "agents" ? agentRoute : null}
+                  active={view === "agents"}
+                  onOpen={onOpenAgents}
+                  onOpenDirectory={() => setView("agents")}
+                  lists={lists}
+                  onError={onError}
+                />
+              )
             )}
-            <ArrivingGroup present={projects.length > 0 || hasTickets}>
-              <SidebarGroup
-                className="sidebar-group"
-                data-open={(projectsLong && projectFold.open) || undefined}
-              >
-                <FoldingGroup
-                  collapsed={collapsed}
-                  rail={
-                    <nav aria-label="Projects" className="sidebar-nav">
-                      <SidebarMenu>
-                        <GroupMenu
-                          label="Projects"
-                          icon="Folder"
-                          entries={projectEntries}
-                          manage={{
-                            label: "All projects",
-                            current:
-                              view === "projects" ||
-                              view === "archived-projects",
-                            onSelect: () => setView("projects"),
-                          }}
-                        />
-                      </SidebarMenu>
-                    </nav>
-                  }
-                >
-                  <GroupHeading
-                    label="Projects"
-                    current={
-                      view === "projects" || view === "archived-projects"
-                    }
-                    onOpen={() => setView("projects")}
-                    onWarm={
-                      onPreloadView
-                        ? () => onPreloadView("projects")
-                        : undefined
-                    }
-                  />
-                  <nav aria-label="Project scopes" className="sidebar-nav">
+            <SidebarGroup
+              className="sidebar-group"
+              data-open={lists.revealed.has("projects") || undefined}
+            >
+              <FoldingGroup
+                collapsed={collapsed}
+                rail={
+                  <nav aria-label="Projects" className="sidebar-nav">
                     <SidebarMenu>
-                      <Presence initial={false}>
-                        {projectEntries.map((entry, index) => (
-                          <ProjectSidebarItem
-                            key={entry.key}
-                            hidden={projectHidden(entry, index)}
-                            {...arrival(0, { space: true }, projectRowTokens)}
-                            {...departure({ space: true }, projectRowTokens)}
-                          >
-                            {withProjectMenu(
-                              entry,
-                              <SidebarMenuButton
-                                isActive={entry.active}
-                                onClick={entry.onSelect}
-                              >
-                                {entry.icon}{" "}
-                                <Tooltip content={entry.label} overflowOnly>
-                                  <span className="sidebar-label">
-                                    {entry.label}
-                                  </span>
-                                </Tooltip>
-                              </SidebarMenuButton>,
-                            )}
-                          </ProjectSidebarItem>
-                        ))}
-                      </Presence>
-                      {projectsLong && (
-                        <MoreRow
-                          open={projectFold.open}
-                          hidden={projectEntries.filter(projectHidden).length}
-                          waiting={0}
-                          onToggle={projectFold.toggle}
-                        />
-                      )}
+                      <GroupMenu
+                        label="Projects"
+                        icon="Folder"
+                        read={sidebarListRead(lists, projectRead)}
+                        entries={[
+                          ...projectVisible,
+                          ...projectHidden,
+                          ...(unlinked ? [unlinked] : []),
+                        ]}
+                        manage={{
+                          label: "All projects",
+                          current:
+                            view === "projects" || view === "archived-projects",
+                          onSelect: () => setView("projects"),
+                        }}
+                      />
                     </SidebarMenu>
                   </nav>
-                </FoldingGroup>
-              </SidebarGroup>
-            </ArrivingGroup>
-            <ArrivingGroup present={plans.length > 0 || hasTickets}>
-              <SidebarGroup
-                className="sidebar-group"
-                data-open={(planLong && planFold.open) || undefined}
+                }
               >
-                <FoldingGroup
-                  collapsed={collapsed}
-                  rail={
-                    <nav aria-label="Plans" className="sidebar-nav">
-                      <SidebarMenu>
-                        <GroupMenu
-                          label="Plans"
-                          icon="Layers"
-                          entries={planEntries}
-                          manage={{
-                            label: "All Plans",
-                            current: view === "plans",
-                            onSelect: () => setView("plans"),
-                          }}
-                        />
-                      </SidebarMenu>
-                    </nav>
+                <GroupHeading
+                  label="Projects"
+                  current={view === "projects" || view === "archived-projects"}
+                  onOpen={() => setView("projects")}
+                  onWarm={
+                    onPreloadView ? () => onPreloadView("projects") : undefined
                   }
-                >
-                  <GroupHeading
-                    label="Plans"
-                    current={view === "plans"}
-                    onOpen={() => setView("plans")}
-                    onWarm={
-                      onPreloadView ? () => onPreloadView("plans") : undefined
-                    }
-                  />
-                  <nav aria-label="Plan scopes" className="sidebar-nav">
+                />
+                <SidebarList
+                  kind="projects"
+                  label="Project scopes"
+                  visible={projectVisible}
+                  hidden={projectHidden}
+                  selected={activeProjectId}
+                  lists={lists}
+                  read={projectRead}
+                  row={projectButton}
+                  onError={onError}
+                  extra={
+                    unlinked && (
+                      <SidebarMenuItem>
+                        {projectButton(unlinked)}
+                      </SidebarMenuItem>
+                    )
+                  }
+                />
+              </FoldingGroup>
+            </SidebarGroup>
+            <SidebarGroup
+              className="sidebar-group"
+              data-open={lists.revealed.has("plans") || undefined}
+            >
+              <FoldingGroup
+                collapsed={collapsed}
+                rail={
+                  <nav aria-label="Plans" className="sidebar-nav">
                     <SidebarMenu>
-                      {planEntries.map((entry, index) => (
-                        <PlanSidebarItem
-                          key={entry.key}
-                          entry={entry}
-                          hidden={planHidden(entry, index)}
-                          descriptionId={`${planScopeDescription}-${entry.key}`}
-                        />
-                      ))}
-                      {planLong && (
-                        <MoreRow
-                          open={planFold.open}
-                          hidden={hiddenPlans.length}
-                          waiting={
-                            hiddenPlans.filter((entry) => entry.reviewCount)
-                              .length
-                          }
-                          onToggle={planFold.toggle}
-                        />
-                      )}
+                      <GroupMenu
+                        label="Plans"
+                        icon="Layers"
+                        read={sidebarListRead(lists, planRead)}
+                        entries={[...planVisible, ...planHidden]}
+                        manage={{
+                          label: "All Plans",
+                          current:
+                            view === "plans" || view === "archived-plans",
+                          onSelect: () => setView("plans"),
+                        }}
+                      />
                     </SidebarMenu>
                   </nav>
-                </FoldingGroup>
-              </SidebarGroup>
-            </ArrivingGroup>
+                }
+              >
+                <GroupHeading
+                  label="Plans"
+                  current={view === "plans" || view === "archived-plans"}
+                  onOpen={() => setView("plans")}
+                  onWarm={
+                    onPreloadView ? () => onPreloadView("plans") : undefined
+                  }
+                />
+                <SidebarList
+                  kind="plans"
+                  label="Plan scopes"
+                  visible={planVisible}
+                  hidden={planHidden}
+                  selected={activePlanId}
+                  lists={lists}
+                  read={planRead}
+                  row={(entry) => (
+                    <PlanSidebarButton
+                      entry={entry}
+                      descriptionId={planScopeDescription + "-" + entry.id}
+                    />
+                  )}
+                  onError={onError}
+                />
+              </FoldingGroup>
+            </SidebarGroup>
             <SidebarGroup className="sidebar-group">
               {!collapsed && <div className="sidebar-heading">Context</div>}
               <nav aria-label="Context" className="sidebar-nav">
@@ -986,28 +961,15 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   </SidebarMenuItem>
                   <SidebarMenuItem>
                     <SidebarMenuButton
-                      isActive={view === "whiteboards"}
-                      tooltip="Whiteboards"
-                      onClick={() => setView("whiteboards")}
-                      {...warm("whiteboards")}
+                      isActive={view === "attachments"}
+                      tooltip="Files"
+                      onClick={() => setView("attachments")}
+                      {...warm("attachments")}
                     >
-                      <DesktopIcon name="Whiteboard" />{" "}
-                      <span className="sidebar-label">Whiteboards</span>
+                      <DesktopIcon name="Files" />{" "}
+                      <span className="sidebar-label">Files</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
-                  {workspaceGraphEnabled && (
-                    <SidebarMenuItem>
-                      <SidebarMenuButton
-                        isActive={workspaceGraphOpen}
-                        tooltip="Workspace graph"
-                        onClick={() => openGraph?.("__workspace__")}
-                        {...warm("tickets", "__workspace__")}
-                      >
-                        <DesktopIcon name="Network" />{" "}
-                        <span className="sidebar-label">Workspace graph</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  )}
                 </SidebarMenu>
               </nav>
             </SidebarGroup>

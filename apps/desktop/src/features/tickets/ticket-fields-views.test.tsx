@@ -16,7 +16,11 @@ import type {
   Ticket,
 } from "@/lib/api/client";
 import { chooseFilter } from "@/test/filters";
-import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import {
+  bridgeDefault,
+  sidebarCountsFixture,
+  unknownCommands,
+} from "@/test/bridge-defaults";
 import { compactFixture } from "@/test/ticket-row-fixtures";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -78,10 +82,12 @@ const ticket = (n: number): Ticket => ({
 
 let listed: (typeof project & { field_overrides?: ProjectFieldOverride[] })[];
 let workspaceColumns: ReturnType<typeof field>[];
+let tickets: Ticket[];
 beforeEach(() => {
   vi.useFakeTimers();
   listed = [project];
   workspaceColumns = [];
+  tickets = [ticket(1), ticket(2)];
   bridge.invoke.mockReset();
   bridge.invoke.mockImplementation(
     async (
@@ -89,14 +95,16 @@ beforeEach(() => {
       args?: { filter?: FindFilter; withContinuation?: boolean },
     ) => {
       if (command === "workspace_change_token") return 0;
+      if (command === "sidebar_counts") return sidebarCountsFixture(tickets);
       if (command === "list_projects") return listed;
       if (command === "workspace_field_columns") return workspaceColumns;
       if (command === "list_plans") return [];
       if (command === "find_ticket_rows") {
         const sorted = args?.filter?.sort?.by === "publish";
-        const rows = [1, 2].map((n) => ({
-          ...compactFixture(ticket(n)),
-          ...(sorted && n === 1 && { sort_value: "2026-12-04" }),
+        const rows = tickets.map((item) => ({
+          ...compactFixture(item),
+          ...(sorted &&
+            item.local_number === 1 && { sort_value: "2026-12-04" }),
         }));
         return args?.withContinuation ? { rows, next_offset: null } : rows;
       }
@@ -176,6 +184,8 @@ test.each(["All tickets", "No project"])(
         field_overrides: [{ id: "workspace-date", excluded: true }],
       },
     ];
+    if (scope === "No project")
+      tickets = tickets.map((item) => ({ ...item, project_id: null }));
     render(<App />);
     await settle(0);
     if (scope === "No project") {

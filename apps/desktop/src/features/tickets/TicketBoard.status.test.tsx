@@ -11,7 +11,11 @@ import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import { preloadAllLazyViews } from "@/app/lazy-view";
 import type { FindFilter, Ticket } from "@/lib/api/client";
-import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import {
+  bridgeDefault,
+  sidebarCountsFixture,
+  unknownCommands,
+} from "@/test/bridge-defaults";
 import { compactFixture } from "@/test/ticket-row-fixtures";
 import { deferred } from "@/lib/workspace-reads/test-support";
 
@@ -138,6 +142,7 @@ beforeEach(() => {
       },
     ) => {
       if (command === "workspace_change_token") return 0;
+      if (command === "sidebar_counts") return sidebarCountsFixture(saved);
       if (command === "workspace_status_columns")
         return readWorkspaceStatuses();
       if (command === "board_status_layout" && sharingAll)

@@ -2,6 +2,7 @@ import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { vi } from "vitest";
 import type { GithubIntegration } from "@/lib/api/github";
 import type { AttachmentFamily } from "@/lib/api/attachments";
+import type { Ticket } from "@/lib/api/client";
 
 const emptyPage = { items: [], next_offset: null };
 const emptyPlanCounts = {
@@ -20,6 +21,19 @@ const idleGithub: GithubIntegration = {
   repositories: [],
   migration_notices: [],
 };
+
+export function sidebarCountsFixture(
+  tickets: readonly Pick<Ticket, "project_id" | "trashed">[] = [],
+) {
+  return {
+    unread_inbox: 0,
+    ready: 0,
+    in_progress: 0,
+    has_projectless_tickets: tickets.some(
+      (ticket) => ticket.project_id === null && !ticket.trashed,
+    ),
+  };
+}
 
 /**
  * Quiet answers for the read commands every screen issues in the background,
@@ -379,7 +393,7 @@ export function bridgeDefault(
     case "count_by_source":
       return { all: 0, local: 0, providers: {} };
     case "sidebar_counts":
-      return { unread_inbox: 0, ready: 0, in_progress: 0 };
+      return sidebarCountsFixture();
     case "is_following":
       return false;
     case "detect_project_remote":
