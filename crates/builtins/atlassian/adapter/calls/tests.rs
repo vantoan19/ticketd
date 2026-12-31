@@ -391,7 +391,7 @@ fn jira_shows_old_and_new_values_from_the_same_site_and_issue() {
     let connector = Atlassian;
     let edit = change(
         JIRA_EDIT,
-        json!({"issueIdOrKey":"APP-21","fields":{"summary":"New keyboard shortcuts","description":"New *text*."}}),
+        json!({"issueIdOrKey":"APP-21","fields":{"description":"New *text*.","summary":"New keyboard shortcuts"}}),
     );
     assert_eq!(
         edit.input,
