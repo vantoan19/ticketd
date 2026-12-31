@@ -23,7 +23,6 @@ import {
   Zap,
   type SettingsIcon,
 } from "@/features/settings/icons";
-import { isWindowsPlatform } from "@/lib/platform";
 import type {
   SettingsPageId,
   SettingsSectionId,
@@ -98,10 +97,7 @@ export const SETTINGS_SECTIONS = [
     label: "Browser",
     group: "Preferences",
     icon: Globe,
-    // Only Windows has a browser for agents.
-    job: isWindowsPlatform()
-      ? "How links open, what the Browser remembers, and which sites agents may use."
-      : "How links open, and what the Browser remembers on this computer.",
+    job: "How links open, and what the Browser remembers on this computer.",
   },
   {
     id: "quick-capture",

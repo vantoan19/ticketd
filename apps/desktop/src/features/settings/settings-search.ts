@@ -19,8 +19,8 @@ export interface SettingsEntry {
   section: SettingsPageId;
   /** Shown only on macOS. */
   macOnly?: boolean;
-  /** Shown only on Windows. */
-  windowsOnly?: boolean;
+  /** Shown only where ticketd has a browser for agents. */
+  agentBrowserOnly?: boolean;
   /** Shown only when Workspace sync is connected (on the connected rail or its options). */
   syncConnectedOnly?: boolean;
 }
@@ -128,7 +128,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     description: "Only for sites you allow.",
     keywords: "agent browser sites allowed permission test chromium download",
     section: "browser",
-    windowsOnly: true,
+    agentBrowserOnly: true,
   },
   {
     title: "Show icon in menu bar",
