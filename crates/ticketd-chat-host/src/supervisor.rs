@@ -3133,8 +3133,8 @@ impl Supervisor {
                             .chat_ran_an_automation_agent(&admission_chat.id)
                             .unwrap_or(true);
                     // An adviser may look at a Design and never saves one.
-                    let design_tool = ordinary_chat
-                        && workspace.advice_lead_chat(&admission_chat.id)?.is_none();
+                    let design_tool =
+                        ordinary_chat && workspace.advice_lead_chat(&admission_chat.id)?.is_none();
                     let participant = workspace.chat_participant(&admission_chat.id)?;
                     let saved_agent =
                         workspace.chat_session_agent(&admission_chat.id, participant.as_deref())?;

@@ -2910,7 +2910,10 @@ async fn open_with_ticketd_tool_at(
     let script = fixture
         .replace("\"/work/chat-1\"", &json!(working_directory).to_string())
         .replace("$CONFIG", &config.to_string())
-        .replace("$SPEC", &super::ticket_tool::spec(super::ticket_tool::Scope::Everything).to_string())
+        .replace(
+            "$SPEC",
+            &super::ticket_tool::spec(super::ticket_tool::Scope::Everything).to_string(),
+        )
         .replace(
             "$INSTRUCTIONS",
             &json!(super::ticket_tool::INSTRUCTIONS).to_string(),

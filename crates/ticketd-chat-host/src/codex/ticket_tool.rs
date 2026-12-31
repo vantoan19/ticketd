@@ -25,8 +25,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Semaphore, TryAcquireError};
 use tokio::time::timeout;
 
-use crate::json_rpc::Response;
 use crate::OpenRequest;
+use crate::json_rpc::Response;
 use crate::stdio::{Process, Serving, command, opening_worktree_use};
 
 /// The request Codex sends to run a tool the client declared on `thread/start`.
@@ -374,7 +374,11 @@ mod tests {
 
     #[test]
     fn the_agent_chooses_arguments_and_stdin_only() {
-        let call = parse(Scope::Everything, &json!({"arguments": ["show", "T-1"], "stdin": "body"})).unwrap();
+        let call = parse(
+            Scope::Everything,
+            &json!({"arguments": ["show", "T-1"], "stdin": "body"}),
+        )
+        .unwrap();
         assert_eq!(call.arguments, ["show", "T-1"]);
         assert_eq!(call.stdin.as_deref(), Some("body"));
         assert!(
@@ -404,7 +408,13 @@ mod tests {
         ] {
             assert!(refused(input).contains("not available to an agent"));
         }
-        assert!(parse(Scope::Everything, &json!({"arguments": ["skills", "get", "chat"]})).is_ok());
+        assert!(
+            parse(
+                Scope::Everything,
+                &json!({"arguments": ["skills", "get", "chat"]})
+            )
+            .is_ok()
+        );
     }
 
     #[test]

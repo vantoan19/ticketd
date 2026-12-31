@@ -25,8 +25,8 @@ mod working_copy;
 pub use combine::{ArtifactCombined, ArtifactCombinedSave};
 pub(crate) use design_commands::DESIGN_TOOL_HINT;
 pub use design_commands::{
-    DESIGN_TOOL, DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
-    DesignSaved, DesignScreenFile, DesignVersion,
+    DESIGN_TOOL, DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome,
+    DesignReplied, DesignSaved, DesignScreenFile, DesignVersion,
 };
 pub use design_faults::{DesignFault, DesignFaultKind, DrawnPage, design_faults};
 pub use design_look::{DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignSeen};

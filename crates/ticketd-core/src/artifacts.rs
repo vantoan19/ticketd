@@ -37,10 +37,11 @@ pub(crate) use attempts::DESIGN_TOOL_HINT;
 pub use attempts::{
     ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
-    ArtifactCombined, ArtifactCombinedSave, DESIGN_TOOL, DesignAnswer, DesignCommand, DesignComment, DesignCopy,
-    DesignCopySkip, DesignFault, DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen,
-    DesignLooked, DesignOpened, DesignOutcome, DesignReplied, DesignSaved, DesignScreenFile,
-    DesignSeen, DesignVersion, DrawnPage, NewArtifactAttempt, design_faults, has_design_copy,
+    ArtifactCombined, ArtifactCombinedSave, DESIGN_TOOL, DesignAnswer, DesignCommand,
+    DesignComment, DesignCopy, DesignCopySkip, DesignFault, DesignFaultKind, DesignLook,
+    DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened, DesignOutcome, DesignReplied,
+    DesignSaved, DesignScreenFile, DesignSeen, DesignVersion, DrawnPage, NewArtifactAttempt,
+    design_faults, has_design_copy,
 };
 pub use design::{
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, CombineChoice, CombineSide,
