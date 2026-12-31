@@ -1535,6 +1535,14 @@ impl Workspace {
 
     /// The exact stored bytes of a member, checked against its digest.
     pub(crate) fn open_member(&self, member: &ArtifactMember) -> Result<File, Error> {
+        self.open_member_at(member).map(|(_, bytes)| bytes)
+    }
+
+    /// [`Self::open_member`], with where the checked bytes are.
+    pub(crate) fn open_member_at(
+        &self,
+        member: &ArtifactMember,
+    ) -> Result<(std::path::PathBuf, File), Error> {
         let missing = |reason: String| {
             invalid(format!(
                 "member '{}' is unavailable: {reason}",
@@ -1545,13 +1553,13 @@ impl Workspace {
         file.locator = locator(&member.file_id, &member.payload_id, &member.filename);
         file.original_filename.clone_from(&member.filename);
         file.size_bytes = Some(member.size_bytes);
-        let (_, mut bytes) = crate::attachment_previews::open_snapshot(&self.connection, &file)
+        let (path, mut bytes) = crate::attachment_previews::open_snapshot(&self.connection, &file)
             .map_err(|error| missing(error.message))?;
         if backup_archive::digest(&mut bytes)? != member.sha256 {
             return Err(missing("its stored bytes changed".into()));
         }
         bytes.rewind()?;
-        Ok(bytes)
+        Ok((path, bytes))
     }
 
     pub(super) fn verify_members(&self, members: &[ArtifactMember]) -> Vec<Result<(), Error>> {

@@ -131,15 +131,12 @@ fn a_preview_serves_only_the_files_of_its_own_version() {
         .open_artifact_html_preview(&saved.id, &saved.version.id)
         .unwrap();
     assert_eq!(pages.default_entry, "index.html");
+    assert_eq!(session.read("index.html").unwrap().bytes, b"<p>first</p>");
     assert_eq!(
-        session.read(&workspace, "index.html").unwrap().bytes,
-        b"<p>first</p>"
-    );
-    assert_eq!(
-        session.read(&workspace, "app.js").unwrap().media_type,
+        session.read("app.js").unwrap().media_type,
         "text/javascript; charset=utf-8"
     );
-    assert!(session.read(&workspace, "secret.js").is_err());
+    assert!(session.read("secret.js").is_err());
     // Another Artifact's version ID does not open through this one.
     assert!(
         workspace
@@ -190,4 +187,82 @@ fn a_damaged_zip_is_named_by_its_file() {
         assert!(said.contains("checkout.zip"), "{said}");
         assert!(!said.contains("prototype"), "{said}");
     }
+}
+
+/// Every file under `folder` with exactly these contents.
+fn holding(folder: &Path, contents: &str) -> Vec<std::path::PathBuf> {
+    fs::read_dir(folder)
+        .unwrap()
+        .flat_map(|entry| {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                holding(&path, contents)
+            } else if fs::read(&path).is_ok_and(|bytes| bytes == contents.as_bytes()) {
+                vec![path]
+            } else {
+                Vec::new()
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_page_missing_when_its_preview_opened_stays_unserved_until_a_new_one() {
+    let (dir, mut workspace) = workspace();
+    let members = dir.path().join("members");
+    fs::create_dir(&members).unwrap();
+    let saved = save(
+        &mut workspace,
+        &members,
+        "one",
+        &[("index.html", "<p>first</p>"), ("app.js", "let one")],
+    );
+    fs::remove_dir_all(&members).unwrap();
+    let kept = holding(dir.path(), "let one");
+    let [kept] = &kept[..] else {
+        panic!("one stored copy, found {kept:?}");
+    };
+    let aside = dir.path().join("aside");
+    fs::rename(kept, &aside).unwrap();
+
+    let (_, session) = workspace
+        .open_artifact_html_preview(&saved.id, &saved.version.id)
+        .unwrap();
+    assert!(session.read("index.html").is_ok());
+    assert!(session.read("app.js").is_err());
+    session.ensure_available(&workspace).unwrap();
+
+    // Its bytes arrive, as by sync: the viewer is told to open the version again.
+    fs::rename(&aside, kept).unwrap();
+    assert!(session.ensure_available(&workspace).is_err());
+}
+
+#[test]
+fn a_file_changed_after_its_preview_checked_it_is_not_served() {
+    let (dir, mut workspace) = workspace();
+    let members = dir.path().join("members");
+    fs::create_dir(&members).unwrap();
+    let saved = save(
+        &mut workspace,
+        &members,
+        "one",
+        &[("index.html", "<p>one</p>")],
+    );
+    fs::remove_dir_all(&members).unwrap();
+    let (_, session) = workspace
+        .open_artifact_html_preview(&saved.id, &saved.version.id)
+        .unwrap();
+    let kept = holding(dir.path(), "<p>one</p>");
+    let [kept] = &kept[..] else {
+        panic!("one stored copy, found {kept:?}");
+    };
+
+    let mut permissions = fs::metadata(kept).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(kept, permissions).unwrap();
+    fs::write(kept, "<p>another and longer</p>").unwrap();
+
+    assert!(session.read("index.html").is_err());
+    assert!(session.ended());
 }
