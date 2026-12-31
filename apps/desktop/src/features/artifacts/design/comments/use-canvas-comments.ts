@@ -86,8 +86,8 @@ export function useCanvasComments({
   /** An older version is on screen: it can be read, not commented on. */
   old: boolean;
 }): { context: CanvasComments; marks: PlaceMarks | undefined } {
-  // Read only where comments are.
-  const read = marks ? artifactId : null;
+  // Read only where comments are, and only for a Design that has a canvas.
+  const read = marks && design ? artifactId : null;
   const { waiting, reload } = useWaiting(read);
   const send = useSend(read, versionId);
   const [open, setOpen] = useState<OpenBox | null>(null);
