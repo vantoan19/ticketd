@@ -126,7 +126,7 @@ describe("Play", () => {
     fireEvent.keyDown(stage, { key: "ArrowLeft" });
     expect(bar()).toBe("Done4 of 4");
     fireEvent.keyDown(stage, { key: "ArrowRight" });
-    expect(bar()).toBe("Done4 of 4".replace("Done4", "Bag1"));
+    expect(bar()).toBe("Bag1 of 4");
     fireEvent.keyDown(stage, { key: "ArrowRight" });
     fireEvent.keyDown(stage, { key: "Escape" });
     expect(openScreens()).toEqual(["Payment"]);
