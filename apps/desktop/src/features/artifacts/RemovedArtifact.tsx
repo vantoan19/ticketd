@@ -13,11 +13,11 @@ export function RemovedArtifact({
 }) {
   return (
     <div className="removed-artifact" role="status">
-      <DesktopIcon name="File" size={24} />
+      <DesktopIcon name="File" size="inherit" />
       <strong>This File was removed</strong>
       <p>{title} can no longer show its screens or pictures.</p>
       {onBack && (
-        <Button variant="outline" size="compact" onClick={onBack}>
+        <Button variant="edge" size="compact" onClick={onBack}>
           Back to Artifacts
         </Button>
       )}
