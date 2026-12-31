@@ -1314,6 +1314,10 @@
   }
   [data-step-account][aria-expanded="false"] .chat-step-words {
     display: flex;
+    /* A command has no line height of its own, so at the top it would hang above the line. */
+    align-items: baseline;
+    /* The spaces between the words are gone in a flex row. */
+    column-gap: 4px;
     white-space: nowrap;
   }
   [data-step-account][aria-expanded="false"] .chat-step-verb {
