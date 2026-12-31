@@ -93,6 +93,10 @@ impl Sites {
         let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
         let mut allowed = self.now();
         change(&mut allowed);
+        // What adds nothing needs no write, so it can't fail either.
+        if !takes_back && allowed == self.now() {
+            return Ok(());
+        }
         let publish = |allowed: Allowed| {
             self.allowed.send_if_modified(|now| {
                 let changed = *now != allowed;
@@ -262,6 +266,9 @@ mod tests {
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
 
+        // What is so already needs no write.
+        sites.turn(true).unwrap();
+        sites.allow("http://localhost:1", false).unwrap();
         assert!(sites.allow("http://localhost:2", false).is_err());
         assert_eq!(origins(&sites), ["http://localhost:1"]);
         assert!(sites.forget("http://localhost:1").is_err());

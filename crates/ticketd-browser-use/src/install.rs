@@ -32,7 +32,12 @@ const SILENCE: Duration = Duration::from_secs(60);
 const PROGRESS: Duration = Duration::from_millis(250);
 
 const CANCELLED: &str = "The download was cancelled.";
-const NO_WRITE: &str = "ticketd couldn't write the browser's files. Check that there is free space and that you may write to ticketd's folder.";
+/// So long is a file that can't be read tried again before the person's download replaces it.
+const HELD_FOR_A_MOMENT: Duration = Duration::from_secs(5);
+const NO_ROOM: &str = "There isn't enough free space for the browser. Free some and try again.";
+const NO_WRITE: &str =
+    "ticketd couldn't write the browser's files. Check that you may write to ticketd's folder.";
+const HELD: &str = "ticketd couldn't remove the damaged browser. Another program still holds a file of it, or you may not delete it. Try again in a moment, or restart the computer.";
 const ANOTHER: &str = "Another ticketd is already fetching the browser.";
 
 #[cfg_attr(
@@ -336,11 +341,11 @@ impl Inner {
             .truncate(false)
             .write(true)
             .open(self.root.join("lock"))
-            .map_err(|_| NO_WRITE)?;
+            .map_err(|error| unwritable(&error))?;
         match file.try_lock() {
             Ok(()) => Ok(file),
             Err(TryLockError::WouldBlock) => Err(ANOTHER),
-            Err(TryLockError::Error(_)) => Err(NO_WRITE),
+            Err(TryLockError::Error(error)) => Err(unwritable(&error)),
         }
     }
 
@@ -353,30 +358,44 @@ impl Inner {
         }
     }
 
-    /// Removes what an interrupted or damaged run left, and says whether the pair is complete.
-    fn tidy(&self) -> Result<bool, &'static str> {
-        for entry in fs::read_dir(&self.root).map_err(|_| NO_WRITE)?.flatten() {
+    /// Removes what an interrupted or damaged run left, and says whether the pair is complete. A pair
+    /// that can't be read goes only with `replace`, which the person's download sets.
+    fn tidy(&self, replace: bool) -> Result<bool, &'static str> {
+        let entries = fs::read_dir(&self.root).map_err(|error| unwritable(&error))?;
+        for entry in entries.flatten() {
             if entry.file_name().to_string_lossy().starts_with(DOWNLOAD) {
                 let _ = fs::remove_file(entry.path());
             }
         }
-        match self.check() {
+        let began = Instant::now();
+        let mut checked = self.check();
+        // Somebody may only hold a file for a moment.
+        while replace
+            && matches!(&checked, Err(ProgramsError::Missing(error)) if error.kind() != io::ErrorKind::NotFound)
+            && began.elapsed() < HELD_FOR_A_MOMENT
+        {
+            thread::sleep(Duration::from_millis(100));
+            checked = self.check();
+        }
+        match checked {
             Ok(()) => {
                 self.remove_old();
                 return Ok(true);
             }
             Err(ProgramsError::Changed) => {}
             Err(ProgramsError::Missing(error)) if error.kind() == io::ErrorKind::NotFound => {}
-            // It may be fine and only held by somebody for a moment, so it stays.
             Err(error) => {
                 tracing::warn!(%error, "could not read the agent browser");
-                return Err(NO_WRITE);
+                // It may be fine, so nobody but the person's download removes it.
+                if !replace {
+                    return Err(NO_WRITE);
+                }
             }
         }
         if remove(&self.folder()) {
             Ok(false)
         } else {
-            Err(NO_WRITE)
+            Err(HELD)
         }
     }
 
@@ -400,14 +419,14 @@ impl Inner {
     fn start(&self) {
         let complete = self.root.is_dir()
             && match self.lock() {
-                Ok(_lock) => self.tidy() == Ok(true),
+                Ok(_lock) => self.tidy(false) == Ok(true),
                 Err(_) => self.check().is_ok(),
             };
         let work = self.work();
         if work.pending.is_none() {
-            // A cancelled request has said so already.
+            // A cancelled request has said so already, unless there is nothing left to fetch.
             self.state.send_if_modified(|state| {
-                let found = !matches!(state, InstallState::Failed { .. });
+                let found = complete || !matches!(state, InstallState::Failed { .. });
                 if found {
                     *state = if complete {
                         InstallState::Ready
@@ -453,9 +472,9 @@ impl Inner {
         if self.check().is_ok() {
             return Ok(());
         }
-        fs::create_dir_all(&self.root).map_err(|_| NO_WRITE)?;
+        fs::create_dir_all(&self.root).map_err(|error| unwritable(&error))?;
         let _lock = self.lock()?;
-        if self.tidy()? {
+        if self.tidy(true)? {
             return Ok(());
         }
         let outcome = self.bring(cancel);
@@ -506,7 +525,8 @@ impl Inner {
     fn unpack_driver(&self, cancel: &AtomicBool) -> Result<(), String> {
         let part = &self.pair.driver;
         let bad = |_| part.unexpected();
-        let file = File::open(self.root.join(format!("{DOWNLOAD}0"))).map_err(|_| NO_WRITE)?;
+        let file = File::open(self.root.join(format!("{DOWNLOAD}0")))
+            .map_err(|error| unwritable(&error))?;
         let mut archive = tar::Archive::new(GzDecoder::new(file));
         for entry in archive.entries().map_err(bad)? {
             let mut entry = entry.map_err(bad)?;
@@ -527,7 +547,8 @@ impl Inner {
 
     fn unpack_browser(&self, cancel: &AtomicBool) -> Result<(), String> {
         let part = &self.pair.browser;
-        let file = File::open(self.root.join(format!("{DOWNLOAD}1"))).map_err(|_| NO_WRITE)?;
+        let file = File::open(self.root.join(format!("{DOWNLOAD}1")))
+            .map_err(|error| unwritable(&error))?;
         let mut archive = zip::ZipArchive::new(file).map_err(|_| part.unexpected())?;
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index).map_err(|_| part.unexpected())?;
@@ -559,13 +580,13 @@ impl Inner {
             .ok_or_else(|| part.unexpected())?;
         let path = self.folder().join(name);
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|_| NO_WRITE)?;
+            fs::create_dir_all(parent).map_err(|error| unwritable(&error))?;
         }
         let mut file = File::create_new(path).map_err(|error| {
             if error.kind() == io::ErrorKind::AlreadyExists {
                 part.unexpected()
             } else {
-                NO_WRITE.to_owned()
+                unwritable(&error).to_owned()
             }
         })?;
         let mut buffer = vec![0; 128 * 1024];
@@ -582,7 +603,8 @@ impl Inner {
             if read == 0 {
                 return Ok(());
             }
-            file.write_all(&buffer[..read]).map_err(|_| NO_WRITE)?;
+            file.write_all(&buffer[..read])
+                .map_err(|error| unwritable(&error))?;
         }
     }
 }
@@ -590,13 +612,23 @@ impl Inner {
 /// Windows holds a file that was just written for a moment, for example while it is scanned.
 fn remove(folder: &Path) -> bool {
     for _ in 0..50 {
-        match fs::remove_dir_all(folder) {
+        // Something may stand in the folder's place that is no folder.
+        match fs::remove_dir_all(folder).or_else(|error| fs::remove_file(folder).map_err(|_| error))
+        {
             Ok(()) => return true,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
             Err(_) => thread::sleep(Duration::from_millis(100)),
         }
     }
     false
+}
+
+/// No room only when there is no room.
+fn unwritable(error: &io::Error) -> &'static str {
+    match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => NO_ROOM,
+        _ => NO_WRITE,
+    }
 }
 
 /// Fetches one archive into `into` and compares its size and hash. The connection has a thread of its
@@ -647,7 +679,7 @@ fn download(
         }
     });
 
-    let mut file = File::create(into).map_err(|_| NO_WRITE)?;
+    let mut file = File::create(into).map_err(|error| unwritable(&error))?;
     let mut hash = Sha256::new();
     let mut size = 0;
     let mut heard = Instant::now();
@@ -663,7 +695,7 @@ fn download(
                     return Err(part.unexpected());
                 }
                 hash.update(&chunk);
-                file.write_all(&chunk).map_err(|_| NO_WRITE)?;
+                file.write_all(&chunk).map_err(|error| unwritable(&error))?;
                 got(chunk.len() as u64);
             }
             Ok(Err(ureq::Error::StatusCode(_))) => {
@@ -688,6 +720,14 @@ fn download(
 #[cfg(test)]
 mod words {
     use super::*;
+
+    #[test]
+    fn only_a_full_disk_is_called_full() {
+        let why = |kind| unwritable(&io::Error::from(kind));
+        assert_eq!(why(io::ErrorKind::StorageFull), NO_ROOM);
+        assert_eq!(why(io::ErrorKind::PermissionDenied), NO_WRITE);
+        assert!(!NO_WRITE.contains("space"));
+    }
 
     #[test]
     fn an_agent_hears_how_far_the_browser_is() {

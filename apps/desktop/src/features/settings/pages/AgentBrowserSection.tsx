@@ -42,6 +42,8 @@ export function AgentBrowserSection({
   const removing = useRef<{ origin: string; next: string | undefined }>(null);
   /** "Try again" was pressed, and its button goes when the download starts. */
   const retrying = useRef(false);
+  /** The events so far. One that comes after a request is newer than its reply. */
+  const events = useRef(0);
 
   useEffect(() => {
     let live = true;
@@ -50,6 +52,7 @@ export function AgentBrowserSection({
     void client
       .listen((next) => {
         heard = true;
+        events.current += 1;
         if (live) setSettings(next);
       })
       .then((stop) => {
@@ -95,10 +98,14 @@ export function AgentBrowserSection({
 
   const change = (request: Promise<AgentBrowserSettings>, action: string) => {
     setFailure(null);
-    void request.then(setSettings, (reason: unknown) => {
+    const before = events.current;
+    const show = (reply: AgentBrowserSettings) => {
+      if (events.current === before) setSettings(reply);
+    };
+    void request.then(show, (reason: unknown) => {
       setFailure(describeFailure(reason, action));
       // A change that could not be saved may count all the same.
-      void client.read().then(setSettings, () => {});
+      void client.read().then(show, () => {});
     });
   };
 

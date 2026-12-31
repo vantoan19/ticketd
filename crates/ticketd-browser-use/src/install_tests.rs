@@ -393,6 +393,55 @@ fn a_removed_driver_is_noticed_and_fetched_again_without_a_restart() {
 }
 
 #[test]
+fn trying_again_replaces_what_cannot_be_read_and_says_who_holds_it() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (_server, pair) = good();
+    let root = tempfile::tempdir().unwrap();
+    let install = started(root.path(), pair());
+    install.fetch();
+    assert_eq!(outcome(&install), InstallState::Ready);
+    let words = install.folder().join(SHELL).join("locales/en.pak");
+
+    // A folder where a file belongs can't be read, and nor can a file in the pair folder's place.
+    fs::remove_file(&words).unwrap();
+    fs::create_dir(&words).unwrap();
+    let next = started(root.path(), pair());
+    next.fetch();
+    assert_eq!(outcome(&next), InstallState::Ready);
+    fs::remove_dir_all(next.folder()).unwrap();
+    fs::write(next.folder(), "in the way").unwrap();
+    let next = started(root.path(), pair());
+    next.fetch();
+    assert_eq!(outcome(&next), InstallState::Ready);
+
+    // Held so that nobody else may read or delete it.
+    let held = File::options().read(true).share_mode(0).open(&words);
+    let held = held.unwrap();
+    let next = started(root.path(), pair());
+    next.fetch();
+    assert_eq!(why(&next), HELD);
+    drop(held);
+    next.fetch();
+    assert_eq!(outcome(&next), InstallState::Ready);
+}
+
+#[test]
+fn a_complete_pair_is_ready_also_when_the_switch_went_off_while_it_was_read() {
+    let (_server, pair) = good();
+    let root = tempfile::tempdir().unwrap();
+    let install = started(root.path(), pair());
+    install.fetch();
+    assert_eq!(outcome(&install), InstallState::Ready);
+    // As at a start: still reading, asked to fetch, and the request taken back.
+    install.inner.state.send_replace(InstallState::Checking);
+    install.inner.work().pending = Some(Cancel::default());
+    install.cancel();
+    install.inner.start();
+    assert_eq!(*install.state().borrow(), InstallState::Ready);
+}
+
+#[test]
 fn what_an_earlier_run_left_and_older_pairs_go() {
     let (_server, pair) = good();
     let root = tempfile::tempdir().unwrap();

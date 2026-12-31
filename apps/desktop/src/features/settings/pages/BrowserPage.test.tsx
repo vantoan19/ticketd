@@ -605,6 +605,23 @@ test("Agents says what turning on downloads, and how far the browser is", async 
   expect(screen.queryByText("Browser program")).toBeNull();
 });
 
+test("a reply that comes after a newer event is dropped", async () => {
+  const failed = program({ state: "failed", why: "You are offline." });
+  const settings = { available: true, on: true, sites: [] };
+  const agents = agentsWith({ ...settings, program: failed });
+  let reply!: (late: AgentBrowserSettings) => void;
+  agents.turn.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)));
+  render(<BrowserPage client={clientWith()} agents={agents} />);
+
+  await agentsSwitch();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  agents.change({ ...settings, program: failed });
+  await act(async () => reply({ ...settings, program: downloading(0) }));
+
+  expect(row().textContent).toContain("You are offline.");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+
 test("Try again turns on once more and hands the focus to the switch", async () => {
   const why = "npm refused the download. Try again later.";
   const agents = agentsWith({

@@ -449,10 +449,13 @@ fn agent_browser_settings(browsers: State<'_, Arc<AgentBrowsers>>) -> AgentBrows
 
 /// Turns Browser Use on or off on this computer. Turning it on again retries a download that failed.
 #[tauri::command]
-fn agent_browser_turn(
+async fn agent_browser_turn(
     browsers: State<'_, Arc<AgentBrowsers>>,
     on: bool,
 ) -> Result<AgentBrowserSettings, BridgeFailure> {
+    if on {
+        browsers.jobs.end_if_damaged().await;
+    }
     browsers.turn(on).map_err(|error| {
         tracing::warn!(%error, "could not save the agent browser settings");
         BridgeFailure::coded(
@@ -600,7 +603,7 @@ fn agent_browser_input(
 
 command_family![
     agent_browser_settings,
-    agent_browser_turn: blocking,
+    agent_browser_turn,
     agent_browser_forget: blocking,
     agent_browsers,
     agent_browser_watch,
