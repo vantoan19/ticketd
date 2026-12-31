@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -26,15 +32,16 @@ import {
 } from "@/lib/api/plugin-folders";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
 import { workspaceClient } from "@/lib/api/workspace";
+import { formatDay } from "@/lib/format";
 
 import {
   PluginFolderContents,
-  PluginChanges,
+  PluginFolderReview,
   type PluginComponentLinks,
 } from "./PluginFolderContents";
 import { PluginRemovalDialog } from "./PluginRemovalDialog";
 import { folderConnectorRecovery } from "./folder-connector-recovery";
-import { pluginByline } from "./plugin-folder-byline";
+import { pluginCredit } from "./plugin-folder-byline";
 
 type Review = { development: boolean } | { update: PluginUpdateReview };
 
@@ -65,7 +72,6 @@ export function InstalledPluginDetails({
   const [reviewAgain, setReviewAgain] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
-  const [checkMessage, setCheckMessage] = useState<string | null>(null);
   const stagedUpdate = useRef<string | null>(null);
   const mounted = useRef(false);
   const cancelReview = useRef<HTMLButtonElement>(null);
@@ -96,12 +102,31 @@ export function InstalledPluginDetails({
     return recovery ? [{ connector, recovery }] : [];
   });
   const firstStopped = stoppedConnectors[0];
+  // A person edits the folder in another app, so look again when they come back.
+  const lookAgain = useEffectEvent(async () => {
+    if (reviewing || hidden) return;
+    const updated = (await pluginFoldersClient.list()).find(
+      ({ folder }) => folder.name === plugin.folder.name,
+    );
+    if (
+      mounted.current &&
+      updated &&
+      (updated.changes_pending !== plugin.changes_pending ||
+        updated.approval_id !== plugin.approval_id)
+    )
+      onChanged(updated);
+  });
+  useEffect(() => {
+    // The page keeps what it shows when the folder can’t be read.
+    const look = () => void lookAgain().catch(() => undefined);
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, []);
   const shownFailure = failure ?? firstStopped?.recovery.failure;
 
   async function run<T>(action: string, effect: () => Promise<T>) {
     setBusy(true);
     setFailure(null);
-    setCheckMessage(null);
     try {
       return await effect();
     } catch (reason) {
@@ -197,6 +222,14 @@ export function InstalledPluginDetails({
     </Button>
   );
   const canRetry = firstStopped?.recovery.retry && !plugin.changes_pending;
+  const changed = plugin.changed_at
+    ? ` changed on ${formatDay(plugin.changed_at)}.`
+    : " changed.";
+  function openFolder() {
+    void run("open the plugin folder", () =>
+      workspaceClient.reveal(plugin.origin),
+    );
+  }
   const removeButton = (
     <Button
       type="button"
@@ -234,9 +267,9 @@ export function InstalledPluginDetails({
             ? "The plugin name is now reserved. You can remove the plugin below."
             : plugin.changes_pending
               ? plugin.bundle
-                ? "Its installed files changed. Choose a trusted bundle to restore the plugin."
-                : "Its files changed. It stays off until you approve the changes."
-              : (firstStopped?.recovery.message ?? pluginByline(plugin.folder))
+                ? `Its installed files${changed} Choose a trusted bundle to restore the plugin.`
+                : `Its files${changed} It stays off until you approve the changes.`
+              : (firstStopped?.recovery.message ?? pluginCredit(plugin.folder))
       }
       onBack={onBack}
       hidden={hidden}
@@ -260,7 +293,7 @@ export function InstalledPluginDetails({
               tryAgain(firstStopped.connector, firstStopped.recovery.action)
             }
           >
-            <DesktopIcon name="RefreshCw" />
+            <DesktopIcon name="RefreshCw" size={14} />
             Try again
           </Button>
         ) : plugin.bundle ? (
@@ -271,18 +304,10 @@ export function InstalledPluginDetails({
             variant="outline"
             size="sm"
             disabled={busy}
-            onClick={() => {
-              void run("look for plugin updates", async () => {
-                const updated = (await pluginFoldersClient.list()).find(
-                  (folder) => folder.folder.name === plugin.folder.name,
-                );
-                onChanged(updated);
-                if (updated && !updated.changes_pending)
-                  setCheckMessage("No changes found.");
-              });
-            }}
+            onClick={openFolder}
           >
-            Look for updates
+            <DesktopIcon name="FolderOpen" size={14} />
+            Open folder
           </Button>
         )
       }
@@ -292,18 +317,18 @@ export function InstalledPluginDetails({
           <FailureAlert size="compact" failure={shownFailure} />
         </div>
       )}
-      {checkMessage && (
-        <p role="status" className="plugin-read-message">
-          {checkMessage}
-        </p>
-      )}
       <PluginFolderContents
         folder={plugin.folder}
         origin={plugin.origin}
         bundle={plugin.bundle}
+        development={plugin.development}
         bundleAction={canRetry && chooseBundle}
         allowBundleReplacement={!plugin.name_reserved}
         stopped={plugin.changes_pending}
+        lastMessage={(server) =>
+          connectors.find(({ server_name }) => server_name === server.name)
+            ?.program_last_message
+        }
         componentLinks={componentLinks}
         controls={
           <>
@@ -326,38 +351,17 @@ export function InstalledPluginDetails({
                 }
               />
             )}
-            <SettingsListFooter
-              actions={
-                <>
-                  {canManageFolder && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => {
-                        void run("open the plugin folder", () =>
-                          workspaceClient.reveal(plugin.origin),
-                        );
-                      }}
-                    >
-                      Show folder
-                    </Button>
-                  )}
-                  {removeButton}
-                </>
-              }
-            >
+            <SettingsListFooter actions={removeButton}>
               {canManageFolder &&
                 (plugin.development
                   ? "Development mode is on for this folder. Changes run without another approval."
-                  : "ticketd stops this plugin when its files change, until you approve them.")}
+                  : "ticketd stops it if its files change, until you approve them.")}
             </SettingsListFooter>
           </>
         }
       />
       {canUpdateOrRetry && stoppedConnectors.length > 1 && (
-        <SettingsSection title="Paused connectors">
+        <SettingsSection title="Also stopped">
           <SettingsList>
             {stoppedConnectors.slice(1).map(({ connector, recovery }) => (
               <SettingsRow
@@ -389,6 +393,7 @@ export function InstalledPluginDetails({
       {removal && (
         <PluginRemovalDialog
           plugin={plugin}
+          connectorName={connectors[0]?.name}
           initial={removal}
           returnFocus={opener}
           onClose={() => setRemoval(null)}
@@ -413,12 +418,12 @@ export function InstalledPluginDetails({
           }
           title={
             "update" in review
-              ? `Approve changes to ${plugin.folder.display_name}?`
+              ? `Approve the changes to ${plugin.folder.display_name}?`
               : `${review.development ? "Turn on" : "Turn off"} development mode?`
           }
           description={
             "update" in review
-              ? "Compatible saved connections may restart. New and changed tools start blocked."
+              ? "It stays stopped until you do."
               : review.development
                 ? "Program code runs from this folder as you. Future edits can run without another approval."
                 : "ticketd will check this folder again and stop the plugin if its files changed."
@@ -434,14 +439,37 @@ export function InstalledPluginDetails({
                 : "Turn off"
           }
           busy={busy}
+          footerLeading={
+            "update" in review && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-folder-review-choice
+                disabled={busy}
+                onClick={openFolder}
+              >
+                <DesktopIcon
+                  name="FolderOpen"
+                  size={14}
+                  data-icon="inline-start"
+                />
+                Open folder
+              </Button>
+            )
+          }
           error={failure && <FailureAlert size="compact" failure={failure} />}
           onSubmit={confirm}
         >
           {"update" in review && (
-            <PluginChanges
-              changes={review.update.changes}
+            <PluginFolderReview
               folder={review.update.folder}
-              installedFolder={plugin.folder}
+              changes={{
+                ...review.update.changes,
+                previous: review.update.changes.previous ?? plugin.folder,
+                installed: plugin.folder,
+                changedAt: plugin.changed_at,
+              }}
             />
           )}
         </DialogShell>

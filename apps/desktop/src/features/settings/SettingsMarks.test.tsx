@@ -24,6 +24,7 @@ import type { UpdateSnapshot } from "@/features/updates/client";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
 import type { SyncStatus } from "@/lib/sync-api";
 import type { GithubIntegration } from "@/lib/api/github";
+import type { PluginConnector } from "@/lib/api/plugins";
 import { beaconSource, githubIntegration } from "@/test/source-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -51,9 +52,32 @@ const ready: UpdateSnapshot = {
   },
 };
 
+const linearConnector: PluginConnector = {
+  id: "linear",
+  name: "Linear",
+  description: "Find, read and write issues",
+  host: "mcp.example.test",
+  opens: "In the teams your API key opens.",
+  reads: "Search, issues, comments, projects and teams.",
+  asks: "Create or change issues and add comments.",
+  sign_in: "browser_or_api_key",
+  uses_browser: false,
+  status: "connected",
+  account: { name: "Sample Viewer", details: "Sample Studio" },
+};
+const harborConnector: PluginConnector = {
+  ...linearConnector,
+  id: "plugin:harbor:crm",
+  name: "Harbor CRM",
+  plugin_name: "harbor",
+  plugin_display_name: "Harbor",
+  server_name: "crm",
+};
+
 /** The Settings nav over what the app reads; every reading is optional. */
 function nav({
   needsSetup = {},
+  connectors,
   sync = syncStatus(),
   entries = [],
   health = [],
@@ -61,6 +85,7 @@ function nav({
   update = initialUpdateState,
 }: {
   needsSetup?: SettingsState["needsSetup"];
+  connectors?: PluginConnector[];
   sync?: SyncStatus;
   entries?: SourceEntry[];
   health?: SourceStatus[];
@@ -74,6 +99,7 @@ function nav({
         setQuery: () => {},
         openPage: () => {},
         needsSetup,
+        ...(connectors && { connectors }),
         refreshIndicators: () => {},
       }}
     >
@@ -161,6 +187,55 @@ test("a connection whose extension is missing marks Ticket sources as unavailabl
   expect(
     page("ticket-sources").getByRole("img", { name: "Unavailable" }),
   ).toBeTruthy();
+});
+
+test("connectors that are signed in and running leave Plugins unmarked", () => {
+  nav({ connectors: [linearConnector, harborConnector] });
+  expect(marks()).toHaveLength(0);
+});
+
+test("a sign-in that ended marks Plugins as needing sign-in", () => {
+  nav({ connectors: [{ ...linearConnector, status: "sign_in_again" }] });
+  expect(
+    page("plugins").getByRole("img", { name: "Needs sign-in" }),
+  ).toBeTruthy();
+  expect(marks()).toHaveLength(1);
+});
+
+test("a plugin that stopped marks Plugins as stopped, ahead of nothing else", () => {
+  nav({
+    connectors: [{ ...harborConnector, plugin_changes_pending: true }],
+  });
+  expect(page("plugins").getByRole("img", { name: "Stopped" })).toBeTruthy();
+  expect(marks()).toHaveLength(1);
+});
+
+test("a plugin program that keeps crashing marks Plugins as stopped", () => {
+  nav({ connectors: [{ ...harborConnector, program_stopped: true }] });
+  expect(page("plugins").getByRole("img", { name: "Stopped" })).toBeTruthy();
+});
+
+test("an ended sign-in outranks a stopped plugin, unless that connector's own plugin is the one stopped", () => {
+  nav({
+    connectors: [
+      { ...linearConnector, status: "sign_in_again" },
+      { ...harborConnector, plugin_changes_pending: true },
+    ],
+  });
+  expect(
+    page("plugins").getByRole("img", { name: "Needs sign-in" }),
+  ).toBeTruthy();
+  cleanup();
+  nav({
+    connectors: [
+      {
+        ...harborConnector,
+        status: "sign_in_again",
+        plugin_changes_pending: true,
+      },
+    ],
+  });
+  expect(page("plugins").getByRole("img", { name: "Stopped" })).toBeTruthy();
 });
 
 test("the command line and the skills each mark their own page", () => {

@@ -28,14 +28,12 @@ import type { PluginSignInChoice } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
 import { skip, useRead } from "@/lib/workspace-reads";
 import { ConnectionDisclosure } from "./ConnectionDisclosure";
-import { keychainLocation } from "./connector-status";
+import { keychainLocation, secretName } from "./connector-status";
 import { programSourceSignInsRead } from "./connector-reads";
 import { PluginProgramWarning } from "./PluginFolderContents";
 import { ConnectorConnectionMarks } from "./PluginsPicture";
 
 const LINEAR_KEY_SETTINGS = "https://linear.app/settings/account/security";
-
-type ConnectorAction = "connect" | "disconnect";
 
 type BrowserStep =
   | { stage: "checking" | "preparing" | "failed" }
@@ -98,17 +96,10 @@ function connectionDescription(
   }
   if (connector.plugin_name) {
     if (step || connector.uses_browser) return undefined;
-    return (
-      <>
-        <PluginOrigin connector={connector} />
-        {isNewPluginKey(connector) && (
-          <span className="mt-1 block">
-            {connector.reads} {connector.asks} Secret values stay{" "}
-            {keychainLocation()}.
-          </span>
-        )}
-      </>
-    );
+    if (!isNewPluginKey(connector))
+      return <PluginOrigin connector={connector} />;
+    const secret = secretName(connector);
+    return `Agents read whatever ${secret ? `the ${secret} opens` : "you enter here opens"}, and ask before they send or change anything. ${secret ? `The ${secret} stays` : "Secret values stay"} ${keychainLocation()}.`;
   }
   if (!step && connector.id === "linear") {
     const storage = `It stays ${keychainLocation()}.`;
@@ -125,7 +116,6 @@ function connectionDescription(
 }
 
 export function ConnectorDialog({
-  action,
   connector,
   open,
   returnFocus,
@@ -133,7 +123,6 @@ export function ConnectorDialog({
   onExitComplete,
   onSaved,
 }: {
-  action: ConnectorAction;
   connector: PluginConnector;
   open: boolean;
   returnFocus: RefObject<HTMLButtonElement | null>;
@@ -155,12 +144,10 @@ export function ConnectorDialog({
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [browserStep, setBrowserStep] = useState<BrowserStep | null>(null);
   const browserRun = useRef<BrowserRun | null>(null);
-  const connecting = action === "connect";
   const folderConnector = Boolean(connector.plugin_name);
-  const connectsLocalProgram =
-    connecting && folderConnector && Boolean(connector.program);
+  const connectsLocalProgram = folderConnector && Boolean(connector.program);
   const localProgramPending = connectsLocalProgram && busy;
-  const canShareSource = Boolean(connector.program) && connecting && open;
+  const canShareSource = Boolean(connector.program) && open;
   const {
     value: sourceChoices = [],
     failure: sourceFailure,
@@ -180,15 +167,11 @@ export function ConnectorDialog({
   const noSecret = folderConnector && !fields.some((field) => field.secret);
   const hostedWithoutFields =
     folderConnector && !connector.program && !needsValues;
-  const browserOnly =
-    connecting && !folderConnector && connector.sign_in === "browser";
+  const browserOnly = !folderConnector && connector.sign_in === "browser";
   const canChooseBrowser =
-    connecting &&
-    !folderConnector &&
-    connector.sign_in === "browser_or_api_key";
+    !folderConnector && connector.sign_in === "browser_or_api_key";
   const showsKey = !browserOnly && !browserStep;
-  const linearKey =
-    connecting && !folderConnector && showsKey && connector.id === "linear";
+  const linearKey = !folderConnector && showsKey && connector.id === "linear";
   const browserStage = browserStep?.stage;
   const showsBrowser =
     folderConnector &&
@@ -235,23 +218,33 @@ export function ConnectorDialog({
           ) ?? firstFolderInput.current)
         : keyInput.current;
     field?.focus({ preventScroll: true });
+    // The refused value stays, selected, so pasting another one replaces it.
+    if (field?.type === "password") field.select();
     field?.scrollIntoView?.({ block: "nearest" });
   }, [failure, folderConnector, sharedSource]);
+
+  function forgetSecrets() {
+    if (keyInput.current) keyInput.current.value = "";
+    fieldsInput.current
+      ?.querySelectorAll<HTMLInputElement>("input[type=password]")
+      .forEach((input) => {
+        input.value = "";
+      });
+    if (!folderConnector || !noSecret) setHasKey(false);
+  }
 
   async function submit() {
     if (inFlight.current || browserRun.current) return;
     const key = keyInput.current?.value.trim() ?? "";
-    const values =
-      folderConnector && connecting
-        ? Object.fromEntries(
-            Array.from(
-              fieldsInput.current?.querySelectorAll("input") ?? [],
-              (input) => [input.name, input.value],
-            ),
-          )
-        : {};
+    const values = folderConnector
+      ? Object.fromEntries(
+          Array.from(
+            fieldsInput.current?.querySelectorAll("input") ?? [],
+            (input) => [input.name, input.value],
+          ),
+        )
+      : {};
     if (
-      connecting &&
       !sharedSource &&
       (folderConnector
         ? Object.values(values).some((value) => !value.trim())
@@ -259,33 +252,23 @@ export function ConnectorDialog({
     )
       return;
 
-    const run: BrowserRun | null =
-      connecting && folderConnector && !sharedSource ? {} : null;
+    const run: BrowserRun | null = folderConnector && !sharedSource ? {} : null;
     if (run) browserRun.current = run;
-    if (connecting && hostedWithoutFields) {
+    if (hostedWithoutFields) {
       setBrowserStep({ stage: "checking" });
     }
     inFlight.current = true;
     setBusy(true);
     setFailure(null);
-    if (keyInput.current) keyInput.current.value = "";
-    fieldsInput.current
-      ?.querySelectorAll("input[type=password]")
-      .forEach((input) => {
-        if (input instanceof HTMLInputElement) input.value = "";
-      });
-    if (!folderConnector || !noSecret) setHasKey(false);
     try {
-      const updated = connecting
-        ? folderConnector
-          ? sharedSource
-            ? await pluginsClient.shareProgramSourceSignIn(
-                connector.id,
-                sharedSource,
-              )
-            : await pluginsClient.connectFolder(connector.id, values)
-          : await pluginsClient.connect(connector.id, key)
-        : await pluginsClient.disconnect(connector.id);
+      const updated = folderConnector
+        ? sharedSource
+          ? await pluginsClient.shareProgramSourceSignIn(
+              connector.id,
+              sharedSource,
+            )
+          : await pluginsClient.connectFolder(connector.id, values)
+        : await pluginsClient.connect(connector.id, key);
       if ("attempt_id" in updated) {
         if (!run || browserRun.current !== run) {
           await pluginsClient.cancelBrowser(updated.attempt_id);
@@ -294,11 +277,12 @@ export function ConnectorDialog({
         run.attemptId = updated.attempt_id;
         setBrowserStep({ stage: "ready", host: updated.host });
       } else if (!run || browserRun.current === run) {
+        forgetSecrets();
         onSaved(updated);
       }
     } catch (reason) {
       if (run && browserRun.current !== run) return;
-      const described = describeFailure(reason, `${action} ${connector.name}`);
+      const described = describeFailure(reason, `connect ${connector.name}`);
       if (folderConnector) {
         if (
           hostedWithoutFields &&
@@ -356,8 +340,7 @@ export function ConnectorDialog({
     if (browserRun.current) return;
     const run: BrowserRun = {};
     browserRun.current = run;
-    if (keyInput.current) keyInput.current.value = "";
-    setHasKey(false);
+    forgetSecrets();
     setBrowserStep({ stage: "preparing" });
     setFailure(null);
     try {
@@ -517,23 +500,8 @@ export function ConnectorDialog({
       }}
       onExitComplete={onExitComplete}
       returnFocus={returnFocus}
-      title={connecting ? browserTitle : `Disconnect ${connector.name}?`}
-      description={
-        connecting
-          ? connectionDescription(connector, browserStep)
-          : connector.uses_browser
-            ? `This disconnects the service on this computer. You can also remove ticketd in your ${connector.name} account’s connected app settings.`
-            : folderConnector && noSecret
-              ? "This disconnects the service on this computer and forgets its tool choices."
-              : folderConnector
-                ? "This removes the service’s saved sign-in and tool choices from this computer."
-                : connector.status === "unavailable" ||
-                    connector.status === "keychain_locked"
-                  ? "This disconnects the service now. ticketd removes the saved key when this computer’s keychain is available."
-                  : connector.id === "linear"
-                    ? "Agents can’t use Linear anymore, and their tool choices are forgotten. Tickets from Linear keep coming in."
-                    : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
-      }
+      title={browserTitle}
+      description={connectionDescription(connector, browserStep)}
       size="sm"
       primaryRef={primaryButton}
       primaryLabel={
@@ -545,18 +513,15 @@ export function ConnectorDialog({
               ? browserPrimary
               : browserOnly
                 ? "Continue in browser"
-                : connecting
-                  ? connectLabel
-                  : "Disconnect"
+                : connectLabel
       }
       primaryIcon={
         browserStage === "ready" || (browserOnly && !browserStep) ? (
           <DesktopIcon name="ExternalLink" size={14} />
-        ) : linearKey || (connecting && folderConnector && !browserStep) ? (
+        ) : linearKey || (folderConnector && !browserStep) ? (
           <DesktopIcon name="Plug" size={14} />
         ) : undefined
       }
-      primaryVariant={connecting ? "default" : "destructive"}
       onKeyDownCapture={(event) => {
         if (
           browserStage === "ready" &&
@@ -568,7 +533,6 @@ export function ConnectorDialog({
         }
       }}
       blockedReason={
-        connecting &&
         !localProgramPending &&
         showsKey &&
         needsValues &&
@@ -614,9 +578,9 @@ export function ConnectorDialog({
             )
       }
       initialFocus={
-        browserOnly || (connecting && hostedWithoutFields)
+        browserOnly || hostedWithoutFields
           ? "primary"
-          : connecting && needsValues
+          : needsValues
             ? folderConnector
               ? firstFolderInput
               : keyInput
@@ -634,21 +598,19 @@ export function ConnectorDialog({
         )
       }
     >
-      {connecting && (
-        <ConnectorConnectionMarks
-          connectorId={connector.id}
-          state={
-            browserConnected
-              ? "on"
-              : browserWaiting
-                ? "out"
-                : browserStage === "failed" || (showsKey && keyRefused)
-                  ? "broken"
-                  : "off"
-          }
-        />
-      )}
-      {connecting && folderConnector && (
+      <ConnectorConnectionMarks
+        connectorId={connector.id}
+        state={
+          browserConnected
+            ? "on"
+            : browserWaiting
+              ? "out"
+              : browserStage === "failed" || (showsKey && keyRefused)
+                ? "broken"
+                : "off"
+        }
+      />
+      {folderConnector && (
         <>
           {(browserStep || connector.uses_browser) && (
             <PluginOrigin connector={connector} />
@@ -765,12 +727,12 @@ export function ConnectorDialog({
           )}
         </>
       )}
-      {connecting && browserStage === "checking" && (
+      {browserStage === "checking" && (
         <p className="text-muted-foreground" role="status">
           Checking the connection…
         </p>
       )}
-      {connecting && (!folderConnector || showsBrowser) && (
+      {(!folderConnector || showsBrowser) && (
         <>
           {(browserStage === "preparing" || browserStage === "opening") && (
             <p className="text-muted-foreground" role="status">

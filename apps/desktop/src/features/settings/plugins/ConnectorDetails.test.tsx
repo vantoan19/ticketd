@@ -5,9 +5,11 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import type { ComponentProps } from "react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import type { RecentConnectorCall } from "@/lib/api/bindings/RecentConnectorCall";
 import type { ConnectorToolSetting, PluginConnector } from "@/lib/api/plugins";
@@ -15,8 +17,16 @@ import { TestReads } from "@/lib/workspace-reads/testing";
 import { ConnectorDetails } from "./ConnectorDetails";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+// A date in words gets its year once that year is over.
+beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: ["Date"],
+    now: new Date("2026-12-31T12:00:00Z"),
+  });
+});
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.resetAllMocks();
 });
 
@@ -81,7 +91,11 @@ function mockTools(
   });
 }
 
-function renderDetails(connector = notion, requestChat = vi.fn()) {
+function renderDetails(
+  connector = notion,
+  requestChat = vi.fn(),
+  props: Partial<ComponentProps<typeof ConnectorDetails>> = {},
+) {
   return render(
     <ChatRequestsContext
       value={{ openRequest: null, chatRequest: null, requestChat }}
@@ -92,75 +106,15 @@ function renderDetails(connector = notion, requestChat = vi.fn()) {
         onBack={() => {}}
         onRefresh={async () => {}}
         onReconnect={() => {}}
-        onDisconnect={() => {}}
+        onDisconnected={() => {}}
+        {...props}
       />
     </ChatRequestsContext>,
     { wrapper: TestReads },
   );
 }
 
-test("Chat examples require every read they use and follow saved tool choices", async () => {
-  mockTools([
-    readTool("notion-search", "ask"),
-    readTool("notion-fetch", "block"),
-    {
-      ...readTool("notion-get-comments", "block"),
-      review: "new",
-    },
-    { ...readTool("notion-create-pages"), kind: "change" },
-  ]);
-  renderDetails();
-
-  const examples = within(
-    await screen.findByRole("region", { name: "Try in a Chat" }),
-  );
-  expect(
-    examples.getByText("Find the Notion brief for this project."),
-  ).toBeTruthy();
-  expect(examples.queryAllByText(/Summarize|Draft/)).toHaveLength(0);
-
-  fireEvent.click(screen.getByRole("button", { name: "Read" }));
-  const fetch = within(
-    screen.getByRole("radiogroup", { name: "Notion-fetch" }),
-  );
-  fireEvent.click(fetch.getByRole("radio", { name: "Allow" }));
-  expect(
-    await screen.findByText("Summarize a Notion page from its link."),
-  ).toBeTruthy();
-  expect(
-    screen.queryByText(
-      "Summarize a Notion page and its comments from its link.",
-    ),
-  ).toBeNull();
-
-  const comments = within(
-    screen.getByRole("radiogroup", { name: "Notion-get-comments" }),
-  );
-  fireEvent.click(comments.getByRole("radio", { name: "Ask" }));
-  expect(
-    await screen.findByText(
-      "Summarize a Notion page and its comments from its link.",
-    ),
-  ).toBeTruthy();
-
-  fireEvent.click(fetch.getByRole("radio", { name: "Block" }));
-  const search = within(
-    screen.getByRole("radiogroup", { name: "Notion-search" }),
-  );
-  await fetch.findByRole("radio", { name: "Block", checked: true });
-  expect(
-    screen.queryByText(
-      "Summarize a Notion page and its comments from its link.",
-    ),
-  ).toBeNull();
-  fireEvent.click(search.getByRole("radio", { name: "Block" }));
-  await search.findByRole("radio", { name: "Block", checked: true });
-  fireEvent.click(comments.getByRole("radio", { name: "Block" }));
-  await comments.findByRole("radio", { name: "Block", checked: true });
-  expect(screen.queryByRole("region", { name: "Try in a Chat" })).toBeNull();
-});
-
-test("collapsed Notion reads show reviewed descriptions and expanded controls keep tool names", async () => {
+test("a kind of tool lists what it does in words, open or closed", async () => {
   mockTools([
     { ...readTool("notion-fetch"), description: "Read a page" },
     {
@@ -174,88 +128,125 @@ test("collapsed Notion reads show reviewed descriptions and expanded controls ke
   expect(
     screen.getByRole("button", {
       name: "Read",
-      description: "Read a page and Read a database",
+      description: "Read a page, read a database",
     }),
   ).toBe(read);
 
   fireEvent.click(read);
   expect(
-    screen.getByRole("radiogroup", { name: "Notion-query-data-sources" }),
+    screen.getByRole("radiogroup", { name: "Read a database" }),
   ).toBeTruthy();
 });
 
-test("unrecognized reads and available writes do not produce examples", async () => {
-  mockTools([
-    readTool("list_pages"),
-    { ...readTool("notion-create-pages"), kind: "change" },
-  ]);
-  renderDetails();
+test("a plugin's connector names its host once and leads to its plugin", async () => {
+  const host = "mcp.sentry.example";
+  const onOpenPlugin = vi.fn();
+  mockTools([]);
+  renderDetails(
+    {
+      ...notion,
+      id: "sentry/mcp",
+      name: "Sentry",
+      host,
+      plugin_name: "sentry",
+      plugin_display_name: "Sentry Tools",
+      server_name: "sentry-mcp",
+      sign_in: "api_key",
+      uses_browser: false,
+      sign_in_fields: [
+        { key: "token", title: "Token", secret: true, help: null },
+      ],
+      account: { name: host, details: `https://${host}/mcp` },
+      signed_in_at: "2026-12-20T12:00:00Z",
+    },
+    vi.fn(),
+    { onOpenPlugin },
+  );
 
-  await screen.findByRole("button", { name: "Read" });
-  expect(screen.queryByRole("region", { name: "Try in a Chat" })).toBeNull();
+  await screen.findByText("No tools are available.");
+  // A host is not an account, so the line under the title doesn't repeat it.
+  expect(screen.getAllByText(host)).toHaveLength(1);
+  const details = within(screen.getByRole("region", { name: "Details" }));
+  expect(details.getByText(host)).toBeTruthy();
+  expect(details.getByText("Dec 20, with a token")).toBeTruthy();
+  fireEvent.click(details.getByRole("button", { name: "Sentry Tools" }));
+  expect(onOpenPlugin).toHaveBeenCalledOnce();
 });
 
-test.each([
-  ["linear", "list_issues", "List recent Linear issues."],
-  ["linear", "ListIssues", "List recent Linear issues."],
-  [
-    "atlassian",
-    "searchJiraIssuesUsingJql",
-    "Find Jira issues about keyboard shortcuts.",
-  ],
-])(
-  "a lone %s tool (%s) shows only the example it supports",
-  async (id, tool, prompt) => {
-    mockTools([readTool(tool, "allow", id)]);
-    renderDetails({ ...notion, id });
-
-    const examples = within(
-      await screen.findByRole("region", { name: "Try in a Chat" }),
-    );
-    expect(examples.getByText(prompt)).toBeTruthy();
-    expect(examples.queryByText(/Summarize|Confluence/)).toBeNull();
-  },
-);
-
-test("hosted folder details name the host and server URL", async () => {
-  const host = "mcp.sentry.example";
-  const url = `https://${host}/mcp`;
+test("a connector's page says who is signed in, since when and how", async () => {
   mockTools([]);
-  renderDetails({
-    ...notion,
-    id: "sentry/mcp",
-    name: "Sentry",
-    host,
-    plugin_name: "sentry",
-    server_name: "sentry-mcp",
-    sign_in: "api_key",
-    uses_browser: false,
-    account: { name: host, details: url },
+  renderDetails({ ...notion, signed_in_at: "2026-12-02T12:00:00Z" });
+
+  await screen.findByText("No tools are available.");
+  expect(screen.getByText("Sample Studio · Sample Person")).toBeTruthy();
+  const details = within(screen.getByRole("region", { name: "Details" }));
+  expect(details.getByText("Dec 2, in your browser")).toBeTruthy();
+  expect(details.getByText("ticketd")).toBeTruthy();
+});
+
+test("an ended sign-in says when the service ended it and offers one next step", async () => {
+  mockTools([]);
+  const onReconnect = vi.fn();
+  renderDetails(
+    {
+      ...notion,
+      id: "atlassian",
+      name: "Jira and Confluence",
+      status: "sign_in_again",
+      sign_in_ended_at: "2026-12-25T12:00:00Z",
+    },
+    vi.fn(),
+    { onReconnect },
+  );
+
+  await screen.findByText("No tools are available.");
+  expect(
+    screen.getByText(
+      "Atlassian ended this sign-in on Dec 25. Agents can’t use it until you sign in again.",
+    ),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: /^Open Jira and Confluence/ }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+  expect(onReconnect).toHaveBeenCalledOnce();
+});
+
+test("Disconnect asks first, says what stays, and reports the updated connector", async () => {
+  const updated = { ...notion, id: "linear", status: "disconnected" };
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "disconnect_plugin_connector" ? updated : [],
+  );
+  const onDisconnected = vi.fn();
+  renderDetails({ ...notion, id: "linear", name: "Linear" }, vi.fn(), {
+    onDisconnected,
+    ticketSource: {
+      tickets: "Linear issues",
+      name: "Linear",
+      description: "3 teams",
+      open: vi.fn(),
+    },
   });
 
   await screen.findByText("No tools are available.");
-  const details = within(screen.getByRole("region", { name: "Details" }));
-  expect(details.getByText("Connects to")).toBeTruthy();
-  expect(details.getAllByText(host)).toHaveLength(1);
-  expect(details.getByText("Server URL").parentElement?.textContent).toBe(
-    `Server URL${url}`,
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect…" }));
+  const question = within(
+    await screen.findByRole("alertdialog", { name: "Disconnect Linear?" }),
   );
-  expect(details.queryByText("Account")).toBeNull();
-  expect(details.queryByText("Workspace")).toBeNull();
-});
-
-test("a verified Notion account and workspace keep their labels", async () => {
-  mockTools([]);
-  renderDetails();
-
-  await screen.findByText("No tools are available.");
-  const details = within(screen.getByRole("region", { name: "Details" }));
-  expect(details.getByText("Account").parentElement?.textContent).toBe(
-    "AccountSample Person",
+  expect(
+    question.getByText(
+      "Agents can’t use it anymore, and your choices above are forgotten. Tickets from Linear keep coming in.",
+    ),
+  ).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "disconnect_plugin_connector",
+    expect.anything(),
   );
-  expect(details.getByText("Workspace").parentElement?.textContent).toBe(
-    "WorkspaceSample Studio",
-  );
+  fireEvent.click(question.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(onDisconnected).toHaveBeenCalledWith(updated));
+  expect(invoke).toHaveBeenCalledWith("disconnect_plugin_connector", {
+    connectorId: "linear",
+  });
 });
 
 test("a recent activity row opens the archived Chat from its named control or row", async () => {
@@ -273,9 +264,10 @@ test("a recent activity row opens the archived Chat from its named control or ro
         chat_id: chatId,
         chat_title: "Preview print sizes",
         archived: true,
+        harness: "codex",
         summary: {
           connector: "notion",
-          target: "Print sizes",
+          target: "“Print sizes”",
           outcome: "declined",
           link: null,
           why: null,
@@ -293,6 +285,8 @@ test("a recent activity row opens the archived Chat from its named control or ro
   const button = within(row).getByRole("button", {
     name: "Open Chat Preview print sizes",
   });
+  // A change that was declined never happened, so it isn't "Changed".
+  expect(within(row).getByText("Change “Print sizes”")).toBeTruthy();
   expect(within(row).getByText("Declined")).toBeTruthy();
   expect(row.querySelector('[data-glyph="Pencil"]')).toBeTruthy();
   expect(row.querySelector("time")?.dateTime).toBe(startedAt);

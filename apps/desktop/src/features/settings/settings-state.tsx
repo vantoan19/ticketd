@@ -14,7 +14,9 @@ import { cliClient, type CliStatus } from "@/lib/api/cli";
 import { useNotificationPermission } from "@/lib/notification-permission";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { useOnWorkspaceChange } from "@/lib/workspace-change";
+import { useRead } from "@/lib/workspace-reads";
 import { useSyncStatus } from "@/features/sync/sync-status";
+import { connectorDirectoryRead } from "@/features/settings/plugins/connector-reads";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { useChatClient } from "@/features/chats/client-core";
 import {
@@ -259,7 +261,11 @@ export function SettingsStateProvider({
       notifications,
     ],
   );
-  const firstNeed = pageNeedingYou(useNeedsFrom(needsSetup));
+  // The Plugins page reads the same directory, and a change to it moves the mark.
+  const { value: connectors } = useRead(connectorDirectoryRead, null, {
+    active,
+  });
+  const firstNeed = pageNeedingYou(useNeedsFrom(needsSetup, connectors));
   useEffect(() => {
     if (needsPageRef) needsPageRef.current = firstNeed;
   }, [needsPageRef, firstNeed]);
@@ -295,6 +301,7 @@ export function SettingsStateProvider({
       clearTarget,
       needsSetup,
       agentSkills: skills,
+      ...(connectors && { connectors }),
       refreshIndicators,
       setup,
       setupRow,
@@ -311,6 +318,7 @@ export function SettingsStateProvider({
       clearTarget,
       needsSetup,
       skills,
+      connectors,
       refreshIndicators,
       setup,
       setupRow,

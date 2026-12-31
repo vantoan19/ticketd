@@ -14,6 +14,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { UpdatesProvider } from "@/features/updates/UpdatesProvider";
 import { workspaceClient } from "@/lib/api/workspace";
 import { APP_VERSION } from "@/lib/app-version";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { AboutPage } from "@/features/settings/pages/AboutPage";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
 import { SyncStatusContext } from "@/features/sync/sync-status";
@@ -45,9 +46,11 @@ afterEach(() => {
 
 function renderPage(onOpenPage = vi.fn()) {
   render(
-    <SettingsStateProvider active={false} onOpenPage={onOpenPage}>
-      <AboutPage />
-    </SettingsStateProvider>,
+    <TestReads>
+      <SettingsStateProvider active={false} onOpenPage={onOpenPage}>
+        <AboutPage />
+      </SettingsStateProvider>
+    </TestReads>,
   );
   return onOpenPage;
 }
@@ -98,9 +101,11 @@ test("a verified update asks before stopping work and upgrading the workspace", 
   );
   render(
     <UpdatesProvider beforeInstall={async () => {}}>
-      <SettingsStateProvider active={false} onOpenPage={() => {}}>
-        <AboutPage />
-      </SettingsStateProvider>
+      <TestReads>
+        <SettingsStateProvider active={false} onOpenPage={() => {}}>
+          <AboutPage />
+        </SettingsStateProvider>
+      </TestReads>
     </UpdatesProvider>,
   );
   fireEvent.click(
@@ -239,9 +244,11 @@ function renderUpdates(snapshot: object, syncing = false) {
       }}
     >
       <UpdatesProvider beforeInstall={async () => {}}>
-        <SettingsStateProvider active={false} onOpenPage={() => {}}>
-          <AboutPage />
-        </SettingsStateProvider>
+        <TestReads>
+          <SettingsStateProvider active={false} onOpenPage={() => {}}>
+            <AboutPage />
+          </SettingsStateProvider>
+        </TestReads>
       </UpdatesProvider>
     </SyncStatusContext>,
   );

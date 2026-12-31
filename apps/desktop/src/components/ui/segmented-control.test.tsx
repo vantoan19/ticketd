@@ -137,3 +137,30 @@ test("plain tabs show the selection by colour alone", () => {
   );
   expect(document.querySelector('[data-slot="glide"]')).toBeNull();
 });
+
+test("only a control that asks for it hears the chosen option pressed again", () => {
+  const onValueChange = vi.fn();
+  const onReselect = vi.fn();
+  const control = (more: { onReselect?: (value: string) => void } = {}) => (
+    <MotionProvider>
+      <SegmentedControl
+        aria-label="Choice"
+        value="block"
+        onValueChange={onValueChange}
+        options={[
+          { value: "ask", label: "Ask" },
+          { value: "block", label: "Block" },
+        ]}
+        {...more}
+      />
+    </MotionProvider>
+  );
+  const { rerender } = render(control());
+  fireEvent.click(screen.getByRole("radio", { name: "Block" }));
+  expect(onReselect).not.toHaveBeenCalled();
+
+  rerender(control({ onReselect }));
+  fireEvent.click(screen.getByRole("radio", { name: "Block" }));
+  expect(onReselect).toHaveBeenCalledExactlyOnceWith("block");
+  expect(onValueChange).not.toHaveBeenCalled();
+});

@@ -5,6 +5,7 @@ import {
   fireEvent,
   render as renderScreen,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
@@ -18,6 +19,10 @@ import { deferred } from "@/lib/workspace-reads/test-support";
 function render(view: ReactElement) {
   return renderScreen(view, { wrapper: TestReads });
 }
+
+/** The line that says in words what the choices below add up to. */
+const summary = () =>
+  document.querySelector(".connector-tool-summary")?.textContent;
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 afterEach(() => {
@@ -42,6 +47,7 @@ test("a remembered choice is dated and can be taken back for one tool", async ()
   const added = {
     ...remembered,
     tool: "get_project",
+    description: "Read a project",
     choice: "block",
     review: "new",
     always_at: null,
@@ -59,15 +65,18 @@ test("a remembered choice is dated and can be taken back for one tool", async ()
   render(<ConnectorPermissions connectorId="linear" />);
   fireEvent.click(await screen.findByRole("button", { name: "Read" }));
   expect(screen.getByText(/You chose Always allow in a Chat/)).toBeTruthy();
-  expect(screen.getByText("New tool. Blocked until you choose.")).toBeTruthy();
+  expect(screen.getByText("Blocked until you choose.")).toBeTruthy();
+  expect(summary()).toBe(
+    "In your Chats, of the reads, 1 runs without asking and 1 is blocked.",
+  );
 
-  const row = within(screen.getByRole("radiogroup", { name: "List issues" }));
+  const row = within(screen.getByRole("radiogroup", { name: "Read issues" }));
   fireEvent.click(row.getByRole("radio", { name: "Ask" }));
-  expect(
-    await screen.findByText(
-      "In your Chats, 1 asks first and 1 is blocked out of 2 tools.",
+  await waitFor(() =>
+    expect(summary()).toBe(
+      "In your Chats, of the reads, 1 asks first and 1 is blocked.",
     ),
-  ).toBeTruthy();
+  );
   expect(invoke).toHaveBeenCalledWith("choose_connector_tool_settings", {
     connectorId: "linear",
     kind: "read",
@@ -107,44 +116,81 @@ test("a newly discovered tool can be explicitly kept blocked", async () => {
     choice: "block",
     tool: key,
   });
-  expect(screen.queryByText("New tool. Blocked until you choose.")).toBeNull();
+  expect(screen.queryByText("Blocked until you choose.")).toBeNull();
   expect(block.getAttribute("aria-checked")).toBe("true");
 });
 
-test("the summary uses singular wording as a single tool changes permission", async () => {
-  const tool = {
+test("the summary says in words what agents may do as the choices change", async () => {
+  const revision = "f4beea9b-038b-4cd0-a3b6-3591f68b0001";
+  const tool = (name: string, kind: string, choice: string) => ({
     connector: "linear",
-    tool: "list_issues",
-    kind: "read",
-    revision: "f4beea9b-038b-4cd0-a3b6-3591f68b0001",
-    description: "Read issues",
-    choice: "allow",
+    tool: name,
+    kind,
+    revision,
+    description: name,
+    choice,
     review: null,
     always_at: null,
-  };
-  vi.mocked(invoke)
-    .mockResolvedValueOnce([tool])
-    .mockResolvedValueOnce([{ ...tool, choice: "ask" }])
-    .mockResolvedValue([{ ...tool, choice: "block" }]);
-
+  });
+  let settings = [
+    tool("Read an issue", "read", "allow"),
+    tool("Change an issue", "change", "ask"),
+    tool("Add a comment", "send", "ask"),
+  ];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "choose_connector_tool_settings") {
+      const {
+        kind,
+        choice,
+        tool: only,
+      } = args as {
+        kind: string;
+        choice: string;
+        tool: { tool: string } | null;
+      };
+      settings = settings.map((setting) =>
+        setting.kind === kind && (!only || only.tool === setting.tool)
+          ? { ...setting, choice }
+          : setting,
+      );
+    }
+    return settings;
+  });
   render(<ConnectorPermissions connectorId="linear" />);
-  expect(
-    await screen.findByText(
-      "In your Chats, 1 runs without asking out of 1 tool.",
+
+  const group = await screen.findByRole("button", {
+    name: "Choose for Send and change tools",
+  });
+  expect(summary()).toBe(
+    "In your Chats, agents read without asking and ask before they send or change anything.",
+  );
+  const chooseForAll = async (name: string) => {
+    fireEvent.keyDown(group, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitemradio", { name }));
+  };
+  await chooseForAll("Allow");
+  await waitFor(() =>
+    expect(summary()).toBe(
+      "In your Chats, agents read, send or change anything without asking.",
     ),
-  ).toBeTruthy();
+  );
+  await chooseForAll("Block");
+  await waitFor(() =>
+    expect(summary()).toBe(
+      "In your Chats, agents read without asking and can’t send or change anything.",
+    ),
+  );
 
-  fireEvent.click(screen.getByRole("button", { name: "Read" }));
-  const row = within(screen.getByRole("radiogroup", { name: "List issues" }));
-  fireEvent.click(row.getByRole("radio", { name: "Ask" }));
-  expect(
-    await screen.findByText("In your Chats, 1 asks first out of 1 tool."),
-  ).toBeTruthy();
-
-  fireEvent.click(row.getByRole("radio", { name: "Block" }));
-  expect(
-    await screen.findByText("In your Chats, 1 is blocked out of 1 tool."),
-  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Send and change" }));
+  const comment = within(
+    screen.getByRole("radiogroup", { name: "Add a comment" }),
+  );
+  fireEvent.click(comment.getByRole("radio", { name: "Ask" }));
+  await waitFor(() =>
+    expect(summary()).toBe(
+      "In your Chats, agents read without asking. Of the changes, 1 asks first and 1 is blocked.",
+    ),
+  );
 });
 
 test.each(["block", "allow"] as const)(
@@ -185,7 +231,7 @@ test.each(["block", "allow"] as const)(
     );
     fireEvent.click(await screen.findByRole("button", { name: "Read" }));
     const group = within(
-      screen.getByRole("radiogroup", { name: "List issues" }),
+      screen.getByRole("radiogroup", { name: "Read issues" }),
     );
     const ask = group.getByRole("radio", { name: "Ask" });
     const next = group.getByRole("radio", {
@@ -227,7 +273,12 @@ test("the group names its pending and saved choices while a second choice is que
     review: null,
     always_at: null,
   };
-  const second = { ...tool, tool: "get_project", choice: "block" };
+  const second = {
+    ...tool,
+    tool: "get_project",
+    description: "Read a project",
+    choice: "block",
+  };
   const { promise: pending, resolve: finishSave } = deferred<void>();
   let settings = [tool, second];
   vi.mocked(invoke).mockImplementation(async (command, args) => {
@@ -253,7 +304,7 @@ test("the group names its pending and saved choices while a second choice is que
   ).toBe(choice);
   fireEvent.keyDown(choice, { key: "Enter" });
   const ask = await screen.findByRole("menuitemradio", { name: "Ask" });
-  expect(ask.textContent).toContain("Shows the exact input first");
+  expect(ask.textContent).toContain("Shows you exactly what will be sent");
   fireEvent.click(ask);
   expect(
     screen.getByRole("button", {
@@ -261,9 +312,10 @@ test("the group names its pending and saved choices while a second choice is que
       description: "Pending choice: Ask",
     }),
   ).toBe(choice);
-  expect(
-    screen.getByText("After saving, 2 ask first out of 2 tools."),
-  ).toBeTruthy();
+  // The sentence says what agents can do now, so it waits for the save.
+  expect(summary()).toBe(
+    "In your Chats, of the reads, 1 runs without asking and 1 is blocked.",
+  );
   fireEvent.keyDown(choice, { key: "Enter" });
   expect(
     screen.getByRole("menuitemradio", { name: "Ask", checked: true }),
@@ -332,7 +384,11 @@ test("a queued successful choice clears only the failure for the same tool", asy
     review: null,
     always_at: null,
   };
-  const second = { ...tool, tool: "get_project" };
+  const second = {
+    ...tool,
+    tool: "get_project",
+    description: "Read a project",
+  };
   const { promise: pending, reject: failFirstSave } = deferred<void>();
   let settings = [tool, second];
   vi.mocked(invoke).mockImplementation(async (command, args) => {
@@ -362,9 +418,9 @@ test("a queued successful choice clears only the failure for the same tool", asy
         name: choice,
       }),
     );
-  choose("Get project", "Ask");
-  choose("List issues", "Ask");
-  choose("List issues", "Block");
+  choose("Read a project", "Ask");
+  choose("Read issues", "Ask");
+  choose("Read issues", "Block");
   screenView.rerender(<></>);
   screenView.rerender(<ConnectorPermissions connectorId="linear" />);
   fireEvent.click(await screen.findByRole("button", { name: "Read" }));
@@ -375,7 +431,7 @@ test("a queued successful choice clears only the failure for the same tool", asy
   expect(screen.getByRole("alert").textContent).toContain(
     "Another ticketd operation is using the workspace.",
   );
-  choose("Get project", "Block");
+  choose("Read a project", "Block");
   await act(async () => {});
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -394,10 +450,17 @@ test("a successful group choice clears errors only for tools covered by the save
   const newRead = {
     ...read,
     tool: "get_project",
+    description: "Read a project",
     choice: "block",
     review: "new",
   };
-  const send = { ...read, tool: "send_comment", kind: "send", choice: "ask" };
+  const send = {
+    ...read,
+    tool: "send_comment",
+    description: "Add a comment",
+    kind: "send",
+    choice: "ask",
+  };
   const firstFailures = new Map([
     [send.tool, "workspace_read_only"],
     [newRead.tool, "disk_full"],
@@ -428,7 +491,9 @@ test("a successful group choice clears errors only for tools covered by the save
     return settings;
   });
   render(<ConnectorPermissions connectorId="linear" />);
-  const openSend = await screen.findByRole("button", { name: "Send" });
+  const openSend = await screen.findByRole("button", {
+    name: "Send and change",
+  });
   const openRead = screen.getByRole("button", { name: "Read" });
   const choose = (name: string, choice: string) =>
     fireEvent.click(
@@ -437,10 +502,10 @@ test("a successful group choice clears errors only for tools covered by the save
       }),
     );
   fireEvent.click(openSend);
-  choose("Send comment", "Block");
+  choose("Add a comment", "Block");
   fireEvent.click(openRead);
-  choose("Get project", "Allow");
-  choose("List issues", "Ask");
+  choose("Read a project", "Allow");
+  choose("Read issues", "Ask");
   await act(async () => {});
   expect(screen.getByRole("alert").textContent).toContain(
     "Another ticketd operation is using the workspace.",
@@ -453,15 +518,15 @@ test("a successful group choice clears errors only for tools covered by the save
   fireEvent.click(await screen.findByRole("menuitemradio", { name: "Ask" }));
   await act(async () => {});
   expect(screen.getByRole("alert").textContent).toContain("The disk is full");
-  expect(screen.getByText("New tool. Blocked until you choose.")).toBeTruthy();
+  expect(screen.getByText("Blocked until you choose.")).toBeTruthy();
 
-  choose("Get project", "Ask");
+  choose("Read a project", "Ask");
   await act(async () => {});
   expect(screen.getByRole("alert").textContent).toContain(
     "The workspace is read-only",
   );
   fireEvent.click(openSend);
-  choose("Send comment", "Block");
+  choose("Add a comment", "Block");
   await act(async () => {});
   expect(screen.queryByRole("alert")).toBeNull();
 });

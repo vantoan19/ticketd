@@ -10,15 +10,31 @@ import {
   SettingsRowTile,
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
+import { nameOfId } from "@/features/settings/sources/source-rows";
 import type {
   PluginFolder,
   PluginFolderServer,
-  PluginIdentity,
   PluginProgram,
-  PluginUpdateReview,
 } from "@/lib/api/plugin-folders";
 
+import { PluginChanges, type PluginChangeSet } from "./PluginChanges";
+import {
+  CodeText,
+  PluginPart,
+  PluginPartLine,
+  PluginParts,
+} from "./PluginParts";
 import { pluginByline } from "./plugin-folder-byline";
+import {
+  capitalize,
+  connectorSummary,
+  destinations,
+  downloadSource,
+  leftOut,
+  programWarning,
+  serviceName,
+  toolGroups,
+} from "./plugin-folder-words";
 import { programCommand } from "./plugin-program-command";
 
 type ComponentLink = {
@@ -34,12 +50,94 @@ export type PluginComponentLinks = {
   source?: ComponentLink;
 };
 
+/** The review before a plugin is added, or before new files replace approved ones. */
+export function PluginFolderReview({
+  folder,
+  origin,
+  bundle = false,
+  changes,
+}: {
+  folder: PluginFolder;
+  /** Where the files are. Left out when only the changes need a review. */
+  origin?: string;
+  bundle?: boolean | undefined;
+  changes?: PluginChangeSet | undefined;
+}) {
+  const programs = folder.servers.flatMap(({ program }) => program ?? []);
+  return (
+    <div data-folder-review>
+      <div className="plugin-folder-summary">
+        <div className="plugin-folder-identity">
+          <IconTile>
+            <DesktopIcon name="Plug" size={20} />
+          </IconTile>
+          <div className="min-w-0 wrap-anywhere">
+            <p className="font-medium">{folder.display_name}</p>
+            <p className="text-muted-foreground">
+              {pluginByline(folder, changes?.previous)}
+            </p>
+          </div>
+        </div>
+        {programs.length > 0 ? (
+          <PluginProgramWarning
+            review
+            programs={programs}
+            services={folder.servers.length}
+            usesKey={folder.servers.some(
+              ({ program, sign_in, sign_in_fields }) =>
+                program && (sign_in.length > 0 || sign_in_fields.length > 0),
+            )}
+          />
+        ) : (
+          <Alert role="note" presentation="callout" data-folder-notice>
+            <DesktopIcon name="ShieldCheck" size={16} />
+            <AlertDescription>
+              {`No code runs on this computer. Agents reach ${folder.display_name}’s own ${folder.servers.length === 1 ? "server" : "servers"} through ticketd.`}
+            </AlertDescription>
+          </Alert>
+        )}
+      </div>
+      {changes && <PluginChanges folder={folder} {...changes} />}
+      {origin !== undefined && (
+        <>
+          <SettingsSection level={3} title="It brings">
+            <PluginParts>
+              {folder.servers.map((server) => (
+                <ServerParts
+                  key={server.name}
+                  folder={folder}
+                  server={server}
+                />
+              ))}
+            </PluginParts>
+          </SettingsSection>
+          <LeftOut folder={folder} level={3} />
+          <SettingsSection level={3} title="On this computer">
+            <SettingsList>
+              <Facts
+                folder={folder}
+                origin={origin}
+                bundle={bundle}
+                review
+                reconnecting={changes?.servers.flatMap(({ name, reconnect }) =>
+                  reconnect ? [name] : [],
+                )}
+              />
+            </SettingsList>
+          </SettingsSection>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What an added plugin brings and runs, on its own page. */
 export function PluginFolderContents({
   folder,
   origin,
-  bundle,
-  update,
-  review = false,
+  bundle = false,
+  development = false,
+  lastMessage,
   stopped = false,
   componentLinks,
   bundleAction,
@@ -49,124 +147,53 @@ export function PluginFolderContents({
   folder: PluginFolder;
   origin: string;
   bundle?: boolean | undefined;
-  update?: PluginUpdateReview["changes"] | undefined;
-  review?: boolean;
+  /** The program runs from the person’s own folder, not from ticketd’s copy. */
+  development?: boolean;
+  /** The last line a program printed before ticketd stopped it, by server. */
+  lastMessage?:
+    ((server: PluginFolderServer) => string | undefined) | undefined;
   stopped?: boolean;
   bundleAction?: ReactNode;
   allowBundleReplacement?: boolean;
   controls?: ReactNode;
   componentLinks?: (server: PluginFolderServer) => PluginComponentLinks;
 }) {
-  const programs = folder.servers.flatMap(({ program }) => program ?? []);
   return (
-    <div
-      className="plugin-folder-contents"
-      data-folder-review={review || undefined}
-    >
-      {review && (
-        <>
-          {update ? (
-            <div className="grid min-w-0 gap-2 wrap-anywhere">
-              <p>
-                This bundle replaces the installed plugin{" "}
-                <CodeText>{folder.name}</CodeText>.
-              </p>
-              <dl className="grid min-w-0 gap-2 sm:grid-cols-2">
-                {update.previous && (
-                  <Identity label="Installed" plugin={update.previous} />
-                )}
-                <Identity label="New bundle" plugin={folder} />
-              </dl>
-            </div>
-          ) : (
-            <PluginReviewIdentity plugin={folder} />
-          )}
-          {programs.length ? (
-            <PluginProgramWarning programs={programs} review />
-          ) : (
-            <Alert role="note" presentation="callout" data-folder-notice>
-              <DesktopIcon name="ShieldCheck" size={16} />
-              <AlertDescription>
-                No plugin code runs on this computer. Agents reach the service’s
-                server through ticketd.
-              </AlertDescription>
-            </Alert>
-          )}
-        </>
-      )}
-      {update && (
-        <PluginChanges changes={update} folder={folder} showWarning={false} />
-      )}
+    <div className="plugin-folder-contents">
       <SettingsSection title="What it brings">
         <SettingsList>
           {folder.servers.map((server) => (
-            <ServerContents
+            <ServerRows
               key={server.name}
+              folder={folder}
               server={server}
-              review={review}
               stopped={stopped}
               links={componentLinks?.(server)}
             />
           ))}
         </SettingsList>
       </SettingsSection>
-      {folder.warnings.length > 0 && (
-        <SettingsSection title="Left out">
-          <SettingsList>
-            {folder.warnings.map((warning, index) => (
-              <SettingsRow
-                key={index}
-                leading={
-                  <SettingsRowTile>
-                    <DesktopIcon name="Ban" />
-                  </SettingsRowTile>
-                }
-                title={warning}
-              />
-            ))}
-          </SettingsList>
-        </SettingsSection>
-      )}
+      <LeftOut folder={folder} level={2} />
       <SettingsSection
-        title={!review && programs.length > 0 ? "Program" : "On this computer"}
+        title={
+          folder.servers.some(({ program }) => program)
+            ? "Program"
+            : "On this computer"
+        }
       >
         <SettingsList>
-          <dl className="plugin-folder-facts">
-            {folder.servers.map((server) => (
-              <ServerFacts
-                key={server.name}
-                server={server}
-                review={review}
-                labelServer={folder.servers.length > 1}
-                showConnection={
-                  !update?.servers.some(
-                    (change) => change.name === server.name && change.reconnect,
-                  )
-                }
-              />
-            ))}
-            <PluginFact
-              label={
-                bundle
-                  ? review
-                    ? "Plugin bundle"
-                    : "Installed from"
-                  : "Source folder"
-              }
-            >
-              <div className="grid gap-1">
-                <CodeText>{origin}</CodeText>
-                {bundle && (review || allowBundleReplacement) && (
-                  <span>
-                    {review
-                      ? "ticketd keeps its own copy. You can delete the bundle after installation."
-                      : "ticketd uses its own copy. Choose a new bundle to update this plugin."}
-                  </span>
-                )}
-                {bundleAction && <div className="mt-1">{bundleAction}</div>}
-              </div>
-            </PluginFact>
-          </dl>
+          <Facts
+            folder={folder}
+            origin={origin}
+            bundle={bundle}
+            development={development}
+            lastMessage={lastMessage}
+            note={
+              allowBundleReplacement &&
+              "ticketd uses its own copy. Choose a new bundle to update this plugin."
+            }
+            action={bundleAction}
+          />
           {controls}
         </SettingsList>
       </SettingsSection>
@@ -174,58 +201,17 @@ export function PluginFolderContents({
   );
 }
 
-function PluginReviewIdentity({ plugin }: { plugin: PluginIdentity }) {
-  return (
-    <div className="plugin-folder-identity">
-      <IconTile>
-        <DesktopIcon name="Plug" size={20} />
-      </IconTile>
-      <div className="min-w-0 wrap-anywhere">
-        <p className="font-medium">{plugin.display_name}</p>
-        <p className="text-muted-foreground">{pluginByline(plugin)}</p>
-      </div>
-    </div>
-  );
-}
-
-function PluginFact({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="plugin-folder-fact">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 wrap-anywhere">{children}</dd>
-    </div>
-  );
-}
-
-function Identity({
-  label,
-  plugin,
-}: {
-  label: string;
-  plugin: PluginIdentity;
-}) {
-  return (
-    <div className="grid min-w-0 content-start gap-1">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="grid">
-        <span className="font-medium">{plugin.display_name}</span>
-        <span className="text-muted-foreground">{pluginByline(plugin)}</span>
-      </dd>
-    </div>
-  );
-}
-
 export function PluginProgramWarning({
   programs,
+  services,
+  usesKey,
   review = false,
 }: {
   programs: PluginProgram[];
+  /** How many connectors the plugin brings, when some of them run no program. */
+  services?: number;
+  /** True once the plugin says its program needs a sign-in. */
+  usesKey?: boolean;
   review?: boolean;
 }) {
   return (
@@ -239,45 +225,88 @@ export function PluginProgramWarning({
     >
       {review && <DesktopIcon name="TriangleAlert" size={16} />}
       <AlertDescription>
-        This plugin runs a program on this computer as you, with access to your
-        files and the network. If this program uses a key, an agent that runs
-        commands could read it.
-        {programs.some((program) => program.downloads_code) &&
-          " A command may download code when it starts, so ticketd can’t show you what will run."}
+        {programWarning(programs, {
+          ...(services !== undefined && { services }),
+          ...(usesKey !== undefined && { usesKey }),
+        })}
       </AlertDescription>
     </Alert>
   );
 }
 
-function ServerContents({
+function ServerParts({
+  folder,
   server,
-  review,
+}: {
+  folder: PluginFolder;
+  server: PluginFolderServer;
+}) {
+  const { reads, asks } = toolGroups(server.tools);
+  const undeclared = reads.length + asks.length === 0;
+  return (
+    <>
+      <PluginPart
+        icon="Plug"
+        name={serviceName(folder, server)}
+        kind="Connector"
+      >
+        {undeclared && (
+          <PluginPartLine icon="Eye">
+            Its tools show up when you connect it
+          </PluginPartLine>
+        )}
+        {reads.length > 0 && (
+          <PluginPartLine icon="Eye">
+            {capitalize(reads.join(", "))}
+          </PluginPartLine>
+        )}
+        {(undeclared || asks.length > 0) && (
+          <PluginPartLine icon="Hand">
+            {`Asks first: ${undeclared ? "anything that sends or changes" : asks.join(", ")}`}
+          </PluginPartLine>
+        )}
+      </PluginPart>
+      {server.tickets && (
+        <PluginPart
+          icon="CircleDot"
+          name={nameOfId(server.tickets.id)}
+          kind="Ticket source"
+        >
+          <PluginPartLine icon="Inbox">
+            New issues come in as tickets
+          </PluginPartLine>
+        </PluginPart>
+      )}
+    </>
+  );
+}
+
+function ServerRows({
+  folder,
+  server,
   stopped,
   links,
 }: {
+  folder: PluginFolder;
   server: PluginFolderServer;
-  review: boolean;
   stopped: boolean;
   links: PluginComponentLinks | undefined;
 }) {
-  const tools = Object.entries(server.tools);
   const status = stopped && <StatusLabel tone="neutral">Stopped</StatusLabel>;
   const { connector, source } = links ?? {};
   return (
     <>
       <SettingsRow
         className="plugin-component-row"
-        variant={review ? "top" : "center"}
-        title={connector?.name ?? server.name}
+        title={connector?.name ?? serviceName(folder, server)}
         leading={
           <SettingsRowTile>
-            <DesktopIcon name="Plug" />
+            <DesktopIcon name="Plug" size={14} />
           </SettingsRowTile>
         }
+        description={connectorSummary(folder, server)}
         trailing={
-          review ? (
-            <span className="text-muted-foreground">Connector</span>
-          ) : connector ? (
+          connector ? (
             <StatusLabel tone={connector.tone}>{connector.status}</StatusLabel>
           ) : (
             status
@@ -287,50 +316,21 @@ function ServerContents({
           openLabel: `Open ${connector.name}`,
           onOpen: connector.onOpen,
         })}
-        description={
-          <div className="grid gap-1">
-            {!review && <span>Connector</span>}
-            {tools.length === 0 ? (
-              <span>The connector provides its own list of tools.</span>
-            ) : (
-              <ul
-                role="list"
-                aria-label={`Declared tools for ${server.name}`}
-                className="m-0 grid list-none gap-1 p-0"
-              >
-                {tools.map(([name, tool]) => (
-                  <li key={name}>
-                    <CodeText>{name}</CodeText>
-                    {tool.kind &&
-                      ` · ${{ read: "Read", send: "Send", change: "Change", delete: "Delete" }[tool.kind]}`}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        }
       />
       {server.tickets && (
         <SettingsRow
           className="plugin-component-row"
-          variant={review ? "top" : "center"}
-          title={source?.name ?? server.tickets.place}
+          title={source?.name ?? nameOfId(server.tickets.id)}
           leading={
             <SettingsRowTile>
-              <DesktopIcon name="CircleDot" />
+              <DesktopIcon name="CircleDot" size={14} />
             </SettingsRowTile>
           }
-          description={
-            review
-              ? "New tickets come from this source."
-              : source?.description
-                ? `Ticket source · ${source.description}`
-                : "Ticket source"
-          }
+          description={["Ticket source.", source?.description]
+            .filter(Boolean)
+            .join(" ")}
           trailing={
-            review ? (
-              <span className="text-muted-foreground">Ticket source</span>
-            ) : source ? (
+            source ? (
               <StatusLabel tone={source.tone}>{source.status}</StatusLabel>
             ) : (
               status
@@ -346,258 +346,162 @@ function ServerContents({
   );
 }
 
+function LeftOut({ folder, level }: { folder: PluginFolder; level: 2 | 3 }) {
+  if (folder.warnings.length === 0) return null;
+  const rows = folder.warnings.map((warning) => leftOut(warning));
+  return (
+    <SettingsSection level={level} title="Left out">
+      <PluginParts>
+        {rows.map(({ icon, name, code, kind, reason }, index) => (
+          <PluginPart
+            key={index}
+            icon={icon}
+            name={code ? <CodeText>{name}</CodeText> : name}
+            kind={kind}
+          >
+            {reason && <PluginPartLine icon="Ban">{reason}</PluginPartLine>}
+          </PluginPart>
+        ))}
+      </PluginParts>
+    </SettingsSection>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </>
+  );
+}
+
+function Facts({
+  folder,
+  origin,
+  bundle,
+  development = false,
+  review = false,
+  reconnecting,
+  lastMessage,
+  note,
+  action,
+}: {
+  folder: PluginFolder;
+  origin: string;
+  bundle: boolean;
+  development?: boolean;
+  review?: boolean;
+  /** Servers whose new connection the changes above already show. */
+  reconnecting?: string[] | undefined;
+  lastMessage?:
+    ((server: PluginFolderServer) => string | undefined) | undefined;
+  /** What a person can do with an installed bundle. */
+  note?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <dl className="cli-details program-facts plugin-folder-facts">
+      {folder.servers.map((server) => (
+        <ServerFacts
+          key={server.name}
+          server={server}
+          review={review}
+          showConnection={!reconnecting?.includes(server.name)}
+          suffix={folder.servers.length > 1 ? ` · ${server.name}` : ""}
+          development={development}
+          lastMessage={lastMessage?.(server)}
+        />
+      ))}
+      <Fact
+        label={!bundle ? "Folder" : review ? "Plugin bundle" : "Installed from"}
+      >
+        <CodeText>{origin}</CodeText>
+        {bundle && review && (
+          <span>
+            ticketd keeps its own copy. You can delete the bundle after
+            installation.
+          </span>
+        )}
+        {bundle && !review && note && <span>{note}</span>}
+        {action}
+      </Fact>
+    </dl>
+  );
+}
+
 function ServerFacts({
   server,
   review,
-  labelServer,
   showConnection,
+  suffix,
+  development,
+  lastMessage,
 }: {
   server: PluginFolderServer;
   review: boolean;
-  labelServer: boolean;
   showConnection: boolean;
+  suffix: string;
+  development: boolean;
+  lastMessage: string | undefined;
 }) {
-  const { address, hosts, program } = server;
-  const destinations = [address, ...hosts].filter((host): host is string =>
-    Boolean(host),
-  );
-  const suffix = labelServer ? ` · ${server.name}` : "";
+  const { program, sign_in_fields: fields } = server;
+  const connects = destinations(server);
+  const from = program?.downloads_code && downloadSource(program);
   return (
     <>
       {program && (
         <>
-          <PluginFact label={`Runs${suffix}`}>
+          <Fact label={`Runs${suffix}`}>
             <CodeText>{programCommand(program)}</CodeText>
-          </PluginFact>
-          <PluginFact label="Working folder">
-            <div className="grid gap-1">
-              {review && (
-                <span>
-                  {program.cwd?.startsWith("${PLUGIN_DATA}")
-                    ? "In the plugin’s data folder"
-                    : "In ticketd’s approved copy"}
-                </span>
-              )}
-              <CodeText>{program.cwd ?? "./"}</CodeText>
-            </div>
-          </PluginFact>
+          </Fact>
+          {lastMessage && (
+            <Fact label="Last message">
+              <CodeText>{lastMessage}</CodeText>
+            </Fact>
+          )}
+          <Fact label="Working folder">
+            <span>
+              {program.cwd?.startsWith("${PLUGIN_DATA}")
+                ? "In the plugin’s data folder"
+                : development
+                  ? "In the plugin’s own folder"
+                  : "In ticketd’s approved copy"}
+            </span>
+            {program.cwd && <CodeText>{program.cwd}</CodeText>}
+          </Fact>
           {program.downloads_code && (
-            <PluginFact label="Downloads">
-              May download code when it starts.
-            </PluginFact>
+            <Fact label="Downloads">
+              <span>
+                {from
+                  ? `From ${from}, when it starts`
+                  : "It may download code when it starts"}
+              </span>
+            </Fact>
           )}
         </>
       )}
-      {showConnection && review && server.sign_in_fields.length > 0 && (
-        <PluginFact label={`Sign-in fields${suffix}`}>
-          <SignInFields server={server} />
-        </PluginFact>
+      {showConnection && review && fields.length > 0 && (
+        <Fact label={`Sign-in fields${suffix}`}>
+          <ul role="list" aria-label={`Sign-in fields for ${server.name}`}>
+            {fields.map((field) => (
+              <li key={field.key}>
+                {field.secret ? `${field.title} · Secret` : field.title}
+              </li>
+            ))}
+          </ul>
+        </Fact>
       )}
-      {showConnection && destinations.length > 0 && (
-        <PluginFact label={`Connects to${suffix}`}>
-          <ul role="list" className="m-0 grid list-none gap-1 p-0">
-            {destinations.map((host) => (
+      {showConnection && connects.length > 0 && (
+        <Fact label={`Connects to${suffix}`}>
+          <ul role="list">
+            {connects.map((host) => (
               <li key={host}>
                 <CodeText>{host}</CodeText>
               </li>
             ))}
           </ul>
-        </PluginFact>
-      )}
-    </>
-  );
-}
-
-function SignInFields({ server }: { server: PluginFolderServer }) {
-  return (
-    <ul
-      role="list"
-      aria-label={`Sign-in fields for ${server.name}`}
-      className="m-0 grid list-none gap-1 p-0 wrap-anywhere"
-    >
-      {server.sign_in_fields.map((field) => (
-        <li key={field.key}>
-          {field.title}
-          {field.secret && " · Secret"}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function CodeText({ children }: { children: string }) {
-  return (
-    <code className="wrap-anywhere whitespace-pre-wrap font-mono">
-      {children}
-    </code>
-  );
-}
-
-export function PluginChanges({
-  changes,
-  folder,
-  installedFolder,
-  showWarning = true,
-}: {
-  changes: PluginUpdateReview["changes"];
-  folder: PluginFolder;
-  installedFolder?: PluginFolder;
-  showWarning?: boolean;
-}) {
-  const { changed_files: changed, servers } = changes;
-  const programs = servers.flatMap(({ command }) => command?.after ?? []);
-  return (
-    <div className="plugin-folder-contents" data-folder-review>
-      {installedFolder && <PluginReviewIdentity plugin={folder} />}
-      {showWarning && programs.length > 0 && (
-        <PluginProgramWarning programs={programs} review />
-      )}
-      <SettingsSection title="What changed">
-        <SettingsList>
-          {servers.map((server) => {
-            const added =
-              installedFolder &&
-              !installedFolder.servers.some(
-                (entry) => entry.name === server.name,
-              );
-            const candidate =
-              (server.reconnect || added) &&
-              folder.servers.find((entry) => entry.name === server.name);
-            return (
-              <SettingsRow
-                key={server.name}
-                leading={
-                  <SettingsRowTile>
-                    <DesktopIcon name="Plug" />
-                  </SettingsRowTile>
-                }
-                variant="top"
-                title={
-                  candidate && folder.servers.length === 1
-                    ? folder.display_name
-                    : server.name
-                }
-                description={
-                  <div className="grid gap-1">
-                    {server.reconnect && (
-                      <StatusLabel tone="attention">
-                        Reconnect after approval
-                      </StatusLabel>
-                    )}
-                    {candidate && (
-                      <>
-                        <NamedChanges
-                          label="Destination after approval"
-                          values={
-                            candidate.address
-                              ? [candidate.address, ...candidate.hosts]
-                              : candidate.hosts
-                          }
-                        />
-                        {candidate.sign_in_fields.length > 0 ? (
-                          <div>
-                            <span>Sign-in fields</span>
-                            <SignInFields server={candidate} />
-                          </div>
-                        ) : (
-                          <span>No sign-in fields</span>
-                        )}
-                      </>
-                    )}
-                    <NamedChanges
-                      label="New tools · Blocked"
-                      values={server.new_tools}
-                    />
-                    <NamedChanges
-                      label="Changed tools · Blocked"
-                      values={server.changed_tools}
-                    />
-                    <NamedChanges
-                      label="Removed tools"
-                      values={server.removed_tools}
-                    />
-                    {!added && (
-                      <NamedChanges
-                        label="New hosts"
-                        values={server.added_hosts}
-                      />
-                    )}
-                    <NamedChanges
-                      label="Removed hosts"
-                      values={server.removed_hosts}
-                    />
-                    {server.command && <ProgramChanges {...server.command} />}
-                  </div>
-                }
-              />
-            );
-          })}
-          <SettingsRow
-            leading={
-              <SettingsRowTile>
-                <DesktopIcon name="FileText" />
-              </SettingsRowTile>
-            }
-            title={`${changed} ${changed === 1 ? "file" : "files"} changed`}
-          />
-        </SettingsList>
-      </SettingsSection>
-    </div>
-  );
-}
-
-function NamedChanges({ label, values }: { label: string; values: string[] }) {
-  if (!values.length) return null;
-  return (
-    <div>
-      <span>{label}</span>
-      <ul role="list" className="m-0 list-none p-0">
-        {values.map((value) => (
-          <li key={value}>
-            <CodeText>{value}</CodeText>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function ProgramChanges({
-  before,
-  after,
-}: {
-  before: PluginProgram | null;
-  after: PluginProgram | null;
-}) {
-  const previousCommand = before && programCommand(before);
-  const nextCommand = after && programCommand(after);
-  const previousFolder = before && (before.cwd ?? "./");
-  const nextFolder = after && (after.cwd ?? "./");
-  return (
-    <>
-      {previousCommand !== nextCommand && (
-        <>
-          <NamedChanges
-            label="Previous command"
-            values={previousCommand ? [previousCommand] : []}
-          />
-          <NamedChanges
-            label="New command"
-            values={nextCommand ? [nextCommand] : []}
-          />
-        </>
-      )}
-      {previousFolder !== nextFolder && (
-        <>
-          <NamedChanges
-            label="Previous working folder"
-            values={previousFolder ? [previousFolder] : []}
-          />
-          <NamedChanges
-            label="New working folder"
-            values={nextFolder ? [nextFolder] : []}
-          />
-        </>
+        </Fact>
       )}
     </>
   );

@@ -4,6 +4,7 @@ import {
   useId,
   useRef,
   useState,
+  type ReactElement,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -40,10 +41,18 @@ import { useNativeFileDrop } from "@/features/attachments/use-native-file-drop";
 import { workspaceClient } from "@/lib/api/workspace";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
-import { folderConnectorRecovery } from "@/features/settings/plugins/folder-connector-recovery";
+import {
+  folderConnectorRecovery,
+  programCannotStart,
+} from "@/features/settings/plugins/folder-connector-recovery";
 import { ConnectorDetails } from "@/features/settings/plugins/ConnectorDetails";
 import type { PluginComponentLinks } from "@/features/settings/plugins/PluginFolderContents";
-import { connectorStatusLabel } from "@/features/settings/plugins/connector-status";
+import {
+  connectorAccount,
+  connectorPage,
+  connectorStatusLabel,
+} from "@/features/settings/plugins/connector-status";
+import { DisconnectConnector } from "@/features/settings/plugins/DisconnectConnector";
 import {
   installedConnector,
   savedLinearSource,
@@ -65,7 +74,8 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import { relativeDateTime } from "@/lib/format";
+import { agoInWords, formatDay } from "@/lib/format";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
 import type { SourceEntry } from "@/lib/api/sources";
 import { useRead, useWrote } from "@/lib/workspace-reads";
@@ -91,7 +101,7 @@ type RowAction = RefObject<HTMLButtonElement | null>;
 type Dialog = {
   id: number;
   connector: PluginConnector;
-  action: "connect" | "disconnect" | "share";
+  action: "connect" | "share";
   opener: RowAction;
   open: boolean;
   updated?: PluginConnector;
@@ -156,6 +166,9 @@ export function PluginsPage({
   } | null>(null);
   const [folderDetail, setFolderDetail] = useState<string | null>(null);
   const [folderFailure, setFolderFailure] = useState<FailureDescription | null>(
+    null,
+  );
+  const [pageFailure, setPageFailure] = useState<FailureDescription | null>(
     null,
   );
   const [query, setQuery] = useState("");
@@ -230,7 +243,8 @@ export function PluginsPage({
   const connectorSource =
     detail?.id === "linear"
       ? sourceLink(savedLinearSource(sources))
-      : connectorPlugin &&
+      : detail &&
+          connectorPlugin &&
           connectorServer &&
           installedConnector(
             connectorPlugin,
@@ -239,9 +253,11 @@ export function PluginsPage({
           ) === detail
         ? sourceLink(
             savedPluginSource(connectorPlugin, connectorServer, sources),
-            connectorPlugin.changes_pending,
+            connectorPlugin.changes_pending || programCannotStart(detail),
           )
         : undefined;
+  const ticketNoun =
+    detail?.id === "linear" ? "Linear issues" : connectorServer?.tickets?.place;
   const showFilters = (connectors?.length ?? 0) + (folders?.length ?? 0) > 8;
   const needle = showFilters ? query.trim().toLowerCase() : "";
   const mode = showFilters ? filter : "all";
@@ -316,6 +332,15 @@ export function PluginsPage({
       await workspaceClient.reveal(plugin.origin);
     } catch (reason) {
       setFolderFailure(describeFailure(reason, "open the plugin folder"));
+    }
+  }
+
+  async function openPage(name: string, url: string) {
+    setPageFailure(null);
+    try {
+      await workspaceClient.openLink(url);
+    } catch (reason) {
+      setPageFailure(describeFailure(reason, `open ${name}`));
     }
   }
 
@@ -416,9 +441,14 @@ export function PluginsPage({
       pausedProgramConnections,
     );
     if (!row) return;
+    const last = sourceHealth.find(
+      ({ connection_id }) => connection_id === entry.saved?.id,
+    )?.last_refreshed_at;
+    const refreshed =
+      stopped && last ? `Last refreshed ${formatDay(last)}` : row.refreshed;
     return {
       name: row.name,
-      description: [row.bringsIn, row.refreshed].filter(Boolean).join(" · "),
+      description: [row.bringsIn, refreshed].filter(Boolean).join(" · "),
       status: stopped ? "Stopped" : row.status,
       open: () => onOpenSavedSource(row.id),
     };
@@ -431,19 +461,20 @@ export function PluginsPage({
     const connector = installedConnector(plugin, server, connectors ?? []);
     const recovery = connector && folderConnectorRecovery(connector);
     const stopped = plugin.changes_pending || connector?.plugin_changes_pending;
+    const waits = stopped || recovery?.retry;
     const source = sourceLink(
       savedPluginSource(plugin, server, sources),
-      plugin.changes_pending,
+      plugin.changes_pending || (connector && programCannotStart(connector)),
     );
     return {
       ...(connector && {
         connector: {
           name: connector.name,
-          status: stopped
+          status: waits
             ? "Stopped"
             : (recovery?.status ?? connectorStatusLabel[connector.status]),
           tone:
-            stopped || connector.status === "disconnected"
+            waits || connector.status === "disconnected"
               ? "neutral"
               : !recovery && connector.status === "connected"
                 ? "positive"
@@ -479,18 +510,13 @@ export function PluginsPage({
     const { updated } = closing;
     if (updated) {
       void wrote({ fills: [updateConnectorDirectory(updated)] });
-      if (updated.status === "disconnected") {
-        if (nextAction) {
-          componentOpener.current = null;
-          setDetailId(null);
-        } else {
-          closeConnectorDetail();
-        }
-      } else if (!nextAction) {
-        setDetailId(updated.id);
-      }
+      if (!nextAction) setDetailId(updated.id);
     }
     nextAction?.(updated);
+  }
+
+  function showDisconnected(updated: PluginConnector) {
+    void wrote({ fills: [updateConnectorDirectory(updated)] });
   }
 
   function renderConnectorDialog(current: Dialog) {
@@ -509,7 +535,7 @@ export function PluginsPage({
         {...props}
       />
     ) : (
-      <ConnectorDialog key={current.id} action={current.action} {...props} />
+      <ConnectorDialog key={current.id} {...props} />
     );
   }
 
@@ -553,7 +579,7 @@ export function PluginsPage({
         {!showConnectors && !showFolders && (
           <EmptyState
             role="status"
-            icon={<DesktopIcon name="SearchX" />}
+            icon={<DesktopIcon name="SearchX" size={20} />}
             className="wrap-anywhere"
             title={`No ${filterNames[mode]} match “${query.trim()}”`}
             description="A plugin can bring a service that isn’t listed here."
@@ -582,6 +608,9 @@ export function PluginsPage({
                 onRetry={retryDirectory}
               />
             )}
+            {pageFailure && (
+              <FailureAlert size="compact" failure={pageFailure} />
+            )}
             {shownConnectors && (
               <ul
                 className="plugin-directory"
@@ -593,15 +622,17 @@ export function PluginsPage({
                     key={connector.id}
                     connector={connector}
                     reviewFailed={Boolean(folderReadFailure)}
+                    bringsTickets={
+                      connector.id === "linear" &&
+                      Boolean(savedLinearSource(sources))
+                    }
                     onOpen={(button) => openConnector(connector, button)}
+                    onOpenPage={(url) => void openPage(connector.name, url)}
                     onReconnect={(button, opener) => {
                       directoryOpener.current = button;
                       openDialog(connector, "connect", opener);
                     }}
-                    onDisconnect={(button) => {
-                      directoryOpener.current = button;
-                      openDialog(connector, "disconnect", button.current);
-                    }}
+                    onDisconnected={showDisconnected}
                   />
                 ))}
               </ul>
@@ -752,8 +783,22 @@ export function PluginsPage({
             closeConnectorDetail();
           }}
           onReconnect={(button) => openDialog(detail, "connect", button)}
-          onDisconnect={(button) => openDialog(detail, "disconnect", button)}
-          {...(connectorSource && { ticketSource: connectorSource })}
+          onDisconnected={(updated) => {
+            showDisconnected(updated);
+            closeConnectorDetail();
+          }}
+          {...(connectorPlugin && {
+            onOpenPlugin: () => {
+              setDetailId(null);
+              setFolderDetail(connectorPlugin.folder.name);
+            },
+          })}
+          {...(connectorSource && {
+            ticketSource: {
+              ...connectorSource,
+              tickets: ticketNoun ?? connectorSource.name,
+            },
+          })}
           {...(detail.id === "linear" && {
             ...(onOpenTicketSources && { onOpenTicketSources }),
             ...(linearSources.length > 0 && {
@@ -774,20 +819,31 @@ function connectorPriority(connector: PluginConnector) {
   return connector.status === "disconnected" ? 2 : 1;
 }
 
+/** "Used 12 min ago", "Used yesterday", "Used Dec 22" */
+function lastUsed(at: string) {
+  return `Used ${agoInWords(at).replace("Yesterday", "yesterday")}`;
+}
+
 function useDirectoryMenu(primary: RowAction, action: RowAction) {
   const contextOpener = useRef(primary);
+  /** The button the last menu opened from, for a question it asks next. */
+  const opener = useRef<HTMLButtonElement>(null);
   const selection = useRef<(() => void) | null>(null);
   function onOpenChange(open: boolean) {
-    if (open) selection.current = null;
+    if (!open) return;
+    selection.current = null;
+    opener.current = action.current;
   }
   return {
     contextOpener,
+    opener,
     onOpenChange,
     onContextOpenChange(open: boolean) {
       onOpenChange(open);
       if (open) {
         contextOpener.current =
           document.activeElement === action.current ? action : primary;
+        opener.current = contextOpener.current.current;
       }
     },
     select(run: () => void) {
@@ -807,42 +863,61 @@ function useDirectoryMenu(primary: RowAction, action: RowAction) {
 function ConnectorRow({
   connector,
   reviewFailed,
+  bringsTickets,
   onOpen,
+  onOpenPage,
   onReconnect,
-  onDisconnect,
+  onDisconnected,
 }: {
   connector: PluginConnector;
   reviewFailed: boolean;
+  bringsTickets: boolean;
   onOpen: (button: RowAction) => void;
+  /** Opens the service itself in the browser. */
+  onOpenPage: (url: string) => void;
   onReconnect: (button: RowAction, opener: HTMLButtonElement) => void;
-  onDisconnect: (button: RowAction) => void;
+  onDisconnected: (updated: PluginConnector) => void;
 }) {
   const serviceButton = useRef<HTMLButtonElement>(null);
   const actionButton = useRef<HTMLButtonElement>(null);
   const menuActions = useDirectoryMenu(serviceButton, actionButton);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const disconnected = useRef(false);
+  const { requestChat } = useChatRequests();
   const github = connector.sign_in === "github_cli";
-  const connected = hasSavedSignIn(connector);
-  const stopped = connector.plugin_changes_pending;
+  const pending = connector.plugin_changes_pending;
+  const stopped = pending || folderConnectorRecovery(connector)?.retry;
+  const unread = pending && reviewFailed;
   const expired = !stopped && connector.status === "sign_in_again";
-  const canDisconnect =
-    connected &&
-    !stopped &&
-    Boolean(connector.plugin_name || connector.sign_in !== "none_required");
+  const signedIn = github
+    ? Boolean(connector.account)
+    : hasSavedSignIn(connector);
+  const hasMenu = signedIn && !stopped && !expired;
+  // Connect takes the place of the menu that asked.
+  useEffect(() => {
+    if (hasMenu || !disconnected.current) return;
+    disconnected.current = false;
+    restoreDirectoryFocus(() => actionButton.current);
+  }, [hasMenu]);
   const menuLabel = `More for ${connector.name}`;
   const openService = () => onOpen(serviceButton);
   const openFromAction = () => onOpen(actionButton);
-  const menu = (opener: () => RowAction) => (
+  const menu = () => (
     <ConnectorActions
-      onOpen={() => menuActions.select(() => onOpen(opener()))}
-      onDisconnect={() => menuActions.select(() => onDisconnect(opener()))}
+      connector={connector}
+      onNewChat={() => menuActions.select(() => requestChat({ kind: "new" }))}
+      onOpenPage={onOpenPage}
+      {...(!github && {
+        onDisconnect: () => menuActions.select(() => setDisconnecting(true)),
+      })}
     />
   );
 
   return (
     <ContextMenuTarget
       label={menuLabel}
-      menu={() => menu(() => menuActions.contextOpener.current)}
-      disabled={!canDisconnect}
+      menu={menu}
+      disabled={!hasMenu}
       onOpenChange={menuActions.onContextOpenChange}
       onCloseAutoFocus={menuActions.onCloseAutoFocus}
     >
@@ -853,68 +928,84 @@ function ConnectorRow({
           icon={<ConnectorMark id={connector.id} />}
           onOpen={openService}
         >
-          {stopped && reviewFailed ? (
+          {unread ? (
             "Stopped · Couldn’t load the plugin"
+          ) : stopped ? (
+            <StatusLabel tone="neutral">
+              Stopped with{" "}
+              {connector.plugin_display_name ?? connector.plugin_name}
+            </StatusLabel>
           ) : expired ? (
             <span className="plugin-directory-recovery">
-              <StatusLabel tone="attention" size="caption">
+              <StatusLabel tone="attention">
                 Sign-in ended
+                {connector.sign_in_ended_at &&
+                  ` ${formatDay(connector.sign_in_ended_at)}`}
               </StatusLabel>
               <span>Agents can’t use it now.</span>
             </span>
           ) : (
-            <>
-              {connectorCaptionWithPlugin(connector)}
-              {connector.last_used_at && (
-                <>
-                  {" · "}
-                  <time dateTime={connector.last_used_at}>
-                    Used {relativeDateTime(connector.last_used_at)}
-                  </time>
-                </>
-              )}
-            </>
+            <ConnectorByline connector={connector} />
           )}
         </DirectoryOpen>
-        {stopped ? (
+        {unread ? (
           <Button
             ref={actionButton}
             type="button"
-            size="sm"
+            size="control"
             onClick={openFromAction}
           >
-            {reviewFailed ? "Retry" : "Review changes"}
+            Retry
           </Button>
+        ) : stopped ? (
+          <IconButton
+            ref={actionButton}
+            size="icon-control"
+            label={`Open ${connector.name}`}
+            onClick={openFromAction}
+          >
+            <DesktopIcon name="ChevronRight" tone="muted" />
+          </IconButton>
         ) : expired ? (
           <Button
             type="button"
-            size="sm"
+            size="control"
             onClick={(event) => onReconnect(serviceButton, event.currentTarget)}
           >
             <DesktopIcon name="LogIn" />
             Sign in again
           </Button>
-        ) : canDisconnect ? (
+        ) : hasMenu ? (
           <DirectoryMenu
             label={menuLabel}
             buttonRef={actionButton}
-            menu={() => menu(() => actionButton)}
+            menu={menu}
             onOpenChange={menuActions.onOpenChange}
             onCloseAutoFocus={menuActions.onCloseAutoFocus}
+            {...(!github && {
+              question: (trigger) => (
+                <DisconnectConnector
+                  connector={connector}
+                  bringsTickets={bringsTickets}
+                  open={disconnecting}
+                  onOpenChange={setDisconnecting}
+                  onDisconnected={(updated) => {
+                    disconnected.current = true;
+                    onDisconnected(updated);
+                  }}
+                  anchor={trigger}
+                  returnFocus={menuActions.opener}
+                />
+              ),
+            })}
           />
-        ) : github || connected ? (
-          <IconButton
-            ref={actionButton}
-            label={github ? "Open in Source Control" : `Open ${connector.name}`}
-            onClick={openFromAction}
-          >
-            <DesktopIcon name="ArrowUpRight" />
-          </IconButton>
         ) : (
           <IconButton
             ref={actionButton}
+            size="icon-control"
             label={`Connect ${connector.name}`}
             variant="secondary"
+            data-directory-connect=""
             onClick={openFromAction}
           >
             <DesktopIcon name="Plus" />
@@ -926,53 +1017,78 @@ function ConnectorRow({
 }
 
 function ConnectorActions({
-  onOpen,
+  connector,
+  onNewChat,
+  onOpenPage,
   onDisconnect,
 }: {
-  onOpen: () => void;
-  onDisconnect: () => void;
+  connector: PluginConnector;
+  onNewChat: () => void;
+  onOpenPage: (url: string) => void;
+  onDisconnect?: () => void;
 }) {
   const { Item, Separator } = useMenuParts();
+  const page = connectorPage(connector);
   return (
     <>
-      <Item onSelect={onOpen}>
-        <DesktopIcon name="ArrowUpRight" />
-        Open
+      <Item onSelect={onNewChat}>
+        <DesktopIcon name="MessageSquarePlus" />
+        Try it in a Chat
       </Item>
-      <Separator />
-      <Item onSelect={onDisconnect} variant="destructive">
-        <DesktopIcon name="Unplug" />
-        Disconnect…
-      </Item>
+      {page && (
+        <Item onSelect={() => onOpenPage(page)}>
+          <DesktopIcon name="ExternalLink" />
+          Open {connector.name}
+        </Item>
+      )}
+      {onDisconnect && (
+        <>
+          <Separator />
+          <Item onSelect={onDisconnect} variant="destructive">
+            <DesktopIcon name="Unplug" />
+            Disconnect…
+          </Item>
+        </>
+      )}
     </>
   );
 }
 
-function connectorCaptionWithPlugin(connector: PluginConnector) {
-  const caption = connectorCaption(connector);
-  if (!connector.plugin_display_name) return caption;
-  const plugin = `From ${connector.plugin_display_name}`;
-  if (connector.plugin_changes_pending) return `Stopped · ${plugin}`;
-  const label = folderConnectorRecovery(connector)?.status ?? caption;
-  return label === plugin ? label : `${label} · ${plugin}`;
-}
-
-function connectorCaption(connector: PluginConnector) {
-  if (connector.sign_in === "github_cli") {
-    if (connector.account) return `${connector.account.name} · Your gh login`;
-    if (connector.status === "unavailable")
-      return "Couldn’t check your GitHub CLI login";
-    return "Sign in with the GitHub CLI";
-  }
-  if (connector.status === "session_only") {
-    return connector.account
-      ? `${connector.account.name} · Connected for this session`
-      : "Connected for this session";
-  }
-  if (connector.status === "keychain_locked") return "Keychain locked";
-  if (connector.status === "unavailable")
-    return "Can’t reach this computer’s keychain";
-  return connector.account?.name ?? connector.description;
+/** Who is signed in and when agents last used it, or what a new sign-in opens. */
+function ConnectorByline({ connector }: { connector: PluginConnector }) {
+  const { account, last_used_at, status } = connector;
+  const signedInAs = connector.plugin_name
+    ? connectorAccount(connector)
+    : (account?.details ?? account?.name);
+  const used = last_used_at && (
+    <time dateTime={last_used_at}>{lastUsed(last_used_at)}</time>
+  );
+  const parts: ReactNode[] =
+    connector.sign_in === "github_cli"
+      ? account
+        ? [account.name, "Your gh login"]
+        : [
+            status === "unavailable"
+              ? "Couldn’t check your GitHub CLI login"
+              : "Sign in with the GitHub CLI",
+          ]
+      : folderConnectorRecovery(connector)
+        ? ["Checking…"]
+        : status === "session_only"
+          ? [signedInAs, "Connected for this session"]
+          : status === "keychain_locked"
+            ? ["Keychain locked"]
+            : status === "unavailable"
+              ? ["Can’t reach this computer’s keychain"]
+              : [signedInAs, used];
+  const shown = parts.filter(Boolean);
+  if (!shown.length) return connector.description;
+  return shown.map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && " · "}
+      {part}
+    </Fragment>
+  ));
 }
 
 function DirectoryOpen({
@@ -1015,22 +1131,27 @@ function DirectoryMenu({
   label,
   buttonRef,
   menu,
+  question = (trigger) => trigger,
   onOpenChange,
   onCloseAutoFocus,
 }: {
   label: string;
   buttonRef: RowAction;
   menu: () => ReactNode;
+  /** A question one of the menu's items asks at its button. */
+  question?: (trigger: ReactElement) => ReactNode;
   onOpenChange: (open: boolean) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   return (
     <DropdownMenu onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger asChild>
-        <IconButton ref={buttonRef} label={label}>
-          <DesktopIcon name="Ellipsis" />
-        </IconButton>
-      </DropdownMenuTrigger>
+      {question(
+        <DropdownMenuTrigger asChild>
+          <IconButton ref={buttonRef} size="icon-control" label={label}>
+            <DesktopIcon name="Ellipsis" />
+          </IconButton>
+        </DropdownMenuTrigger>,
+      )}
       <DropdownMenuContent
         align="end"
         aria-label={label}
@@ -1040,6 +1161,30 @@ function DirectoryMenu({
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/** The plugin's connectors that stay off until the person acts. */
+function waitingConnectors(connectors: PluginConnector[] | null) {
+  return (
+    connectors?.filter(
+      (connector) => folderConnectorRecovery(connector)?.retry,
+    ) ?? []
+  );
+}
+
+function stoppedBecause(plugin: InstalledPlugin) {
+  if (plugin.name_reserved) return "Its name is reserved";
+  return plugin.bundle ? "Choose its new bundle" : "Its files changed";
+}
+
+function waitingBecause(waiting: PluginConnector[]) {
+  const their = waiting.length > 1;
+  const program = their ? "programs" : "program";
+  if (waiting.some(({ program_stopped }) => program_stopped))
+    return `Its ${program} ${their ? "keep" : "keeps"} crashing`;
+  return waiting.some((connector) => connector.program)
+    ? `Its ${program} ${their ? "don’t" : "doesn’t"} start`
+    : "Its tools need a check";
 }
 
 function InstalledPluginRow({
@@ -1063,22 +1208,22 @@ function InstalledPluginRow({
   const menuActions = useDirectoryMenu(button, actionButton);
   const { folder } = plugin;
   const stopped = plugin.changes_pending || plugin.removal_pending;
-  const paused = stopped
-    ? []
-    : (connectors?.filter(
-        (connector) => connector.program && connector.program_stopped,
-      ) ?? []);
-  const pausedConnector = paused.length === 1 ? paused[0] : undefined;
+  const waiting = stopped ? [] : waitingConnectors(connectors);
   const canRetry =
-    pausedConnector?.status === "connected" ||
-    pausedConnector?.status === "session_only";
+    waiting.length > 0 &&
+    waiting.every(
+      ({ status }) => status === "connected" || status === "session_only",
+    );
+  const canReview =
+    plugin.changes_pending && !plugin.removal_pending && !plugin.name_reserved;
 
   async function retry(opener: HTMLButtonElement) {
-    if (!canRetry || retrying) return;
+    if (retrying) return;
     setRetrying(true);
     setRetryFailure(null);
     try {
-      await pluginsClient.retryFolderConnector(pausedConnector.id);
+      for (const { id } of waiting)
+        await pluginsClient.retryFolderConnector(id);
       if (document.activeElement === opener) button.current?.focus();
       await wrote();
     } catch (reason) {
@@ -1106,25 +1251,20 @@ function InstalledPluginRow({
           buttonRef={button}
           label={folder.display_name}
           actionLabel={`Open ${folder.display_name}`}
-          icon={<DesktopIcon name="Package" />}
+          icon={<DesktopIcon name="Package" size={18} />}
           onOpen={() => onOpen(button.current)}
         >
-          {plugin.removal_pending
-            ? "Removal pending"
-            : plugin.name_reserved
-              ? "Stopped · Reserved plugin name"
-              : plugin.changes_pending
-                ? plugin.bundle
-                  ? "Stopped · Choose a new bundle"
-                  : "Stopped · Review changes"
-                : paused.length
-                  ? paused.length === 1
-                    ? "Paused · Its program keeps crashing"
-                    : "Paused · Its programs keep crashing"
-                  : (connectors?.map(folderConnectorRecovery).find(Boolean)
-                      ?.status ??
-                    folder.publisher ??
-                    "Publisher not listed")}
+          {plugin.removal_pending ? (
+            "Removal pending"
+          ) : stopped || waiting.length > 0 ? (
+            <StatusLabel tone="attention">
+              {stopped ? stoppedBecause(plugin) : waitingBecause(waiting)}
+            </StatusLabel>
+          ) : connectors?.some(folderConnectorRecovery) ? (
+            "Checking…"
+          ) : (
+            (folder.publisher ?? "Publisher not listed")
+          )}
         </DirectoryOpen>
         {folder.servers.length > 0 && (
           <span
@@ -1151,25 +1291,36 @@ function InstalledPluginRow({
           </span>
         )}
         <div className="installed-plugin-actions">
-          {canRetry && (
+          {canRetry ? (
             <Button
               type="button"
-              variant="outline"
-              size="compact"
-              aria-label={`Try again for ${pausedConnector.name}`}
+              size="control"
+              aria-label={`Try again for ${folder.display_name}`}
               busy={retrying}
               onClick={(event) => void retry(event.currentTarget)}
             >
+              <DesktopIcon name="RefreshCw" size={14} />
               Try again
             </Button>
+          ) : canReview ? (
+            <Button
+              ref={actionButton}
+              type="button"
+              size="control"
+              aria-label={`Review changes to ${folder.display_name}`}
+              onClick={() => onOpen(actionButton.current)}
+            >
+              Review changes
+            </Button>
+          ) : (
+            <DirectoryMenu
+              label={menuLabel}
+              buttonRef={actionButton}
+              menu={() => menu(() => actionButton)}
+              onOpenChange={menuActions.onOpenChange}
+              onCloseAutoFocus={menuActions.onCloseAutoFocus}
+            />
           )}
-          <DirectoryMenu
-            label={menuLabel}
-            buttonRef={actionButton}
-            menu={() => menu(() => actionButton)}
-            onOpenChange={menuActions.onOpenChange}
-            onCloseAutoFocus={menuActions.onCloseAutoFocus}
-          />
         </div>
         {!stopped && retryFailure && (
           <FailureAlert

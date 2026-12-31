@@ -1,4 +1,12 @@
-import { memo, useId, useRef, useState, useSyncExternalStore } from "react";
+import {
+  Fragment,
+  memo,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,15 +37,22 @@ import {
   type PluginConnector,
 } from "@/lib/api/plugins";
 
+import { formatDay } from "@/lib/format";
 import { fillRead, useRead, useWrote } from "@/lib/workspace-reads";
 import { connectorToolsRead } from "./connector-reads";
-import { connectorToolKindIcons, connectorToolName } from "./connector-tools";
+import {
+  connectorToolGroups,
+  connectorToolKindIcons,
+  connectorToolTitle,
+  countTools,
+  summarizeTools,
+} from "./connector-tools";
 
 type Kind = ConnectorToolSetting["kind"];
 type Choice = ConnectorToolSetting["choice"];
 
 type PendingChoice = {
-  kind: Kind;
+  kinds: readonly Kind[];
   choice: Choice;
   tool: ConnectorToolSetting | undefined;
 };
@@ -69,35 +84,42 @@ function createPermissionSaves(
         listeners.delete(listener);
       };
     },
-    choose(kind: Kind, choice: Choice, tool?: ConnectorToolSetting) {
+    /** Every kind here must have a tool: a group's choice saves one kind at a time. */
+    choose(
+      kinds: readonly Kind[],
+      choice: Choice,
+      tool?: ConnectorToolSetting,
+    ) {
       const previous = lastSave;
-      const decision = { kind, choice, tool };
-      const target = JSON.stringify([kind, tool?.tool]);
+      const decision = { kinds, choice, tool };
+      const target = tool ? `tool ${tool.tool}` : `group ${kinds[0]}`;
       const save: Promise<void> = (previous ?? Promise.resolve()).then(
         async () => {
           const failures = new Map(state.failures);
           failures.delete(target);
           try {
-            const settings = await pluginsClient.chooseTools(
-              connectorId,
-              kind,
-              choice,
-              tool,
-            );
-            if (!tool) {
-              for (const setting of settings) {
-                if (
-                  setting.kind === kind &&
-                  !setting.review &&
-                  setting.choice === choice
-                ) {
-                  failures.delete(JSON.stringify([kind, setting.tool]));
+            for (const kind of kinds) {
+              const settings = await pluginsClient.chooseTools(
+                connectorId,
+                kind,
+                choice,
+                tool,
+              );
+              if (!tool) {
+                for (const setting of settings) {
+                  if (
+                    setting.kind === kind &&
+                    !setting.review &&
+                    setting.choice === choice
+                  ) {
+                    failures.delete(`tool ${setting.tool}`);
+                  }
                 }
               }
+              void wrote({
+                fills: [fillRead(connectorToolsRead, connectorId, settings)],
+              });
             }
-            void wrote({
-              fills: [fillRead(connectorToolsRead, connectorId, settings)],
-            });
           } catch (reason) {
             failures.set(target, describeFailure(reason, "save tool settings"));
           } finally {
@@ -136,13 +158,6 @@ function savesFor(wrote: WriteReport, connectorId: PluginConnector["id"]) {
   return saves;
 }
 
-const kinds: Record<Kind, string> = {
-  read: "Read",
-  send: "Send",
-  change: "Change",
-  delete: "Delete",
-};
-
 const choices = [
   { value: "allow", label: "Allow" },
   { value: "ask", label: "Ask" },
@@ -151,7 +166,7 @@ const choices = [
 
 const permissionHelp = {
   allow: { icon: "CircleCheck", description: "Runs without asking" },
-  ask: { icon: "Hand", description: "Shows the exact input first" },
+  ask: { icon: "Hand", description: "Shows you exactly what will be sent" },
   block: { icon: "Ban", description: "Agents can’t use it" },
 } as const;
 
@@ -176,20 +191,23 @@ function labelsFor(kind: Kind) {
 const ConnectorToolChoice = memo(function ConnectorToolChoice({
   tool,
   value,
+  waiting,
   choose,
 }: {
   tool: ConnectorToolSetting;
-  value: Choice | "";
+  value: Choice;
+  /** Blocked only because nobody chose yet, so choosing Block still counts. */
+  waiting: boolean;
   choose: ReturnType<typeof createPermissionSaves>["choose"];
 }) {
+  const save = (choice: Choice) => choose([tool.kind], choice, tool);
   return (
-    <SegmentedControl<Choice | "">
+    <SegmentedControl<Choice>
       value={value}
-      aria-label={connectorToolName(tool.tool)}
+      aria-label={connectorToolTitle(tool)}
       options={labelsFor(tool.kind)}
-      onValueChange={(choice) => {
-        if (choice) choose(tool.kind, choice, tool);
-      }}
+      onValueChange={save}
+      {...(waiting && { onReselect: save })}
     />
   );
 });
@@ -198,7 +216,7 @@ function displaySetting(tool: ConnectorToolSetting, pending: PendingChoice[]) {
   let choice = tool.choice;
   let reviewed = !tool.review;
   for (const decision of pending) {
-    if (decision.kind !== tool.kind) continue;
+    if (!decision.kinds.includes(tool.kind)) continue;
     if (decision.tool) {
       if (
         decision.tool.tool !== tool.tool ||
@@ -210,7 +228,7 @@ function displaySetting(tool: ConnectorToolSetting, pending: PendingChoice[]) {
     // A group choice skips tools waiting for an individual review.
     if (reviewed) choice = decision.choice;
   }
-  return { ...tool, choice, selection: reviewed ? choice : ("" as const) };
+  return { ...tool, choice, waiting: !reviewed };
 }
 
 function groupChoice(choices: Choice[]) {
@@ -219,37 +237,113 @@ function groupChoice(choices: Choice[]) {
     : "mixed";
 }
 
-function summarize(
-  tools: ReturnType<typeof displaySetting>[],
-  saving: boolean,
-) {
+/** "read, send or change" */
+const listed = (words: string[]) =>
+  new Intl.ListFormat("en-GB", { type: "disjunction" }).format(words);
+
+/** "1 runs without asking, 2 ask first and 1 is blocked" */
+function countChoices(tools: { choice: Choice }[]) {
+  const count = (choice: Choice) =>
+    tools.filter((tool) => tool.choice === choice).length;
+  const allowed = count("allow");
+  const asks = count("ask");
+  const blocked = count("block");
+  return [
+    allowed > 0 && (
+      <Fragment key="allow">
+        {allowed} {allowed === 1 ? "runs" : "run"} <b>without asking</b>
+      </Fragment>
+    ),
+    asks > 0 && (
+      <Fragment key="ask">
+        {asks} <b>{asks === 1 ? "asks" : "ask"} first</b>
+      </Fragment>
+    ),
+    blocked > 0 && (
+      <Fragment key="block">
+        {blocked} <b>{blocked === 1 ? "is" : "are"} blocked</b>
+      </Fragment>
+    ),
+  ]
+    .filter((part) => part !== false)
+    .map((part, index, parts) => (
+      <Fragment key={part.key}>
+        {index > 0 && (index === parts.length - 1 ? " and " : ", ")}
+        {part}
+      </Fragment>
+    ));
+}
+
+/** "ask before they send or change anything", for tools with one shared choice. */
+function describeChoice(choice: Choice, verbs: string[]) {
+  switch (choice) {
+    case "allow":
+      return (
+        <>
+          {verbs.length === 1 && verbs[0] === "read"
+            ? "read"
+            : `${listed(verbs)} anything`}{" "}
+          <b>without asking</b>
+        </>
+      );
+    case "ask":
+      return (
+        <>
+          <b>ask before</b> they {listed(verbs)} anything
+        </>
+      );
+    case "block":
+      return (
+        <>
+          <b>can’t</b> {listed(verbs)} anything
+        </>
+      );
+  }
+}
+
+/** The choices in force, in words. */
+function PermissionSummary({ tools }: { tools: ConnectorToolSetting[] }) {
   const reads = tools.filter((tool) => tool.kind === "read");
   const changes = tools.filter((tool) => tool.kind !== "read");
-  if (
-    !saving &&
-    reads.length > 0 &&
-    changes.length > 0 &&
-    reads.every((tool) => tool.selection === "allow") &&
-    changes.every((tool) => tool.selection === "ask")
-  ) {
-    const activity = new Intl.ListFormat("en", { type: "disjunction" }).format([
-      ...new Set(changes.map((tool) => kinds[tool.kind].toLowerCase())),
-    ]);
-    return `In your Chats, agents read without asking and ask before they ${activity} anything.`;
+  const verbs = (["send", "change", "delete"] as const).filter((kind) =>
+    changes.some((tool) => tool.kind === kind),
+  );
+  const read = groupChoice(reads.map((tool) => tool.choice));
+  const change = groupChoice(changes.map((tool) => tool.choice));
+  const mixed = read === "mixed" || change === "mixed";
+  const parts: ReactNode[] = [];
+  if (read && read !== "mixed" && read === change) {
+    parts.push(describeChoice(read, ["read", ...verbs]));
+  } else {
+    if (read && read !== "mixed") parts.push(describeChoice(read, ["read"]));
+    if (change && change !== "mixed") parts.push(describeChoice(change, verbs));
   }
-
-  const allowed = tools.filter((tool) => tool.choice === "allow").length;
-  const asks = tools.filter((tool) => tool.choice === "ask").length;
-  const blocked = tools.length - allowed - asks;
-  const counts = [
-    allowed
-      ? `${allowed} ${allowed === 1 ? "runs" : "run"} without asking`
-      : "",
-    asks ? `${asks} ${asks === 1 ? "asks" : "ask"} first` : "",
-    blocked ? `${blocked} ${blocked === 1 ? "is" : "are"} blocked` : "",
-  ].filter(Boolean);
-  const total = `${tools.length} ${tools.length === 1 ? "tool" : "tools"}`;
-  return `${saving ? "After saving" : "In your Chats"}, ${new Intl.ListFormat(undefined).format(counts)} out of ${total}.`;
+  return (
+    <span className="connector-tool-summary">
+      <CrossfadeText>
+        In your Chats
+        {parts.length > 0 && (
+          <>
+            , agents {parts[0]}
+            {parts[1] && <> and {parts[1]}</>}
+          </>
+        )}
+        {mixed && (
+          <>
+            {parts.length > 0 ? ". Of" : ", of"}{" "}
+            {read === "mixed" && (
+              <>
+                the reads, {countChoices(reads)}
+                {change === "mixed" && ". Of "}
+              </>
+            )}
+            {change === "mixed" && <>the changes, {countChoices(changes)}</>}
+          </>
+        )}
+        .
+      </CrossfadeText>
+    </span>
+  );
 }
 
 export function ConnectorPermissions({
@@ -289,15 +383,16 @@ export function ConnectorPermissions({
   }
 
   const saving = pending.length > 0;
+  // A choice for "Send and change" is two saves. The sentence waits for both.
+  const [inForce, setInForce] = useState(tools);
+  if (!saving && inForce !== tools) setInForce(tools);
   const displayed = tools?.map((tool) => displaySetting(tool, pending)) ?? [];
 
   return (
     <SettingsSection
       title="What agents can do"
       caption={
-        displayed.length ? (
-          <CrossfadeText>{summarize(displayed, saving)}</CrossfadeText>
-        ) : undefined
+        inForce?.length ? <PermissionSummary tools={inForce} /> : undefined
       }
     >
       <p role="status" className="sr-only">
@@ -320,11 +415,14 @@ export function ConnectorPermissions({
           className="connector-tool-list"
           aria-busy={saving || undefined}
         >
-          {(Object.keys(kinds) as Kind[]).map((kind) => {
-            const group = tools.filter((tool) => tool.kind === kind);
+          {connectorToolGroups.map(({ id: kind, title, ...groupOf }) => {
+            const inGroup = (tool: ConnectorToolSetting) =>
+              groupOf.kinds.some((entry) => entry === tool.kind);
+            const group = tools.filter(inGroup);
             if (group.length === 0) return null;
-            const displayedGroup = displayed.filter(
-              (tool) => tool.kind === kind,
+            const displayedGroup = displayed.filter(inGroup);
+            const kinds = groupOf.kinds.filter((entry) =>
+              group.some((tool) => tool.kind === entry),
             );
             const selection = groupChoice(
               displayedGroup.map((tool) => tool.choice),
@@ -338,32 +436,11 @@ export function ConnectorPermissions({
             const expanded = openKind === kind;
             const groupId = `${prefix}-${kind}`;
             const newCount = displayedGroup.filter(
-              (tool) => tool.review === "new" && tool.selection === "",
+              (tool) => tool.review === "new" && tool.waiting,
             ).length;
-            const useReviewedDescriptions =
-              !expanded &&
-              (connectorId === "linear" ||
-                connectorId === "notion" ||
-                connectorId === "atlassian");
-            const shortNames = group.map((tool) => {
-              const description =
-                useReviewedDescriptions &&
-                !tool.review &&
-                tool.connector === connectorId
-                  ? tool.description.trim()
-                  : "";
-              return description && description.length <= 32
-                ? description
-                : connectorToolName(tool.tool);
-            });
-            const toolCount = `${group.length} tools`;
-            const groupDescription =
-              group.length === 1 ||
-              (!expanded &&
-                group.length <= 5 &&
-                shortNames.every((name) => name.length <= 32))
-                ? new Intl.ListFormat("en").format(shortNames)
-                : toolCount;
+            const groupDescription = expanded
+              ? countTools(group.length)
+              : summarizeTools(group);
             return (
               <div
                 key={kind}
@@ -387,10 +464,9 @@ export function ConnectorPermissions({
                       <DesktopIcon
                         name={connectorToolKindIcons[kind]}
                         size={18}
-                        tone="muted"
                       />
                       <span className="connector-tool-toggle-title">
-                        {kinds[kind]}
+                        {title}
                         <DesktopIcon
                           name="ChevronDown"
                           size={14}
@@ -422,7 +498,7 @@ export function ConnectorPermissions({
                           variant="outline"
                           size="sm"
                           data-connector-group-choice={selection}
-                          aria-label={`Choose for ${kinds[kind]} tools`}
+                          aria-label={`Choose for ${title} tools`}
                           aria-describedby={`${groupId}-choice`}
                           ref={(button) => {
                             groupTriggers.current[kind] = button;
@@ -464,7 +540,7 @@ export function ConnectorPermissions({
                                 groupTriggers.current[kind]?.focus({
                                   preventScroll: true,
                                 });
-                                choose(kind, value);
+                                choose(kinds, value);
                               }}
                             >
                               <ChoiceIcon choice={value} />
@@ -492,9 +568,9 @@ export function ConnectorPermissions({
                       tight
                       title={
                         <>
-                          {connectorToolName(tool.tool)}
+                          {connectorToolTitle(tool)}
                           {tool.review === "new" &&
-                            displayedGroup[index]?.selection === "" && (
+                            displayedGroup[index]?.waiting && (
                               <Badge
                                 size="sm"
                                 variant="filled"
@@ -507,18 +583,19 @@ export function ConnectorPermissions({
                       }
                       description={
                         tool.review
-                          ? `${tool.review === "new" ? "New tool" : "Tool changed"}. Blocked until you choose.`
+                          ? tool.review === "new"
+                            ? "Blocked until you choose."
+                            : "This tool changed. Blocked until you choose."
                           : tool.always_at
-                            ? `You chose Always allow in a Chat · ${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(tool.always_at))}`
-                            : tool.description
+                            ? `You chose Always allow in a Chat · ${formatDay(tool.always_at)}`
+                            : tool.connector.startsWith("plugin:") &&
+                              tool.description
                       }
                       trailing={
                         <ConnectorToolChoice
                           tool={tool}
-                          value={
-                            displayedGroup[index]?.selection ??
-                            (tool.review ? "" : tool.choice)
-                          }
+                          value={displayedGroup[index]?.choice ?? tool.choice}
+                          waiting={displayedGroup[index]?.waiting ?? false}
                           choose={choose}
                         />
                       }
@@ -529,8 +606,8 @@ export function ConnectorPermissions({
             );
           })}
           <SettingsListFooter>
-            Ask shows the exact input first. Choices apply on this computer.
-            Each Automation agent has its own list.
+            Ask shows you exactly what will be sent, even with full access. Each
+            Automation agent has its own list.
           </SettingsListFooter>
         </SettingsList>
       )}

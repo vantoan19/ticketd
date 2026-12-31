@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 test.each([false, true])(
-  "a refused folder connection keeps public values (secret field: %s)",
+  "a refused folder connection keeps what was typed (secret field: %s)",
   async (hasSecret) => {
     const connector = {
       id: "plugin:acme:api",
@@ -56,7 +56,6 @@ test.each([false, true])(
     const action = hasSecret ? "Sign in again" : "Connect";
     render(
       <ConnectorDialog
-        action="connect"
         connector={connector}
         open
         returnFocus={{ current: null }}
@@ -83,8 +82,9 @@ test.each([false, true])(
     fireEvent.click(submit);
     await dialog.findByRole("alert");
     expect(account.value).toBe("Fixture account");
-    expect(submit.disabled).toBe(hasSecret);
-    if (key) expect(key.value).toBe("");
+    // Nothing was saved, so the values stay and Connect tries them again.
+    expect(submit.disabled).toBe(false);
+    if (key) expect(key.value).toBe("fake-key");
     expect(dialog.getByText(connector.opens)).toBeTruthy();
     expect(dialog.getByText(connector.reads)).toBeTruthy();
     expect(dialog.getByText(connector.asks, { exact: false })).toBeTruthy();
@@ -137,7 +137,6 @@ function renderConnectorDialog(connector: PluginConnector = hostedConnector) {
   const onClose = vi.fn();
   const result = render(
     <ConnectorDialog
-      action="connect"
       connector={connector}
       open
       returnFocus={{ current: null }}
@@ -164,9 +163,8 @@ test("a new plugin sign-in summarizes access and labels each field before connec
   const introduction = document.getElementById(
     dialog.getAttribute("aria-describedby") ?? "",
   )?.textContent;
-  expect(introduction).toContain(hostedConnector.host);
-  expect(introduction).toContain(hostedConnector.reads);
-  expect(introduction).toContain(hostedConnector.asks);
+  expect(introduction).toContain("Agents read whatever the access token opens");
+  expect(introduction).toContain("ask before they send or change anything");
   expect(introduction).toContain("keychain");
   expect(
     within(dialog).getByLabelText<HTMLInputElement>("Team address").type,
@@ -499,15 +497,15 @@ test("hosted browser details show the saved sign-in without a fabricated account
       onBack={vi.fn()}
       onRefresh={vi.fn().mockResolvedValue(undefined)}
       onReconnect={vi.fn()}
-      onDisconnect={vi.fn()}
+      onDisconnected={vi.fn()}
     />,
     { wrapper: TestReads },
   );
 
-  expect(screen.getByText("Sign-in method")).toBeTruthy();
-  expect(screen.getByText("Browser", { exact: true })).toBeTruthy();
-  expect(screen.queryByText("Account", { exact: true })).toBeNull();
-  expect(screen.queryByText("No sign-in required")).toBeNull();
+  const signedIn = screen.getByText("Signed in").parentElement;
+  expect(signedIn?.textContent).toBe("Signed inIn your browser");
+  expect(screen.getByText(hostedConnected.description)).toBeTruthy();
+  expect(screen.queryByText("No sign-in needed")).toBeNull();
   await act(async () => {});
 });
 
@@ -519,7 +517,7 @@ test("a disconnected folder connector offers fresh Connect despite an old refres
     onBack: vi.fn(),
     onRefresh: vi.fn().mockResolvedValue(undefined),
     onReconnect,
-    onDisconnect: vi.fn(),
+    onDisconnected: vi.fn(),
   };
   const failed = {
     ...hostedConnected,
@@ -583,7 +581,6 @@ test("an open program dialog refreshes saved source sign-ins and asks again if t
   render(
     <TestReads signal={signal}>
       <ConnectorDialog
-        action="connect"
         connector={programConnector}
         open
         returnFocus={{ current: null }}

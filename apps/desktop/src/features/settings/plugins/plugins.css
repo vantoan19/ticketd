@@ -307,6 +307,10 @@
   margin-top: calc(var(--spacing) * 3);
 }
 
+.plugins-field-steps [data-slot="step-description"] {
+  padding-inline-end: calc(var(--spacing) * 3);
+}
+
 .plugins-connection-marks + .plugins-field-steps {
   margin-top: calc(var(--spacing) * 4);
 }
@@ -317,9 +321,10 @@
   align-self: start;
 }
 
-/* The step label already asks for the key. Keep the same accessible
+/* The steps already ask for the values. Keep the same accessible
    description on the disabled action without repeating it in the footer. */
-.dialog-shell-form:has(.plugins-key-steps) .dialog-shell-note {
+.dialog-shell-form:has(:is(.plugins-key-steps, .plugins-field-steps))
+  .dialog-shell-note:not(:has([role="status"])) {
   display: none;
 }
 
@@ -380,39 +385,44 @@
   margin: auto;
 }
 
-.settings-page-column:has(
-  > :is(.connector-details, .plugin-folder-contents:not([data-folder-review]))
-) {
+.settings-page-column:has(> :is(.connector-details, .plugin-folder-contents)) {
   --set-top: calc(var(--spacing) * 10);
   --set-head: calc(var(--spacing) * 3);
   --set-inset: calc(var(--spacing) * 4);
 }
 
-.settings-page-column:has(
-    > :is(.connector-details, .plugin-folder-contents:not([data-folder-review]))
-  )
+.settings-page-column:has(> :is(.connector-details, .plugin-folder-contents))
   .settings-page-header {
   --heading-icon: calc(var(--spacing) * 10);
 }
 
-.settings-page-column:has(
-    > :is(.connector-details, .plugin-folder-contents:not([data-folder-review]))
-  )
+.settings-page-column:has(> .connector-details)
+  > .settings-section
+  > [data-slot="section-header"] {
+  row-gap: calc(var(--spacing) / 2);
+}
+
+.settings-page-column:has(> .connector-details) .settings-list-footer {
+  padding-block: calc(var(--spacing) * 3);
+}
+
+.settings-page-column:has(> :is(.connector-details, .plugin-folder-contents))
   .settings-page-lede {
   margin-block-start: var(--spacing);
 }
 
 @media (max-width: 767px) {
-  .settings-page-column:has(
-    > :is(.connector-details, .plugin-folder-contents:not([data-folder-review]))
-  ) {
-    padding-block-start: calc(var(--spacing) * 7);
+  .settings-page
+    .settings-page-column:has(
+      > :is(.connector-details, .plugin-folder-contents)
+    ) {
+    padding-block-start: calc(var(--spacing) * 6);
   }
 }
 
 @media (min-width: 768px) {
   .settings-page-column:has(
-    > :is(.connector-details, .plugin-folder-contents:not([data-folder-review]))
+    > :is(.connector-details, .plugin-folder-contents)
   ) {
     --set-group: calc(var(--spacing) * 12);
     max-width: 832px;
@@ -428,8 +438,17 @@
 }
 
 .connector-details .settings-list-row {
-  min-height: calc(var(--spacing) * 11);
-  padding-block: var(--set-line);
+  min-height: 0;
+  padding-block: 13px 11px;
+}
+
+/* A host's line is two pixels taller than words, so its row is even. */
+.connector-details .settings-list-row:has(code) {
+  padding-block: calc(var(--spacing) * 3);
+}
+
+.connector-details code {
+  line-height: 20px;
 }
 
 .connector-details
@@ -441,9 +460,9 @@
 .settings-page .connector-calls {
   display: grid;
   grid-template-columns:
-    calc(var(--set-inset) + var(--spacing) * 6) minmax(0, 1.85fr)
-    minmax(0, 1fr) minmax(calc(var(--set-inset) + 8ch), max-content);
-  column-gap: calc(var(--spacing) * 3);
+    calc(var(--set-inset) + var(--spacing) * 6) minmax(0, 1.9fr)
+    minmax(0, 1fr) calc(var(--set-inset) + var(--spacing) * 21);
+  column-gap: calc(var(--spacing) * 4);
 }
 
 .settings-page .settings-list-row.connector-call-row {
@@ -473,7 +492,7 @@
 .connector-call-chat.settings-link {
   display: inline-flex;
   align-items: center;
-  gap: calc(var(--spacing) * 2);
+  gap: calc(var(--spacing) * 1.5);
   min-width: 0;
   min-height: calc(var(--spacing) * 6);
   text-align: start;
@@ -482,6 +501,14 @@
 
 .connector-call-outcome {
   display: inline-block;
+  margin-inline-start: calc(var(--spacing) * 2);
+}
+
+/* The settings rows above and below use the same narrower inset. */
+@media (max-width: 515px) {
+  .settings-page .connector-calls {
+    --set-inset: calc(var(--spacing) * 3);
+  }
 }
 
 @container cfg-column (width < 560px) {
@@ -493,8 +520,13 @@
 
   .settings-page .settings-list-row.connector-call-row {
     align-items: start;
-    row-gap: 0;
-    padding-block: calc(var(--spacing) * 2);
+    row-gap: calc(var(--spacing) / 2);
+    --set-line: calc(var(--spacing) * 2.5);
+  }
+
+  /* The link keeps its 24 px target and its line stays 18 px. */
+  .connector-call-chat.settings-link {
+    margin-block: -3px;
   }
 
   .connector-call-row > svg {
@@ -512,8 +544,37 @@
 
   .connector-details .settings-list-row-main {
     grid-template-columns: 5.75rem minmax(0, 1fr);
-    column-gap: calc(var(--spacing) * 3);
+    column-gap: 0;
   }
+}
+
+.connector-ticket-source {
+  --set-row: calc(var(--spacing) * 3.5);
+}
+
+.settings-list-row.connector-ticket-source {
+  display: grid;
+  grid-template-columns: calc(var(--spacing) * 6) minmax(0, 1fr) auto;
+  gap: calc(var(--spacing) * 4);
+}
+
+.connector-ticket-source > svg {
+  justify-self: center;
+}
+
+.connector-ticket-source
+  .settings-list-row-title
+  + .settings-list-row-description {
+  margin-block-start: calc(var(--spacing) * 1.5);
+}
+
+/* The words end where the design puts them; the hover fill reaches past both. */
+.settings-page
+  .connector-ticket-source
+  .ui-button[data-ticket-source-open]:not([data-size^="icon-"]) {
+  gap: calc(var(--spacing) * 3);
+  margin-inline-start: calc(var(--spacing) * -2);
+  padding-inline: calc(var(--spacing) * 2) var(--spacing);
 }
 
 .settings-list.connector-tool-list {
@@ -530,7 +591,7 @@
   flex-wrap: nowrap;
   align-items: center;
   min-height: calc(var(--spacing) * 17.5);
-  padding-block: calc(var(--spacing) * 3);
+  padding-block: calc(var(--spacing) * 3.5);
 }
 
 .connector-tool-toggle {
@@ -538,7 +599,7 @@
   grid-template-columns: calc(var(--spacing) * 6) minmax(0, 1fr);
   justify-items: start;
   align-items: center;
-  gap: var(--spacing) calc(var(--spacing) * 4);
+  gap: calc(var(--spacing) * 1.5) calc(var(--spacing) * 4);
   min-width: 0;
   padding: 0;
   text-align: start;
@@ -567,17 +628,21 @@
   gap: calc(var(--spacing) * 2);
 }
 
-.settings-page [data-connector-group-choice] {
+.settings-page
+  .connector-tool-list
+  .ui-button[data-connector-group-choice]:not([data-size^="icon-"]) {
   position: relative;
   z-index: 1;
   display: inline-grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: calc(var(--spacing) * 1.5);
-  inline-size: calc(var(--spacing) * 23.5);
+  inline-size: calc(var(--spacing) * 23);
   padding-inline: calc(var(--spacing) * 2);
 }
 
-.settings-page [data-connector-group-choice="mixed"] {
+.settings-page
+  .connector-tool-list
+  .ui-button[data-connector-group-choice="mixed"]:not([data-size^="icon-"]) {
   grid-template-columns: 0 minmax(0, 1fr) auto;
   column-gap: 0;
 }
@@ -589,13 +654,26 @@
   );
 }
 
+.ui-menu[data-connector-choice-menu] {
+  padding: var(--spacing);
+}
+
 [data-connector-choice-menu] [data-slot="dropdown-menu-radio-item"] {
   align-items: start;
-  padding-block: calc(var(--spacing) * 1.25);
+  padding-block: var(--spacing);
 }
 
 [data-connector-choice-menu] [data-slot="dropdown-menu-radio-item"] > svg {
   margin-block-start: 2px;
+}
+
+[data-connector-choice-menu] [data-slot="dropdown-menu-check"] {
+  align-self: center;
+}
+
+.connector-tool-choice-copy {
+  grid-template-rows: calc(var(--spacing) * 5) auto;
+  align-items: center;
 }
 
 .connector-tool-choice-label {
@@ -613,7 +691,7 @@
 }
 
 .connector-tool-group .connector-tool-row:last-child {
-  margin-block-end: calc(var(--spacing) * 3);
+  margin-block-end: calc(var(--spacing) * 2);
 }
 
 .connector-tool-row
@@ -639,58 +717,105 @@
 
 .plugin-folder-drop.attachment-dropzone {
   flex: none;
-  flex-direction: row;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  gap: 12px;
-  min-height: 72px;
-  text-align: start;
-}
-
-.plugin-folder-drop > div {
-  flex: 1 1 180px;
+  gap: 0;
+  min-height: calc(var(--spacing) * 42);
 }
 
 .plugin-folder-drop.attachment-dropzone > svg {
-  margin: 0;
+  margin-bottom: calc(var(--spacing) * 2);
 }
 
-.plugin-directory-section .plugin-folder-drop.attachment-dropzone {
-  min-height: calc(var(--spacing) * 16);
-  padding-block: calc(var(--spacing) * 3);
-}
-
-.plugin-directory-section .plugin-folder-drop.attachment-dropzone > svg {
-  flex: none;
-  margin-inline: calc(var(--spacing) * 2.5);
-}
-
-.plugin-directory-section .plugin-folder-drop > div {
+.plugin-folder-drop > div:first-of-type {
   display: grid;
   gap: calc(var(--spacing) / 2);
 }
 
+.plugin-folder-drop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(var(--spacing) * 2);
+  margin-top: calc(var(--spacing) * 3);
+}
+
+.plugin-folder-command {
+  display: grid;
+  gap: calc(var(--spacing) * 2);
+  margin-top: calc(var(--spacing) * 4);
+}
+
+/* In the directory the same drop area is one row of the list. */
+.plugin-directory-section .plugin-folder-drop.attachment-dropzone {
+  flex-flow: row wrap;
+  gap: calc(var(--spacing) * 3);
+  min-height: calc(var(--spacing) * 16);
+  padding-block: calc(var(--spacing) * 3);
+  text-align: start;
+}
+
+.plugin-directory-section .plugin-folder-drop.attachment-dropzone > svg {
+  margin: 0 calc(var(--spacing) * 2.5);
+}
+
+.plugin-directory-section .plugin-folder-drop > div:first-of-type {
+  flex: 1 1 180px;
+}
+
+.plugin-directory-section .plugin-folder-drop-actions {
+  margin-top: 0;
+}
+
+/* Two buttons don’t fit beside the text, so they go under it. */
+@container cfg-column (width < 544px) {
+  .plugin-directory-section .plugin-folder-drop-actions {
+    flex: 1 0 100%;
+    justify-content: start;
+    padding-inline-start: calc(var(--spacing) * 13);
+  }
+}
+
 .plugin-folder-contents {
   --set-head: 12px;
+  --set-row: calc(var(--spacing) * 3.5);
   min-width: 0;
 }
 
-@media (min-width: 768px) {
-  .plugin-folder-contents:not([data-folder-review]) {
-    --set-group: 40px;
-  }
+.plugin-folder-contents > .settings-section:first-child {
+  margin-top: var(--set-top);
+}
+
+.plugin-folder-contents .settings-list-row {
+  gap: calc(var(--spacing) * 4);
+}
+
+.plugin-folder-contents
+  .settings-list-row-title
+  + .settings-list-row-description {
+  margin-top: var(--set-line);
+}
+
+.plugin-folder-contents .settings-list-footer {
+  padding-block: calc(var(--spacing) * 3);
 }
 
 [data-folder-review] {
   display: grid;
-  gap: calc(var(--spacing) * 6);
-  --set-row: 8px;
-  --set-inset: 12px;
-  --set-line: 6px;
+  gap: calc(var(--spacing) * 7);
+  --set-head: calc(var(--spacing) * 4);
+  --set-inset: calc(var(--spacing) * 3);
 }
 
 [data-folder-review] .settings-section {
   margin-top: 0;
+}
+
+[data-folder-review] .settings-section > [data-slot="section-header"] {
+  min-height: 0;
+}
+
+.plugin-folder-summary {
+  display: grid;
+  gap: calc(var(--spacing) * 6);
 }
 
 .plugin-folder-identity {
@@ -701,7 +826,7 @@
 
 .plugin-folder-identity > div {
   display: grid;
-  gap: var(--spacing);
+  gap: calc(var(--spacing) / 2);
 }
 
 [data-folder-notice].ui-notice {
@@ -709,11 +834,80 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
   gap: calc(var(--spacing) * 2);
-  padding: calc(var(--spacing) * 3);
+  padding: calc(var(--spacing) * 2.5) calc(var(--spacing) * 3);
 }
 
 [data-folder-notice] > svg {
   margin-block-start: 1px;
+}
+
+.plugin-folder-parts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-folder-parts > li {
+  display: flex;
+  gap: calc(var(--spacing) * 3);
+  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4)
+    calc(var(--spacing) * 3) calc(var(--spacing) * 3);
+}
+
+.plugin-folder-parts > li > .ui-icon-tile {
+  width: calc(var(--spacing) * 6);
+  height: calc(var(--spacing) * 6);
+}
+
+.plugin-folder-parts > li > .ui-icon-tile svg {
+  width: 14px;
+  height: 14px;
+}
+
+.plugin-folder-contents .plugin-folder-parts > li {
+  gap: calc(var(--spacing) * 4);
+  padding-inline: var(--set-inset);
+}
+
+/* The settings rows above and below use the same narrower inset. */
+@media (max-width: 515px) {
+  .plugin-folder-contents .plugin-folder-parts > li {
+    padding-inline: calc(var(--spacing) * 3);
+  }
+}
+
+.plugin-folder-part-text {
+  display: grid;
+  flex: 1 1 0;
+  gap: var(--spacing);
+  min-width: 0;
+  padding-top: calc(var(--spacing) / 2);
+}
+
+.plugin-folder-part-name,
+.plugin-folder-part-title {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--spacing) / 2) calc(var(--spacing) * 2);
+}
+
+.plugin-folder-part-title {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.plugin-folder-part-kind {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.plugin-folder-part-line {
+  display: flex;
+  gap: calc(var(--spacing) * 2);
+}
+
+.plugin-folder-part-line > svg {
+  margin-top: 3px;
 }
 
 @container cfg-column (width < 340px) {
@@ -730,25 +924,34 @@
   }
 }
 
-.plugin-folder-facts {
-  container-type: inline-size;
-  margin: 0;
+.settings-list > .cli-details.program-facts.plugin-folder-facts {
+  grid-template-columns: 124px minmax(0, 1fr);
 }
 
-.plugin-folder-fact {
-  display: grid;
-  grid-template-columns: minmax(0, 6.25rem) minmax(0, 1fr);
-  align-items: start;
-  gap: calc(var(--spacing) * 3);
-  padding: calc(var(--spacing) * 3) var(--set-inset);
-  overflow-wrap: anywhere;
-}
-
-@container (width < 300px) {
-  .plugin-folder-fact {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--spacing);
+@container cfg-column (width < 544px) {
+  .settings-list > .cli-details.program-facts.plugin-folder-facts {
+    grid-template-columns: 112px minmax(0, 1fr);
   }
+}
+
+.cli-details.plugin-folder-facts dd {
+  flex-flow: column;
+  align-items: stretch;
+  gap: var(--spacing);
+  padding-block: calc(var(--spacing) * 3);
+}
+
+/* Plain words sit on the label's line; code is one pixel taller above and below. */
+.cli-details.plugin-folder-facts dd:not(:has(.cli-code)) {
+  padding-block: 13px 11px;
+}
+
+.plugin-folder-facts ul {
+  display: grid;
+  gap: var(--spacing);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .dialog-shell-footer:has([data-folder-review-choice])
@@ -756,7 +959,8 @@
   display: none;
 }
 
-.plugin-removal-consent.plugins-consent,
-.plugin-removal-consent.plugins-consent > li {
-  gap: calc(var(--spacing) * 3);
+/* A quiet button starts on the text's edge, not on its own padding. */
+.dialog-shell-footer > [data-folder-review-choice].ui-button {
+  margin-inline-start: calc(var(--spacing) * -2);
+  padding-inline: calc(var(--spacing) * 2);
 }

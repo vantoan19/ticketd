@@ -130,7 +130,10 @@ export function ShareLinearSignInDialog({
         </div>
       )}
       <ConnectorConnectionMarks connectorId={connector.id} state="off" />
-      <ConnectionDisclosure connector={connector} />
+      {/* The Linear ticket source always signs in with an API key. */}
+      <ConnectionDisclosure
+        connector={{ ...connector, opens: "In the teams your API key opens." }}
+      />
     </DialogShell>
   );
 }

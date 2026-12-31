@@ -14,6 +14,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChatRequestsContext } from "@/features/chats/use-chats";
+import { workspaceClient } from "@/lib/api/workspace";
 import { PluginFolderRequest } from "@/features/settings/plugins/PluginFolderRequest";
 import {
   pluginFoldersClient,
@@ -56,10 +57,19 @@ vi.mock(import("@/lib/api/plugins"), async (load) => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.resetAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+/** A date in words gets its year once that year is over, so tests that read one pin Today. */
+function pinToday() {
+  vi.useFakeTimers({
+    toFake: ["Date"],
+    now: new Date("2026-12-31T12:00:00Z"),
+  });
+}
 
 const github = {
   id: "github",
@@ -235,10 +245,11 @@ test("a stopped connector offers recovery when its package could not load", asyn
     ]);
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
   await user.click(await screen.findByRole("radio", { name: "Connectors" }));
-  expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
+  expect(screen.getByText("Stopped · Couldn’t load the plugin")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open Harbor CRM" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Retry" }));
   await user.click(
-    await screen.findByRole("button", { name: "Review changes" }),
+    await screen.findByRole("button", { name: "Open Harbor CRM" }),
   );
   expect(await screen.findByRole("heading", { name: "Harbor" })).toBeTruthy();
 });
@@ -277,8 +288,11 @@ test("pending plugin changes take precedence over an expired sign-in", async () 
   expect(
     connectors.queryByRole("button", { name: "Sign in again" }),
   ).toBeNull();
-  expect(connectors.getByText("Stopped · From Harbor")).toBeTruthy();
-  const review = connectors.getByRole("button", { name: "Review changes" });
+  expect(connectors.getByText("Stopped with Harbor")).toBeTruthy();
+  expect(connectors.queryByText(/Sign-in ended/)).toBeNull();
+  const review = screen.getByRole("button", {
+    name: "Review changes to Harbor",
+  });
   review.focus();
   await user.keyboard("{Enter}");
 
@@ -348,8 +362,6 @@ function finishOverlayExit(element: HTMLElement) {
 }
 
 test.each([
-  ["Notion", "Notion", "context-menu-content"],
-  ["More for Notion", "Notion", "dropdown-menu-content"],
   ["Open Harbor", "Harbor", "context-menu-content"],
   ["More for Harbor", "Harbor", "dropdown-menu-content"],
 ])(
@@ -400,8 +412,8 @@ test("canceling Disconnect from the keyboard context menu returns to the connect
 
   const opener = await screen.findByRole("button", { name: "Notion" });
   opener.focus();
-  await user.keyboard("{Shift>}{F10}{/Shift}{ArrowDown}{Enter}");
-  const confirmation = await screen.findByRole("dialog", {
+  await user.keyboard("{Shift>}{F10}{/Shift}{End}{Enter}");
+  const confirmation = await screen.findByRole("alertdialog", {
     name: "Disconnect Notion?",
   });
   await user.click(
@@ -487,11 +499,11 @@ test("a first visit shows how connectors work and uses the existing GitHub CLI l
   expect(await screen.findByText("sample-user · Your gh login")).toBeTruthy();
   expect(screen.getByTestId("plugins-picture")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Connect GitHub" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "More for GitHub" })).toBeNull();
+  expect(screen.getByRole("button", { name: "More for GitHub" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "More for Linear" })).toBeNull();
   expect(
-    screen.getByRole("button", { name: "Open in Source Control" }),
-  ).toBeTruthy();
+    screen.queryByRole("button", { name: "Open in Source Control" }),
+  ).toBeNull();
   fireEvent.click(screen.getByText("sample-user · Your gh login"));
   expect(openSourceControl).toHaveBeenCalledOnce();
 });
@@ -528,7 +540,9 @@ test("the keyboard opens a connector before reaching its separate menu", async (
     screen.getByRole("button", { name: "More for Notion" }),
   );
   await user.keyboard("{Enter}");
-  expect(await screen.findByRole("menuitem", { name: "Open" })).toBeTruthy();
+  expect(
+    await screen.findByRole("menuitem", { name: "Try it in a Chat" }),
+  ).toBeTruthy();
   await user.keyboard("{Escape}");
 
   await user.tab();
@@ -546,7 +560,14 @@ test("the keyboard opens a connector before reaching its separate menu", async (
   ).toBeTruthy();
 });
 
-test("a refused key leaves Linear disconnected without exposing the key, and a valid key can be disconnected", async () => {
+/** The title block of the open connector page, where its account line sits. */
+function pageHeader(name: string) {
+  const header = screen.getByRole("heading", { name }).closest("header");
+  if (!header) throw new Error(`${name} must have a details header`);
+  return within(header);
+}
+
+test("a refused key stays selected and out of the failure, and a valid key can be disconnected", async () => {
   const syntheticKey = "fake-linear-key";
   const connected = {
     ...linear,
@@ -598,7 +619,19 @@ test("a refused key leaves Linear disconnected without exposing the key, and a v
   expect(
     dialog.getByTestId("connector-connection-marks").getAttribute("data-state"),
   ).toBe("broken");
-  expect(keyField.value).toBe("");
+  // The refused key stays, selected, so pasting another replaces it.
+  expect(keyField.value).toBe(syntheticKey);
+  expect(document.activeElement).toBe(keyField);
+  expect([keyField.selectionStart, keyField.selectionEnd]).toEqual([
+    0,
+    syntheticKey.length,
+  ]);
+  expect(dialog.queryByText("Paste an API key to connect.")).toBeNull();
+  expect(
+    dialog
+      .getByRole("button", { name: "Connect" })
+      .getAttribute("aria-disabled"),
+  ).not.toBe("true");
   fireEvent.click(dialog.getByRole("button", { name: "Details" }));
   expect(dialog.queryByText(syntheticKey, { exact: false })).toBeNull();
   expect(vi.mocked(invoke)).toHaveBeenCalledWith("connect_plugin_connector", {
@@ -608,8 +641,11 @@ test("a refused key leaves Linear disconnected without exposing the key, and a v
 
   fireEvent.change(keyField, { target: { value: "second-fake-key" } });
   fireEvent.click(dialog.getByRole("button", { name: "Connect" }));
-  expect(await screen.findByText("Sample Viewer")).toBeTruthy();
-  expect(screen.getByText("Sample Studio")).toBeTruthy();
+  await screen.findByRole("heading", { name: "Linear" });
+  // One line under the title names the workspace and the account.
+  expect(
+    pageHeader("Linear").getByText("Sample Studio · Sample Viewer"),
+  ).toBeTruthy();
   expect(screen.getByText("mcp.example.test")).toBeTruthy();
   expect(screen.getByText(/until ticketd closes/)).toBeTruthy();
 
@@ -619,13 +655,13 @@ test("a refused key leaves Linear disconnected without exposing the key, and a v
   fireEvent.keyDown(more, { key: "Enter" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Disconnect…" }));
   const confirm = within(
-    await screen.findByRole("dialog", { name: "Disconnect Linear?" }),
+    await screen.findByRole("alertdialog", { name: "Disconnect Linear?" }),
   );
   fireEvent.click(confirm.getByRole("button", { name: "Disconnect" }));
   expect(
     await screen.findByRole("button", { name: "Connect Linear" }),
   ).toBeTruthy();
-  expect(screen.queryByText("Sample Studio")).toBeNull();
+  expect(screen.queryByText(/Sample Studio/)).toBeNull();
   expect(vi.mocked(invoke)).toHaveBeenCalledWith(
     "disconnect_plugin_connector",
     {
@@ -670,7 +706,7 @@ test.each([
 
   fireEvent.click(screen.getByRole("button", { name: "Disconnect…" }));
   const confirm = within(
-    screen.getByRole("dialog", { name: "Disconnect Linear?" }),
+    await screen.findByRole("alertdialog", { name: "Disconnect Linear?" }),
   );
   fireEvent.click(confirm.getByRole("button", { name: "Disconnect" }));
   expect(
@@ -679,9 +715,14 @@ test.each([
 });
 
 test("an ended sign-in appears once at the top of the connector directory", async () => {
+  pinToday();
   vi.mocked(invoke).mockResolvedValueOnce([
     github,
-    { ...linear, status: "sign_in_again" },
+    {
+      ...linear,
+      status: "sign_in_again",
+      sign_in_ended_at: "2026-12-25T12:00:00Z",
+    },
   ]);
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
   const action = await screen.findByRole("button", { name: "Sign in again" });
@@ -689,7 +730,8 @@ test("an ended sign-in appears once at the top of the connector directory", asyn
   const [expired, ordinary] = within(directory).getAllByRole("listitem");
   expect(expired?.contains(action)).toBe(true);
   expect(expired?.textContent).toContain("Linear");
-  expect(expired?.textContent).toContain("Sign-in ended");
+  expect(expired?.textContent).toContain("Sign-in ended Dec 25");
+  expect(expired?.textContent).toContain("Agents can’t use it now.");
   expect(ordinary?.textContent).toContain("GitHub");
   expect(
     within(directory).getAllByText("Linear", { exact: true }),
@@ -712,17 +754,20 @@ test("a saved keychain lock can be refreshed from Linear’s detail without disc
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
 
   const openLinear = await screen.findByRole("button", { name: "Linear" });
-  fireEvent.contextMenu(openLinear);
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Open" }));
+  fireEvent.click(openLinear);
 
   expect(
     await screen.findByText(/unlock this computer’s keychain/i),
   ).toBeTruthy();
-  expect(screen.getByText("Sample Studio")).toBeTruthy();
+  expect(
+    pageHeader("Linear").getByText("Sample Studio · Sample Viewer"),
+  ).toBeTruthy();
   status = "connected";
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
   expect(await screen.findByText("Connected", { exact: true })).toBeTruthy();
-  expect(screen.getByText("Sample Studio")).toBeTruthy();
+  expect(
+    pageHeader("Linear").getByText("Sample Studio · Sample Viewer"),
+  ).toBeTruthy();
   expect(invoke).not.toHaveBeenCalledWith(
     "disconnect_plugin_connector",
     expect.anything(),
@@ -810,16 +855,14 @@ test("browser sign-in discloses the discovered host, can open again, and ends in
     await screen.findByRole("dialog", { name: "Connected to Linear" }),
   );
   fireEvent.click(success.getByText("Close"));
-  expect(await screen.findByText("Browser", { exact: true })).toBeTruthy();
+  expect(
+    await screen.findByText("In your browser", { exact: true }),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Disconnect…" }));
   const confirm = within(
-    screen.getByRole("dialog", { name: "Disconnect Linear?" }),
+    await screen.findByRole("alertdialog", { name: "Disconnect Linear?" }),
   );
-  expect(
-    confirm.getByText(
-      /remove ticketd in your Linear account’s connected app settings/,
-    ),
-  ).toBeTruthy();
+  expect(confirm.getByText(/Agents can’t use it anymore/)).toBeTruthy();
 });
 
 test.each(["succeeds", "fails"])(
@@ -1013,8 +1056,16 @@ test("Notion shows browser consent and the verified workspace without offering a
   const details = within(
     await screen.findByRole("region", { name: "Details" }),
   );
-  expect(details.getByText("Sample Notion Workspace")).toBeTruthy();
-  expect(details.getByText("Sample Person")).toBeTruthy();
+  // The account is one line under the title, not a row of Details.
+  expect(
+    pageHeader("Notion").getByText("Sample Notion Workspace · Sample Person"),
+  ).toBeTruthy();
+  expect(details.getByText("Signed in")).toBeTruthy();
+  expect(details.getByText("In your browser")).toBeTruthy();
+  expect(details.getByText("mcp.notion.com")).toBeTruthy();
+  expect(details.getByText("Comes with")).toBeTruthy();
+  for (const gone of ["Account", "Workspace", "Server URL", "Sign-in method"])
+    expect(details.queryByText(gone)).toBeNull();
   expect(screen.queryByRole("region", { name: "Try in a Chat" })).toBeNull();
 });
 
@@ -1229,7 +1280,9 @@ test.each(["finish first", "cancel first"])(
     });
     if (order === "finish first") cancellation.resolve(false);
     fireEvent.click(within(dialog).getByText("Close"));
-    expect(await screen.findByText("Browser", { exact: true })).toBeTruthy();
+    expect(
+      await screen.findByText("In your browser", { exact: true }),
+    ).toBeTruthy();
   },
 );
 
@@ -1415,4 +1468,213 @@ test("sharing a saved Linear sign-in requires an explicit choice and confirmatio
     }),
   );
   expect(await screen.findByText("Connected", { exact: true })).toBeTruthy();
+});
+
+const signedInNotion = {
+  ...notion,
+  status: "connected",
+  uses_browser: true,
+  account: { name: "Sample Person", details: "Sample workspace" },
+};
+
+/** The directory as the bridge lists it; a disconnect turns the row back into a plain Notion. */
+function serveDirectory(connectors: object[]) {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "list_plugin_connectors") return connectors;
+    if (command === "disconnect_plugin_connector") {
+      if (args && "connectorId" in args && args.connectorId === "notion")
+        return notion;
+      throw new Error("Unexpected connector");
+    }
+    return undefined;
+  });
+}
+
+function bylineOf(name: string) {
+  const row = screen.getByRole("button", { name });
+  const id = row.getAttribute("aria-describedby");
+  return (id && document.getElementById(id)?.textContent) ?? null;
+}
+
+test("a connected row names its workspace and when agents last used it", async () => {
+  pinToday();
+  serveDirectory([
+    github,
+    { ...signedInNotion, last_used_at: "2026-12-31T11:48:00Z" },
+  ]);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  await screen.findByRole("button", { name: "Notion" });
+  expect(bylineOf("Notion")).toBe("Sample workspace · Used 12 min ago");
+  expect(bylineOf("GitHub")).toBe("sample-user · Your gh login");
+});
+
+test("a connector's menu offers a Chat, the service and Disconnect, and the Chat item starts a new Chat", async () => {
+  const requestChat = vi.fn();
+  serveDirectory([signedInNotion]);
+  const user = userEvent.setup();
+  renderScreen(
+    <ChatRequestsContext.Provider
+      value={{ requestChat, openRequest: null, chatRequest: null }}
+    >
+      <PluginsPage onOpenSourceControl={vi.fn()} />
+    </ChatRequestsContext.Provider>,
+    { wrapper: TestReads },
+  );
+
+  const more = await screen.findByRole("button", { name: "More for Notion" });
+  more.focus();
+  await user.keyboard("{Enter}");
+  const items = await screen.findAllByRole("menuitem");
+  expect(items.map((item) => item.textContent?.trim())).toEqual([
+    "Try it in a Chat",
+    "Open Notion",
+    "Disconnect…",
+  ]);
+  await user.keyboard("{Enter}");
+
+  await waitFor(() =>
+    expect(requestChat).toHaveBeenCalledExactlyOnceWith({ kind: "new" }),
+  );
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+test("Open Notion in a connector's menu opens the service in the browser", async () => {
+  const openLink = vi
+    .spyOn(workspaceClient, "openLink")
+    .mockResolvedValue(undefined);
+  serveDirectory([signedInNotion]);
+  const user = userEvent.setup();
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const more = await screen.findByRole("button", { name: "More for Notion" });
+  more.focus();
+  await user.keyboard("{Enter}");
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Open Notion" }),
+  );
+
+  await waitFor(() =>
+    expect(openLink).toHaveBeenCalledExactlyOnceWith("https://www.notion.so"),
+  );
+});
+
+test("GitHub's menu has no Disconnect, because its sign-in is the GitHub CLI's", async () => {
+  serveDirectory([github]);
+  const user = userEvent.setup();
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const more = await screen.findByRole("button", { name: "More for GitHub" });
+  more.focus();
+  await user.keyboard("{Enter}");
+  const items = await screen.findAllByRole("menuitem");
+  expect(items.map((item) => item.textContent?.trim())).toEqual([
+    "Try it in a Chat",
+    "Open GitHub",
+  ]);
+});
+
+test("Disconnect… in the menu asks at the menu button, and Cancel keeps the sign-in and returns focus", async () => {
+  serveDirectory([signedInNotion]);
+  const user = userEvent.setup();
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const more = await screen.findByRole("button", { name: "More for Notion" });
+  more.focus();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("menu");
+  await user.keyboard("{End}{Enter}");
+  const question = await screen.findByRole("alertdialog", {
+    name: "Disconnect Notion?",
+  });
+  const cancel = within(question).getByRole("button", { name: "Cancel" });
+  await waitFor(() => expect(document.activeElement).toBe(cancel));
+
+  await user.click(cancel);
+  await waitFor(() => expect(document.activeElement).toBe(more));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "disconnect_plugin_connector",
+    expect.anything(),
+  );
+  expect(bylineOf("Notion")).toBe("Sample workspace");
+});
+
+test("confirming Disconnect… signs the connector out and turns its row back into Connect", async () => {
+  serveDirectory([signedInNotion]);
+  const user = userEvent.setup();
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const more = await screen.findByRole("button", { name: "More for Notion" });
+  more.focus();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("menu");
+  await user.keyboard("{End}{Enter}");
+  const question = await screen.findByRole("alertdialog", {
+    name: "Disconnect Notion?",
+  });
+  await user.click(
+    within(question).getByRole("button", { name: "Disconnect" }),
+  );
+
+  const connect = await screen.findByRole("button", { name: "Connect Notion" });
+  await waitFor(() => expect(document.activeElement).toBe(connect));
+  expect(invoke).toHaveBeenCalledWith("disconnect_plugin_connector", {
+    connectorId: "notion",
+  });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: "More for Notion" })).toBeNull();
+});
+
+test("Try again for a plugin retries each connector that waits for it", async () => {
+  const waiting = (server: string) => ({
+    ...linear,
+    id: `plugin:harbor:${server}`,
+    name: `Harbor ${server}`,
+    plugin_name: "harbor",
+    plugin_display_name: "Harbor",
+    server_name: server,
+    status: "connected",
+    account: { name: "Sample Person", details: null },
+    program_stopped: true,
+  });
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "list_plugin_connectors"
+      ? [waiting("crm"), waiting("mail")]
+      : undefined,
+  );
+  vi.mocked(pluginFoldersClient.list).mockResolvedValue([
+    {
+      folder: harborFolder,
+      origin: "/fixtures/harbor",
+      revision: "harbor-added",
+      approval_id: "harbor-added@approved-generation",
+      development: false,
+      changes_pending: false,
+      removal_pending: false,
+    },
+  ]);
+  const user = userEvent.setup();
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  const connectors = within(
+    await screen.findByRole("list", { name: "Connectors" }),
+  );
+  expect(connectors.getAllByText("Stopped with Harbor")).toHaveLength(2);
+  expect(screen.getByText("Its programs keep crashing")).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: "Try again for Harbor" }),
+  );
+
+  await waitFor(() =>
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([command]) => command === "retry_program_connector")
+        .map(([, args]) => args),
+    ).toEqual([
+      { connectorId: "plugin:harbor:crm" },
+      { connectorId: "plugin:harbor:mail" },
+    ]),
+  );
 });

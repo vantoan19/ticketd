@@ -171,6 +171,7 @@ export function Glide({ id, className }: { id: string; className?: string }) {
 
 /**
  * Text that changes in place: the old words fade out while the new fade in.
+ * It may hold emphasis (`<b>`), and changes when its words do.
  * `delay` (seconds) holds the new words back, for something else to arrive
  * first. Under reduced motion or a held key the words just change, in one
  * frame: there is no exit to wait for and no entrance to start from blank.
@@ -181,19 +182,20 @@ export function CrossfadeText({
   className,
   delay = 0,
 }: {
-  children: string;
+  children: ReactNode;
   className?: string;
   delay?: number;
 }) {
   const instant = enterTransition().duration === 0;
+  const words = wordsOf(children);
   return (
     <span data-slot="crossfade" className={cn("ui-crossfade", className)}>
       {instant ? (
-        <span key={children}>{children}</span>
+        <span key={words}>{children}</span>
       ) : (
         <AnimatePresence initial={false}>
           <m.span
-            key={children}
+            key={words}
             initial={{ opacity: 0 }}
             animate={{
               opacity: 1,

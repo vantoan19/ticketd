@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  agoInWords,
   agoSentence,
   compactAgo,
   formatCount,
+  formatDay,
   listTime,
   ofTotal,
   plural,
@@ -73,5 +75,40 @@ describe("agoSentence", () => {
     expect(
       agoSentence(new Date(2026, 11, 8, 20, 0).toISOString(), morning),
     ).toBe("1d ago");
+  });
+});
+
+describe("agoInWords", () => {
+  const now = new Date(2026, 11, 31, 11, 0).getTime();
+  const ago = (...parts: [number, number, number, number, number]) =>
+    agoInWords(new Date(...parts).toISOString(), now);
+  it("counts minutes and hours, then names the day", () => {
+    expect(ago(2026, 11, 31, 10, 59)).toBe("1 min ago");
+    expect(ago(2026, 11, 31, 10, 48)).toBe("12 min ago");
+    expect(ago(2026, 11, 31, 8, 0)).toBe("3 hr ago");
+    // Under 24 hours is still an age, even across midnight.
+    expect(ago(2026, 11, 30, 12, 0)).toBe("23 hr ago");
+    expect(ago(2026, 11, 30, 9, 0)).toBe("Yesterday");
+    expect(ago(2026, 11, 22, 9, 0)).toMatch(/22/);
+    expect(agoInWords(new Date(now + 5_000).toISOString(), now)).toBe(
+      "just now",
+    );
+    expect(agoInWords("nope", now)).toBe("nope");
+  });
+});
+
+describe("formatDay", () => {
+  const now = new Date(2026, 11, 31, 11, 0).getTime();
+  it("adds the year once it is another one", () => {
+    expect(formatDay(new Date(2026, 11, 25, 12, 0).toISOString(), now)).toMatch(
+      /25/,
+    );
+    expect(
+      formatDay(new Date(2026, 11, 25, 12, 0).toISOString(), now),
+    ).not.toMatch(/2026/);
+    expect(formatDay(new Date(2025, 11, 25, 12, 0).toISOString(), now)).toMatch(
+      /2025/,
+    );
+    expect(formatDay("nope", now)).toBe("nope");
   });
 });

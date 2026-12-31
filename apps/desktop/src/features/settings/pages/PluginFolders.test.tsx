@@ -242,7 +242,7 @@ test("a paused program and its independently connected saved source open from th
   );
   await user.click(await screen.findByRole("button", { name: "Open Harbor" }));
   const brings = screen.getByRole("region", { name: "What it brings" });
-  expect(within(brings).getByText("Paused")).toBeTruthy();
+  expect(within(brings).getByText("Stopped")).toBeTruthy();
   expect(within(brings).getByText("Connected")).toBeTruthy();
   const connectorLink = within(brings).getByRole("button", {
     name: "Open Harbor CRM",
@@ -452,7 +452,7 @@ test("choosing a bundle shows what will be installed before explicit approval", 
     folder: bundle.origin,
   });
   expect(review.getByText(/Harbor Software/)).toBeTruthy();
-  expect(review.getByText("read_customer")).toBeTruthy();
+  expect(review.getByText("Read customer")).toBeTruthy();
   expect(review.getByText(bundle.origin)).toBeTruthy();
   expect(review.queryByText(/folder/i)).toBeNull();
   expect(added).toBe(false);
@@ -516,20 +516,29 @@ test.each(["Add plugin", "Open Harbor"])(
       expect(
         screen.queryByRole("switch", { name: "Development mode" }),
       ).toBeNull();
-      expect(
-        screen.queryByRole("button", { name: /Show folder|Look for updates/ }),
-      ).toBeNull();
+      expect(screen.queryByRole("button", { name: "Open folder" })).toBeNull();
     }
     fireEvent.click(screen.getByRole("button", { name: "Choose bundle…" }));
     const review = within(
-      await screen.findByRole("dialog", { name: "Approve changes to Harbor?" }),
+      await screen.findByRole("dialog", {
+        name: "Approve the changes to Harbor?",
+      }),
     );
     expect(invoke).toHaveBeenCalledWith("plugin_folder_prepare", {
       folder: replacement.origin,
     });
-    expect(review.getByText("3 files changed")).toBeTruthy();
-    expect(review.getByText("Changed tools · Blocked")).toBeTruthy();
-    expect(review.getByText("new.harbor.test")).toBeTruthy();
+    const changes = within(
+      review.getByRole("region", { name: "What changed" }),
+    );
+    expect(changes.getByText("3 files")).toBeTruthy();
+    const tool = within(changes.getByText("Read customer").closest("li")!);
+    expect(tool.getByText("Changed")).toBeTruthy();
+    expect(tool.getByText("Reads. Starts blocked.")).toBeTruthy();
+    const host = within(changes.getByText("new.harbor.test").closest("li")!);
+    expect(host.getByText("New")).toBeTruthy();
+    expect(
+      review.getByText("Harbor Software · Version 1.2.0 to 2.0"),
+    ).toBeTruthy();
     expect(review.queryByText("Reconnect after approval")).toBeNull();
     expect(review.queryByText(/Nothing starts before/)).toBeNull();
     expect(approved).toBe(false);
@@ -661,29 +670,30 @@ test.each([
       }),
     );
     const review = within(
-      await screen.findByRole("dialog", { name: "Approve changes to Harbor?" }),
+      await screen.findByRole("dialog", {
+        name: "Approve the changes to Harbor?",
+      }),
     );
     const updated = within(
       review.getByRole("region", { name: "What changed" }),
     );
     const reconnect = updated.getByText("Reconnect after approval");
-    const affectedRow = reconnect.closest<HTMLElement>(".settings-list-row");
+    const affectedRow = reconnect.closest("li");
     if (!affectedRow)
       throw new Error("Expected the reconnect notice in a service row");
     const affected = within(affectedRow);
     expect(affected.getByText("crm")).toBeTruthy();
     expect(affected.getByText(address)).toBeTruthy();
     expect(updated.getAllByText("Reconnect after approval")).toHaveLength(1);
-    expect(updated.getByText("search_projects")).toBeTruthy();
+    const added = within(updated.getByText("Search projects").closest("li")!);
+    expect(added.getByText("Tool · search")).toBeTruthy();
+    expect(added.getByText("Counts as a change. Starts blocked.")).toBeTruthy();
     if (changingFields) {
-      const requested = within(
-        affected.getByRole("list", { name: "Sign-in fields for crm" }),
-      );
-      expect(requested.getByText("Access token · Secret")).toBeTruthy();
+      expect(affected.getByText("Asks for Access token (secret)")).toBeTruthy();
       expect(review.queryByText("api_token")).toBeNull();
     } else if (removingField) {
       expect(affected.getByText("No sign-in fields")).toBeTruthy();
-      expect(review.queryByText("Access token · Secret")).toBeNull();
+      expect(review.queryByText(/Access token/)).toBeNull();
     } else {
       expect(review.queryByText(crm.address)).toBeNull();
     }
@@ -748,13 +758,12 @@ test("a new service in a linked update shows its destination and sign-in fields"
   fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes…" }));
   const review = within(
-    await screen.findByRole("dialog", { name: "Approve changes to Harbor?" }),
+    await screen.findByRole("dialog", {
+      name: "Approve the changes to Harbor?",
+    }),
   );
   expect(review.getByText(reports.address)).toBeTruthy();
-  const requested = within(
-    review.getByRole("list", { name: "Sign-in fields for reports" }),
-  );
-  expect(requested.getByText("Reports key · Secret")).toBeTruthy();
+  expect(review.getByText("Asks for Reports key (secret)")).toBeTruthy();
   expect(review.queryByText(crm.address)).toBeNull();
   expect(review.queryByText("Reconnect after approval")).toBeNull();
 });
@@ -791,7 +800,7 @@ test.each(["folder", "bundle"])(
     expect(screen.getByText(/plugin name is now reserved/i)).toBeTruthy();
     expect(
       screen.queryByRole("button", {
-        name: /Review changes|Choose bundle|Look for updates/,
+        name: /Review changes|Choose bundle|Open folder/,
       }),
     ).toBeNull();
     expect(
@@ -857,18 +866,19 @@ test("opening a renamed bundle shows the installed identity and requested sign-i
   });
   render(<PluginFolderRequest onAdded={vi.fn()} />);
   const review = within(
-    await screen.findByRole("dialog", { name: /Approve changes/ }),
+    await screen.findByRole("dialog", { name: /Approve the changes/ }),
   );
   expect(invoke).toHaveBeenCalledWith("plugin_folder_prepare", {
     folder: path,
   });
   expect(
-    review.getByRole("heading", { name: "Approve changes to Harbor?" }),
+    review.getByRole("heading", { name: "Approve the changes to Harbor?" }),
   ).toBeTruthy();
-  expect(review.getByText("harbor")).toBeTruthy();
-  expect(review.getByText("Harbor Software · Version 1.2.0")).toBeTruthy();
-  expect(review.getByText("New Harbor")).toBeTruthy();
-  expect(review.getByText("New Publisher · Version 2.0")).toBeTruthy();
+  expect(review.getByText("Now called New Harbor")).toBeTruthy();
+  expect(review.getByText("It was Harbor")).toBeTruthy();
+  expect(review.getByText("Now by New Publisher")).toBeTruthy();
+  expect(review.getByText("It was by Harbor Software")).toBeTruthy();
+  expect(review.getByText("New Publisher · Version 1.2.0 to 2.0")).toBeTruthy();
   const requested = within(
     review.getByRole("list", { name: "Sign-in fields for crm" }),
   );
@@ -975,7 +985,7 @@ test("choosing a folder discloses its publisher, address and tools before approv
     expect.objectContaining({ directory: true }),
   );
   expect(review.getByText("https://mcp.harbor.test/team")).toBeTruthy();
-  expect(review.getByText("read_customer")).toBeTruthy();
+  expect(review.getByText("Read customer")).toBeTruthy();
   await waitFor(() =>
     expect(document.activeElement).toBe(
       review.getByRole("button", { name: "Cancel" }),
@@ -1093,15 +1103,20 @@ test.each(["no sign-in", "an API key"])(
     );
     expect(
       review.getByText(
-        /runs a program on this computer as you, with access to your files and the network/,
+        /This is a program\. It runs on this computer as you, with access to your files and the network/,
       ),
     ).toBeTruthy();
     expect(
       review.getByText(
-        /If this program uses a key, an agent that runs commands could read it/,
+        usesKey
+          ? /An agent that runs commands could read its key/
+          : /If it uses a key, an agent that runs commands could read it/,
       ),
     ).toBeTruthy();
-    expect(review.getByText(/A command may download code/)).toBeTruthy();
+    expect(
+      review.getByText(/Its command downloads the code, so ticketd can’t show/),
+    ).toBeTruthy();
+    expect(review.getByText("From npm, when it starts")).toBeTruthy();
     if (usesKey)
       expect(review.getByText("Harbor API key · Secret")).toBeTruthy();
     else expect(review.queryByText(/Sign-in fields/)).toBeNull();
@@ -1116,15 +1131,13 @@ test.each(["no sign-in", "an API key"])(
     );
     expect(
       signIn.getByText(
-        /runs a program on this computer as you, with access to your files and the network/,
+        /This is a program\. It runs on this computer as you, with access to your files and the network/,
       ),
     ).toBeTruthy();
     expect(
-      signIn.getByText(
-        /If this program uses a key, an agent that runs commands could read it/,
-      ),
+      signIn.getByText(/an agent that runs commands could read it/i),
     ).toBeTruthy();
-    expect(signIn.getByText(/A command may download code/)).toBeTruthy();
+    expect(signIn.getByText(/Its command downloads the code/)).toBeTruthy();
     if (usesKey) {
       expect(signIn.getByLabelText("Harbor API key")).toBeTruthy();
     } else {
@@ -1198,7 +1211,7 @@ test("a queued CLI request shows program facts and cancels without approving", a
     ...directory.folder,
     name: "postbox",
     display_name: "Postbox",
-    warnings: ["demo-skill: ticketd doesn’t use skills from a plugin."],
+    warnings: ['Skipped skill "demo-skill". ticketd does not use it.'],
     servers: [
       {
         ...directory.folder.servers[0],
@@ -1264,12 +1277,16 @@ test("a queued CLI request shows program facts and cancels without approving", a
   expect(
     review.getByText(/with access to your files and the network/),
   ).toBeTruthy();
-  expect(review.getByText(/A command may download code/)).toBeTruthy();
+  expect(review.getByText(/Its command downloads the code/)).toBeTruthy();
   expect(
     review.getByText('"npx" "-y" "postbox-mcp@1.0" "one argument"'),
   ).toBeTruthy();
   expect(review.getByText("/fixtures/postbox workspace")).toBeTruthy();
-  expect(review.getByText(/demo-skill/)).toBeTruthy();
+  const left = within(review.getByRole("region", { name: "Left out" }));
+  expect(left.getByText("demo-skill")).toBeTruthy();
+  expect(
+    left.getByText("ticketd doesn’t use skills from a plugin"),
+  ).toBeTruthy();
   fireEvent.click(review.getByRole("button", { name: "Cancel" }));
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith("plugin_folder_cancel", {
@@ -1513,11 +1530,13 @@ test("a stopped plugin starts review on Cancel and displays only the changes", a
       dialog.getByRole("button", { name: "Cancel" }),
     ),
   );
-  expect(dialog.getByText("New tools · Blocked")).toBeTruthy();
-  expect(dialog.getByText("list_customers")).toBeTruthy();
+  const added = within(dialog.getByText("List customers").closest("li")!);
+  expect(added.getByText("New")).toBeTruthy();
+  expect(added.getByText(/Starts blocked\./)).toBeTruthy();
   expect(dialog.getByText("new.harbor.test")).toBeTruthy();
-  expect(dialog.getByText("1 file changed")).toBeTruthy();
-  expect(dialog.queryByText("read_customer")).toBeNull();
+  expect(dialog.getByText("1 file")).toBeTruthy();
+  expect(dialog.getByRole("button", { name: "Open folder" })).toBeTruthy();
+  expect(dialog.queryByText(/read customer/i)).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(invoke).not.toHaveBeenCalledWith(
@@ -1556,6 +1575,46 @@ test("a stopped plugin starts review on Cancel and displays only the changes", a
   });
 });
 
+test("coming back after an edit shows that the plugin stopped, without reading it again on every return", async () => {
+  let changed = false;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors")
+      return [{ ...connector, plugin_changes_pending: changed }];
+    if (command === "list_plugin_folders")
+      return [
+        changed
+          ? {
+              ...directory,
+              changes_pending: true,
+              changed_at: `${new Date().getFullYear()}-06-15T12:00:00Z`,
+            }
+          : directory,
+      ];
+    throw new Error(command);
+  });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+  expect(screen.getByText("By Harbor Software · Version 1.2.0")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open folder" })).toBeTruthy();
+  const connectorReads = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "list_plugin_connectors")
+      .length;
+  const before = connectorReads();
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(connectorReads()).toBe(before);
+
+  changed = true;
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(
+    await screen.findByText(
+      /^Its files changed on .*15.*\. It stays off until you approve the changes\.$/,
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Review changes…" })).toBeTruthy();
+});
+
 test("confirmed removal returns to the list before close autofocus", async () => {
   const user = userEvent.setup();
   const preview = {
@@ -1590,7 +1649,9 @@ test("confirmed removal returns to the list before close autofocus", async () =>
   const dialog = within(
     await screen.findByRole("dialog", { name: "Remove Harbor?" }),
   );
-  expect(await dialog.findByText("Weekly summary")).toBeTruthy();
+  expect(
+    await dialog.findByText("1 Automation agent uses it: Weekly summary"),
+  ).toBeTruthy();
   expect(dialog.getByText("12 tickets stay")).toBeTruthy();
   expect(dialog.getByText(/folder stays where it is/)).toBeTruthy();
   await waitFor(() =>
@@ -1737,12 +1798,10 @@ test("an update that changes only the working folder shows both folders", async 
   expect(document.activeElement).toBe(
     dialog.getByRole("button", { name: "Cancel" }),
   );
-  expect(dialog.getByText("Previous working folder")).toBeTruthy();
-  expect(dialog.getByText("./a")).toBeTruthy();
-  expect(dialog.getByText("New working folder")).toBeTruthy();
-  expect(dialog.getByText("./b")).toBeTruthy();
-  expect(dialog.queryByText("Previous command")).toBeNull();
-  expect(dialog.queryByText("New command")).toBeNull();
+  const folder = within(dialog.getByText("Working folder").closest("li")!);
+  expect(folder.getByText("./a")).toBeTruthy();
+  expect(folder.getByText("./b")).toBeTruthy();
+  expect(dialog.queryByText("Command")).toBeNull();
 
   await user.keyboard("{Enter}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -1821,7 +1880,7 @@ test.each(["add", "update", "bundle"])(
       );
       fireEvent.click(screen.getByRole("button", { name: "Review changes…" }));
     }
-    const title = adding ? "Add Harbor?" : "Approve changes to Harbor?";
+    const title = adding ? "Add Harbor?" : "Approve the changes to Harbor?";
     const label = adding ? "Add plugin" : "Approve changes";
     const dialog = await screen.findByRole("dialog", { name: title });
     await user.click(within(dialog).getByRole("button", { name: label }));
@@ -1904,7 +1963,7 @@ test.each([
       }),
     );
     const dialog = await screen.findByRole("dialog", {
-      name: "Approve changes to Harbor?",
+      name: "Approve the changes to Harbor?",
     });
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Approve changes" }),
@@ -2017,10 +2076,12 @@ test("an approved plugin update shows restart failure and can retry without appr
   );
 
   expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
-  expect(screen.getByText(/the plugin’s program couldn’t start/i)).toBeTruthy();
   expect(
-    screen.getByText(/check the program’s command and working folder/i),
+    screen.getByText(
+      "Its program couldn’t start. Check its command and working folder, then try again.",
+    ),
   ).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Back to Plugins" }));
   fireEvent.click(screen.getByRole("button", { name: "Harbor CRM" }));
@@ -2031,7 +2092,7 @@ test("an approved plugin update shows restart failure and can retry without appr
   canStart = true;
   fireEvent.click(retry);
   expect(await screen.findByText("Connected")).toBeTruthy();
-  expect(screen.queryByText(/the plugin’s program couldn’t start/i)).toBeNull();
+  expect(screen.queryByText(/program couldn’t start/i)).toBeNull();
   expect(invoke).toHaveBeenCalledWith("retry_program_connector", {
     connectorId,
   });
@@ -2233,6 +2294,27 @@ test("a paused bundle offers a replacement alongside retrying its program", asyn
   );
 });
 
+test("a program that kept crashing says so once and shows its last message", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors")
+      return [
+        {
+          ...pausedConnector,
+          program_last_message: "Error: Cannot find module 'left-pad'",
+        },
+        healthyConnector,
+      ];
+    if (command === "list_plugin_folders") return [programPackage];
+    throw new Error(command);
+  });
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+  expect(screen.getByText(/crashed five times in three minutes/)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getAllByText("Last message")).toHaveLength(1);
+  expect(screen.getByText("Error: Cannot find module 'left-pad'")).toBeTruthy();
+});
+
 test("a package can retry only its paused program and recovers focus after success", async () => {
   let paused = true;
   let attempts = 0;
@@ -2260,7 +2342,7 @@ test("a package can retry only its paused program and recovers focus after succe
     }
   });
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
-  expect(await screen.findByText("Paused · From Harbor")).toBeTruthy();
+  expect(await screen.findByText("Stopped · From Harbor")).toBeTruthy();
   expect(screen.getByText("Look up customers · From Harbor")).toBeTruthy();
   const packageRow = within(screen.getByRole("list", { name: "Your plugins" }));
   const openPackage = packageRow.getByRole("button", { name: "Open Harbor" });
@@ -2272,7 +2354,7 @@ test("a package can retry only its paused program and recovers focus after succe
 
   const openConnector = screen.getByRole("button", { name: "Paused program" });
   fireEvent.click(openConnector);
-  expect(screen.getByText(/program stopped repeatedly/)).toBeTruthy();
+  expect(screen.getByText(/crashed five times in three minutes/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Back to Plugins" }));
   await waitFor(() => expect(document.activeElement).toBe(openConnector));
 
@@ -2300,7 +2382,7 @@ test("a package can retry only its paused program and recovers focus after succe
       }),
     ).toBeNull(),
   );
-  expect(screen.queryByText("Paused · From Harbor")).toBeNull();
+  expect(screen.queryByText("Stopped · From Harbor")).toBeNull();
   expect(packageRow.queryByRole("alert")).toBeNull();
   expect(document.activeElement).toBe(openPackage);
   expect(
@@ -2345,7 +2427,7 @@ test.each([
       },
     ],
     programPackage,
-    /Needs a check/,
+    /Doesn’t start/,
   ],
 ])(
   "the directory leaves recovery in details for %s",

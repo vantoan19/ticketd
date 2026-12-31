@@ -1,4 +1,5 @@
 import type { GithubIntegration } from "@/lib/api/github";
+import type { PluginConnector } from "@/lib/api/plugins";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
 import type { SyncStatus } from "@/lib/sync-api";
 import type { UpdateSnapshot } from "@/features/updates/client";
@@ -6,6 +7,7 @@ import {
   syncNeedLabel,
   workspaceSyncNeedsReview,
 } from "@/features/sync/sync-recovery-state";
+import { folderConnectorRecovery } from "@/features/settings/plugins/folder-connector-recovery";
 import { sourceRows } from "@/features/settings/sources/source-rows";
 import type { SettingsSectionId } from "@/features/settings/settings-sections";
 
@@ -17,6 +19,7 @@ import type { SettingsSectionId } from "@/features/settings/settings-sections";
 export type NeedKind =
   | "sync"
   | "sources"
+  | "plugins"
   | "command-line"
   | "agent-skills"
   | "agents"
@@ -45,6 +48,8 @@ export interface NeedInputs {
     health: readonly SourceStatus[];
     github?: GithubIntegration | null;
   };
+  /** What the Plugins page lists, once Settings has read it. */
+  connectors?: readonly PluginConnector[];
   /** The Settings state's readings: true when the page would ask for a step. */
   needsSetup: Partial<
     Record<"command-line" | "agent-skills" | "agents", boolean>
@@ -94,6 +99,27 @@ export function sourcesNeedYou(
   );
 }
 
+/** What the Plugins page asks for: a sign-in that ended, or a plugin that waits for the person. */
+function pluginsNeedYou(
+  connectors: readonly PluginConnector[],
+): "Needs sign-in" | "Stopped" | null {
+  if (
+    connectors.some(
+      (connector) =>
+        !connector.plugin_changes_pending &&
+        connector.status === "sign_in_again",
+    )
+  )
+    return "Needs sign-in";
+  return connectors.some(
+    (connector) =>
+      connector.plugin_changes_pending ||
+      folderConnectorRecovery(connector)?.retry,
+  )
+    ? "Stopped"
+    : null;
+}
+
 /** Every page that needs the person, in the order the nav lists them. */
 export function deriveNeeds(input: NeedInputs): Need[] {
   const needs: Need[] = [];
@@ -137,6 +163,14 @@ export function deriveNeeds(input: NeedInputs): Need[] {
       mark: sources.some((row) => row.status === "Needs sign-in")
         ? "Needs sign-in"
         : "Unavailable",
+      opens: true,
+    });
+  const plugins = pluginsNeedYou(input.connectors ?? []);
+  if (plugins)
+    needs.push({
+      kind: "plugins",
+      page: "plugins",
+      mark: plugins,
       opens: true,
     });
   if (input.loggingSince)

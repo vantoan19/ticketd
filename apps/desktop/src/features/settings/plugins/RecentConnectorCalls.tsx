@@ -1,6 +1,7 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Time } from "@/components/ui/time";
+import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useChatRequests } from "@/features/chats/use-chats";
 import {
   SettingsList,
@@ -10,8 +11,9 @@ import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { connectorOutcomeLabel } from "@/lib/api/connector-call";
 import type { PluginConnector } from "@/lib/api/plugins";
 import { useRead } from "@/lib/workspace-reads";
+import { connectorActivity } from "./connector-activity";
 import { connectorActivityRead } from "./connector-reads";
-import { connectorToolKindIcons, connectorToolName } from "./connector-tools";
+import { connectorToolKindIcons } from "./connector-tools";
 
 export function RecentConnectorCalls({
   connectorId,
@@ -47,7 +49,7 @@ export function RecentConnectorCalls({
           role="list"
           aria-label="Recent calls"
         >
-          {calls.map((call) => {
+          {connectorActivity(calls).map(({ call, title }) => {
             const openChat = () =>
               requestChat({
                 kind: "open",
@@ -63,23 +65,20 @@ export function RecentConnectorCalls({
                 leading={
                   <DesktopIcon
                     name={connectorToolKindIcons[call.kind]}
-                    tone="muted"
+                    size={16}
                   />
                 }
                 title={
                   <>
-                    {connectorToolName(call.tool)} · {call.summary.target}
+                    {title}
                     {call.summary.outcome !== "made" && (
-                      <>
-                        {" "}
-                        <span className="connector-call-outcome">
-                          {connectorOutcomeLabel(call.summary.outcome)}
-                        </span>
-                      </>
+                      <span className="connector-call-outcome">
+                        {connectorOutcomeLabel(call.summary.outcome)}
+                      </span>
                     )}
                   </>
                 }
-                detail={<Time value={call.started_at} />}
+                detail={<Time value={call.started_at} format="words" />}
                 onOpen={openChat}
                 openControl={
                   <button
@@ -88,7 +87,11 @@ export function RecentConnectorCalls({
                     aria-label={`Open Chat ${call.chat_title}`}
                     onClick={openChat}
                   >
-                    <DesktopIcon name="MessageSquare" size={14} />
+                    <HarnessMark
+                      harness={call.harness}
+                      name={call.harness}
+                      decorative
+                    />
                     <span>{call.chat_title}</span>
                   </button>
                 }

@@ -31,6 +31,15 @@
 .ui-dialog .program-facts {
   --set-inset: 12px;
 }
+.source-approval .program-facts {
+  --set-inset: 16px;
+}
+.source-approval .program-facts dd {
+  padding-block: 12px;
+}
+.source-approval code {
+  line-height: 20px;
+}
 .program-facts dt:first-of-type,
 .program-facts dt:first-of-type + dd {
   box-shadow: none;

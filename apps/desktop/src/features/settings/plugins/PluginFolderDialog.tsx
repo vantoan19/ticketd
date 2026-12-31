@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { CommandBlock } from "@/components/ui/command-block";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { useNativeFileDrop } from "@/features/attachments/use-native-file-drop";
@@ -22,7 +23,7 @@ import {
   type PluginFolderPreview,
 } from "@/lib/api/plugin-folders";
 import { droppedPlugin } from "./plugin-drop";
-import { PluginFolderContents } from "./PluginFolderContents";
+import { PluginFolderReview } from "./PluginFolderContents";
 
 type Choice = "bundle" | "folder";
 type Request = { folder: string } | { choice: Choice };
@@ -48,19 +49,25 @@ export function PluginFolderDrop({
   const [over, setOver] = useState(false);
   useNativeFileDrop(target, enabled && !busy, onDrop, setOver);
   return (
-    <>
-      <div
-        ref={target}
-        className="attachment-dropzone plugin-folder-drop"
-        data-over={(enabled && !busy && over) || undefined}
-      >
-        <DesktopIcon name="Package" />
-        <div className="min-w-0">
-          <p className="font-medium">Drop a plugin bundle here</p>
-          <p className="text-muted-foreground">
-            .ticketd-plugin or .zip · Review before approval
-          </p>
-        </div>
+    <div
+      ref={target}
+      className="attachment-dropzone plugin-folder-drop"
+      data-over={(enabled && !busy && over) || undefined}
+    >
+      <DesktopIcon name="FolderOpen" size={20} />
+      <div className="min-w-0">
+        <p className="font-medium">
+          {bundleOnly
+            ? "Drop the new bundle here"
+            : "Drop a plugin’s folder or bundle here"}
+        </p>
+        <p className="text-muted-foreground">
+          {bundleOnly
+            ? "You see what changes before it’s installed."
+            : "You see what it does before it’s added."}
+        </p>
+      </div>
+      <div className="plugin-folder-drop-actions">
         <Button
           ref={opener}
           type="button"
@@ -71,23 +78,20 @@ export function PluginFolderDrop({
         >
           Choose bundle…
         </Button>
-      </div>
-      {!bundleOnly && (
-        <div className="plugin-folder-development flex flex-wrap items-baseline gap-1 text-muted-foreground">
-          Developing a plugin?
+        {!bundleOnly && (
           <Button
             ref={folderOpener}
             type="button"
-            variant="ghost"
-            size="compact"
+            variant="outline"
+            size="sm"
             disabled={busy}
             onClick={(event) => onChoose("folder", event.currentTarget)}
           >
             Choose folder…
           </Button>
-        </div>
-      )}
-    </>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -245,13 +249,17 @@ export function PluginFolderDialog({
   const update = preview?.update && {
     ...preview.update,
     previous: preview.update.previous ?? replacing?.folder,
+    installed: replacing?.folder,
+    changedAt: replacing?.changed_at,
   };
   const requested = external ? "This request came from outside ticketd. " : "";
-  const trust =
-    "ticketd can’t verify the publisher. Only approve plugins you trust.";
-  const outcome = update
-    ? "Compatible saved connections may restart. New and changed tools start blocked."
-    : "Nothing starts before you connect it.";
+  const kind = preview?.bundle ? "bundle" : "folder";
+  const trust = `ticketd can’t check who made a plugin. ${update ? "Approve" : "Add"} it only if you trust the ${kind}.`;
+  const outcome = !update
+    ? "Nothing starts before you connect it."
+    : replacing?.changes_pending
+      ? "It stays stopped until you do."
+      : "Nothing changes until you do.";
   const folder = preview?.folder;
   return (
     <DialogShell
@@ -270,7 +278,7 @@ export function PluginFolderDialog({
       title={
         folder
           ? update
-            ? `Approve changes to ${update.previous?.display_name ?? folder.display_name}?`
+            ? `Approve the changes to ${update.previous?.display_name ?? folder.display_name}?`
             : `Add ${folder.display_name}?`
           : replacing
             ? `Update ${replacing.folder.display_name}`
@@ -281,7 +289,7 @@ export function PluginFolderDialog({
           ? `${requested}${trust} ${outcome}`
           : replacing
             ? "Choose the new bundle to review what changed."
-            : "A plugin can bring connectors and a ticket source."
+            : "A folder or bundle that can bring connectors and a ticket source."
       }
       primaryLabel={
         folder
@@ -324,12 +332,11 @@ export function PluginFolderDialog({
       busy={busy}
     >
       {preview ? (
-        <PluginFolderContents
+        <PluginFolderReview
           folder={preview.folder}
           origin={preview.origin}
           bundle={preview.bundle}
-          update={update}
-          review
+          changes={update}
         />
       ) : (
         <>
@@ -347,10 +354,13 @@ export function PluginFolderDialog({
             }}
           />
           {!replacing && (
-            <p className="text-muted-foreground">
-              Or run <code className="font-mono">ticketd plugin add PATH</code>{" "}
-              in a terminal. It opens the same dialog here.
-            </p>
+            <div className="plugin-folder-command">
+              <p>Or run this in a terminal. It opens the same dialog here:</p>
+              <CommandBlock
+                command="ticketd plugin add PATH"
+                copyLabel="Copy the add command"
+              />
+            </div>
           )}
         </>
       )}

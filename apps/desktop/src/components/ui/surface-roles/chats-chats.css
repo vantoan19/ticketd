@@ -60,7 +60,8 @@
 :where([data-theme="dark"]) .chat-row:not([aria-current="true"]):hover {
   background: var(--recessed);
 }
-.chat-row[aria-current="true"] {
+.chat-row[aria-current="true"],
+.auto-list-pane .chat-row[aria-current="true"] {
   background: var(--accent);
 }
 .chat-row:focus-visible {
@@ -2743,21 +2744,69 @@ button.chat-steps:hover .chat-step-command {
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 
-.chat-connector-preview dt {
+.chat-activity > [data-connector-request] {
+  box-shadow: 0 0 0 1px var(--input);
+}
+
+.chat-connector-toolbar > .ui-segmented[data-variant="section"] {
+  background: none;
+  box-shadow: none;
+}
+
+.chat-connector-toolbar
+  > .ui-segmented[data-variant="section"]
+  > [role="radio"] {
+  font-weight: 400;
+}
+
+.chat-connector-toolbar
+  > .ui-segmented[data-variant="section"]
+  > [role="radio"][data-state="checked"] {
+  font-weight: 500;
+}
+
+.chat-request-footer[data-connector-choices]
+  :is(.ui-button-primary, .ui-button-destructive) {
+  font-weight: 500;
+}
+
+[data-connector-request] .chat-request-count {
+  box-shadow: inset 1px 0 0 var(--group-hairline);
+  color: var(--foreground);
+}
+
+.chat-request-footer[data-connector-choices]
+  .ui-button-ghost-foreground
+  .ui-button-key-hint {
+  color: inherit;
+}
+
+.chat-connector-step-footer > .rich-card-footer-note {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+/* A service's own colours stay out of the list of Steps. */
+[data-connector-step] > .chat-row-icon > svg:has(> image) {
+  filter: grayscale(1);
+}
+
+[data-connector-request] .chat-request-title {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+
+.chat-connector-place > small {
   color: var(--muted-foreground);
+  font-size: inherit;
 }
 
-.chat-connector-comparison del,
-.chat-connector-comparison ins {
-  border-radius: var(--radius-sm);
+.chat-connector-place > strong {
+  font-weight: 500;
 }
 
-.chat-connector-comparison del {
-  background: var(--recessed);
-}
-
-.chat-connector-comparison ins {
-  background: var(--positive-surface);
+.chat-connector-input {
+  line-height: var(--text-row-line);
 }
 
 .chat-connector-page-title {
@@ -2772,25 +2821,106 @@ button.chat-steps:hover .chat-step-command {
   line-height: var(--text-row-line);
 }
 
-.chat-connector-approval .chat-connector-markdown > :is(h1, h2, h3) {
+.chat-pane [data-step-detail] .chat-connector-markdown ul {
+  font-size: inherit;
+}
+
+.chat-connector-passages > section > h4,
+.chat-connector-approval
+  .chat-connector-markdown
+  > :is(h1, h2, h3, h4, h5, h6) {
   font-size: var(--text-row);
   line-height: var(--text-row-line);
   font-weight: 600;
   letter-spacing: normal;
 }
 
+.chat-connector-passages :is(del, ins) {
+  border-radius: var(--radius-sm);
+}
+
+.chat-connector-passages del {
+  background: var(--error-surface);
+  color: var(--error-foreground);
+}
+
+.chat-connector-passages ins {
+  background: var(--positive-surface);
+  color: var(--icon-positive);
+  text-decoration: none;
+}
+
+.chat-connector-rest,
+:is(.chat-connector-fields, .chat-connector-changes) dt,
+.chat-connector-changes :is(del, svg),
+.chat-connector-author > small {
+  color: var(--muted-foreground);
+}
+
+.chat-connector-rest {
+  line-height: var(--text-ui-line);
+}
+
+.chat-connector-changes :is(del, ins) {
+  text-decoration: none;
+}
+
+.chat-connector-changes ins,
+.chat-connector-fields[data-new] dd,
+.chat-connector-author {
+  font-weight: 500;
+}
+
+.chat-connector-author > small {
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.chat-connector-avatar {
+  border-radius: var(--radius-pill);
+  background: var(--recessed);
+  box-shadow: 0 0 0 1px var(--border);
+  font-weight: 500;
+}
+
 .chat-connector-link {
-  text-decoration: underline;
+  text-decoration: underline 1px var(--interactive);
+  text-underline-offset: 3px;
 }
 
 .chat-connector-exact {
   font-family: var(--font-mono);
   font-size: var(--text-diff);
-  line-height: var(--text-code-line);
+  line-height: var(--text-row-line);
+}
+
+[data-connector-warnings] > [data-slot="alert-description"] {
+  color: var(--foreground);
 }
 
 [data-connector-warnings] > [data-slot="alert-description"] > svg {
-  color: var(--icon-caution);
+  color: var(--status-blocked);
+}
+
+[data-connector-warnings="quiet"] > [data-slot="alert-description"] > svg {
+  color: var(--icon-foreground);
+}
+
+[data-connector-note] {
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+[data-connector-note] [data-slot="status-label"] {
+  font-weight: 500;
+}
+
+.chat-connector-tile {
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--shadow-border-base);
+  color: var(--foreground);
 }
 
 .chat-pane [data-step-group] {

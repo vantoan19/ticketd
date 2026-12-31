@@ -7,14 +7,10 @@ import {
   CustomTag,
   ProgramSection,
 } from "@/features/settings/sources/CustomSource";
+import { LinearAgentsSection } from "@/features/settings/sources/LinearAgentsSection";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
 import { MissingSourceRecovery } from "@/features/settings/sources/MissingSourceRecovery";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
-import {
-  SettingsList,
-  SettingsRow,
-} from "@/features/settings/layout/SettingsList";
-import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
 import {
   afterSourceWrite,
@@ -80,18 +76,7 @@ export function SourcePage({
   const linearAgents = connection &&
     entry.source.provider === "linear" &&
     entry.extension?.bundled !== false &&
-    onOpen && (
-      <SettingsSection title="Agents">
-        <SettingsList>
-          <SettingsRow
-            title="Agents can use Linear too"
-            description="Use the same saved API key for tickets and agent tools."
-            openText="Plugins"
-            onOpen={() => onOpen("plugin-linear")}
-          />
-        </SettingsList>
-      </SettingsSection>
-    );
+    onOpen && <LinearAgentsSection onOpen={() => onOpen("plugin-linear")} />;
   const program = (
     <ProgramSection
       entry={entry}
