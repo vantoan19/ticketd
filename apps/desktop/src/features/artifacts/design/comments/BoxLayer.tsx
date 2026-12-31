@@ -77,9 +77,7 @@ function Box({
   const named = !area && !wishAtRest && !open.thread;
   // A box under the part keeps clear of the label there: the name, or the wished size.
   const under =
-    !open.thread &&
-    !area &&
-    nameSide(part, [], destination.screen) === "under";
+    !open.thread && !area && nameSide(part, [], destination.screen) === "under";
   useSeat(element, screen, shown, under);
 
   const add = async () => {

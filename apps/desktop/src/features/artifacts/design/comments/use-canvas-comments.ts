@@ -247,12 +247,14 @@ export function useCanvasComments({
   const current = !open
     ? null
     : (open.start.discussion_id ??
-      waiting.findLast(
-        (each) =>
-          !each.reply &&
-          isDesignPlace(each.locator) &&
-          partKey(each.locator) === partKey(open.place),
-      )?.discussion_id ??
+      [...waiting]
+        .reverse()
+        .find(
+          (each) =>
+            !each.reply &&
+            isDesignPlace(each.locator) &&
+            partKey(each.locator) === partKey(open.place),
+        )?.discussion_id ??
       null);
   const merged: PlaceMarks | undefined = marks && {
     ...marks,
