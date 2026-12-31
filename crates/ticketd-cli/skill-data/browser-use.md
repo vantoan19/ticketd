@@ -40,6 +40,17 @@ the rest.
 - **unclear**: it may or may not have happened. Don't repeat it. Read the result
   and the record.
 
+## Pictures
+
+When looks matter: `ticketd browser screenshot` pictures the visible part of
+the page, `ticketd browser screenshot e3 --scale 2` one control with small
+details. The page can't be scrolled yet. Passwords and other secrets are black.
+
+The answer names a PNG file. Open it with your image tool (Claude Code: `Read`,
+Codex: `view_image`): a picture that you did not look at is no check. Without
+such a tool, or after a refusal, report that the look of the page was not
+checked.
+
 ## A save that didn't save
 
 ```sh

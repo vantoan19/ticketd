@@ -461,9 +461,10 @@ function agentsWith(
   };
 }
 
-const site = (port: number) => ({
+const site = (port: number, pictures = false) => ({
   origin: `http://localhost:${port}`,
   may: "look" as const,
+  pictures,
 });
 const agentsSwitch = () =>
   screen.findByRole("switch", { name: "Let agents use a browser" });
@@ -487,6 +488,13 @@ test("Agents follows a yes from a Chat, and Remove hands the focus on", async ()
   fireEvent.click(toggle);
   expect(await screen.findByText("localhost:1")).toBeTruthy();
 
+  agents.change({
+    available: true,
+    on: true,
+    sites: [site(1), site(2), site(3, true)],
+    program: program(),
+  });
+  expect(screen.getByText("Look only, with pictures")).toBeTruthy();
   agents.change({
     available: true,
     on: true,

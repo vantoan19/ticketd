@@ -4,4 +4,4 @@ export type BrowserSiteView = {
 /**
  * Such as `http://localhost:5173`.
  */
-origin: string, };
+origin: string, asker: string, };

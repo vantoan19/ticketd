@@ -133,8 +133,8 @@ pub enum HostError {
 /// What the person said when asked whether an agent may use a site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SiteAnswer {
-    ThisTask,
-    Always,
+    ThisTask { pictures: bool },
+    Always { pictures: bool },
     No,
 }
 
@@ -1697,8 +1697,10 @@ impl ChatHost {
     ) -> Result<SiteAnswer, HostError> {
         let question = PartQuestion::site(request, &question)?;
         Ok(match self.ask_part(admission, question).await? {
-            "allow" => SiteAnswer::ThisTask,
-            "always_allow" => SiteAnswer::Always,
+            "allow" => SiteAnswer::ThisTask { pictures: false },
+            "always_allow" => SiteAnswer::Always { pictures: false },
+            "allow_pictures" => SiteAnswer::ThisTask { pictures: true },
+            "always_allow_pictures" => SiteAnswer::Always { pictures: true },
             _ => SiteAnswer::No,
         })
     }

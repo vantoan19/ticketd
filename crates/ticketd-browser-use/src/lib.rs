@@ -17,6 +17,7 @@ mod line;
 mod lock;
 mod outline;
 mod page;
+mod picture;
 mod programs;
 mod proxy;
 mod secrets;

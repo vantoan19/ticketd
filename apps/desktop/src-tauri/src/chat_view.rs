@@ -310,6 +310,7 @@ pub struct RequestPart {
 pub struct BrowserSiteView {
     /// Such as `http://localhost:5173`.
     pub origin: String,
+    pub asker: String,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -2781,6 +2782,8 @@ fn approval_outcome(interaction: &ChatInteraction) -> Option<String> {
         match interaction.response.as_deref()? {
             "allow" => "You allowed this once",
             "always_allow" => "You chose Always allow",
+            "allow_pictures" => "You allowed this once, with pictures",
+            "always_allow_pictures" => "You chose Always allow, with pictures",
             "allow for session" => "You allowed this for this session",
             "deny" => "You declined this",
             choice if let Some(label) = choice.strip_prefix("choice:") => {
@@ -3035,6 +3038,7 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             && state == "answered",
         browser_site: site.map(|question| BrowserSiteView {
             origin: question.origin,
+            asker: question.asker,
         }),
         connector_approval: connector.map(|approval| Box::new(approval.into())),
         options,

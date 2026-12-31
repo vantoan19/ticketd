@@ -267,6 +267,7 @@ impl Desk {
                 origin: site.origin.clone(),
                 may: May::Look,
                 throwaway: false,
+                pictures: false,
             }],
         });
         let folder = tempfile::tempdir().unwrap();
@@ -306,6 +307,7 @@ impl Desk {
                 origin: origin.to_owned(),
                 may: May::Look,
                 throwaway: false,
+                pictures: false,
             });
         });
     }
@@ -1018,7 +1020,7 @@ async fn an_open_question_is_asked_once_and_goes_away_with_the_right() {
                 // Too late.
                 agent
                     .answers
-                    .send_modify(|answers| answers.push(Verdict::ThisTask));
+                    .send_modify(|answers| answers.push(Verdict::ThisTask { pictures: false }));
             }
         );
         assert_eq!([first.code, second.code], [Some(code); 2]);
@@ -1057,7 +1059,7 @@ async fn a_yes_for_one_task_counts_for_its_turn_and_site_alone() {
     let Some(programs) = programs() else { return };
     let desk = Desk::new(Some(programs)).await;
     desk.disallow();
-    let agent = Agent::new("chat", 1).will_hear(Verdict::ThisTask);
+    let agent = Agent::new("chat", 1).will_hear(Verdict::ThisTask { pictures: false });
     let open = desk.ask(&agent, desk.open("/issues/42")).await;
     assert_eq!(open.code, None);
     // Somebody else's site doesn't close it.
@@ -1094,10 +1096,10 @@ async fn always_needs_the_site_among_the_allowed_and_off_closes_one_task() {
     let desk = Desk::new(Some(programs)).await;
     desk.disallow();
     // A yes for always that was not saved opens nothing.
-    let agent = Agent::new("chat", 1).will_hear(Verdict::Always);
+    let agent = Agent::new("chat", 1).will_hear(Verdict::Always { pictures: false });
     let unsaved = desk.ask(&agent, desk.open("/issues/42")).await;
     assert_eq!(unsaved.code, Some("not_allowed"));
-    let agent = Agent::new("chat", 2).will_hear(Verdict::ThisTask);
+    let agent = Agent::new("chat", 2).will_hear(Verdict::ThisTask { pictures: false });
     assert_eq!(desk.ask(&agent, desk.open("/issues/42")).await.code, None);
     desk.allowed.send_modify(|allowed| allowed.on = false);
     desk.see(|view| view.stage == Stage::Ended(Ended::NotAllowed))

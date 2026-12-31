@@ -206,7 +206,17 @@ fn each_browser_command_sends_its_action_and_prints_the_answer() {
         ),
         (
             vec!["screenshot", "e3"],
-            BrowserAction::Screenshot { part: Some(on) },
+            BrowserAction::Screenshot {
+                part: Some(on),
+                scale: 1,
+            },
+        ),
+        (
+            vec!["screenshot", "--scale", "2"],
+            BrowserAction::Screenshot {
+                part: None,
+                scale: 2,
+            },
         ),
         (vec!["close"], BrowserAction::Close),
     ];

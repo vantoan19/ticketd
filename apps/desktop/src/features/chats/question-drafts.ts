@@ -16,6 +16,8 @@ export type AnswerDraft = {
   pending: RequestAnswer | null;
   inComposer?: boolean;
   tokens?: Token[];
+  /** A question about a site: the person switched its pictures off. */
+  noPictures?: boolean;
 };
 
 /** Answer drafts belong to the request across pane mounts and input locations. */
@@ -51,6 +53,17 @@ export class QuestionDrafts {
     this.update(id, { text: "", pending: null, parts });
   }
 
+  setPictures(id: string, pictures: boolean) {
+    const current = this.drafts.get(id);
+    if (current?.pending) return;
+    this.update(id, {
+      text: "",
+      pending: null,
+      ...current,
+      noPictures: !pictures,
+    });
+  }
+
   begin(id: string, answer: RequestAnswer, inComposer = false) {
     const current = this.drafts.get(id);
     if (current?.pending) return false;
@@ -68,7 +81,8 @@ export class QuestionDrafts {
     if (draft?.pending !== answer) return;
     this.update(
       id,
-      completed || (!draft.text && !draft.parts)
+      completed ||
+        (!draft.text && !draft.parts && draft.noPictures === undefined)
         ? null
         : { ...draft, pending: null },
     );

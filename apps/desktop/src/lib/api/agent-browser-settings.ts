@@ -9,7 +9,13 @@ const settingsSchema = lazySchema(() =>
   z.object({
     available: z.boolean(),
     on: z.boolean(),
-    sites: z.array(z.object({ origin: z.string(), may: z.enum(["look"]) })),
+    sites: z.array(
+      z.object({
+        origin: z.string(),
+        may: z.enum(["look"]),
+        pictures: z.boolean(),
+      }),
+    ),
     program: z.object({
       version: z.string(),
       size: z.number(),

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -42,11 +43,101 @@ const question = transcriptItemSchema.parse({
     { id: "deny", label: "Don't allow", approval_scope: "deny_once" },
   ],
   state: "pending",
-  browser_site: { origin: "http://localhost:5173" },
+  browser_site: { origin: "http://localhost:5173", asker: "Codex" },
+});
+if (question.kind !== "request") throw new Error("Expected a request");
+
+/** The same question as the host asks it where pictures can be allowed. */
+const withPictures = {
+  ...question,
+  options: [
+    ...question.options,
+    {
+      id: "allow_pictures",
+      label: "Allow for this task, with pictures",
+      approval_scope: "allow_once" as const,
+    },
+    {
+      id: "always_allow_pictures",
+      label: "Always allow here, with pictures",
+      approval_scope: "allow_always" as const,
+    },
+  ],
+};
+
+function Dock({
+  request,
+  drafts,
+  onAnswer,
+}: {
+  request: typeof withPictures;
+  drafts: QuestionDrafts;
+  onAnswer: () => Promise<void>;
+}) {
+  const answerDrafts = useSyncExternalStore(drafts.subscribe, drafts.snapshot);
+  return (
+    <ActivityDock
+      chat={chatState({ id: "c1", title: "Chat", activity: "waiting" })}
+      requests={[request]}
+      onAnswer={onAnswer}
+      answerDrafts={answerDrafts}
+      questionDrafts={drafts}
+      onLeave={() => {}}
+    />
+  );
+}
+
+function card(request: typeof withPictures, drafts = new QuestionDrafts()) {
+  const answer = vi.fn(async () => {});
+  const view = render(
+    <ChatClientContext value={createMockChatClient()}>
+      <Dock request={request} drafts={drafts} onAnswer={answer} />
+    </ChatClientContext>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "What it can do" }));
+  return Object.assign(answer, { unmount: view.unmount });
+}
+
+test("pictures that were switched off stay off when the card comes back", () => {
+  const drafts = new QuestionDrafts();
+  const first = card(withPictures, drafts);
+  fireEvent.click(screen.getByRole("switch"));
+  first.unmount();
+  card(withPictures, drafts);
+  expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
+});
+
+test.each([
+  ["allow_pictures", true, "mouse", /Allow for this task/],
+  ["always_allow_pictures", true, "mouse", /Always allow here/],
+  ["allow", false, "mouse", /Allow for this task/],
+  ["allow_pictures", true, "1", /Allow for this task/],
+  ["always_allow", false, "2", /Always allow here/],
+  ["deny", true, "mouse", /Don't allow/],
+  ["deny", false, "3", /Don't allow/],
+])("%s is the answer with pictures %s, by %s", (option, pictures, by, name) => {
+  const answer = card(withPictures);
+  const toggle = screen.getByRole("switch", {
+    name: "Codex gets pictures of the page",
+  });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  if (!pictures) fireEvent.click(toggle);
+  // The two buttons stay as they are.
+  expect(screen.queryByRole("button", { name: /with pictures/ })).toBeNull();
+  const choice = screen.getByRole("button", { name });
+  if (by === "mouse") fireEvent.click(choice, { detail: 1 });
+  else fireEvent.keyDown(choice, { key: by });
+  expect(answer).toHaveBeenCalledExactlyOnceWith("site-1", {
+    option_id: option,
+  });
+});
+
+test("a question without the choices for pictures has no switch", () => {
+  card(question as typeof withPictures);
+  expect(screen.queryByRole("switch")).toBeNull();
 });
 
 test("a question about a site is answered like one about access", () => {
-  if (question.kind !== "request") throw new Error("Expected a request");
   const answer = vi.fn(async () => {});
   render(
     <ChatClientContext value={createMockChatClient()}>

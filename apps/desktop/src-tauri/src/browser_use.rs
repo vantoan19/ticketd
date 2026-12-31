@@ -111,19 +111,19 @@ impl Asker for InTurn {
             .await
             .map_err(not_asked)?;
         Ok(match answer {
-            SiteAnswer::ThisTask => Verdict::ThisTask,
+            SiteAnswer::ThisTask { pictures } => Verdict::ThisTask { pictures },
             SiteAnswer::No => Verdict::No,
-            SiteAnswer::Always => {
+            SiteAnswer::Always { pictures } => {
                 // A yes that comes after the Turn saves nothing.
                 self.while_allowed(|| ())?;
-                self.browsers.sites.allow(site).map_err(|error| {
+                self.browsers.sites.allow(site, pictures).map_err(|error| {
                     tracing::warn!(%error, "could not save an allowed site");
                     Refused::new(
                         "not_saved",
                         "The person allowed the site, but ticketd could not save that, so nothing was opened. Tell them.",
                     )
                 })?;
-                Verdict::Always
+                Verdict::Always { pictures }
             }
         })
     }
@@ -341,6 +341,7 @@ pub struct AgentBrowserProgram {
 pub struct AgentBrowserSite {
     origin: String,
     may: May,
+    pictures: bool,
 }
 
 impl AgentBrowserSettings {
@@ -359,6 +360,7 @@ impl AgentBrowserSettings {
                 .map(|site| AgentBrowserSite {
                     origin: site.origin.clone(),
                     may: site.may,
+                    pictures: site.pictures,
                 })
                 .collect(),
         }

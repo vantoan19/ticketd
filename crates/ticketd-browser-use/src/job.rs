@@ -20,14 +20,18 @@ use crate::{
     gate::Gate,
     holding::{GivenBack, Holder, Holding},
     jobs::{Allowed, BrowserView, Ended, Inner, PageQuestion, Permit, Refused, Stage, Told, Who},
-    line::Line,
+    line::{Line, LineError},
     outline::{Changes, Named, Numbers, Outline, hide_secrets},
     page::{Answers, Input, Page, Picture, Seen},
+    picture::{Area, LONGEST_SIDE, finish},
     programs::Programs,
     proxy::{Blocked, Proxy, Writes},
     secrets::hide_in_addresses,
     site::{NoServer, Server, Site, Still},
 };
+
+/// Of each browser. The oldest goes.
+const KEPT_PICTURES: u32 = 20;
 
 /// How long a third browser waits for a place.
 const QUEUE: Duration = Duration::from_secs(30);
@@ -67,6 +71,8 @@ pub(crate) struct Task {
     pub throwaway: bool,
     /// The person allowed this site for one Turn only, so it isn't among the allowed ones.
     pub for_task: bool,
+    /// The yes for this task covers pictures.
+    pub pictures: bool,
     pub address: String,
     pub purpose: String,
     pub record: Option<String>,
@@ -91,6 +97,8 @@ pub(crate) struct Job {
     site: Site,
     throwaway: bool,
     for_task: bool,
+    /// The yes for this task covers pictures.
+    sees: bool,
     record: Option<String>,
     /// When it stops waiting for a place.
     waits_until: Instant,
@@ -175,6 +183,8 @@ struct Room {
     look: Outline,
     /// How many were told to the agent.
     looks: u32,
+    /// How many pictures were written.
+    taken: u32,
     numbers: Numbers,
     /// Every secret seen so far, because a page can repeat one elsewhere.
     secrets: BTreeSet<String>,
@@ -196,6 +206,7 @@ impl Job {
             site: task.site.clone(),
             throwaway: task.throwaway,
             for_task: task.for_task,
+            sees: task.pictures,
             record: task.record.clone(),
             waits_until,
             now: watch::Sender::new(Now {
@@ -317,6 +328,17 @@ impl Job {
                 || allowed
                     .rule(&self.site)
                     .is_some_and(|rule| rule.throwaway || !self.throwaway))
+    }
+
+    pub(crate) fn task_pictures(&self) -> bool {
+        self.sees
+    }
+
+    /// Whether the person allows the agent pictures of this site now.
+    fn may_see(&self) -> bool {
+        self.sees
+            || (self.inner.setup.allowed.borrow().rule(&self.site))
+                .is_some_and(|rule| rule.pictures)
     }
 
     /// Whether this Turn may use the browser. A later one may only after a hand back that it read.
@@ -687,6 +709,7 @@ impl Job {
             driver: None,
             look: Outline::default(),
             looks: 0,
+            taken: 0,
             numbers: Numbers::default(),
             secrets: BTreeSet::new(),
             blocked: 0,
@@ -932,6 +955,21 @@ async fn blocking<T: Send + 'static>(
         .map_err(|_| Ended::Quitting.told())
 }
 
+/// What Chromium answers about a page, or nothing when it refuses or takes too long.
+async fn within<T>(asked: impl Future<Output = Result<T, LineError>>) -> Option<T> {
+    match tokio::time::timeout(STEP, asked).await {
+        Ok(Ok(answer)) => Some(answer),
+        Ok(Err(error)) => {
+            tracing::info!(%error, "a picture of a page was held back");
+            None
+        }
+        Err(late) => {
+            tracing::info!(error = %late, "a picture of a page was held back");
+            None
+        }
+    }
+}
+
 /// Why the agent may not go on. It holds the page again when a pause was taken back at once.
 pub(crate) fn held(holder: Holder) -> Refused {
     match holder {
@@ -1046,10 +1084,9 @@ impl Room {
                 "not_yet",
                 "Nothing was done. This version of ticketd only lets an agent read pages.",
             )),
-            BrowserAction::Screenshot { .. } => Err(Refused::new(
-                "not_yet",
-                "This version of ticketd doesn't give pictures to an agent. Read the page with `ticketd browser snapshot`.",
-            )),
+            BrowserAction::Screenshot { part, scale } => {
+                self.picture(job, permit, part, scale).await
+            }
             // Answered before they get here.
             BrowserAction::Status | BrowserAction::Result { .. } | BrowserAction::Close => {
                 Err(Refused::new("invalid_request", "Nothing was done."))
@@ -1271,15 +1308,194 @@ impl Room {
         }
     }
 
-    /// Reads the whole page, without what nobody may read.
-    async fn look(&mut self, job: &Job, permit: &Permit) -> Result<Look, Refused> {
-        // The driver would only run into its deadline, and nothing is unclear about reading.
+    async fn answers(&self) -> Result<(), Refused> {
         if self.page.gives_no_answer().await {
             return Err(Refused::new(
                 "loading",
                 "The page doesn't answer yet: it is loading its next address, or one of its scripts is busy. `ticketd browser wait --seconds 15` waits for it, and opening another address works too.",
             ));
         }
+        Ok(())
+    }
+
+    /// A picture of the view or of one control, as a file in the job's folder. Every protected place is
+    /// black in it.
+    async fn picture(
+        &mut self,
+        job: &Job,
+        permit: &Permit,
+        part: Option<Reference>,
+        scale: u8,
+    ) -> Result<Told, Refused> {
+        let no_pictures = || {
+            Refused::new(
+                "no_pictures",
+                "The person didn't allow pictures of this site, and isn't asked again. Tell them that you did not check how the page looks.",
+            )
+        };
+        if !job.may_see() {
+            return Err(no_pictures());
+        }
+        if !matches!(scale, 1 | 2) {
+            return Err(Refused::new("invalid_request", "A scale is 1 or 2."));
+        }
+        self.answers().await?;
+        let held_back = || {
+            Refused::new(
+                "held_back",
+                "ticketd held the picture back: it could not tell for sure where the page shows passwords or other secrets, for example because it keeps moving. Try again in a moment. If it stays like this, tell the person that you did not check how the page looks.",
+            )
+        };
+        let control = match part {
+            None => None,
+            Some(part) => Some(self.boxed(job, permit, part).await?),
+        };
+        let mut steady = None;
+        for _ in 0..3 {
+            let view = within(self.page.view()).await.ok_or_else(held_back)?;
+            let whole = Area {
+                left: 0,
+                top: 0,
+                right: view.size.0,
+                bottom: view.size.1,
+            };
+            let cut = match &control {
+                None => whole,
+                Some((_, at)) => {
+                    if at.within(view.size) != *at {
+                        return Err(Refused::new(
+                            "held_back",
+                            "That control is outside the visible part of the page. Only the visible part can be pictured, and the page can't be scrolled yet. Take the picture of the whole view, or read the control with `ticketd browser snapshot`.",
+                        ));
+                    }
+                    // Eight pixels around it, cut at the edge.
+                    Area {
+                        left: at.left - 8,
+                        top: at.top - 8,
+                        right: at.right + 8,
+                        bottom: at.bottom + 8,
+                    }
+                    .within(view.size)
+                }
+            };
+            let longer = cut.width().max(cut.height()) * i64::from(scale);
+            #[expect(clippy::cast_precision_loss, reason = "sides of a picture are small")]
+            if longer as f64 > LONGEST_SIDE {
+                return Err(Refused::new(
+                    "too_large",
+                    format!(
+                        "That picture would be {longer} pixels long, and the most is {LONGEST_SIDE}. Take a smaller part, such as one control with `ticketd browser screenshot e3`, or use scale 1."
+                    ),
+                ));
+            }
+            let before = within(self.page.places(&mut self.secrets))
+                .await
+                .ok_or_else(held_back)?;
+            let twice = (scale == 2).then_some((cut, before.view));
+            let shot = within(self.page.capture(twice))
+                .await
+                .ok_or_else(held_back)?;
+            let after = within(self.page.places(&mut self.secrets))
+                .await
+                .ok_or_else(held_back)?;
+            if before == after && before.view == view {
+                let of = if scale == 2 { cut } else { whole };
+                steady = Some((shot, of, cut, after));
+                break;
+            }
+        }
+        let (shot, of, cut, places) = steady.ok_or_else(held_back)?;
+        let (png, width, height) =
+            finish(&shot, of, scale.into(), &places.areas, cut).map_err(|_| held_back())?;
+        let number = self.taken + 1;
+        let folder = self.browser.folder().join("pictures");
+        let file = folder.join(format!("{number}.png"));
+        // The person can take the page or the permission while it is being taken. Under the same lock as
+        // everything that does that.
+        permit.run(|| {
+            let state = job.state();
+            let holder = state.holding.holder();
+            if state.ways.is_none() {
+                return Err(job.why().told());
+            }
+            if holder != Holder::Agent {
+                return Err(held(holder));
+            }
+            if !job.may_see() {
+                return Err(no_pictures());
+            }
+            std::fs::create_dir_all(&folder)
+                .and_then(|()| std::fs::write(&file, &png))
+                .map_err(|error| {
+                    tracing::warn!(%error, "could not write an agent's picture");
+                    Refused::new("not_saved", "ticketd could not write the picture.")
+                })
+        })??;
+        self.taken = number;
+        if let Some(old) = number.checked_sub(KEPT_PICTURES) {
+            let _ = std::fs::remove_file(folder.join(format!("{old}.png")));
+        }
+        self.page.refresh().await;
+        let Seen { address, title, .. } = self.page.seen().borrow().clone();
+        let what = match &control {
+            None => "the visible part of the page".to_owned(),
+            Some((name, _)) => name.clone(),
+        };
+        let blacked = if places.areas.is_empty() {
+            ""
+        } else {
+            " Black places hide passwords and other secrets."
+        };
+        let page = format!(
+            "Picture of {what} at {} {:?}: {width} x {height} pixels at scale {scale}. The page is {} x {}.{blacked}\nFile: {}",
+            shown_address(&address),
+            short(&self.hidden(&title), 120),
+            places.view.page.0,
+            places.view.page.1,
+            file.display(),
+        );
+        Ok(Told {
+            code: None,
+            said: "Took a picture. Open its file with your image tool (Claude Code: Read, Codex: view_image): a picture that you did not look at is no check.".to_owned(),
+            page: Some(page),
+        })
+    }
+
+    /// Where the driver says a control is, and what to call it.
+    async fn boxed(
+        &mut self,
+        job: &Job,
+        permit: &Permit,
+        part: Reference,
+    ) -> Result<(String, Area), Refused> {
+        let gone = || {
+            Refused::new(
+                "old_reference",
+                format!("{part} isn't on the page any more. Look at the whole page again."),
+            )
+        };
+        let control = self.look.control(part).ok_or_else(gone)?;
+        let name = format!(
+            "{} {:?} [{part}]",
+            control.role,
+            short(&self.hidden(&control.name), 80)
+        );
+        let step = ["get", "box", &format!("@e{}", control.driver)].map(str::to_owned);
+        let replies = self.drive(job, permit, &[step.to_vec()], STEP).await?;
+        let reply = replies
+            .first()
+            .filter(|reply| reply.success)
+            .ok_or_else(gone)?;
+        let at = |of: &str| reply.result[of].as_f64().ok_or_else(gone);
+        let (x, y) = (at("x")?, at("y")?);
+        let area = Area::around(x, y, x + at("width")?, y + at("height")?, 0.0);
+        Ok((name, area))
+    }
+
+    /// Reads the whole page, without what nobody may read.
+    async fn look(&mut self, job: &Job, permit: &Permit) -> Result<Look, Refused> {
+        // The driver would only run into its deadline, and nothing is unclear about reading.
+        self.answers().await?;
         // Before and after: a code can be typed, sent and cleared while the driver reads.
         let earlier = self.page.protected().await;
         let step = vec!["snapshot".to_owned()];

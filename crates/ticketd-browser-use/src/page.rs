@@ -183,6 +183,8 @@ struct State {
     /// Answered beyond [`LISTED`]. A page can ask without end.
     unlisted: usize,
     watched: bool,
+    /// No live picture is taken meanwhile, although somebody watches.
+    still: bool,
     number: u64,
     /// Width and height of the page behind the latest picture.
     size: (f64, f64),
@@ -247,6 +249,28 @@ impl Page {
         }
     }
 
+    /// Chromium's picture of the page. For a clipped one it draws the page at another size, which the person
+    /// would see, so the live picture stops until it answers, also when nobody waits for that any more.
+    pub(crate) async fn screenshot(&self, params: Value) -> Result<Value, LineError> {
+        let session = self.session()?;
+        let shared = Arc::clone(&self.shared);
+        let clipped = params.get("clip").is_some();
+        if clipped {
+            shared.hold_still(true);
+        }
+        let taken = tokio::spawn(async move {
+            let answer = shared
+                .line
+                .call(Some(&session), "Page.captureScreenshot", params)
+                .await;
+            if clipped {
+                shared.hold_still(false);
+            }
+            answer
+        });
+        taken.await.map_err(|_| LineError::Gone)?
+    }
+
     /// Who answers from now on. A question that waits for a person is answered by the change.
     pub(crate) fn answer_with(&self, answers: Answers) {
         let mut state = self.shared.state();
@@ -279,12 +303,17 @@ impl Page {
         tokio::time::timeout(HUNG, asked).await.is_err()
     }
 
-    fn session(&self) -> Result<String, LineError> {
+    pub(crate) fn session(&self) -> Result<String, LineError> {
         let state = self.shared.state();
         state.session().map(str::to_owned).ok_or(LineError::Gone)
     }
 
-    async fn call(&self, session: &str, method: &str, params: Value) -> Result<Value, LineError> {
+    pub(crate) async fn call(
+        &self,
+        session: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, LineError> {
         self.shared.line.call(Some(session), method, params).await
     }
 
@@ -348,21 +377,24 @@ impl Page {
         Some(settled.ok()?.ok()?["result"]["value"].as_str()?.to_owned())
     }
 
+    /// The page's session, and after it those of its frames that run apart.
+    pub(crate) fn sessions(&self) -> Result<Vec<String>, LineError> {
+        let state = self.shared.state();
+        let page = state.session().ok_or(LineError::Gone)?;
+        let mut sessions = vec![page.to_owned()];
+        sessions.extend(
+            state
+                .frames
+                .iter()
+                .filter(|(_, of)| of.as_str() == page)
+                .map(|(frame, _)| frame.clone()),
+        );
+        Ok(sessions)
+    }
+
     /// Every secret on the page now. An error means that some part could not be looked at.
     pub(crate) async fn protected(&self) -> Result<Protected, LineError> {
-        let sessions = {
-            let state = self.shared.state();
-            let page = state.session().ok_or(LineError::Gone)?;
-            let mut sessions = vec![page.to_owned()];
-            sessions.extend(
-                state
-                    .frames
-                    .iter()
-                    .filter(|(_, of)| of.as_str() == page)
-                    .map(|(frame, _)| frame.clone()),
-            );
-            sessions
-        };
+        let sessions = self.sessions()?;
         let mut protected = Protected {
             secrets: Vec::new(),
             fields: Vec::new(),
@@ -428,16 +460,30 @@ impl Shared {
 
     fn cast(&self, state: &mut State, on: bool) {
         state.watched = on;
-        if let Some(session) = state.session() {
-            if on {
-                let size = json!({"format": "jpeg", "quality": 80});
-                self.tell(session, "Page.startScreencast", size);
-            } else {
-                self.tell(session, "Page.stopScreencast", json!({}));
-            }
-        }
+        self.screencast(state, on && !state.still);
         if !on {
             self.pictures.send_replace(None);
+        }
+    }
+
+    fn screencast(&self, state: &State, on: bool) {
+        let Some(session) = state.session() else {
+            return;
+        };
+        if on {
+            let size = json!({"format": "jpeg", "quality": 80});
+            self.tell(session, "Page.startScreencast", size);
+        } else {
+            self.tell(session, "Page.stopScreencast", json!({}));
+        }
+    }
+
+    /// Unlike [`Shared::cast`], the last picture stays.
+    fn hold_still(&self, still: bool) {
+        let mut state = self.state();
+        state.still = still;
+        if state.watched {
+            self.screencast(&state, !still);
         }
     }
 
@@ -653,7 +699,7 @@ impl Input {
 }
 
 /// Node and value of each field that holds something secret, in every document of the snapshot.
-fn secret_fields(snapshot: &Value) -> Vec<(i64, String)> {
+pub(crate) fn secret_fields(snapshot: &Value) -> Vec<(i64, String)> {
     let word = |index: &Value| -> &str {
         index
             .as_u64()

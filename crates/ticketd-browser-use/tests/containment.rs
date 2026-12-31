@@ -133,6 +133,7 @@ impl Desk {
                 origin: origin.clone(),
                 may: May::Look,
                 throwaway: true,
+                pictures: false,
             }],
         });
         let folder = tempfile::tempdir().unwrap();

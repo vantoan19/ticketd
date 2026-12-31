@@ -311,7 +311,6 @@ impl Outline {
         self.lines = kept;
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "a click needs it, T-AX806"))]
     pub(crate) fn control(&self, reference: Reference) -> Option<&Control> {
         self.controls.get(&reference)
     }

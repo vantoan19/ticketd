@@ -54,6 +54,9 @@ pub enum BrowserAction {
     },
     Screenshot {
         part: Option<Reference>,
+        /// 1 is the page as it is tested, 2 shows small details. There is no other.
+        #[serde(default = "as_tested")]
+        scale: u8,
     },
     /// The answer to an earlier request that took too long.
     Result {
@@ -91,6 +94,10 @@ pub enum ScrollTo {
     Up,
     Down,
     Control(Reference),
+}
+
+fn as_tested() -> u8 {
+    1
 }
 
 /// A control as the latest look named it, written `e12`. Some agents know `@e12` from other tools, so

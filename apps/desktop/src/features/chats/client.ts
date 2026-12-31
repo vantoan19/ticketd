@@ -1085,7 +1085,9 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     ticketd: z.array(ticketdCallSchema).nullish(),
     connector_approval: connectorApprovalSchema.optional(),
     /** Set when an agent asks to use a site in a browser. */
-    browser_site: z.object({ origin: z.string() }).optional(),
+    browser_site: z
+      .object({ origin: z.string(), asker: z.string() })
+      .optional(),
   }),
   z.object({
     ...item,

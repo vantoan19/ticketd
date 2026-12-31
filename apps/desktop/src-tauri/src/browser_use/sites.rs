@@ -29,6 +29,8 @@ struct SitesFile {
 struct SavedSite {
     origin: String,
     may: May,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pictures: bool,
 }
 
 pub(super) struct Sites {
@@ -58,16 +60,19 @@ impl Sites {
         self.allowed.borrow().clone()
     }
 
-    /// Adds a site. It counts only once it is saved.
-    pub(super) fn allow(&self, origin: &str) -> io::Result<()> {
+    /// Adds a site, with or without pictures. It counts only once it is saved. A yes without pictures takes
+    /// none back: removing the site does.
+    pub(super) fn allow(&self, origin: &str, pictures: bool) -> io::Result<()> {
         let origin = site_origin(origin).ok_or(io::ErrorKind::InvalidInput)?;
         self.change(false, |allowed| {
-            if !allowed.sites.iter().any(|site| site.origin == origin) {
-                allowed.sites.push(AllowedSite {
+            match allowed.sites.iter_mut().find(|site| site.origin == origin) {
+                Some(site) => site.pictures |= pictures,
+                None => allowed.sites.push(AllowedSite {
                     origin,
                     may: May::Look,
                     throwaway: false,
-                });
+                    pictures,
+                }),
             }
         })
     }
@@ -129,11 +134,18 @@ fn read(path: &Path) -> Allowed {
             .into_iter()
             .filter_map(|entry| serde_json::from_value::<SavedSite>(entry).ok())
             .filter(|site| site_origin(&site.origin).as_deref() == Some(site.origin.as_str()))
-            .map(|SavedSite { origin, may }| AllowedSite {
-                origin,
-                may,
-                throwaway: false,
-            })
+            .map(
+                |SavedSite {
+                     origin,
+                     may,
+                     pictures,
+                 }| AllowedSite {
+                    origin,
+                    may,
+                    throwaway: false,
+                    pictures,
+                },
+            )
             .collect(),
     }
 }
@@ -146,6 +158,7 @@ fn write(path: &Path, allowed: &Allowed) -> io::Result<()> {
             serde_json::to_value(SavedSite {
                 origin: site.origin.clone(),
                 may: site.may,
+                pictures: site.pictures,
             })
         })
         .collect::<Result<_, _>>()?;
@@ -185,21 +198,31 @@ mod tests {
         let sites = Sites::load(folder.path());
         assert_eq!(sites.now(), Allowed::default());
         sites.turn(true).unwrap();
-        sites.allow("http://localhost:5173/issues?x=1").unwrap();
-        sites.allow("http://localhost:5173").unwrap();
-        sites.allow("http://127.0.0.1:3000").unwrap();
-        assert!(sites.allow("https://example.com").is_err());
+        sites
+            .allow("http://localhost:5173/issues?x=1", false)
+            .unwrap();
+        sites.allow("http://localhost:5173", false).unwrap();
+        sites.allow("http://127.0.0.1:3000", true).unwrap();
+        assert!(sites.allow("https://example.com", false).is_err());
         sites.forget("http://127.0.0.1:3000").unwrap();
+        sites.allow("http://127.0.0.1:4000", true).unwrap();
+        // A later yes without pictures takes none back.
+        sites.allow("http://127.0.0.1:4000", false).unwrap();
 
         let again = Sites::load(folder.path());
         assert!(again.now().on);
-        assert_eq!(origins(&again), ["http://localhost:5173"]);
+        assert_eq!(
+            origins(&again),
+            ["http://localhost:5173", "http://127.0.0.1:4000"]
+        );
+        let pictures: Vec<bool> = again.now().sites.iter().map(|it| it.pictures).collect();
+        assert_eq!(pictures, [false, true]);
         assert_eq!(
             fs::read_to_string(folder.path().join(SITES_FILE))
                 .unwrap()
                 .split_whitespace()
                 .collect::<String>(),
-            r#"{"version":1,"on":true,"sites":[{"origin":"http://localhost:5173","may":"look"}]}"#
+            r#"{"version":1,"on":true,"sites":[{"origin":"http://localhost:5173","may":"look"},{"origin":"http://127.0.0.1:4000","may":"look","pictures":true}]}"#
         );
     }
 
@@ -233,13 +256,13 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let sites = Sites::load(folder.path());
         sites.turn(true).unwrap();
-        sites.allow("http://localhost:1").unwrap();
+        sites.allow("http://localhost:1", false).unwrap();
         // A folder where the file belongs can't be replaced by one.
         let path = folder.path().join(SITES_FILE);
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
 
-        assert!(sites.allow("http://localhost:2").is_err());
+        assert!(sites.allow("http://localhost:2", false).is_err());
         assert_eq!(origins(&sites), ["http://localhost:1"]);
         assert!(sites.forget("http://localhost:1").is_err());
         assert_eq!(origins(&sites), [""; 0]);

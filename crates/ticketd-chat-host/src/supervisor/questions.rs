@@ -24,9 +24,9 @@ pub(crate) struct PartQuestion {
     pub(crate) ask: InteractionKind,
 }
 
-fn choices(
+fn choices<const N: usize>(
     description: String,
-    labels: [(&str, String, crate::ApprovalOptionKind); 3],
+    labels: [(&str, String, crate::ApprovalOptionKind); N],
 ) -> InteractionKind {
     InteractionKind::NativeApproval {
         description,
@@ -120,6 +120,18 @@ impl PartQuestion {
                         "deny",
                         "Don't allow".into(),
                         crate::ApprovalOptionKind::RejectOnce,
+                    ),
+                    // Choices of their own, so that no window takes a bare yes for more than it says.
+                    // The card offers these two as a switch.
+                    (
+                        "allow_pictures",
+                        "Allow for this task, with pictures".into(),
+                        crate::ApprovalOptionKind::AllowOnce,
+                    ),
+                    (
+                        "always_allow_pictures",
+                        "Always allow here, with pictures".into(),
+                        crate::ApprovalOptionKind::AllowAlways,
                     ),
                 ],
             ),
@@ -270,6 +282,8 @@ impl Supervisor {
                 match option.as_str() {
                     "always_allow" => "always_allow",
                     "allow" => "allow",
+                    "allow_pictures" => "allow_pictures",
+                    "always_allow_pictures" => "always_allow_pictures",
                     _ => "deny",
                 }
             }
@@ -607,8 +621,19 @@ mod tests {
         };
 
         for (option, answer) in [
-            ("allow", crate::SiteAnswer::ThisTask),
-            ("always_allow", crate::SiteAnswer::Always),
+            ("allow", crate::SiteAnswer::ThisTask { pictures: false }),
+            (
+                "always_allow",
+                crate::SiteAnswer::Always { pictures: false },
+            ),
+            (
+                "allow_pictures",
+                crate::SiteAnswer::ThisTask { pictures: true },
+            ),
+            (
+                "always_allow_pictures",
+                crate::SiteAnswer::Always { pictures: true },
+            ),
             ("deny", crate::SiteAnswer::No),
         ] {
             let request = uuid::Uuid::new_v4();
@@ -632,14 +657,20 @@ mod tests {
             let InteractionKind::NativeApproval { options, .. } =
                 host.live()[&chat.id].interactions[0].kind.clone()
             else {
-                panic!("three choices");
+                panic!("the choices");
             };
             assert_eq!(
                 options
                     .iter()
                     .map(|option| option.label.as_str())
                     .collect::<Vec<_>>(),
-                ["Allow for this task", "Always allow here", "Don't allow"]
+                [
+                    "Allow for this task",
+                    "Always allow here",
+                    "Don't allow",
+                    "Allow for this task, with pictures",
+                    "Always allow here, with pictures"
+                ]
             );
             // Full access answers nothing by itself.
             assert!(!waiting.is_finished());

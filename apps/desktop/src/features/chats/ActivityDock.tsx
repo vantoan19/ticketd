@@ -46,6 +46,7 @@ import {
 } from "@/lib/icons";
 import { Presence } from "@/components/ui/motion";
 import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import { Rise, Space } from "@/features/chats/arrivals";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
@@ -96,6 +97,9 @@ import {
   type RecordName,
 } from "@/features/chats/model";
 import { useRequestAnswer } from "@/features/chats/use-request-answer";
+
+/** How the choices about a site end that also cover pictures of it. */
+const PICTURES = "_pictures";
 
 type Queued = ChatState["queue"][number];
 
@@ -369,10 +373,29 @@ function Request({
           sentence: `${refused.failure.sentence} Pick again to retry.`,
         }
       : (refused?.failure ?? null);
+  // A question about a site offers pictures as choices of their own. The card shows them as a switch, so that
+  // its buttons stay the same.
+  const offersPictures =
+    request.browser_site &&
+    request.options.some((option) => option.id.endsWith(PICTURES));
+  const options = offersPictures
+    ? request.options.filter((option) => !option.id.endsWith(PICTURES))
+    : request.options;
+  const pictures = !answerDraft?.noPictures;
   const pick = (option_id: string, origin?: Element | null) => {
-    if (canChoose()) submit({ option_id }, origin);
+    const widened = option_id + PICTURES;
+    const id =
+      pictures && request.options.some((option) => option.id === widened)
+        ? widened
+        : option_id;
+    if (canChoose()) submit({ option_id: id }, origin);
   };
-  const selected = sending && "option_id" in sending ? sending.option_id : null;
+  const selected =
+    sending && "option_id" in sending
+      ? offersPictures
+        ? sending.option_id.replace(PICTURES, "")
+        : sending.option_id
+      : null;
   const commandDisclosure = exact ? (
     <div className="chat-request-command">
       <Disclosure
@@ -385,9 +408,10 @@ function Request({
       </Disclosure>
     </div>
   ) : null;
-  const indexedOptions: IndexedOption[] = request.options.map(
-    (option, index) => ({ option, index }),
-  );
+  const indexedOptions: IndexedOption[] = options.map((option, index) => ({
+    option,
+    index,
+  }));
   const connectorApproval = request.connector_approval;
   const access = asksForAccess(request);
   const split =
@@ -637,6 +661,20 @@ function Request({
             <Disclosure label="What it can do" variant="caption">
               <ul className="flex flex-col gap-2 text-ui">
                 <li>Look only. It can’t click, type or save.</li>
+                {offersPictures && (
+                  <li>
+                    <label className="flex items-center gap-2">
+                      <Switch
+                        checked={pictures}
+                        disabled={sending !== null}
+                        onCheckedChange={(on) =>
+                          questionDrafts.setPictures(request.id, on)
+                        }
+                      />
+                      {request.browser_site.asker} gets pictures of the page
+                    </label>
+                  </li>
+                )}
                 <li>Everything this Chat’s agent runs shares it.</li>
               </ul>
             </Disclosure>
@@ -745,7 +783,7 @@ function Request({
             onLeave,
           );
         } else if (choiceIndex !== undefined) {
-          const option = request.options[choiceIndex];
+          const option = options[choiceIndex];
           if (!option) return;
           event.preventDefault();
           if (!event.repeat) pick(option.id);

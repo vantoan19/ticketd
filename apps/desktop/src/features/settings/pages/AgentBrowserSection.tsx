@@ -125,11 +125,13 @@ export function AgentBrowserSection({
           }
         />
         {settings.on &&
-          settings.sites.map(({ origin, may }, index) => (
+          settings.sites.map(({ origin, may, pictures }, index) => (
             <SettingsRow
               key={origin}
               title={siteName(origin)}
-              description={MAY_LABEL[may]}
+              description={
+                pictures ? `${MAY_LABEL[may]}, with pictures` : MAY_LABEL[may]
+              }
               trailing={
                 <Button
                   type="button"

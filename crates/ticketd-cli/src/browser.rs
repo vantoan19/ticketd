@@ -92,6 +92,9 @@ pub enum Command {
     Screenshot {
         #[arg(value_name = "REF")]
         part: Option<Reference>,
+        /// 2 shows small details
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=2))]
+        scale: u8,
         #[command(flatten)]
         request: Request,
     },
@@ -214,9 +217,11 @@ pub fn run(
             },
             Some(flags.request),
         ),
-        Command::Screenshot { part, request } => {
-            (BrowserAction::Screenshot { part }, Some(request))
-        }
+        Command::Screenshot {
+            part,
+            scale,
+            request,
+        } => (BrowserAction::Screenshot { part, scale }, Some(request)),
         Command::Close { request } => (BrowserAction::Close, Some(request)),
     };
     let mut command = action.command()?;

@@ -70,6 +70,8 @@ pub struct AllowedSite {
     pub may: May,
     /// Nothing on it matters, so an agent may change anything.
     pub throwaway: bool,
+    /// The agent may get pictures of its pages.
+    pub pictures: bool,
 }
 
 /// What the person's yes covers. It is saved with each site, so that a later version that can do more
@@ -90,9 +92,13 @@ pub enum May {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
     /// For this Agent in this Turn, this one site.
-    ThisTask,
+    ThisTask {
+        pictures: bool,
+    },
     /// The site is allowed on this computer from now on. It is in [`Setup::allowed`] by now.
-    Always,
+    Always {
+        pictures: bool,
+    },
     No,
 }
 
@@ -934,23 +940,25 @@ impl Inner {
                 {
                     return held(job.holder()).into();
                 }
-                let for_task = match rule {
-                    Some(_) => false,
+                let (for_task, pictures) = match rule {
+                    Some(_) => (false, false),
                     // The page that this agent's browser shows already.
-                    None if job
-                        .is_some_and(|job| job.site() == &site && job.is_covered_by(&allowed)) =>
+                    None => match job
+                        .filter(|job| job.site() == &site && job.is_covered_by(&allowed))
                     {
-                        true
-                    }
-                    None => match self.consent(&permit, &site, &purpose, job, asking).await {
-                        Ok(verdict) => verdict == Verdict::ThisTask,
-                        Err(refused) => return refused.into(),
+                        Some(job) => (true, job.task_pictures()),
+                        None => match self.consent(&permit, &site, &purpose, job, asking).await {
+                            Ok(Verdict::ThisTask { pictures }) => (true, pictures),
+                            Ok(_) => (false, false),
+                            Err(refused) => return refused.into(),
+                        },
                     },
                 };
                 let task = Task {
                     site,
                     throwaway: rule == Some(true),
                     for_task,
+                    pictures,
                     address,
                     purpose,
                     record,
