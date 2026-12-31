@@ -79,6 +79,7 @@ in a row, load that row's guide; load only the guides your task reaches.
 | ---------------------------------------------------------------------------------------------- | ------------------------------ |
 | Find, create, edit, or relate a ticket; register a project; attach evidence                    | `ticketd skills get tickets`   |
 | Retrieve context; read or write a Document, Activity, Plan, or Artifact; browse a graph        | `ticketd skills get context`   |
+| Make or change a Design: HTML screens saved as an Artifact                                     | `ticketd skills get design`    |
 | Read or change a Whiteboard or a note on it                                                    | `ticketd skills get boards`    |
 | Send a write that must survive a retry, replace shared text, or change several tickets at once | `ticketd skills get writes`    |
 | Touch a ticket an external source owns, change source settings, refresh, or publish            | `ticketd skills get sources`   |

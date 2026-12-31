@@ -42,6 +42,8 @@ export const artifactFileSchema = lazySchema(() =>
     locator: z.string(),
     target: z.string().nullable(),
     missing: z.string().nullable(),
+    // Always sent; optional for the fixtures that predate it.
+    removed: z.boolean().optional(),
   }),
 );
 export type ArtifactFile = z.infer<typeof artifactFileSchema>;

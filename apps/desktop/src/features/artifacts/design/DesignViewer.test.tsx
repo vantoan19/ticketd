@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesignViewer } from "./DesignViewer";
+import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 
 window.ResizeObserver = class {
   observe() {}
@@ -217,6 +218,23 @@ describe("an open DesignViewer", () => {
     const renewals = desktop.renewals;
     await wait(120);
     expect(desktop.renewals).toBe(renewals);
+    expect(desktop.opened).toBe(1);
+  });
+
+  it("drops its pages as soon as the Workspace says their File is gone", async () => {
+    const desktop = previewBackend();
+    const viewer = (change: number) => (
+      <WorkspaceChangeProvider value={change}>
+        <DesignViewer artifactId="a" versionId="v" />
+      </WorkspaceChangeProvider>
+    );
+    const view = render(viewer(0));
+    await screen.findByRole("navigation", { name: "Design outline" });
+    expect(pages()).not.toEqual([]);
+    desktop.removed = true;
+    view.rerender(viewer(1));
+    await screen.findByText(/no longer available/);
+    expect(pages()).toEqual([]);
     expect(desktop.opened).toBe(1);
   });
 });

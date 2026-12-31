@@ -15,7 +15,8 @@ export function previewPageUrl(session: HtmlPreviewSession, path: string) {
 
 /**
  * Keeps a preview that is on screen from ending. `onEnded` is called once, when
- * the desktop no longer serves it. Returns what stops the keeping.
+ * the desktop no longer serves it. Returns what stops the keeping; its `check`
+ * asks at once, for when something in the Workspace changed.
  */
 export function keepPreviewAlive(token: string, onEnded: () => void) {
   let kept = true;
@@ -23,7 +24,8 @@ export function keepPreviewAlive(token: string, onEnded: () => void) {
     kept = false;
     window.clearInterval(timer);
   };
-  const timer = window.setInterval(() => {
+  const check = () => {
+    if (!kept) return;
     attachments.renewHtmlPreview(token).then(
       (served) => {
         if (served || !kept) return;
@@ -33,6 +35,7 @@ export function keepPreviewAlive(token: string, onEnded: () => void) {
       // Not an answer about the preview, so ask again next time.
       () => {},
     );
-  }, RENEW_EVERY);
-  return stop;
+  };
+  const timer = window.setInterval(check, RENEW_EVERY);
+  return Object.assign(stop, { check });
 }

@@ -949,6 +949,7 @@ enum Command {
     /// Read and change the daily to-do list
     Today(today::Arguments),
     /// Save, revise, accept and read Artifacts: deliverables made of complete, immutable versions of Files
+    #[command(after_help = artifact::DESIGN_GUIDE_HINT)]
     Artifact {
         #[command(subcommand)]
         command: artifact::ArtifactCommand,

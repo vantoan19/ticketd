@@ -33,6 +33,8 @@ pub struct ArtifactViewFile {
     pub target: Option<String>,
     /// Why these bytes cannot be read now.
     pub missing: Option<String>,
+    /// Its File was removed, so these bytes are not coming back by themselves.
+    pub removed: bool,
 }
 
 /// A record that links to the Artifact.
@@ -212,6 +214,16 @@ pub(crate) fn member_targets(
 }
 
 impl Workspace {
+    fn file_removed(&self, file_id: &str) -> bool {
+        match crate::attachments::read_attachment(&self.connection, file_id) {
+            Ok(file) => {
+                file.quarantined || file.purge_state != crate::AttachmentPurgeState::Retained
+            }
+            // A File that was never here is missing, not removed.
+            Err(_) => false,
+        }
+    }
+
     /// Open the current version, or exactly the one asked for. While offline saves
     /// compete there is no current version, so the newest of them opens.
     pub fn artifact_view(&self, id: &str, version: Option<&str>) -> Result<ArtifactView, Error> {
@@ -370,6 +382,7 @@ impl Workspace {
                 locator: super::locator(&member.file_id, &member.payload_id, &member.filename),
                 target,
                 missing: missing_by_name.remove(&member.name),
+                removed: self.file_removed(&member.file_id),
             })
             .collect::<Vec<_>>();
         Ok(ArtifactView {
