@@ -482,7 +482,6 @@
 
 .connector-call-outcome {
   display: inline-block;
-  margin-inline-start: var(--spacing);
 }
 
 @container cfg-column (width < 560px) {

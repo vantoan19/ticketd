@@ -1,4 +1,4 @@
-import { useId, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useId, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -170,6 +170,29 @@ function labelsFor(kind: Kind) {
     (option) => kind !== "delete" || option.value !== "allow",
   );
 }
+
+// Opening a group changes its geometry, but only a choice change should
+// trigger the segmented control's selection projection.
+const ConnectorToolChoice = memo(function ConnectorToolChoice({
+  tool,
+  value,
+  choose,
+}: {
+  tool: ConnectorToolSetting;
+  value: Choice | "";
+  choose: ReturnType<typeof createPermissionSaves>["choose"];
+}) {
+  return (
+    <SegmentedControl<Choice | "">
+      value={value}
+      aria-label={connectorToolName(tool.tool)}
+      options={labelsFor(tool.kind)}
+      onValueChange={(choice) => {
+        if (choice) choose(tool.kind, choice, tool);
+      }}
+    />
+  );
+});
 
 function displaySetting(tool: ConnectorToolSetting, pending: PendingChoice[]) {
   let choice = tool.choice;
@@ -490,16 +513,13 @@ export function ConnectorPermissions({
                             : tool.description
                       }
                       trailing={
-                        <SegmentedControl<Choice | "">
+                        <ConnectorToolChoice
+                          tool={tool}
                           value={
                             displayedGroup[index]?.selection ??
                             (tool.review ? "" : tool.choice)
                           }
-                          aria-label={connectorToolName(tool.tool)}
-                          options={labelsFor(kind)}
-                          onValueChange={(choice) => {
-                            if (choice) choose(kind, choice, tool);
-                          }}
+                          choose={choose}
                         />
                       }
                     />
