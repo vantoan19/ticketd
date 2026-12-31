@@ -196,12 +196,14 @@ impl Workspace {
             .map(|recipient| recipient.agent_name))
     }
 
-    /// Who a Chat was started for: by following another Chat, or on a ticket.
+    /// Who a Chat was started for: by following another Chat, on a ticket, or from a
+    /// Design.
     pub(crate) fn chat_started_for(&self, chat_id: &str) -> Result<Option<Recipient>, Error> {
         if let Some(followed) = self.chat_followed(chat_id)? {
-            return Ok(Some(followed.to));
+            // One with no saved Agent is the harness's own.
+            return Ok(Some(followed.to).filter(|to| !to.agent_id.is_empty()));
         }
-        Ok(self
+        let on_ticket = self
             .connection
             .query_row(
                 "SELECT agent_id, agent_name FROM chat_ticket_starts WHERE chat_id = ?1",
@@ -213,6 +215,26 @@ impl Workspace {
                     })
                 },
             )
+            .optional()?;
+        if on_ticket.is_some() {
+            return Ok(on_ticket);
+        }
+        // A Chat whose first message came from a Design for a saved Agent.
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT a.id, a.name FROM chat_messages m
+                 JOIN design_messages d ON d.message_id = m.id AND d.purpose IN ('change', 'ask')
+                 JOIN agents a ON a.id = d.sent_to AND a.trashed = 0
+                 WHERE m.chat_id = ?1 AND m.position =
+                     (SELECT min(position) FROM chat_messages WHERE chat_id = ?1)",
+            )?
+            .query_row([chat_id], |row| {
+                Ok(Recipient {
+                    agent_id: row.get(0)?,
+                    agent_name: row.get(1)?,
+                })
+            })
             .optional()?)
     }
 

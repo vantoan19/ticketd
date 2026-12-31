@@ -131,6 +131,7 @@ pub use participation::{
     ChatAgentInput, ChatAgents, ChatFollowUp, ChatInputSkips, DiscussionHistory, FirstMessage,
     MessageReference, MessageReferences, NewAgentRequest, TicketStart,
 };
+mod design_answerers;
 mod design_messages;
 mod design_waiting;
 mod documents;
@@ -142,9 +143,10 @@ mod whiteboard_chat;
 mod whiteboard_find;
 mod whiteboard_trash;
 mod whiteboards;
+pub use design_answerers::{DesignAnswerers, DesignAway, DesignChatAnswerer};
 pub use design_messages::{
-    DesignChanges, DesignMention, DesignPurpose, DesignRequest, DesignRequestComment,
-    DesignRequestResult, DesignRequests,
+    DesignChangedScreen, DesignChanges, DesignLooking, DesignMention, DesignPurpose, DesignRequest,
+    DesignRequestComment, DesignRequestResult, DesignRequests, DesignSentLine,
 };
 pub use design_waiting::{DesignDraft, DesignSending, DesignSpot, DesignWaiting};
 pub use documents::{

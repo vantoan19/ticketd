@@ -818,6 +818,9 @@ impl Workspace {
                 {
                     continue;
                 }
+                if sent.ask {
+                    continue;
+                }
                 for (held, _) in sent.comments(&workspace.connection)? {
                     let id = held.discussion_id.clone();
                     if id == comment {
@@ -867,7 +870,9 @@ impl Workspace {
     fn unreplied(&self, requests: &[Asking]) -> Result<Vec<String>, Error> {
         let mut found = Vec::new();
         for asking in requests {
-            if let Asking::Send(sent) = asking {
+            if let Asking::Send(sent) = asking
+                && !sent.ask
+            {
                 for (comment, _) in sent.comments(&self.connection)? {
                     if comment.reply_entry_id.is_none() || comment.general {
                         found.push(comment.discussion_id);
@@ -1140,7 +1145,9 @@ impl Workspace {
             }
             let mut unreplied = Vec::new();
             for &at in &at {
-                if let Asking::Send(sent) = &now.requests[at] {
+                if let Asking::Send(sent) = &now.requests[at]
+                    && !sent.ask
+                {
                     for (comment, _) in sent.comments(tx)? {
                         if comment.reply_entry_id.is_none() || comment.general {
                             unreplied.push(comment.discussion_id);
