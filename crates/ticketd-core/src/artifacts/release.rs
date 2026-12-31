@@ -715,7 +715,7 @@ impl Workspace {
         {
             return Ok(outcome);
         }
-        write_scope::run(&self.connection, |tx| {
+        let outcome: ArtifactReleaseOutcome = write_scope::run(&self.connection, |tx| {
             if let Some(outcome) = write_scope::replay_outcome(tx, request_id, &request)? {
                 return Ok(outcome);
             }
@@ -771,6 +771,8 @@ impl Workspace {
             };
             write_scope::save_outcome(tx, request_id, &request, &outcome)?;
             Ok(outcome)
-        })
+        })?;
+        crate::attachment_previews::forget_versions(&self.connection, &outcome.released);
+        Ok(outcome)
     }
 }

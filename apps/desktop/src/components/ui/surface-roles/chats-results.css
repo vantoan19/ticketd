@@ -11,6 +11,24 @@
   border-block-start: 1px solid var(--group-hairline);
 }
 
+/* The results draw the edge, so a row has none but the line above it. */
+[data-chat-results] .design-card {
+  border: 0;
+  border-radius: 0;
+}
+
+[data-chat-results] > * + .design-card {
+  border-block-start: 1px solid var(--group-hairline);
+}
+
+[data-chat-results] .design-card:hover {
+  background: var(--hover);
+}
+
+[data-chat-results] .design-card:focus-visible {
+  outline-offset: var(--focus-outline-inset);
+}
+
 [data-chat-results] .chat-artifact-cover {
   background: transparent;
 }

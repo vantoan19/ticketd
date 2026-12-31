@@ -1,0 +1,157 @@
+#![allow(clippy::unwrap_used)] // Setup and assertions that fail fail the test.
+
+use std::{fs, path::Path};
+
+use ticketd_core::{
+    Artifact, ArtifactRevision, ArtifactSource, ArtifactType, DesignPictureKey, NewArtifact,
+    NewArtifactMember, Workspace,
+};
+
+fn member(folder: &Path, name: &str, contents: &str) -> NewArtifactMember {
+    let path = folder.join(name);
+    fs::write(&path, contents).unwrap();
+    NewArtifactMember {
+        name: None,
+        role: "part".into(),
+        source: ArtifactSource::Path(path),
+    }
+}
+
+fn design(workspace: &mut Workspace, folder: &Path, page: &str) -> Artifact {
+    let members = vec![member(folder, "index.html", page)];
+    workspace
+        .save_artifact(
+            "save",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members,
+                primary: Some("index.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap()
+}
+
+fn key(screen: &str, dark: bool) -> DesignPictureKey {
+    DesignPictureKey {
+        screen: screen.into(),
+        viewport: (340, 648),
+        width: 340,
+        dark,
+    }
+}
+
+fn kept(workspace: &Workspace, saved: &Artifact, key: &DesignPictureKey) -> Option<Vec<u8>> {
+    workspace
+        .design_picture(&saved.id, &saved.version.id, key)
+        .unwrap()
+}
+
+#[test]
+fn a_picture_belongs_to_one_version_screen_size_and_theme() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let saved = design(&mut workspace, dir.path(), "<p>pay</p>");
+    let (_, session) = workspace
+        .open_artifact_html_preview(&saved.id, &saved.version.id)
+        .unwrap();
+    assert!(
+        session
+            .keep_picture(&workspace, &key("pay", false), b"light")
+            .unwrap()
+    );
+
+    assert_eq!(
+        kept(&workspace, &saved, &key("pay", false)),
+        Some(b"light".to_vec())
+    );
+    assert_eq!(kept(&workspace, &saved, &key("pay", true)), None);
+    assert_eq!(kept(&workspace, &saved, &key("bag", false)), None);
+    let wider = DesignPictureKey {
+        width: 680,
+        ..key("pay", false)
+    };
+    assert_eq!(kept(&workspace, &saved, &wider), None);
+}
+
+#[test]
+fn releasing_a_version_deletes_its_pictures_at_once_and_refuses_a_late_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let first = design(&mut workspace, dir.path(), "<p>first</p>");
+    let (_, session) = workspace
+        .open_artifact_html_preview(&first.id, &first.version.id)
+        .unwrap();
+    session
+        .keep_picture(&workspace, &key("pay", false), b"first")
+        .unwrap();
+    workspace
+        .revise_artifact(
+            "second",
+            &first.id,
+            ArtifactRevision {
+                expected_version_id: first.version.id.clone(),
+                members: vec![member(dir.path(), "index.html", "<p>second</p>")],
+                primary: None,
+                agent: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let store = dir
+        .path()
+        .join("workspace.sqlite3.attachments.design-pictures");
+    assert_eq!(fs::read_dir(&store).unwrap().count(), 1);
+
+    workspace
+        .release_artifact_versions(
+            "release",
+            &first.id,
+            std::slice::from_ref(&first.version.id),
+            None,
+        )
+        .unwrap();
+
+    // Gone from the disk, not only refused when next asked for.
+    assert_eq!(fs::read_dir(&store).unwrap().count(), 0);
+    assert!(
+        !session
+            .keep_picture(&workspace, &key("pay", false), b"late")
+            .unwrap()
+    );
+    assert_eq!(fs::read_dir(&store).unwrap().count(), 0);
+    assert_eq!(kept(&workspace, &first, &key("pay", false)), None);
+}
+
+#[test]
+fn a_backup_and_a_restored_workspace_hold_no_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let saved = design(&mut workspace, dir.path(), "<p>pay</p>");
+    let (_, session) = workspace
+        .open_artifact_html_preview(&saved.id, &saved.version.id)
+        .unwrap();
+    session
+        .keep_picture(&workspace, &key("pay", false), b"PICTURE-BYTES")
+        .unwrap();
+    let backup = dir.path().join("all.ticketd-backup");
+    workspace.backup(&backup).unwrap();
+    drop(workspace);
+
+    // A Workspace restored elsewhere gets none: the backup holds none.
+    let other = tempfile::tempdir().unwrap();
+    let elsewhere = other.path().join("restored.sqlite3");
+    drop(Workspace::open(&elsewhere).unwrap());
+    Workspace::restore(&elsewhere, &backup).unwrap();
+    let restored = Workspace::open(&elsewhere).unwrap();
+    assert_eq!(kept(&restored, &saved, &key("pay", false)), None);
+    // Restoring over this one drops those it had.
+    Workspace::restore(&path, &backup).unwrap();
+    let restored = Workspace::open(&path).unwrap();
+    assert_eq!(kept(&restored, &saved, &key("pay", false)), None);
+}

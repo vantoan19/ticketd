@@ -198,6 +198,7 @@ fn remove_marker(marker: &Path) -> Result<(), Error> {
 /// If the marker directory is damaged, invalidate every existing preview using
 /// the gate token. File moves and recovery can then proceed without that store.
 pub(crate) fn revoke(connection: &Connection, id: &str, include_kept: bool) -> Result<(), Error> {
+    super::design_pictures::forget_file(connection, id)?;
     let Some(gate) = open_gate(connection, false)? else {
         return Ok(());
     };
@@ -223,6 +224,7 @@ pub(crate) fn revoke(connection: &Connection, id: &str, include_kept: bool) -> R
 /// A replaced Workspace already has a new generation. Its exclusive Workspace
 /// lock also lets restore remove device-local authorization bookkeeping.
 pub(crate) fn clear_after_restore(workspace: &Path) {
+    super::design_pictures::clear_after_restore(workspace);
     let root = crate::backup_archive::attachment_root(workspace);
     let markers = sibling(root.clone(), ".preview-revocations");
     if matches!(checked_directory(&markers), Ok(true)) {

@@ -138,7 +138,7 @@ const ArtifactLibraryRow = memo(function ArtifactLibraryRow({
         type={type}
         thumbnail={entry?.thumbnail ?? null}
         primary={entry?.primary_filename}
-        deck={
+        version={
           entry
             ? {
                 artifactId: entry.id,

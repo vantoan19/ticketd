@@ -35,3 +35,8 @@ priority = 100
 platform = 'cfg(windows)'
 filter = 'package(=ticketd-cli) & (test(/^source_command::/) | test(/^source_extension::/) | test(/^pull_request_context::/))'
 threads-required = "num-test-threads"
+
+[[profile.ci.overrides]]
+# Its output says how fast a real window takes pictures on this runner.
+filter = 'binary(pictures)'
+success-output = "immediate"

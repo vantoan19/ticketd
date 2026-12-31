@@ -10,6 +10,11 @@
   margin: 0;
 }
 
+/* A Design's card is one row of the results, however wide they are. */
+[data-chat-results] .design-card {
+  max-width: none;
+}
+
 /* Interim results precede the fold and the current step. */
 .chat-turn-rows > [data-chat-results] {
   margin-block: 16px;

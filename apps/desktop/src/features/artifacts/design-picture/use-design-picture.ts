@@ -1,0 +1,56 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { skip, useRead } from "@/lib/workspace-reads";
+import { designPictureRead } from "./design-picture-reads";
+
+/** How long to wait before asking again for a picture that is not there yet. */
+const AGAIN_MS = [2_000, 5_000, 15_000, 60_000];
+
+function watchTheme(changed: () => void) {
+  const observer = new MutationObserver(changed);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+  return () => observer.disconnect();
+}
+
+const useDark = () =>
+  useSyncExternalStore(
+    watchTheme,
+    () => document.documentElement.dataset.theme === "dark",
+  );
+
+/**
+ * The picture of a version's screen in the app's theme. `url` is null until there
+ * is one; `unavailable` says there never will be, so something else should stand.
+ */
+export function useDesignPicture(
+  of: { artifactId: string; versionId: string } | null,
+  { screen = null, width }: { screen?: string | null; width: number },
+) {
+  const dark = useDark();
+  const picture = useRead(
+    designPictureRead,
+    of ? { ...of, screen, width, dark } : skip,
+  );
+  const later = picture.value?.status === "later";
+  const [asked, setAsked] = useState(0);
+  const retry = picture.retry;
+  useEffect(() => {
+    if (!later) return;
+    const timer = setTimeout(
+      () => {
+        setAsked((count) => count + 1);
+        void retry();
+      },
+      AGAIN_MS[Math.min(asked, AGAIN_MS.length - 1)],
+    );
+    return () => clearTimeout(timer);
+  }, [later, asked, retry]);
+  return {
+    url: picture.value?.status === "ready" ? picture.value.url : null,
+    unavailable:
+      picture.value?.status === "unavailable" ||
+      (!picture.value && picture.failure !== null),
+  };
+}

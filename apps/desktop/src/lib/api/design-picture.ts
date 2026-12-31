@@ -1,0 +1,40 @@
+import { z } from "zod";
+import { invoke } from "@/lib/api/bridge-failure";
+import { lazySchema } from "@/lib/api/lazy-schema";
+import type { DesignPicture as WireDesignPicture } from "./bindings/DesignPicture";
+import type { ValidatedWire } from "./validated-wire";
+
+const pictureSchema = lazySchema(() =>
+  z.discriminatedUnion("status", [
+    z.object({ status: z.literal("ready"), url: z.string() }),
+    z.object({ status: z.literal("later") }),
+    z.object({ status: z.literal("unavailable") }),
+  ]),
+);
+
+export type DesignPictureAnswer = ValidatedWire<
+  typeof pictureSchema,
+  WireDesignPicture
+>;
+
+export type DesignPictureRequest = {
+  artifactId: string;
+  versionId: string;
+  /** A screen's or state's ID; null for the first screen. */
+  screen: string | null;
+  /** The width of the picture in pixels. */
+  width: number;
+  dark: boolean;
+};
+
+/**
+ * The picture of one screen of one version. The answer comes when the picture has
+ * been drawn, or says that there is none yet.
+ */
+export const designPictures = {
+  async take(request: DesignPictureRequest) {
+    return pictureSchema.parse(
+      await invoke("design_picture", { ...request }),
+    ) as DesignPictureAnswer;
+  },
+};

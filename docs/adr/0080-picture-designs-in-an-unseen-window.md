@@ -1,0 +1,41 @@
+# Take pictures of Design screens in a window nobody sees
+
+A person recognizes a Design by its first screen, a canvas of many screens cannot run
+them all, and an Agent has to look at what it made. All three need still pictures of
+screens nobody has open.
+
+The desktop draws them in a window of its own, one web engine view per window, from
+the same isolated preview as the viewer (ADRs [0052](0052-fence-live-zip-preview-delivery.md)
+and [0066](0066-design-destinations-and-version-previews.md)): no network, no other
+address, and no capability, so no command of ticketd is reachable. The preview server
+lets only this window's own sessions load a page as its document.
+
+The system must count the window as visible, or its pages never draw. On macOS it is
+fully transparent, on the screen, above other windows, lets the mouse through, is on
+every Space and is not hidden with ticketd. A hidden or off-screen window answers a
+snapshot request without an error although its page never drew, so it is not used. On
+Windows it stands off the screen with occlusion detection off. Neither ever takes the
+focus. It is closed after a few idle seconds, and a second view opens only while many
+pictures wait and are slow to draw.
+
+A picture is kept only after the page itself reports that it loaded, decoded its fonts
+and images and rendered two animation frames. A window the system does not draw gets no
+frames, so a locked screen or anything untested ends in no picture, never a wrong one.
+A refused picture is asked for again later.
+
+Pictures are a cache on this computer, by version, screen, viewport, width and theme,
+500 MB at most, dropping what was used longest ago. They are never synced, backed up or
+exported. Removing a File or releasing a version deletes them at once; a picture is
+written only under the writer lock that removal takes, after checking the preview's
+authorization again, so one that finishes late is refused. Linux has no pictures and
+shows the Design's mark.
+
+## Considered options
+
+- A second, hidden or off-screen window without the transparency: cheaper to reason
+  about, but the pages do not draw.
+- Screen capture: needs Screen Recording permission and shows whatever covers the page.
+- A headless browser shipped with ticketd: a large dependency, and a different engine
+  from the one that shows the Design.
+- A private WebKit switch that lets an off-screen window draw: it worked in a trial and
+  was not taken, since public functions are enough.
