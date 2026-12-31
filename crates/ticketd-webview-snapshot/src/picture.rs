@@ -22,8 +22,8 @@ const DRAW_POLL: Duration = Duration::from_millis(20);
 /// question put while the document is being replaced may never be answered.
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(500);
 const BLANK: &str = "about:blank";
-/// A window can drop an address it is sent to while it is still leaving a page. One
-/// it has not reached by now is sent again.
+/// A window can drop an address it is sent to while it is still leaving a page, and
+/// the next document can keep the old theme. What has not arrived by now is sent again.
 const SEND_AGAIN: Duration = Duration::from_secs(2);
 
 /// One picture to take.
@@ -132,7 +132,7 @@ impl<R: Runtime> PictureWindow<R> {
         self.wait_for(
             "location.href === 'about:blank' ? 'ok' : ''",
             "ok",
-            BLANK,
+            (BLANK, shot),
             started,
         )
         .await?;
@@ -144,7 +144,7 @@ impl<R: Runtime> PictureWindow<R> {
             "location.protocol === 'about:' ? '' : (window.__ticketdDrawn?.({}) ?? '')",
             shot.dark
         );
-        self.wait_for(&drawn, "drawn", shot.url.as_str(), started)
+        self.wait_for(&drawn, "drawn", (shot.url.as_str(), shot), started)
             .await?;
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let reply: Reply = Arc::new(Mutex::new(Some(sender)));
@@ -165,12 +165,13 @@ impl<R: Runtime> PictureWindow<R> {
     }
 
     /// Asks the page until it answers `wanted`, or the time is up. An empty answer
-    /// means the window is not at `address` yet.
+    /// means the window is not at `address` yet, and "theme" that it does not show
+    /// the shot's theme.
     async fn wait_for(
         &self,
         script: &str,
         wanted: &str,
-        address: &str,
+        (address, shot): (&str, &Shot),
         started: Instant,
     ) -> Result<(), Missed> {
         let wanted = format!("\"{wanted}\"");
@@ -195,8 +196,11 @@ impl<R: Runtime> PictureWindow<R> {
                     return Ok(());
                 }
                 stage = stage_named(&answer);
-                if stage == "blank" && sent.elapsed() >= SEND_AGAIN {
-                    tracing::debug!("the picture window is sent to its page again");
+                if matches!(stage, "blank" | "theme") && sent.elapsed() >= SEND_AGAIN {
+                    tracing::debug!(stage, "the picture window is sent to its page again");
+                    if stage == "theme" {
+                        platform::frame(&self.window, shot).map_err(Missed::Failed)?;
+                    }
                     self.go(address)?;
                     sent = Instant::now();
                 }
