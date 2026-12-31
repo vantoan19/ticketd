@@ -22,7 +22,10 @@ use tokio::{
     task::AbortHandle,
     time::Instant,
 };
-use tokio_tungstenite::tungstenite::{self, Message, client::IntoClientRequest};
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{self, Message, client::IntoClientRequest},
+};
 
 #[path = "../src/browser.rs"]
 mod browser;
@@ -70,7 +73,10 @@ impl Site {
             while let Ok((mut stream, _)) = listener.accept().await {
                 tokio::spawn(async move {
                     let mut request = [0; 4096];
-                    let _ = stream.read(&mut request).await;
+                    let size = stream.read(&mut request).await.unwrap_or(0);
+                    if String::from_utf8_lossy(&request[..size]).contains("/slow/") {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                    }
                     let answer = format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{PAGE}",
                         PAGE.len()
@@ -472,6 +478,72 @@ async fn a_gate_takes_one_connection_and_only_allowed_commands() {
     assert!(foreign.unwrap().contains("somebody else"));
     drop(open);
     assert!(ask("Browser.getVersion", json!({}), None).await.is_some());
+
+    drop(socket);
+    drop(gate);
+    assert!(browser.end().await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_the_gate_stops_the_page_load_that_replaced_another() {
+    let Some(setup) = setup().await else { return };
+    let browser = setup.browser().await;
+    let gate = Gate::new(browser.line()).await.unwrap();
+    let url = gate.url();
+    let address = url.split('/').nth(2).unwrap();
+    let stream = TcpStream::connect(address).await.unwrap();
+    let (mut socket, _) = tokio_tungstenite::client_async(url.as_str(), stream)
+        .await
+        .unwrap();
+    let _open = gate.open();
+    let ask = |id: u64, method: &str, params: Value, session: &Value| {
+        let mut command = json!({"id": id, "method": method, "params": params});
+        if !session.is_null() {
+            command["sessionId"] = session.clone();
+        }
+        Message::text(command.to_string())
+    };
+    let answer = async |socket: &mut WebSocketStream<TcpStream>, id: u64| loop {
+        let message = socket.next().await.unwrap().unwrap();
+        let mut message: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+        if message["id"] == id {
+            break message["result"].take();
+        }
+    };
+    let root = Value::Null;
+    socket
+        .send(ask(1, "Target.getTargets", json!({}), &root))
+        .await
+        .unwrap();
+    let targets = answer(&mut socket, 1).await;
+    let target = targets["targetInfos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|target| target["type"] == "page")
+        .unwrap();
+    let attach = json!({"targetId": target["targetId"], "flatten": true});
+    socket
+        .send(ask(2, "Target.attachToTarget", attach, &root))
+        .await
+        .unwrap();
+    let session = answer(&mut socket, 2).await["sessionId"].take();
+
+    // The site takes two seconds for both. The second load replaces the first, which Chromium answers.
+    for (id, path) in [(3, "/slow/a"), (4, "/slow/b")] {
+        let address = json!({"url": format!("http://127.0.0.1:{}{path}", setup.site.port)});
+        socket
+            .send(ask(id, "Page.navigate", address, &session))
+            .await
+            .unwrap();
+    }
+    let replaced = answer(&mut socket, 3).await;
+    assert_eq!(replaced["errorText"], "net::ERR_ABORTED", "{replaced}");
+
+    // As a takeover does. The second page must not land under the person's hands.
+    gate.close();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(page(&browser, "location.href").await, json!("about:blank"));
 
     drop(socket);
     drop(gate);

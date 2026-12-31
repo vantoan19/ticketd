@@ -84,8 +84,10 @@ struct Shared {
 #[derive(Default)]
 struct State {
     open: bool,
-    /// The session of a page load that was passed on and not yet answered.
-    navigating: Option<String>,
+    /// The latest page load that was passed on and not yet answered: its number and its session.
+    navigating: Option<(u64, String)>,
+    /// How many page loads were passed on.
+    navigations: u64,
     /// The sessions that belong to the driver.
     sessions: HashSet<String>,
     /// Answers that came while the gate was closed.
@@ -163,7 +165,7 @@ impl Gate {
         state.open = false;
         // A page that is still on its way would land under whoever holds it next. One that has begun to
         // show is answered already, and loads on.
-        if let Some(session) = state.navigating.take() {
+        if let Some((_, session)) = state.navigating.take() {
             let line = &self.shared.line;
             let _ = line.send(Some(&session), "Page.stopLoading", json!({}), |_| {});
         }
@@ -276,7 +278,7 @@ impl Shared {
             }
             let shared = Arc::downgrade(self);
             let (id, session) = (id.clone(), session.clone());
-            let navigates = method == "Page.navigate";
+            let navigation = (method == "Page.navigate").then(|| state.navigations + 1);
             self.line
                 .send(Some(&target), method, params, move |answer| {
                     let Some(shared) = shared.upgrade() else {
@@ -291,7 +293,8 @@ impl Shared {
                         answer["sessionId"] = session.into();
                     }
                     let mut state = shared.state();
-                    if navigates {
+                    // Chromium answers a load that the next one replaced, and that one is still on its way.
+                    if state.navigating.as_ref().map(|it| it.0) == navigation {
                         state.navigating = None;
                     }
                     if state.open {
@@ -303,7 +306,8 @@ impl Shared {
                 .map_err(|_| "the browser is gone")
         });
         if passed.is_ok() && method == "Page.navigate" {
-            state.navigating = Some(target);
+            state.navigations += 1;
+            state.navigating = Some((state.navigations, target));
         }
         if let Err(why) = passed {
             tracing::debug!(method, why, "the gate refused a command");
