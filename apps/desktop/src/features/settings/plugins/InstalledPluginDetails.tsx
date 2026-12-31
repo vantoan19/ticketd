@@ -184,6 +184,7 @@ export function InstalledPluginDetails({
   }
 
   const canUpdateOrRetry = !plugin.removal_pending && !plugin.name_reserved;
+  const canManageFolder = canUpdateOrRetry && !plugin.bundle;
   const chooseBundle = plugin.bundle && canUpdateOrRetry && (
     <Button
       type="button"
@@ -196,6 +197,24 @@ export function InstalledPluginDetails({
     </Button>
   );
   const canRetry = firstStopped?.recovery.retry && !plugin.changes_pending;
+  const removeButton = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      disabled={busy}
+      onClick={(event) => {
+        opener.current = event.currentTarget;
+        void run("review the plugin removal", async () => {
+          setRemoval(
+            await pluginFoldersClient.previewRemoval(plugin.folder.name),
+          );
+        });
+      }}
+    >
+      {plugin.removal_pending ? "Finish removal…" : "Remove plugin…"}
+    </Button>
+  );
   return (
     <SettingsDrillIn
       parent="plugins"
@@ -286,13 +305,9 @@ export function InstalledPluginDetails({
         allowBundleReplacement={!plugin.name_reserved}
         stopped={plugin.changes_pending}
         componentLinks={componentLinks}
-      />
-      {canUpdateOrRetry && (!plugin.bundle || stoppedConnectors.length > 1) && (
-        <SettingsSection
-          title={plugin.bundle ? "Paused connectors" : "Updates"}
-        >
-          <SettingsList>
-            {!plugin.bundle && (
+        controls={
+          <>
+            {canManageFolder && (
               <SettingsRow
                 title="Development mode"
                 description="Keep running when files in this folder change. For plugins you’re writing."
@@ -311,6 +326,39 @@ export function InstalledPluginDetails({
                 }
               />
             )}
+            <SettingsListFooter
+              actions={
+                <>
+                  {canManageFolder && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => {
+                        void run("open the plugin folder", () =>
+                          workspaceClient.reveal(plugin.origin),
+                        );
+                      }}
+                    >
+                      Show folder
+                    </Button>
+                  )}
+                  {removeButton}
+                </>
+              }
+            >
+              {canManageFolder &&
+                (plugin.development
+                  ? "Development mode is on for this folder. Changes run without another approval."
+                  : "ticketd stops this plugin when its files change, until you approve them.")}
+            </SettingsListFooter>
+          </>
+        }
+      />
+      {canUpdateOrRetry && stoppedConnectors.length > 1 && (
+        <SettingsSection title="Paused connectors">
+          <SettingsList>
             {stoppedConnectors.slice(1).map(({ connector, recovery }) => (
               <SettingsRow
                 key={connector.id}
@@ -335,50 +383,9 @@ export function InstalledPluginDetails({
                 }
               />
             ))}
-            {!plugin.bundle && (
-              <SettingsListFooter
-                actions={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => {
-                      void run("open the plugin folder", () =>
-                        workspaceClient.reveal(plugin.origin),
-                      );
-                    }}
-                  >
-                    Show folder
-                  </Button>
-                }
-              >
-                {plugin.development
-                  ? "Development mode is on for this folder. Changes run without another approval."
-                  : "ticketd stops this plugin when its files change, until you approve them."}
-              </SettingsListFooter>
-            )}
           </SettingsList>
         </SettingsSection>
       )}
-      <div className="mt-3 flex justify-end">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          onClick={(event) => {
-            opener.current = event.currentTarget;
-            void run("review the plugin removal", async () => {
-              setRemoval(
-                await pluginFoldersClient.previewRemoval(plugin.folder.name),
-              );
-            });
-          }}
-        >
-          {plugin.removal_pending ? "Finish removal…" : "Remove plugin…"}
-        </Button>
-      </div>
       {removal && (
         <PluginRemovalDialog
           plugin={plugin}
@@ -399,7 +406,11 @@ export function InstalledPluginDetails({
           returnFocus={opener}
           initialFocus="cancel"
           cancelRef={cancelReview}
-          size="md"
+          size="sm"
+          primaryIcon={
+            "update" in review &&
+            !reviewAgain && <DesktopIcon name="Check" size={14} />
+          }
           title={
             "update" in review
               ? `Approve changes to ${plugin.folder.display_name}?`

@@ -127,12 +127,16 @@ type FolderConnectResult = ValidatedWire<
 
 const connectorsSchema = lazySchema(() => z.array(connectorSchema));
 
+const toolKindSchema = lazySchema(() =>
+  z.enum(["read", "send", "change", "delete"]),
+);
+
 const toolSettingsSchema = lazySchema(() =>
   z.array(
     z.object({
       connector: z.string(),
       tool: z.string(),
-      kind: z.enum(["read", "send", "change", "delete"]),
+      kind: toolKindSchema,
       revision: z.uuid(),
       description: z.string(),
       choice: z.enum(["allow", "ask", "block"]),
@@ -153,6 +157,7 @@ const recentConnectorCallsSchema = z.array(
   z.object({
     id: z.uuid(),
     tool: z.string(),
+    kind: toolKindSchema,
     started_at: z.string(),
     chat_id: z.string(),
     chat_title: z.string(),

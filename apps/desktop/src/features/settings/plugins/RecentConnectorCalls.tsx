@@ -1,4 +1,6 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { Time } from "@/components/ui/time";
 import { useChatRequests } from "@/features/chats/use-chats";
 import {
   SettingsList,
@@ -7,26 +9,21 @@ import {
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { connectorOutcomeLabel } from "@/lib/api/connector-call";
 import type { PluginConnector } from "@/lib/api/plugins";
-import { relativeDateTime } from "@/lib/format";
 import { useRead } from "@/lib/workspace-reads";
 import { connectorActivityRead } from "./connector-reads";
-
-function actionLabel(tool: string) {
-  const words = tool.replaceAll("_", " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
+import { connectorToolKindIcons, connectorToolName } from "./connector-tools";
 
 export function RecentConnectorCalls({
-  connector,
+  connectorId,
 }: {
-  connector: PluginConnector;
+  connectorId: PluginConnector["id"];
 }) {
   const { requestChat } = useChatRequests();
   const {
     value: calls,
     failure,
     retry,
-  } = useRead(connectorActivityRead, connector.id);
+  } = useRead(connectorActivityRead, connectorId);
 
   return (
     <SettingsSection
@@ -45,37 +42,59 @@ export function RecentConnectorCalls({
         <p className="plugin-read-message">No recent calls</p>
       )}
       {calls && calls.length > 0 && (
-        <SettingsList role="list" aria-label="Recent calls">
-          {calls.map((call) => (
-            <SettingsRow
-              key={call.id}
-              role="listitem"
-              title={
-                <>
-                  {actionLabel(call.tool)} · {call.summary.target}
-                  {call.summary.outcome !== "made" &&
-                    ` · ${connectorOutcomeLabel(call.summary.outcome)}`}
-                </>
-              }
-              description={call.chat_title}
-              detail={
-                <time
-                  className="connector-call-time block"
-                  dateTime={call.started_at}
-                >
-                  {relativeDateTime(call.started_at)}
-                </time>
-              }
-              onOpen={() =>
-                requestChat({
-                  kind: "open",
-                  chatId: call.chat_id,
-                  retention: call.archived ? "archived" : "active",
-                })
-              }
-              openLabel={`Open Chat ${call.chat_title}`}
-            />
-          ))}
+        <SettingsList
+          className="connector-calls"
+          role="list"
+          aria-label="Recent calls"
+        >
+          {calls.map((call) => {
+            const openChat = () =>
+              requestChat({
+                kind: "open",
+                chatId: call.chat_id,
+                retention: call.archived ? "archived" : "active",
+              });
+            return (
+              <SettingsRow
+                key={call.id}
+                className="connector-call-row"
+                role="listitem"
+                tight
+                leading={
+                  <DesktopIcon
+                    name={connectorToolKindIcons[call.kind]}
+                    tone="muted"
+                  />
+                }
+                title={
+                  <>
+                    {connectorToolName(call.tool)} · {call.summary.target}
+                    {call.summary.outcome !== "made" && (
+                      <>
+                        {" "}
+                        <span className="connector-call-outcome">
+                          {connectorOutcomeLabel(call.summary.outcome)}
+                        </span>
+                      </>
+                    )}
+                  </>
+                }
+                detail={<Time value={call.started_at} />}
+                onOpen={openChat}
+                openControl={
+                  <button
+                    type="button"
+                    className="connector-call-chat settings-link"
+                    aria-label={`Open Chat ${call.chat_title}`}
+                    onClick={openChat}
+                  >
+                    <DesktopIcon name="MessageSquare" size={14} />
+                    <span>{call.chat_title}</span>
+                  </button>
+                }
+              />
+            );
+          })}
         </SettingsList>
       )}
     </SettingsSection>

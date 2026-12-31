@@ -11,7 +11,7 @@ import {
   type InstalledPlugin,
   type PluginRemoval,
 } from "@/lib/api/plugin-folders";
-import { Disclosure } from "./ConnectorDialog";
+import { Disclosure } from "./ConnectionDisclosure";
 
 export function PluginRemovalDialog({
   plugin,
@@ -94,7 +94,7 @@ export function PluginRemovalDialog({
       onSubmit={() => void submit()}
       error={failure && <FailureAlert size="compact" failure={failure} />}
     >
-      <ul className="plugins-consent" role="list">
+      <ul className="plugins-consent plugin-removal-consent" role="list">
         <Disclosure
           icon="KeyRound"
           heading="Its sign-ins, your choices and its own data are deleted"

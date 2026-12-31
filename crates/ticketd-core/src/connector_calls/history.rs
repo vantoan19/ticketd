@@ -5,7 +5,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::ConnectorApproval;
-use crate::{Error, Workspace, format::named::Migration};
+use crate::{Error, Workspace, connector_setup::ToolKind, format::named::Migration};
 
 pub(super) const MIGRATION: Migration = Migration {
     id: "connectors.receipts",
@@ -47,6 +47,7 @@ pub struct ConnectorCallSummary {
 pub struct RecentConnectorCall {
     pub id: String,
     pub tool: String,
+    pub kind: ToolKind,
     pub started_at: String,
     pub chat_id: String,
     pub chat_title: String,
@@ -128,7 +129,7 @@ impl Workspace {
     ) -> Result<Vec<RecentConnectorCall>, Error> {
         let mut query = self.connection.prepare_cached(&format!(
             "SELECT {SUMMARY}, calls.id, calls.tool, calls.started_at,
-                chat.id, coalesce(chat.title, 'Untitled Chat'), chat.archived
+                chat.id, coalesce(chat.title, 'Untitled Chat'), chat.archived, calls.kind
              FROM connector_calls AS calls {APPROVAL}
              JOIN chats AS chat ON chat.id = calls.chat_id
              WHERE calls.connector = ?1 AND calls.ended_at IS NOT NULL AND NOT chat.trashed
@@ -140,6 +141,13 @@ impl Workspace {
                     summary: summary(row)?,
                     id: row.get(6)?,
                     tool: row.get(7)?,
+                    kind: match row.get_ref(12)?.as_str()? {
+                        "read" => ToolKind::Read,
+                        "send" => ToolKind::Send,
+                        "change" => ToolKind::Change,
+                        "delete" => ToolKind::Delete,
+                        _ => return Err(rusqlite::Error::InvalidQuery),
+                    },
                     started_at: row.get(8)?,
                     chat_id: row.get(9)?,
                     chat_title: row.get(10)?,

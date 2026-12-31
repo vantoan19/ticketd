@@ -3,6 +3,7 @@ import { StatusLabel } from "@/components/ui/status-label";
 import type { StatusDotTone } from "@/components/ui/status-dot";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconTile } from "@/components/ui/icon-tile";
 import {
   SettingsList,
   SettingsRow,
@@ -43,6 +44,7 @@ export function PluginFolderContents({
   componentLinks,
   bundleAction,
   allowBundleReplacement = true,
+  controls,
 }: {
   folder: PluginFolder;
   origin: string;
@@ -52,12 +54,13 @@ export function PluginFolderContents({
   stopped?: boolean;
   bundleAction?: ReactNode;
   allowBundleReplacement?: boolean;
+  controls?: ReactNode;
   componentLinks?: (server: PluginFolderServer) => PluginComponentLinks;
 }) {
   const programs = folder.servers.flatMap(({ program }) => program ?? []);
   return (
     <div
-      className="grid min-w-0 gap-4"
+      className="plugin-folder-contents"
       data-folder-review={review || undefined}
     >
       {review && (
@@ -76,12 +79,13 @@ export function PluginFolderContents({
               </dl>
             </div>
           ) : (
-            <p className="text-muted-foreground">{pluginByline(folder)}</p>
+            <PluginReviewIdentity plugin={folder} />
           )}
           {programs.length ? (
-            <PluginProgramWarning programs={programs} />
+            <PluginProgramWarning programs={programs} review />
           ) : (
-            <Alert role="note">
+            <Alert role="note" presentation="callout" data-folder-notice>
+              <DesktopIcon name="ShieldCheck" size={16} />
               <AlertDescription>
                 No plugin code runs on this computer. Agents reach the service’s
                 server through ticketd.
@@ -99,6 +103,7 @@ export function PluginFolderContents({
             <ServerContents
               key={server.name}
               server={server}
+              review={review}
               stopped={stopped}
               links={componentLinks?.(server)}
             />
@@ -109,34 +114,46 @@ export function PluginFolderContents({
         <SettingsSection title="Left out">
           <SettingsList>
             {folder.warnings.map((warning, index) => (
-              <SettingsRow key={index} title={warning} />
+              <SettingsRow
+                key={index}
+                leading={
+                  <SettingsRowTile>
+                    <DesktopIcon name="Ban" />
+                  </SettingsRowTile>
+                }
+                title={warning}
+              />
             ))}
           </SettingsList>
         </SettingsSection>
       )}
-      <SettingsSection title="On this computer">
+      <SettingsSection
+        title={!review && programs.length > 0 ? "Program" : "On this computer"}
+      >
         <SettingsList>
-          {folder.servers.map((server) => (
-            <ServerFacts
-              key={server.name}
-              server={server}
-              review={review}
-              showConnection={
-                !update?.servers.some(
-                  (change) => change.name === server.name && change.reconnect,
-                )
+          <dl className="plugin-folder-facts">
+            {folder.servers.map((server) => (
+              <ServerFacts
+                key={server.name}
+                server={server}
+                review={review}
+                labelServer={folder.servers.length > 1}
+                showConnection={
+                  !update?.servers.some(
+                    (change) => change.name === server.name && change.reconnect,
+                  )
+                }
+              />
+            ))}
+            <PluginFact
+              label={
+                bundle
+                  ? review
+                    ? "Plugin bundle"
+                    : "Installed from"
+                  : "Source folder"
               }
-            />
-          ))}
-          <SettingsRow
-            title={
-              bundle
-                ? review
-                  ? "Plugin bundle"
-                  : "Installed from"
-                : "Source folder"
-            }
-            description={
+            >
               <div className="grid gap-1">
                 <CodeText>{origin}</CodeText>
                 {bundle && (review || allowBundleReplacement) && (
@@ -148,10 +165,40 @@ export function PluginFolderContents({
                 )}
                 {bundleAction && <div className="mt-1">{bundleAction}</div>}
               </div>
-            }
-          />
+            </PluginFact>
+          </dl>
+          {controls}
         </SettingsList>
       </SettingsSection>
+    </div>
+  );
+}
+
+function PluginReviewIdentity({ plugin }: { plugin: PluginIdentity }) {
+  return (
+    <div className="plugin-folder-identity">
+      <IconTile>
+        <DesktopIcon name="Plug" size={20} />
+      </IconTile>
+      <div className="min-w-0 wrap-anywhere">
+        <p className="font-medium">{plugin.display_name}</p>
+        <p className="text-muted-foreground">{pluginByline(plugin)}</p>
+      </div>
+    </div>
+  );
+}
+
+function PluginFact({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="plugin-folder-fact">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 wrap-anywhere">{children}</dd>
     </div>
   );
 }
@@ -176,11 +223,21 @@ function Identity({
 
 export function PluginProgramWarning({
   programs,
+  review = false,
 }: {
   programs: PluginProgram[];
+  review?: boolean;
 }) {
   return (
-    <Alert tone="attention" role="note">
+    <Alert
+      tone="attention"
+      role="note"
+      {...(review && {
+        presentation: "callout",
+        "data-folder-notice": true,
+      })}
+    >
+      {review && <DesktopIcon name="TriangleAlert" size={16} />}
       <AlertDescription>
         This plugin runs a program on this computer as you, with access to your
         files and the network. If this program uses a key, an agent that runs
@@ -194,10 +251,12 @@ export function PluginProgramWarning({
 
 function ServerContents({
   server,
+  review,
   stopped,
   links,
 }: {
   server: PluginFolderServer;
+  review: boolean;
   stopped: boolean;
   links: PluginComponentLinks | undefined;
 }) {
@@ -207,26 +266,30 @@ function ServerContents({
   return (
     <>
       <SettingsRow
+        className="plugin-component-row"
+        variant={review ? "top" : "center"}
         title={connector?.name ?? server.name}
+        leading={
+          <SettingsRowTile>
+            <DesktopIcon name="Plug" />
+          </SettingsRowTile>
+        }
         trailing={
-          connector ? (
+          review ? (
+            <span className="text-muted-foreground">Connector</span>
+          ) : connector ? (
             <StatusLabel tone={connector.tone}>{connector.status}</StatusLabel>
           ) : (
             status
           )
         }
         {...(connector && {
-          leading: (
-            <SettingsRowTile>
-              <DesktopIcon name="Plug" />
-            </SettingsRowTile>
-          ),
           openLabel: `Open ${connector.name}`,
           onOpen: connector.onOpen,
         })}
         description={
           <div className="grid gap-1">
-            <span>Connector</span>
+            {!review && <span>Connector</span>}
             {tools.length === 0 ? (
               <span>The connector provides its own list of tools.</span>
             ) : (
@@ -249,25 +312,31 @@ function ServerContents({
       />
       {server.tickets && (
         <SettingsRow
+          className="plugin-component-row"
+          variant={review ? "top" : "center"}
           title={source?.name ?? server.tickets.place}
+          leading={
+            <SettingsRowTile>
+              <DesktopIcon name="CircleDot" />
+            </SettingsRowTile>
+          }
           description={
-            source?.description
-              ? `Ticket source · ${source.description}`
-              : "Ticket source"
+            review
+              ? "New tickets come from this source."
+              : source?.description
+                ? `Ticket source · ${source.description}`
+                : "Ticket source"
           }
           trailing={
-            source ? (
+            review ? (
+              <span className="text-muted-foreground">Ticket source</span>
+            ) : source ? (
               <StatusLabel tone={source.tone}>{source.status}</StatusLabel>
             ) : (
               status
             )
           }
           {...(source && {
-            leading: (
-              <SettingsRowTile>
-                <DesktopIcon name="CircleDot" />
-              </SettingsRowTile>
-            ),
             openLabel: `Open ${source.name} in Ticket sources`,
             onOpen: source.onOpen,
           })}
@@ -280,66 +349,60 @@ function ServerContents({
 function ServerFacts({
   server,
   review,
+  labelServer,
   showConnection,
 }: {
   server: PluginFolderServer;
   review: boolean;
+  labelServer: boolean;
   showConnection: boolean;
 }) {
   const { address, hosts, program } = server;
   const destinations = [address, ...hosts].filter((host): host is string =>
     Boolean(host),
   );
+  const suffix = labelServer ? ` · ${server.name}` : "";
   return (
     <>
       {program && (
         <>
-          <SettingsRow
-            title={`Runs · ${server.name}`}
-            description={<CodeText>{programCommand(program)}</CodeText>}
-          />
-          <SettingsRow
-            title="Working folder"
-            description={
-              <div className="grid gap-1">
-                {review && (
-                  <span>
-                    {program.cwd?.startsWith("${PLUGIN_DATA}")
-                      ? "In the plugin’s data folder"
-                      : "In ticketd’s approved copy"}
-                  </span>
-                )}
-                <CodeText>{program.cwd ?? "./"}</CodeText>
-              </div>
-            }
-          />
+          <PluginFact label={`Runs${suffix}`}>
+            <CodeText>{programCommand(program)}</CodeText>
+          </PluginFact>
+          <PluginFact label="Working folder">
+            <div className="grid gap-1">
+              {review && (
+                <span>
+                  {program.cwd?.startsWith("${PLUGIN_DATA}")
+                    ? "In the plugin’s data folder"
+                    : "In ticketd’s approved copy"}
+                </span>
+              )}
+              <CodeText>{program.cwd ?? "./"}</CodeText>
+            </div>
+          </PluginFact>
           {program.downloads_code && (
-            <SettingsRow
-              title="Downloads"
-              description="May download code when it starts."
-            />
+            <PluginFact label="Downloads">
+              May download code when it starts.
+            </PluginFact>
           )}
         </>
       )}
       {showConnection && review && server.sign_in_fields.length > 0 && (
-        <SettingsRow
-          title={`Sign-in fields · ${server.name}`}
-          description={<SignInFields server={server} />}
-        />
+        <PluginFact label={`Sign-in fields${suffix}`}>
+          <SignInFields server={server} />
+        </PluginFact>
       )}
       {showConnection && destinations.length > 0 && (
-        <SettingsRow
-          title={`Connects to · ${server.name}`}
-          description={
-            <ul role="list" className="m-0 grid list-none gap-1 p-0">
-              {destinations.map((host) => (
-                <li key={host}>
-                  <CodeText>{host}</CodeText>
-                </li>
-              ))}
-            </ul>
-          }
-        />
+        <PluginFact label={`Connects to${suffix}`}>
+          <ul role="list" className="m-0 grid list-none gap-1 p-0">
+            {destinations.map((host) => (
+              <li key={host}>
+                <CodeText>{host}</CodeText>
+              </li>
+            ))}
+          </ul>
+        </PluginFact>
       )}
     </>
   );
@@ -384,9 +447,10 @@ export function PluginChanges({
   const { changed_files: changed, servers } = changes;
   const programs = servers.flatMap(({ command }) => command?.after ?? []);
   return (
-    <div className="grid min-w-0 gap-4" data-folder-review>
+    <div className="plugin-folder-contents" data-folder-review>
+      {installedFolder && <PluginReviewIdentity plugin={folder} />}
       {showWarning && programs.length > 0 && (
-        <PluginProgramWarning programs={programs} />
+        <PluginProgramWarning programs={programs} review />
       )}
       <SettingsSection title="What changed">
         <SettingsList>
@@ -402,6 +466,12 @@ export function PluginChanges({
             return (
               <SettingsRow
                 key={server.name}
+                leading={
+                  <SettingsRowTile>
+                    <DesktopIcon name="Plug" />
+                  </SettingsRowTile>
+                }
+                variant="top"
                 title={
                   candidate && folder.servers.length === 1
                     ? folder.display_name
@@ -463,6 +533,11 @@ export function PluginChanges({
             );
           })}
           <SettingsRow
+            leading={
+              <SettingsRowTile>
+                <DesktopIcon name="FileText" />
+              </SettingsRowTile>
+            }
             title={`${changed} ${changed === 1 ? "file" : "files"} changed`}
           />
         </SettingsList>

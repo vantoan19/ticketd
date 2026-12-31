@@ -173,7 +173,47 @@
 }
 .auto-agent-connectors {
   --set-inset: 12px;
-  --set-row: 10px;
+  --set-row: 8px;
+}
+.auto-agent-connector-header {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.auto-agent-connector-summary {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-inline-size: 0;
+}
+.auto-agent-connector-summary > .auto-agent-hint {
+  overflow-wrap: anywhere;
+}
+.auto-agent-connector-header > .ui-button {
+  min-inline-size: 0;
+  max-inline-size: 50%;
+  margin-inline-start: auto;
+}
+.auto-agent-connector-name {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.auto-agent-connector-name > svg {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-block-start: calc((1lh - 16px) / 2);
+}
+@container auto-agent (width > 560px) {
+  .auto-agent-connectors .settings-list-row-main {
+    display: grid;
+    grid-template-columns: 152px minmax(0, 1fr);
+    align-items: baseline;
+    gap: 4px 12px;
+  }
 }
 @container auto-agent (max-width: 420px) {
   .auto-agent-connectors .settings-list-row:has(.ui-button) {

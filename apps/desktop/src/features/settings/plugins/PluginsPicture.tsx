@@ -1,29 +1,30 @@
-import { DesktopIcon } from "@/components/ui/desktop-icon";
+import type { CSSProperties } from "react";
 import { IconTile } from "@/components/ui/icon-tile";
+import { DrawnPath } from "@/components/ui/motion";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
-import { MapLink, type MapLinkState } from "@/features/settings/pictures";
 import { Plug } from "@/features/settings/icons";
+import atlassianMark from "./atlassian-mark.svg";
+import linearMark from "./linear-mark.svg";
 import "./plugins.css";
 
-export function LinearMark() {
+function ServiceBrandMark({ src }: { src: string }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      width="18"
-      height="18"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <path d="M2.1 14.5l7.4 7.4a10.1 10.1 0 0 1-7.4-7.4Zm-.4-4.2 12 12c-.8.1-1.6.2-2.3.1L1.6 12.6c-.1-.7 0-1.5.1-2.3Zm.9-2.8 13.9 13.9c-.5.3-1 .5-1.6.7L1.9 9.1c.2-.6.4-1.1.7-1.6ZM12 1.6a10.4 10.4 0 0 1 5.6 19.2L3.2 6.4A10.4 10.4 0 0 1 12 1.6Z" />
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <image href={src} width="24" height="24" />
     </svg>
   );
+}
+
+export function LinearMark() {
+  return <ServiceBrandMark src={linearMark} />;
 }
 
 function NotionMark() {
   return (
     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
       <path
+        className="plugins-notion-face"
         fill="var(--card)"
         d="m2.6 2.9 14.7-1.2 4.9 3.4.4 17.2-15.8 1-3.9-5z"
       />
@@ -37,46 +38,49 @@ function NotionMark() {
 
 export function PluginsPicture() {
   return (
-    <div className="settings-list">
-      <div
-        className="pic-hero"
-        data-testid="plugins-picture"
-        aria-hidden="true"
-      >
-        <span className="chain-node">
-          <span className="chain-marks">
-            <HarnessMark
-              harness="claude-code"
-              markId="claude-code"
-              name="Claude Code"
-              decorative
-            />
-            <HarnessMark
-              harness="codex"
-              markId="codex"
-              name="Codex"
-              decorative
-            />
-          </span>
-          <small>Chat apps</small>
-        </span>
-        <MapLink state="on" />
-        <span className="chain-node">
-          <span className="chain-tile">
-            <span className="plugins-picture-mark" />
-          </span>
-          <small>ticketd</small>
-        </span>
-        <MapLink state="off" />
-        <span className="chain-node">
-          <span className="chain-marks">
-            <GithubMark />
-            <LinearMark />
-          </span>
-          <small>Services</small>
-        </span>
-      </div>
+    <div
+      className="plugin-directory-picture"
+      data-testid="plugins-picture"
+      role="img"
+      aria-label="Chat apps like Claude Code and Codex use ticketd to reach services like Jira and Linear."
+    >
+      <span className="plugin-directory-picture-group" aria-hidden="true">
+        <IconTile>
+          <HarnessMark
+            harness="claude-code"
+            markId="claude-code"
+            name="Claude Code"
+            decorative
+          />
+        </IconTile>
+        <IconTile>
+          <HarnessMark harness="codex" markId="codex" name="Codex" decorative />
+        </IconTile>
+      </span>
+      <PluginPictureDots />
+      <IconTile>
+        <span className="plugins-picture-mark" />
+      </IconTile>
+      <PluginPictureDots />
+      <span className="plugin-directory-picture-group" aria-hidden="true">
+        <IconTile>
+          <ConnectorMark id="atlassian" />
+        </IconTile>
+        <IconTile>
+          <ConnectorMark id="linear" />
+        </IconTile>
+      </span>
     </div>
+  );
+}
+
+function PluginPictureDots() {
+  return (
+    <span className="plugin-directory-picture-dots" aria-hidden="true">
+      {Array.from({ length: 5 }, (_, index) => (
+        <span key={index} />
+      ))}
+    </span>
   );
 }
 
@@ -85,26 +89,52 @@ export function ConnectorConnectionMarks({
   state,
 }: {
   connectorId: string;
-  state: MapLinkState;
+  state: "off" | "out" | "on" | "broken";
 }) {
   return (
     <div
       className="plugins-connection-marks"
       data-testid="connector-connection-marks"
+      data-state={state}
       aria-hidden="true"
     >
-      <IconTile>
+      <span className="plugins-connection-marks-tile">
         <span className="plugins-picture-mark" />
-      </IconTile>
-      <MapLink
-        state={state}
-        badge={
-          state === "on" ? <DesktopIcon name="Check" size={14} /> : undefined
-        }
-      />
-      <IconTile>
+      </span>
+      <span className="plugins-connection-marks-link">
+        {Array.from({ length: 7 }, (_, index) => (
+          <span
+            key={index}
+            className="plugins-connection-marks-dot"
+            style={{ "--enter-step": index } as CSSProperties}
+          />
+        ))}
+        {(state === "on" || state === "broken") && (
+          <svg
+            key={state}
+            className="plugins-connection-marks-result"
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <DrawnPath
+              d={
+                state === "on"
+                  ? "M2.5 8.5 6.2 12.2 13.5 4.5"
+                  : "M4 4l8 8M12 4l-8 8"
+              }
+            />
+          </svg>
+        )}
+      </span>
+      <span className="plugins-connection-marks-tile">
         <ConnectorMark id={connectorId} />
-      </IconTile>
+      </span>
     </div>
   );
 }
@@ -113,20 +143,6 @@ export function ConnectorMark({ id }: { id: string }) {
   if (id === "github") return <GithubMark />;
   if (id === "linear") return <LinearMark />;
   if (id === "notion") return <NotionMark />;
-  if (id === "atlassian") return <AtlassianMark />;
+  if (id === "atlassian") return <ServiceBrandMark src={atlassianMark} />;
   return <Plug size={18} />;
-}
-
-function AtlassianMark() {
-  return (
-    <svg
-      viewBox="-1.5 -1.5 27 27"
-      width="18"
-      height="18"
-      fill="var(--color-status-unread)"
-      aria-hidden="true"
-    >
-      <path d="M7.12 11.084a.683.683 0 00-1.16.126L.075 22.974a.703.703 0 00.63 1.018h8.19a.678.678 0 00.628-.388l1.772-3.658a.722.722 0 00.003-.624c-.92-1.902-2.224-5.547-4.178-8.238ZM11.434.386a15.515 15.515 0 00-.906 15.317l3.95 7.9a.703.703 0 00.628.388h8.19a.703.703 0 00.628-1.017L12.63.38a.664.664 0 00-1.196.006Z" />
-    </svg>
-  );
 }

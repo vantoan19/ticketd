@@ -1,5 +1,6 @@
 import { useId, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -30,6 +31,7 @@ import {
 
 import { fillRead, useRead, useWrote } from "@/lib/workspace-reads";
 import { connectorToolsRead } from "./connector-reads";
+import { connectorToolKindIcons, connectorToolName } from "./connector-tools";
 
 type Kind = ConnectorToolSetting["kind"];
 type Choice = ConnectorToolSetting["choice"];
@@ -169,11 +171,6 @@ function labelsFor(kind: Kind) {
   );
 }
 
-function toolName(tool: string) {
-  const title = tool.replaceAll("_", " ");
-  return title.charAt(0).toUpperCase() + title.slice(1);
-}
-
 function displaySetting(tool: ConnectorToolSetting, pending: PendingChoice[]) {
   let choice = tool.choice;
   let reviewed = !tool.review;
@@ -199,7 +196,25 @@ function groupChoice(choices: Choice[]) {
     : "mixed";
 }
 
-function summarize(tools: ConnectorToolSetting[], saving: boolean) {
+function summarize(
+  tools: ReturnType<typeof displaySetting>[],
+  saving: boolean,
+) {
+  const reads = tools.filter((tool) => tool.kind === "read");
+  const changes = tools.filter((tool) => tool.kind !== "read");
+  if (
+    !saving &&
+    reads.length > 0 &&
+    changes.length > 0 &&
+    reads.every((tool) => tool.selection === "allow") &&
+    changes.every((tool) => tool.selection === "ask")
+  ) {
+    const activity = new Intl.ListFormat("en", { type: "disjunction" }).format([
+      ...new Set(changes.map((tool) => kinds[tool.kind].toLowerCase())),
+    ]);
+    return `In your Chats, agents read without asking and ask before they ${activity} anything.`;
+  }
+
   const allowed = tools.filter((tool) => tool.choice === "allow").length;
   const asks = tools.filter((tool) => tool.choice === "ask").length;
   const blocked = tools.length - allowed - asks;
@@ -284,8 +299,7 @@ export function ConnectorPermissions({
         >
           {(Object.keys(kinds) as Kind[]).map((kind) => {
             const group = tools.filter((tool) => tool.kind === kind);
-            const first = group[0];
-            if (!first) return null;
+            if (group.length === 0) return null;
             const displayedGroup = displayed.filter(
               (tool) => tool.kind === kind,
             );
@@ -300,6 +314,33 @@ export function ConnectorPermissions({
               "Mixed";
             const expanded = openKind === kind;
             const groupId = `${prefix}-${kind}`;
+            const newCount = displayedGroup.filter(
+              (tool) => tool.review === "new" && tool.selection === "",
+            ).length;
+            const useReviewedDescriptions =
+              !expanded &&
+              (connectorId === "linear" ||
+                connectorId === "notion" ||
+                connectorId === "atlassian");
+            const shortNames = group.map((tool) => {
+              const description =
+                useReviewedDescriptions &&
+                !tool.review &&
+                tool.connector === connectorId
+                  ? tool.description.trim()
+                  : "";
+              return description && description.length <= 32
+                ? description
+                : connectorToolName(tool.tool);
+            });
+            const toolCount = `${group.length} tools`;
+            const groupDescription =
+              group.length === 1 ||
+              (!expanded &&
+                group.length <= 5 &&
+                shortNames.every((name) => name.length <= 32))
+                ? new Intl.ListFormat("en").format(shortNames)
+                : toolCount;
             return (
               <div
                 key={kind}
@@ -320,16 +361,33 @@ export function ConnectorPermissions({
                         toggleGroup(kind, event.currentTarget)
                       }
                     >
-                      <DesktopIcon name="ChevronRight" />
-                      <span>{kinds[kind]}</span>
+                      <DesktopIcon
+                        name={connectorToolKindIcons[kind]}
+                        size={18}
+                        tone="muted"
+                      />
+                      <span className="connector-tool-toggle-title">
+                        {kinds[kind]}
+                        <DesktopIcon
+                          name="ChevronDown"
+                          size={14}
+                          tone="muted"
+                        />
+                        {newCount > 0 && (
+                          <Badge size="sm" variant="filled" aria-hidden="true">
+                            {newCount} new
+                          </Badge>
+                        )}
+                      </span>
                       <span
                         className="settings-list-row-description"
                         id={`${groupId}-count`}
                         aria-hidden="true"
                       >
-                        {group.length === 1
-                          ? toolName(first.tool)
-                          : `${group.length} tools`}
+                        <CrossfadeText>{groupDescription}</CrossfadeText>
+                        {newCount > 0 && (
+                          <span className="sr-only">. {newCount} new</span>
+                        )}
                       </span>
                     </button>
                   }
@@ -340,7 +398,7 @@ export function ConnectorPermissions({
                           type="button"
                           variant="outline"
                           size="sm"
-                          data-connector-group-choice=""
+                          data-connector-group-choice={selection}
                           aria-label={`Choose for ${kinds[kind]} tools`}
                           aria-describedby={`${groupId}-choice`}
                           ref={(button) => {
@@ -359,10 +417,17 @@ export function ConnectorPermissions({
                               : "Pending choice"}
                             : {choiceLabel}
                           </span>
-                          <DesktopIcon name="ChevronDown" />
+                          <DesktopIcon
+                            name="ChevronDown"
+                            size={14}
+                            tone="muted"
+                          />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
+                      <DropdownMenuContent
+                        align="end"
+                        data-connector-choice-menu=""
+                      >
                         <DropdownMenuRadioGroup value={selection}>
                           {labelsFor(kind).map(({ value, label }) => (
                             <DropdownMenuRadioItem
@@ -402,7 +467,21 @@ export function ConnectorPermissions({
                       key={tool.tool}
                       className="connector-tool-row"
                       tight
-                      title={toolName(tool.tool)}
+                      title={
+                        <>
+                          {connectorToolName(tool.tool)}
+                          {tool.review === "new" &&
+                            displayedGroup[index]?.selection === "" && (
+                              <Badge
+                                size="sm"
+                                variant="filled"
+                                className="ms-2"
+                              >
+                                New
+                              </Badge>
+                            )}
+                        </>
+                      }
                       description={
                         tool.review
                           ? `${tool.review === "new" ? "New tool" : "Tool changed"}. Blocked until you choose.`
@@ -416,7 +495,7 @@ export function ConnectorPermissions({
                             displayedGroup[index]?.selection ??
                             (tool.review ? "" : tool.choice)
                           }
-                          aria-label={toolName(tool.tool)}
+                          aria-label={connectorToolName(tool.tool)}
                           options={labelsFor(kind)}
                           onValueChange={(choice) => {
                             if (choice) choose(kind, choice, tool);
@@ -430,8 +509,8 @@ export function ConnectorPermissions({
             );
           })}
           <SettingsListFooter>
-            Ask shows the exact input before the tool runs. Changes to these
-            settings apply on this computer.
+            Ask shows the exact input first. Choices apply on this computer.
+            Each Automation agent has its own list.
           </SettingsListFooter>
         </SettingsList>
       )}

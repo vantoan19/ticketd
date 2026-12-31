@@ -266,7 +266,7 @@ export function PluginFolderDialog({
       }}
       {...(returnFocus && { returnFocus })}
       initialFocus="cancel"
-      size="md"
+      size="sm"
       title={
         folder
           ? update
@@ -292,11 +292,18 @@ export function PluginFolderDialog({
               : "Add plugin"
           : null
       }
+      primaryIcon={
+        folder &&
+        !reviewAgain && (
+          <DesktopIcon name={update ? "Check" : "Plug"} size={14} />
+        )
+      }
       blockedReason={null}
       footerLeading={
         folder && (
           <Button
             ref={chooser}
+            data-folder-review-choice
             type="button"
             variant="ghost"
             size="sm"

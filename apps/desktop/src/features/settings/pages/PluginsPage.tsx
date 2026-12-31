@@ -520,12 +520,13 @@ export function PluginsPage({
         hidden={Boolean(detail || pluginDetail)}
       >
         {showFilters && (
-          <div className="plugin-directory-filter flex flex-wrap items-center gap-2">
+          <div className="plugin-directory-filter">
             <SearchInput
               aria-label="Search connectors and plugins"
               placeholder="Search connectors and plugins…"
               value={query}
               onValueChange={setQuery}
+              variant="filled"
               fill
             />
             <SegmentedControl
@@ -559,16 +560,18 @@ export function PluginsPage({
             action={
               <Button
                 type="button"
-                size="sm"
+                size="compact"
+                variant="outline"
                 onClick={(event) => addFolder(event.currentTarget, undefined)}
               >
-                Add plugin
+                <DesktopIcon name="Plus" /> Add plugin
               </Button>
             }
           />
         )}
         {showConnectors ? (
           <SettingsSection
+            className="plugin-directory-section"
             title="Connectors"
             caption="Services your agents can use. One sign-in works for every agent."
           >
@@ -607,6 +610,7 @@ export function PluginsPage({
         ) : null}
         {showFolders ? (
           <SettingsSection
+            className="plugin-directory-section"
             title="Your plugins"
             caption="Packages that bring connectors and ticket sources."
             actions={
@@ -902,7 +906,6 @@ function ConnectorRow({
           <IconButton
             ref={actionButton}
             label={github ? "Open in Source Control" : `Open ${connector.name}`}
-            variant="secondary"
             onClick={openFromAction}
           >
             <DesktopIcon name="ArrowUpRight" />
@@ -1133,12 +1136,12 @@ function InstalledPluginRow({
               return (
                 <Fragment key={name}>
                   <span>
-                    <DesktopIcon name="Plug" size={14} />
+                    <DesktopIcon name="Plug" />
                     {plugin.connectors?.[name]?.name ?? name}
                   </span>
                   {tickets && (
                     <span>
-                      <DesktopIcon name="CircleDot" size={14} />
+                      <DesktopIcon name="CircleDot" />
                       {tickets.place}
                     </span>
                   )}

@@ -94,8 +94,7 @@ const notion = {
   name: "Notion",
   description: "Pages, databases, and comments.",
   host: "mcp.notion.com",
-  opens:
-    "Everything you can open in one Notion workspace, including your private pages.",
+  opens: "In the workspace you pick, private pages too.",
   reads:
     "Agents can search Notion and read its pages, databases, and comments.",
   asks: "Agents ask before creating or changing a page or adding a comment.",
@@ -579,15 +578,14 @@ test("a refused key leaves Linear disconnected without exposing the key, and a v
     await screen.findByRole("button", { name: "Connect Linear" }),
   );
   const dialog = within(screen.getByRole("dialog", { name: "Connect Linear" }));
-  const disclosures = dialog.getAllByRole("listitem").slice(0, 4);
+  expect(dialog.getByText(/Agents read whatever the key opens/)).toBeTruthy();
   expect(
-    disclosures.map((item) => item.querySelector("strong")?.textContent),
-  ).toEqual([
-    "What your key opens",
-    "Agents can read",
-    "Agents ask first",
-    "Where the key stays",
-  ]);
+    dialog.getByText(/ask before they change anything or publish a ticket/),
+  ).toBeTruthy();
+  expect(dialog.getByText(/keychain/)).toBeTruthy();
+  expect(dialog.getAllByRole("listitem")).toHaveLength(2);
+  expect(dialog.getByRole("button", { name: "Use your browser" })).toBeTruthy();
+  expect(dialog.getByPlaceholderText("lin_api_…")).toBeTruthy();
 
   const keyField = dialog.getByLabelText(
     "Paste the key here",
@@ -598,10 +596,7 @@ test("a refused key leaves Linear disconnected without exposing the key, and a v
 
   expect(await dialog.findByText("Linear refused this key.")).toBeTruthy();
   expect(
-    screen
-      .getByRole("dialog")
-      .querySelector(".map-link")
-      ?.getAttribute("data-state"),
+    dialog.getByTestId("connector-connection-marks").getAttribute("data-state"),
   ).toBe("broken");
   expect(keyField.value).toBe("");
   fireEvent.click(dialog.getByRole("button", { name: "Details" }));
@@ -814,7 +809,7 @@ test("browser sign-in discloses the discovered host, can open again, and ends in
   const success = within(
     await screen.findByRole("dialog", { name: "Connected to Linear" }),
   );
-  fireEvent.click(success.getByRole("button", { name: "Close" }));
+  fireEvent.click(success.getByText("Close"));
   expect(await screen.findByText("Browser", { exact: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Disconnect…" }));
   const confirm = within(
@@ -857,7 +852,7 @@ test.each(["succeeds", "fails"])(
       const success = await screen.findByRole("dialog", {
         name: "Connected to Linear",
       });
-      closeLinear = within(success).getByRole("button", { name: "Close" });
+      closeLinear = within(success).getByText("Close");
     } else {
       result.reject({
         code: "browser_sign_in_denied",
@@ -889,7 +884,7 @@ test.each(["succeeds", "fails"])(
       screen.getByRole("dialog", { name: "Connect Notion" }),
     );
     expect(document.activeElement).toBe(
-      dialog.getByRole("button", { name: "Use your browser" }),
+      dialog.getByRole("button", { name: "Continue in browser" }),
     );
     expect(dialog.queryByRole("alert")).toBeNull();
     expect(invoke).not.toHaveBeenCalledWith(
@@ -953,7 +948,7 @@ test("opening connected Notion during Linear's exit keeps Notion details selecte
 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    fireEvent.click(within(success).getByRole("button", { name: "Close" }));
+    fireEvent.click(within(success).getByText("Close"));
     fireEvent.click(openNotion);
     await act(async () => {
       await vi.runOnlyPendingTimersAsync();
@@ -995,21 +990,25 @@ test("Notion shows browser consent and the verified workspace without offering a
   const initial = within(
     screen.getByRole("dialog", { name: "Connect Notion" }),
   );
-  expect(initial.getByText(/including your private pages/)).toBeTruthy();
-  expect(initial.getByText("Where the sign-in stays")).toBeTruthy();
+  expect(initial.getByText(/private pages too/)).toBeTruthy();
+  expect(initial.getByText("The sign-in stays on this computer")).toBeTruthy();
   expect(initial.queryByLabelText("Paste the key here")).toBeNull();
-  fireEvent.click(initial.getByRole("button", { name: "Use your browser" }));
+  fireEvent.click(initial.getByRole("button", { name: "Continue in browser" }));
 
   expect(await screen.findByText(browserAttempt.host)).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("prepare_plugin_connector_browser", {
     connectorId: "notion",
   });
   expect(screen.queryByRole("button", { name: "Use an API key" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
   const success = within(
     await screen.findByRole("dialog", { name: "Connected to Notion" }),
   );
-  fireEvent.click(success.getByRole("button", { name: "Close" }));
+  expect(
+    success.getByText("Sample Notion Workspace · Sample Person"),
+  ).toBeTruthy();
+  expect(success.getAllByRole("button", { name: "Close" })).toHaveLength(2);
+  fireEvent.click(success.getByLabelText("Close"));
 
   const details = within(
     await screen.findByRole("region", { name: "Details" }),
@@ -1032,9 +1031,9 @@ test("Notion explains an incompatible tool list without revealing the service re
   fireEvent.click(
     await screen.findByRole("button", { name: "Connect Notion" }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
-  await screen.findByText("mcp.notion.com");
   fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  await screen.findByRole("button", { name: "Open browser" });
+  fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
   expect(await screen.findByText(/no compatible tools/i)).toBeTruthy();
   expect(screen.queryByText(/planted-provider-secret/)).toBeNull();
 });
@@ -1044,7 +1043,8 @@ test("Jira and Confluence use one site-scoped sign-in and explain organization d
     ...notion,
     id: "atlassian",
     name: "Jira and Confluence",
-    opens: "Everything you can open on the sites you select at Atlassian.",
+    host: "mcp.atlassian.com",
+    opens: "On the sites you pick.",
   };
   vi.mocked(invoke)
     .mockResolvedValueOnce([atlassian])
@@ -1059,13 +1059,39 @@ test("Jira and Confluence use one site-scoped sign-in and explain organization d
   fireEvent.click(
     await screen.findByRole("button", { name: "Connect Jira and Confluence" }),
   );
-  expect(screen.getByText(/sites you select at Atlassian/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
+  const dialog = screen.getByRole("dialog", {
+    name: "Connect Jira and Confluence",
+  });
+  expect(dialog.dataset.size).toBe("sm");
+  expect(dialog.textContent).toContain("One sign-in for both");
+  expect(dialog.textContent).toContain("ticketd connects to mcp.atlassian.com");
+  expect(within(dialog).getByText("On the sites you pick.")).toBeTruthy();
+  expect(
+    within(dialog)
+      .getAllByRole("listitem")
+      .map((item) => item.querySelector("strong")?.textContent),
+  ).toEqual([
+    "Agents can open whatever you can",
+    "In your Chats, agents read without asking",
+    "They ask before they send or change anything",
+    "The sign-in stays on this computer",
+  ]);
+  expect(invoke).not.toHaveBeenCalledWith(
+    "prepare_plugin_connector_browser",
+    expect.anything(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
   expect(await screen.findByText("auth.atlassian.com")).toBeTruthy();
+  expect(dialog.textContent).toContain("You sign in at auth.atlassian.com");
+  expect(dialog.textContent).not.toContain("mcp.atlassian.com");
+  expect(invoke).not.toHaveBeenCalledWith(
+    "open_plugin_connector_browser",
+    expect.anything(),
+  );
   expect(invoke).toHaveBeenCalledWith("prepare_plugin_connector_browser", {
     connectorId: "atlassian",
   });
-  fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
   expect(
     await screen.findByText(
       "Ask an Atlassian administrator to allow ticketd for your organization.",
@@ -1202,7 +1228,7 @@ test.each(["finish first", "cancel first"])(
       name: "Connected to Linear",
     });
     if (order === "finish first") cancellation.resolve(false);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    fireEvent.click(within(dialog).getByText("Close"));
     expect(await screen.findByText("Browser", { exact: true })).toBeTruthy();
   },
 );
@@ -1232,6 +1258,7 @@ test("recent connector activity shows the last use and opens the recorded Chat",
         {
           id: "55dad3a6-1924-4a1f-a160-96b5764c3e97",
           tool: "get_issue",
+          kind: "read",
           started_at: lastUse,
           chat_id: "synthetic-chat",
           chat_title: "Check the retry fix",

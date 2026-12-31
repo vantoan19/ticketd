@@ -1,14 +1,53 @@
+.settings-page-column:has(
+    > :is(
+      .plugin-directory-section,
+      .plugin-directory-filter,
+      .plugin-folder-contents:not([data-folder-review])
+    )
+  )
+  .settings-page-title-line
+  h1 {
+  line-height: var(--text-title-line);
+}
+
+.settings-page .settings-page-column > .plugin-directory-picture {
+  border-radius: var(--radius-panel);
+  background: var(--recessed);
+}
+
+.plugin-directory-picture [data-slot="icon-tile"] {
+  border-radius: var(--radius-card);
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--shadow-paper-button);
+}
+
+.dark .plugin-directory-picture [data-slot="icon-tile"] {
+  background: var(--accent);
+}
+
+.plugin-directory-picture > [data-slot="icon-tile"] {
+  border-radius: var(--radius-tray);
+}
+
+.plugin-directory-picture-dots > span {
+  border-radius: var(--radius-pill);
+  background: var(--foreground);
+  opacity: 0.24;
+}
+
 .plugin-directory-row {
   border-radius: var(--radius-panel);
 }
 
-.plugin-directory-row:has(.connector-row-open:hover),
-.plugin-directory-row:has([aria-expanded="true"]) {
-  background: var(--hover);
+.plugin-directory-row[data-expired] {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
 }
 
-.plugin-directory-row[data-expired] {
-  box-shadow: var(--shadow-border-base);
+.plugin-directory-row:hover,
+.plugin-directory-row:has([aria-expanded="true"]) {
+  background: var(--hover);
 }
 
 .connector-row-open::after {
@@ -27,45 +66,113 @@
 
 .connector-row-open > [data-slot="icon-tile"] {
   border-radius: var(--radius-card);
+  background: var(--card);
   color: var(--foreground);
 }
 
 .plugin-directory-name {
   color: var(--foreground);
+  font-size: var(--text-row);
   font-weight: 500;
+  line-height: var(--text-row-line);
 }
 
 .plugin-folder-development,
 .plugin-folder-drop.attachment-dropzone,
 [data-folder-review] [data-slot="status-label"],
-.plugin-directory-name,
 .plugin-directory-byline,
 .installed-plugin-brings,
 .plugin-read-message,
-.connector-call-time,
+.connector-call-row > .settings-list-row-detail,
+.connector-call-chat.settings-link,
 .connector-tool-choice-copy {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 
+.connector-tool-choice-copy > span {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
 .plugin-directory-byline,
 .installed-plugin-brings,
 .plugin-read-message,
-.connector-call-time {
+.connector-call-row > .settings-list-row-detail,
+.connector-call-chat.settings-link,
+.connector-call-outcome,
+.connector-details
+  .settings-list-footer-actions
+  > .ui-button[data-variant="ghost"] {
   color: var(--muted-foreground);
+}
+
+.connector-details
+  .settings-list-row-main:has(.settings-list-row-description)
+  .settings-list-row-title {
+  color: var(--muted-foreground);
+}
+
+.connector-details .settings-list-row-description {
+  color: var(--foreground);
+}
+
+.connector-details .settings-list-row-title,
+.connector-call-row .settings-list-row-title,
+.connector-tool-row .settings-list-row-title {
+  font-weight: 400;
+}
+
+[data-connector-choice-menu]
+  [data-slot="dropdown-menu-radio-item"][data-state="checked"]:not(
+    [data-highlighted]
+  ) {
+  background: var(--hover);
+}
+
+.settings-page-column:has(
+    > :is(.connector-details, .plugin-folder-contents:not([data-folder-review]))
+  )
+  .settings-page-header
+  [data-slot="icon-tile"] {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+
+.dark
+  .settings-page-column:has(
+    > :is(.connector-details, .plugin-folder-contents:not([data-folder-review]))
+  )
+  .settings-page-header
+  [data-slot="icon-tile"] {
+  background: var(--recessed);
 }
 
 .installed-plugin-list {
   border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-border-base);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.installed-plugin-row + .installed-plugin-row {
+  box-shadow: inset 0 1px 0 var(--hairline);
+}
+
+.plugin-directory-section .plugin-folder-drop.attachment-dropzone {
+  border-radius: var(--radius-panel);
+}
+
+.plugin-directory-section .plugin-folder-drop > div > p:first-child {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 
 .plugins-consent > li > svg {
   color: var(--icon-foreground);
 }
 
-.connector-tool-group > .ui-expand > .ui-expand-body {
-  background: var(--muted);
+.connector-tool-group .connector-tool-row + .connector-tool-row {
+  box-shadow: none;
 }
 
 .connector-tool-group + .connector-tool-group {
@@ -102,13 +209,145 @@
   font-weight: 400;
 }
 
-.connector-tool-toggle > svg {
-  color: var(--muted-foreground);
-}
-
 @media (forced-colors: active) {
   .connector-tool-row .ui-segmented [role="radio"][aria-checked="true"] {
     text-decoration: underline;
     text-underline-offset: 2px;
   }
+}
+
+.installed-plugin-row + .installed-plugin-row {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
+.installed-plugin-row:has(+ .installed-plugin-row) {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.plugins-picture-mark {
+  background: url("/wordmark/pinwheel.svg") center / contain no-repeat;
+}
+
+.dark .plugins-picture-mark {
+  background-image: url("/wordmark/pinwheel-dark.svg");
+}
+
+.plugins-access .text-muted-foreground {
+  line-height: var(--text-caption-line);
+}
+
+.plugins-connection-marks {
+  border-radius: var(--radius-panel);
+  background: var(--recessed);
+}
+
+.plugins-connection-marks-tile {
+  border-radius: var(--radius-tray);
+  background: light-dark(var(--card), var(--accent));
+  color: var(--foreground);
+  box-shadow: var(--shadow-paper-button);
+}
+
+.plugins-connection-marks .plugins-notion-face {
+  fill: light-dark(var(--card), transparent);
+}
+
+.plugins-connection-marks-dot {
+  border-radius: var(--radius-pill);
+  background: var(--foreground);
+  opacity: 0.24;
+  transition:
+    transform var(--dur-enter) var(--ease-out),
+    opacity var(--dur-enter) var(--ease-out),
+    background-color var(--dur-enter) var(--ease-out);
+}
+
+.plugins-connection-marks[data-state="out"] .plugins-connection-marks-dot {
+  opacity: calc(1 - var(--enter-step) * 0.13);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="instant"])
+    .plugins-connection-marks[data-state="out"]
+    .plugins-connection-marks-dot {
+    animation: plugins-connection-pulse calc(var(--dur-arrival) + var(--dur-3))
+      var(--ease-in-out) infinite both;
+    animation-delay: calc(var(--enter-step) * var(--dur-lift));
+  }
+}
+
+@keyframes plugins-connection-pulse {
+  0%,
+  70%,
+  100% {
+    opacity: 0.2;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+
+.plugins-connection-marks[data-state="on"] .plugins-connection-marks-dot {
+  border-radius: 0;
+  background: var(--status-ready);
+  opacity: 1;
+  transform: scale(3, 0.5);
+}
+
+.plugins-connection-marks:is([data-state="on"], [data-state="broken"])
+  .plugins-connection-marks-dot:nth-child(n + 3):nth-child(-n + 5) {
+  opacity: 0;
+}
+
+.plugins-connection-marks-result {
+  color: var(--error-foreground);
+}
+
+.plugins-connection-marks[data-state="on"] .plugins-connection-marks-result {
+  color: var(--status-ready);
+}
+
+.connector-tool-toggle-title > svg {
+  transition: transform var(--dur-enter) var(--ease-out);
+}
+
+.connector-tool-toggle[aria-expanded="true"]
+  .connector-tool-toggle-title
+  > svg {
+  transform: rotate(180deg);
+}
+
+.connector-tool-group[data-instant-close] > .ui-expand,
+.connector-tool-group[data-instant-close] > .ui-expand > .ui-expand-body {
+  transition: none;
+}
+
+[data-folder-notice].ui-notice {
+  border-radius: var(--radius-card);
+}
+
+[data-folder-notice] .ui-notice-description {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+[data-folder-notice] > svg {
+  color: var(--icon-positive);
+}
+
+[data-folder-notice][data-tone="attention"] > svg {
+  color: var(--icon-caution);
+}
+
+.plugin-folder-fact {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.plugin-folder-fact + .plugin-folder-fact,
+.plugin-folder-facts + .settings-list-row {
+  box-shadow: inset 0 1px 0 var(--hairline);
 }

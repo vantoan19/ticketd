@@ -8,6 +8,8 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ChatRequestsContext } from "@/features/chats/chat-contexts";
+import type { RecentConnectorCall } from "@/lib/api/bindings/RecentConnectorCall";
 import type { ConnectorToolSetting, PluginConnector } from "@/lib/api/plugins";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { ConnectorDetails } from "./ConnectorDetails";
@@ -49,12 +51,15 @@ function readTool(
   };
 }
 
-function mockTools(initial: ConnectorToolSetting[]) {
+function mockTools(
+  initial: ConnectorToolSetting[],
+  calls: RecentConnectorCall[] = [],
+) {
   let tools = initial;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     switch (command) {
       case "list_recent_connector_calls":
-        return [];
+        return calls;
       case "list_connector_tool_settings":
         return tools;
       case "choose_connector_tool_settings": {
@@ -76,16 +81,20 @@ function mockTools(initial: ConnectorToolSetting[]) {
   });
 }
 
-function renderDetails(connector = notion) {
+function renderDetails(connector = notion, requestChat = vi.fn()) {
   return render(
-    <ConnectorDetails
-      connector={connector}
-      directoryFailure={null}
-      onBack={() => {}}
-      onRefresh={async () => {}}
-      onReconnect={() => {}}
-      onDisconnect={() => {}}
-    />,
+    <ChatRequestsContext
+      value={{ openRequest: null, chatRequest: null, requestChat }}
+    >
+      <ConnectorDetails
+        connector={connector}
+        directoryFailure={null}
+        onBack={() => {}}
+        onRefresh={async () => {}}
+        onReconnect={() => {}}
+        onDisconnect={() => {}}
+      />
+    </ChatRequestsContext>,
     { wrapper: TestReads },
   );
 }
@@ -149,6 +158,30 @@ test("Chat examples require every read they use and follow saved tool choices", 
   fireEvent.click(comments.getByRole("radio", { name: "Block" }));
   await comments.findByRole("radio", { name: "Block", checked: true });
   expect(screen.queryByRole("region", { name: "Try in a Chat" })).toBeNull();
+});
+
+test("collapsed Notion reads show reviewed descriptions and expanded controls keep tool names", async () => {
+  mockTools([
+    { ...readTool("notion-fetch"), description: "Read a page" },
+    {
+      ...readTool("notion-query-data-sources"),
+      description: "Read a database",
+    },
+  ]);
+  renderDetails();
+
+  const read = await screen.findByRole("button", { name: "Read" });
+  expect(
+    screen.getByRole("button", {
+      name: "Read",
+      description: "Read a page and Read a database",
+    }),
+  ).toBe(read);
+
+  fireEvent.click(read);
+  expect(
+    screen.getByRole("radiogroup", { name: "Notion-query-data-sources" }),
+  ).toBeTruthy();
 });
 
 test("unrecognized reads and available writes do not produce examples", async () => {
@@ -223,4 +256,50 @@ test("a verified Notion account and workspace keep their labels", async () => {
   expect(details.getByText("Workspace").parentElement?.textContent).toBe(
     "WorkspaceSample Studio",
   );
+});
+
+test("a recent activity row opens the archived Chat from its named control or row", async () => {
+  const chatId = "f4beea9b-038b-4cd0-a3b6-3591f68b0002";
+  const startedAt = "2026-12-24T09:00:00Z";
+  mockTools(
+    [readTool("notion-fetch")],
+    [
+      {
+        id: "f4beea9b-038b-4cd0-a3b6-3591f68b0003",
+        tool: "notion-fetch",
+        // Even if today's tool reads, this request would have changed data.
+        kind: "change",
+        started_at: startedAt,
+        chat_id: chatId,
+        chat_title: "Preview print sizes",
+        archived: true,
+        summary: {
+          connector: "notion",
+          target: "Print sizes",
+          outcome: "declined",
+          link: null,
+          why: null,
+        },
+      },
+    ],
+  );
+  const requestChat = vi.fn();
+  renderDetails(notion, requestChat);
+
+  const list = within(
+    await screen.findByRole("list", { name: "Recent calls" }),
+  );
+  const row = list.getByRole("listitem");
+  const button = within(row).getByRole("button", {
+    name: "Open Chat Preview print sizes",
+  });
+  expect(within(row).getByText("Declined")).toBeTruthy();
+  expect(row.querySelector('[data-glyph="Pencil"]')).toBeTruthy();
+  expect(row.querySelector("time")?.dateTime).toBe(startedAt);
+  fireEvent.click(button);
+  fireEvent.click(row);
+  expect(requestChat.mock.calls).toEqual([
+    [{ kind: "open", chatId, retention: "archived" }],
+    [{ kind: "open", chatId, retention: "archived" }],
+  ]);
 });

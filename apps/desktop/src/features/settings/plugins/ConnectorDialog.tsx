@@ -4,14 +4,10 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type ReactNode,
   type RefObject,
 } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  DesktopIcon,
-  type DesktopIconName,
-} from "@/components/ui/desktop-icon";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
@@ -31,6 +27,8 @@ import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
 import type { PluginSignInChoice } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
 import { skip, useRead } from "@/lib/workspace-reads";
+import { ConnectionDisclosure } from "./ConnectionDisclosure";
+import { keychainLocation } from "./connector-status";
 import { programSourceSignInsRead } from "./connector-reads";
 import { PluginProgramWarning } from "./PluginFolderContents";
 import { ConnectorConnectionMarks } from "./PluginsPicture";
@@ -46,11 +44,85 @@ type BrowserStep =
 
 type BrowserRun = { attemptId?: string; cancellation?: Promise<boolean> };
 
-const browserKeychainCopy =
-  "The sign-in stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. It never syncs and agents never see it.";
+function PluginOrigin({ connector }: { connector: PluginConnector }) {
+  return (
+    <span className="wrap-anywhere text-muted-foreground">
+      <span>
+        Comes with {connector.plugin_display_name ?? connector.plugin_name}
+      </span>
+      {connector.host && (
+        <>
+          {" "}
+          · Connects to <span className="font-mono">{connector.host}</span>
+        </>
+      )}
+    </span>
+  );
+}
 
-const keychainCopy =
-  "The key stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. The key never syncs and agents never see it.";
+function isNewPluginKey(connector: PluginConnector) {
+  return (
+    Boolean(connector.plugin_name) &&
+    !connector.program &&
+    !connector.uses_browser &&
+    connector.status === "disconnected" &&
+    connector.sign_in_fields?.some((field) => field.secret)
+  );
+}
+
+function connectionDescription(
+  connector: PluginConnector,
+  step: BrowserStep | null,
+) {
+  if (step?.stage === "waiting")
+    return "Allow ticketd in the browser window that opened.";
+  if (step?.stage === "connected") {
+    const { account, status } = step.connector;
+    return (
+      [
+        account?.details,
+        account?.name,
+        status === "session_only" && "This sign-in lasts until ticketd closes.",
+      ]
+        .filter(Boolean)
+        .join(" · ") || undefined
+    );
+  }
+  if (step && "host" in step) {
+    return (
+      <>
+        You sign in at <span className="font-mono">{step.host}</span>. You can
+        disconnect any time.
+      </>
+    );
+  }
+  if (connector.plugin_name) {
+    if (step || connector.uses_browser) return undefined;
+    return (
+      <>
+        <PluginOrigin connector={connector} />
+        {isNewPluginKey(connector) && (
+          <span className="mt-1 block">
+            {connector.reads} {connector.asks} Secret values stay{" "}
+            {keychainLocation()}.
+          </span>
+        )}
+      </>
+    );
+  }
+  if (!step && connector.id === "linear") {
+    const storage = `It stays ${keychainLocation()}.`;
+    return connector.status === "sign_in_again"
+      ? `Choose a new key for this workspace. ${storage}`
+      : `Agents read whatever the key opens, and ask before they change anything or publish a ticket. ${storage}`;
+  }
+  if (connector.sign_in === "browser" && connector.host) {
+    return connector.id === "atlassian"
+      ? `One sign-in for both. ticketd connects to ${connector.host}. You can disconnect any time.`
+      : `ticketd connects to ${connector.name} at ${connector.host}. You can disconnect any time.`;
+  }
+  return undefined;
+}
 
 export function ConnectorDialog({
   action,
@@ -115,6 +187,8 @@ export function ConnectorDialog({
     !folderConnector &&
     connector.sign_in === "browser_or_api_key";
   const showsKey = !browserOnly && !browserStep;
+  const linearKey =
+    connecting && !folderConnector && showsKey && connector.id === "linear";
   const browserStage = browserStep?.stage;
   const showsBrowser =
     folderConnector &&
@@ -391,8 +465,6 @@ export function ConnectorDialog({
     }
   }
 
-  const browserHost =
-    browserStep && "host" in browserStep ? browserStep.host : null;
   const browserWaiting = browserStage === "waiting";
   const browserConnected = browserStage === "connected";
   const browserTitle = browserWaiting
@@ -402,7 +474,9 @@ export function ConnectorDialog({
       : `${connectLabel} ${reconnecting ? "to " : ""}${connector.name}`;
   const browserPrimary =
     browserStage === "ready"
-      ? "Continue in browser"
+      ? browserOnly
+        ? "Open browser"
+        : "Continue in browser"
       : browserStage === "failed" && failure?.action !== "choose_another"
         ? "Try again"
         : null;
@@ -410,7 +484,8 @@ export function ConnectorDialog({
     <Button
       type="button"
       variant="ghost"
-      size="sm"
+      size="xs"
+      className="-ml-2"
       onClick={() => void openAgain()}
     >
       Open again <DesktopIcon name="ExternalLink" size={14} />
@@ -419,7 +494,8 @@ export function ConnectorDialog({
     <Button
       type="button"
       variant="ghost"
-      size="sm"
+      size="xs"
+      className="-ml-2"
       onClick={() => void leaveBrowser(true)}
     >
       Use an API key
@@ -444,19 +520,7 @@ export function ConnectorDialog({
       title={connecting ? browserTitle : `Disconnect ${connector.name}?`}
       description={
         connecting
-          ? browserWaiting
-            ? "Allow ticketd in the browser window that opened."
-            : browserStep?.stage === "connected"
-              ? browserStep.connector.status === "session_only"
-                ? "This sign-in lasts until ticketd closes."
-                : undefined
-              : browserHost && (
-                  <>
-                    You sign in at{" "}
-                    <span className="font-mono">{browserHost}</span>. You can
-                    disconnect any time.
-                  </>
-                )
+          ? connectionDescription(connector, browserStep)
           : connector.uses_browser
             ? `This disconnects the service on this computer. You can also remove ticketd in your ${connector.name} account’s connected app settings.`
             : folderConnector && noSecret
@@ -470,7 +534,7 @@ export function ConnectorDialog({
                     ? "Agents can’t use Linear anymore, and their tool choices are forgotten. Tickets from Linear keep coming in."
                     : "This removes the connector’s sign-in from this computer. The API key stays active at the service."
       }
-      size={connecting ? "md" : "sm"}
+      size="sm"
       primaryRef={primaryButton}
       primaryLabel={
         localProgramPending
@@ -480,14 +544,16 @@ export function ConnectorDialog({
             : browserStep
               ? browserPrimary
               : browserOnly
-                ? "Use your browser"
+                ? "Continue in browser"
                 : connecting
                   ? connectLabel
                   : "Disconnect"
       }
       primaryIcon={
-        browserStage === "ready" ? (
+        browserStage === "ready" || (browserOnly && !browserStep) ? (
           <DesktopIcon name="ExternalLink" size={14} />
+        ) : linearKey || (connecting && folderConnector && !browserStep) ? (
+          <DesktopIcon name="Plug" size={14} />
         ) : undefined
       }
       primaryVariant={connecting ? "default" : "destructive"}
@@ -531,7 +597,6 @@ export function ConnectorDialog({
         )
       }
       cancelLabel={browserConnected ? "Close" : "Cancel"}
-      showClose={!browserConnected}
       footerLeading={
         browserStep
           ? browserFooter
@@ -539,7 +604,8 @@ export function ConnectorDialog({
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
+                size="xs"
+                className="-ml-2"
                 disabled={busy}
                 onClick={() => void prepareBrowser()}
               >
@@ -568,17 +634,26 @@ export function ConnectorDialog({
         )
       }
     >
+      {connecting && (
+        <ConnectorConnectionMarks
+          connectorId={connector.id}
+          state={
+            browserConnected
+              ? "on"
+              : browserWaiting
+                ? "out"
+                : browserStage === "failed" || (showsKey && keyRefused)
+                  ? "broken"
+                  : "off"
+          }
+        />
+      )}
       {connecting && folderConnector && (
         <>
-          <p className="text-muted-foreground">
-            Comes with {connector.plugin_display_name ?? connector.plugin_name}
-          </p>
-          {connector.host && (
-            <p className="wrap-anywhere">
-              Connects to <span className="font-mono">{connector.host}</span>
-            </p>
+          {(browserStep || connector.uses_browser) && (
+            <PluginOrigin connector={connector} />
           )}
-          {!showsBrowser && (
+          {!showsBrowser && !isNewPluginKey(connector) && (
             <ConnectionDisclosure
               connector={connector}
               opens="What the connection opens"
@@ -592,7 +667,7 @@ export function ConnectorDialog({
                     : hostedWithoutFields
                       ? "If the service asks you to sign in, the sign-in stays on this computer."
                       : "No sign-in is required."
-                  : "Secret values stay in this computer’s keychain. On Linux without a keychain, they last until ticketd closes."
+                  : `Secret values stay ${keychainLocation()}.`
               }
             />
           )}
@@ -644,6 +719,7 @@ export function ConnectorDialog({
           {needsValues && !browserStep && (
             <div
               ref={fieldsInput}
+              className="plugins-field-steps"
               hidden={Boolean(sharedSource)}
               onChange={() => {
                 const inputs = [
@@ -696,18 +772,6 @@ export function ConnectorDialog({
       )}
       {connecting && (!folderConnector || showsBrowser) && (
         <>
-          <ConnectorConnectionMarks
-            connectorId={connector.id}
-            state={
-              browserConnected
-                ? "on"
-                : browserWaiting
-                  ? "out"
-                  : browserStage === "failed" || (showsKey && keyRefused)
-                    ? "broken"
-                    : "off"
-            }
-          />
           {(browserStage === "preparing" || browserStage === "opening") && (
             <p className="text-muted-foreground" role="status">
               {browserStage === "preparing"
@@ -715,162 +779,64 @@ export function ConnectorDialog({
                 : "Opening your browser…"}
             </p>
           )}
-          <ConnectionDisclosure
-            connector={connector}
-            consentRef={consent}
-            browser={showsBrowser}
-            opens={
-              showsKey && !folderConnector
-                ? "What your key opens"
-                : "What your sign-in opens"
-            }
-            storageHeading={
-              showsKey && !folderConnector
-                ? "Where the key stays"
-                : "Where the sign-in stays"
-            }
-            storage={
-              showsKey && !folderConnector ? keychainCopy : browserKeychainCopy
-            }
-          />
+          {(!linearKey || reconnecting) && (
+            <ConnectionDisclosure
+              connector={connector}
+              consentRef={consent}
+              browser={showsBrowser}
+            />
+          )}
           {showsKey && !folderConnector && (
-            <Steps variant="settings" label={`Connect ${connector.name}`}>
-              <Step
-                title={`Create an API key in ${connector.name}`}
-                description="Give it Read and Write access for the teams you pick."
-                action={
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="inline"
-                    onClick={() => {
-                      void workspaceClient
-                        .openLink(LINEAR_KEY_SETTINGS)
-                        .catch((reason: unknown) =>
-                          setFailure(
-                            describeFailure(reason, "open Linear settings"),
-                          ),
-                        );
-                    }}
-                  >
-                    Open Linear <DesktopIcon name="ExternalLink" size={14} />
-                  </Button>
-                }
-              />
-              <Step title={<label htmlFor={keyId}>Paste the key here</label>}>
-                <Input
-                  ref={keyInput}
-                  className="scroll-my-2"
-                  id={keyId}
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-describedby={failure ? failureId : undefined}
-                  aria-invalid={keyRefused || undefined}
-                  readOnly={busy}
-                  onFocus={(event) =>
-                    event.currentTarget.scrollIntoView?.({ block: "nearest" })
+            <div className="plugins-key-steps">
+              <Steps variant="settings" label={`Connect ${connector.name}`}>
+                <Step
+                  title={`Create an API key in ${connector.name}`}
+                  description="Give it Read and Write, for the teams you pick."
+                  action={
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="inline"
+                      onClick={() => {
+                        void workspaceClient
+                          .openLink(LINEAR_KEY_SETTINGS)
+                          .catch((reason: unknown) =>
+                            setFailure(
+                              describeFailure(reason, "open Linear settings"),
+                            ),
+                          );
+                      }}
+                    >
+                      Open Linear <DesktopIcon name="ExternalLink" size={14} />
+                    </Button>
                   }
-                  onChange={(event) => {
-                    setHasKey(Boolean(event.currentTarget.value.trim()));
-                    setFailure(null);
-                  }}
                 />
-              </Step>
-            </Steps>
+                <Step title={<label htmlFor={keyId}>Paste the key here</label>}>
+                  <Input
+                    ref={keyInput}
+                    className="scroll-my-2"
+                    id={keyId}
+                    placeholder="lin_api_…"
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-describedby={failure ? failureId : undefined}
+                    aria-invalid={keyRefused || undefined}
+                    readOnly={busy}
+                    onFocus={(event) =>
+                      event.currentTarget.scrollIntoView?.({ block: "nearest" })
+                    }
+                    onChange={(event) => {
+                      setHasKey(Boolean(event.currentTarget.value.trim()));
+                      setFailure(null);
+                    }}
+                  />
+                </Step>
+              </Steps>
+            </div>
           )}
         </>
       )}
     </DialogShell>
-  );
-}
-
-function ConnectionDisclosure({
-  connector,
-  consentRef,
-  browser = false,
-  opens,
-  storageHeading,
-  storage,
-}: {
-  connector: PluginConnector;
-  consentRef?: RefObject<HTMLUListElement | null>;
-  browser?: boolean;
-  opens: string;
-  storageHeading: string;
-  storage: string;
-}) {
-  const hosted = connector.plugin_name && !connector.program;
-  const retainsToolChoices =
-    !connector.plugin_name && connector.status === "sign_in_again";
-  let asks = connector.asks;
-  if (connector.status === "sign_in_again") {
-    if (hosted && (connector.uses_browser || browser)) {
-      asks +=
-        " Signing in again clears tool approvals and Automation approvals on this computer.";
-    } else if (hosted) {
-      asks +=
-        " If the service asks you to sign in through your browser, signing in clears tool approvals and Automation approvals on this computer.";
-    } else if (!retainsToolChoices) {
-      asks += " Signing in again keeps your tool choices.";
-    }
-  }
-  return (
-    <ul
-      ref={consentRef}
-      className="plugins-consent"
-      aria-label="Before you connect"
-      role="list"
-      tabIndex={-1}
-    >
-      <Disclosure icon="Shield" heading={opens}>
-        {connector.opens}
-      </Disclosure>
-      <Disclosure
-        icon="Eye"
-        heading={retainsToolChoices ? "Read tools" : "Agents can read"}
-      >
-        {connector.reads}
-      </Disclosure>
-      {retainsToolChoices ? (
-        <RetainedToolChoices />
-      ) : (
-        <Disclosure icon="CircleDot" heading="Agents ask first">
-          {asks}
-        </Disclosure>
-      )}
-      <Disclosure icon="Lock" heading={storageHeading}>
-        {storage}
-      </Disclosure>
-    </ul>
-  );
-}
-
-export function RetainedToolChoices() {
-  return (
-    <Disclosure icon="CircleDot" heading="Your tool choices stay in effect">
-      Your Allow, Ask and Block choices still apply to unchanged tools. New and
-      changed tools stay blocked until you choose.
-    </Disclosure>
-  );
-}
-
-export function Disclosure({
-  icon,
-  heading,
-  children,
-}: {
-  icon: DesktopIconName;
-  heading: string;
-  children: ReactNode;
-}) {
-  return (
-    <li>
-      <DesktopIcon name={icon} size={16} />
-      <div className="min-w-0 wrap-anywhere">
-        <strong className="block font-medium">{heading}</strong>
-        <div className="text-muted-foreground">{children}</div>
-      </div>
-    </li>
   );
 }

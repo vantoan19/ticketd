@@ -421,7 +421,9 @@ function Request({
         type="button"
         variant={
           role === "deny"
-            ? "ghost-destructive"
+            ? connectorApproval
+              ? "ghost-foreground"
+              : "ghost-destructive"
             : deleteChoice
               ? "destructive"
               : role === "primary"
@@ -600,6 +602,55 @@ function Request({
       aside={pager}
     />
   );
+  const approvalBody = (
+    <div className="chat-approval-content">
+      {header}
+      <div className="chat-request-body">
+        {subject && (
+          <p id={subjectId} className="chat-request-reason">
+            <CodeSpans text={subject} />
+          </p>
+        )}
+        {request.reason && (
+          <p id={reasonId} className="chat-request-reason">
+            <CodeSpans text={request.reason} />
+          </p>
+        )}
+        {error && (
+          <div className="chat-approval-feedback">
+            <FailureState
+              size="inline"
+              label="Answer not sent"
+              detailsVariant="popover"
+              failure={error}
+              actions={<span>Pick again to retry.</span>}
+            />
+          </div>
+        )}
+        {request.connector_approval && (
+          <ConnectorApprovalDetails
+            approval={request.connector_approval}
+            focusable
+          />
+        )}
+        {command && (
+          <CommandWell
+            id={commandId}
+            text={command}
+            copy={Boolean(request.command)}
+          />
+        )}
+        {commandDisclosure}
+        {request.folder && (
+          <p className="chat-request-reason wrap-anywhere">
+            <span>Working folder</span>{" "}
+            <code className="chat-mono">{request.folder}</code>
+          </p>
+        )}
+        {(connectorApproval ? useChoiceRows : !split) && choiceRows}
+      </div>
+    </div>
+  );
   return (
     <Rise
       role="group"
@@ -732,58 +783,16 @@ function Request({
         </>
       ) : (
         <>
-          <div className="chat-approval-content">
-            {header}
-            <div className="chat-request-body">
-              {subject && (
-                <p id={subjectId} className="chat-request-reason">
-                  <CodeSpans text={subject} />
-                </p>
-              )}
-              {request.reason && (
-                <p id={reasonId} className="chat-request-reason">
-                  <CodeSpans text={request.reason} />
-                </p>
-              )}
-              {error && (
-                <div className="chat-approval-feedback">
-                  <FailureState
-                    size="inline"
-                    label="Answer not sent"
-                    detailsVariant="popover"
-                    failure={error}
-                    actions={<span>Pick again to retry.</span>}
-                  />
-                </div>
-              )}
-              {request.connector_approval && (
-                <ConnectorApprovalDetails
-                  approval={request.connector_approval}
-                  focusable
-                />
-              )}
-              {command && (
-                <CommandWell
-                  id={commandId}
-                  text={command}
-                  copy={Boolean(request.command)}
-                />
-              )}
-              {commandDisclosure}
-              {request.folder && (
-                <p className="chat-request-reason wrap-anywhere">
-                  <span>Working folder</span>{" "}
-                  <code className="chat-mono">{request.folder}</code>
-                </p>
-              )}
-              {(connectorApproval ? useChoiceRows : !split) && choiceRows}
+          {connectorApproval ? (
+            <div className="chat-connector-review q-scroll">
+              {approvalBody}
+              <ConnectorApprovalWarnings
+                approval={connectorApproval}
+                id={warningId}
+              />
             </div>
-          </div>
-          {connectorApproval && (
-            <ConnectorApprovalWarnings
-              approval={connectorApproval}
-              id={warningId}
-            />
+          ) : (
+            approvalBody
           )}
           {connectorApproval && indexedOptions.length > 0 && !useChoiceRows && (
             <div

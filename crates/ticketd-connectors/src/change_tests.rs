@@ -2039,7 +2039,7 @@ fn approving_an_earlier_uncertain_result_does_not_cover_a_newer_one() {
 
 #[tokio::test]
 async fn receipt_and_recent_activity_reopen_from_saved_calls() {
-    use ticketd_core::connector_calls::ConnectorOutcome;
+    use ticketd_core::connector_calls::{ConnectorOutcome, ReviewedConnectorTool};
 
     let fixture = Fixture::new();
     let command = request(
@@ -2079,7 +2079,7 @@ async fn receipt_and_recent_activity_reopen_from_saved_calls() {
     assert!(!format!("{receipt:?}").contains(UNPRINTED_REPLY));
     drop(first);
 
-    let reopened = fixture.workspace();
+    let mut reopened = fixture.workspace();
     assert_eq!(
         reopened
             .connector_change_receipt(&fixture.chat, &turn, id)
@@ -2098,11 +2098,27 @@ async fn receipt_and_recent_activity_reopen_from_saved_calls() {
             .unwrap()
             .is_none()
     );
+    let settings = reopened
+        .review_connector_tools(
+            DEVELOPMENT_CONNECTOR,
+            &[ReviewedConnectorTool::new(
+                DEVELOPMENT_CONNECTOR,
+                "update_note",
+                "Read a fixture note",
+                ToolKind::Read,
+                &json!({"type": "object"}),
+            )],
+        )
+        .unwrap();
+    assert_eq!(settings[0].key.kind, ToolKind::Read);
+
     let recent = reopened
         .recent_connector_calls(DEVELOPMENT_CONNECTOR)
         .unwrap();
     assert_eq!(recent.len(), 1);
     assert_eq!(recent[0].id, id.to_string());
+    assert_eq!(recent[0].tool, "update_note");
+    assert_eq!(recent[0].kind, ToolKind::Change);
     assert_eq!(recent[0].chat_id, fixture.chat);
     assert_eq!(recent[0].summary, receipt.summary);
     assert_eq!(

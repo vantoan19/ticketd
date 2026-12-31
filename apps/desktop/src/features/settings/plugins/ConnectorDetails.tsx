@@ -2,6 +2,7 @@ import { RecentConnectorCalls } from "@/features/settings/plugins/RecentConnecto
 import { useState } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Plug } from "@/features/settings/icons";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
@@ -146,10 +147,9 @@ export function ConnectorDetails({
     : connector.id === "atlassian"
       ? "Sites"
       : "Workspace";
+  const showPermissions = !recovery && !connector.plugin_changes_pending;
   const showExamples =
-    !recovery &&
-    !connector.plugin_changes_pending &&
-    (status === "connected" || status === "session_only");
+    showPermissions && (status === "connected" || status === "session_only");
   const noSignIn =
     !connector.uses_browser && connector.sign_in === "none_required";
   const unknownHostedSignIn =
@@ -193,18 +193,26 @@ export function ConnectorDetails({
   const shownFailure =
     disconnected || checking ? null : (failure ?? recovery?.failure);
   const openTicketSource = ticketSource?.open ?? onOpenTicketSources;
+  const accountByline =
+    !folderConnector && showExamples && accountName
+      ? [accountDetails, accountName].filter(Boolean).join(" · ")
+      : null;
+  let lede = accountByline ?? connector.description;
+  if (recovery) {
+    lede = recovery.message;
+  } else if (reconnect) {
+    lede = "Agents can’t use this connector until you sign in again.";
+  } else if (disconnected && onShareLinear) {
+    lede =
+      "You’re signed in to Linear for tickets. Agents can use the same sign-in.";
+  }
   return (
     <SettingsDrillIn
       parent="plugins"
       label={connector.name}
       icon={Plug}
       iconContent={<ConnectorMark id={connector.id} />}
-      lede={
-        recovery?.message ??
-        (disconnected && onShareLinear
-          ? "You’re signed in to Linear for tickets. Agents can use the same sign-in."
-          : connector.description)
-      }
+      lede={lede}
       titleAccessory={
         <StatusLabel
           tone={
@@ -261,6 +269,9 @@ export function ConnectorDetails({
               size="sm"
               onClick={(event) => onReconnect(event.currentTarget)}
             >
+              {reconnect && (
+                <DesktopIcon name="LogIn" data-icon="inline-start" />
+              )}
               {reconnect ? "Sign in again" : "Connect"}
             </Button>
           )
@@ -277,34 +288,52 @@ export function ConnectorDetails({
         />
       )}
       {shownFailure && <FailureAlert size="compact" failure={shownFailure} />}
-      {!recovery && !connector.plugin_changes_pending && (
-        <ConnectorPermissions connectorId={connector.id} />
-      )}
+      {showPermissions && <ConnectorPermissions connectorId={connector.id} />}
       {showExamples &&
         (connector.id === "linear" ||
           connector.id === "notion" ||
           connector.id === "atlassian") && (
           <ConnectorChatExamples connectorId={connector.id} />
         )}
-      <RecentConnectorCalls connector={connector} />
+      <RecentConnectorCalls connectorId={connector.id} />
       {openTicketSource && (
         <SettingsSection title="Ticket source">
           <SettingsList>
             <SettingsRow
+              leading={
+                <DesktopIcon
+                  className="mx-1.5"
+                  name="CircleDot"
+                  size={18}
+                  tone="muted"
+                />
+              }
               title={
                 ticketSource?.name ?? "Linear issues can come in as tickets"
               }
               description={ticketSource?.description}
-              openText="Ticket sources"
-              {...(ticketSource && {
-                openLabel: `Open ${ticketSource.name} in Ticket sources`,
-              })}
               onOpen={openTicketSource}
+              openControl={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={
+                    ticketSource
+                      ? `Open ${ticketSource.name} in Ticket sources`
+                      : undefined
+                  }
+                  onClick={openTicketSource}
+                >
+                  Ticket sources
+                  <DesktopIcon name="ChevronRight" size={14} tone="muted" />
+                </Button>
+              }
             />
           </SettingsList>
         </SettingsSection>
       )}
-      <SettingsSection title="Details">
+      <SettingsSection title="Details" className="connector-details">
         <SettingsList>
           {accountName && (
             <SettingsRow title="Account" description={accountName} />
@@ -313,14 +342,6 @@ export function ConnectorDetails({
             <SettingsRow
               title={accountDetailsLabel}
               description={accountDetails}
-            />
-          )}
-          {folderConnector && (
-            <SettingsRow
-              title="Comes with"
-              description={
-                connector.plugin_display_name ?? connector.plugin_name
-              }
             />
           )}
           {unknownHostedSignIn ? null : noSignIn ? (
@@ -355,6 +376,14 @@ export function ConnectorDetails({
               }
             />
           )}
+          <SettingsRow
+            title="Comes with"
+            description={
+              connector.plugin_display_name ??
+              connector.plugin_name ??
+              "ticketd"
+            }
+          />
           {(folderConnector || connector.sign_in !== "none_required") &&
             !connector.plugin_changes_pending &&
             !disconnected && (
@@ -362,7 +391,7 @@ export function ConnectorDetails({
                 actions={
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
                     onClick={(event) => onDisconnect(event.currentTarget)}
                   >

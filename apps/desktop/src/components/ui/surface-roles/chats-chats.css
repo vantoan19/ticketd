@@ -2715,6 +2715,34 @@ button.chat-steps:hover .chat-step-command {
   line-height: var(--text-ui-line);
 }
 
+.chat-request-footer[data-connector-choices] {
+  box-shadow: inset 0 1px 0 var(--group-hairline);
+}
+
+.chat-request-footer[data-connector-choices] .ui-button {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.chat-request-footer[data-connector-choices] .ui-button-outline {
+  box-shadow: var(--shadow-border-base);
+}
+
+.chat-connector-approval {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.chat-connector-toolbar {
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: var(--recessed);
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
+
 .chat-connector-preview dt {
   color: var(--muted-foreground);
 }
@@ -2732,21 +2760,23 @@ button.chat-steps:hover .chat-step-command {
   background: var(--positive-surface);
 }
 
-.chat-connector-paper,
-.chat-connector-exact {
-  border-radius: var(--radius-md);
-  background: var(--recessed);
-}
-
 .chat-connector-page-title {
   font-size: var(--text-reading-heading);
   line-height: var(--text-reading-heading-line);
+  letter-spacing: var(--text-reading-heading-tracking);
   font-weight: 600;
 }
 
 .chat-connector-markdown {
+  font-size: var(--text-ui);
+  line-height: var(--text-row-line);
+}
+
+.chat-connector-approval .chat-connector-markdown > :is(h1, h2, h3) {
   font-size: var(--text-row);
   line-height: var(--text-row-line);
+  font-weight: 600;
+  letter-spacing: normal;
 }
 
 .chat-connector-link {
@@ -2755,8 +2785,12 @@ button.chat-steps:hover .chat-step-command {
 
 .chat-connector-exact {
   font-family: var(--font-mono);
-  font-size: var(--text-code);
+  font-size: var(--text-diff);
   line-height: var(--text-code-line);
+}
+
+[data-connector-warnings] > [data-slot="alert-description"] > svg {
+  color: var(--icon-caution);
 }
 
 .chat-pane [data-step-group] {

@@ -92,6 +92,11 @@ test("synced choices ask here before reading or making a change", async () => {
   expect(screen.getByText("custom-tickets")).toBeTruthy();
   expect(screen.getByText("create_ticket")).toBeTruthy();
   expect(
+    screen.getByText(
+      "Anything off is blocked. A step that needs it fails without asking.",
+    ),
+  ).toBeTruthy();
+  expect(
     screen.queryByRole("button", {
       name: "Allow here for custom-tickets reads",
     }),

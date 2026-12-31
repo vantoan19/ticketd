@@ -66,11 +66,15 @@ test.each([false, true])(
       />,
       { wrapper: TestReads },
     );
-    const dialog = within(screen.getByRole("dialog"));
+    const shell = screen.getByRole("dialog");
+    const dialog = within(shell);
+    expect(shell.dataset.size).toBe("sm");
+    expect(dialog.getByTestId("connector-connection-marks")).toBeTruthy();
     const account = dialog.getByRole<HTMLInputElement>("textbox", {
       name: "Account",
     });
     const key = dialog.queryByLabelText<HTMLInputElement>("Key");
+    if (hasSecret) expect(key?.type).toBe("password");
     fireEvent.change(account, { target: { value: "Fixture account" } });
     if (key) fireEvent.change(key, { target: { value: "fake-key" } });
     const submit = dialog.getByRole<HTMLButtonElement>("button", {
@@ -146,6 +150,32 @@ function renderConnectorDialog(connector: PluginConnector = hostedConnector) {
   return { ...result, onSaved, onClose };
 }
 
+test("a new plugin sign-in summarizes access and labels each field before connecting", () => {
+  renderConnectorDialog({
+    ...hostedConnector,
+    sign_in: "api_key",
+    sign_in_fields: [
+      { key: "server", title: "Team address", secret: false, help: null },
+      { key: "token", title: "Access token", secret: true, help: null },
+    ],
+  });
+
+  const dialog = screen.getByRole("dialog", { name: "Connect Acme" });
+  const introduction = document.getElementById(
+    dialog.getAttribute("aria-describedby") ?? "",
+  )?.textContent;
+  expect(introduction).toContain(hostedConnector.host);
+  expect(introduction).toContain(hostedConnector.reads);
+  expect(introduction).toContain(hostedConnector.asks);
+  expect(introduction).toContain("keychain");
+  expect(
+    within(dialog).getByLabelText<HTMLInputElement>("Team address").type,
+  ).toBe("text");
+  expect(
+    within(dialog).getByLabelText<HTMLInputElement>("Access token").type,
+  ).toBe("password");
+});
+
 test.each(["browser", "browser_or_api_key", "shared Linear sign-in"] as const)(
   "%s reconnect explains that saved tool choices still apply",
   (method) => {
@@ -188,7 +218,10 @@ test.each(["browser", "browser_or_api_key", "shared Linear sign-in"] as const)(
       ),
     ).toBeTruthy();
     expect(dialog.getByText(/New and changed tools stay blocked/)).toBeTruthy();
-    expect(dialog.queryByText("Agents ask first")).toBeNull();
+    expect(
+      dialog.queryByText("They ask before they send or change anything"),
+    ).toBeNull();
+    expect(dialog.queryByText(/Agents read whatever/)).toBeNull();
     expect(dialog.queryByText(/read without asking/)).toBeNull();
   },
 );
@@ -272,6 +305,34 @@ test("a local program announces a pending connection and can retry after a failu
   expect(connect).toHaveBeenCalledTimes(2);
 });
 
+test.each(["MacIntel", "Win32", "Linux x86_64"])(
+  "the connection explains the keychain fallback only where it applies on %s",
+  (platform) => {
+    const getPlatform = vi
+      .spyOn(window.navigator, "platform", "get")
+      .mockReturnValue(platform);
+    try {
+      renderConnectorDialog({
+        ...hostedConnector,
+        id: "notion",
+        name: "Notion",
+        plugin_name: undefined,
+        sign_in: "browser",
+        status: "disconnected",
+      });
+      const dialog = within(screen.getByRole("dialog"));
+      expect(
+        dialog.getByText(/It never syncs, and agents never see it/),
+      ).toBeTruthy();
+      expect(Boolean(dialog.queryByText(/until ticketd closes/))).toBe(
+        platform.startsWith("Linux"),
+      );
+    } finally {
+      getPlatform.mockRestore();
+    }
+  },
+);
+
 test("keyboard focus follows browser sign-in from preparation to consent", async () => {
   const prompt = deferred<typeof hostedPrompt>();
   vi.mocked(invoke).mockReturnValueOnce(prompt.promise);
@@ -282,12 +343,14 @@ test("keyboard focus follows browser sign-in from preparation to consent", async
     plugin_name: undefined,
     sign_in: "browser",
   });
-  const useBrowser = screen.getByRole("button", { name: "Use your browser" });
+  const useBrowser = screen.getByRole("button", {
+    name: "Continue in browser",
+  });
   useBrowser.focus();
   fireEvent.click(useBrowser);
   await act(() => prompt.resolve(hostedPrompt));
   expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Continue in browser" }),
+    screen.getByRole("button", { name: "Open browser" }),
   );
 });
 
@@ -346,7 +409,7 @@ test("hosted sign-in opens and reopens the same attempt only after consent", asy
 
   await act(() => exchange.resolve(hostedConnected));
   await screen.findByRole("heading", { name: "Connected to Acme" });
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByText("Close"));
   expect(onSaved).toHaveBeenCalledExactlyOnceWith(hostedConnected);
 });
 

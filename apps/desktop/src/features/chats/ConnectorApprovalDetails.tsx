@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Plug } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { PendingRequest } from "./model";
 import {
@@ -163,22 +163,24 @@ export function ConnectorApprovalDetails({
   const preview = approval.preview;
   return (
     <div className="chat-connector-approval">
-      <p className="chat-connector-place">
-        <Plug aria-hidden />
-        <span>{approval.place}</span>
-      </p>
-      {preview && preview.kind !== "delete" && (
-        <SegmentedControl
-          className="justify-self-start"
-          aria-label="Approval input"
-          value={view}
-          onValueChange={setView}
-          options={[
-            { value: "preview", label: "Preview" },
-            { value: "exact", label: "Exact text" },
-          ]}
-        />
-      )}
+      <div className="chat-connector-toolbar">
+        <p className="chat-connector-place">
+          <span>{approval.place}</span>
+        </p>
+        {preview && preview.kind !== "delete" && (
+          <SegmentedControl
+            className="shrink-0"
+            variant="section"
+            aria-label="Approval input"
+            value={view}
+            onValueChange={setView}
+            options={[
+              { value: "preview", label: "Preview" },
+              { value: "exact", label: "Exact text" },
+            ]}
+          />
+        )}
+      </div>
       <div
         className="chat-connector-input"
         role={focusable ? "region" : undefined}
@@ -227,7 +229,10 @@ export function ConnectorApprovalWarnings({
       size="compact"
       data-connector-warnings=""
     >
-      <AlertDescription id={id}>{warnings.join(" ")}</AlertDescription>
+      <AlertDescription id={id}>
+        <DesktopIcon name="TriangleAlert" size={16} />
+        <span>{warnings.join(" ")}</span>
+      </AlertDescription>
     </Alert>
   );
 }
