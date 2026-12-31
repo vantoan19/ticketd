@@ -1,0 +1,164 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BridgeFailure } from "@/lib/api/bridge-failure";
+import type { AgentBrowser } from "@/lib/api/agent-browsers";
+import { AgentBrowserPane } from "./AgentBrowserPane";
+import { browser, fakeClient } from "./fake-client";
+import { AgentBrowserClientContext } from "./store";
+
+const context = { drawImage: vi.fn(), clearRect: vi.fn() };
+
+beforeEach(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+    context as unknown as CanvasRenderingContext2D,
+  );
+  vi.stubGlobal(
+    "createImageBitmap",
+    vi.fn(async () => ({ width: 800, height: 600, close: vi.fn() })),
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+async function open(first: AgentBrowser = browser(), active = true) {
+  const desktop = fakeClient([first]);
+  const onClose = vi.fn();
+  const pane = (front: boolean) => (
+    <AgentBrowserClientContext value={desktop.client}>
+      <AgentBrowserPane
+        browserId="b1"
+        agent={null}
+        harness={{ id: "codex", name: "Codex" }}
+        active={front}
+        onClose={onClose}
+      />
+    </AgentBrowserClientContext>
+  );
+  const view = render(pane(active));
+  await screen.findByRole("toolbar");
+  return {
+    ...desktop,
+    onClose,
+    user: userEvent.setup(),
+    toBack: () => view.rerender(pane(false)),
+    change: (over: Partial<AgentBrowser>) =>
+      act(async () => desktop.change(browser(over))),
+  };
+}
+
+const names = () =>
+  screen.queryAllByRole("button").map((button) => button.textContent);
+
+describe("an agent's browser", () => {
+  it("says each state in its own words and offers what can be done then", async () => {
+    const pane = await open(browser({ doing: "Reading the page" }));
+    const line = () => screen.getByRole("status").textContent;
+    expect(screen.getByText("Live")).toBeTruthy();
+    expect(screen.getByRole("toolbar").textContent).toContain(
+      "localhost:5173/issues/43Build 82",
+    );
+    // The step shows, but is not read out every time it changes.
+    expect(screen.getByText(/Reading the page…/)).toBeTruthy();
+    expect(line()).toBe("Codex, Rename issue 43");
+    expect(names()).toEqual(["Pause", "Take over", "Stop"]);
+
+    await pane.change({
+      holder: "nobody",
+      closes_at: new Date(2026, 11, 31, 10, 32).getTime(),
+    });
+    expect(line()).toBe("Paused. Codex can’t act until you resume.");
+    expect(screen.getByText(/Closes at 10:32/)).toBeTruthy();
+    expect(screen.queryByText("Live")).toBeNull();
+    expect(names()).toEqual(["Resume", "Take over", "Stop"]);
+
+    await pane.change({ holder: "person", number: 2 });
+    expect(line()).toBe("You have control. Codex sees nothing.");
+    expect(names()).toEqual(["Hand back", "Stop"]);
+
+    await pane.change({ holder: "agent", number: 3 });
+    expect(line()).toBe(
+      "Handed back. Codex looks at the page again before it acts.",
+    );
+
+    await pane.change({ holder: "nobody", returning: true });
+    expect(line()).toBe("Handed back. Codex continues with its next message.");
+    expect(names()).toEqual(["Take over", "Stop"]);
+
+    await pane.change({ live: false });
+    expect(screen.getByText("Picture lost", { selector: "p" })).toBeTruthy();
+    expect(screen.queryByText("Live")).toBeNull();
+    expect(names()).toEqual(["Stop", "Try again"]);
+
+    await pane.change({ stage: "queued", live: false });
+    expect(
+      screen.getByText("Waiting for a free browser…", { selector: "p" }),
+    ).toBeTruthy();
+    expect(names()).toEqual(["Stop"]);
+
+    await pane.change({ stage: "opening", live: false });
+    expect(
+      screen.getByText(/isn’t signed in to anything of yours/),
+    ).toBeTruthy();
+
+    await pane.change({ stage: { ended: "closed" }, live: false });
+    expect(screen.getByText("Codex is done", { selector: "p" })).toBeTruthy();
+    expect(screen.getByRole("toolbar").textContent).toBe(
+      "localhost:5173Build 82",
+    );
+    await pane.user.click(screen.getByRole("button", { name: "Close tab" }));
+    expect(pane.onClose).toHaveBeenCalled();
+  });
+
+  it("stops by keyboard without asking, and shows why a control failed", async () => {
+    const pane = await open();
+    pane.client.control.mockRejectedValueOnce(
+      new BridgeFailure("not_found", "This browser is closed."),
+    );
+    screen.getByRole("button", { name: "Stop" }).focus();
+    await pane.user.keyboard("{Enter}");
+    expect(pane.client.control).toHaveBeenCalledWith("b1", "stop");
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "This browser is closed.",
+    );
+  });
+
+  it("asks the page's question, and answers only for the person", async () => {
+    const question = { kind: "confirm", words: "Leave <b>this</b> page?" };
+    const pane = await open(browser({ question }));
+    expect(screen.getByText("Leave <b>this</b> page?")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "OK" })).toBeNull();
+    await pane.change({ question, holder: "person" });
+    await pane.user.click(screen.getByRole("button", { name: "OK" }));
+    expect(pane.client.control).toHaveBeenCalledWith("b1", "yes");
+  });
+
+  it("draws pictures, clears a lost one, and stops watching at the back", async () => {
+    const pane = await open();
+    await vi.waitFor(() => expect(pane.client.watch).toHaveBeenCalled());
+    const viewer = pane.client.watch.mock.calls[0]![0].viewer;
+
+    await act(async () => pane.picture({ number: 1, jpeg: btoa("jpeg") }));
+    await vi.waitFor(() =>
+      expect(pane.client.drawn).toHaveBeenCalledWith(viewer, 1),
+    );
+    expect(context.drawImage).toHaveBeenCalled();
+
+    context.clearRect.mockClear();
+    await act(async () => pane.picture({ number: 2, jpeg: null }));
+    expect(context.clearRect).toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(pane.client.drawn).toHaveBeenCalledWith(viewer, 2),
+    );
+
+    pane.toBack();
+    await vi.waitFor(() =>
+      expect(pane.client.unwatch).toHaveBeenCalledWith(viewer),
+    );
+  });
+});

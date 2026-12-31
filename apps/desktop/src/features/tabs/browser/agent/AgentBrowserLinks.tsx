@@ -1,0 +1,55 @@
+/** The ways to an agent's browser from outside its pane. */
+import { IconButton } from "@/components/ui/icon-button";
+import { AppWindow } from "@/lib/icons";
+import type { TabTarget } from "../../owner-tabs";
+import { agentBrowserTarget } from "./placement";
+import { isEnded, useAgentBrowsers } from "./store";
+
+/** In the list of Chats: this one has a browser open. */
+export function ChatRowBrowser({ chatId }: { chatId: string }) {
+  const open = useAgentBrowsers().some(
+    (one) => one.chat === chatId && !isEnded(one),
+  );
+  return (
+    open && (
+      <span className="inline-flex items-center gap-1">
+        <AppWindow size={14} aria-hidden="true" />
+        Browser
+      </span>
+    )
+  );
+}
+
+/** Beside a step that ran `ticketd browser`: the Chat's open browser. */
+export function StepBrowserLink({
+  chatId,
+  harness,
+  onOpen,
+}: {
+  chatId: string;
+  harness: string;
+  onOpen: (target: TabTarget, opener: HTMLElement) => void;
+}) {
+  const open = useAgentBrowsers().filter(
+    (one) => one.chat === chatId && !isEnded(one),
+  );
+  // A step doesn't say which agent ran it: the Chat's own comes first.
+  const browser = open.find((one) => !one.agent) ?? open.at(-1);
+  return (
+    browser && (
+      <IconButton
+        type="button"
+        size="icon-compact"
+        label="Show browser"
+        onClick={(event) =>
+          onOpen(
+            agentBrowserTarget(browser, { id: "", name: harness }),
+            event.currentTarget,
+          )
+        }
+      >
+        <AppWindow aria-hidden />
+      </IconButton>
+    )
+  );
+}

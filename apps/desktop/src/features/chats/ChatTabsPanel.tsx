@@ -85,7 +85,7 @@ function isEditableChatPanelTarget(target: EventTarget | null): boolean {
 }
 
 function tabIcon(
-  tab: Exclude<OwnerTab, { kind: "terminal" | "browser" }>,
+  tab: Exclude<OwnerTab, { kind: "terminal" | "browser" | "agent-browser" }>,
   ticketStatusByRef: ReadonlyMap<string, string>,
 ) {
   switch (tab.kind) {
@@ -265,7 +265,11 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
           ...special,
         };
       }
-      if (tab.kind === "terminal" || tab.kind === "browser") {
+      if (
+        tab.kind === "terminal" ||
+        tab.kind === "browser" ||
+        tab.kind === "agent-browser"
+      ) {
         return { key: tab.key, title: tab.title, preview: tab.preview };
       }
       const diskPath = diskPathForTab(tab, chat.folder.path);
@@ -405,6 +409,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
     if (
       activeFileTab.kind === "terminal" ||
       activeFileTab.kind === "browser" ||
+      activeFileTab.kind === "agent-browser" ||
       activeFileTab.kind === "record"
     ) {
       return;
@@ -581,7 +586,9 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                       "aria-label": tab.title,
                     })}
                 >
-                  {tab.kind === "terminal" || tab.kind === "browser" ? (
+                  {tab.kind === "terminal" ||
+                  tab.kind === "browser" ||
+                  tab.kind === "agent-browser" ? (
                     runtime.renderStage(tab, isTabActive)
                   ) : tab.kind === "document" ||
                     (tab.kind === "record" && tab.recordKind === "document") ? (

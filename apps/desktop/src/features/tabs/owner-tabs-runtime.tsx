@@ -19,6 +19,8 @@ import {
 import { shortcutLabel } from "@/lib/shortcuts";
 import type { BrowserTabMetadataChange } from "./browser";
 import { LazyBrowserTabView as BrowserTabView } from "./browser/LazyBrowserTabView";
+import { BrowserActor } from "./browser/agent/actor";
+import { LazyAgentBrowserPane as AgentBrowserPane } from "./browser/agent/LazyAgentBrowserPane";
 import { useOptionalMainObjectTabs } from "./main-object-tabs-context";
 import type {
   BrowserOwnerTab,
@@ -408,6 +410,17 @@ export function useOwnerTabsRuntime({
           ),
         };
       }
+      if (tab.kind === "agent-browser") {
+        return {
+          icon: (
+            <BrowserActor agent={tab.agent} harness={tab.harness}>
+              {({ mark }) => mark}
+            </BrowserActor>
+          ),
+          tooltip: `${tab.title} · Closing the tab doesn’t stop the browser`,
+          tooltipAlways: true,
+        };
+      }
       if (tab.kind === "browser") {
         const tooltip = [
           tab.title,
@@ -440,6 +453,17 @@ export function useOwnerTabsRuntime({
 
   /** Stage for a Terminal or Browser tab; `undefined` for every other kind. */
   const renderStage = (tab: OwnerTab, active: boolean): ReactNode => {
+    if (tab.kind === "agent-browser") {
+      return (
+        <AgentBrowserPane
+          browserId={tab.browserId}
+          agent={tab.agent}
+          harness={tab.harness}
+          active={active}
+          onClose={() => store.close(tab.key)}
+        />
+      );
+    }
     if (tab.kind === "terminal") {
       // Wait for relaunch restore only for tabs saved by a prior session.
       if (!tab.liveTerminalId && restoring.includes(tab.terminalId)) {

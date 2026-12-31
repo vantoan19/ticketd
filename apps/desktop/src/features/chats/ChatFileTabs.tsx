@@ -40,6 +40,7 @@ const icons = {
   record: File,
   terminal: Terminal,
   browser: Globe,
+  "agent-browser": Globe,
   file: File,
   chat: MessageSquare,
 } satisfies Record<TabTarget["kind"], typeof File>;

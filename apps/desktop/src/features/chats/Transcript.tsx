@@ -184,6 +184,8 @@ import {
   turnSpanText,
 } from "@/features/chats/model";
 import { FileName, PathCode } from "@/features/chats/FileName";
+import { StepBrowserLink } from "@/features/tabs/browser/agent/AgentBrowserLinks";
+import { ranBrowserCommand } from "@/features/tabs/browser/agent/placement";
 import {
   ChatFilesContext,
   SentLinksContext,
@@ -1600,11 +1602,27 @@ export const StepRow = memo(function StepRow({
       )}
     </div>
   );
+  const browserLink =
+    step.kind === "run" &&
+    chatId &&
+    openFile &&
+    ranBrowserCommand(step.command) ? (
+      <StepBrowserLink chatId={chatId} harness={harness} onOpen={openFile} />
+    ) : null;
   return (
     <>
-      <Tooltip content={decision} side="right">
-        {row}
-      </Tooltip>
+      {browserLink ? (
+        <div className="chat-step-with-link">
+          <Tooltip content={decision} side="right">
+            {row}
+          </Tooltip>
+          {browserLink}
+        </div>
+      ) : (
+        <Tooltip content={decision} side="right">
+          {row}
+        </Tooltip>
+      )}
       {failure && (
         <p className="chat-fine chat-step-alert" role="alert">
           {failure}

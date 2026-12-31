@@ -29,6 +29,7 @@ import {
   type Ref,
 } from "react";
 import { useSteady } from "@/lib/steady";
+import { useAgentBrowserTabs } from "@/features/tabs/browser/agent/placement";
 import { useWaitingDelay } from "@/lib/waiting";
 import {
   ArrowUpRight,
@@ -4036,6 +4037,26 @@ export const ChatDetail = memo(function ChatDetail({
   });
   const showReviewDraft = useSteady(() => returnFromTabs("review-draft"));
   const openTabsPanel = useSteady(() => setTabsPanelOpen(true));
+  useAgentBrowserTabs({
+    chatId: id,
+    harnessId: chat?.harness.id,
+    harnessName: chat?.harness.name,
+    store: tabs,
+    enabled: hasOwnTabs && chat?.retention !== "trashed",
+    panelShown: tabsPanelOpen,
+    ticketBeside,
+    // Opening Tabs folds the Chats list to its 48px rail, so what counts is
+    // the width of both.
+    onePane: () => {
+      const element = layout.current;
+      const workspace = element?.closest(".chats-workspace");
+      const width = workspace
+        ? workspace.clientWidth - 48
+        : (element?.clientWidth ?? 0);
+      return remainingMainWidth(width, true, panelWidth, 0) < MIN_MAIN_WIDTH;
+    },
+    openPanel: openTabsPanel,
+  });
   useTabsShortcuts({
     enabled: visible && !beside && Boolean(snapshot),
     panelOpen: tabsPanelOpen,

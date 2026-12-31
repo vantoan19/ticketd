@@ -9,6 +9,7 @@ import {
   parsePersistedTab,
   recordTabSchema,
   terminalTabSchema,
+  type AgentBrowserTabTarget,
   type BrowserTabTarget,
   type RecordTabFields,
   type TerminalTabTarget,
@@ -70,6 +71,7 @@ export type TabTarget = { title: string } & (
   | RecordTabFields
   | TerminalTabTarget
   | BrowserTabTarget
+  | AgentBrowserTabTarget
 );
 
 export type MainObjectRecordKind = RecordTabFields["recordKind"];
@@ -147,6 +149,7 @@ function targetIdentity(target: TabTarget): string {
     case "terminal":
       return JSON.stringify([target.kind, target.terminalId]);
     case "browser":
+    case "agent-browser":
       return JSON.stringify([target.kind, target.browserId]);
   }
 }
@@ -426,16 +429,21 @@ function createOwnerTabs(
     );
 
   function persist(next: OwnerTabsSnapshot) {
+    // An agent's browser is gone after a restart, and so is its tab.
+    const saved = next.open.filter((tab) => tab.kind !== "agent-browser");
+    const onlyAgents = next.open.length > 0 && saved.length === 0;
     writeMainObjectTabs(
       objectKey,
       {
         // A Chat and a board remember their own panel; ticket and Plan panels follow the shared flag.
         open:
           owner.kind === "chat" || owner.kind === "board"
-            ? next.panelOpen
-            : next.open.length > 0,
-        active: next.active,
-        tabs: next.open.map((tab) => ({
+            ? next.panelOpen && !onlyAgents
+            : saved.length > 0,
+        active: saved.some((tab) => tab.key === next.active)
+          ? next.active
+          : (saved[0]?.key ?? null),
+        tabs: saved.map((tab) => ({
           key: tab.key,
           preview: tab.preview,
           target: savedTarget(tab),
@@ -540,7 +548,10 @@ function createOwnerTabs(
           files,
         );
       }
-      const preview = target.kind === "terminal" ? false : !options?.keep;
+      const preview =
+        target.kind === "terminal" || target.kind === "agent-browser"
+          ? false
+          : !options?.keep;
       const nextTab: OwnerTab = { ...nextTarget, key, preview };
       if (!preview) return reopen([...state.open, nextTab], key, files);
       const previewIndex = state.open.findIndex((tab) => tab.preview);
@@ -551,6 +562,16 @@ function createOwnerTabs(
             )
           : insertAfterActive(state.open, state.active, nextTab);
       return reopen(open, key, files);
+    },
+    /** Adds a kept tab at the end without selecting it or opening the panel. */
+    addBehind(target: TabTarget) {
+      const key = tabKey(target);
+      if (state.open.some((tab) => tab.key === key)) return;
+      publish({
+        ...state,
+        open: [...state.open, { ...target, key, preview: false }],
+        active: state.active ?? state.open[0]?.key ?? key,
+      });
     },
     /** Turns an italic preview tab into a kept tab. */
     keep(key: string) {

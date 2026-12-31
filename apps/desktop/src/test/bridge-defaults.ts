@@ -289,6 +289,8 @@ export function bridgeDefault(
     case "terminal_close_in_folder":
     case "browser_close_owner_tabs":
       return 0;
+    case "agent_browsers":
+      return [];
     case "browser_is_supported":
       return true;
     case "preview_chat_workflow_guide":

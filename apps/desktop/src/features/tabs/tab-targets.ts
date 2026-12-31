@@ -47,6 +47,18 @@ export type BrowserTabTarget = {
   url: string;
 };
 
+/**
+ * A view of an agent's own browser. It is never saved: the browser does not
+ * outlive the app, and closing the tab does not stop it.
+ */
+export type AgentBrowserTabTarget = {
+  kind: "agent-browser";
+  browserId: string;
+  /** The Personal Agent that drives it; null for the Chat's own agent. */
+  agent: string | null;
+  harness: { id: string; name: string };
+};
+
 let nextFallbackTabId = 0;
 
 export function generateTabId(prefix: string): string {
