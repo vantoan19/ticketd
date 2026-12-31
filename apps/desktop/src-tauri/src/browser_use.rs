@@ -19,7 +19,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State, Window, ipc::Channel};
 use ticketd_browser_use::{
     Allowed, Asker, BROWSER_VERSION, BrowserJobs, BrowserView, Control, Ended, Input, InstallState,
-    May, Refused, Setup, Source, Verdict, Which, Who, download_size,
+    May, Picture, Pictures, Refused, Setup, Source, Verdict, Which, Who, download_size,
 };
 use ticketd_chat_host::{CallerAdmission, HostError, PersonTurn, SiteAnswer};
 use ticketd_connectors::reads::ReadError;
@@ -28,7 +28,7 @@ use ticketd_core::{
     app_channel::{AppCaller, AppReply},
     browser_use::{BrowserAction, PART, SiteQuestion, Unreadable},
 };
-use tokio::{sync::watch, time::MissedTickBehavior};
+use tokio::{sync::watch, time::Interval};
 use uuid::Uuid;
 
 use self::sites::Sites;
@@ -505,51 +505,87 @@ async fn agent_browser_watch(
     viewer: Uuid,
     on_picture: Channel<AgentBrowserPicture>,
 ) -> Result<(), BridgeFailure> {
-    let mut pictures = browsers.jobs.pictures(id);
-    if pictures.is_none() {
-        return Err(BridgeFailure::not_found("This browser is closed."));
-    }
+    let pictures = browsers
+        .jobs
+        .pictures(id)
+        .ok_or_else(|| BridgeFailure::not_found("This browser is closed."))?;
     let drawn = watch::Sender::new(0);
-    let mut last_drawn = drawn.subscribe();
+    let last_drawn = drawn.subscribe();
+    let watched = Watched {
+        id,
+        browsers: Arc::clone(&browsers),
+        window,
+        pictures: Some(pictures),
+        look: tokio::time::interval(LOOK),
+        open: drawn.subscribe(),
+    };
     let browsers = Arc::clone(&browsers);
     browsers.viewers().insert(viewer, drawn);
-    let mut look = tokio::time::interval(LOOK);
-    look.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut number = 0;
-    loop {
-        let picture = tokio::select! {
-            // The viewer was closed.
-            () = closed(&mut last_drawn) => None,
-            _ = look.tick() => {
-                // WebView2 doesn't tell a page that its window is minimized. No picture is taken meanwhile.
-                if !is_in_view(&window).await {
-                    pictures = None;
-                } else if pictures.is_none() {
-                    pictures = browsers.jobs.pictures(id);
-                    if pictures.is_none() {
-                        break;
+    one_at_a_time(watched, Watched::next, last_drawn, |number, picture| {
+        let jpeg = picture.map(|picture| picture.jpeg.clone());
+        on_picture
+            .send(AgentBrowserPicture { number, jpeg })
+            .is_ok()
+    })
+    .await;
+    browsers.viewers().remove(&viewer);
+    Ok(())
+}
+
+/// One browser in one window.
+struct Watched {
+    id: Uuid,
+    browsers: Arc<AgentBrowsers>,
+    window: Window,
+    /// `None` while nobody can see the window, so that no picture is taken.
+    pictures: Option<Pictures>,
+    look: Interval,
+    /// Ends with the viewer.
+    open: watch::Receiver<u64>,
+}
+
+impl Watched {
+    /// `None` when the viewer was closed or the browser is gone.
+    async fn next(mut self) -> Option<(Self, Option<Arc<Picture>>)> {
+        loop {
+            tokio::select! {
+                () = closed(&mut self.open) => return None,
+                // WebView2 doesn't tell a page that its window is minimized.
+                _ = self.look.tick() => {
+                    if !is_in_view(&self.window).await {
+                        self.pictures = None;
+                    } else if self.pictures.is_none() {
+                        self.pictures = Some(self.browsers.jobs.pictures(self.id)?);
                     }
                 }
-                continue;
+                picture = async { self.pictures.as_mut()?.next().await }, if self.pictures.is_some() => {
+                    return picture.map(|picture| (self, picture));
+                }
             }
-            picture = async { pictures.as_mut()?.next().await }, if pictures.is_some() => picture,
-        };
-        let Some(picture) = picture else { break };
+        }
+    }
+}
+
+/// Numbers and sends what comes, the next one only when the viewer says it drew the last. What comes
+/// meanwhile waits at its source, which keeps the newest only.
+async fn one_at_a_time<S, T, F: Future<Output = Option<(S, T)>>>(
+    mut source: S,
+    next: impl Fn(S) -> F,
+    mut drawn: watch::Receiver<u64>,
+    mut send: impl FnMut(u64, T) -> bool,
+) {
+    let mut number = 0;
+    while let Some((rest, picture)) = next(source).await {
+        source = rest;
         number += 1;
-        let jpeg = picture.map(|picture| picture.jpeg.clone());
-        if on_picture
-            .send(AgentBrowserPicture { number, jpeg })
-            .is_err()
-        {
+        if !send(number, picture) {
             break;
         }
-        let drawn = last_drawn.wait_for(|drawn| *drawn >= number);
+        let drawn = drawn.wait_for(|drawn| *drawn >= number);
         if !matches!(tokio::time::timeout(DRAWN, drawn).await, Ok(Ok(_))) {
             break;
         }
     }
-    browsers.viewers().remove(&viewer);
-    Ok(())
 }
 
 async fn closed(drawn: &mut watch::Receiver<u64>) {
@@ -709,6 +745,39 @@ mod tests {
         }
         assert_eq!((sent.get(), paused.get()), (2, 1));
         assert_eq!(handed_back.lock().await.get("message"), Some(&waits_for));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_use_pane_has_one_picture_on_its_way_and_gets_the_newest_next() {
+        let (made, latest) = watch::channel(0);
+        let (drawn, last_drawn) = watch::channel(0);
+        let (sent, mut got) = tokio::sync::mpsc::unbounded_channel();
+        let next = |mut latest: watch::Receiver<i32>| async move {
+            latest.changed().await.ok()?;
+            let newest = *latest.borrow_and_update();
+            Some((latest, newest))
+        };
+        let sending = one_at_a_time(latest, next, last_drawn, |number, picture| {
+            sent.send((number, picture)).is_ok()
+        });
+        let pane = async {
+            made.send(1).unwrap();
+            assert_eq!(got.recv().await, Some((1, 1)));
+            for picture in 2..=4 {
+                made.send(picture).unwrap();
+            }
+            tokio::time::sleep(DRAWN / 2).await;
+            assert!(got.try_recv().is_err(), "sent before the last was drawn");
+            drawn.send(1).unwrap();
+            assert_eq!(got.recv().await, Some((2, 4)));
+            // It never says that it drew this one.
+            made.send(5).unwrap();
+        };
+        tokio::join!(sending, pane);
+        assert!(
+            got.try_recv().is_err(),
+            "sent to a viewer that draws nothing"
+        );
     }
 
     #[test]
