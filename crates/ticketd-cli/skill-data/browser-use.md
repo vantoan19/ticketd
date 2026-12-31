@@ -8,6 +8,10 @@ answer, and for preparing data. These are not the person's Browser tabs.
 If it or any command refuses, tell the person. Don't reach the site or the
 browser another way.
 
+**Today you can open, read, wait and close.** Clicking, typing, scrolling and saving
+aren't built yet, so leave `--record` out, plan without them and say what you
+couldn't check.
+
 ## One step at a time
 
 1. Note what should change and what must stay as it is. Prepare the data with
