@@ -18,7 +18,13 @@ const close = (token: string) =>
  * what the returned session can draw. The last one stays until the next is ready;
  * frames already loaded keep what they show.
  */
-export function useAttemptPreview(id: string, delivered: DeliveredScreens) {
+export function useAttemptPreview(
+  id: string,
+  delivered: DeliveredScreens,
+  openPreview: (
+    id: string,
+  ) => Promise<HtmlPreviewSession> = artifactAttempts.openPreview,
+) {
   const [opened, setOpened] = useState<{
     id: string;
     session: HtmlPreviewSession;
@@ -42,14 +48,14 @@ export function useAttemptPreview(id: string, delivered: DeliveredScreens) {
     if (!contents) return;
     let cancelled = false;
     const screens = wanted();
-    artifactAttempts.openPreview(id).then(
+    openPreview(id).then(
       (session) => (cancelled ? close(session.token) : ready(session, screens)),
       () => !cancelled && setFailed(true),
     );
     return () => {
       cancelled = true;
     };
-  }, [id, contents, retry]);
+  }, [id, contents, retry, openPreview]);
   const token = opened?.session.token;
   useEffect(() => {
     if (token) return keepPreviewAlive(token, () => setRetry((n) => n + 1));

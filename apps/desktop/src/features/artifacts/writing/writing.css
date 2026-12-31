@@ -108,3 +108,88 @@
 .attempt-line[data-failed] > svg {
   color: var(--error-foreground);
 }
+
+/* Combining unfinished work with a newer version, in the canvas panel. */
+.combine-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.combine-body > p {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+.combine-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.combine-choice > legend {
+  padding: 0 4px;
+  font-weight: 500;
+}
+.combine-choice > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.combine-choice > label > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.combine-choice > label > small {
+  color: var(--muted-foreground);
+}
+.combine-choice input {
+  flex: none;
+  accent-color: var(--primary);
+}
+.combine-choice input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.combine-pictures {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+.combine-pictures figure {
+  margin: 0;
+}
+.combine-pictures figure > div {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+}
+.combine-pictures iframe {
+  border: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+}
+.combine-pictures span,
+.combine-pictures figcaption {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+}
+.combine-pictures span {
+  display: block;
+  padding: 8px;
+}
+.combine-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

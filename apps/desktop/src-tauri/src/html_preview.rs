@@ -1214,8 +1214,13 @@ fn authorize_artifact<W: std::ops::Deref<Target = Workspace>>(
 fn authorize_artifact_attempt<W: std::ops::Deref<Target = Workspace>>(
     open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
     attempt: &str,
+    combined: bool,
 ) -> Result<PreviewAuthorization, Error> {
-    let (pages, session) = open()?.open_artifact_attempt_html_preview(attempt)?;
+    let (pages, session) = if combined {
+        open()?.open_artifact_combined_html_preview(attempt)?
+    } else {
+        open()?.open_artifact_attempt_html_preview(attempt)?
+    };
     let session = Arc::new(session);
     let open = Arc::new(open);
     let available: Availability = {
@@ -1305,7 +1310,29 @@ pub(crate) async fn open_artifact_attempt_preview(
 ) -> Result<PreviewSession, BridgeFailure> {
     let preview = host
         .open_with_network(
-            move || authorize_artifact_attempt(open_workspace, &attempt_id),
+            move || authorize_artifact_attempt(open_workspace, &attempt_id, false),
+            parent_origin(&webview)?,
+            Network::None,
+        )
+        .await?;
+    match preview {
+        AttachmentHtmlPreview::Session(session) => Ok(session),
+        AttachmentHtmlPreview::Archive { .. } => Err(BridgeFailure::plain(
+            "This version has no HTML pages to preview.",
+        )),
+    }
+}
+
+/// A live preview of what `combine_artifact_attempt` last made of an attempt.
+#[tauri::command]
+pub(crate) async fn open_artifact_combined_preview(
+    webview: tauri::WebviewWindow,
+    host: tauri::State<'_, PreviewHost>,
+    attempt_id: String,
+) -> Result<PreviewSession, BridgeFailure> {
+    let preview = host
+        .open_with_network(
+            move || authorize_artifact_attempt(open_workspace, &attempt_id, true),
             parent_origin(&webview)?,
             Network::None,
         )
@@ -1373,4 +1400,5 @@ command_family![
     artifact_design,
     open_artifact_preview,
     open_artifact_attempt_preview,
+    open_artifact_combined_preview,
 ];
