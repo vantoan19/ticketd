@@ -226,6 +226,7 @@ export type BridgeCommand =
   | "chat_schedule_continue"
   | "chat_search_records"
   | "chat_send"
+  | "chat_send_held"
   | "chat_send_queued_now"
   | "chat_send_sub_agent"
   | "chat_set_folder"

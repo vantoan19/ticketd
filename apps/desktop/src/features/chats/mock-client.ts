@@ -1229,6 +1229,11 @@ export function createMockChatClient(
   };
   const removeQueued = (id: string, queuedId: string) => {
     const { chat, queuedFiles } = get(id);
+    if (chat.held?.some((item) => item.id === queuedId)) {
+      const held = chat.held.filter((item) => item.id !== queuedId);
+      patch(id, { held: held.length ? held : undefined });
+      return;
+    }
     if (!chat.queue.some((item) => item.id === queuedId)) return;
     queuedFiles.delete(queuedId);
     patch(id, {
@@ -1687,6 +1692,8 @@ export function createMockChatClient(
       turnRuns,
       set: (id, handover) => commit(get(id), () => patch(id, { handover })),
       push: (id, item) => commit(get(id), () => push(id, item)),
+      hold: (id, held) => commit(get(id), () => patch(id, { held })),
+      send: (id, text) => commit(get(id), () => send(id, text)),
       now,
     }),
     handoverBrief: async (handoverId) => briefs.read(handoverId),
@@ -1965,7 +1972,9 @@ export function createMockChatClient(
     },
     async editQueued(id, queuedId) {
       const entry = get(id);
-      const queued = entry.chat.queue.find((item) => item.id === queuedId);
+      const queued = [...entry.chat.queue, ...(entry.chat.held ?? [])].find(
+        (item) => item.id === queuedId,
+      );
       if (!queued)
         throw new ChatError("stale", "This message is no longer queued.");
       const attachments = filesForQueued(entry, queued).map((file) => ({
@@ -1990,10 +1999,14 @@ export function createMockChatClient(
     async confirmQueueEdit(id, queuedId, transferId) {
       const previous = queueEdits.get(transferId);
       if (previous) return previous.id === id && previous.queuedId === queuedId;
-      if (!get(id).chat.queue.some((item) => item.id === queuedId))
+      const { queue, held } = get(id).chat;
+      if (![...queue, ...(held ?? [])].some((item) => item.id === queuedId))
         return false;
       queueEdits.set(transferId, { id, queuedId });
       patch(id, {
+        held: held?.map((item) =>
+          item.id === queuedId ? { ...item, editing: true } : item,
+        ),
         queue: get(id).chat.queue.map((item) =>
           item.id === queuedId ? { ...item, editing: true } : item,
         ),

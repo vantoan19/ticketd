@@ -34,5 +34,16 @@ describe("a handoff through the mock client", () => {
     const { chat, items } = await client.openChat("c1");
     expect(chat.handover).toBeUndefined();
     expect(items.map((item) => item.kind)).toEqual(["handover", "user"]);
+
+    // What was written for the earlier Agent waits until the person sends it.
+    const [waiting] = chat.held!;
+    await client.sendHeld!({
+      chat_id: "c1",
+      message_id: waiting!.id,
+      command_id: "r3",
+    });
+    const after = await client.openChat("c1");
+    expect(after.chat.held).toBeUndefined();
+    expect(after.items.at(-1)).toMatchObject({ text: waiting!.text });
   });
 });

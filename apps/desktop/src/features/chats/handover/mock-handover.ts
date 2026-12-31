@@ -8,6 +8,7 @@ import {
   handoverContinuedSchema,
   handoverReviewSchema,
 } from "@/features/chats/handover/commands";
+import type { HeldMessage, SendHeld } from "@/features/chats/handover/held";
 import type { HandoverParty } from "@/features/chats/handover/party";
 import type { HandoverState } from "@/features/chats/handover/state";
 
@@ -16,6 +17,8 @@ export interface HandoverHost {
   chat(chatId: string): ChatState;
   turnRuns(chat: ChatState): boolean;
   set(chatId: string, handover: HandoverState | undefined): void;
+  hold(chatId: string, held: HeldMessage[] | undefined): void;
+  send(chatId: string, text: string): void;
   push(chatId: string, item: TranscriptItem): void;
   now: string;
 }
@@ -190,6 +193,16 @@ export function mockHandovers(host: HandoverHost) {
         });
         open.delete(state.id);
         host.set(chatId, undefined);
+        // Written for the earlier Agent before the handoff, so it waits.
+        host.hold(chatId, [
+          {
+            id: `${state.id}-held`,
+            text: "Publish the branch.",
+            editing: false,
+            to: { harness: state.from.harness },
+            kind: "message",
+          },
+        ]);
       }
       return handoverCheckSchema.parse({
         outstanding: state && open.has(state.id) ? outstanding(state.id) : [],
@@ -199,6 +212,15 @@ export function mockHandovers(host: HandoverHost) {
       const { saved } = found(handoverId);
       open.delete(handoverId);
       host.set(saved.chatId, undefined);
+    },
+    async sendHeld(input: SendHeld) {
+      const held = host.chat(input.chat_id).held ?? [];
+      const message = held.find((item) => item.id === input.message_id);
+      if (!message)
+        throw new ChatError("stale", "This message is no longer waiting.");
+      const rest = held.filter((item) => item !== message);
+      host.hold(input.chat_id, rest.length ? rest : undefined);
+      host.send(input.chat_id, message.text);
     },
     handoverReview: async (handoverId: string) => review(handoverId),
     async saveHandoverDraft(handoverId: string, text: string) {

@@ -5,7 +5,7 @@ use tauri::State;
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
     BeginHandoverInput, ChatFailure, ContinueHandoverInput, HandoverCheck, HandoverChoices,
-    HandoverContinued, HandoverReviewView,
+    HandoverContinued, HandoverReviewView, SendHeldInput,
 };
 
 type Outcome<T> = Result<T, ChatFailure>;
@@ -65,6 +65,12 @@ async fn continue_chat_handover(
     bridge.chats().continue_handover(input).await
 }
 
+/// Sends one of the messages a handoff left waiting.
+#[tauri::command]
+async fn chat_send_held(bridge: State<'_, ChatBridge>, input: SendHeldInput) -> Outcome<()> {
+    bridge.chats().send_held(input).await
+}
+
 command_family![
     chat_handover_choices,
     begin_chat_handover,
@@ -73,4 +79,5 @@ command_family![
     chat_handover_review,
     save_chat_handover_draft,
     continue_chat_handover,
+    chat_send_held,
 ];

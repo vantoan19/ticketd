@@ -37,7 +37,7 @@ pub struct HeldChatMessage {
     pub to: HandoverSide,
     pub kind: HeldMessageKind,
     /// `None` when it may be sent as it is; otherwise why not.
-    pub can_send: Option<String>,
+    pub cannot_send: Option<String>,
 }
 
 const NOT_A_REPLY: &str = "This message carries a question from a discussion, so it cannot be sent from here yet. Edit it or remove it.";
@@ -249,7 +249,7 @@ impl Workspace {
                     continue;
                 };
                 let kind = kind(connection, chat_id, &id)?;
-                let can_send = if kind == HeldMessageKind::Reply {
+                let cannot_send = if kind == HeldMessageKind::Reply {
                     Some(NOT_A_REPLY.to_owned())
                 } else if message.editing {
                     Some("This message is being edited.".to_owned())
@@ -260,7 +260,7 @@ impl Workspace {
                     message,
                     to,
                     kind,
-                    can_send,
+                    cannot_send,
                 });
             }
             Ok(held)

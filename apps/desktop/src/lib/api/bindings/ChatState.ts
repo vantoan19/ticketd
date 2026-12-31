@@ -10,6 +10,7 @@ import type { EffectiveGuideSource } from "./EffectiveGuideSource";
 import type { Folder } from "./Folder";
 import type { HandoverState } from "./HandoverState";
 import type { HarnessRef } from "./HarnessRef";
+import type { HeldMessage } from "./HeldMessage";
 import type { LinkedRecord } from "./LinkedRecord";
 import type { Problem } from "./Problem";
 import type { Queued } from "./Queued";
@@ -61,7 +62,11 @@ stopping: boolean, saving_history?: boolean,
 /**
  * Stop can retry cleanup after the Chat goes idle.
  */
-can_retry_stop?: boolean, links: Array<LinkedRecord>, queue: Array<Queued>, queue_paused: boolean, workflow_guide?: ChatWorkflowGuideStatus, workflow_guide_source?: EffectiveGuideSource,
+can_retry_stop?: boolean, links: Array<LinkedRecord>, queue: Array<Queued>,
+/**
+ * Messages a handoff left waiting; none goes out by itself.
+ */
+held?: Array<HeldMessage>, queue_paused: boolean, workflow_guide?: ChatWorkflowGuideStatus, workflow_guide_source?: EffectiveGuideSource,
 /**
  * How full the live session's context window is, when the harness reported it.
  */

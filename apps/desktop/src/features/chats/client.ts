@@ -3,6 +3,10 @@ import {
   projectStatusRefZodSchema as projectStatusRefSchema,
   retentionZodSchema,
 } from "@/lib/api/zod-shared";
+import {
+  type ChatAttachment,
+  chatAttachmentSchema,
+} from "@/features/chats/chat-attachment";
 import type { HandoverAccess } from "@/features/chats/handover/access";
 import type { BriefEdit, HandoverBrief } from "@/features/chats/handover/brief";
 import type {
@@ -13,6 +17,10 @@ import type {
   HandoverContinued,
   HandoverReview,
 } from "@/features/chats/handover/commands";
+import {
+  heldMessageSchema,
+  type SendHeld,
+} from "@/features/chats/handover/held";
 import { handoverPartySchema } from "@/features/chats/handover/party";
 import { handoverStateSchema } from "@/features/chats/handover/state";
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
@@ -898,12 +906,7 @@ const planStepSchema = z.object({
 });
 export type PlanStep = z.infer<typeof planStepSchema>;
 
-const chatAttachmentSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  media_type: z.string(),
-});
-export type ChatAttachment = z.infer<typeof chatAttachmentSchema>;
+export type { ChatAttachment };
 
 // The host classifies passive image bytes before constructing these URLs.
 export const chatImageSource = z
@@ -1466,6 +1469,8 @@ export const chatStateSchema = z.object({
       refused_steer: z.string().nullish(),
     }),
   ),
+  /** Messages a handoff left waiting, which the person sends by hand. */
+  held: z.array(heldMessageSchema).optional(),
   queue_paused: z.boolean(),
   /** The live session's context window; absent until the harness reports it. */
   context: contextSchema.nullish(),
@@ -1948,6 +1953,8 @@ export interface ChatClient {
   saveHandoverDraft?(handoverId: string, text: string): Promise<void>;
   /** Sends the handoff, unless what the person read has changed. */
   continueHandover?(input: ContinueHandover): Promise<HandoverContinued>;
+  /** Sends a message a handoff left waiting. One `command_id` per click. */
+  sendHeld?(input: SendHeld): Promise<void>;
   /** Who this Chat can address and which of its inputs were addressed. */
   agents?(id: string): Promise<ChatAgents>;
   /** Exactly what a message typed now would be given, in order. Reads only. */

@@ -142,7 +142,7 @@ fn each_waiting_message_is_held_in_queue_order_for_whom_it_was_written() {
             && !held.message.queued
             && held.kind == HeldMessageKind::Message
             && held.to.harness == "claude-code"
-            && held.can_send.is_none()
+            && held.cannot_send.is_none()
     }));
     assert_eq!(list[0].message.attachments.len(), 1);
     assert_eq!(
@@ -324,7 +324,7 @@ fn a_send_that_is_refused_writes_nothing() {
     f.workspace
         .confirm_chat_queue_edit(&chat, &a, "edit")
         .unwrap();
-    assert!(held(&f)[0].can_send.is_some());
+    assert!(held(&f)[0].cannot_send.is_some());
     assert!(matches!(refused(&mut f, None), Error::Chat(_)));
 
     let pending = f
@@ -346,7 +346,7 @@ fn a_send_that_is_refused_writes_nothing() {
     f.workspace.cancel_chat_handover(&pending.id).unwrap();
 
     f.workspace.set_chat_trashed(&chat, true).unwrap();
-    assert!(held(&f)[0].can_send.is_some());
+    assert!(held(&f)[0].cannot_send.is_some());
     assert!(matches!(refused(&mut f, None), Error::ChatTrashed(_)));
     f.workspace.set_chat_trashed(&chat, false).unwrap();
     assert_eq!(held(&f).len(), 1);
@@ -542,7 +542,7 @@ fn a_question_saved_for_a_discussion_cannot_be_sent_from_here_yet() {
 
     let list = held(&f);
     assert_eq!(list[0].kind, HeldMessageKind::Reply);
-    assert!(list[0].can_send.is_some());
+    assert!(list[0].cannot_send.is_some());
     assert!(matches!(
         f.workspace
             .release_held_chat_input("release", &chat, &question, None),

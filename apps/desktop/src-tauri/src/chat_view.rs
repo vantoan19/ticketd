@@ -27,6 +27,7 @@ use ticketd_core::{
 use crate::background_task_output;
 use crate::chat_reports::{self, ContextView, FileView, PlanStepView, Report, SettingsView};
 use crate::chat_ticketd::{self, Call};
+use crate::chats::HeldMessage;
 use crate::folder_probe::Branch;
 use crate::handover_view::{self, HandoverParty, HandoverState};
 use ticketd_chat_host::{ApprovalOptionKind, step_kind};
@@ -859,6 +860,10 @@ pub struct ChatState {
     pub can_retry_stop: bool,
     pub links: Vec<LinkedRecord>,
     pub queue: Vec<Queued>,
+    /// Messages a handoff left waiting; none goes out by itself.
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<HeldMessage>,
     pub queue_paused: bool,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1199,6 +1204,8 @@ pub struct Surroundings {
     /// have been cut from it (`title_may_be_cut`).
     pub first_line: Option<String>,
     pub queue: Vec<Queued>,
+    /// Messages a handoff left waiting, which the person sends by hand.
+    pub held: Vec<HeldMessage>,
     pub frozen_workflow_guide: ticketd_core::ChatWorkflowGuideView,
     pub project: Option<ProjectRef>,
     /// Read only for an open Chat; list rows do not show it.
@@ -3884,6 +3891,7 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         can_retry_stop: p_can_retry_stop,
         links: p_links,
         queue: p_queue,
+        held: p_held,
         queue_paused: p_queue_paused,
         workflow_guide: p_workflow_guide,
         workflow_guide_source: p_workflow_guide_source,
@@ -3925,6 +3933,7 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         can_retry_stop: n_can_retry_stop,
         links: n_links,
         queue: n_queue,
+        held: n_held,
         queue_paused: n_queue_paused,
         workflow_guide: n_workflow_guide,
         workflow_guide_source: n_workflow_guide_source,
@@ -3968,6 +3977,7 @@ pub(crate) fn chat_state_changed(prev: &ChatState, next: &ChatState) -> bool {
         || p_can_retry_stop != n_can_retry_stop
         || p_links != n_links
         || p_queue != n_queue
+        || p_held != n_held
         || p_queue_paused != n_queue_paused
         || p_workflow_guide != n_workflow_guide
         || p_workflow_guide_source != n_workflow_guide_source
@@ -4812,6 +4822,7 @@ pub fn chat_state(
         can_retry_stop: live.can_retry_stop,
         links: around.links.clone(),
         queue: around.queue.clone(),
+        held: around.held.clone(),
         queue_paused: chat.queue_paused
             || around
                 .queue

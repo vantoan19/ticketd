@@ -21,6 +21,7 @@ pub mod context;
 mod contract;
 pub mod diffstat;
 mod handover;
+mod held;
 pub use handover::{OutstandingKind, OutstandingWork, Release};
 mod host;
 #[cfg(test)]

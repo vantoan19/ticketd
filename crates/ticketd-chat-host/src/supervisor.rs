@@ -7,6 +7,7 @@
 
 mod background_tasks;
 mod handover;
+mod held;
 pub(crate) use handover::OpeningRequest;
 mod journal;
 mod link_context;
@@ -126,6 +127,12 @@ pub(crate) enum Command {
     },
     ScheduleSaved {
         message_id: String,
+        reply: Reply<()>,
+    },
+    /// A held message the person has released and now sends.
+    SendReleased {
+        message_id: String,
+        stop_epoch: u64,
         reply: Reply<()>,
     },
     SendUnattended {
@@ -1442,7 +1449,8 @@ impl Supervisor {
             }
             Command::ScheduleSaved { reply, .. }
             | Command::ScheduleReviewHandoff(reply)
-            | Command::ContinueAfterLimit(reply) => {
+            | Command::ContinueAfterLimit(reply)
+            | Command::SendReleased { reply, .. } => {
                 // Their input was already saved. The newer Stop holds it in the queue.
                 let _ = reply.send(Ok(()));
                 None
@@ -1477,6 +1485,7 @@ impl Supervisor {
             | Command::Shutdown(..) => false,
             Command::Send { .. }
             | Command::ScheduleSaved { .. }
+            | Command::SendReleased { .. }
             | Command::SendUnattended { .. }
             | Command::RecoverStorage(_)
             | Command::ResumeQueue(..)
@@ -1603,6 +1612,13 @@ impl Supervisor {
             Command::ScheduleSaved { message_id, reply } => {
                 self.saved_reply = Some(message_id);
                 let _ = reply.send(Ok(()));
+            }
+            Command::SendReleased {
+                message_id,
+                stop_epoch,
+                reply,
+            } => {
+                let _ = reply.send(self.send_released(message_id, stop_epoch).await);
             }
             Command::Stop(reply) => {
                 let stopped = if self.shutting_down {
@@ -2693,6 +2709,11 @@ impl Supervisor {
                 let message = core
                     .chat_queue(&chat)?
                     .into_iter()
+                    .chain(
+                        core.chat_held_messages(&chat)?
+                            .into_iter()
+                            .map(|held| held.message),
+                    )
                     .find(|message| message.id == message_id)
                     .ok_or_else(|| Error::Chat("this input is not in the queue".to_owned()))?;
                 let attachments = core.chat_message_attachment_contents(&chat, &message_id)?;

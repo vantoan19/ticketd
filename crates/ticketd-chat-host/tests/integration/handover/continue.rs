@@ -867,3 +867,6 @@ async fn a_permission_narrowed_during_the_hold_survives_a_restart() {
     let opened = h.f.fake.opens().pop().unwrap();
     assert_eq!(allowed(&opened), r#"{"permission":"ask"}"#);
 }
+
+#[path = "held.rs"]
+mod held;

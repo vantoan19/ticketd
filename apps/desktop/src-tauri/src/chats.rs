@@ -43,6 +43,7 @@ use crate::handover_view;
 
 mod advice;
 mod handover;
+mod held;
 pub(crate) use advice::tend_advice;
 mod participation;
 mod planning;
@@ -55,6 +56,7 @@ pub(crate) use handover::{
     BeginHandoverInput, ContinueHandoverInput, HandoverCheck, HandoverChoices, HandoverContinued,
     HandoverReviewView,
 };
+pub(crate) use held::{HeldMessage, SendHeldInput};
 pub use participation::{
     AgentSend, ArtifactAsk, ContinueChatInput, FileAsk, StartTicketInput, asked_on,
 };
@@ -1469,6 +1471,7 @@ struct ChatLocalSurroundings {
     editable_message_ids: Vec<String>,
     frozen_workflow_guide: ticketd_core::ChatWorkflowGuideView,
     queue: Vec<chat_view::Queued>,
+    held: Vec<HeldMessage>,
 }
 
 impl ChatLocalSurroundings {
@@ -1480,6 +1483,7 @@ impl ChatLocalSurroundings {
             editable_message_ids: around.editable_message_ids.clone(),
             frozen_workflow_guide: around.frozen_workflow_guide.clone(),
             queue: around.queue.clone(),
+            held: around.held.clone(),
         }
     }
 }
@@ -1607,6 +1611,7 @@ impl Chats {
                 editable_message_ids,
                 frozen_workflow_guide,
                 queue,
+                held,
             ) = if let Some(local) = reused_local {
                 (
                     local.first_line,
@@ -1614,6 +1619,7 @@ impl Chats {
                     local.editable_message_ids,
                     local.frozen_workflow_guide,
                     local.queue,
+                    local.held,
                 )
             } else {
                 let first_line = first_line_if_cut(workspace, chat)?;
@@ -1629,12 +1635,14 @@ impl Chats {
                 editable_message_ids.sort();
                 let frozen_workflow_guide = workspace.chat_workflow_guide_view(&chat.id)?;
                 let queue = visible_queue(workspace.chat_queue(&chat.id)?, live);
+                let held = held::held_messages(workspace, &chat.id, live)?;
                 (
                     first_line,
                     background_restart_notice,
                     editable_message_ids,
                     frozen_workflow_guide,
                     queue,
+                    held,
                 )
             };
             Ok((
@@ -1655,6 +1663,7 @@ impl Chats {
                     branch: None,
                     links: chat_links,
                     queue,
+                    held,
                     handover: None,
                 },
                 cursor,
@@ -6899,14 +6908,10 @@ impl Chats {
             let removed = if removals.is_empty() {
                 removals
             } else {
-                let queue = workspace.chat_queue(chat_id)?;
+                let editing = held::still_editing(workspace, chat_id)?;
                 removals
                     .into_iter()
-                    .filter(|id| {
-                        !queue
-                            .iter()
-                            .any(|message| &message.id == id && message.editing)
-                    })
+                    .filter(|id| !editing.contains(id))
                     .collect()
             };
             Ok(QueueEditStatus { saved, removed })

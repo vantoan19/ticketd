@@ -12597,3 +12597,6 @@ async fn editing_a_message_from_before_the_chat_moved_branches_on_that_turns_har
         Some("Work".to_owned())
     );
 }
+
+#[path = "chats_held_tests.rs"]
+mod held;

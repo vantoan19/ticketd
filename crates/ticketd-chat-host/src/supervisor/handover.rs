@@ -280,7 +280,9 @@ impl Supervisor {
                 let _ = reply.send(Err(refused));
                 None
             }
-            Command::ScheduleSaved { reply, .. } | Command::ScheduleReviewHandoff(reply) => {
+            Command::ScheduleSaved { reply, .. }
+            | Command::ScheduleReviewHandoff(reply)
+            | Command::SendReleased { reply, .. } => {
                 let _ = reply.send(Ok(()));
                 None
             }

@@ -510,6 +510,9 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
     saveHandoverDraft: async (handoverId, text) => {
       await call("save_chat_handover_draft", { handoverId, text });
     },
+    sendHeld: async (input) => {
+      await call("chat_send_held", { input });
+    },
     continueHandover: async (input) =>
       handoverContinuedSchema.parse(
         await call("continue_chat_handover", { input }),

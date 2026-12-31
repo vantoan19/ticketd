@@ -72,7 +72,7 @@ impl HandoverParty {
         }
     }
 
-    fn of_side(side: &HandoverSide) -> Self {
+    pub(crate) fn of_side(side: &HandoverSide) -> Self {
         Self::named(
             side.agent_id.as_deref().zip(side.agent_name.as_deref()),
             &side.harness,
