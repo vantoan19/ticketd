@@ -4438,11 +4438,9 @@ impl Supervisor {
             .write_input_off_task(Duration::ZERO, move |core| {
                 let (participant, retire, model) = match source(core, &chat, &message) {
                     Ok(Addressing::Ordinary) => (None, false, SessionModel::Chat),
-                    Ok(Addressing::Addressed(address)) => (
-                        Some(address.participant),
-                        address.retire_session,
-                        address.model,
-                    ),
+                    Ok(Addressing::Addressed(address)) => {
+                        (address.participant, address.retire_session, address.model)
+                    }
                     Ok(Addressing::Held { reason }) | Err(reason) => return Ok(Err(reason)),
                 };
                 let switched = core.set_chat_participant(&chat, participant.as_deref())?;
@@ -4622,7 +4620,7 @@ impl Supervisor {
                             return Ok(PreparedDispatch::Held(reason));
                         }
                     };
-                    let participant = address.as_ref().map(|to| to.participant.as_str());
+                    let participant = address.as_ref().and_then(|to| to.participant.as_deref());
                     if participant != runtime_participant.as_deref() {
                         if !starts_turn {
                             return Ok(PreparedDispatch::NeedsNewTurn);
@@ -4637,14 +4635,15 @@ impl Supervisor {
                                 .is_none_or(|to| to.model == SessionModel::Chat),
                         });
                     }
-                    if let Some(to) = address.as_ref().filter(|to| to.retire_session) {
+                    let retired = address.as_ref().filter(|to| to.retire_session);
+                    if let Some(participant) = retired.and_then(|to| to.participant.as_deref()) {
                         if !starts_turn {
                             return Ok(PreparedDispatch::NeedsNewTurn);
                         }
                         if background_work {
                             return Ok(PreparedDispatch::Held(BACKGROUND_WORK.to_owned()));
                         }
-                        core.retire_chat_participant_session(chat, &to.participant)?;
+                        core.retire_chat_participant_session(chat, participant)?;
                         return Ok(PreparedDispatch::FreshSession);
                     }
                     // A Steer is the person's correction only: any change of context

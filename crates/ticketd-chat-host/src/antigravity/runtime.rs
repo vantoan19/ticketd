@@ -2476,6 +2476,13 @@ impl AcpRuntime {
                 *value = None;
                 continue;
             }
+            // Said by name: a person whose Chat does not open has to know which.
+            if *setting == SettingKey::Permission
+                && !settings::select(&self.connection.state().peer.configs, *setting)
+                    .is_some_and(|(_, select)| settings::offers(select, wanted))
+            {
+                return Err(missing_mode(wanted));
+            }
             let outcome = self.configure(*setting, wanted.clone()).await;
             if outcome != SettingOutcome::Applied {
                 return Err(opening_setting_problem(*setting, outcome));
@@ -2592,6 +2599,18 @@ impl AcpRuntime {
 fn confirmed(configs: &[acp::SessionConfigOption], setting: SettingKey, value: &str) -> bool {
     settings::select(configs, setting)
         .is_some_and(|(_, select)| select.current_value.0.as_ref() == value)
+}
+
+fn missing_mode(mode: &str) -> Problem {
+    let label = ticketd_core::harnesses::ANTIGRAVITY
+        .permissions
+        .iter()
+        .find(|choice| choice.id == mode)
+        .map_or(mode, |choice| choice.label);
+    problem(
+        ProblemKind::PermissionUnavailable,
+        format!("the mode \u{201c}{label}\u{201d} is not offered"),
+    )
 }
 
 fn opening_setting_problem(setting: SettingKey, outcome: SettingOutcome) -> Problem {

@@ -7,7 +7,12 @@ import type { PartVersion } from "./PartVersion";
 /**
  * The review as core builds it, with who gets it in words and what is written so far.
  */
-export type HandoverReviewView = { to: HandoverParty, draft: string, handover_id: string, chat_id: string, destination: HandoverTarget, folder: string, 
+export type HandoverReviewView = { to: HandoverParty, draft: string, handover_id: string, chat_id: string, destination: HandoverTarget, 
+/**
+ * The destination had a session in this Chat before. It starts fresh all the
+ * same, and gets what happened since.
+ */
+returning: boolean, folder: string, 
 /**
  * In the order they are sent.
  */

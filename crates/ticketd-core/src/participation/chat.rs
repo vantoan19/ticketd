@@ -322,7 +322,7 @@ impl Workspace {
         sections: Vec<ContextSection>,
     ) -> Result<Vec<ContextSection>, Error> {
         let addressing = Addressing::Addressed(AddressedInput {
-            participant,
+            participant: Some(participant),
             sections,
             retire_session: false,
             model: SessionModel::Chat,
@@ -607,7 +607,7 @@ impl Workspace {
             &excluded,
         )?;
         Ok(Addressing::Addressed(AddressedInput {
-            participant,
+            participant: Some(participant),
             sections,
             retire_session,
             model: SessionModel::Chat,

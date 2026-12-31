@@ -584,7 +584,7 @@ fn a_second_agent_addressed_under_a_project_may_still_be_told_its_advisers() {
         .unwrap()
         .id;
     let addressed = AddressedInput {
-        participant: format!("{lead}/project:p1"),
+        participant: Some(format!("{lead}/project:p1")),
         sections: vec![ContextSection {
             id: format!("agent:{lead}:defaults"),
             version: "1".into(),

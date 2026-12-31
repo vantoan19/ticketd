@@ -18,7 +18,7 @@ use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written, chat_host_wi
 
 use super::{Fixture, opener, recorded, settings, settle, turn};
 
-fn problem(message: &str) -> Problem {
+pub(super) fn problem(message: &str) -> Problem {
     Problem {
         kind: ProblemKind::Other,
         message: message.to_owned(),
@@ -76,7 +76,7 @@ struct Handoff {
     reviewer: String,
 }
 
-fn antigravity() -> FakeAdapter {
+pub(super) fn antigravity() -> FakeAdapter {
     FakeAdapter::new(
         &ticketd_core::harnesses::ANTIGRAVITY,
         Capabilities {

@@ -831,7 +831,7 @@ impl Workspace {
         };
         let chat = chat.as_deref().unwrap_or(NEW_DISCUSSION);
         let addressing = Addressing::Addressed(AddressedInput {
-            participant: agent_id.to_owned(),
+            participant: Some(agent_id.to_owned()),
             sections,
             retire_session: false,
             model: SessionModel::Chat,
@@ -1856,7 +1856,7 @@ impl Workspace {
         let retire_session =
             self.session_holds_withdrawn_memory(chat_id, &agent_id, project.as_deref(), &excluded)?;
         Ok(Addressing::Addressed(AddressedInput {
-            participant: agent_id,
+            participant: Some(agent_id),
             sections,
             retire_session,
             model: SessionModel::Chat,
@@ -2023,7 +2023,7 @@ impl Workspace {
                 None => workspace.agent(&request.agent_id)?.runs_with.model,
             };
             Ok(Addressing::Addressed(AddressedInput {
-                participant: request.agent_id,
+                participant: Some(request.agent_id),
                 sections,
                 retire_session,
                 model: SessionModel::Own(model),

@@ -161,7 +161,7 @@ fn receipts_name_section_versions_without_their_content() {
     let input = AddressedInput {
         retire_session: false,
         model: SessionModel::Chat,
-        participant: "a".into(),
+        participant: Some("a".into()),
         sections: vec![ContextSection {
             id: "agent:a:defaults".into(),
             version: "3".into(),

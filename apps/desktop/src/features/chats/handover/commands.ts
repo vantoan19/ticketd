@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { harnessInfoSchema, problemSchema } from "@/features/chats/client";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
 import { handoverPartySchema } from "@/features/chats/handover/party";
 import {
@@ -13,15 +14,41 @@ import type { HandoverContinued as WireContinued } from "@/lib/api/bindings/Hand
 import type { HandoverReviewView as WireReview } from "@/lib/api/bindings/HandoverReviewView";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 
+const refusalSchema = z.object({ code: z.string(), sentence: z.string() });
+
+/** A Harness a plain Chat can switch to, from what is already known of it. */
+const handoverHarnessSchema = z.object({
+  to: handoverPartySchema,
+  /** Why it cannot be chosen now. */
+  blocker: refusalSchema.optional(),
+  /** What keeps it from being used on this computer, as New Chat words it. */
+  needs: problemSchema.optional(),
+  /** Everything but the one `to` names must be chosen on purpose. */
+  permissions: harnessInfoSchema.shape.permissions,
+  /** Absent when there is room left. */
+  usage: z
+    .discriminatedUnion("state", [
+      z.object({
+        state: z.literal("limit_reached"),
+        /** Seconds since the Unix epoch. */
+        resets_at: z.number().int().nonnegative().optional(),
+      }),
+      z.object({ state: z.literal("unknown") }),
+    ])
+    .optional(),
+});
+
 export const handoverChoicesSchema = z.object({
   from: handoverPartySchema,
   agents: z.array(
     z.object({
       to: handoverPartySchema,
       /** Why this one cannot be chosen now. */
-      blocker: z.object({ code: z.string(), sentence: z.string() }).optional(),
+      blocker: refusalSchema.optional(),
     }),
   ),
+  /** The other Harnesses a Chat nobody is responsible for can switch to. */
+  harnesses: z.array(handoverHarnessSchema),
   /** Messages waiting in the Queue. */
   queued: z.number().int().nonnegative(),
   restart_at: z.string().optional(),
@@ -65,6 +92,8 @@ export const handoverReviewSchema = z.object({
     effort: z.string().nullable(),
     permission: z.string().nullable(),
   }),
+  /** The destination had a session here before; it starts fresh all the same. */
+  returning: z.boolean(),
   folder: z.string(),
   /** In the order they are sent. */
   sections: z.array(

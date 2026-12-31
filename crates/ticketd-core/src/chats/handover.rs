@@ -203,6 +203,17 @@ pub struct HandoverTarget {
     pub permission: Option<String>,
 }
 
+impl ChatHandover {
+    /// What a person calls this change: switching the Harness names no Agent.
+    pub(super) fn word(&self) -> &'static str {
+        if self.to.agent_id.is_none() {
+            "switch"
+        } else {
+            "handoff"
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatHandover {
     pub id: String,
@@ -301,6 +312,20 @@ pub(crate) fn dividers(
         .collect::<Result<_, _>>()?)
 }
 
+/// The history position where the program the Chat has now began: the message of its
+/// last handover that was not given back, or 0. A program's own reports can come before
+/// its message is accepted. What was recorded earlier belongs to a program that is gone,
+/// whose IDs this one may use again.
+pub(super) fn program_position(connection: &Connection, chat_id: &str) -> Result<i64, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT COALESCE(MAX(m.position), 0) FROM chat_handovers h
+             JOIN chat_messages m ON m.id = h.message_id
+             WHERE h.chat_id = ?1 AND h.phase NOT IN ('cancelled', 'set_aside')",
+        )?
+        .query_row([chat_id], |row| row.get(0))?)
+}
+
 /// Whether the Chat's handover message is on its way: claimed and not yet settled.
 pub(crate) fn opening_under_way(connection: &Connection, chat_id: &str) -> Result<bool, Error> {
     Ok(connection
@@ -329,9 +354,6 @@ impl Workspace {
         else {
             return Ok(None);
         };
-        let Some(participant) = handover.to.participant else {
-            return Ok(None);
-        };
         let model = match &handover.to.model {
             Some(model) => Some(model.clone()),
             None => match &handover.to.agent_id {
@@ -344,7 +366,7 @@ impl Workspace {
             },
         };
         Ok(Some(Addressing::Addressed(crate::AddressedInput {
-            participant,
+            participant: handover.to.participant,
             sections: settle::frozen(&self.connection, &handover.id)?,
             retire_session: false,
             model: crate::SessionModel::Own(model),
@@ -655,6 +677,11 @@ impl Workspace {
             if !changes_agent && !changes_harness {
                 return Err(invalid("Choose a different Agent or Harness to take over."));
             }
+            if to.agent_id.is_none()
+                && let Some(refusal) = workspace.switch_would_drop(chat_id)?
+            {
+                return Err(invalid(&refusal));
+            }
             let to_agent = to
                 .agent_id
                 .as_deref()
@@ -755,12 +782,16 @@ impl Workspace {
                 HandoverPhase::Waiting | HandoverPhase::Review => {}
                 HandoverPhase::Cancelled => return Ok(handover),
                 HandoverPhase::Starting | HandoverPhase::Sending | HandoverPhase::Unknown => {
-                    return Err(invalid(
-                        "The handoff may already have been sent and cannot be cancelled.",
-                    ));
+                    return Err(invalid(format!(
+                        "The {} may already have been sent and cannot be cancelled.",
+                        handover.word()
+                    )));
                 }
                 HandoverPhase::Accepted | HandoverPhase::SetAside => {
-                    return Err(invalid("This handoff has already finished."));
+                    return Err(invalid(format!(
+                        "This {} has already finished.",
+                        handover.word()
+                    )));
                 }
             }
             let chat_id = handover.chat_id.as_str();

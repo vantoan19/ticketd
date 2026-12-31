@@ -1688,16 +1688,6 @@ impl Chats {
     }
 }
 
-/// The permission `harness` starts a new Chat with: it asks, or keeps the person's own
-/// settings, and never grants more.
-fn asking_permission(harness: &str) -> Option<String> {
-    ticketd_core::harnesses::descriptor(harness)?
-        .permissions
-        .iter()
-        .find(|choice| choice.is_default)
-        .map(|choice| choice.id.to_owned())
-}
-
 pub(crate) fn recorded_start_settings(recorded: Option<&str>) -> StartSettings {
     let Some(value) = recorded.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
     else {
@@ -5098,8 +5088,9 @@ impl Chats {
             let effective_settings = source.effective_settings.clone().filter(|_| same_harness);
             let recorded = recorded_start_settings(effective_settings.as_deref());
             let asking = (!same_harness)
-                .then(|| asking_permission(&on.harness))
-                .flatten();
+                .then(|| ticketd_core::harnesses::descriptor(&on.harness)?.asking_permission())
+                .flatten()
+                .map(str::to_owned);
             let model = input.model.filter(|_| same_harness);
             let model_changed = model.is_some() && model != recorded.model;
             let picks = StartSettings {

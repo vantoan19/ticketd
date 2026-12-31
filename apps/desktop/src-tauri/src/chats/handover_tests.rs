@@ -2,10 +2,11 @@
 
 //! What a person is offered and told while handing a Chat off.
 
-use ticketd_chat_host::ChatLive;
+use ticketd_chat_host::{ChatLive, HarnessUsage, Inspection, LoginState, UsageState, UsageWindow};
 use ticketd_core::{AgentChanges, AgentHarness, NewChat, RunsWith};
 
 use super::*;
+use crate::chats::harness_status;
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -70,7 +71,14 @@ impl Fixture {
     }
 
     fn choices(&self) -> HandoverChoices {
-        choices(&self.workspace, &self.chat, &ChatLive::idle(), &|_| None).unwrap()
+        choices(
+            &self.workspace,
+            &self.chat,
+            &ChatLive::idle(),
+            &|_| None,
+            &[],
+        )
+        .unwrap()
     }
 }
 
@@ -94,18 +102,18 @@ fn every_agent_is_offered_and_one_that_cannot_take_over_says_why() {
 #[test]
 fn beginning_writes_the_asking_permission_and_can_be_repeated_but_not_doubled() {
     let mut f = fixture();
-    let request = begin_request(&f.workspace, f.input("first", None)).unwrap();
+    let request = begin_request(&f.workspace, f.input("first", None), &[]).unwrap();
     assert_eq!(request.to.permission.as_deref(), Some("default"));
-    let chosen = begin_request(&f.workspace, f.input("other", Some("plan"))).unwrap();
+    let chosen = begin_request(&f.workspace, f.input("other", Some("plan")), &[]).unwrap();
     assert_eq!(chosen.to.permission.as_deref(), Some("plan"));
     f.workspace.begin_chat_handover(&request).unwrap();
 
     // The same click again is the same handoff; another one is refused in words.
     assert_eq!(
-        begin_request(&f.workspace, f.input("first", None)).unwrap(),
+        begin_request(&f.workspace, f.input("first", None), &[]).unwrap(),
         request
     );
-    let refused = begin_request(&f.workspace, f.input("second", None)).unwrap_err();
+    let refused = begin_request(&f.workspace, f.input("second", None), &[]).unwrap_err();
     assert!(
         refused.message.contains("Finish or cancel it first"),
         "{refused:?}"
@@ -132,4 +140,125 @@ fn a_review_that_changed_is_answered_with_the_parts_that_did() {
         serde_json::json!({ "outcome": "changed", "changed": ["account"] })
     );
     assert_eq!(continued(Ok(())).unwrap(), HandoverContinued::Sent);
+}
+
+/// What the monitor knows of a Harness, as the new-Chat picker would read it.
+fn known(harness: &str, inspection: Option<Inspection>, usage: Option<HarnessUsage>) -> Known {
+    let descriptor = ticketd_core::harnesses::descriptor(harness).unwrap();
+    Known {
+        status: inspection.map(|inspection| harness_status(descriptor, inspection)),
+        descriptor,
+        usage,
+    }
+}
+
+fn signed(login: LoginState) -> Option<Inspection> {
+    Some(Inspection::Installed {
+        executable: "/usr/bin/harness".into(),
+        version: Some("1.0.0".into()),
+        login,
+        capabilities: ticketd_chat_host::Capabilities {
+            steering: ticketd_chat_host::Capability::Unknown {
+                reason: String::new(),
+            },
+        },
+    })
+}
+
+fn used(percent: f64, resets_at: u64) -> Option<HarnessUsage> {
+    let mut usage = HarnessUsage::empty(UsageState::Reported);
+    usage.windows.push(UsageWindow {
+        label: "Week".into(),
+        used_percent: percent,
+        resets_at: Some(resets_at),
+        scope: None,
+    });
+    Some(usage)
+}
+
+/// A reset time far ahead, in Unix seconds.
+const LATER: u64 = 4_000_000_000;
+
+#[test]
+fn a_plain_chat_is_told_what_each_other_harness_needs_before_anything_stops() {
+    let f = fixture();
+    let ready = [
+        known("claude-code", signed(LoginState::SignedIn), None),
+        known("codex", signed(LoginState::SignedIn), used(100.0, LATER)),
+        known("antigravity", signed(LoginState::SignedIn), None),
+    ];
+    let offered = choices(&f.workspace, &f.chat, &ChatLive::idle(), &|_| None, &ready).unwrap();
+    let [codex, antigravity] = offered.harnesses.as_slice() else {
+        panic!("the other two, got {:?}", offered.harnesses);
+    };
+    assert!(codex.to.agent.is_none() && codex.blocker.is_none() && codex.needs.is_none());
+    assert_eq!(codex.to.permission.as_ref().unwrap().id, "own");
+    assert_eq!(
+        codex.usage,
+        Some(HandoverUsage::LimitReached {
+            resets_at: Some(LATER)
+        })
+    );
+    // The mode that asks first, though the Harness starts new Chats with another.
+    assert_eq!(antigravity.to.permission.as_ref().unwrap().id, "default");
+    assert!(
+        antigravity
+            .permissions
+            .iter()
+            .any(|choice| choice.id == "full-access")
+    );
+    assert_eq!(antigravity.usage, Some(HandoverUsage::Unknown));
+
+    let lacking = [
+        known("codex", signed(LoginState::SignedOut), used(5.0, LATER)),
+        known("antigravity", Some(Inspection::NotInstalled), None),
+    ];
+    let offered = choices(
+        &f.workspace,
+        &f.chat,
+        &ChatLive::idle(),
+        &|_| None,
+        &lacking,
+    )
+    .unwrap();
+    let [codex, antigravity] = offered.harnesses.as_slice() else {
+        panic!("both, got {:?}", offered.harnesses);
+    };
+    let needs = codex.needs.as_ref().unwrap();
+    assert_eq!(needs.title, "Codex isn't signed in");
+    assert!(needs.command.is_some());
+    assert_eq!(codex.usage, None);
+    let needs = antigravity.needs.as_ref().unwrap();
+    assert_eq!(needs.title, "Antigravity isn't installed");
+    assert!(needs.help_url.is_some());
+}
+
+#[test]
+fn beginning_a_switch_asks_again_and_never_widens_the_permission() {
+    let f = fixture();
+    let switch = |harness: &str, permission: Option<&str>| BeginHandoverInput {
+        request_id: "switch".into(),
+        chat_id: f.chat.clone(),
+        to: HandoverToInput {
+            harness: Some(harness.into()),
+            permission: permission.map(str::to_owned),
+            ..HandoverToInput::default()
+        },
+        timing: HandoverTiming::Now,
+    };
+    let signed_out = [known("codex", signed(LoginState::SignedOut), None)];
+    let refused = begin_request(&f.workspace, switch("codex", None), &signed_out).unwrap_err();
+    assert_eq!(refused.message, "Codex isn't signed in");
+
+    // A limit is shown, not enforced, and what nobody knows yet is no reason either.
+    let limited = [known("antigravity", None, used(100.0, LATER))];
+    let request = begin_request(&f.workspace, switch("antigravity", None), &limited).unwrap();
+    assert_eq!(request.to.permission.as_deref(), Some("default"));
+    let chosen = begin_request(
+        &f.workspace,
+        switch("antigravity", Some("full-access")),
+        &limited,
+    )
+    .unwrap();
+    assert_eq!(chosen.to.permission.as_deref(), Some("full-access"));
 }

@@ -1893,11 +1893,10 @@ impl Tracker {
             .find(|kept| kept.id == record.id)
         {
             Some(kept) => *kept = record.clone(),
-            None => {
-                self.background_tasks.push(record.clone());
-                self.background_tasks.sort_by_key(|task| task.position);
-            }
+            None => self.background_tasks.push(record.clone()),
         }
+        // A record can also move: an ID used again is a new task under the old ID.
+        self.background_tasks.sort_by_key(|task| task.position);
     }
 
     /// The Chat's background tasks as the screens read them.
@@ -7869,6 +7868,31 @@ mod tests {
             .map(|view| view.id)
             .collect();
         assert_eq!(ids, ["bt-m", "bt-c", "bt-d"]);
+    }
+
+    #[test]
+    fn a_task_id_used_again_is_listed_as_a_reopened_window_lists_it() {
+        use BackgroundTaskKind::Command;
+        let at = |id: &str, position: i64| {
+            bg_task(id, Command, BackgroundTaskState::Completed, move |task| {
+                task.position = position;
+            })
+        };
+        // "a" moved aside under an ID of its own, and a newer task took its ID.
+        let saved = [at("a:1", 1), at("b", 2), at("a", 3)];
+        let mut open = Tracker::from_items(&[]).with_background_tasks(&[at("a", 1), at("b", 2)]);
+        for changed in [at("a:1", 1), at("a", 3)] {
+            open.note_background_task(&changed);
+        }
+        let reopened = Tracker::from_items(&[]).with_background_tasks(&saved);
+        let listed = |tracker: &Tracker| {
+            tracker
+                .background_task_views(&claude_chat(None))
+                .into_iter()
+                .map(|view| view.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(&open), listed(&reopened));
     }
 
     #[test]

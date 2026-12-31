@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 
-use ticketd_core::harnesses::PermissionSemantics;
 use ticketd_core::{ChatReleaseRecords, ChatSessionOrigin, Error, HandoverPhase, HandoverTarget};
 use tokio::time::Instant;
 
@@ -58,16 +57,9 @@ impl Drop for HandoverOpening {
 /// in the mode of its Harness that asks first: never with what the source was allowed.
 fn start_picks(to: &HandoverTarget) -> StartSettings {
     let asks_first = || {
-        let choices = ticketd_core::harnesses::descriptor(&to.harness)?.permissions;
-        choices
-            .iter()
-            .find(|choice| matches!(choice.semantics, PermissionSemantics::Ask))
-            .or_else(|| {
-                choices
-                    .iter()
-                    .find(|choice| matches!(choice.semantics, PermissionSemantics::OwnSettings))
-            })
-            .map(|choice| choice.id.to_owned())
+        ticketd_core::harnesses::descriptor(&to.harness)?
+            .asking_permission()
+            .map(str::to_owned)
     };
     StartSettings {
         model: to.model.clone(),

@@ -502,7 +502,9 @@ pub(super) fn observe(
                 .prepare_cached("SELECT payload FROM chat_sub_agents WHERE id = ?1")?
                 .query_row([&record], |row| row.get(0))
                 .optional()?;
-            let latest = latest_run(connection, &record)?;
+            // A run from before a handover is another program's, whatever it was named.
+            let since = super::handover::program_position(connection, chat_id)?;
+            let latest = latest_run(connection, &record)?.filter(|run| run.position > since);
             if let Some(latest) = &latest
                 && late(connection, &record, latest, native_run_id)?
             {

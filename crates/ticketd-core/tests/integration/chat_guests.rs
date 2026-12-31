@@ -103,10 +103,10 @@ fn each_queued_input_keeps_its_own_recipient_and_only_their_defaults() {
     let second = f.queue("three", Some(&payments), "and this");
 
     assert_eq!(f.addressing(&plain), Addressing::Ordinary);
-    assert_eq!(f.addressed(&first).participant, reviewer);
+    assert_eq!(f.addressed(&first).participant.as_ref(), Some(&reviewer));
     assert!(f.told(&first).contains("Find double charges."));
     assert!(!f.told(&first).contains("ledger"));
-    assert_eq!(f.addressed(&second).participant, payments);
+    assert_eq!(f.addressed(&second).participant.as_ref(), Some(&payments));
     assert!(!f.told(&second).contains("double"));
 
     let attributed: Vec<(String, String)> = f
@@ -135,7 +135,7 @@ fn a_replayed_send_keeps_the_first_recipient() {
         f.workspace.address_chat_agent("one", &f.chat, &payments),
         Err(Error::RequestConflict(_))
     ));
-    assert_eq!(f.addressed(&message).participant, reviewer);
+    assert_eq!(f.addressed(&message).participant.as_ref(), Some(&reviewer));
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn a_session_is_left_when_the_chat_moves_to_another_project_and_resumed_on_retur
     let mut f = fixture();
     let reviewer = f.reviewer.clone();
     let message = f.queue("one", Some(&reviewer), "check this");
-    let before = f.addressed(&message).participant;
+    let before = f.addressed(&message).participant.unwrap();
 
     let project = f
         .workspace
@@ -204,7 +204,7 @@ fn a_session_is_left_when_the_chat_moves_to_another_project_and_resumed_on_retur
             }],
         )
         .unwrap();
-    let after = f.addressed(&message).participant;
+    let after = f.addressed(&message).participant.unwrap();
 
     assert_ne!(after, before, "the earlier session saw another Project");
     assert!(after.starts_with(&reviewer), "{after}");

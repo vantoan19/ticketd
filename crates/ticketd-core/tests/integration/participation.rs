@@ -278,7 +278,7 @@ fn the_preview_is_what_the_host_is_given_and_keeps_quotes_apart_from_defaults() 
     else {
         panic!("addressed");
     };
-    assert_eq!(input.participant, f.agent);
+    assert_eq!(input.participant.as_ref(), Some(&f.agent));
     assert_eq!(input.sections, preview);
 }
 
@@ -414,7 +414,7 @@ fn words_typed_in_the_chat_are_not_held_when_the_source_changed_or_went_away() {
         else {
             panic!("typed words go on: {gone}");
         };
-        assert_eq!(input.participant, f.agent);
+        assert_eq!(input.participant.as_ref(), Some(&f.agent));
         assert!(input.sections[0].body.contains("Find duplicate charges."));
         let task: Vec<_> = input
             .sections
@@ -1420,7 +1420,7 @@ fn a_home_chat_is_addressed_with_its_agents_memories() {
         panic!("addressed");
     };
 
-    assert_eq!(input.participant, f.agent);
+    assert_eq!(input.participant.as_ref(), Some(&f.agent));
     assert_eq!(
         facts(&input),
         [(

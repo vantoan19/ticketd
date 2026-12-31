@@ -180,7 +180,9 @@ impl Chat {
             .workspace
             .set_chat_participant(
                 &chat,
-                input.as_ref().map(|input| input.participant.as_str()),
+                input
+                    .as_ref()
+                    .and_then(|input| input.participant.as_deref()),
             )
             .unwrap();
         self.f

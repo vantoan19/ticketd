@@ -8,6 +8,7 @@ use std::time::Duration;
 
 mod r#continue;
 mod release;
+mod switch;
 
 use crate::settle::settle;
 use crate::supervisor::{recorded, settings};

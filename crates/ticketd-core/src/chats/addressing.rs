@@ -175,7 +175,8 @@ impl std::fmt::Display for ParticipantKey<'_> {
 /// An input addressed to a participant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddressedInput {
-    pub participant: String,
+    /// `None` for a plain Chat that switched Harness: it has sections and nobody.
+    pub participant: Option<String>,
     /// In the order the Harness is to receive them.
     pub sections: Vec<ContextSection>,
     /// The participant's session holds something that must not be used again, so it is
@@ -286,6 +287,10 @@ impl Workspace {
         native_session_id: Option<&str>,
         input: &AddressedInput,
     ) -> Result<(), Error> {
+        // Receipts say what a participant's session holds.
+        let Some(participant) = &input.participant else {
+            return Ok(());
+        };
         self.chat_write(|connection| {
             for section in &input.sections {
                 connection.execute(
@@ -295,7 +300,7 @@ impl Workspace {
                     params![
                         attempt_id,
                         chat_id,
-                        input.participant,
+                        participant,
                         native_session_id,
                         section.id,
                         section.version,

@@ -130,6 +130,27 @@ impl Workspace {
         }
     }
 
+    /// Why the Harness alone cannot be switched here: an Agent works in this Chat, and
+    /// dropping them must never happen in silence. `None` where nobody does.
+    pub(super) fn switch_would_drop(&self, chat_id: &str) -> Result<Option<String>, Error> {
+        // A deleted Agent still counts: their words are not the ordinary Agent's.
+        let agent_id = match accepted_owner(&self.connection, chat_id)? {
+            Some(last) => last.agent_id,
+            None => self.first_owner(chat_id)?,
+        };
+        if agent_id.is_none() {
+            return Ok(None);
+        }
+        let name = self
+            .chat_owner(chat_id)?
+            .agent
+            .map_or_else(|| "A deleted Agent".to_owned(), |agent| agent.name);
+        Ok(Some(format!(
+            "{name} is responsible for this Chat, and switching only the Harness would \
+             leave them out."
+        )))
+    }
+
     /// Whether a handoff may be started in this Chat now; `None` means it may.
     pub fn chat_handover_blocker(
         &self,
@@ -224,7 +245,14 @@ impl Workspace {
                     "That Agent is already responsible for this Chat.",
                 );
             }
-            if other_harness {
+            if other_harness
+                && agent.is_none()
+                && let Some(message) = workspace.switch_would_drop(chat_id)?
+            {
+                return blocked(Code::OtherHarness, &message);
+            }
+            // A Chat nobody is responsible for may change its Harness alone.
+            if other_harness && agent.is_some() {
                 return blocked(
                     Code::OtherHarness,
                     "That Agent runs with another Harness than this Chat.",

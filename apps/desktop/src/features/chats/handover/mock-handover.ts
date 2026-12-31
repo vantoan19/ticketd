@@ -88,6 +88,7 @@ export function mockHandovers(host: HandoverHost) {
         effort: null,
         permission: PERMISSION.id,
       },
+      returning: false,
       folder: "/work/app",
       sections,
       over: 0,
@@ -119,6 +120,7 @@ export function mockHandovers(host: HandoverHost) {
           },
           { to: reviewer },
         ],
+        harnesses: [],
         queued: chat.queue.length,
       });
     },

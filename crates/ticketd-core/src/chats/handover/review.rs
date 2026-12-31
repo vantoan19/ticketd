@@ -51,6 +51,9 @@ pub struct HandoverReview {
     pub handover_id: String,
     pub chat_id: String,
     pub destination: HandoverTarget,
+    /// The destination had a session in this Chat before. It starts fresh all the
+    /// same, and gets what happened since.
+    pub returning: bool,
     pub folder: String,
     /// In the order they are sent.
     pub sections: Vec<HandoverSection>,
@@ -117,7 +120,11 @@ impl Workspace {
         let chat_id = handover.chat_id.as_str();
         let chat = read_chat(&self.connection, chat_id)?;
         let agent = self.destination_agent(handover)?;
-        let (participant, project) = self.guest_scope(chat_id, &agent, &[])?;
+        // `None` in a plain Chat switching Harness: no role, memory or Agents to ask.
+        let scope = match &agent {
+            Some(agent) => Some(self.guest_scope(chat_id, agent, &[])?),
+            None => None,
+        };
 
         let mut sections = Vec::new();
         if let Some(guide) = workflow_guide::for_next_input(&self.connection, chat_id)? {
@@ -159,34 +166,36 @@ impl Workspace {
                 true,
             ));
         }
-        let mut opening = format!("You are {}.", agent.name);
-        if !agent.description.trim().is_empty() {
-            opening.push_str("\n\n");
-            opening.push_str(agent.description.trim());
-        }
-        sections.push(HandoverSection::new(
-            profile_section(&agent, opening),
-            format!("{}'s role and instructions", agent.name),
-            false,
-        ));
-        for memory in self.home_memory_sections(
-            &agent.id,
-            project.as_deref(),
-            &handover.to.harness,
-            instruction,
-            &[],
-        )? {
-            // A Harness that cannot keep memory apart is given none, and says so.
-            let kept = !memory.body.is_empty();
+        if let (Some(agent), Some((_, project))) = (&agent, &scope) {
+            let mut opening = format!("You are {}.", agent.name);
+            if !agent.description.trim().is_empty() {
+                opening.push_str("\n\n");
+                opening.push_str(agent.description.trim());
+            }
             sections.push(HandoverSection::new(
-                memory,
-                if kept {
-                    "Saved memory"
-                } else {
-                    "Saved memory is not shared with this Harness"
-                },
-                kept,
+                profile_section(agent, opening),
+                format!("{}'s role and instructions", agent.name),
+                false,
             ));
+            for memory in self.home_memory_sections(
+                &agent.id,
+                project.as_deref(),
+                &handover.to.harness,
+                instruction,
+                &[],
+            )? {
+                // A Harness that cannot keep memory apart is given none, and says so.
+                let kept = !memory.body.is_empty();
+                sections.push(HandoverSection::new(
+                    memory,
+                    if kept {
+                        "Saved memory"
+                    } else {
+                        "Saved memory is not shared with this Harness"
+                    },
+                    kept,
+                ));
+            }
         }
         // The excerpts the person reads, edits and removes in the brief.
         let brief = self.brief(&handover.id)?;
@@ -201,7 +210,10 @@ impl Workspace {
             .cloned()
             .map(HandoverSection::sent)
             .collect();
-        let added = self.as_sent(chat_id, participant.clone(), known)?;
+        let added = match &scope {
+            Some((participant, _)) => self.as_sent(chat_id, participant.clone(), known)?,
+            None => known,
+        };
         for section in added.into_iter().skip(sections.len()) {
             let title = if section.kind == ContextSectionKind::AgentDefaults {
                 "Agents to ask for advice"
@@ -213,8 +225,10 @@ impl Workspace {
         }
 
         let mut destination = handover.to.clone();
-        destination.participant = Some(participant);
-        destination.model = destination.model.or_else(|| agent.runs_with.model.clone());
+        destination.participant = scope.map(|(participant, _)| participant);
+        destination.model = destination
+            .model
+            .or_else(|| agent.and_then(|agent| agent.runs_with.model));
         destination.account_id = self.destination_account(handover)?;
         let access = self.access_of(&chat)?;
         let without_account = HandoverTarget {
@@ -255,6 +269,7 @@ impl Workspace {
             handover_id: handover.id.clone(),
             chat_id: chat_id.to_owned(),
             destination,
+            returning: self.had_session(handover)?,
             folder: chat.execution_folder,
             sections,
             over: brief.room.over,
@@ -263,12 +278,32 @@ impl Workspace {
         })
     }
 
-    /// The Agent that is to take over, as they are now.
-    fn destination_agent(&self, handover: &ChatHandover) -> Result<Agent, Error> {
+    /// Whether the destination, the same Agent or none, has had a session of its
+    /// Harness in this Chat.
+    fn had_session(&self, handover: &ChatHandover) -> Result<bool, Error> {
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM chat_sessions s
+                 LEFT JOIN chat_session_participants p ON p.session_id = s.id
+                 WHERE s.chat_id = ?1 AND s.harness = ?2
+                   AND CASE WHEN ?3 IS NULL
+                       THEN p.participant IS NULL OR p.participant = '#retired'
+                       ELSE p.participant = ?3
+                           OR substr(p.participant, 1, length(?3) + 1) IN (?3 || '/', ?3 || '#')
+                       END)",
+            )?
+            .query_row(
+                rusqlite::params![handover.chat_id, handover.to.harness, handover.to.agent_id],
+                |row| row.get(0),
+            )?)
+    }
+
+    /// The Agent that is to take over, as they are now; `None` for a switch of
+    /// Harness alone.
+    fn destination_agent(&self, handover: &ChatHandover) -> Result<Option<Agent>, Error> {
         let Some(id) = &handover.to.agent_id else {
-            return Err(Error::Chat(
-                "Switching Harness in a Chat is not available yet.".to_owned(),
-            ));
+            return Ok(None);
         };
         let agent = match self.agent(id) {
             Ok(agent) => agent,
@@ -286,7 +321,7 @@ impl Workspace {
                 agent.name
             )));
         }
-        Ok(agent)
+        Ok(Some(agent))
     }
 
     /// The account the destination signs in with: the one picked, or the Chat's own

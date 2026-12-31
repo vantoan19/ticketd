@@ -4,7 +4,10 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use ticketd_chat_host::{ChatLive, HostError};
+use ticketd_chat_host::{
+    ChatHost, ChatLive, HarnessTarget, HarnessUsage, HostError, UsageScope, UsageState,
+};
+use ticketd_core::harnesses::{PermissionChoice, descriptor};
 use ticketd_core::{
     Agent, BeginHandover, ChatAttachmentContent, CodexAccount, ContinueHandover,
     HandoverBlockerCode, HandoverReview, HandoverTiming, HandoverTo, PartVersion, Workspace,
@@ -12,10 +15,11 @@ use ticketd_core::{
 use uuid::Uuid;
 
 use super::{
-    AttachmentInput, ChatFailure, Chats, Outcome, asking_permission, blocking,
+    AttachmentInput, ChatFailure, Chats, HarnessStatus, Outcome, blocking,
     cached_local_codex_accounts, cached_local_codex_name, failed, recorded_start_settings,
     text_byte_limit,
 };
+use crate::chat_view;
 use crate::handover_view::{self, HandoverName, HandoverOutstanding, HandoverParty};
 
 #[cfg(test)]
@@ -30,6 +34,8 @@ type AccountName<'a> = &'a dyn Fn(Uuid) -> Option<String>;
 pub struct HandoverChoices {
     pub from: HandoverParty,
     pub agents: Vec<HandoverChoice>,
+    /// The other Harnesses a Chat nobody is responsible for can switch to.
+    pub harnesses: Vec<HandoverHarness>,
     /// Messages waiting in the Queue.
     pub queued: usize,
     #[cfg_attr(test, ts(optional))]
@@ -45,6 +51,78 @@ pub struct HandoverChoice {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocker: Option<HandoverRefusal>,
+}
+
+/// A Harness to switch to, from what is already known of it: nothing is started to ask.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct HandoverHarness {
+    pub to: HandoverParty,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<HandoverRefusal>,
+    /// What keeps it from being used on this computer, as New Chat words it.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs: Option<chat_view::Problem>,
+    /// Everything but the one `to` names must be chosen on purpose.
+    pub permissions: &'static [PermissionChoice],
+    /// Absent when there is room left.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<HandoverUsage>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum HandoverUsage {
+    LimitReached {
+        /// Seconds since the Unix epoch.
+        #[cfg_attr(test, ts(optional, type = "number"))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        resets_at: Option<u64>,
+    },
+    /// Nothing is known, which is no reason to refuse.
+    Unknown,
+}
+
+/// What this computer already knows of one Harness, without starting its program.
+struct Known {
+    descriptor: ticketd_chat_host::Harness,
+    /// `None` until it was looked at.
+    status: Option<HarnessStatus>,
+    usage: Option<HarnessUsage>,
+}
+
+impl Known {
+    fn needs(&self) -> Option<chat_view::Problem> {
+        self.status
+            .as_ref()
+            .filter(|status| !status.usable)
+            .and_then(|status| status.problem.clone())
+    }
+
+    fn usage(&self) -> Option<HandoverUsage> {
+        let reported = self
+            .usage
+            .as_ref()
+            .filter(|usage| usage.state == UsageState::Reported && !usage.windows.is_empty());
+        let Some(usage) = reported else {
+            return Some(HandoverUsage::Unknown);
+        };
+        let now = u64::try_from(chrono::Utc::now().timestamp()).unwrap_or_default();
+        usage
+            .windows
+            .iter()
+            // A limit on one model leaves the others.
+            .filter(|window| !matches!(window.scope, Some(UsageScope::Model(_))))
+            .filter(|window| window.used_percent >= 100.0)
+            .filter(|window| window.resets_at.is_none_or(|at| at > now))
+            .map(|window| window.resets_at)
+            .max()
+            .map(|resets_at| HandoverUsage::LimitReached { resets_at })
+    }
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -131,10 +209,27 @@ pub struct HandoverCheck {
     pub lost_turn: Option<String>,
 }
 
+fn first_permission(harness: &str) -> Option<String> {
+    descriptor(harness)?.asking_permission().map(str::to_owned)
+}
+
+fn blocker(
+    workspace: &Workspace,
+    chat_id: &str,
+    to: &HandoverTo,
+) -> Outcome<Option<HandoverRefusal>> {
+    Ok(workspace
+        .chat_handover_blocker(chat_id, to)?
+        .map(|blocker| HandoverRefusal {
+            code: blocker.code,
+            sentence: blocker.message,
+        }))
+}
+
 fn model_and_permission(party: &mut HandoverParty, agent: &Agent) {
     let harness = agent.runs_with.harness.as_str();
     party.model = agent.runs_with.model.clone();
-    party.permission = asking_permission(harness).map(|id| handover_view::permission(harness, id));
+    party.permission = first_permission(harness).map(|id| handover_view::permission(harness, id));
 }
 
 fn choices(
@@ -142,6 +237,7 @@ fn choices(
     chat_id: &str,
     live: &ChatLive,
     account_name: AccountName<'_>,
+    known: &[Known],
 ) -> Outcome<HandoverChoices> {
     let chat = workspace.chat(chat_id)?;
     let owner = workspace.chat_owner(chat_id)?.agent;
@@ -183,12 +279,7 @@ fn choices(
             agent_id: Some(agent.id.clone()),
             ..HandoverTo::default()
         };
-        let blocker = workspace
-            .chat_handover_blocker(chat_id, &wanted)?
-            .map(|blocker| HandoverRefusal {
-                code: blocker.code,
-                sentence: blocker.message,
-            });
+        let blocker = blocker(workspace, chat_id, &wanted)?;
         agents.push(HandoverChoice { to, blocker });
     }
     agents.sort_by_key(|choice| {
@@ -198,18 +289,45 @@ fn choices(
             .as_ref()
             .map(|agent: &HandoverName| agent.name.to_lowercase())
     });
+    let mut harnesses = Vec::new();
+    for known in known {
+        let harness = known.descriptor.key.as_str();
+        if harness == chat.harness {
+            continue;
+        }
+        let mut to = HandoverParty::named(None, harness);
+        to.permission = first_permission(harness).map(|id| handover_view::permission(harness, id));
+        to.account = known.usage.as_ref().and_then(|usage| usage.account.clone());
+        let wanted = HandoverTo {
+            harness: Some(harness.to_owned()),
+            ..HandoverTo::default()
+        };
+        harnesses.push(HandoverHarness {
+            to,
+            blocker: blocker(workspace, chat_id, &wanted)?,
+            needs: known.needs(),
+            permissions: known.descriptor.permissions,
+            usage: known.usage(),
+        });
+    }
     Ok(HandoverChoices {
         from,
         agents,
+        harnesses,
         queued: workspace.chat_queue(chat_id)?.len(),
         restart_at: chat.continue_at,
     })
 }
 
 /// What the host is asked to begin. A blocker is asked again here, because the window
-/// may have read the choices a while ago. A permission is always written down: without
-/// a choice it is the mode of that Harness that asks first.
-fn begin_request(workspace: &Workspace, input: BeginHandoverInput) -> Outcome<BeginHandover> {
+/// may have read the choices a while ago, and so is what the destination's Harness
+/// lacks. A permission is always written down: without a choice it is the mode of that
+/// Harness that asks first.
+fn begin_request(
+    workspace: &Workspace,
+    input: BeginHandoverInput,
+    known: &[Known],
+) -> Outcome<BeginHandover> {
     let BeginHandoverInput {
         request_id,
         chat_id,
@@ -228,16 +346,27 @@ fn begin_request(workspace: &Workspace, input: BeginHandoverInput) -> Outcome<Be
     let repeated = workspace
         .open_chat_handover(&chat_id)?
         .is_some_and(|open| open.request_id == request_id);
-    if !repeated && let Some(blocker) = workspace.chat_handover_blocker(&chat_id, &to)? {
-        return Err(failed(blocker.message));
+    if !repeated && let Some(blocker) = blocker(workspace, &chat_id, &to)? {
+        return Err(failed(blocker.sentence));
+    }
+    let current = workspace.chat(&chat_id)?.harness;
+    let harness = match (&to.harness, &to.agent_id) {
+        (Some(harness), _) => harness.clone(),
+        (None, Some(id)) => workspace.agent(id)?.runs_with.harness.as_str().to_owned(),
+        (None, None) => current.clone(),
+    };
+    // What is known of the Chat's own Harness is about the program it runs already.
+    if !repeated
+        && harness != current
+        && let Some(needs) = known
+            .iter()
+            .find(|known| known.descriptor.key.as_str() == harness)
+            .and_then(Known::needs)
+    {
+        return Err(failed(needs.title));
     }
     if to.permission.is_none() {
-        let harness = match (&to.harness, &to.agent_id) {
-            (Some(harness), _) => harness.clone(),
-            (None, Some(id)) => workspace.agent(id)?.runs_with.harness.as_str().to_owned(),
-            (None, None) => workspace.chat(&chat_id)?.harness,
-        };
-        to.permission = asking_permission(&harness);
+        to.permission = first_permission(&harness);
     }
     Ok(BeginHandover {
         request_id,
@@ -294,13 +423,40 @@ impl Chats {
         .map_err(|error| failed(error.to_string()))?
     }
 
+    /// Every Harness as this computer last saw it, under its own sign-in.
+    fn known_harnesses(&self, host: &ChatHost) -> Vec<Known> {
+        let monitor = host.monitor();
+        self.catalog()
+            .into_iter()
+            .map(|descriptor| {
+                let target = HarnessTarget::system(descriptor.key.as_str());
+                let status = if monitor.adapter(target.harness_id).is_none() {
+                    Some(self.unavailable_status(descriptor))
+                } else {
+                    monitor
+                        .snapshot(target)
+                        .and_then(|snapshot| self.status_from_snapshot(descriptor, &snapshot))
+                };
+                Known {
+                    status,
+                    usage: monitor.cached_usage(target),
+                    descriptor,
+                }
+            })
+            .collect()
+    }
+
     pub(crate) async fn handover_choices(
         self: &Arc<Self>,
         chat_id: String,
     ) -> Outcome<HandoverChoices> {
-        let live = self.host_async().await?.live_for(&chat_id);
-        self.handover_work(move |workspace, names| choices(workspace, &chat_id, &live, names))
-            .await
+        let host = self.host_async().await?;
+        let live = host.live_for(&chat_id);
+        let known = self.known_harnesses(&host);
+        self.handover_work(move |workspace, names| {
+            choices(workspace, &chat_id, &live, names, &known)
+        })
+        .await
     }
 
     pub(crate) async fn begin_handover(
@@ -308,8 +464,9 @@ impl Chats {
         input: BeginHandoverInput,
     ) -> Outcome<String> {
         let host = self.host_async().await?;
+        let known = self.known_harnesses(&host);
         let request = self
-            .handover_work(move |workspace, _| begin_request(workspace, input))
+            .handover_work(move |workspace, _| begin_request(workspace, input, &known))
             .await?;
         let chat_id = request.chat_id.clone();
         let handover = host.begin_handover(request).await?;

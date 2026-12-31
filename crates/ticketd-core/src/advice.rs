@@ -1175,7 +1175,7 @@ impl Workspace {
                 &[],
             )?;
             Ok(Some(Addressing::Addressed(AddressedInput {
-                participant: adviser.id,
+                participant: Some(adviser.id),
                 sections,
                 retire_session,
                 model: SessionModel::Own(adviser.runs_with.model),
@@ -1267,12 +1267,16 @@ impl Workspace {
         let Addressing::Addressed(mut address) = base else {
             return Ok(base);
         };
+        // Only a participant has advisers or is owed advice.
+        let Some(participant) = address.participant.clone() else {
+            return Ok(Addressing::Addressed(address));
+        };
         self.read(|workspace| {
             // A handover's message goes with exactly the sections that were reviewed.
             if crate::chats::handover::opening_under_way(&workspace.connection, chat_id)? {
                 return Ok(Addressing::Addressed(address));
             }
-            let lead = workspace.agent(ParticipantKey::parse(&address.participant).agent_id)?;
+            let lead = workspace.agent(ParticipantKey::parse(&participant).agent_id)?;
             // An input without its recipient's defaults is a Home Chat's, whose defaults
             // carry the advisers. Adding a defaults section here would replace them.
             let carries_defaults = address

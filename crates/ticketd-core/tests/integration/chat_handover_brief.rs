@@ -802,7 +802,8 @@ fn the_request_reviewed_at_the_last_handoff_is_offered_again_and_not_added_by_it
         },
     );
     f.hand_over(&first, "Review the retry path", &[]);
-    let second = f.handover();
+    let security = f.agent("Security");
+    let second = f.handover_to(&security);
 
     let brief = f.brief(&second);
 

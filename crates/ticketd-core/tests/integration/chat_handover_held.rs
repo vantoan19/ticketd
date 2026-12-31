@@ -92,7 +92,7 @@ fn pair(text: &str, to: Option<&str>) -> (String, Option<String>) {
 
 fn recipient(f: &Fixture, message: &str) -> Option<String> {
     match f.workspace.address_chat_input(&f.chat, message).unwrap() {
-        Addressing::Addressed(input) => Some(input.participant),
+        Addressing::Addressed(input) => input.participant,
         Addressing::Ordinary => None,
         Addressing::Held { reason } => panic!("held: {reason}"),
     }

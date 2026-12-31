@@ -160,26 +160,29 @@ impl Workspace {
                 return Ok(handover);
             }
             let refused = |message: &str| Err(Error::Chat(message.to_owned()));
+            let word = handover.word();
             match handover.phase {
                 HandoverPhase::Review => {}
                 HandoverPhase::Waiting => {
-                    return refused("This handoff is not ready to be reviewed yet.");
+                    return refused(&format!("This {word} is not ready to be reviewed yet."));
                 }
                 HandoverPhase::Starting
                 | HandoverPhase::Sending
                 | HandoverPhase::Unknown
                 | HandoverPhase::Accepted => {
-                    return refused("This handoff was already continued in another window.");
+                    return refused(&format!(
+                        "This {word} was already continued in another window."
+                    ));
                 }
                 HandoverPhase::Cancelled | HandoverPhase::SetAside => {
-                    return refused("This handoff was cancelled.");
+                    return refused(&format!("This {word} was cancelled."));
                 }
             }
             let text = request.text.trim_start();
             if text.starts_with('/') || text.starts_with('!') {
-                return refused(
-                    "A handoff cannot start with a command. Write what should happen next.",
-                );
+                return refused(&format!(
+                    "A {word} cannot start with a command. Write what should happen next."
+                ));
             }
             if text.is_empty() && request.files.is_empty() {
                 return refused("Write what should happen next.");
@@ -238,7 +241,11 @@ impl Workspace {
                 (Some(wanted), Some(account), None) if account.id.to_string() == *wanted => {
                     Some(serde_json::to_string(account)?)
                 }
-                _ => return refused("The sign-in chosen for this handoff is not available."),
+                _ => {
+                    return refused(&format!(
+                        "The sign-in chosen for this {word} is not available."
+                    ));
+                }
             };
 
             // The settings can have changed since the handover began.

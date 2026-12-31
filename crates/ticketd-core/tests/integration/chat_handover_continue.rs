@@ -88,7 +88,7 @@ impl Fixture {
             .save_chat_input(Some(&request), &chat, question)
             .unwrap();
         let participant = match self.workspace.address_chat_input(&chat, &message.id) {
-            Ok(Addressing::Addressed(input)) => Some(input.participant),
+            Ok(Addressing::Addressed(input)) => input.participant,
             _ => None,
         };
         self.workspace
@@ -325,7 +325,7 @@ fn the_new_agent_is_responsible_from_acceptance_also_after_a_guest_and_a_restart
     assert_eq!(divider.to.agent_name.as_deref(), Some("Reviewer"));
     assert!(divider.sections > 0);
     let next = f.addressed("next", "And refunds?").unwrap();
-    assert_eq!(next.participant, f.reviewer);
+    assert_eq!(next.participant.as_ref(), Some(&f.reviewer));
 
     let security = f.security.clone();
     f.said(Some(&security), "Any leaks?", "security");
@@ -333,7 +333,7 @@ fn the_new_agent_is_responsible_from_acceptance_also_after_a_guest_and_a_restart
     f.workspace = Workspace::open(f.dir.path().join("workspace.sqlite3")).unwrap();
     assert_eq!(f.owner().as_deref(), Some("Reviewer"));
     let after = f.addressed("after", "Go on").unwrap();
-    assert_eq!(after.participant, f.reviewer);
+    assert_eq!(after.participant.as_ref(), Some(&f.reviewer));
 }
 
 #[test]
@@ -375,7 +375,7 @@ fn the_message_carries_exactly_the_reviewed_sections_and_is_sent_once() {
     else {
         panic!("the opening is addressed to the destination");
     };
-    assert_eq!(input.participant, f.reviewer);
+    assert_eq!(input.participant.as_ref(), Some(&f.reviewer));
     let sent: Vec<(&str, &str)> = input
         .sections
         .iter()

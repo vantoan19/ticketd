@@ -78,6 +78,14 @@
 //! and Antigravity are JSON-RPC (client ids count up from 1 in the order the adapter
 //! sends them: a request the fixture forgets shifts every later id).
 //!
+//! # Two Harnesses in one Chat
+//!
+//! A Chat that switches Harness names each one's processes:
+//! `HostScript::codex().process([...]).process_on(Harness::Claude, [...])`. The builder's
+//! own Harness is the one the Chat starts on. Every Harness takes its own processes in
+//! order, and `play()` drives the one started last. `opened_by()` says which Harness each
+//! of `opens()` was.
+//!
 //! ## Values the host chooses
 //!
 //! A fixture cannot know them, so these are bound for you in `client` and `server`
@@ -109,7 +117,7 @@
 // The seam offers more than the proving tests use; the sub-agent tickets use the rest.
 #![allow(dead_code)]
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -192,7 +200,7 @@ pub(crate) struct Runtime {
 }
 
 /// The harness a script stands in for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Harness {
     Claude,
     Codex,
@@ -214,15 +222,16 @@ impl Harness {
 
 /// What the adapter and the test share.
 struct Shared {
-    harness: Harness,
+    /// Every Harness of the script, the Chat's first one first.
+    harnesses: Vec<Harness>,
     workspace: PathBuf,
     folder: PathBuf,
     fixture_folder: String,
     chat_id: String,
-    processes: Mutex<VecDeque<Vec<Fixture>>>,
+    processes: Mutex<HashMap<Harness, VecDeque<Vec<Fixture>>>>,
     /// The provider side of the process that is running now.
     current: tokio::sync::Mutex<Option<Peer>>,
-    opens: Mutex<Vec<OpenRequest>>,
+    opens: Mutex<Vec<(Harness, OpenRequest)>>,
     /// What went wrong inside the host's own tasks, reported by the test's next call.
     failures: Mutex<Vec<String>>,
 }
@@ -236,13 +245,14 @@ impl Shared {
     }
 
     /// Rewrites a fixture frame for the values the host chose (module docs).
-    fn bind(&self, generation: u64, frame: &mut Value) -> Result<(), String> {
+    fn bind(&self, harness: Harness, generation: u64, frame: &mut Value) -> Result<(), String> {
         let mut attempts: Option<Vec<String>> = None;
-        self.bind_value(generation, frame, &mut attempts)
+        self.bind_value(harness, generation, frame, &mut attempts)
     }
 
     fn bind_value(
         &self,
+        harness: Harness,
         generation: u64,
         value: &mut Value,
         attempts: &mut Option<Vec<String>>,
@@ -270,15 +280,15 @@ impl Shared {
             }
             Value::Array(values) => {
                 for value in values {
-                    self.bind_value(generation, value, attempts)?;
+                    self.bind_value(harness, generation, value, attempts)?;
                 }
             }
             Value::Object(fields) => {
                 for (key, value) in fields.iter_mut() {
-                    if self.harness == Harness::Claude && key == "generation" && value.is_number() {
+                    if harness == Harness::Claude && key == "generation" && value.is_number() {
                         *value = generation.into();
                     } else {
-                        self.bind_value(generation, value, attempts)?;
+                        self.bind_value(harness, generation, value, attempts)?;
                     }
                 }
             }
@@ -309,6 +319,7 @@ impl Shared {
 
 /// The real adapter in everything but how its process starts.
 struct ScriptedAdapter {
+    harness: Harness,
     runtime: Runtime,
     shared: Arc<Shared>,
 }
@@ -365,14 +376,15 @@ impl HarnessAdapter for ScriptedAdapter {
             .opens
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(request.clone());
+            .push((self.harness, request.clone()));
         // The wire recording uses a stable folder name across machines.
         request.working_directory = PathBuf::from(&shared.fixture_folder);
         let process = shared
             .processes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .pop_front();
+            .get_mut(&self.harness)
+            .and_then(VecDeque::pop_front);
         let Some(process) = process else {
             let message = "the host started the harness once more than the test scripted: add another `.process(...)`".to_owned();
             shared.fail(message.clone());
@@ -381,8 +393,10 @@ impl HarnessAdapter for ScriptedAdapter {
         let (mut peer, io) = pipes();
         let parts: Vec<(&str, &str)> = process.iter().map(|part| (part.name, part.text)).collect();
         peer.load_parts(&parts);
-        let bound = Arc::clone(shared);
-        peer.bind(Box::new(move |frame| bound.bind(generation, frame)));
+        let (bound, harness) = (Arc::clone(shared), self.harness);
+        peer.bind(Box::new(move |frame| {
+            bound.bind(harness, generation, frame)
+        }));
         // The runtime opens while the fixture plays its handshake. A frame the fixture
         // did not expect ends the play, and then the runtime would wait for the reply
         // that never comes: stop waiting for it.
@@ -423,15 +437,25 @@ fn failed(message: String) -> Problem {
 /// Builds a [`HostScript`].
 pub(crate) struct Builder {
     harness: Harness,
-    processes: Vec<Vec<Fixture>>,
+    processes: Vec<(Harness, Vec<Fixture>)>,
     folder: String,
 }
 
 impl Builder {
     /// Scripts one harness process: its transcripts, played back to back. Call once
     /// per start the test expects.
-    pub fn process(mut self, parts: impl IntoIterator<Item = Fixture>) -> Self {
-        self.processes.push(parts.into_iter().collect());
+    pub fn process(self, parts: impl IntoIterator<Item = Fixture>) -> Self {
+        let harness = self.harness;
+        self.process_on(harness, parts)
+    }
+
+    /// Scripts one process of another Harness the Chat can switch to (module docs).
+    pub fn process_on(
+        mut self,
+        harness: Harness,
+        parts: impl IntoIterator<Item = Fixture>,
+    ) -> Self {
+        self.processes.push((harness, parts.into_iter().collect()));
         self
     }
 
@@ -448,9 +472,22 @@ impl Builder {
         let folder = dir.path().join("work");
         std::fs::create_dir(&folder).expect("a temporary execution folder");
         let folder = folder.canonicalize().expect("the execution folder exists");
-        let runtime = self.harness.runtime();
-        let key = runtime.real.harness().key.as_str().to_owned();
-        let harness_name = runtime.real.harness().name;
+        let key = self
+            .harness
+            .runtime()
+            .real
+            .harness()
+            .key
+            .as_str()
+            .to_owned();
+        let mut harnesses = vec![self.harness];
+        let mut processes: HashMap<Harness, VecDeque<Vec<Fixture>>> = HashMap::new();
+        for (harness, parts) in self.processes {
+            if !harnesses.contains(&harness) {
+                harnesses.push(harness);
+            }
+            processes.entry(harness).or_default().push_back(parts);
+        }
         let chat = Workspace::open(&path)
             .expect("a temporary Workspace")
             .create_chat(
@@ -466,23 +503,22 @@ impl Builder {
             .expect("a Chat");
         let workspace = WorkspaceFixture::new(dir, &path);
         let shared = Arc::new(Shared {
-            harness: self.harness,
+            harnesses,
             workspace: path.clone(),
             folder,
             fixture_folder: self.folder,
             chat_id: chat.id.clone(),
-            processes: Mutex::new(self.processes.into()),
+            processes: Mutex::new(processes),
             current: tokio::sync::Mutex::new(None),
             opens: Mutex::new(Vec::new()),
             failures: Mutex::new(Vec::new()),
         });
-        let host = workspace.start_host(runtime, &shared);
+        let host = workspace.start_host(&shared);
         HostScript {
             path,
             host,
             chat,
             shared,
-            harness_name,
             calls: Vec::new(),
             earlier: Vec::new(),
         }
@@ -512,14 +548,21 @@ impl WorkspaceFixture {
         }
     }
 
-    fn start_host(self, runtime: Runtime, shared: &Arc<Shared>) -> ChatHost {
+    fn start_host(self, shared: &Arc<Shared>) -> ChatHost {
         let opener: WorkspaceOpener = Arc::new(move || self.open());
-        let adapter = ScriptedAdapter {
-            runtime,
-            shared: Arc::clone(shared),
-        };
+        let adapters = shared
+            .harnesses
+            .iter()
+            .map(|&harness| {
+                Arc::new(ScriptedAdapter {
+                    harness,
+                    runtime: harness.runtime(),
+                    shared: Arc::clone(shared),
+                }) as Arc<dyn HarnessAdapter>
+            })
+            .collect();
         // Keep the fixture alive until startup releases its Workspace guard, even on replay errors.
-        ChatHost::new(Arc::clone(&opener), vec![Arc::new(adapter)]).expect("a Chat host")
+        ChatHost::new(Arc::clone(&opener), adapters).expect("a Chat host")
     }
 
     // Borrow the whole fixture so the opener keeps the directory and the session alive.
@@ -544,7 +587,6 @@ pub(crate) struct HostScript {
     host: ChatHost,
     chat: Chat,
     shared: Arc<Shared>,
-    harness_name: &'static str,
     /// Host calls that wait for the harness to answer: they run in the background so
     /// the test can play the fixture meanwhile, and are checked at the next `settle`.
     calls: Vec<(&'static str, JoinHandle<Result<(), HostError>>)>,
@@ -689,25 +731,25 @@ impl HostScript {
             })
             .expect("a copy of the Workspace as it was");
         let workspace = WorkspaceFixture::new(copy, &path);
-        let remaining: Vec<Vec<Fixture>> = self
-            .shared
-            .processes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .drain(..)
-            .collect();
+        let remaining = std::mem::take(
+            &mut *self
+                .shared
+                .processes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         let shared = Arc::new(Shared {
-            harness: self.shared.harness,
+            harnesses: self.shared.harnesses.clone(),
             workspace: path.clone(),
             folder: self.shared.folder.clone(),
             fixture_folder: self.shared.fixture_folder.clone(),
             chat_id: self.chat.id.clone(),
-            processes: Mutex::new(remaining.into()),
+            processes: Mutex::new(remaining),
             current: tokio::sync::Mutex::new(None),
             opens: Mutex::new(Vec::new()),
             failures: Mutex::new(Vec::new()),
         });
-        let host = workspace.start_host(self.shared.harness.runtime(), &shared);
+        let host = workspace.start_host(&shared);
         let before = std::mem::replace(&mut self.host, host);
         self.earlier.push(before);
         self.path = path;
@@ -1181,7 +1223,14 @@ impl HostScript {
         attention::status(&Facts {
             asking: &asking,
             chat: &view.snapshot.chat,
-            harness: self.harness_name,
+            harness: self
+                .shared
+                .harnesses
+                .iter()
+                .map(|harness| harness.runtime().real.harness())
+                .find(|harness| harness.key.as_str() == view.snapshot.chat.harness)
+                .expect("a scripted Harness")
+                .name,
             live: &view.live,
             last_turn,
             uncertain: None,
@@ -1216,7 +1265,20 @@ impl HostScript {
             .opens
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .iter()
+            .map(|(_, request)| request.clone())
+            .collect()
+    }
+
+    /// Which Harness each of `opens()` started.
+    pub fn opened_by(&self) -> Vec<Harness> {
+        self.shared
+            .opens
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(harness, _)| *harness)
+            .collect()
     }
 }
 
