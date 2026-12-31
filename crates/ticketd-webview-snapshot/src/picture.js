@@ -31,10 +31,12 @@
     const text = String(value).slice(0, 500);
     if (list.length < limit && !list.includes(text)) list.push(text);
   };
+  // Not the page's: the stubs above refuse media, the engine remarks on its own
+  // resizing, and ticketd refuses the calls its own scripts make from this window.
+  const ours =
+    /^Muted$|^ResizeObserver loop|^[\w-]+\.\w+ not allowed|not allowed by ACL/;
   const failed = (message) => {
-    // The stubs above refuse media, and this one is the engine's own remark.
-    if (message !== "Muted" && !/^ResizeObserver loop/.test(message))
-      note(errors, 3, message);
+    if (!ours.test(message)) note(errors, 3, message);
   };
   addEventListener(
     "error",

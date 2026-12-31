@@ -43,7 +43,7 @@ const BROKEN: [(&str, &str, &[DesignFaultKind]); 4] = [
     ),
 ];
 /// Pages that do on purpose what looks like a fault.
-const GOOD: [(&str, &str); 3] = [
+const GOOD: [(&str, &str); 4] = [
     (
         "dots",
         "<!doctype html><body style=margin:0><h1>Cart</h1>\
@@ -62,6 +62,12 @@ const GOOD: [(&str, &str); 3] = [
         "color",
         "<!doctype html><body style=margin:0;background:#135;color:#fff><p>Paid</p>\
          <div style=height:900px></div>",
+    ),
+    // What the app's own injected scripts are told in a window with no permissions.
+    (
+        "refused",
+        "<!doctype html><p>Ready</p><script>Promise.reject('notification.is_permission_granted not allowed. \
+         Permissions associated with this command: notification:default')</script>",
     ),
 ];
 
