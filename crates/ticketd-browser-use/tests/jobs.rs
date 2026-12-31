@@ -89,6 +89,10 @@ for (let i = 0; i < 200; i++)
 for (let i = 0; i < 40; i++) new Image().src = `http://${"a".repeat(60)}.host${i}.example/`;
 </script>"#;
 
+/// Loaded only after its picture, which takes a while.
+const LATER: &str = r#"<!doctype html><title>Later</title><img src="/slow" alt="">
+<script>onload = () => document.body.append("All here");</script>"#;
+
 const SLOW: &str = "<!doctype html><title>Slow</title><p>Too late</p>";
 
 /// Its title changes without a navigation, which Chromium tells nobody.
@@ -139,6 +143,7 @@ impl Site {
                         "/slow" => ("200 OK", "text/html", SLOW),
                         "/ticking" => ("200 OK", "text/html", TICKING),
                         "/long" => ("200 OK", "text/html", LONG_PAGE),
+                        "/later" => ("200 OK", "text/html", LATER),
                         "/unfinished" => ("200 OK", "text/html", UNFINISHED),
                         "/worker" => ("200 OK", "text/html", WORKER),
                         "/renamed" => ("200 OK", "text/html", RENAMED),
@@ -623,6 +628,11 @@ fn driver_files(desk: &Desk, kind: &str) -> Vec<PathBuf> {
 /// line to the browser, as after a warning that costs it an answer. With `passed_on` the step
 /// still happens.
 async fn lose_the_answers(desk: &Desk, passed_on: bool) {
+    lose_answers(desk, passed_on, None).await;
+}
+
+/// With `early`, the answer is lost that long after the step was passed on, while it still runs.
+async fn lose_answers(desk: &Desk, passed_on: bool, early: Option<Duration>) {
     for file in driver_files(desk, "port") {
         let port: u16 = std::fs::read_to_string(&file)
             .unwrap()
@@ -641,7 +651,17 @@ async fn lose_the_answers(desk: &Desk, passed_on: bool) {
                     program.write_all(command.as_bytes()).await.unwrap();
                     // All that the step asks of the browser is answered before its own answer is lost.
                     let mut answer = String::new();
-                    let _ = BufReader::new(program).read_line(&mut answer).await;
+                    let mut program = BufReader::new(program);
+                    let answered = program.read_line(&mut answer);
+                    match early {
+                        None => drop(answered.await),
+                        Some(early) => {
+                            drop(tokio::time::timeout(early, answered).await);
+                            drop(stream);
+                            // The background program goes on with its step.
+                            let _ = program.read_line(&mut answer).await;
+                        }
+                    }
                 }
             }
         });
@@ -670,6 +690,63 @@ async fn a_lost_answer_of_the_driver_hides_nothing_that_ticketd_can_see() {
     assert_eq!(slow, 1);
     desk.jobs.end(Which::All, Ended::Quitting).await;
     assert_eq!(desk.left(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_answer_to_open_does_not_report_a_half_loaded_page_as_open() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    for (path, expected) in [("/later", "All here"), ("/unfinished", "still loading")] {
+        desk.ask(&agent, desk.open("/issues/42")).await;
+        lose_answers(&desk, true, Some(Duration::from_secs(1))).await;
+        let open = desk.ask(&agent, desk.open(path)).await;
+        assert_eq!(open.code, None, "{path}");
+        assert!(open.text.contains(expected), "{path}");
+    }
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_driver_is_no_change_of_the_page() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/issues/42")).await;
+    lose_the_answers(&desk, false).await;
+    let wait = BrowserAction::Wait {
+        expect: None,
+        seconds: 3,
+    };
+    let wait = desk.ask(&agent, wait).await;
+    assert!(wait.text.contains("Nothing changed within 3 seconds"));
+    // The old references are void, so the whole page is told again.
+    assert!(wait.text.contains("button \"Save\" [e"));
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_control_that_the_driver_cannot_measure_is_not_called_gone() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    desk.allowed
+        .send_modify(|allowed| allowed.sites[0].pictures = true);
+    let agent = Agent::new("chat", 1);
+    let open = desk.ask(&agent, desk.open("/issues/42")).await;
+    let line = (open.text.lines())
+        .find(|line| line.contains("button \"Save\""))
+        .unwrap();
+    let from = line.rfind('[').unwrap() + 1;
+    let save = line[from..line.len() - 1].parse().unwrap();
+    lose_the_answers(&desk, false).await;
+    let picture = BrowserAction::Screenshot {
+        part: Some(save),
+        scale: 1,
+    };
+    assert_eq!(desk.ask(&agent, picture).await.code, Some("not_read"));
+    let look = desk.ask(&agent, snapshot(None)).await;
+    assert_eq!(look.code, None);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

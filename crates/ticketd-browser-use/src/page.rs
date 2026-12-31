@@ -377,6 +377,21 @@ impl Page {
         Some(settled.ok()?.ok()?["result"]["value"].as_str()?.to_owned())
     }
 
+    /// Returns when the document and everything it brings along has loaded.
+    pub(crate) async fn loaded(&self) {
+        let asked =
+            json!({"expression": "document.readyState === 'complete'", "returnByValue": true});
+        loop {
+            if let Ok(session) = self.session()
+                && let Ok(answer) = self.call(&session, "Runtime.evaluate", asked.clone()).await
+                && answer["result"]["value"] == true
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// The page's session, and after it those of its frames that run apart.
     pub(crate) fn sessions(&self) -> Result<Vec<String>, LineError> {
         let state = self.shared.state();

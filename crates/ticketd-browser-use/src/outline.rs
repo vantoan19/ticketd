@@ -59,6 +59,8 @@ pub(crate) struct Control {
 pub(crate) struct Numbers {
     last: u32,
     given: HashMap<Control, Reference>,
+    /// How often all of them stopped counting.
+    pub(crate) forgotten: u32,
 }
 
 impl Numbers {
@@ -75,6 +77,7 @@ impl Numbers {
     /// The next driver counts its elements from one again, so none of these numbers may come back.
     pub(crate) fn forget(&mut self) {
         self.given.clear();
+        self.forgotten += 1;
     }
 }
 
@@ -394,6 +397,14 @@ impl Outline {
             depth = depth.min(line.depth);
             around && line.role == "Iframe"
         })
+    }
+
+    /// Whether both say the same, whatever their numbers are.
+    pub(crate) fn reads_like(&self, other: &Self) -> bool {
+        self.lines
+            .iter()
+            .map(Line::said)
+            .eq(other.lines.iter().map(Line::said))
     }
 
     /// The whole page, or what fits: first what blocks the work, then the controls, then the rest.

@@ -1284,7 +1284,14 @@ impl Room {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         self.replace_driver(job).await;
-        Some(gate.arrived())
+        if !gate.arrived() {
+            return Some(false);
+        }
+        // Arrived isn't loaded, and the driver that would have waited for that is gone.
+        tokio::time::timeout_at(until.into(), self.page.loaded())
+            .await
+            .ok()?;
+        Some(true)
     }
 
     /// Ends a driver that lost its way, for a new one. One whose background program died gets none:
@@ -1308,6 +1315,7 @@ impl Room {
         let until = Instant::now() + Duration::from_secs(seconds.into());
         // What the agent knows. The looks in between are not told.
         let before = self.look.clone();
+        let forgotten = self.numbers.forgotten;
         let mut settled = None;
         loop {
             let left = until.saturating_duration_since(Instant::now());
@@ -1319,7 +1327,13 @@ impl Room {
             };
             let found = expect.is_some_and(|words| self.look.says(words));
             let changes = self.look.changes_since(&before);
-            let changed = !changes.new.is_empty() || !changes.gone.is_empty();
+            // A new driver numbers everything anew, and that alone is no change of the page.
+            let renumbered = self.numbers.forgotten != forgotten;
+            let changed = if renumbered {
+                !self.look.reads_like(&before)
+            } else {
+                !changes.new.is_empty() || !changes.gone.is_empty()
+            };
             let over = Instant::now() >= until;
             if found || over || (expect.is_none() && changed) {
                 let said = match expect {
@@ -1330,7 +1344,15 @@ impl Room {
                     None if changed => "The page changed.".to_owned(),
                     None => format!("Nothing changed within {seconds} seconds."),
                 };
-                let mut told = self.tell_changes(said, &look, &changes);
+                let mut told = if renumbered {
+                    let said = format!(
+                        "{said} Old references don't count any more, so this is the whole page."
+                    );
+                    let shown = self.look.show(LONG);
+                    self.tell(said, &look, shown)
+                } else {
+                    self.tell_changes(said, &look, &changes)
+                };
                 if expect.is_some() && !found {
                     told.code = Some("not_there");
                 }
@@ -1526,14 +1548,25 @@ impl Room {
             short(&self.hidden(&control.name), 80)
         );
         let step = ["get", "box", &format!("@e{}", control.driver)].map(str::to_owned);
-        let replies = self.drive(job, permit, &[step.to_vec()], STEP).await?;
-        let reply = replies
+        let replies = self.drive(job, permit, &[step.to_vec()], LOADING).await?;
+        let area = replies
             .first()
             .filter(|reply| reply.success)
-            .ok_or_else(gone)?;
-        let at = |of: &str| reply.result[of].as_f64().ok_or_else(gone);
-        let (x, y) = (at("x")?, at("y")?);
-        let area = Area::around(x, y, x + at("width")?, y + at("height")?, 0.0);
+            .and_then(|reply| {
+                let at = |of: &str| reply.result[of].as_f64();
+                let (x, y) = (at("x")?, at("y")?);
+                Some(Area::around(x, y, x + at("width")?, y + at("height")?, 0.0))
+            });
+        let Some(area) = area else {
+            // As after a failed read: the driver may have lost its way.
+            if !self.driver.as_ref().is_some_and(|it| it.0.navigating()) {
+                self.replace_driver(job).await;
+            }
+            return Err(Refused::new(
+                "not_read",
+                "ticketd could not find out where that control is. Look at the page again.",
+            ));
+        };
         Ok((name, area))
     }
 
