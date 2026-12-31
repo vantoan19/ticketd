@@ -7,7 +7,7 @@ use std::fs;
 use ticketd_core::{
     Artifact, ArtifactSource, ArtifactType, ChatObservation, ChatSubmissionIntent, DesignChanges,
     DesignDraft, DesignSpot, DesignWaiting, FileLocator, NewArtifact, NewArtifactMember, NewChat,
-    Workspace,
+    WishedSize, Workspace,
 };
 
 struct Desk {
@@ -302,4 +302,67 @@ fn waiting_comments_are_in_a_backup_and_a_restore_sends_none_of_them() {
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].words, "Make the total bigger");
     assert_eq!(waiting[0].sending, None);
+}
+
+#[test]
+fn a_wished_size_travels_with_the_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let path = dir.path().join("bag.html");
+    fs::write(&path, "<button>Pay</button>").unwrap();
+    let design = workspace
+        .save_artifact(
+            "design",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![NewArtifactMember {
+                    name: Some("bag.html".into()),
+                    role: "page".into(),
+                    source: ArtifactSource::Path(path),
+                }],
+                primary: Some("bag.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let locator = FileLocator::Design {
+        screen: "bag".into(),
+        state: None,
+        flow: None,
+        step: None,
+        title: "Bag".into(),
+        selector: Some("button".into()),
+        words: "Pay button".into(),
+        control: true,
+        x: 0,
+        y: 0,
+        width: 5000,
+        height: 1000,
+        wish: Some(WishedSize {
+            width: 342,
+            height: 60,
+        }),
+    };
+    let kept = workspace
+        .keep_design_comment(&DesignDraft {
+            artifact_id: design.id.clone(),
+            version_id: design.version.id.clone(),
+            discussion_id: None,
+            spot: Some(DesignSpot {
+                member: "bag.html".into(),
+                locator: locator.clone(),
+            }),
+            words: "Make it this size: 342 × 60.".into(),
+            note: true,
+            revision: 0,
+        })
+        .unwrap();
+
+    let shared = workspace.keep_design_note(&kept.discussion_id).unwrap();
+
+    assert_eq!(shared.file.unwrap().pinned.locator, locator);
 }

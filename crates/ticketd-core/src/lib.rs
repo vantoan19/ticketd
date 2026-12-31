@@ -123,7 +123,7 @@ pub use discussions::{
     DiscussionAnchor, DiscussionEntry, DiscussionOutcome, DiscussionOutcomeKind, DiscussionPage,
     DiscussionSource, DiscussionSourceKind, DiscussionThread, FileAnchor, FileLocator,
     FileRevisionRef, HtmlStep, NewSelection, OutcomeTarget, OutcomeTicket, REGION_SCALE,
-    TicketDiscussionOrigin,
+    TicketDiscussionOrigin, WishedSize,
 };
 pub use participation::{
     AgentRequest, AgentRequestState, AgentWork, ChatAgentChoice, ChatAgentElsewhere,
