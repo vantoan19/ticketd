@@ -468,6 +468,40 @@ fn a_restored_workspace_keeps_the_screens_and_calls_the_attempt_unfinished() {
 }
 
 #[test]
+fn a_working_copy_is_kept_in_backups_without_the_right_to_save_and_left_out_of_exports() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    let scratchpad = desk.dir.path().join("scratchpad");
+    let copy = workspace.fill_design_copy(&id, &scratchpad).unwrap();
+    assert!(!workspace.design_copies_hold_unsaved_work(&scratchpad));
+    fs::write(copy.folder.join("s1.html"), "<p>drawn in the copy</p>").unwrap();
+    assert!(workspace.design_copies_hold_unsaved_work(&scratchpad));
+
+    // As at the end of a turn.
+    workspace.take_over_design_copies(&scratchpad);
+    assert!(!workspace.design_copies_hold_unsaved_work(&scratchpad));
+    assert_eq!(read(&workspace, &id).done, 1);
+
+    // Sync and export hold no unfinished work.
+    let export = workspace.export().unwrap().to_string();
+    assert!(!export.contains(&id), "{export}");
+
+    let backup = desk.dir.path().join("backup.sqlite3");
+    workspace.backup(&backup).unwrap();
+    let target = desk.dir.path().join("copy/workspace.sqlite3");
+    fs::create_dir(target.parent().unwrap()).unwrap();
+    Workspace::restore(&target, &backup).unwrap();
+    let mut restored = Workspace::open(target).unwrap();
+    let (_, session) = restored.open_artifact_attempt_html_preview(&id).unwrap();
+    assert_eq!(
+        session.read(&restored, "s1.html").unwrap().bytes,
+        b"<p>drawn in the copy</p>"
+    );
+    assert!(finish(&mut restored, &id).is_err());
+    assert_eq!(restored.artifact(&artifact.id, None).unwrap(), artifact);
+}
+
+#[test]
 fn the_library_lists_an_attempt_by_the_query_its_artifact_matches() {
     let (desk, mut workspace, artifact) = Desk::new();
     let id = desk.eight(&mut workspace, &artifact);

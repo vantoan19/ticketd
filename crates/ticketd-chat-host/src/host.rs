@@ -1784,8 +1784,16 @@ impl ChatHost {
             .await?;
         let unconfirmed = self.ask(chat_id, Command::Trash).await?;
         let chat = chat_id.to_owned();
+        let open = self.inner.open_workspace.clone();
+        // The turn has ended: what is only in the folder is saved before it goes.
         // A folder that could not be removed here goes with a later sweep.
-        let _ = tokio::task::spawn_blocking(move || crate::scratchpad::remove(&chat)).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(mut core) = open() {
+                crate::scratchpad::keep_work(&mut core, &chat);
+                crate::scratchpad::remove(&core, &chat);
+            }
+        })
+        .await;
         Ok(unconfirmed)
     }
 

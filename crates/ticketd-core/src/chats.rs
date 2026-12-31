@@ -311,6 +311,9 @@ pub const CHAT_RESET_TIME_MAX: i64 = 253_402_300_799;
 /// that Chat (`Workspace::act_for_chat`). It carries only the ID, never a credential.
 pub const CHAT_ID_VARIABLE: &str = "TICKETD_CHAT_ID";
 
+/// Holds the path of a Chat's scratchpad for the commands its Agent runs (ADR 0079).
+pub const SCRATCHPAD_VARIABLE: &str = "TICKETD_SCRATCHPAD";
+
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const CHANGE_HEAD: &str =
     "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'chat_changes'), 0)";
