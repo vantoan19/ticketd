@@ -476,3 +476,38 @@ test("a released Design with screens left says its File was removed", async () =
   );
   await screen.findByText("This File was removed");
 });
+
+test("a Design beside the list is a picture, and Open and Escape go there and back", async () => {
+  const view = { ...artifactView, artifact_type: "design" as const, links: [] };
+  mockIPC((command) => {
+    if (command === "artifact_library")
+      return { entries: [entry(view.id)], total: 1 };
+    if (command === "artifact_open") return view;
+    if (command === "artifact_versions") return [];
+    if (command === "artifact_design") return { status: "none" };
+    return undefined;
+  });
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <ArtifactsPage
+        places={{ recall: () => undefined, remember: () => {} }}
+        onOpenChat={() => {}}
+        links={{ ticket: () => {}, plan: () => {}, document: () => {} }}
+      />
+    </TestReads>,
+  );
+  const open = await screen.findByRole("button", { name: "Open" });
+  for (const name of ["Artifact details", "Expand Artifact", "Add favorite"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+
+  fireEvent.click(open);
+  const back = await screen.findByRole("button", { name: "Return to library" });
+  expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+  expect(
+    screen.queryByRole("region", { name: "Artifacts" }),
+  ).toBeNull();
+
+  // Nothing under the header takes Escape here, so it steps back to the list.
+  fireEvent.click(back);
+  await screen.findByRole("button", { name: "Open" });
+});

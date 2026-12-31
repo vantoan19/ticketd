@@ -1,5 +1,5 @@
 /** What a Design's header keeps behind `…`. */
-import { forwardRef } from "react";
+import { forwardRef, useRef } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
@@ -23,6 +23,8 @@ export const DesignMenu = forwardRef<
   { favorite, size, onDetails, onFavorite, compare },
   ref,
 ) {
+  // Details takes the focus itself, so the menu must not take it back.
+  const opened = useRef(false);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -30,8 +32,19 @@ export const DesignMenu = forwardRef<
           <DesktopIcon name="MoreHorizontal" />
         </IconButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={onDetails}>
+      <DropdownMenuContent
+        align="end"
+        onCloseAutoFocus={(event) => {
+          if (opened.current) event.preventDefault();
+          opened.current = false;
+        }}
+      >
+        <DropdownMenuItem
+          onSelect={() => {
+            opened.current = true;
+            onDetails();
+          }}
+        >
           <DesktopIcon name="PanelRight" />
           Details
         </DropdownMenuItem>
