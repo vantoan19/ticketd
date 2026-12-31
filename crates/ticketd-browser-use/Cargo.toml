@@ -1,0 +1,45 @@
+[package]
+name = "ticketd-browser-use"
+description = "Browsers that agents drive and people watch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# Stands in for the desktop program when a test starts Chromium. It is not shipped.
+[[bin]]
+name = "ticketd-browser-launcher"
+path = "src/bin/launcher.rs"
+test = false
+doc = false
+
+[dependencies]
+base64 = "0.22"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+# Finds out which program answers a port. Reads the tables of the system, nothing else.
+listeners = "0.6.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+ticketd-core.workspace = true
+ticketd-process.workspace = true
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+# The gate speaks WebSocket with the driver on this computer only, so no TLS.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+tracing.workspace = true
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread"] }

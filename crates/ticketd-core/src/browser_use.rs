@@ -1,0 +1,265 @@
+//! What an agent can ask of its own browser. The command, the app channel and the desktop share it.
+//! Answers are text for the agent, so only the questions need a shape here.
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::app_channel::AppCommand;
+
+pub const PART: &str = "browser";
+
+/// Goes up whenever a request changes its meaning. The app refuses any other version before it acts.
+pub const VERSION: u32 = 1;
+
+/// Seconds that `wait` waits when the agent names none, and the most it may name.
+pub const WAIT_SECONDS: u8 = 3;
+pub const LONGEST_WAIT_SECONDS: u8 = 15;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BrowserAction {
+    /// What Browser Use can do here, without starting anything.
+    Status,
+    /// Open a page of an allowed site in a fresh browser, or go there in the one that is open.
+    Open {
+        address: String,
+        /// What the agent wants to check. The person reads it above the page.
+        purpose: String,
+        /// The one record a save may change. Without it the job only reads.
+        record: Option<String>,
+        /// Leave a page that asks whether to lose unsaved input.
+        confirm: bool,
+    },
+    /// Look at the page again, or at one part of it.
+    Snapshot {
+        part: Option<Reference>,
+    },
+    /// Wait for a text. Only reads.
+    Wait {
+        expect: Option<String>,
+        seconds: u8,
+    },
+    /// Do one thing to a control from the latest look.
+    Act {
+        step: Step,
+        /// A text that shows the step worked.
+        expect: Option<String>,
+        /// Answer yes when the page asks "are you sure?". Otherwise ticketd answers no.
+        confirm: bool,
+    },
+    Screenshot {
+        part: Option<Reference>,
+    },
+    /// The answer to an earlier request that took too long.
+    Result {
+        id: Uuid,
+    },
+    Close,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Step {
+    Click {
+        on: Reference,
+    },
+    Fill {
+        on: Reference,
+        text: String,
+    },
+    Select {
+        on: Reference,
+        option: String,
+    },
+    Press {
+        key: String,
+    },
+    /// Bring a control into view, or move by one screen.
+    Scroll {
+        to: ScrollTo,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollTo {
+    Up,
+    Down,
+    Control(Reference),
+}
+
+/// A control as the latest look named it, written `@e12`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
+pub struct Reference(u32);
+
+impl Reference {
+    pub fn new(number: u32) -> Self {
+        Self(number)
+    }
+}
+
+impl fmt::Display for Reference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "@e{}", self.0)
+    }
+}
+
+impl From<Reference> for String {
+    fn from(reference: Reference) -> Self {
+        reference.to_string()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotAReference;
+
+impl fmt::Display for NotAReference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a control is written like @e3, as the latest look names it")
+    }
+}
+
+impl std::error::Error for NotAReference {}
+
+impl FromStr for Reference {
+    type Err = NotAReference;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let digits = text.strip_prefix("@e").ok_or(NotAReference)?;
+        // `parse` would also take a plus sign.
+        if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(NotAReference);
+        }
+        digits.parse().map(Self).map_err(|_| NotAReference)
+    }
+}
+
+impl TryFrom<String> for Reference {
+    type Error = NotAReference;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+#[derive(Serialize)]
+struct Outgoing<'a> {
+    version: u32,
+    action: &'a BrowserAction,
+}
+
+/// Read before the action, because another version may word its actions differently.
+#[derive(Deserialize)]
+struct Version {
+    version: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Incoming {
+    #[serde(rename = "version")]
+    _version: u32,
+    action: BrowserAction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unreadable {
+    OtherVersion,
+    Invalid,
+}
+
+impl BrowserAction {
+    pub fn command(&self) -> Result<AppCommand, serde_json::Error> {
+        let words = serde_json::to_string(&Outgoing {
+            version: VERSION,
+            action: self,
+        })?;
+        Ok(AppCommand::new(PART, vec![words]))
+    }
+
+    pub fn from_command(command: &AppCommand) -> Result<Self, Unreadable> {
+        let [words] = command.words.as_slice() else {
+            return Err(Unreadable::Invalid);
+        };
+        match serde_json::from_str(words) {
+            Ok(Version { version: VERSION }) => {}
+            Ok(Version { .. }) => return Err(Unreadable::OtherVersion),
+            Err(_) => return Err(Unreadable::Invalid),
+        }
+        serde_json::from_str(words)
+            .map(|Incoming { action, .. }| action)
+            .map_err(|_| Unreadable::Invalid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn command(words: &str) -> AppCommand {
+        AppCommand::new(PART, vec![words.to_owned()])
+    }
+
+    #[test]
+    fn a_request_arrives_as_it_was_sent() {
+        let action = BrowserAction::Act {
+            step: Step::Fill {
+                on: Reference::new(3),
+                text: "Cedar".to_owned(),
+            },
+            expect: Some("Saved".to_owned()),
+            confirm: false,
+        };
+        let sent = action.command().unwrap();
+        assert_eq!(
+            sent.words,
+            [
+                r#"{"version":1,"action":{"do":"act","step":{"step":"fill","on":"@e3","text":"Cedar"},"expect":"Saved","confirm":false}}"#
+            ]
+        );
+        assert_eq!(BrowserAction::from_command(&sent), Ok(action));
+    }
+
+    #[test]
+    fn another_version_is_named_even_when_its_words_are_unknown() {
+        let later = command(r#"{"version":2,"action":{"do":"fly"},"speed":"fast"}"#);
+        assert_eq!(
+            BrowserAction::from_command(&later),
+            Err(Unreadable::OtherVersion)
+        );
+        for invalid in [
+            r#"{"version":1,"action":{"do":"fly"}}"#,
+            r#"{"version":1,"action":{"do":"wait","seconds":3,"also":"this"}}"#,
+            r#"{"version":1,"action":{"do":"close"},"speed":"fast"}"#,
+            r#"{"action":{"do":"close"}}"#,
+            "close",
+        ] {
+            assert_eq!(
+                BrowserAction::from_command(&command(invalid)),
+                Err(Unreadable::Invalid),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_control_has_one_spelling() {
+        assert_eq!("@e12".parse(), Ok(Reference::new(12)));
+        for other in [
+            "e12",
+            "12",
+            "@e",
+            "@e+1",
+            "@e-1",
+            "@e1 ",
+            "@E1",
+            "@e99999999999",
+        ] {
+            assert_eq!(other.parse::<Reference>(), Err(NotAReference), "{other}");
+        }
+    }
+}
