@@ -3,9 +3,10 @@ import { useEffect, useState } from "react";
 import { agentsClient, type Agent } from "@/features/agents/client";
 
 /** Undefined while loading, null when the list cannot be read. */
-export function useAgents() {
+export function useAgents(read = true) {
   const [agents, setAgents] = useState<Agent[] | null>();
   useEffect(() => {
+    if (!read) return;
     let stale = false;
     agentsClient.list().then(
       (list) => {
@@ -19,6 +20,6 @@ export function useAgents() {
     return () => {
       stale = true;
     };
-  }, []);
+  }, [read]);
   return agents;
 }

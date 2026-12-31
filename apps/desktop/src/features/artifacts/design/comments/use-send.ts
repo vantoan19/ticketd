@@ -16,7 +16,8 @@ export const toSend = (waiting: DesignWaiting[]) =>
   waiting.filter((each) => !each.note && !each.gone && !each.sending);
 
 export function useSend(artifactId: string | null, versionId: string) {
-  const agents = useAgents();
+  // Nobody is asked where no comments are read.
+  const agents = useAgents(!!artifactId);
   const { found } = useDesignRequests(artifactId, !!artifactId);
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

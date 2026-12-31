@@ -111,10 +111,11 @@ export function useSeat(
       element.style.setProperty("left", `${x}px`);
       element.style.setProperty("top", `${y}px`);
     };
-    const drawn = canvas
-      ?.querySelector(
-        `[data-screen="${CSS.escape(screen.id)}"] .design-screen-page`,
-      )
+    const drawn = [
+      ...(canvas?.querySelectorAll<HTMLElement>("[data-screen]") ?? []),
+    ]
+      .find((each) => each.dataset.screen === screen.id)
+      ?.querySelector(".design-screen-page")
       ?.getBoundingClientRect();
     if (!canvas || !drawn?.width)
       return put(
