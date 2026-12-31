@@ -101,11 +101,14 @@
       if (!rects.length) continue;
       words = true;
       // The nearest box that keeps what is wider than itself, unless the text
-      // says with dots that it goes on.
+      // says with dots that it goes on. What was moved into place, as on a board
+      // that pans or a row of slides, is meant to reach beyond it.
       let box = parent;
       let asked = false;
+      let moved = false;
       for (; box && box !== body && box !== root; box = box.parentElement) {
         const style = styles(box);
+        if (style.overflowX === "visible") moved ||= style.transform !== "none";
         asked ||=
           style.textOverflow === "ellipsis" ||
           !["none", undefined].includes(style.webkitLineClamp);
@@ -114,7 +117,8 @@
       let outside;
       if (box && box !== body && box !== root) {
         const overflow = styles(box).overflowX;
-        if (asked || overflow === "auto" || overflow === "scroll") continue;
+        if (asked || moved || overflow === "auto" || overflow === "scroll")
+          continue;
         // A box of a pixel holds text for screen readers only.
         if (box.clientWidth <= 1) continue;
         const edges = box.getBoundingClientRect();
