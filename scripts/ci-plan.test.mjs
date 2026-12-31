@@ -56,6 +56,7 @@ const table = [
   ["benchmarks/cli.py", NONE],
   ["tests/browser/practice-site.mjs", NONE],
   ["tests/browser/practice-site.test.mjs", NONE],
+  ["tests/browser/quiet/quiet.cs", NONE],
   ["tests/native/install.mjs", NONE],
   ["tests/live/README.md", NONE],
   // Frontend and desktop visual checks.

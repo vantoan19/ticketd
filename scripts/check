@@ -100,7 +100,7 @@ if runs fast; then
   run_fast "check-versions" node scripts/check-versions.mjs
   run_fast "check-docs" node scripts/check-docs.mjs
   run_fast "desktop bridge contract" node scripts/check-bridge-contract.mjs
-  run_fast "script tests" node --test scripts/*.test.mjs tests/browser/*.test.mjs
+  run_fast "script tests" node --test scripts/*.test.mjs tests/browser/*.test.mjs tests/browser/quiet/*.test.mjs
   run_fast "git diff whitespace" bash -c 'git diff --check && git diff --cached --check'
   if [[ -f Cargo.toml ]]; then run_fast "cargo fmt" cargo fmt --all -- --check; fi
   if [[ -f package.json ]]; then
