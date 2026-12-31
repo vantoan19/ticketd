@@ -156,8 +156,7 @@
 .design-box-foot > span:empty {
   flex: 1;
 }
-.design-box-state,
-.design-field-line {
+.design-box-state {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
@@ -178,26 +177,53 @@
 }
 .design-field {
   display: grid;
-  gap: 8px;
-  padding: 8px;
   border-radius: var(--radius-tray);
   background: var(--popover);
   box-shadow: var(--shadow-large);
   pointer-events: all;
 }
-.design-field-line {
+.design-field:empty {
+  display: none;
+}
+.design-line {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 4px;
+  min-height: 36px;
+  padding: 4px 6px 4px 14px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-line:not(:only-child) {
+  border-bottom: 1px solid var(--hairline);
+}
+.design-line > p {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-line > svg {
+  flex: none;
+  color: var(--icon-foreground);
+}
+.design-line > span {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
 }
 .design-field-row {
+  padding: 8px;
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .design-tray {
   display: grid;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--hairline);
   max-height: 220px;
   overflow-y: auto;
   font-size: var(--text-ui);

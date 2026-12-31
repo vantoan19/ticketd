@@ -3,6 +3,7 @@ import { useContext, useEffect } from "react";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
+import { useFailedLine, useOnTheWayLine, useRemovedLine } from "./lines";
 
 export function FieldSlot() {
   const comments = useContext(CommentsContext);
@@ -23,20 +24,34 @@ export function FieldSlot() {
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
   }, [sendAll]);
+  // At most one line stands above the field: the first of these with something
+  // to say. A ticket writes its line as a hook in its own folder and adds it
+  // at its place; every hook runs each time.
+  const lines = [
+    // a deleted comment or note, with Undo
+    useRemovedLine(),
+    // a Send that failed
+    useFailedLine(),
+    // your own unsaved edits (T-AX750)
+    // an Agent works, asks or was stopped (T-UB1206, T-AX747)
+    useOnTheWayLine(),
+    // what the last request brought (T-UB1201, T-UB1205)
+  ];
   if (!comments) return null;
   return (
     <div className="design-foot">
       <div className="design-sheet" ref={sheet} />
-      <CommentField
-        inChat={inChat}
-        waiting={comments.waiting}
-        send={comments.send}
-        removed={!!comments.removed}
-        onSend={() => void comments.sendAll()}
-        onOpen={comments.show}
-        onDelete={(each) => void comments.remove(each.discussion_id)}
-        onUndo={() => void comments.undo()}
-      />
+      <div className="design-field" data-float="" data-box-part="">
+        {lines.find(Boolean)}
+        <CommentField
+          inChat={inChat}
+          waiting={comments.waiting}
+          send={comments.send}
+          onSend={() => void comments.sendAll()}
+          onOpen={comments.show}
+          onDelete={(each) => void comments.remove(each.discussion_id)}
+        />
+      </div>
     </div>
   );
 }
