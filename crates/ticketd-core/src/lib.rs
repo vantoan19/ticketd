@@ -41,7 +41,7 @@ pub use artifacts::{
     ARTIFACT_DESIGN_MEMBER, ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail,
     ArtifactAttemptFinish, ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState,
     ArtifactAttemptTarget, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
-    DesignList, DesignNote, DesignOmission, DesignPage, DesignPosition, DesignScreen,
+    DesignList, DesignMissing, DesignNote, DesignOmission, DesignPage, DesignPosition, DesignScreen,
     DesignSection, DesignState, NewArtifactAttempt,
 };
 pub use artifacts::{

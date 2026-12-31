@@ -28,6 +28,7 @@ pub use design_commands::{
 pub use design_faults::{DesignFault, DesignFaultKind, DrawnPage, design_faults};
 pub use design_look::{DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignSeen};
 pub use working_copy::{DesignCopy, DesignCopySkip, has_design_copy};
+pub(crate) use working_copy::replaced_zip;
 
 type VerifiedAttemptMembers = (Vec<Result<(), Error>>, HashMap<String, Attachment>);
 
@@ -52,6 +53,9 @@ const DESIGN_ROLE: &str = "design";
 const UNIT_LIMIT: usize = 40;
 /// The part of a type that is counted rather than named.
 const COUNTED_PART: &str = "";
+/// The part that holds what an imported canvas became, until screens are handed over.
+/// No screen's ID holds a '*'.
+const CONVERTED_PART: &str = "*canvas";
 
 pub(super) const ATTEMPTS: Migration = Migration {
     id: "artifacts.attempts",
@@ -1130,6 +1134,11 @@ impl Workspace {
             .as_deref()
             .map(|unit| one_line(unit, "the unit", UNIT_LIMIT))
             .transpose()?;
+        // A Claude Design ZIP becomes an ordinary Design with its first change.
+        let converted = match &base {
+            Some(base) if artifact_type == ArtifactType::Design => self.converted_canvas(base)?,
+            _ => None,
+        };
         let design = match (&new.design, artifact_type) {
             (Some(path), ArtifactType::Design) => {
                 if unit.is_some() || new.total.is_some() {
@@ -1149,7 +1158,10 @@ impl Workspace {
                 }
                 Some(design::parse(&bytes, None, &Default::default())?)
             }
-            (None, ArtifactType::Design) => Some(self.base_design(base.as_ref())?),
+            (None, ArtifactType::Design) => Some(match &converted {
+                Some(converted) => design::parse(&converted.list, None, &Default::default())?,
+                None => self.base_design(base.as_ref())?,
+            }),
             (Some(_), _) => return Err(invalid("only a Design declares screens")),
             (None, _) => {
                 if new.total == Some(0) {
@@ -1185,9 +1197,33 @@ impl Workspace {
                 Ok::<_, Error>(incoming)
             })
             .transpose()?;
+        // The files of a converted canvas are the attempt's own from the start.
+        let staging = TempDir::new()?;
+        let held = converted
+            .map(|converted| {
+                let list = (ARTIFACT_DESIGN_MEMBER.to_owned(), DESIGN_ROLE, converted.list);
+                let list = manifest.is_none().then_some(list);
+                let members = converted
+                    .files
+                    .into_iter()
+                    .chain(list)
+                    .map(|(name, role, bytes)| {
+                        let path = staging.path().join(&name);
+                        fs::write(&path, bytes)?;
+                        Ok(NewArtifactMember {
+                            name: Some(name),
+                            role: role.to_owned(),
+                            source: ArtifactSource::Path(path),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, Error>>()?;
+                self.hold_all(&root, &members, &[], None)
+            })
+            .transpose()?
+            .unwrap_or_default();
         // Without a list of its own an attempt keeps the starting version's.
         let manifest = match manifest {
-            None if design.is_some() => {
+            None if design.is_some() && held.is_empty() => {
                 let member = NewArtifactMember {
                     name: Some(ARTIFACT_DESIGN_MEMBER.into()),
                     role: list_role.clone(),
@@ -1230,9 +1266,20 @@ impl Workspace {
                     time
                 ],
             )?;
-            if let Some(manifest) = &manifest
-                && Self::keep(tx, &root, &id, manifest, published)?
-            {
+            let mut moved = false;
+            for next in manifest.iter().chain(&held) {
+                moved |= Self::keep(tx, &root, &id, next, published)?;
+                if held.iter().any(|held| held.member.name == next.member.name)
+                    && next.member.name != ARTIFACT_DESIGN_MEMBER
+                {
+                    tx.execute(
+                        "INSERT INTO artifact_attempt_parts(attempt_id, part, name)
+                         VALUES (?1, ?2, ?3)",
+                        params![id, CONVERTED_PART, next.member.name],
+                    )?;
+                }
+            }
+            if moved {
                 attachments::sync_directory(&root)?;
             }
             Ok(read_record(tx, &id)?.attempt)
@@ -1241,6 +1288,11 @@ impl Workspace {
 
     /// The list of screens of the version an attempt starts from.
     fn base_design(&self, base: Option<&ArtifactVersion>) -> Result<ArtifactDesign, Error> {
+        if let Some(base) = base
+            && let Some(converted) = self.converted_canvas(base)?
+        {
+            return design::parse(&converted.list, None, &Default::default());
+        }
         let member = base
             .and_then(|version| {
                 version

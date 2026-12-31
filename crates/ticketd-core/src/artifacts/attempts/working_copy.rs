@@ -297,13 +297,30 @@ fn delivered_screens(design: &ArtifactDesign, delivered: &HashSet<String>) -> Ve
         .collect()
 }
 
+/// Whether this is the Claude Design ZIP that the held files were converted from, and
+/// so no longer part of the work.
+pub(crate) fn replaced_zip(
+    base: &ArtifactVersion,
+    member: &ArtifactMember,
+    held: &[ArtifactMember],
+) -> bool {
+    member.name == base.primary
+        && crate::attachment_previews::is_zip_name(&member.filename)
+        && held
+            .iter()
+            .any(|held| held.name == design::claude::RUNTIME_NAME)
+}
+
 /// The saved contents by name: the starting version under what the attempt holds.
 fn saved_members<'a>(
     base: Option<&'a ArtifactVersion>,
     held: &'a [ArtifactMember],
 ) -> BTreeMap<&'a str, &'a ArtifactMember> {
-    base.map_or(&[][..], |version| &version.members)
-        .iter()
+    base.map_or(&[][..], |version| {
+        version.members.as_slice()
+    })
+    .iter()
+    .filter(|member| !base.is_some_and(|base| replaced_zip(base, member, held)))
         .chain(held)
         .map(|member| (member.name.as_str(), member))
         .collect()
@@ -325,6 +342,16 @@ impl Workspace {
         }
         fs::create_dir_all(&folder)?;
         let _files = self.attachment_backup_lock()?;
+        if let Some(converted) = self.converted_canvas(version)? {
+            // Only what is not there yet: the folder may hold the Agent's own words.
+            let list = (ARTIFACT_DESIGN_MEMBER.to_owned(), "list", converted.list);
+            for (name, _, bytes) in converted.files.into_iter().chain([list]) {
+                if fs::symlink_metadata(folder.join(&name)).is_err() {
+                    put(&folder, &name, &mut bytes.as_slice())?;
+                }
+            }
+            return Ok((folder, None));
+        }
         let mut kept = read_copy_record(scratchpad, artifact_id).unwrap_or_default();
         kept.attempt = String::new();
         kept.disputed.clear();
@@ -378,7 +405,9 @@ impl Workspace {
         if record.attempt.artifact_id.is_none()
             || record.attempt.state == ArtifactAttemptState::Finished
             || record.attempt.reason == Some(ArtifactAttemptReason::SaveFailed)
-            || !delivered_parts(&self.connection, &copy.attempt_id)?.is_empty()
+            || delivered_parts(&self.connection, &copy.attempt_id)?
+                .iter()
+                .any(|part| part != CONVERTED_PART)
         {
             return Ok(());
         }
@@ -784,6 +813,7 @@ impl Workspace {
                     )?;
                     for gone in delivered_parts(tx, attempt_id)? {
                         if gone != COUNTED_PART
+                            && gone != CONVERTED_PART
                             && !design.screens.iter().any(|screen| screen.id == gone)
                         {
                             tx.execute(

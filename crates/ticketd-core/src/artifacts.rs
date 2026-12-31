@@ -33,6 +33,7 @@ pub(crate) mod release;
 mod review;
 pub(crate) mod view;
 mod view_history;
+pub(crate) use attempts::replaced_zip;
 pub use attempts::{
     ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
@@ -42,6 +43,7 @@ pub use attempts::{
     NewArtifactAttempt, design_faults, has_design_copy,
 };
 pub use design::{
+    DesignMissing,
     ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
     DesignList, DesignNote, DesignOmission, DesignPage, DesignPosition, DesignScreen,
     DesignSection, DesignState,

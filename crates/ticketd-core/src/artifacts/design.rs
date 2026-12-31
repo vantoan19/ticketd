@@ -3,9 +3,13 @@
 //! A version declares them in one member, `ticketd-design.json`. Nothing is guessed from
 //! the HTML, and an entry that does not check out is left out and named (ADR 0066).
 
+pub(crate) mod claude;
 mod read;
 
-use std::{collections::HashSet, io::Read};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Read,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -150,6 +154,23 @@ pub struct ArtifactDesign {
     pub notes: Vec<DesignNote>,
     #[serde(default)]
     pub omitted: Vec<DesignOmission>,
+    /// Set for an imported canvas: what its screens ask for and do not get. Never
+    /// read from or written into the list itself.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<Vec<DesignMissing>>,
+}
+
+/// What one screen of an imported canvas asks for and does not get.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignMissing {
+    /// The screen's ID.
+    pub screen: String,
+    /// As the screen names them.
+    pub files: Vec<String>,
+    /// Components of a design system that cannot be drawn.
+    pub components: Vec<String>,
 }
 
 /// Whether a version has a usable list of destinations.
@@ -194,7 +215,7 @@ impl Workspace {
             .iter()
             .find(|member| member.name == ARTIFACT_DESIGN_MEMBER)
         else {
-            return ArtifactDesignStatus::None;
+            return self.canvas_design(version);
         };
         let checked = || -> Result<ArtifactDesign, Error> {
             if member.size_bytes > MANIFEST_BYTES {
@@ -210,7 +231,29 @@ impl Workspace {
                 .filter(|member| self.file_removed(&member.file_id))
                 .map(|member| member.name.as_str())
                 .collect();
-            parse(&bytes, Some(&self.version_pages(version)?), &removed)
+            let mut design = parse(&bytes, Some(&self.version_pages(version)?), &removed)?;
+            // Only a converted canvas carries ticketd's script.
+            if version
+                .members
+                .iter()
+                .any(|member| member.name == claude::RUNTIME_NAME)
+            {
+                design.missing = missing(
+                    None,
+                    &design,
+                    &|path| version.members.iter().any(|member| member.name == path),
+                    &mut |path| {
+                        let member = version.members.iter().find(|member| member.name == path)?;
+                        let mut bytes = Vec::new();
+                        self.open_member(member)
+                            .ok()?
+                            .read_to_end(&mut bytes)
+                            .ok()?;
+                        Some(bytes)
+                    },
+                );
+            }
+            Ok(design)
         };
         match checked() {
             Ok(design) => ArtifactDesignStatus::Ready { design },
@@ -222,6 +265,91 @@ impl Workspace {
             },
         }
     }
+}
+
+impl Workspace {
+    /// The list of a Claude Design ZIP, read from its `canvas.json`. Opening it writes
+    /// nothing. A ZIP that is no canvas declares no list.
+    fn canvas_design(&self, version: &ArtifactVersion) -> ArtifactDesignStatus {
+        let Ok(Some(zip)) = self.claude_zip(version) else {
+            return ArtifactDesignStatus::None;
+        };
+        let Some(canvas) = zip.canvas() else {
+            return ArtifactDesignStatus::None;
+        };
+        let list = canvas.list(|board| Some(board.to_owned()));
+        let pages: Vec<String> = canvas.boards().to_vec();
+        match parse(&list, Some(&pages), &HashSet::new()) {
+            Ok(mut design) => {
+                design.missing = missing(
+                    Some(canvas),
+                    &design,
+                    &|path| zip.has(path),
+                    &mut |path| zip.read(path),
+                );
+                ArtifactDesignStatus::Ready { design }
+            }
+            Err(error) => ArtifactDesignStatus::Invalid {
+                problem: error.to_string(),
+            },
+        }
+    }
+
+    /// Turn a Claude Design ZIP into the files of an ordinary Design: one page for each
+    /// screen, what they use, ticketd's script and the list. None for any other version.
+    /// Every first change goes through here; the ZIP stays in the version it came in.
+    pub(crate) fn converted_canvas(
+        &self,
+        version: &ArtifactVersion,
+    ) -> Result<Option<claude::Converted>, Error> {
+        if version
+            .members
+            .iter()
+            .any(|member| member.name == ARTIFACT_DESIGN_MEMBER)
+        {
+            return Ok(None);
+        }
+        let Some(zip) = self.claude_zip(version)? else {
+            return Ok(None);
+        };
+        Ok(zip.canvas().map(|canvas| {
+            claude::convert(
+                canvas,
+                &|path| zip.has(path),
+                &mut |path| zip.read(path),
+                ARTIFACT_DESIGN_MEMBER,
+            )
+        }))
+    }
+}
+
+/// What each screen lacks, reading each file once.
+fn missing(
+    canvas: Option<&claude::Canvas>,
+    design: &ArtifactDesign,
+    has: &dyn Fn(&str) -> bool,
+    read: &mut claude::Reader<'_>,
+) -> Option<Vec<DesignMissing>> {
+    let mut known: HashMap<String, Option<Vec<u8>>> = HashMap::new();
+    let mut read_once = |path: &str| {
+        known
+            .entry(path.to_owned())
+            .or_insert_with(|| read(path))
+            .clone()
+    };
+    let found: Vec<DesignMissing> = design
+        .screens
+        .iter()
+        .filter_map(|screen| {
+            let lacks = claude::lacks(canvas, &screen.destination.file, has, &mut read_once);
+            (lacks != claude::Lacks::default()).then(|| DesignMissing {
+                screen: screen.id.clone(),
+                files: lacks.files,
+                components: lacks.components,
+            })
+        })
+        .collect();
+    (!found.is_empty()).then_some(found)
 }
 
 fn problem(what: impl std::fmt::Display) -> Error {

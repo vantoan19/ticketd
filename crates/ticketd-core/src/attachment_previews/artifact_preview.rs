@@ -4,7 +4,7 @@
 
 use std::{
     fs::File,
-    io::Read,
+    io::{BufReader, Read},
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -15,8 +15,9 @@ use super::{
     is_html_name, is_zip_name, open_snapshot,
     snapshot_stamp::FileStamp,
     zip_bundle,
-    zip_bundle::{CHANGED_ZIP, LiveZipBundle},
+    zip_bundle::{CHANGED_ZIP, LiveZipBundle, ZipBundle},
 };
+use crate::artifacts::design::claude::Canvas;
 use crate::{
     ArtifactMember, ArtifactVersion, Attachment, AttachmentPurgeState, Error, Workspace, artifacts,
 };
@@ -29,6 +30,27 @@ enum Bundle {
     Members,
     /// The primary member is a ZIP archive whose entries are addressed by path.
     Zip(LiveZipBundle),
+}
+
+/// The entries of a version's Claude Design ZIP, checked as for a preview.
+pub(crate) struct ClaudeZip {
+    zip: ZipBundle,
+    file: File,
+}
+
+impl ClaudeZip {
+    pub(crate) fn canvas(&self) -> Option<&Canvas> {
+        self.zip.canvas()
+    }
+
+    pub(crate) fn has(&self, path: &str) -> bool {
+        self.zip.has(path)
+    }
+
+    pub(crate) fn read(&self, path: &str) -> Option<Vec<u8>> {
+        self.zip
+            .bytes(path, BufReader::new(&self.file), HTML_PREVIEW_BYTES)
+    }
 }
 
 /// A ZIP's fault, said of the File it is in.
@@ -89,6 +111,16 @@ impl Workspace {
     fn archive_snapshot(&self, member: &ArtifactMember) -> Result<(PathBuf, File), Error> {
         let target = self.member_target(member)?;
         open_snapshot(&self.connection, &target).map_err(|failure| named(member, &failure.message))
+    }
+
+    /// The Claude Design ZIP a version opens with, if that is what it is.
+    pub(crate) fn claude_zip(&self, version: &ArtifactVersion) -> Result<Option<ClaudeZip>, Error> {
+        let Some(member) = primary_archive(version) else {
+            return Ok(None);
+        };
+        let (_, file) = self.archive_snapshot(member)?;
+        let zip = ZipBundle::inspect(&file).map_err(|failure| named(member, &failure.message))?;
+        Ok(zip.canvas().is_some().then_some(ClaudeZip { zip, file }))
     }
 
     /// The HTML pages of a version, by the path a preview addresses them with.
@@ -263,10 +295,18 @@ impl Workspace {
             })
             .transpose()?
             .into_iter()
-            .flat_map(|version| version.members)
-            .filter(|member| {
-                !held.iter().any(|new| new.name == member.name)
-                    && !self.file_removed(&member.file_id)
+            .flat_map(|version| {
+                let kept: Vec<_> = version
+                    .members
+                    .iter()
+                    .filter(|member| {
+                        !artifacts::replaced_zip(&version, member, &held)
+                            && !held.iter().any(|new| new.name == member.name)
+                            && !self.file_removed(&member.file_id)
+                    })
+                    .cloned()
+                    .collect();
+                kept
             })
             .collect();
         let mut members = held;
