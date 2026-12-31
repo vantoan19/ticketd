@@ -1136,6 +1136,14 @@ async fn a_part_of_a_page_that_is_held_back_is_held_back_too() {
         find: None,
     };
     assert_eq!(desk.ask(part).await.code, Some("held_back"));
+    // Nor can a wait say what is or isn't there.
+    let wait = BrowserAction::Wait {
+        expect: Some("Busy".to_owned()),
+        seconds: 1,
+    };
+    let waited = desk.ask(wait).await;
+    assert_eq!(waited.code, Some("held_back"), "{}", waited.text);
+    assert!(!waited.text.contains("did not appear"), "{}", waited.text);
     // A picture of a control says the same: the reference isn't old, and looking again wouldn't help.
     desk._allowed
         .send_modify(|allowed| allowed.sites[0].pictures = true);

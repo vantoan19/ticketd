@@ -1448,6 +1448,13 @@ impl Room {
                 Err(refused) if refused.code == "loading" && Instant::now() < until => continue,
                 look => look?,
             };
+            // Nothing of the page was seen, so nothing can be said about what it holds or whether it changed.
+            if look.held_back {
+                if Instant::now() < until {
+                    continue;
+                }
+                return Ok(held_back(format!("Waited {seconds} seconds.")));
+            }
             let found = expect.is_some_and(|words| self.look.says(words));
             let changes = self.look.changes_since(&before);
             // A new driver numbers everything anew, and that alone is no change of the page.
