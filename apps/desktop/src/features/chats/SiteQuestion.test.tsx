@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+import { StatusLineRegion } from "@/components/ui/status-line";
 import { ActivityDock } from "@/features/chats/ActivityDock";
+import { ChatProvider } from "@/features/chats/ChatProvider";
+import { ChatsView } from "@/features/chats/ChatsView";
 import {
   ChatClientContext,
   transcriptItemSchema,
@@ -9,6 +14,7 @@ import {
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { isPlainApproval } from "@/features/chats/model";
 import { QuestionDrafts } from "@/features/chats/question-drafts";
+import { TestReads } from "@/lib/workspace-reads/testing";
 
 window.ResizeObserver = class {
   observe() {}
@@ -87,4 +93,40 @@ test("a question about a site is answered like one about access", () => {
   });
   // Nowhere else offers buttons that would answer it without these words.
   expect(isPlainApproval(question)).toBe(false);
+});
+
+test("a question about a site that is over says what was asked", async () => {
+  const over = (id: string, state: "answered" | "expired", outcome?: string) =>
+    transcriptItemSchema.parse({ ...question, id, state, outcome });
+  render(
+    <ChatClientContext
+      value={createMockChatClient({
+        chats: [
+          {
+            chat: chatState({ id: "c1", title: "Site chat" }),
+            items: [
+              over("site-1", "answered", "You chose Always allow"),
+              over("site-2", "expired"),
+            ],
+          },
+        ],
+      })}
+    >
+      <ChatProvider>
+        <StatusLineRegion>
+          <TestReads>
+            <ChatsView />
+          </TestReads>
+        </StatusLineRegion>
+      </ChatProvider>
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Site chat/ }));
+
+  for (const words of ["You chose Always allow", "Expired"])
+    expect(
+      await screen.findByText(
+        `${words} · Codex wants to use localhost:5173 in a browser`,
+      ),
+    ).toBeTruthy();
 });

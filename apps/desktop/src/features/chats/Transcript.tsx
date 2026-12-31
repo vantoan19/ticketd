@@ -182,6 +182,7 @@ import {
   goneWords,
   turnClock,
   turnSpanText,
+  asksForAccess,
 } from "@/features/chats/model";
 import { FileName, PathCode } from "@/features/chats/FileName";
 import { StepBrowserLink } from "@/features/tabs/browser/agent/AgentBrowserLinks";
@@ -1725,7 +1726,7 @@ function RecordStep({
  * command or path, so it is set in mono as step targets are (CH-30).
  */
 function ReceiptWords({ item }: { item: ItemOf<"request"> }) {
-  if (item.connector_approval)
+  if (asksForAccess(item))
     return `${item.outcome ?? "Expired"} · ${item.title}`;
   if (item.state !== "expired" || item.request === "question")
     return receiptLine(item);
