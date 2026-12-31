@@ -98,8 +98,9 @@ fn every_command_and_option_the_design_guide_names_exists() {
         // The subcommand is the lowercase words before the first value or option.
         let mut args: Vec<String> = command[1..]
             .iter()
-            .take_while(|word| word.chars().all(|c| c.is_ascii_lowercase() || c == '-'))
-            .filter(|word| !word.starts_with('-'))
+            .take_while(|word| {
+                !word.starts_with('-') && word.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+            })
             .cloned()
             .collect();
         args.push("--help".into());
