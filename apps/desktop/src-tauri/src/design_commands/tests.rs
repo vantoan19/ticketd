@@ -1,4 +1,4 @@
-//! `design open`, `save` and `look` through the real app channel, with the pretend
+//! `design open`, `save`, `look` and `reply` through the real app channel, with the pretend
 //! Harness behind the real Chat host and a test Workspace.
 #![allow(clippy::panic, clippy::unwrap_used)] // Test setup and assertions.
 
@@ -9,16 +9,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use ticketd_chat_host::{ChatHost, EventKind, NativeTurnId, SendMode, TurnOutcome};
+use ticketd_chat_host::{ChatHost, EventKind, NativeItemId, NativeTurnId, SendMode, TurnOutcome};
 use ticketd_core::app_channel::{self, AppCommand, AppReply, CallerClaims, SessionSecret};
 use ticketd_core::{
-    AgentChanges, AgentHarness, ArtifactAttempt, ArtifactAttemptState, ArtifactRevision,
-    ArtifactSource, ArtifactType, ChangeCheck, ChangeTarget, DesignAnswer, DesignCommand,
-    DesignFaultKind, DesignLooked, DesignOpened, DesignOutcome, DesignSaved, Error, FileLocator,
-    NewAgentRequest, NewArtifact, NewArtifactMember, NewChat, RunsWith, Workspace, WorkspaceGuard,
-    WorkspaceSession,
+    AgentChanges, AgentHarness, AgentRequestState, ArtifactAttempt, ArtifactAttemptState,
+    ArtifactRevision, ArtifactSource, ArtifactType, ChangeCheck, ChangeTarget, DesignAnswer,
+    DesignChanges, DesignCommand, DesignFaultKind, DesignLooked, DesignOpened, DesignOutcome,
+    DesignRequest, DesignSaved, DiscussionHistory, Error, FileLocator, NewAgentRequest,
+    NewArtifact, NewArtifactMember, NewChat, RunsWith, Workspace, WorkspaceGuard, WorkspaceSession,
 };
-use ticketd_test_support::chat::FakeAdapter;
+use ticketd_test_support::chat::{FakeAdapter, Written};
 use ticketd_test_support::workspace::temp_workspace;
 
 use ticketd_webview_snapshot::{Looked, Missed};
@@ -67,14 +67,32 @@ struct Desk {
     artifact: String,
     v1: String,
     discussion: String,
+    /// The other comment of a Send with two.
+    second: Option<String>,
+}
+
+/// What the person sends from the Design before a test starts.
+enum Sends {
+    /// The older request: one comment, to a saved Agent.
+    Revision,
+    /// Two comments in one Send, to the Chat's own harness.
+    Comments,
 }
 
 impl Desk {
     async fn new() -> Self {
-        Self::with(Looker::new(None)).await
+        Self::sending(Sends::Revision).await
+    }
+
+    async fn sending(sends: Sends) -> Self {
+        Self::build(sends, Looker::new(None)).await
     }
 
     async fn with(looker: Looker) -> Self {
+        Self::build(Sends::Revision, looker).await
+    }
+
+    async fn build(sends: Sends, looker: Looker) -> Self {
         let (directory, path) = temp_workspace().unwrap();
         let mut workspace = Workspace::open(&path).unwrap();
         workspace.act_as_local_person().unwrap();
@@ -107,40 +125,77 @@ impl Desk {
             )
             .unwrap()
             .id;
-        let agent = workspace
-            .create_agent(AgentChanges {
-                name: Some("Designer".into()),
-                runs_with: Some(RunsWith {
-                    harness: AgentHarness::Codex,
-                    model: None,
-                }),
-                ..AgentChanges::default()
-            })
-            .unwrap()
-            .agent
-            .id;
-        let request = workspace
-            .request_change(
-                NewAgentRequest {
-                    request_id: "revise".into(),
-                    discussion_id: discussion.clone(),
-                    agent_id: agent,
-                    question: "Make the total bigger".into(),
-                    excluded: Vec::new(),
-                    chat: NewChat {
-                        title: None,
-                        harness: "codex".into(),
-                        execution_folder: directory.path().to_string_lossy().into_owned(),
-                        folder_managed: false,
-                        links: Vec::new(),
-                    },
-                },
-                &ChangeTarget::Artifact {
-                    id: artifact.id.clone(),
+        let chat = NewChat {
+            title: None,
+            harness: "codex".into(),
+            execution_folder: directory.path().to_string_lossy().into_owned(),
+            folder_managed: false,
+            links: Vec::new(),
+        };
+        let mut second = None;
+        let (chat_id, command, words) = match sends {
+            Sends::Revision => {
+                let agent = workspace
+                    .create_agent(AgentChanges {
+                        name: Some("Designer".into()),
+                        runs_with: Some(RunsWith {
+                            harness: AgentHarness::Codex,
+                            model: None,
+                        }),
+                        ..AgentChanges::default()
+                    })
+                    .unwrap()
+                    .agent
+                    .id;
+                let request = workspace
+                    .request_change(
+                        NewAgentRequest {
+                            request_id: "revise".into(),
+                            discussion_id: discussion.clone(),
+                            agent_id: agent,
+                            question: "Make the total bigger".into(),
+                            excluded: Vec::new(),
+                            chat,
+                        },
+                        &ChangeTarget::Artifact {
+                            id: artifact.id.clone(),
+                            version_id: artifact.version.id.clone(),
+                        },
+                    )
+                    .unwrap();
+                (
+                    request.chat_id,
+                    "revise",
+                    "Make the total bigger".to_owned(),
+                )
+            }
+            Sends::Comments => {
+                let other = workspace
+                    .start_artifact_discussion(
+                        &artifact.id,
+                        &artifact.version.id,
+                        "pay.html",
+                        &FileLocator::Whole,
+                        "Say what it costs",
+                        None,
+                    )
+                    .unwrap()
+                    .id;
+                second = Some(other.clone());
+                let changes = DesignChanges {
+                    artifact_id: artifact.id.clone(),
                     version_id: artifact.version.id.clone(),
-                },
-            )
-            .unwrap();
+                    discussion_ids: vec![discussion.clone(), other],
+                    agent_id: None,
+                };
+                let chat_id = workspace.create_chat(Some("chat"), chat).unwrap().id;
+                workspace
+                    .prepare_design_changes("send", &chat_id, &changes)
+                    .unwrap();
+                let words = workspace.design_changes_message("send", &changes).unwrap();
+                (chat_id, "send", words)
+            }
+        };
         drop(workspace);
 
         let session = WorkspaceSession::for_file(&path).unwrap();
@@ -177,12 +232,13 @@ impl Desk {
             harness,
             host,
             _channel: channel,
-            chat: request.chat_id,
+            chat: chat_id,
             artifact: artifact.id,
             v1: artifact.version.id,
             discussion,
+            second,
         };
-        desk.send("revise", "Make the total bigger").await;
+        desk.send(command, &words).await;
         desk.running().await;
         desk
     }
@@ -304,6 +360,98 @@ impl Desk {
             DesignAnswer::Save(saved) => Ok(saved),
             other => panic!("expected a save, got {other:?}"),
         }
+    }
+
+    async fn reply(&self, request_id: &str, comment: &str, text: &str) -> Result<(), String> {
+        let command = DesignCommand::Reply {
+            design: self.artifact.clone(),
+            comment: comment.to_owned(),
+            text: text.to_owned(),
+            request_id: request_id.into(),
+        };
+        match self.answer(command).await? {
+            DesignAnswer::Reply(_) => Ok(()),
+            other => panic!("expected a reply, got {other:?}"),
+        }
+    }
+
+    /// The harness's last words, then the end of its turn.
+    async fn say_and_end(&self, native: &str, words: &str) {
+        assert!(
+            self.harness
+                .emit(EventKind::MessageCompleted {
+                    turn: NativeTurnId::new(native),
+                    item: NativeItemId::new("last"),
+                    text: words.to_owned(),
+                })
+                .await
+        );
+        self.end_turn(native).await;
+    }
+
+    /// The one Send of the Design, once the Workspace says it ended.
+    async fn answered(&self) -> DesignRequest {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let mut requests = self
+                    .workspace()
+                    .design_requests(&self.artifact)
+                    .unwrap()
+                    .requests;
+                assert_eq!(requests.len(), 1);
+                let request = requests.remove(0);
+                if request.state == AgentRequestState::Answered {
+                    return request;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    /// What was written into a comment after its first words.
+    fn said(&self, comment: &str) -> Vec<String> {
+        self.workspace()
+            .discussion(comment, 10, 0)
+            .unwrap()
+            .entries
+            .into_iter()
+            .skip(1)
+            .map(|entry| entry.body)
+            .collect()
+    }
+
+    /// The version each comment was told it led to.
+    fn result_at(&self, comment: &str) -> Vec<Option<String>> {
+        self.workspace()
+            .discussion(comment, 1, 0)
+            .unwrap()
+            .discussion
+            .outcomes
+            .into_iter()
+            .map(|outcome| outcome.revision)
+            .collect()
+    }
+
+    /// The person saves a version while the Agent works.
+    fn revise_myself(&self) -> String {
+        self.workspace()
+            .revise_artifact(
+                "mine",
+                &self.artifact,
+                ArtifactRevision {
+                    expected_version_id: self.v1.clone(),
+                    members: members(&self.directory.path().join("mine"), "<p>mine</p>"),
+                    primary: Some("bag.html".into()),
+                    agent: None,
+                    note: None,
+                },
+            )
+            .unwrap()
+            .artifact
+            .version
+            .id
     }
 
     /// The unfinished versions of the Design.
@@ -554,25 +702,7 @@ async fn stop_and_trash_end_the_permission() {
 async fn a_newer_current_version_keeps_both_and_the_person_chooses() {
     let desk = Desk::new().await;
     let opened = desk.open().await;
-    let current = {
-        let mut workspace = desk.workspace();
-        workspace
-            .revise_artifact(
-                "mine",
-                &desk.artifact,
-                ArtifactRevision {
-                    expected_version_id: desk.v1.clone(),
-                    members: members(&desk.directory.path().join("mine"), "<p>mine</p>"),
-                    primary: Some("bag.html".into()),
-                    agent: None,
-                    note: None,
-                },
-            )
-            .unwrap()
-            .artifact
-            .version
-            .id
-    };
+    let current = desk.revise_myself();
     fs::write(opened.folder.join("bag.html"), "<p>theirs</p>").unwrap();
 
     let kept = desk.save("s1").await.unwrap();
@@ -667,6 +797,279 @@ async fn an_adviser_and_a_run_look_and_a_late_stop_saves_nothing() {
     assert_eq!(desk.versions(), 1);
     assert_eq!(desk.check(), ChangeCheck::Unchanged);
     // The work is still there to save.
+    assert_eq!(desk.save("s1").await.unwrap().outcome, DesignOutcome::Saved);
+}
+
+#[tokio::test]
+async fn one_send_carries_several_comments_to_one_version_with_a_reply_each() {
+    let desk = Desk::sending(Sends::Comments).await;
+    let second = desk.second.clone().unwrap();
+
+    let submitted = desk
+        .harness
+        .written()
+        .into_iter()
+        .find_map(|written| match written {
+            Written::Submit(submission) => Some(submission),
+            _ => None,
+        })
+        .unwrap();
+    let told = format!("{}\n{}", submitted.context.join("\n"), submitted.text);
+    assert!(
+        told.contains(&format!("Comment {}", desk.discussion)),
+        "{told}"
+    );
+    assert!(told.contains(&format!("Comment {second}")), "{told}");
+    assert!(told.contains("ticketd design reply"), "{told}");
+
+    let opened = desk.open().await;
+    assert!(opened.may_save, "{:?}", opened.why_not);
+    assert_eq!(
+        opened
+            .asked
+            .iter()
+            .map(|asked| asked.words.as_str())
+            .collect::<Vec<_>>(),
+        ["Make the total bigger", "Say what it costs"]
+    );
+    fs::write(opened.folder.join("bag.html"), "<p>bigger total</p>").unwrap();
+    // The same turn looks at what it made before it saves.
+    assert_eq!(desk.look(&[], false).await.screens.len(), 0);
+    let saved = desk.save("s1").await.unwrap();
+
+    assert_eq!(number(&saved), Some(2));
+    assert_eq!(saved.unreplied, [desk.discussion.clone(), second.clone()]);
+    assert_eq!(desk.versions(), 2);
+    let version = saved.version.clone().unwrap().version_id;
+    assert_eq!(desk.result_at(&desk.discussion), [Some(version.clone())]);
+    assert_eq!(desk.result_at(&second), [Some(version.clone())]);
+    // The reply of ticketd was lost: the same command reads the same result.
+    assert_eq!(desk.save("s1").await.unwrap(), saved);
+
+    desk.reply("r1", &desk.discussion, "The total is bigger")
+        .await
+        .unwrap();
+    // The thread is this computer's, though no saved Agent was asked in it.
+    assert_eq!(
+        desk.workspace()
+            .discussion_history(&desk.discussion)
+            .unwrap(),
+        DiscussionHistory::Here
+    );
+    desk.reply("r1", &desk.discussion, "The total is bigger")
+        .await
+        .unwrap();
+    desk.reply("r2", &desk.discussion, "The total is bigger")
+        .await
+        .unwrap();
+    let another = desk.reply("r3", &desk.discussion, "And blue").await;
+    assert!(another.is_err(), "{another:?}");
+    let unknown = desk.reply("r4", "no-such-comment", "Done").await;
+    assert!(unknown.is_err(), "{unknown:?}");
+
+    desk.say_and_end("turn-1", "I made the total bigger.").await;
+    let request = desk.answered().await;
+    desk.workspace().publish_agent_answers().unwrap();
+    desk.workspace().publish_agent_answers().unwrap();
+
+    assert_eq!(desk.said(&desk.discussion), ["The total is bigger"]);
+    assert_eq!(desk.said(&second), ["I made the total bigger."]);
+    assert_eq!(request.result.unwrap().version_id, Some(version));
+    let request = desk.answered().await;
+    assert_eq!(
+        request
+            .comments
+            .iter()
+            .map(|comment| comment.general)
+            .collect::<Vec<_>>(),
+        [false, true]
+    );
+    let late = desk.reply("r5", &second, "Added the price").await;
+    assert!(late.is_err(), "{late:?}");
+}
+
+#[tokio::test]
+async fn a_follow_up_sent_meanwhile_joins_the_turn_and_it_keeps_the_right_to_save() {
+    let desk = Desk::sending(Sends::Comments).await;
+    let opened = desk.open().await;
+
+    desk.send("follow-up", "And keep the colours").await;
+
+    // Unlike the older request, an ordinary message: nothing holds the follow-up back.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !desk.workspace().chat_queue(&desk.chat).unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(desk.open().await.may_save);
+    fs::write(opened.folder.join("bag.html"), "<p>bigger</p>").unwrap();
+    assert_eq!(desk.save("s1").await.unwrap().outcome, DesignOutcome::Saved);
+}
+
+#[tokio::test]
+async fn a_message_that_only_follows_gets_no_right() {
+    let desk = Desk::sending(Sends::Comments).await;
+    desk.say_and_end("turn-1", "Which total do you mean?").await;
+    desk.answered().await;
+    desk.workspace().publish_agent_answers().unwrap();
+    // Asking back answers the comments; they stay open to be sent again.
+    assert_eq!(desk.said(&desk.discussion), ["Which total do you mean?"]);
+
+    desk.send("next", "The last one").await;
+    desk.running().await;
+
+    let refused = desk.save("s1").await.unwrap_err();
+    assert!(refused.contains("no message of this turn"), "{refused}");
+    assert_eq!(desk.versions(), 1);
+}
+
+#[tokio::test]
+async fn a_comment_on_its_way_is_not_sent_twice_and_a_send_taken_back_is_gone() {
+    let desk = Desk::sending(Sends::Comments).await;
+    let changes = DesignChanges {
+        artifact_id: desk.artifact.clone(),
+        version_id: desk.v1.clone(),
+        discussion_ids: vec![desk.discussion.clone()],
+        agent_id: None,
+    };
+
+    let twice = desk
+        .workspace()
+        .prepare_design_changes("again", &desk.chat, &changes);
+    assert!(twice.is_err(), "{twice:?}");
+
+    desk.say_and_end("turn-1", "Which one?").await;
+    desk.answered().await;
+    desk.send("busy", "Something else").await;
+    desk.running().await;
+    desk.workspace()
+        .prepare_design_changes("again", &desk.chat, &changes)
+        .unwrap();
+    // It waits for its own turn, and can be taken back while it waits.
+    desk.host
+        .send_identified(
+            &desk.chat,
+            "again",
+            "Make the total bigger",
+            SendMode::Queue,
+            Vec::new(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    let states = || {
+        desk.workspace()
+            .design_requests(&desk.artifact)
+            .unwrap()
+            .requests
+            .into_iter()
+            .map(|request| request.state)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        states(),
+        [AgentRequestState::Answered, AgentRequestState::Waiting]
+    );
+    let queued = desk.workspace().chat_queue(&desk.chat).unwrap();
+    desk.workspace()
+        .withdraw_chat_input(&desk.chat, &queued[0].id)
+        .unwrap();
+    assert_eq!(states(), [AgentRequestState::Answered]);
+}
+
+#[tokio::test]
+async fn a_send_into_a_saved_agents_chat_is_that_agents_to_save() {
+    let desk = Desk::new().await;
+    desk.say_and_end("turn-1", "I would rather not.").await;
+    let changes = DesignChanges {
+        artifact_id: desk.artifact.clone(),
+        version_id: desk.v1.clone(),
+        discussion_ids: vec![desk.discussion.clone()],
+        agent_id: None,
+    };
+    desk.workspace()
+        .prepare_design_changes("send", &desk.chat, &changes)
+        .unwrap();
+    desk.send("send", "Make the total bigger").await;
+    desk.running().await;
+
+    let opened = desk.open().await;
+    assert!(opened.may_save, "{:?}", opened.why_not);
+}
+
+#[tokio::test]
+async fn a_send_that_meets_a_newer_version_waits_for_the_person() {
+    let desk = Desk::sending(Sends::Comments).await;
+    let opened = desk.open().await;
+    let current = desk.revise_myself();
+    fs::write(opened.folder.join("bag.html"), "<p>theirs</p>").unwrap();
+
+    let kept = desk.save("s1").await.unwrap();
+
+    assert_eq!(kept.outcome, DesignOutcome::PersonDecides);
+    assert_eq!(desk.versions(), 2);
+    let waiting = desk
+        .workspace()
+        .design_requests(&desk.artifact)
+        .unwrap()
+        .requests[0]
+        .waiting_version;
+    assert!(waiting.is_some());
+    let attempt = desk.unfinished()[0].id.clone();
+    let chosen = desk
+        .workspace()
+        .save_failed_artifact_attempt_as(
+            "apply",
+            &attempt,
+            ticketd_core::ArtifactAttemptFinish {
+                expected_version_id: Some(current),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let version = Some(chosen.artifact.version.id);
+    assert_eq!(
+        desk.result_at(&desk.discussion),
+        std::slice::from_ref(&version)
+    );
+    assert_eq!(desk.result_at(desk.second.as_ref().unwrap()), [version]);
+}
+
+#[tokio::test]
+async fn continue_after_a_lost_process_lets_the_send_be_saved() {
+    let desk = Desk::sending(Sends::Comments).await;
+    let opened = desk.open().await;
+    let turn = desk
+        .workspace()
+        .chat(&desk.chat)
+        .unwrap()
+        .active_turn
+        .unwrap();
+    desk.harness.lose_process().await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while desk
+            .workspace()
+            .chat(&desk.chat)
+            .unwrap()
+            .active_turn
+            .is_some()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    desk.host
+        .continue_interrupted(&desk.chat, &turn.id)
+        .await
+        .unwrap();
+    desk.running().await;
+
+    fs::write(opened.folder.join("bag.html"), "<p>after all</p>").unwrap();
+    assert!(desk.open().await.may_save);
     assert_eq!(desk.save("s1").await.unwrap().outcome, DesignOutcome::Saved);
 }
 

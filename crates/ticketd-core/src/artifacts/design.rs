@@ -4,7 +4,11 @@
 //! the HTML, and an entry that does not check out is left out and named (ADR 0066).
 
 pub(crate) mod claude;
+pub(crate) mod combine;
+pub(crate) mod list;
 mod read;
+
+pub use combine::{CombineChoice, CombineSide};
 
 use std::{
     collections::{HashMap, HashSet},

@@ -40,9 +40,10 @@ pub use artifacts::older::{
 pub use artifacts::{
     ARTIFACT_DESIGN_MEMBER, ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail,
     ArtifactAttemptFinish, ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState,
-    ArtifactAttemptTarget, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
-    DesignList, DesignMissing, DesignNote, DesignOmission, DesignPage, DesignPosition,
-    DesignScreen, DesignSection, DesignState, NewArtifactAttempt,
+    ArtifactAttemptTarget, ArtifactCombined, ArtifactCombinedSave, ArtifactDesign,
+    ArtifactDesignStatus, CombineChoice, CombineSide, DesignDestination, DesignFlow, DesignList,
+    DesignMissing, DesignNote, DesignOmission, DesignPage, DesignPosition, DesignScreen,
+    DesignSection, DesignState, NewArtifactAttempt,
 };
 pub use artifacts::{
     Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactCleanup, ArtifactCleanupStatus,
@@ -56,8 +57,8 @@ pub use artifacts::{
 };
 pub use artifacts::{
     DesignAnswer, DesignCommand, DesignComment, DesignFault, DesignFaultKind, DesignLook,
-    DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened, DesignOutcome, DesignSaved,
-    DesignScreenFile, DesignSeen, DesignVersion, DrawnPage, design_faults,
+    DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened, DesignOutcome, DesignReplied,
+    DesignSaved, DesignScreenFile, DesignSeen, DesignVersion, DrawnPage, design_faults,
 };
 pub use artifacts::{DesignCopy, DesignCopySkip, has_design_copy};
 pub use office::{
@@ -124,13 +125,15 @@ pub use discussions::{
     DiscussionAnchor, DiscussionEntry, DiscussionOutcome, DiscussionOutcomeKind, DiscussionPage,
     DiscussionSource, DiscussionSourceKind, DiscussionThread, FileAnchor, FileLocator,
     FileRevisionRef, HtmlStep, NewSelection, OutcomeTarget, OutcomeTicket, REGION_SCALE,
-    TicketDiscussionOrigin,
+    TicketDiscussionOrigin, WishedSize,
 };
 pub use participation::{
     AgentRequest, AgentRequestState, AgentWork, ChatAgentChoice, ChatAgentElsewhere,
     ChatAgentInput, ChatAgents, ChatFollowUp, ChatInputSkips, DiscussionHistory, FirstMessage,
     MessageReference, MessageReferences, NewAgentRequest, TicketStart,
 };
+mod design_messages;
+mod design_waiting;
 mod documents;
 mod note_links;
 mod note_tags;
@@ -140,6 +143,11 @@ mod whiteboard_chat;
 mod whiteboard_find;
 mod whiteboard_trash;
 mod whiteboards;
+pub use design_messages::{
+    DesignChanges, DesignMention, DesignPurpose, DesignRequest, DesignRequestComment,
+    DesignRequestResult, DesignRequests,
+};
+pub use design_waiting::{DesignDraft, DesignSending, DesignSpot, DesignWaiting};
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,

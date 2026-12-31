@@ -58,3 +58,35 @@
 .artifact-revise b {
   font-weight: 500;
 }
+/* The comments that go together, and who answers them. */
+.artifact-send-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 40vh;
+  margin: 0;
+  padding-left: 20px;
+  overflow-y: auto;
+  list-style: decimal;
+}
+.artifact-send-list li {
+  overflow-wrap: anywhere;
+}
+.artifact-send-to {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.artifact-send-to > span {
+  flex: none;
+}
+.artifact-send-to > button {
+  min-width: 0;
+}
+.artifact-state-line {
+  margin-top: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}

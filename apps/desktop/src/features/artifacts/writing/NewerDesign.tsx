@@ -1,0 +1,373 @@
+/**
+ * A Design's unfinished work met a newer version (T-AX744): say so over the canvas,
+ * then show what both make together and ask only where both changed the same thing.
+ */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import {
+  artifactAttempts,
+  type ArtifactAttemptDetail,
+  type ArtifactCombined,
+  type CombineChoice,
+  type CombineDecisions,
+  type CombineSide,
+} from "@/lib/api/artifact-attempts";
+import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
+import type { HtmlPreviewSession } from "@/lib/api/attachments";
+import type { ArtifactView } from "@/lib/api/artifacts";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import { useWrote } from "@/lib/workspace-reads";
+import { DesignBoard } from "../design/canvas/DesignBoard";
+import { CanvasNotice, CanvasPanel } from "../design/canvas/floats";
+import { destinationsOf, frameSource } from "../design/design-model";
+import { useDesignPreview } from "../design/use-design";
+import { useAttemptPreview } from "./use-attempt-preview";
+
+/** How wide the two pictures of a choice are. */
+const PICTURE_WIDTH = 112;
+/** A phone screen is shown whole, so what differs at its foot can be seen. */
+const PICTURE_HEIGHT = 244;
+
+export function NewerDesign({
+  detail,
+  view,
+  onLater,
+  onSaved,
+}: {
+  detail: ArtifactAttemptDetail;
+  /** The Artifact at its current version. */
+  view: ArtifactView;
+  onLater: () => void;
+  onSaved: (artifactId: string, versionId: string) => void;
+}) {
+  const [combining, setCombining] = useState(false);
+  const [decisions, setDecisions] = useState<CombineDecisions>({});
+  const { combined, failure, again } = useCombined(
+    detail.id,
+    view.current_version_id,
+    decisions,
+  );
+  // The unfinished work as it is, for the notice and for "Yours".
+  const contents = useMemo(() => {
+    const files = new Map(
+      detail.files.map((file) => [file.name, file.locator]),
+    );
+    return new Map(
+      detail.parts.map((part) => [
+        part.screen.id,
+        part.files.map((name) => files.get(name)).join("\n"),
+      ]),
+    );
+  }, [detail]);
+  const work = useAttemptPreview(detail.id, contents);
+  const seen = useMemo(
+    () =>
+      combining && combined
+        ? new Map([["all", combined.candidate]])
+        : new Map<string, string>(),
+    [combining, combined],
+  );
+  const result = useAttemptPreview(
+    detail.id,
+    seen,
+    artifactAttempts.openCombinedPreview,
+  );
+
+  const wrote = useWrote();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<FailureDescription | null>(null);
+  const [moved, setMoved] = useState(false);
+  // One ID for one intent, so that trying again after a lost reply returns it.
+  const request = useRef({ intent: "", id: "" });
+  const requestFor = (intent: string) => {
+    if (request.current.intent !== intent)
+      request.current = { intent, id: crypto.randomUUID() };
+    return request.current.id;
+  };
+  async function save(
+    intent: string,
+    choice: Parameters<typeof artifactAttempts.finish>[2],
+  ) {
+    setBusy(true);
+    setFailed(null);
+    try {
+      const saved = await artifactAttempts.finish(
+        requestFor(intent),
+        detail.id,
+        choice,
+      );
+      await wrote();
+      if (saved.status !== "conflict")
+        return onSaved(saved.artifact_id, saved.version_id);
+      setMoved(true);
+      again();
+    } catch (reason) {
+      setFailed(describeFailure(reason, `save v${detail.number}`));
+    }
+    setBusy(false);
+  }
+
+  const design = combining && combined ? combined.design : detail.design!;
+  const session = combining ? result.session : work.session;
+  const current = view.current_number;
+  const who = detail.agent ?? "this work";
+  const problem = failed ?? failure;
+
+  const notice = combined && !combining && (
+    <CanvasNotice
+      title={`${view.title} changed`}
+      sentence={`${combined.current_agent ?? "You"} saved v${current} while ${who} worked from v${combined.starting_number}. Both versions are safe.`}
+      actions={[
+        {
+          label: "Apply to current",
+          run: () => setCombining(true),
+          primary: true,
+        },
+        {
+          label: "Make a separate alternative",
+          run: () =>
+            void save("alternative", {
+              kind: "alternative",
+              title: `${view.title} alternative`,
+            }),
+        },
+      ]}
+      onClose={onLater}
+    />
+  );
+  const open = combined?.choices.filter((choice) => !choice.chosen).length;
+  const panel = combining && combined && (
+    <CanvasPanel
+      title="Preview combined changes"
+      onClose={() => setCombining(false)}
+    >
+      <div className="combine-body">
+        <p>
+          {combineSentence(combined, current)}
+          {moved && ` v${current} was saved meanwhile, so look again.`}
+        </p>
+        {combined.removed.length > 0 && (
+          <p>
+            {combined.removed.join(", ")}: the File was removed, so there is no
+            preview of it.
+          </p>
+        )}
+        {combined.choices.map((choice) => (
+          <Choice
+            key={choice.id}
+            choice={choice}
+            view={view}
+            yours={{ design: detail.design!, session: work.session }}
+            current={current}
+            agent={detail.agent}
+            onChoose={(side) =>
+              setDecisions((now) => ({ ...now, [choice.id]: side }))
+            }
+          />
+        ))}
+      </div>
+      {problem && <FailureAlert size="compact" failure={problem} />}
+      <footer className="combine-end">
+        <Button variant="ghost" size="sm" onClick={() => setCombining(false)}>
+          Back
+        </Button>
+        <Button
+          size="sm"
+          busy={busy}
+          disabled={open !== 0}
+          onClick={() =>
+            void save(`${current}/${combined.candidate}`, {
+              kind: "combined",
+              version_id: combined.current_version_id,
+              candidate: combined.candidate,
+              decisions,
+            })
+          }
+        >
+          Save version
+        </Button>
+      </footer>
+    </CanvasPanel>
+  );
+
+  return (
+    <>
+      {!combining && problem && (
+        <FailureAlert size="compact" failure={problem} />
+      )}
+      <DesignBoard
+        // Coming to the result, stand at the first screen that asks something.
+        key={combining && combined ? "combined" : "work"}
+        design={design}
+        session={session}
+        pictures={null}
+        screen={
+          combining
+            ? combined?.choices.find((each) => each.screens.length)?.screens[0]
+            : undefined
+        }
+        frameStateOf={() => (session ? "ready" : "loading")}
+        incomplete={!session}
+        reserve={!!panel}
+        slots={{ overRight: panel || notice }}
+      />
+    </>
+  );
+}
+
+function combineSentence(combined: ArtifactCombined, current: number) {
+  const { length } = combined.choices;
+  if (!length) return `Your changes and v${current} fit together.`;
+  return length === 1
+    ? "The other changes fit together. Choose one side."
+    : `The other changes fit together. Choose a side ${length} times.`;
+}
+
+/** The combined candidate, made again when current or a choice changes. */
+function useCombined(
+  attemptId: string,
+  currentVersion: string,
+  decisions: CombineDecisions,
+) {
+  const [combined, setCombined] = useState<ArtifactCombined>();
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [count, setCount] = useState(0);
+  // Each call replaces the candidate, so they run one after another.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  useEffect(() => {
+    let cancelled = false;
+    queue.current = queue.current.then(() => {
+      if (cancelled) return;
+      return artifactAttempts.combine(attemptId, decisions).then(
+        (next) => {
+          if (cancelled) return;
+          setFailure(null);
+          setCombined(next);
+        },
+        (reason) =>
+          !cancelled &&
+          setFailure(describeFailure(reason, "combine the two versions")),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [attemptId, currentVersion, decisions, count]);
+  return { combined, failure, again: () => setCount((n) => n + 1) };
+}
+
+type Shown = { design: ArtifactDesign; session: HtmlPreviewSession | null };
+
+function Choice({
+  choice,
+  view,
+  yours,
+  current,
+  agent,
+  onChoose,
+}: {
+  choice: CombineChoice;
+  view: ArtifactView;
+  yours: Shown;
+  current: number;
+  agent: string | null;
+  onChoose: (side: CombineSide) => void;
+}) {
+  const option = (side: CombineSide, words: string, from: string) => (
+    <label>
+      <input
+        type="radio"
+        name={choice.id}
+        checked={choice.chosen === side}
+        disabled={side === "yours" ? !choice.can_yours : !choice.can_theirs}
+        onChange={() => onChoose(side)}
+      />
+      <span>{words}</span>
+      <small>{from}</small>
+    </label>
+  );
+  const screen = choice.screens[0];
+  return (
+    <fieldset className="combine-choice">
+      <legend>
+        {choice.title} · {choice.subject}
+      </legend>
+      {option("theirs", choice.theirs, `v${current}`)}
+      {option("yours", choice.yours, agent ?? "Yours")}
+      {screen && <Pictures view={view} yours={yours} screen={screen} />}
+    </fieldset>
+  );
+}
+
+/** The screen as each side has it. */
+function Pictures({
+  view,
+  yours,
+  screen,
+}: {
+  view: ArtifactView;
+  yours: Shown;
+  screen: string;
+}) {
+  const { preview } = useDesignPreview(view.id, view.current_version_id);
+  const theirs: Shown | null =
+    preview.state === "open" && preview.status.status === "ready"
+      ? { design: preview.status.design, session: preview.session }
+      : null;
+  return (
+    <div className="combine-pictures">
+      <Picture label="Theirs" shown={theirs} screen={screen} />
+      <Picture label="Yours" shown={yours} screen={screen} />
+    </div>
+  );
+}
+
+function Picture({
+  label,
+  shown,
+  screen,
+}: {
+  label: string;
+  shown: Shown | null;
+  screen: string;
+}) {
+  const item = shown && destinationsOf(shown.design).get(screen);
+  const scale = item ? PICTURE_WIDTH / item.screen.width : 1;
+  return (
+    <figure>
+      <div
+        style={{
+          width: PICTURE_WIDTH,
+          height: item
+            ? Math.min(item.screen.height * scale, PICTURE_HEIGHT)
+            : PICTURE_HEIGHT,
+        }}
+      >
+        {item && shown.session ? (
+          <iframe
+            aria-label={`${label}: ${item.title}`}
+            src={frameSource(shown.session, item.location)}
+            sandbox="allow-scripts allow-same-origin"
+            allow="autoplay 'none'"
+            referrerPolicy="no-referrer"
+            scrolling="no"
+            tabIndex={-1}
+            inert
+            style={{
+              width: item.screen.width,
+              height: item.screen.height,
+              transform: `scale(${scale})`,
+            }}
+          />
+        ) : (
+          shown && !item && <span>Removed</span>
+        )}
+      </div>
+      <figcaption>{label}</figcaption>
+    </figure>
+  );
+}

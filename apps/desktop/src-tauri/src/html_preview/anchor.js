@@ -124,16 +124,77 @@ function previewAnchors(doc) {
   // page hears no click.
   const CONTROLS =
     'a[href],button,input,select,textarea,summary,[role="button"]';
-  const NAMED = `${CONTROLS},img,label,h1,h2,h3,h4,h5,h6,p,li,td,th`;
+  const PICTURES = 'img,svg,canvas,video,[role="img"]';
+  const NAMED = `${CONTROLS},${PICTURES},label,h1,h2,h3,h4,h5,h6,p,li,td,th`;
+  const FIELDS_OF_A_FORM = "input,select,textarea";
+  const brief = (text) => {
+    const letters = Array.from(text);
+    return letters.length > 40
+      ? `${letters.slice(0, 39).join("").trimEnd()}…`
+      : text;
+  };
+  const labelled = (element) =>
+    clean(
+      element.getAttribute("aria-label") ??
+        element.getAttribute("alt") ??
+        element.getAttribute("title") ??
+        "",
+    );
+  // A label's own words, without those of the field inside it.
+  const labelWords = (label) => {
+    const copy = label.cloneNode(true);
+    for (const inner of copy.querySelectorAll(`${FIELDS_OF_A_FORM},option`))
+      inner.remove();
+    return clean(words(copy));
+  };
+  // What a person would call it, from its own label, role and words.
+  function nameOf(element) {
+    const field = element.matches("label")
+      ? element.querySelector(FIELDS_OF_A_FORM)
+      : element.matches(FIELDS_OF_A_FORM)
+        ? element
+        : null;
+    const role = element.getAttribute("role");
+    const type = (element.getAttribute("type") ?? "").toLowerCase();
+    const button =
+      element.matches('button,summary,[role="button"]') ||
+      (field && /^(button|submit|reset)$/.test(type));
+    if (button) {
+      const text = brief(
+        labelled(element) ||
+          read(element) ||
+          (element.getAttribute("value") ?? ""),
+      );
+      return text ? `${text} button` : "Button";
+    }
+    if (field) {
+      const own = element.matches("label")
+        ? labelWords(element)
+        : labelled(field) ||
+          Array.from(field.labels ?? [], labelWords)
+            .join(" ")
+            .trim() ||
+          clean(field.getAttribute("placeholder") ?? "");
+      const kind = /^(checkbox|radio)$/.test(type) ? "option" : "field";
+      const text = brief(own);
+      return text ? `${text} ${kind}` : kind === "option" ? "Option" : "Field";
+    }
+    if (element.matches(PICTURES) || role === "img") return "Picture";
+    const text = brief(labelled(element) || read(element));
+    if (!text) return null;
+    if (element.matches("a[href]")) return `${text} link`;
+    return /^h[1-6]$/.test(element.localName) ? `Title “${text}”` : `“${text}”`;
+  }
   function targets() {
     const view = doc.defaultView;
     const found = [];
     for (const element of doc.body?.querySelectorAll("*") ?? []) {
       if (found.length === 400) break;
+      // A piece of a control, a field or a picture stands for the whole of it.
       if (
         !(element.matches(NAMED) || holdsText(element)) ||
         element.closest(UNREAD) ||
-        element.parentElement?.closest(CONTROLS) ||
+        element.parentElement?.closest(`${CONTROLS},label,svg`) ||
         !(element.checkVisibility?.() ?? true)
       )
         continue;
@@ -148,18 +209,25 @@ function previewAnchors(doc) {
       )
         continue;
       const selector = selectorOf(element);
-      const control = element.matches(CONTROLS);
+      const picture = element.matches(PICTURES);
+      const control =
+        element.matches(CONTROLS) ||
+        (element.matches("label") && !!element.querySelector(FIELDS_OF_A_FORM));
       // What the person typed into a field is theirs, not the element's name.
       const words = clean(
         element.getAttribute("aria-label") ??
           (element.matches("input,select,textarea")
             ? (element.getAttribute("placeholder") ?? "")
-            : read(element)),
+            : element.matches("label")
+              ? labelWords(element)
+              : read(element)),
       );
-      if (selector.length > PATH || (!words && !control)) continue;
+      if (selector.length > PATH || (!words && !control && !picture)) continue;
       found.push({
         selector,
         words: shorten(words, QUOTE),
+        name: nameOf(element) ?? undefined,
+        picture,
         control,
         x: rect.left,
         y: rect.top,

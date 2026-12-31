@@ -134,19 +134,24 @@ its page and `--replace` the list. On a conflict, show the person both.
 
 ## Asked from the Design
 
-When the request came from the Design itself, work through the running app:
-`ticketd design open ARTIFACT_ID` puts the files in your scratchpad and says
-what is asked and whether you may save. Change them there, then save one version
-with `ticketd design save ARTIFACT_ID --note "What changed"`. Stop ends that
-permission. If you may not save, tell the person why; do not work around it.
+When the request came from the Design itself, work through the running app, in
+this order:
+
+1. `ticketd design open ARTIFACT_ID` puts the files in your scratchpad and says
+   what is asked and whether you may save. If you may not, tell the person why;
+   do not work around it. Stop ends that permission.
+2. Change the files there and look at them, as below.
+3. Save one version: `ticketd design save ARTIFACT_ID --note "What changed"`.
+4. Reply to each comment `open` listed:
+   `ticketd design reply ARTIFACT_ID --comment ID --text "Done"`.
 
 ## Look
 
 In a ticketd Chat, `ticketd design look ARTIFACT_ID` pictures the screens you
 added or changed, from your folder if you opened the Design, and names faults.
 Before you finish, look at every new or changed screen: open the pictures, fix
-what is wrong, look again, then save. With a dark theme or for single screens,
-such as those in `next`, use
+what is wrong and look again. With a dark theme or for single screens, such as
+those in `next`, use
 `ticketd design look ARTIFACT_ID --dark --screen SCREEN_ID`.
 
 ## Final check

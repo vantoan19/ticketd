@@ -16,6 +16,8 @@ export type PlaceMark = {
   count: number;
   /** The one the list or thread is on. */
   current: boolean;
+  /** Everything said there still waits to be sent. */
+  waits?: boolean;
 };
 
 /** Comments on exact places, for a Design, a deck or a workbook. */

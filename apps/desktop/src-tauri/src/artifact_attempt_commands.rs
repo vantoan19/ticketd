@@ -2,9 +2,11 @@
 
 use crate::{BridgeFailure, open_workspace};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ticketd_core::{
-    ArtifactAttempt, ArtifactAttemptDetail, ArtifactAttemptFinish, ArtifactLibraryAttempt,
-    ArtifactLibraryQuery, ArtifactSaveStatus,
+    ArtifactAttempt, ArtifactAttemptDetail, ArtifactAttemptFinish, ArtifactCombined,
+    ArtifactCombinedSave, ArtifactLibraryAttempt, ArtifactLibraryQuery, ArtifactSaveStatus,
+    CombineSide,
 };
 
 /// Where a save that met a newer version should go.
@@ -16,6 +18,12 @@ pub(crate) enum ArtifactAttemptChoice {
     Onto { version_id: String },
     /// Keep current and make a separate Artifact.
     Alternative { title: String },
+    /// Save the combined result the person looked at onto `version_id`.
+    Combined {
+        version_id: String,
+        candidate: String,
+        decisions: BTreeMap<String, CombineSide>,
+    },
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -90,6 +98,18 @@ fn finish_artifact_attempt(
             title: Some(title),
             ..ArtifactAttemptFinish::default()
         },
+        ArtifactAttemptChoice::Combined {
+            version_id,
+            candidate,
+            decisions,
+        } => ArtifactAttemptFinish {
+            expected_version_id: Some(version_id),
+            combined: Some(ArtifactCombinedSave {
+                candidate,
+                decisions,
+            }),
+            ..ArtifactAttemptFinish::default()
+        },
     };
     let saved = open_workspace()
         .and_then(|mut w| w.save_failed_artifact_attempt_as(&request_id, &id, finish))
@@ -99,6 +119,17 @@ fn finish_artifact_attempt(
         artifact_id: saved.artifact.id,
         version_id: saved.artifact.version.id,
     })
+}
+
+/// What an unfinished Design and current make together, written as its candidate.
+#[tauri::command]
+fn combine_artifact_attempt(
+    id: String,
+    decisions: BTreeMap<String, CombineSide>,
+) -> Result<ArtifactCombined, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.combine_artifact_attempt(&id, &decisions))
+        .map_err(BridgeFailure::from)
 }
 
 #[tauri::command]
@@ -115,5 +146,6 @@ command_family![
     stop_artifact_attempt: blocking,
     retry_artifact_attempt: blocking,
     finish_artifact_attempt: blocking,
+    combine_artifact_attempt: blocking,
     discard_artifact_attempt: blocking,
 ];

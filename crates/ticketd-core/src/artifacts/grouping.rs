@@ -247,6 +247,9 @@ struct State {
     /// Discussions on any version of it.
     #[serde(default)]
     discussions: BTreeSet<String>,
+    /// Chat messages that carry it.
+    #[serde(default)]
+    requests: BTreeSet<String>,
 }
 
 impl State {
@@ -300,6 +303,9 @@ fn read_state(tx: &Connection, id: &str) -> Result<Option<State>, Error> {
         discussions: ids(
             "SELECT id FROM discussions WHERE source_kind='artifact' AND source_id=?1",
         )?,
+        requests: crate::design_messages::kept_requests(tx, id)?
+            .into_iter()
+            .collect(),
     }))
 }
 
@@ -331,6 +337,9 @@ fn changes(created: &State, now: &State) -> Option<String> {
     }
     if !now.discussions.is_subset(&created.discussions) {
         found.push("it was discussed");
+    }
+    if !now.requests.is_subset(&created.requests) {
+        found.push("it was sent to a Chat");
     }
     if !now.releases.is_subset(&created.releases) {
         found.push("a version was released");

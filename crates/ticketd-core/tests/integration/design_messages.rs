@@ -1,0 +1,558 @@
+//! The record beside a Chat message that carries a Design: what stays through an edit of
+//! a queued message and a restore, and which turns may still answer it.
+
+#![allow(clippy::panic, clippy::unwrap_used)] // Test setup and assertions.
+
+use std::fs;
+use std::path::PathBuf;
+
+use ticketd_core::app_channel::AppCaller;
+use ticketd_core::{
+    Addressing, AgentChanges, AgentHarness, AgentRequestState, Artifact, ArtifactPin,
+    ArtifactSource, ArtifactType, ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin,
+    ChatTurnStarter, ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignOpened,
+    DesignRequest, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat, RunsWith,
+    Workspace,
+};
+
+struct Desk {
+    dir: tempfile::TempDir,
+    workspace: Workspace,
+    chat: String,
+}
+
+fn desk() -> Desk {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: dir.path().to_str().unwrap().into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id;
+    Desk {
+        dir,
+        workspace,
+        chat,
+    }
+}
+
+impl Desk {
+    fn artifact(&mut self, request_id: &str, artifact_type: ArtifactType) -> Artifact {
+        let path = self.dir.path().join(format!("{request_id}.html"));
+        fs::write(&path, "<p>one</p>").unwrap();
+        self.workspace
+            .save_artifact(
+                request_id,
+                NewArtifact {
+                    title: "Checkout".into(),
+                    summary: None,
+                    artifact_type,
+                    members: vec![NewArtifactMember {
+                        name: Some("bag.html".into()),
+                        role: "page".into(),
+                        source: ArtifactSource::Path(path),
+                    }],
+                    primary: Some("bag.html".into()),
+                    agent: None,
+                    alternative_of: None,
+                    note: None,
+                },
+            )
+            .unwrap()
+    }
+
+    fn link(&self, artifact: &Artifact) -> String {
+        self.workspace
+            .artifact_uri(&artifact.id, &ArtifactPin::Current)
+            .unwrap()
+    }
+
+    fn mentioned(&self, artifact: &Artifact) -> Vec<(String, String)> {
+        self.workspace
+            .design_mentions(&artifact.id)
+            .unwrap()
+            .into_iter()
+            .map(|mention| (mention.message_id, mention.version_id))
+            .collect()
+    }
+}
+
+#[test]
+fn a_message_records_each_design_it_links_to_with_the_version() {
+    let mut desk = desk();
+    let checkout = desk.artifact("checkout", ArtifactType::Design);
+    let account = desk.artifact("account", ArtifactType::Design);
+    let report = desk.artifact("report", ArtifactType::File);
+    let text = format!(
+        "Compare [this]({}) with {} and {}.",
+        desk.link(&checkout),
+        desk.link(&account),
+        desk.link(&report)
+    );
+
+    let message = desk
+        .workspace
+        .save_chat_input(Some("first"), &desk.chat, &text)
+        .unwrap();
+
+    for design in [&checkout, &account] {
+        assert_eq!(
+            desk.mentioned(design),
+            [(message.id.clone(), design.version.id.clone())]
+        );
+    }
+    assert_eq!(desk.mentioned(&report), []);
+
+    // Taken back, the message counts for nothing.
+    desk.workspace
+        .withdraw_chat_input(&desk.chat, &message.id)
+        .unwrap();
+    assert_eq!(desk.mentioned(&checkout), []);
+}
+
+#[test]
+fn a_send_keeps_its_comments_through_an_edit_and_gives_no_right_after_a_restore() {
+    let mut desk = desk();
+    let design = desk.artifact("checkout", ArtifactType::Design);
+    let comment = desk
+        .workspace
+        .start_artifact_discussion(
+            &design.id,
+            &design.version.id,
+            "bag.html",
+            &FileLocator::Whole,
+            "Make the total bigger",
+            None,
+        )
+        .unwrap()
+        .id;
+    let changes = DesignChanges {
+        artifact_id: design.id.clone(),
+        version_id: design.version.id.clone(),
+        discussion_ids: vec![comment.clone()],
+        agent_id: None,
+    };
+    desk.workspace
+        .prepare_design_changes("send", &desk.chat, &changes)
+        .unwrap();
+    // A record without its message counts for nothing.
+    assert_eq!(
+        desk.workspace.design_requests(&design.id).unwrap().requests,
+        []
+    );
+    let queued = desk
+        .workspace
+        .save_chat_input(Some("send"), &desk.chat, "Make this change")
+        .unwrap();
+    assert!(
+        desk.workspace
+            .prepare_design_changes("twice", &desk.chat, &changes)
+            .is_err()
+    );
+
+    desk.workspace
+        .confirm_chat_queue_edit(&desk.chat, &queued.id, "hold")
+        .unwrap();
+    let edited = desk
+        .workspace
+        .save_chat_input_replacing(
+            Some("edited"),
+            &desk.chat,
+            "Make this change, please",
+            &[],
+            std::slice::from_ref(&queued.id),
+        )
+        .unwrap();
+
+    let requests = desk.workspace.design_requests(&design.id).unwrap().requests;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].message_id, edited.id);
+    assert_eq!(requests[0].state, AgentRequestState::Waiting);
+    assert_eq!(requests[0].comments[0].discussion_id, comment);
+    assert!(
+        desk.workspace
+            .design_message_context(&desk.chat, &edited.id)
+            .unwrap()
+            .unwrap()
+            .contains("Make the total bigger")
+    );
+
+    let backup = desk.dir.path().join("backup.sqlite3");
+    let restored = desk.dir.path().join("restored.sqlite3");
+    desk.workspace.backup(&backup).unwrap();
+    Workspace::restore(&restored, &backup).unwrap();
+    let restored = Workspace::open(&restored).unwrap();
+
+    let requests = restored.design_requests(&design.id).unwrap().requests;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].state, AgentRequestState::Unanswered);
+    assert_eq!(requests[0].comments[0].discussion_id, comment);
+}
+
+#[test]
+fn a_later_send_into_a_chat_goes_to_the_agent_of_the_one_before() {
+    let mut desk = desk();
+    let design = desk.artifact("checkout", ArtifactType::Design);
+    let agent = desk
+        .workspace
+        .create_agent(AgentChanges {
+            name: Some("Designer".into()),
+            runs_with: Some(RunsWith {
+                harness: AgentHarness::Codex,
+                model: None,
+            }),
+            ..AgentChanges::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let comments: Vec<String> = ["Make the total bigger", "Say what it costs"]
+        .into_iter()
+        .map(|words| {
+            desk.workspace
+                .start_artifact_discussion(
+                    &design.id,
+                    &design.version.id,
+                    "bag.html",
+                    &FileLocator::Whole,
+                    words,
+                    None,
+                )
+                .unwrap()
+                .id
+        })
+        .collect();
+    let changes = |comment: &str, agent_id: Option<String>| DesignChanges {
+        artifact_id: design.id.clone(),
+        version_id: design.version.id.clone(),
+        discussion_ids: vec![comment.to_owned()],
+        agent_id,
+    };
+    desk.workspace
+        .prepare_chat_input("first", &desk.chat, Some(&agent), &[])
+        .unwrap();
+    desk.workspace
+        .prepare_design_changes(
+            "first",
+            &desk.chat,
+            &changes(&comments[0], Some(agent.clone())),
+        )
+        .unwrap();
+    desk.workspace
+        .save_chat_input(Some("first"), &desk.chat, "Make this change")
+        .unwrap();
+
+    desk.workspace
+        .prepare_design_changes("second", &desk.chat, &changes(&comments[1], None))
+        .unwrap();
+    let message = desk
+        .workspace
+        .save_chat_input(Some("second"), &desk.chat, "And this one")
+        .unwrap();
+
+    let addressing = desk
+        .workspace
+        .address_chat_input(&desk.chat, &message.id)
+        .unwrap();
+    assert!(
+        matches!(&addressing, Addressing::Addressed(to) if to.participant.contains(&agent)),
+        "{addressing:?}"
+    );
+}
+
+const SCREENS: &str = r#"{"screens":[
+    {"id":"bag","title":"Bag","size":{"width":390,"height":844},"file":"bag.html"}]}"#;
+
+/// One Send with one comment, delivered in turn "1" of the Chat.
+struct Sent {
+    desk: Desk,
+    design: Artifact,
+    comment: String,
+    scratchpad: PathBuf,
+}
+
+fn sent() -> Sent {
+    let mut desk = desk();
+    let folder = desk.dir.path().join("v1");
+    fs::create_dir(&folder).unwrap();
+    let members = [
+        ("ticketd-design.json", "design", SCREENS),
+        ("bag.html", "page", "<p>bag</p>"),
+    ]
+    .into_iter()
+    .map(|(name, role, contents)| {
+        let path = folder.join(name);
+        fs::write(&path, contents).unwrap();
+        NewArtifactMember {
+            name: Some(name.into()),
+            role: role.into(),
+            source: ArtifactSource::Path(path),
+        }
+    })
+    .collect();
+    let design = desk
+        .workspace
+        .save_artifact(
+            "design",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members,
+                primary: Some("bag.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let comment = desk
+        .workspace
+        .start_artifact_discussion(
+            &design.id,
+            &design.version.id,
+            "bag.html",
+            &FileLocator::Whole,
+            "Make the total bigger",
+            None,
+        )
+        .unwrap()
+        .id;
+    desk.workspace
+        .prepare_design_changes(
+            "send",
+            &desk.chat,
+            &DesignChanges {
+                artifact_id: design.id.clone(),
+                version_id: design.version.id.clone(),
+                discussion_ids: vec![comment.clone()],
+                agent_id: None,
+            },
+        )
+        .unwrap();
+    let message = desk
+        .workspace
+        .save_chat_input(Some("send"), &desk.chat, "Make this change")
+        .unwrap();
+    desk.workspace
+        .record_chat_submission(
+            &desk.chat,
+            &message.id,
+            "attempt",
+            ChatSubmissionIntent::NewTurn,
+        )
+        .unwrap();
+    let scratchpad = desk.dir.path().join("scratchpad");
+    fs::create_dir(&scratchpad).unwrap();
+    let mut sent = Sent {
+        desk,
+        design,
+        comment,
+        scratchpad,
+    };
+    sent.observe(vec![
+        ChatObservation::SubmissionAcknowledged {
+            attempt_id: "attempt".into(),
+        },
+        ChatObservation::TurnStarted {
+            turn_id: "1".into(),
+            native_turn_id: None,
+            origin: None,
+        },
+        ChatObservation::SubmissionProcessing {
+            attempt_id: "attempt".into(),
+            turn_id: "1".into(),
+        },
+    ]);
+    sent
+}
+
+impl Sent {
+    fn observe(&mut self, observations: Vec<ChatObservation>) {
+        self.desk
+            .workspace
+            .record_chat_observations(&self.desk.chat, observations)
+            .unwrap();
+    }
+
+    /// A turn that no message started.
+    fn start(&mut self, turn: &str, by: ChatTurnStarter) {
+        self.observe(vec![ChatObservation::TurnStarted {
+            turn_id: turn.into(),
+            native_turn_id: None,
+            origin: Some(ChatTurnOrigin {
+                by,
+                sub_agent: None,
+            }),
+        }]);
+    }
+
+    fn say_and_end(&mut self, turn: &str, words: &str, state: ChatTurnState) {
+        self.observe(vec![
+            ChatObservation::AssistantText {
+                message_id: format!("words-{turn}"),
+                turn_id: Some(turn.into()),
+                owner: ChatOwner::Main,
+                text: words.into(),
+                complete: true,
+            },
+            ChatObservation::TurnEnded {
+                turn_id: turn.into(),
+                state,
+                detail: None,
+                problem: None,
+                problem_resets_at: None,
+                ending: None,
+            },
+        ]);
+        self.desk.workspace.publish_agent_answers().unwrap();
+    }
+
+    fn command(&mut self, turn: &str, command: DesignCommand) -> Result<DesignAnswer, Error> {
+        let caller = AppCaller {
+            chat_id: self.desk.chat.clone(),
+            turn_id: Some(turn.into()),
+            ..AppCaller::default()
+        };
+        self.desk
+            .workspace
+            .design_command(command, &caller, &self.scratchpad, &|| Ok(()))
+    }
+
+    fn open(&mut self, turn: &str) -> DesignOpened {
+        let design = self.design.id.clone();
+        match self.command(turn, DesignCommand::Open { design }).unwrap() {
+            DesignAnswer::Open(opened) => *opened,
+            other => panic!("expected the Design, got {other:?}"),
+        }
+    }
+
+    fn save(&mut self, turn: &str) -> Result<DesignAnswer, Error> {
+        let design = self.design.id.clone();
+        self.command(
+            turn,
+            DesignCommand::Save {
+                design,
+                note: None,
+                request_id: format!("save-{turn}"),
+            },
+        )
+    }
+
+    /// Open the Design in this turn, change its screen and save.
+    fn change_and_save(&mut self, turn: &str) {
+        let opened = self.open(turn);
+        assert!(opened.may_save, "{:?}", opened.why_not);
+        fs::write(opened.folder.join("bag.html"), "<p>bigger</p>").unwrap();
+        self.save(turn).unwrap();
+    }
+
+    fn reply(&mut self, turn: &str, text: &str) -> Result<DesignAnswer, Error> {
+        let command = DesignCommand::Reply {
+            design: self.design.id.clone(),
+            comment: self.comment.clone(),
+            text: text.into(),
+            request_id: format!("reply-{turn}-{text}"),
+        };
+        self.command(turn, command)
+    }
+
+    fn request(&self) -> DesignRequest {
+        let mut requests = self
+            .desk
+            .workspace
+            .design_requests(&self.design.id)
+            .unwrap()
+            .requests;
+        assert_eq!(requests.len(), 1);
+        requests.remove(0)
+    }
+
+    fn said(&self) -> Vec<String> {
+        self.desk
+            .workspace
+            .discussion(&self.comment, 10, 0)
+            .unwrap()
+            .entries
+            .into_iter()
+            .skip(1)
+            .map(|entry| entry.body)
+            .collect()
+    }
+}
+
+#[test]
+fn continue_after_a_limit_saves_replies_and_answers_the_send() {
+    let mut sent = sent();
+    sent.say_and_end("1", "Working on it", ChatTurnState::Failed);
+    assert_eq!(sent.request().state, AgentRequestState::Unanswered);
+
+    sent.start("2", ChatTurnStarter::TicketdContinue);
+    assert_eq!(sent.request().state, AgentRequestState::Working);
+    sent.change_and_save("2");
+    sent.reply("2", "The total is bigger").unwrap();
+    sent.say_and_end("2", "Done", ChatTurnState::Completed);
+
+    let request = sent.request();
+    assert_eq!(request.state, AgentRequestState::Answered);
+    assert_eq!(request.result.unwrap().number, Some(2));
+    assert_eq!(sent.said(), ["The total is bigger"]);
+}
+
+#[test]
+fn stop_refuses_a_late_save_and_continue_allows_it_again() {
+    let mut sent = sent();
+    sent.open("1");
+    sent.say_and_end("1", "Stopping", ChatTurnState::Interrupted);
+    assert_eq!(sent.request().state, AgentRequestState::Stopped);
+    assert!(sent.save("1").is_err());
+
+    sent.start("2", ChatTurnStarter::TicketdContinue);
+    sent.change_and_save("2");
+    sent.say_and_end("2", "I made the total bigger.", ChatTurnState::Completed);
+
+    // No reply of its own, so the continued turn's last words answer the comment.
+    assert_eq!(sent.said(), ["I made the total bigger."]);
+}
+
+#[test]
+fn nothing_the_harness_starts_after_stop_may_save() {
+    let mut sent = sent();
+    sent.say_and_end("1", "Stopping", ChatTurnState::Interrupted);
+
+    sent.start("2", ChatTurnStarter::Harness);
+
+    let opened = sent.open("2");
+    assert!(!opened.may_save);
+    assert!(sent.save("2").is_err());
+    assert_eq!(sent.request().state, AgentRequestState::Stopped);
+}
+
+#[test]
+fn a_woken_turn_saves_and_gives_the_comment_its_own_reply() {
+    let mut sent = sent();
+    sent.say_and_end("1", "My helpers are on it.", ChatTurnState::Completed);
+    assert_eq!(sent.said(), ["My helpers are on it."]);
+    assert!(sent.request().comments[0].general);
+
+    sent.start("2", ChatTurnStarter::Ticketd);
+    sent.change_and_save("2");
+    sent.reply("2", "The total is bigger").unwrap();
+    assert!(sent.reply("2", "And blue").is_err());
+    sent.say_and_end("2", "All done.", ChatTurnState::Completed);
+
+    // The reply is the comment's own now, and no second general answer follows.
+    assert_eq!(
+        sent.said(),
+        ["My helpers are on it.", "The total is bigger"]
+    );
+    assert!(!sent.request().comments[0].general);
+}

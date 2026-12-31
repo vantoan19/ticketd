@@ -17,13 +17,15 @@ use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use uuid::Uuid;
 
+mod combine;
 mod design_commands;
 mod design_faults;
 mod design_look;
 mod working_copy;
+pub use combine::{ArtifactCombined, ArtifactCombinedSave};
 pub use design_commands::{
-    DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignSaved,
-    DesignScreenFile, DesignVersion,
+    DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
+    DesignSaved, DesignScreenFile, DesignVersion,
 };
 pub use design_faults::{DesignFault, DesignFaultKind, DrawnPage, design_faults};
 pub use design_look::{DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignSeen};
@@ -279,6 +281,9 @@ pub struct ArtifactAttemptFinish {
     #[serde(default)]
     pub primary: Option<String>,
     pub agent: Option<String>,
+    /// Save the combined result the person looked at, onto the version above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub combined: Option<ArtifactCombinedSave>,
 }
 
 /// The operation a failed save left to do again.
@@ -580,7 +585,15 @@ fn read_record(connection: &Connection, id: &str) -> Result<Record, Error> {
     Ok(record)
 }
 
+/// The Files of the work itself, without the rows of a combined candidate.
 fn files(connection: &Connection, id: &str) -> Result<Vec<ArtifactMember>, Error> {
+    let mut members = all_files(connection, id)?;
+    members.retain(|member| !member.name.starts_with(combine::CANDIDATE));
+    Ok(members)
+}
+
+/// Everything the attempt holds.
+fn all_files(connection: &Connection, id: &str) -> Result<Vec<ArtifactMember>, Error> {
     Ok(connection
         .prepare_cached(
             "SELECT name, role, attachment_id, revision_id, payload_id, filename, size_bytes, sha256
@@ -1586,12 +1599,37 @@ impl Workspace {
                 attempt.unit.as_deref().unwrap_or("parts")
             )));
         }
-        let held = files(&self.connection, id)?;
-        if held.is_empty() {
+        if files(&self.connection, id)?.is_empty() {
             return Err(invalid("nothing was handed over"));
         }
-        let primary = self.attempt_primary(&record, &held, finish.primary.as_ref())?;
+        let (held, primary) = match &finish.combined {
+            None => {
+                let held = files(&self.connection, id)?;
+                let primary = self.attempt_primary(&record, &held, finish.primary.as_ref())?;
+                (held, primary)
+            }
+            Some(seen) => {
+                let onto = finish.expected_version_id.clone().unwrap_or_default();
+                let candidate = self.combine_onto(id, &seen.decisions, Some(&onto))?;
+                // The work changed since the person looked: show it to them again.
+                if candidate.answer.candidate != seen.candidate {
+                    let artifact_id = attempt.artifact_id.clone().unwrap_or_default();
+                    return Ok(ArtifactSave {
+                        status: ArtifactSaveStatus::Conflict,
+                        expected_version_id: onto,
+                        artifact: self.artifact(&artifact_id, None)?,
+                    });
+                }
+                if candidate.answer.choices.iter().any(|c| c.chosen.is_none()) {
+                    return Err(invalid("choose one side for each overlap first"));
+                }
+                (candidate.members, candidate.primary)
+            }
+        };
         let alternative = finish.alternative;
+        if alternative && finish.combined.is_some() {
+            return Err(invalid("a separate alternative keeps the work as it is"));
+        }
         if alternative && attempt.artifact_id.is_none() {
             return Err(invalid(
                 "a new Artifact has nothing to be an alternative of",
@@ -1748,7 +1786,7 @@ impl Workspace {
             .filter(|_| !finish.alternative);
         // Saved onto a later version than it started from: that version's changes stay.
         let merged = match (target, &base) {
-            (Some(artifact), Some(base)) if base.id != expected => {
+            (Some(artifact), Some(base)) if base.id != expected && finish.combined.is_none() => {
                 let onto = self.artifact(artifact, Some(&expected))?.version;
                 let written = ArtifactVersion {
                     primary: primary.to_owned(),
@@ -1763,6 +1801,7 @@ impl Workspace {
             || (primary, held),
             |(primary, members)| (primary.as_str(), members.as_slice()),
         );
+        let everything = all_files(&self.connection, &attempt.id)?;
         let outcome = self.publish(request_id, request, |tx, published| {
             require_open(&read_record(tx, &attempt.id)?.attempt)?;
             let current = target
@@ -1847,7 +1886,7 @@ impl Workspace {
             ))
         })?;
         if outcome.status != ArtifactSaveStatus::Conflict {
-            self.release_held(&root, held);
+            self.release_held(&root, &everything);
         }
         Ok(outcome)
     }
@@ -2094,6 +2133,7 @@ impl Workspace {
     pub(crate) fn attempt_files(
         &self,
         id: &str,
+        candidate: bool,
     ) -> Result<(ArtifactDesign, Vec<ArtifactMember>), Error> {
         crate::read_scope::run(&self.connection, |tx| {
             let record = read_record(tx, id)?;
@@ -2101,7 +2141,12 @@ impl Workspace {
             let design = record
                 .design
                 .ok_or_else(|| invalid("only a Design has a preview while it is written"))?;
-            Ok((design, files(tx, id)?))
+            let members = if candidate {
+                combine::candidate_files(tx, id)?
+            } else {
+                files(tx, id)?
+            };
+            Ok((design, members))
         })
     }
 }

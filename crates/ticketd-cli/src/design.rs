@@ -1,6 +1,6 @@
-//! `design`: an Agent opens a Design and saves a version of it through the running app,
-//! which knows from the live session who asks. This only parses and prints; a look
-//! without the app still checks the list of screens.
+//! `design`: an Agent opens a Design, looks at it, answers its comments and saves a version
+//! of it through the running app, which knows from the live session who asks. This only
+//! parses and prints; a look without the app still checks the list of screens.
 
 use std::io::Write;
 
@@ -47,6 +47,20 @@ pub(super) enum Command {
         #[arg(long)]
         dark: bool,
     },
+    /// Answer one comment of the request this turn answers
+    Reply {
+        /// The Artifact ID or its ticketd://artifact/… link
+        design: String,
+        /// The comment's ID, as open lists it
+        #[arg(long)]
+        comment: String,
+        /// One short answer in the person's words; - reads it from standard input
+        #[arg(long)]
+        text: String,
+        /// Repeat with the same ID to get the recorded result
+        #[arg(long)]
+        request_id: Option<String>,
+    },
 }
 
 pub(super) fn run(
@@ -86,6 +100,30 @@ pub(super) fn run(
             },
             None,
         ),
+        Command::Reply {
+            design,
+            comment,
+            text,
+            request_id,
+        } => {
+            let text = if text == "-" {
+                std::io::read_to_string(std::io::stdin())?
+            } else {
+                text
+            };
+            let request_id = request_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let retry = format!(
+                "Run `ticketd design reply` again with --request-id {request_id} to read the \
+                 result."
+            );
+            let command = DesignCommand::Reply {
+                design,
+                comment,
+                text,
+                request_id,
+            };
+            (command, Some(retry))
+        }
     };
     let proof = std::env::var(app_channel::SESSION_VARIABLE)
         .ok()

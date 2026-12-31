@@ -37,6 +37,15 @@ export function elementAt(
   return there[0] ?? null;
 }
 
+const isWhole = (
+  target: { x: number; y: number; width?: number; height?: number },
+  { screen }: Destination,
+) =>
+  !target.x &&
+  !target.y &&
+  (target.width ?? 0) >= screen.width &&
+  (target.height ?? 0) >= screen.height;
+
 /** The place of an element or region on a destination, with its running context. */
 export function designPlace(
   design: ArtifactDesign,
@@ -65,12 +74,26 @@ export function designPlace(
     step: step < 0 ? null : step + 1,
     title: destination.title,
     selector: target.element?.selector ?? null,
-    words: target.element?.words ?? "",
+    // The person's name for the part, which the Agent and every list show.
+    words: target.element
+      ? (target.element.name ?? target.element.words)
+      : "width" in target
+        ? isWhole(target, destination)
+          ? "Whole screen"
+          : "Area"
+        : "",
     control: target.element?.control ?? false,
-    x: parts(target.x, width),
-    y: parts(target.y, height),
-    width: "width" in target ? parts(target.width ?? 0, width) : 0,
-    height: "height" in target ? parts(target.height ?? 0, height) : 0,
+    // A part is remembered by its own box; an area by what was drawn.
+    x: parts(target.element?.x ?? target.x, width),
+    y: parts(target.element?.y ?? target.y, height),
+    width: parts(
+      target.element?.width ?? ("width" in target ? (target.width ?? 0) : 0),
+      width,
+    ),
+    height: parts(
+      target.element?.height ?? ("height" in target ? (target.height ?? 0) : 0),
+      height,
+    ),
   };
 }
 

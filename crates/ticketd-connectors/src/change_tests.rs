@@ -2520,6 +2520,7 @@ fn an_uncertain_linear_reply_requires_approval_for_the_same_issue_and_tool() {
     use ticketd_core::connector_calls::ReviewedConnectorTool;
 
     const COMMENT: &str = "create_comment";
+    const RENAMED_COMMENT: &str = "PostComment";
     const UPDATE: &str = "update_issue";
     const ISSUE: &str = "d28a49a7-acdd-49f3-924f-2a8a49644403";
     const UNRELATED: &str = "d28a49a7-acdd-49f3-924f-2a8a49644404";
@@ -2540,6 +2541,13 @@ fn an_uncertain_linear_reply_requires_approval_for_the_same_issue_and_tool() {
                 ReviewedConnectorTool::new(
                     "linear",
                     COMMENT,
+                    "Comment",
+                    ToolKind::Send,
+                    &json!({}),
+                ),
+                ReviewedConnectorTool::new(
+                    "linear",
+                    RENAMED_COMMENT,
                     "Comment",
                     ToolKind::Send,
                     &json!({}),
@@ -2599,6 +2607,8 @@ fn an_uncertain_linear_reply_requires_approval_for_the_same_issue_and_tool() {
         (COMMENT, UNRELATED, None, 3),
         (UPDATE, ISSUE, None, 4),
         (COMMENT, "APP-21", Some(comment.id), 5),
+        (RENAMED_COMMENT, ISSUE, Some(comment.id), 6),
+        (RENAMED_COMMENT, UNRELATED, None, 7),
     ] {
         let start = workspace
             .open_connector_change(&invocation(tool, place, index), false, || true)

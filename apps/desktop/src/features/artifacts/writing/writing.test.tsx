@@ -173,6 +173,126 @@ describe("a version that wasn’t saved", () => {
   });
 });
 
+describe("a Design overtaken by a newer version", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(700);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const design = {
+    screens: [
+      {
+        id: "pay",
+        title: "Payment",
+        width: 390,
+        height: 844,
+        destination: { file: "pay.html", query: "", hash: "" },
+        page: "",
+        position: null,
+      },
+    ],
+    states: [],
+    flows: [],
+    pages: [],
+    sections: [],
+    notes: [],
+    omitted: [],
+  };
+  const combined = (chosen: "yours" | "theirs" | null) => ({
+    current_version_id: "v4",
+    current_number: 4,
+    current_agent: "Mira",
+    starting_number: 3,
+    candidate: chosen ?? "open",
+    choices: [
+      {
+        id: "button",
+        screens: ["pay"],
+        title: "Payment",
+        subject: "text",
+        yours: "Pay $76",
+        theirs: "Place order",
+        can_yours: true,
+        can_theirs: true,
+        chosen,
+      },
+    ],
+    removed: [],
+    design,
+  });
+
+  it("shows the result and saves it only when every overlap is chosen", async () => {
+    let finished: unknown;
+    const onSaved = vi.fn();
+    mockIPC((command, args) => {
+      const sent = args as {
+        decisions?: Record<string, "yours" | "theirs">;
+      };
+      if (command === "artifact_attempt")
+        return { ...attempt, parts: [], files: [], design, chat: null };
+      if (command === "combine_artifact_attempt")
+        return combined(sent.decisions?.button ?? null);
+      if (command === "finish_artifact_attempt") {
+        finished = args;
+        return { status: "saved", artifact_id: "a", version_id: "v5" };
+      }
+      if (command === "artifact_design") return { status: "none" };
+      return null;
+    });
+    renderWithReads(
+      <AttemptStage
+        attempt={attempt}
+        view={{ ...view, current_version_id: "v4", current_number: 4 }}
+        {...actions}
+        onSaved={onSaved}
+      >
+        <p>Current</p>
+      </AttemptStage>,
+    );
+
+    await screen.findByText(
+      "Mira saved v4 while Designer worked from v3. Both versions are safe.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Apply to current" }));
+    const save = await screen.findByRole("button", { name: "Save version" });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: /Pay \$76/ }));
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Save version",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save version" }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith("a", "v5"));
+    expect(finished).toMatchObject({
+      id: "attempt",
+      choice: {
+        kind: "combined",
+        version_id: "v4",
+        candidate: "yours",
+        decisions: { button: "yours" },
+      },
+    });
+  });
+});
+
 describe("the library", () => {
   const now = Date.parse("2026-12-01T12:00:00Z");
   const created = (id: string, change: Partial<ArtifactAttempt>) => ({

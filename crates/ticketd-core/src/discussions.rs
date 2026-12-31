@@ -19,7 +19,9 @@ use uuid::Uuid;
 mod files;
 pub use feedback::{ArtifactFeedback, ArtifactFeedbackComment};
 pub(crate) use files::pin as pin_file;
-pub use files::{ArtifactSpot, FileAnchor, FileLocator, FileRevisionRef, HtmlStep, REGION_SCALE};
+pub use files::{
+    ArtifactSpot, FileAnchor, FileLocator, FileRevisionRef, HtmlStep, REGION_SCALE, WishedSize,
+};
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Workspace, read_scope};
@@ -839,6 +841,22 @@ pub(crate) fn source_of(conn: &Connection, id: &str) -> Result<DiscussionSource,
         .ok_or_else(|| Error::DiscussionNotFound(id.to_owned()))
 }
 
+pub(crate) fn exists(conn: &Connection, id: &str) -> Result<bool, Error> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM discussions WHERE id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Mark a discussion as changed, where it is still there.
+pub(crate) fn touch_known(conn: &Connection, id: &str) -> Result<(), Error> {
+    if exists(conn, id)? {
+        touch(conn, id)?;
+    }
+    Ok(())
+}
+
 fn find(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     conn.query_row(
         &format!("SELECT {COLUMNS} FROM discussions d WHERE d.id = ?1"),
@@ -947,7 +965,7 @@ fn get(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     Ok(discussion)
 }
 
-fn comment_body(body: &str) -> Result<&str, Error> {
+pub(crate) fn comment_body(body: &str) -> Result<&str, Error> {
     let body = body.trim();
     if body.is_empty() {
         return Err(Error::EmptyComment);

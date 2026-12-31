@@ -97,6 +97,11 @@ pub enum FileLocator {
         y: u32,
         width: u32,
         height: u32,
+        /// The size the person wishes the part to have, in CSS pixels of the screen. The
+        /// comment's words say it too, so a ticketd without this field shows it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        wish: Option<WishedSize>,
     },
     /// A slide: its number as reviewed, the deck's own ID for it and its title.
     Slide {
@@ -144,6 +149,14 @@ fn readable_locator<'de, D: serde::Deserializer<'de>>(from: D) -> Result<FileLoc
     Ok(FileLocator::Unread {
         words: words.to_owned(),
     })
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// A width and height in CSS pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WishedSize {
+    pub width: u32,
+    pub height: u32,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -313,6 +326,7 @@ fn find_file(conn: &Connection, id: &str) -> Result<Option<Attachment>, Error> {
 }
 
 const STEP_LIMIT: usize = 30;
+const WISH_LIMIT: u32 = 100_000;
 const PATH_LIMIT: usize = 2_000;
 const QUOTE_LIMIT: usize = 2_000;
 const HEADING_LIMIT: usize = 300;
@@ -407,9 +421,16 @@ pub(super) fn check_place(
             y,
             width,
             height,
+            wish,
             ..
         } => {
             region_inside(*x, *y, *width, *height)?;
+            let sizes = 1..=WISH_LIMIT;
+            if wish
+                .is_some_and(|wish| !sizes.contains(&wish.width) || !sizes.contains(&wish.height))
+            {
+                return Err(Error::FileLocation("the wished size is not a size"));
+            }
             if screen.is_empty() {
                 return Err(Error::FileLocation("name the screen"));
             }

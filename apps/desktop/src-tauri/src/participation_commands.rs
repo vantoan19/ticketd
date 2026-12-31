@@ -4,18 +4,18 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, Emitter as _, State};
 use ticketd_core::{
     AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
-    DiscussionHistory, DiscussionOutcome, DiscussionSource, MessageReferences, NewSelection,
-    Ticket,
+    DesignDraft, DesignRequests, DesignWaiting, Discussion, DiscussionHistory, DiscussionOutcome,
+    DiscussionSource, MessageReferences, NewSelection, Ticket,
 };
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
-    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, FileAsk, LinkRef,
-    StartTicketInput, asked_on,
+    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, DesignSendInput, FileAsk,
+    LinkRef, StartTicketInput, asked_on,
 };
 
 /// Enough recent questions to fill every list; older ones are found in their discussion.
@@ -205,6 +205,75 @@ async fn agent_request_send(
     bridge.chats().request_agent(send).await
 }
 
+/// Sends the chosen comments of a Design as one Chat message.
+#[tauri::command]
+async fn design_send(
+    bridge: State<'_, ChatBridge>,
+    send: DesignSendInput,
+) -> Result<Created, ChatFailure> {
+    bridge.chats().send_design_changes(send).await
+}
+
+/// The Sends of a Design and where each stands.
+#[tauri::command]
+fn design_requests(artifact_id: String) -> Result<DesignRequests, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_requests(&artifact_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// Told to every window when what waits on a Design changed.
+const WAITING_CHANGED: &str = "design-waiting-changed";
+
+fn waiting_changed(app: &AppHandle, artifact_id: &str) {
+    if app.emit(WAITING_CHANGED, artifact_id).is_err() {
+        tracing::warn!("could not tell the windows that a waiting comment changed");
+    }
+}
+
+/// The comments that wait on a Design.
+#[tauri::command]
+fn design_waiting(artifact_id: String) -> Result<Vec<DesignWaiting>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_waiting(&artifact_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// Keeps what is typed beside a part, so that it waits.
+#[tauri::command]
+fn design_waiting_keep(app: AppHandle, draft: DesignDraft) -> Result<DesignWaiting, BridgeFailure> {
+    let kept = open_workspace()
+        .and_then(|mut workspace| workspace.keep_design_comment(&draft))
+        .map_err(BridgeFailure::from)?;
+    waiting_changed(&app, &kept.artifact_id);
+    Ok(kept)
+}
+
+/// The bin of a comment that waits. Answers with what was there, for Undo.
+#[tauri::command]
+fn design_waiting_delete(
+    app: AppHandle,
+    discussion_id: String,
+) -> Result<Option<DesignWaiting>, BridgeFailure> {
+    let removed = open_workspace()
+        .and_then(|mut workspace| workspace.delete_design_comment(&discussion_id))
+        .map_err(BridgeFailure::from)?;
+    if let Some(removed) = &removed {
+        waiting_changed(&app, &removed.artifact_id);
+    }
+    Ok(removed)
+}
+
+/// "Only a note": shares a waiting comment without asking anyone.
+#[tauri::command]
+fn design_note_keep(app: AppHandle, discussion_id: String) -> Result<Discussion, BridgeFailure> {
+    let note = open_workspace()
+        .and_then(|mut workspace| workspace.keep_design_note(&discussion_id))
+        .map_err(BridgeFailure::from)?;
+    waiting_changed(&app, &note.source.id);
+    Ok(note)
+}
+
 /// Starts the Agent assigned to a ticket in a Chat of its own.
 #[tauri::command]
 async fn chat_start_on_ticket(
@@ -281,6 +350,12 @@ command_family![
     chat_message_references: blocking,
     chat_assign_to_start: blocking,
     discussion_change_requests: blocking,
+    design_requests: blocking,
+    design_send,
+    design_waiting: blocking,
+    design_waiting_keep: blocking,
+    design_waiting_delete: blocking,
+    design_note_keep: blocking,
     discussion_record_change: blocking,
     chat_agents: blocking,
     chat_context_preview: blocking,

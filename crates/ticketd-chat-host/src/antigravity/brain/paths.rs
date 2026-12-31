@@ -7,6 +7,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use crate::install::LaunchEnvironment;
 
@@ -126,6 +127,10 @@ impl CanonicalRoot {
     }
 }
 
+/// How long after a change its timestamp could still be shared with another change. Windows
+/// moves its file clock in steps of about 16 ms, and FAT drives in steps of two seconds.
+pub(crate) const SHARED_TIMESTAMP_WINDOW: Duration = Duration::from_secs(2);
+
 /// File metadata snapshot used to skip re-reading and re-parsing unchanged small JSON files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FileStat {
@@ -139,11 +144,17 @@ pub(crate) struct FileStat {
     #[cfg(unix)]
     ctime: (i64, i64),
     #[cfg(not(unix))]
-    mtime: std::time::SystemTime,
+    mtime: SystemTime,
 }
 
 impl FileStat {
-    fn from_metadata(meta: &fs::Metadata) -> Option<Self> {
+    /// Returns `None` when the snapshot cannot rule out a later change with the same timestamp,
+    /// so the caller looks again. `now` must be no later than the read this snapshot stands for.
+    pub(crate) fn from_metadata(meta: &fs::Metadata, now: SystemTime) -> Option<Self> {
+        let modified = meta.modified().ok()?;
+        if now.duration_since(modified).ok()? <= SHARED_TIMESTAMP_WINDOW {
+            return None;
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -164,9 +175,8 @@ impl FileStat {
         }
         #[cfg(not(unix))]
         {
-            let mtime = meta.modified().ok()?;
-            let nanos = mtime
-                .duration_since(std::time::UNIX_EPOCH)
+            let nanos = modified
+                .duration_since(SystemTime::UNIX_EPOCH)
                 .ok()?
                 .subsec_nanos();
             if nanos == 0 {
@@ -174,7 +184,7 @@ impl FileStat {
             }
             Some(Self {
                 len: meta.len(),
-                mtime,
+                mtime: modified,
             })
         }
     }
@@ -401,7 +411,7 @@ pub(crate) fn list_subagent_ids_bounded(
     let dir_stat = dir_handle
         .metadata()
         .ok()
-        .and_then(|meta| FileStat::from_metadata(&meta));
+        .and_then(|meta| FileStat::from_metadata(&meta, SystemTime::now()));
     if skip_offset == 0
         && let (Some(prev), Some(curr)) = (cached_stat, dir_stat)
         && prev == curr
@@ -562,7 +572,7 @@ pub(crate) fn read_bounded_file_if_changed(
     let Some((file, meta)) = open_safe_regular_file_with_metadata(root, path) else {
         return ReadIfChanged::Missing;
     };
-    let stat = FileStat::from_metadata(&meta);
+    let stat = FileStat::from_metadata(&meta, SystemTime::now());
     if let (Some(prev), Some(curr)) = (cached, stat)
         && prev == curr
     {

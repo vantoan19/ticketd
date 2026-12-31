@@ -222,6 +222,31 @@ fn start(
     get(conn, &id)
 }
 
+/// Share a comment that waited: a new Discussion under `id` at `pinned`, or, with no
+/// place, one more entry in the Discussion `id`.
+pub(crate) fn publish_comment(
+    conn: &Connection,
+    id: &str,
+    artifact_id: &str,
+    pinned: Option<&FileRevisionRef>,
+    body: &str,
+) -> Result<(), Error> {
+    if let Some(pinned) = pinned {
+        let source = DiscussionSource::artifact(artifact_id);
+        conn.execute(
+            "INSERT INTO discussions (id, source_kind, source_id) VALUES (?1, ?2, ?3)",
+            params![id, source.kind.as_str(), source.id],
+        )?;
+        conn.execute(
+            "INSERT INTO discussion_file_anchors (discussion_id, pinned, original)
+             VALUES (?1, ?2, ?2)",
+            params![id, serde_json::to_string(pinned)?],
+        )?;
+    }
+    insert_entry(conn, id, None, body, None)?;
+    touch(conn, id)
+}
+
 /// A comment on the Artifact with no place named: on the primary File as it is now.
 pub(super) fn start_on_current(
     conn: &Connection,

@@ -37,15 +37,15 @@ pub(crate) use attempts::replaced_zip;
 pub use attempts::{
     ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
-    DesignAnswer, DesignCommand, DesignComment, DesignCopy, DesignCopySkip, DesignFault,
-    DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened,
-    DesignOutcome, DesignSaved, DesignScreenFile, DesignSeen, DesignVersion, DrawnPage,
-    NewArtifactAttempt, design_faults, has_design_copy,
+    ArtifactCombined, ArtifactCombinedSave, DesignAnswer, DesignCommand, DesignComment, DesignCopy,
+    DesignCopySkip, DesignFault, DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen,
+    DesignLooked, DesignOpened, DesignOutcome, DesignReplied, DesignSaved, DesignScreenFile,
+    DesignSeen, DesignVersion, DrawnPage, NewArtifactAttempt, design_faults, has_design_copy,
 };
 pub use design::{
-    ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
-    DesignList, DesignMissing, DesignNote, DesignOmission, DesignPage, DesignPosition,
-    DesignScreen, DesignSection, DesignState,
+    ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, CombineChoice, CombineSide,
+    DesignDestination, DesignFlow, DesignList, DesignMissing, DesignNote, DesignOmission,
+    DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState,
 };
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,
