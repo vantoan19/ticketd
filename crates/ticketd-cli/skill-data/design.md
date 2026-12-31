@@ -141,7 +141,7 @@ When the request came from the Design itself, work through the running app:
 `ticketd design open ARTIFACT_ID` puts the files in your scratchpad and says
 what is asked and whether you may save. Change them there, then save one version
 with `ticketd design save ARTIFACT_ID --note "What changed"`. Stop ends that
-permission until Continue. If it says you may not save, do not work around it: tell the person
+permission. If it says you may not save, do not work around it: tell the person
 why.
 
 Then reply to each listed comment:

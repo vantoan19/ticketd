@@ -6,11 +6,11 @@ import type { DesignRequestResult } from "./DesignRequestResult";
 /**
  * One Send from a Design as it stands.
  */
-export type DesignRequest = { request_id: string, chat_id: string, message_id: string, version_id: string, state: AgentRequestState,
+export type DesignRequest = { request_id: string, chat_id: string, message_id: string, version_id: string, state: AgentRequestState, 
 /**
  * It waits in a paused queue.
  */
-paused: boolean, result: DesignRequestResult | null,
+paused: boolean, result: DesignRequestResult | null, 
 /**
  * The number of the unfinished version that waits for the person to decide.
  */

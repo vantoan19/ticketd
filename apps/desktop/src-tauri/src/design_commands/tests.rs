@@ -1024,7 +1024,7 @@ async fn a_send_that_meets_a_newer_version_waits_for_the_person() {
 }
 
 #[tokio::test]
-async fn continue_after_stop_lets_the_send_be_saved() {
+async fn continue_after_a_lost_process_lets_the_send_be_saved() {
     let desk = Desk::sending(Sends::Comments).await;
     let opened = desk.open().await;
     let turn = desk
@@ -1033,16 +1033,7 @@ async fn continue_after_stop_lets_the_send_be_saved() {
         .unwrap()
         .active_turn
         .unwrap();
-    desk.host.stop(&desk.chat).await.unwrap();
-    assert!(
-        desk.harness
-            .emit(EventKind::TurnEnded {
-                turn: NativeTurnId::new("turn-1"),
-                outcome: TurnOutcome::Interrupted,
-                submissions: Vec::new(),
-            })
-            .await
-    );
+    desk.harness.lose_process().await;
     tokio::time::timeout(Duration::from_secs(5), async {
         while desk
             .workspace()

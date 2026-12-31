@@ -5,7 +5,7 @@ import type { DesignRequest } from "./DesignRequest";
 /**
  * The Sends of one Design, oldest first.
  */
-export type DesignRequests = { requests: Array<DesignRequest>,
+export type DesignRequests = { requests: Array<DesignRequest>, 
 /**
  * The Chat that made the current version, while it is on this computer.
  */
