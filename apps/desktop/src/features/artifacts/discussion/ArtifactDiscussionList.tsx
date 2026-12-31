@@ -3,6 +3,7 @@
  * resolved apart, with the question that waits for the person first in its place.
  */
 import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -12,6 +13,7 @@ import { readReferences } from "@/features/discussions/references";
 import type { Discussion } from "@/lib/api/discussions";
 import { compactAgo } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
+import type { CommentState } from "./design-states";
 import { placeHeading, placesOf } from "./place-label";
 
 type Tab = "open" | "resolved";
@@ -22,6 +24,7 @@ export function ArtifactDiscussionList({
   asking,
   current,
   onOpen,
+  send,
 }: {
   items: Discussion[];
   /** The version on screen: a place on another says which. */
@@ -31,8 +34,29 @@ export function ArtifactDiscussionList({
   /** The place its pin is on. */
   current?: string | undefined;
   onOpen: (id: string) => void;
+  /** A Design only: choosing open comments to send together, and how each stands. */
+  send?:
+    | {
+        states: ReadonlyMap<string, CommentState>;
+        onSend: (chosen: Discussion[]) => void;
+      }
+    | undefined;
 }) {
   const [tab, setTab] = useState<Tab>("open");
+  // Kept as what was unticked, so a new comment is chosen like the rest.
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+  const free = send
+    ? items.filter(
+        (item) => !item.resolved_at && !send.states.get(item.id)?.busy,
+      )
+    : [];
+  const chosen = free.filter((item) => !left.has(item.id));
+  const toggle = (id: string) =>
+    setLeft((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const places = placesOf(items);
   const open = items.filter((item) => !item.resolved_at).length;
   // Once for each place a pin leads to; a later refresh leaves the scroll alone.
@@ -89,6 +113,15 @@ export function ArtifactDiscussionList({
                     item={item}
                     asks={asking.has(item.id)}
                     onOpen={onOpen}
+                    state={send?.states.get(item.id)?.words ?? null}
+                    choose={
+                      free.includes(item)
+                        ? {
+                            chosen: !left.has(item.id),
+                            toggle: () => toggle(item.id),
+                          }
+                        : undefined
+                    }
                   />
                 ))}
             </ul>
@@ -105,6 +138,19 @@ export function ArtifactDiscussionList({
           </section>
         );
       })}
+      {send && tab === "open" && free.length > 0 && (
+        <div className="artifact-send-bar">
+          <Button
+            type="button"
+            size="control"
+            disabled={chosen.length === 0}
+            onClick={() => send.onSend(chosen)}
+          >
+            <DesktopIcon name="Send" size={13} />
+            Send {chosen.length}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -113,10 +159,15 @@ function Note({
   item,
   asks,
   onOpen,
+  state,
+  choose,
 }: {
   item: Discussion;
   asks: boolean;
   onOpen: (id: string) => void;
+  /** How it stands with the request that carries it. */
+  state: string | null;
+  choose?: { chosen: boolean; toggle: () => void } | undefined;
 }) {
   const now = useNow();
   const agents = useAgents() ?? [];
@@ -125,7 +176,15 @@ function Note({
   const agent = agents.find((each) => each.name === first?.editing_agent);
   const replies = item.entry_count - 1;
   return (
-    <li>
+    <li className={choose && "artifact-note-row"}>
+      {choose && (
+        <input
+          type="checkbox"
+          aria-label={`Send: ${first ? readReferences(first.body).words : "comment"}`}
+          checked={choose.chosen}
+          onChange={choose.toggle}
+        />
+      )}
       <button
         type="button"
         className="artifact-note"
@@ -162,6 +221,7 @@ function Note({
           <span className="artifact-note-body">
             {first && readReferences(first.body).words}
           </span>
+          {state && <span className="discussion-muted">{state}</span>}
           {replies > 0 && (
             <span className="discussion-muted">
               {replies} {replies === 1 ? "reply" : "replies"}

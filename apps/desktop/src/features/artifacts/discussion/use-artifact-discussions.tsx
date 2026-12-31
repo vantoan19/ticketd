@@ -42,6 +42,8 @@ import type { ArtifactSpotTarget } from "../use-shown-place";
 import type { ViewerPlace } from "../viewer-place";
 import { ArtifactDiscussionList } from "./ArtifactDiscussionList";
 import { ArtifactThread } from "./ArtifactThread";
+import { DesignSendDialog } from "./DesignSendDialog";
+import { commentStates, useDesignRequests } from "./design-states";
 import {
   placeHeading,
   placeIdentity,
@@ -249,6 +251,18 @@ export function useArtifactDiscussions({
     return () => window.removeEventListener("keydown", cancel, true);
   }, [cancelable]);
   const asking = useAsking(artifactId, open);
+  const design = useDesignRequests(
+    view?.artifact_type === "design" ? artifactId : null,
+    open && active,
+  );
+  const states = design.found && commentStates(design.found.requests);
+  // The comments the open send dialog is about.
+  const [together, setTogether] = useState<{
+    artifactId: string;
+    comments: Discussion[];
+  } | null>(null);
+  const sendTogether = (comments: Discussion[]) =>
+    view && setTogether({ artifactId: view.id, comments });
   // What the open Send to Chat dialog is about.
   const [sending, setSending] = useState<FeedbackSubject | null>(null);
 
@@ -584,6 +598,7 @@ export function useArtifactDiscussions({
             versionId={versionId}
             asking={asking}
             current={listed ? current : undefined}
+            send={states ? { states, onSend: sendTogether } : undefined}
             onOpen={(id) => {
               found.setView(id);
               const file = items.find((item) => item.id === id)?.file;
@@ -606,6 +621,14 @@ export function useArtifactDiscussions({
           view={view}
           onOpenVersion={onOpenVersion}
           onReviewDraft={onReviewDraft}
+          design={
+            states
+              ? {
+                  state: states.get(item.id),
+                  ask: () => sendTogether([item]),
+                }
+              : undefined
+          }
           discussion={item}
           chrome={chrome}
           readOnly={false}
@@ -627,11 +650,32 @@ export function useArtifactDiscussions({
     />
   );
 
+  const sendDialog = view &&
+    design.found &&
+    together?.artifactId === view.id && (
+      <DesignSendDialog
+        view={view}
+        comments={together.comments}
+        maker={design.found.maker}
+        write={list.write}
+        onSent={() => {
+          design.reload();
+          list.reload();
+        }}
+        onClose={() => setTogether(null)}
+      />
+    );
+
   return {
     button,
     panel,
-    /** Send to Chat, over whichever panel opened it. */
-    dialog,
+    /** Send to Chat or a Design's request, over whichever panel opened it. */
+    dialog: (
+      <>
+        {dialog}
+        {sendDialog}
+      </>
+    ),
     /** Puts the whole version on screen into a Chat draft. */
     sendVersion: () => {
       if (view) setSending({ artifactId: view.id, versionId: view.version_id });
