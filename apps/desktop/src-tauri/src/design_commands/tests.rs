@@ -31,7 +31,8 @@ const BAG_ONLY: &str = r#"{"screens":[
 fn members(folder: &Path, bag: &str) -> Vec<NewArtifactMember> {
     fs::create_dir_all(folder).unwrap();
     [
-        ("ticketd-design.json", "design", BOTH),
+        // Any role may hold the list; one saved from the command line need not be "design".
+        ("ticketd-design.json", "list", BOTH),
         ("bag.html", "page", bag),
         ("pay.html", "page", "<link href=site.css><p>pay</p>"),
         ("site.css", "asset", "p { margin: 0 }"),
@@ -410,6 +411,17 @@ async fn the_asked_agent_saves_one_linked_result() {
     let reopened = desk.open().await;
     assert!(!reopened.may_save);
     assert_eq!(reopened.result, saved.version);
+}
+
+#[tokio::test]
+async fn saving_without_a_change_adds_no_version() {
+    let desk = Desk::new().await;
+    desk.open().await;
+
+    let saved = desk.save("s1").await.unwrap();
+
+    assert_eq!(saved.outcome, DesignOutcome::Unchanged);
+    assert_eq!(desk.versions(), 1);
 }
 
 #[tokio::test]

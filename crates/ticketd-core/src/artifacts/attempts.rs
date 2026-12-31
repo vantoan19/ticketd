@@ -1154,13 +1154,24 @@ impl Workspace {
             }
         };
         let root = self.attachment_directory()?;
+        // The list keeps the role it was saved with, or a version with nothing new in it
+        // would differ from the one it started from.
+        let list_role = base
+            .as_ref()
+            .and_then(|base| {
+                base.members
+                    .iter()
+                    .find(|member| member.name == ARTIFACT_DESIGN_MEMBER)
+            })
+            .map_or(DESIGN_ROLE, |member| member.role.as_str())
+            .to_owned();
         let manifest = new
             .design
             .as_ref()
             .map(|path| {
                 let member = NewArtifactMember {
                     name: Some(ARTIFACT_DESIGN_MEMBER.into()),
-                    role: DESIGN_ROLE.into(),
+                    role: list_role.clone(),
                     source: ArtifactSource::Path(path.clone()),
                 };
                 let mut incoming = self.hold(&root, &member, &[], base.as_ref())?;
@@ -1174,7 +1185,7 @@ impl Workspace {
             None if design.is_some() => {
                 let member = NewArtifactMember {
                     name: Some(ARTIFACT_DESIGN_MEMBER.into()),
-                    role: DESIGN_ROLE.into(),
+                    role: list_role.clone(),
                     source: ArtifactSource::Member(ARTIFACT_DESIGN_MEMBER.into()),
                 };
                 Some(self.hold(&root, &member, &[], base.as_ref())?)
