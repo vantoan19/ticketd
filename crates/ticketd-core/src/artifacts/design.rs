@@ -3,7 +3,11 @@
 //! A version declares them in one member, `ticketd-design.json`. Nothing is guessed from
 //! the HTML, and an entry that does not check out is left out and named (ADR 0066).
 
+pub(crate) mod combine;
+pub(crate) mod list;
 mod read;
+
+pub use combine::{CombineChoice, CombineSide};
 
 use std::{collections::HashSet, io::Read};
 
