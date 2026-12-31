@@ -44,7 +44,10 @@
   flex: 1 1 0;
   min-width: 0;
   margin: 0;
-  max-height: 32px;
+  /* Two lines fill the strip, which never changes its height. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
 }
 .ab-line b {
