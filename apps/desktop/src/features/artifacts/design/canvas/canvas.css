@@ -306,8 +306,7 @@
   display: inline;
 }
 /* A number alone sits on its screen, in the little room between two rows. */
-.design-canvas[data-small]:not([data-open])
-  .design-screen-name[data-numbered] {
+.design-canvas[data-small]:not([data-open]) .design-screen-name[data-numbered] {
   height: 8px;
   overflow: visible;
 }

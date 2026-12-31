@@ -24,6 +24,8 @@ const TITLE = { width: 200, height: 120 };
 const clamp = (low: number, high: number, value: number) =>
   Math.min(high, Math.max(low, value));
 
+type Beside = { left?: number | undefined; right?: number | undefined };
+
 const padding = (size: Size) =>
   size.width < SLIM
     ? { x: 20, top: 44, bottom: 72 }
@@ -38,7 +40,7 @@ export function showRect(
   rect: Rect,
   size: Size,
   max = 1,
-  beside: { left?: number; right?: number } = {},
+  beside: Beside = {},
 ): View {
   const pad = padding(size);
   const { left, right } = beside;
