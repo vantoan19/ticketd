@@ -1270,3 +1270,32 @@ async fn a_window_that_draws_nothing_is_said_once_and_is_no_failure() {
             .contains("loading")
     );
 }
+
+#[tokio::test]
+async fn a_question_about_a_part_stands_where_the_drawn_page_has_it() {
+    let (camera, pages) = pretend(
+        r##"[{"selector":"#pay","words":"Pay","name":"Pay button","control":true,
+             "x":39,"y":0,"width":39,"height":0}]"##,
+        || {},
+    );
+    let desk = Desk::with(Looker::new(Some(camera))).await;
+    let question = DesignCommand::Ask {
+        design: desk.artifact.clone(),
+        question: "Keep the address?".into(),
+        screen: Some("bag".into()),
+        part: Some("Pay button".into()),
+        answers: Vec::new(),
+        request_id: "ask".into(),
+    };
+
+    let answered = desk.answer(question).await;
+
+    assert!(matches!(answered, Ok(DesignAnswer::Ask(_))), "{answered:?}");
+    assert_eq!(pages.lock().unwrap().len(), 1);
+    let questions = desk.workspace().design_questions(&desk.artifact).unwrap();
+    let locator = questions[0].pinned.as_ref().unwrap().locator.clone();
+    assert!(
+        matches!(&locator, FileLocator::Design { selector: Some(selector), .. } if selector == "#pay"),
+        "{locator:?}"
+    );
+}

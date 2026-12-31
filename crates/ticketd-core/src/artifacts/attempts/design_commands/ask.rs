@@ -39,6 +39,80 @@ pub struct DesignPartPage {
     pub height: u32,
 }
 
+/// One part of a page as `anchor.js` names it. The page's own words, so nothing in it is
+/// to be trusted.
+#[derive(Deserialize)]
+struct Part {
+    selector: String,
+    #[serde(default)]
+    words: String,
+    name: Option<String>,
+    #[serde(default)]
+    control: bool,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// Words as they are compared: no case, quotes or double spaces.
+fn plain(words: &str) -> String {
+    words
+        .replace(['“', '”', '"'], "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The one part of a page that `named` means, out of the list the page gave of its parts
+/// while it was drawn at `viewport`. "Pay button" also names a button that says more than
+/// "Pay". None where no part or more than one has the words.
+pub fn design_part(report: &str, named: &str, viewport: (u32, u32)) -> Option<DesignPartFound> {
+    let parts: Vec<Part> = serde_json::from_str(report).ok()?;
+    let named = plain(named);
+    let (short, button) = match named.strip_suffix(" button") {
+        Some(short) => (short, true),
+        None => (named.as_str(), false),
+    };
+    if short.is_empty() {
+        return None;
+    }
+    let exact: Vec<&Part> = parts
+        .iter()
+        .filter(|part| {
+            plain(&part.words) == named || part.name.as_deref().map(plain).as_ref() == Some(&named)
+        })
+        .collect();
+    let found = if exact.is_empty() {
+        parts
+            .iter()
+            .filter(|part| (part.control || !button) && plain(&part.words).contains(short))
+            .collect()
+    } else {
+        exact
+    };
+    let [part] = found[..] else {
+        return None;
+    };
+    let of = |value: f64, whole: u32| {
+        let parts = value / f64::from(whole.max(1)) * f64::from(REGION_SCALE);
+        parts.clamp(0.0, f64::from(REGION_SCALE)).round() as u32
+    };
+    let (x, y) = (of(part.x, viewport.0), of(part.y, viewport.1));
+    Some(DesignPartFound {
+        selector: part.selector.clone(),
+        words: part.words.clone(),
+        control: part.control,
+        place: [
+            x,
+            y,
+            of(part.width, viewport.0).min(REGION_SCALE - x),
+            of(part.height, viewport.1).min(REGION_SCALE - y),
+        ],
+    })
+}
+
 impl Workspace {
     /// The saved page on which `screen` of a Design is drawn now; none where there is no
     /// such screen.
@@ -255,5 +329,31 @@ impl Workspace {
             )));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_is_found_by_its_words_only_when_one_has_them() {
+        let page = r##"[
+            {"selector":"h1","words":"Pay","x":0,"y":0,"width":100,"height":20},
+            {"selector":"#pay","words":"Pay $76","name":"Pay $76 button","control":true,
+             "x":39,"y":400,"width":312,"height":60},
+            {"selector":"p","words":"Total","x":0,"y":300,"width":100,"height":20},
+            {"selector":"span","words":"Total","x":0,"y":330,"width":100,"height":20}
+        ]"##;
+        let found = |named| design_part(page, named, (390, 800));
+
+        assert_eq!(
+            found("Pay $76 button").map(|part| (part.selector, part.place)),
+            Some(("#pay".to_owned(), [1000, 5000, 8000, 750]))
+        );
+        assert_eq!(found("Total"), None);
+        assert_eq!(found("Basket"), None);
+        assert_eq!(found("pay").map(|part| part.selector), Some("h1".to_owned()));
+        assert_eq!(design_part("not a list", "Pay", (390, 800)), None);
     }
 }

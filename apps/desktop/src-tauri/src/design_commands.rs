@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ticketd_chat_host::{CallerAdmission, caller_scratchpad};
 use ticketd_core::app_channel::{AppCommand, AppReply};
-use ticketd_core::{DesignAnswer, DesignCommand, Error};
+use ticketd_core::{DesignAnswer, DesignCommand, DesignPartFound, Error};
 
 use crate::app_channel::AppPart;
 use crate::design_look::Looker;
@@ -18,13 +18,34 @@ pub(crate) fn part(open_workspace: OpenWorkspaceFn, looker: Looker) -> AppPart {
         let looker = Arc::clone(&looker);
         async move {
             let parsed = DesignCommand::from_words(&command.words);
+            // The page of a part is drawn first: that takes the window, not the Workspace.
+            let found = match &parsed {
+                Ok(DesignCommand::Ask {
+                    design,
+                    screen: Some(screen),
+                    part: Some(part),
+                    ..
+                }) => {
+                    looker
+                        .find_part(
+                            open_workspace.clone(),
+                            design.clone(),
+                            screen.clone(),
+                            part,
+                        )
+                        .await
+                }
+                _ => None,
+            };
             if let Ok(look @ DesignCommand::Look { .. }) = parsed {
                 let looked = looker.look(open_workspace, caller, look).await;
                 return reply(
                     looked.and_then(|looked| Ok(serde_json::to_value(DesignAnswer::Look(looked))?)),
                 );
             }
-            match tokio::task::spawn_blocking(move || process(open_workspace, caller, command))
+            match tokio::task::spawn_blocking(move || {
+                process(open_workspace, caller, command, found)
+            })
                 .await
             {
                 Ok(reply) => reply,
@@ -45,6 +66,7 @@ fn process(
     open_workspace: OpenWorkspaceFn,
     caller: CallerAdmission,
     command: AppCommand,
+    found: Option<DesignPartFound>,
 ) -> AppReply {
     let answered = || -> Result<serde_json::Value, Error> {
         let command = DesignCommand::from_words(&command.words)?;
@@ -58,7 +80,18 @@ fn process(
                 .check()
                 .map_err(|error| Error::Artifact(error.to_string()))
         };
-        let answer = workspace.design_command(command, &caller.caller(), &scratchpad, &check)?;
+        let answer = match command {
+            command @ DesignCommand::Ask { .. } => DesignAnswer::Ask(workspace.design_ask(
+                command,
+                found,
+                &caller.caller(),
+                &scratchpad,
+                &check,
+            )?),
+            command => {
+                workspace.design_command(command, &caller.caller(), &scratchpad, &check)?
+            }
+        };
         Ok(serde_json::to_value(answer)?)
     };
     reply(answered())

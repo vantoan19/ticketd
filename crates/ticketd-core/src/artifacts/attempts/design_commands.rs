@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, path::Path};
 use super::working_copy::copy_folder;
 
 mod ask;
-pub use ask::{DesignAsked, DesignPartFound, DesignPartPage};
+pub use ask::{DesignAsked, DesignPartFound, DesignPartPage, design_part};
 use super::*;
 use crate::app_channel::AppCaller;
 use crate::chats::addressing::ParticipantKey;

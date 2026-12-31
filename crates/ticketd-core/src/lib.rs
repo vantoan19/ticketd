@@ -56,7 +56,7 @@ pub use artifacts::{
     MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
 pub use artifacts::{
-    DesignAnswer, DesignAsked, DesignPartFound, DesignPartPage, DesignCommand, DesignComment, DesignFault, DesignFaultKind, DesignLook,
+    DesignAnswer, DesignAsked, DesignPartFound, DesignPartPage, design_part, DesignCommand, DesignComment, DesignFault, DesignFaultKind, DesignLook,
     DesignLookPages, DesignLookScreen, DesignLooked, DesignOpened, DesignOutcome, DesignReplied,
     DesignSaved, DesignScreenFile, DesignSeen, DesignVersion, DrawnPage, design_faults,
 };
