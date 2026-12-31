@@ -65,6 +65,8 @@ export function Picture({
                 : { width, height },
             );
           }
+          // One that can't be shown must not leave the old one standing.
+          if (!bitmap && !closed && latest === number) clear(canvas);
           bitmap?.close();
         }
         requestAnimationFrame(() => {

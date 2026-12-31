@@ -66,7 +66,8 @@ type Places = {
 
 /**
  * A button that goes away while it holds the focus hands it to the one that
- * took its place, and never to Stop while there is another.
+ * took its place, and never to Stop while there is another. Somebody who was
+ * typing gets the pane itself: their next key must not press anything.
  */
 function useKeptFocus(active: boolean) {
   const section = useRef<HTMLElement>(null);
@@ -79,6 +80,7 @@ function useKeptFocus(active: boolean) {
     if (!last || last.element.isConnected || !active) return;
     held.current = null;
     if (document.activeElement !== document.body) return;
+    if (last.element.matches("textarea")) return section.current!.focus();
     const all = controls();
     let at = Math.min(last.at, all.length - 1);
     if (all[at]?.hasAttribute("data-stop") && all.length > 1)
@@ -206,7 +208,6 @@ function Pane({
   const visible = useVisible();
   const [pending, setPending] = useState<AgentBrowserControl | null>(null);
   const [failure, setFailure] = useState("");
-  const [retries, setRetries] = useState(0);
   const [holder, setHolder] = useState(browser.holder);
   const [handedBack, setHandedBack] = useState(false);
   const [asText, setAsText] = useState(false);
@@ -284,7 +285,9 @@ function Pane({
         <b>You have control.</b> {name} sees nothing.
       </>
     );
-    spoken = `You have control. ${name} sees nothing.`;
+    spoken = browser.question
+      ? `The page asks: ${browser.question.words}`
+      : `You have control. ${name} sees nothing.`;
   } else if (returning) {
     line = (
       <>
@@ -345,22 +348,12 @@ function Pane({
     };
     spoken = body.title;
   } else if (lost) {
+    const trying =
+      "ticketd keeps trying to reconnect. Stop closes the browser.";
     body = {
       icon: <TriangleAlert />,
       title: "Picture lost",
-      description: paused
-        ? `${name} is paused. ticketd is reconnecting.`
-        : "ticketd is reconnecting.",
-      action: (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => setRetries((n) => n + 1)}
-        >
-          Try again
-        </Button>
-      ),
+      description: paused ? `${name} is paused. ${trying}` : trying,
     };
     spoken = body.title;
   }
@@ -377,6 +370,12 @@ function Pane({
       data-browser={browser.id}
       data-folded={pair?.folded ? "" : undefined}
       aria-label={label}
+      tabIndex={-1}
+      // The first click of a double click changes the buttons at once: the
+      // second one would press whatever took the place under the pointer.
+      onClickCapture={(event) => {
+        if (event.detail > 1) event.stopPropagation();
+      }}
     >
       <div className="ab-bar" role="toolbar" aria-label={label}>
         <span className="ab-site">
@@ -494,7 +493,7 @@ function Pane({
         )}
       </div>
       {pair && !pair.folded && pair.chat}
-      {failure && (
+      {failure && !ended && (
         <Alert tone="error" size="compact">
           <AlertDescription>{failure}</AlertDescription>
         </Alert>
@@ -526,7 +525,6 @@ function Pane({
         {!ended && !waiting && !pair?.folded && (
           <div className="ab-stage" hidden={Boolean(body)}>
             <Picture
-              key={retries}
               id={browser.id}
               watching={open && active && visible}
               live={browser.live}

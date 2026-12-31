@@ -1,5 +1,11 @@
 /** The line in a Chat while its agent waits for one of the two browsers. */
-import { useContext, useEffect, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { useNow } from "@/features/chats/use-now";
 import type { AgentBrowser } from "@/lib/api/agent-browsers";
@@ -33,6 +39,18 @@ function WaitLine({ browser }: { browser: AgentBrowser }) {
       ? null
       : Math.max(0, Math.ceil((browser.closes_at - now) / 1000));
 
+  // The line goes with its Cancel: the focus stays in the Chat.
+  const group = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const line = group.current!;
+    return () => {
+      if (line.contains(document.activeElement))
+        line
+          .closest<HTMLElement>(".chat-scroll")
+          ?.focus({ preventScroll: true });
+    };
+  }, []);
+
   async function cancel() {
     if (cancelled) return;
     setCancelled(true);
@@ -45,7 +63,7 @@ function WaitLine({ browser }: { browser: AgentBrowser }) {
   }
 
   return (
-    <div className="chat-records-group mb-3">
+    <div ref={group} className="chat-records-group mb-3">
       <div className="chat-records">
         <Clock size={16} aria-hidden="true" />
         <span className="chat-records-items" aria-hidden="true">

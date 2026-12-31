@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
@@ -93,7 +99,8 @@ describe("an agent's browser", () => {
     await pane.change({ live: false });
     expect(screen.getByText("Picture lost", { selector: "p" })).toBeTruthy();
     expect(screen.queryByText("Live")).toBeNull();
-    expect(names()).toEqual(["Stop", "Try again"]);
+    expect(names()).toEqual(["Stop"]);
+    expect(screen.getByText(/keeps trying to reconnect/)).toBeTruthy();
 
     await pane.change({ stage: "queued", live: false });
     expect(
@@ -146,6 +153,29 @@ describe("an agent's browser", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(
       "This browser is closed.",
     );
+    // What failed just before the end is nothing to act on.
+    await pane.change({ stage: { ended: "site_changed" }, live: false });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("ignores the second click of a double click", async () => {
+    const pane = await open();
+    const button = (name: string) => screen.getByRole("button", { name });
+    for (const name of ["Pause", "Take over", "Stop"])
+      fireEvent.click(button(name), { detail: 2 });
+    expect(pane.client.control).not.toHaveBeenCalled();
+    await pane.user.click(button("Pause"));
+    expect(pane.client.control).toHaveBeenCalledExactlyOnceWith("b1", "pause");
+  });
+
+  it("gives whoever was typing the pane when the browser ends", async () => {
+    const pane = await open(browser({ holder: "person" }));
+    act(() => screen.getByRole("textbox").focus());
+    await pane.change({ stage: { ended: "failed" }, live: false });
+    expect(document.activeElement).toBe(screen.getByRole("region"));
+    expect(screen.getByRole("status").textContent).toBe(
+      "The browser stopped working",
+    );
   });
 
   it("asks the page's question, and answers only for the person", async () => {
@@ -154,6 +184,9 @@ describe("an agent's browser", () => {
     expect(screen.getByText("Leave <b>this</b> page?")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "OK" })).toBeNull();
     await pane.change({ question, holder: "person" });
+    expect(screen.getByRole("status").textContent).toBe(
+      "The page asks: Leave <b>this</b> page?",
+    );
     await pane.user.click(screen.getByRole("button", { name: "OK" }));
     expect(pane.client.control).toHaveBeenCalledWith("b1", "yes");
   });
@@ -175,6 +208,11 @@ describe("an agent's browser", () => {
     await vi.waitFor(() =>
       expect(pane.client.drawn).toHaveBeenCalledWith(viewer, 2),
     );
+
+    context.clearRect.mockClear();
+    vi.mocked(createImageBitmap).mockRejectedValueOnce(new Error("broken"));
+    await act(async () => pane.picture({ number: 3, jpeg: btoa("broken") }));
+    await vi.waitFor(() => expect(context.clearRect).toHaveBeenCalled());
 
     pane.toBack();
     await vi.waitFor(() =>

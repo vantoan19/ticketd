@@ -21,7 +21,9 @@ it("counts down while its Chat's agent waits, can be cancelled, and goes", async
   const desktop = fakeClient([waiting, { ...waiting, id: "b2", chat: "c2" }]);
   render(
     <AgentBrowserClientContext value={desktop.client}>
-      <BrowserWaitLines chatId="c1" />
+      <div className="chat-scroll" tabIndex={-1}>
+        <BrowserWaitLines chatId="c1" />
+      </div>
     </AgentBrowserClientContext>,
   );
 
@@ -49,6 +51,8 @@ it("counts down while its Chat's agent waits, can be cancelled, and goes", async
   act(() => desktop.change({ ...waiting, stage: "opening" }));
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.queryByRole("status")).toBeNull();
+  // Its Cancel had the focus, which stays in the Chat.
+  expect(document.activeElement?.className).toBe("chat-scroll");
 });
 
 it("leaves the time out when there is none, and offers Cancel again if it failed", async () => {

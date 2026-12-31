@@ -1,5 +1,6 @@
 /** The ways to an agent's browser from outside its pane. */
 import { IconButton } from "@/components/ui/icon-button";
+import { useChatList } from "@/features/chats/chat-contexts";
 import { AppWindow } from "@/lib/icons";
 import type { TabTarget } from "../../owner-tabs";
 import { agentBrowserTarget } from "./placement";
@@ -35,6 +36,9 @@ export function StepBrowserLink({
   );
   // A step doesn't say which agent ran it: the Chat's own comes first.
   const browser = open.find((one) => !one.agent) ?? open.at(-1);
+  // For the mark of a tab that this opens again.
+  const chats = useChatList("active", Boolean(browser))?.chats;
+  const harnessId = chats?.find((one) => one.id === chatId)?.harness_id ?? "";
   return (
     browser && (
       <IconButton
@@ -43,7 +47,7 @@ export function StepBrowserLink({
         label="Show browser"
         onClick={(event) =>
           onOpen(
-            agentBrowserTarget(browser, { id: "", name: harness }),
+            agentBrowserTarget(browser, { id: harnessId, name: harness }),
             event.currentTarget,
           )
         }

@@ -132,6 +132,60 @@ describe("taking over", () => {
     ]);
   });
 
+  it("drops a key that was held before the page had the focus", async () => {
+    const pane = await open(browser({ holder: "person", number: 2 }));
+    const enter = { key: "Enter", code: "Enter", keyCode: 13 };
+    expect(fireEvent.keyDown(page()!, { ...enter, repeat: true })).toBe(false);
+    fireEvent.keyDown(page()!, enter);
+    fireEvent.keyDown(page()!, { ...enter, repeat: true });
+    await vi.waitFor(() => expect(pane.sent()).toHaveLength(2));
+    expect(pane.sent()).toMatchObject([{ repeats: false }, { repeats: true }]);
+  });
+
+  it("pastes inside the page what was copied there, until the focus leaves", async () => {
+    const pane = await open(browser({ holder: "person", number: 2 }));
+    const ctrl = (key: string) =>
+      fireEvent.keyDown(page()!, {
+        key,
+        code: `Key${key.toUpperCase()}`,
+        ctrlKey: true,
+      });
+    act(() => page()!.focus());
+    // Left to the window, which pastes the person's clipboard.
+    expect(ctrl("v")).toBe(true);
+    ctrl("c");
+    expect(ctrl("v")).toBe(false);
+    act(() => page()!.blur());
+    expect(ctrl("v")).toBe(true);
+    await vi.waitFor(() => expect(pane.sent()).toHaveLength(4));
+  });
+
+  it("lets the box write a letter that a program typed", async () => {
+    const pane = await open(browser({ holder: "person", number: 2 }));
+    const typed = { key: "Unidentified", code: "", keyCode: 231 };
+    expect(fireEvent.keyDown(page()!, typed)).toBe(true);
+    fireEvent.input(page()!, { target: { value: "ệ" } });
+    await vi.waitFor(() =>
+      expect(pane.sent()).toEqual([{ kind: "text", text: "ệ" }]),
+    );
+  });
+
+  it("keeps the mouse's Back button from ticketd", async () => {
+    await open(browser({ holder: "person", number: 2 }));
+    const ticketd = vi.fn();
+    window.addEventListener("mouseup", ticketd);
+    window.addEventListener("auxclick", ticketd);
+    const surface = page()!.parentElement!;
+    expect(fireEvent.mouseUp(surface, { button: 3 })).toBe(false);
+    fireEvent(
+      surface,
+      new MouseEvent("auxclick", { bubbles: true, button: 3 }),
+    );
+    expect(ticketd).not.toHaveBeenCalled();
+    window.removeEventListener("mouseup", ticketd);
+    window.removeEventListener("auxclick", ticketd);
+  });
+
   it("drops a late refusal silently, and passes on any other", async () => {
     const refusals = [
       { code: "not_yours", message: "Not yours." },

@@ -137,7 +137,9 @@ export function AgentBrowserSection({
                   size="sm"
                   data-site={origin}
                   aria-label={`Remove ${siteName(origin)}`}
-                  onClick={() => {
+                  onClick={(event) => {
+                    // The next site's button moves under a double click.
+                    if (event.detail > 1) return;
                     removing.current = {
                       origin,
                       next: settings.sites[index + 1]?.origin,

@@ -59,6 +59,9 @@ export function PageInput({
   const box = useRef<HTMLTextAreaElement>(null);
   const keys = useRef(new Map<string, Key>());
   const buttons = useRef(new Map<AgentBrowserMouseButton, Mouse>());
+  // The page keeps a clipboard of its own. After a copy there, pasting is its
+  // business: the person's clipboard may still hold something else.
+  const copied = useRef(false);
 
   const sendRef = useRef(send);
   useLayoutEffect(() => {
@@ -106,21 +109,31 @@ export function PageInput({
       return;
     }
     // An input method writes its text into the box, which sends it from there.
+    // 231 is a letter that a program typed, as UniKey does.
     if (
       event.isComposing ||
       event.keyCode === 229 ||
+      event.keyCode === 231 ||
       key === "Dead" ||
       key === "Process"
     )
       return;
+    // Held since before the page had the focus, such as the Enter on "Take over".
+    if (event.repeat && !keys.current.has(code)) {
+      event.preventDefault();
+      return;
+    }
     const altGr = event.getModifierState("AltGraph");
     const command = !altGr && (event.ctrlKey || event.metaKey);
     // Pasting stays with the window: the text goes to the page, not the keys.
     if (
-      (command && key.toLowerCase() === "v") ||
-      (event.shiftKey && key === "Insert")
+      !copied.current &&
+      ((command && key.toLowerCase() === "v") ||
+        (event.shiftKey && key === "Insert"))
     )
       return;
+    if (command && ["c", "x", "insert"].includes(key.toLowerCase()))
+      copied.current = true;
     event.preventDefault();
     const writes =
       key === "Enter"
@@ -172,6 +185,13 @@ export function PageInput({
     };
   }, [release, takeFocusRef]);
 
+  /** The mouse's Back and Forward buttons must not move ticketd. */
+  function keepSideButtons(event: ReactMouseEvent) {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   /** Text that no key sent: from an input method or the clipboard. */
   function flush() {
     const field = box.current!;
@@ -213,7 +233,9 @@ export function PageInput({
         const button = BUTTONS[event.button];
         if (button) buttons.current.set(button, mouse("down", event, button));
       }}
+      onAuxClick={keepSideButtons}
       onMouseUp={(event) => {
+        keepSideButtons(event);
         const button = BUTTONS[event.button];
         if (button && buttons.current.delete(button))
           mouse("up", event, button);
@@ -241,7 +263,10 @@ export function PageInput({
         autoComplete="off"
         autoCorrect="off"
         spellCheck={false}
-        onBlur={release}
+        onBlur={() => {
+          copied.current = false;
+          release();
+        }}
         onInput={(event) => {
           if (!(event.nativeEvent as InputEvent).isComposing) flush();
         }}

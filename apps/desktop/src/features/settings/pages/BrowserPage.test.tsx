@@ -495,6 +495,12 @@ test("Agents follows a yes from a Chat, and Remove hands the focus on", async ()
   });
   expect(screen.getAllByText("Look only")).toHaveLength(2);
 
+  // The second click of a double click lands on the next site.
+  fireEvent.click(screen.getByRole("button", { name: "Remove localhost:2" }), {
+    detail: 2,
+  });
+  expect(agents.forget).not.toHaveBeenCalled();
+
   const remove = (port: number) => {
     const button = screen.getByRole("button", {
       name: `Remove localhost:${port}`,

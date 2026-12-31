@@ -7,6 +7,7 @@ import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import { ChatClientContext, type ChatClient } from "@/features/chats/client";
 import type { AgentBrowser } from "@/lib/api/agent-browsers";
 import { createOwnerTabsRegistry, type OwnerTabs } from "../../owner-tabs";
+import { StepBrowserLink } from "./AgentBrowserLinks";
 import { AgentBrowserTab } from "./AgentBrowserTab";
 import { browser, fakeClient } from "./fake-client";
 import { agentBrowserTarget, placeAgentBrowsers } from "./placement";
@@ -158,6 +159,30 @@ describe("two browsers side by side", () => {
     // Going back shows what took the place of the tab's own.
     await tab.user.click(pane("b4").getByRole("button", { name: "Show one" }));
     expect(ids()).toEqual(["b4"]);
+  });
+
+  it("comes to the front as it is when a step asks to show it", async () => {
+    const tab = await showBoth(rename, check);
+    const before = tab.store.snapshot().open[0];
+    act(() => {
+      tab.store.open(agentBrowserTarget(rename, { id: "", name: "Codex" }));
+    });
+    expect(tab.store.snapshot().open).toEqual([before]);
+
+    // A tab that was closed is opened again with its harness's mark.
+    const onOpen = vi.fn();
+    render(
+      <AgentBrowserClientContext value={tab.client}>
+        <ChatClientContext value={chatClient}>
+          <StepBrowserLink chatId="c1" harness="Codex" onOpen={onOpen} />
+        </ChatClientContext>
+      </AgentBrowserClientContext>,
+    );
+    const show = await screen.findByRole("button", { name: "Show browser" });
+    await vi.waitFor(async () => {
+      await tab.user.click(show);
+      expect(onOpen.mock.lastCall![0]).toHaveProperty("harness.id", "codex");
+    });
   });
 
   it("rests the pictures of the folded one and keeps its controls", async () => {

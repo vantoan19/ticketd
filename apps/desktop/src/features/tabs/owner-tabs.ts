@@ -535,11 +535,15 @@ function createOwnerTabs(
       const existingIndex = state.open.findIndex((tab) => tab.key === key);
       if (existingIndex >= 0) {
         const existing = state.open[existingIndex]!;
-        const updated: OwnerTab = {
-          ...nextTarget,
-          key,
-          preview: options?.keep ? false : existing.preview,
-        };
+        // An agent's browser comes to the front as it is: its pair and mark stay.
+        const updated: OwnerTab =
+          existing.kind === "agent-browser"
+            ? existing
+            : {
+                ...nextTarget,
+                key,
+                preview: options?.keep ? false : existing.preview,
+              };
         return reopen(
           state.open.map((tab, index) =>
             index === existingIndex ? updated : tab,

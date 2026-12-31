@@ -1,3 +1,7 @@
+/* Takes the focus when what held it is gone. It is no control: no ring. */
+.agent-browser:focus {
+  outline: none;
+}
 .ab-bar {
   height: 40px;
   flex: none;
