@@ -1191,6 +1191,23 @@ async fn a_secret_in_the_address_is_hidden_like_one_on_the_page() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stop_counts_for_the_turn_that_only_asked_for_the_status() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/touch")).await;
+    let id = desk.see(|view| view.title == "Touch").await.id;
+    desk.jobs.control(id, Control::TakeOver).await.unwrap();
+    agent.turn.send_replace(false);
+    let next = Agent::new("chat", 2);
+    desk.ask(&next, BrowserAction::Status).await;
+    desk.jobs.control(id, Control::Stop).await.unwrap();
+    let again = desk.ask(&next, desk.open("/touch")).await;
+    assert_eq!(again.code, Some("stopped"));
+    assert_eq!(desk.left(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_page_that_keeps_asking_is_told_of_the_first_twenty() {
     let Some(programs) = programs() else { return };
     let desk = Desk::new(Some(programs)).await;

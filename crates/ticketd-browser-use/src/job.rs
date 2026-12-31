@@ -264,7 +264,11 @@ impl Job {
 
     /// What `status` says of this browser. The address is only for the Turn whose agent holds the page.
     pub(crate) fn status(&self, turn: u64) -> String {
-        let state = self.state();
+        let mut state = self.state();
+        // A later Turn that only asks this has heard of the page too, so a Stop is meant for it.
+        if turn > state.permit.who.turn {
+            state.kept_out = state.kept_out.max(Some(turn));
+        }
         match state.holding.holder() {
             Holder::Agent if state.permit.who.turn == turn => {
                 format!("Yours shows {}.", state.view.address)
