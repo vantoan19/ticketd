@@ -1,7 +1,11 @@
 //! Turns the driver's outline of a page into what an agent reads: short lines, one name for each control,
 //! nothing said twice.
 
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeSet, HashMap},
+    fmt::Write as _,
+};
 
 use serde::Deserialize;
 use ticketd_core::browser_use::Reference;
@@ -467,13 +471,43 @@ impl Outline {
 
 /// A text without these secrets and without the secret parts of addresses.
 pub(crate) fn hide_secrets(text: &str, secrets: &BTreeSet<String>) -> String {
+    let mut forms: Vec<String> = secrets.iter().flat_map(|secret| forms(secret)).collect();
+    // The longest first: one secret can be a part of another.
+    forms.sort_by_key(|form| Reverse(form.len()));
     let mut shown = text.to_owned();
-    for secret in secrets {
-        if shown.contains(secret.as_str()) {
-            shown = shown.replace(secret.as_str(), HIDDEN);
+    for form in &forms {
+        if shown.contains(form.as_str()) {
+            shown = shown.replace(form.as_str(), HIDDEN);
         }
     }
     hide_in_addresses(&shown)
+}
+
+/// A secret as it is written, and as an address writes it: with only the letters outside ASCII encoded,
+/// or with `+`, `/` and `=` too, in either case of hexadecimal.
+fn forms(secret: &str) -> Vec<String> {
+    let mut forms = vec![secret.to_owned()];
+    for (signs, upper) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut form = String::new();
+        for letter in secret.chars() {
+            if letter.is_ascii() && !(signs && "+/=".contains(letter)) {
+                form.push(letter);
+                continue;
+            }
+            for byte in letter.encode_utf8(&mut [0; 4]).bytes() {
+                // Writing into a string doesn't fail.
+                let _ = if upper {
+                    write!(form, "%{byte:02X}")
+                } else {
+                    write!(form, "%{byte:02x}")
+                };
+            }
+        }
+        if !forms.contains(&form) {
+            forms.push(form);
+        }
+    }
+    forms
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -771,6 +805,21 @@ contentinfo: Build 82"#
             outline.show(4096).text,
             "combobox \"Token scope\" = \"[hidden]\" [e1]\ntext: Read the docs"
         );
+    }
+
+    #[test]
+    fn a_secret_is_hidden_as_an_address_writes_it_and_the_longest_first() {
+        let secrets = ["ab+c/d=", "clé-ü", "test", "test-9f3"].map(str::to_owned);
+        let secrets = BTreeSet::from(secrets);
+        for text in [
+            "/reset/ab%2Bc%2Fd%3D",
+            "/reset/ab%2bc%2fd%3d",
+            "/reset/cl%C3%A9-%C3%BC",
+            "/reset/cl%c3%a9-%c3%bc",
+            "/reset/test-9f3",
+        ] {
+            assert_eq!(hide_secrets(text, &secrets), "/reset/[hidden]", "{text}");
+        }
     }
 
     #[test]

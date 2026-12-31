@@ -19,6 +19,7 @@ use crate::{
     driver::{AgentBrowser, Driver, DriverError, LOADED_WITHIN, Step, StepReply},
     gate::Gate,
     holding::{GivenBack, Holder, Holding},
+    install::Source,
     jobs::{Allowed, BrowserView, Ended, Inner, PageQuestion, Permit, Refused, Stage, Told, Who},
     line::{Line, LineError},
     outline::{Changes, Named, Numbers, Outline, hide_secrets},
@@ -120,6 +121,8 @@ struct State {
     kept_out: Option<u64>,
     /// The secrets of the latest look, so that what the page changes by itself stays hidden too.
     secrets: BTreeSet<String>,
+    /// The address of the latest look, for `status`. `view` also follows the page between two looks.
+    looked: Option<String>,
     holding: Holding,
     view: BrowserView,
     /// The ways to the page and from it. Gone as soon as the browser has lost its access.
@@ -171,7 +174,7 @@ struct Request {
 
 /// What the task of a browser owns. Nobody else may end or start any of it.
 struct Room {
-    programs: Programs,
+    source: Source,
     server: Server,
     contract: Option<Contract>,
     proxy: Arc<Proxy>,
@@ -221,6 +224,7 @@ impl Job {
                 permit: permit.clone(),
                 kept_out: None,
                 secrets: BTreeSet::new(),
+                looked: None,
                 view: BrowserView {
                     id: Uuid::nil(),
                     chat: who.chat.clone(),
@@ -292,7 +296,8 @@ impl Job {
         }
         match state.holding.holder() {
             Holder::Agent if state.permit.who.turn == turn => {
-                format!("Yours shows {}.", state.view.address)
+                let shows = state.looked.as_deref().unwrap_or(self.site.origin());
+                format!("Yours shows {shows}.")
             }
             Holder::Agent => "Yours belongs to another Turn.".to_owned(),
             Holder::Nobody => "The person has paused your browser.".to_owned(),
@@ -420,7 +425,7 @@ impl Job {
         self.hand_over(&mut state);
         // What the agent read before isn't read again: `result` would give it now, or after the hand back.
         // After the hand over: an answer that is stored from now on sees the new holder and drops its text.
-        self.inner.forget_pages(&self.who);
+        self.inner.forget_pages(&self.who, state.holding.holder());
         Ok(())
     }
 
@@ -632,15 +637,7 @@ impl Job {
         self.change(|state| state.view.stage = Stage::Opening);
         let setup = &self.inner.setup;
         let source = self.inner.programs()?;
-        let programs = blocking(move || source.programs())
-            .await?
-            .map_err(|error| {
-                tracing::warn!(%error, "no browser for agents");
-                Refused::new(
-                    "no_programs",
-                    format!("Nothing was opened: {error}. ticketd uses no other browser instead."),
-                )
-            })?;
+        let programs = checked(&source).await?;
         let site = task.site.clone();
         let server = blocking(move || site.find_server())
             .await?
@@ -700,7 +697,7 @@ impl Job {
             }
         };
         let room = Room {
-            programs,
+            source,
             server,
             contract,
             proxy: Arc::new(proxy),
@@ -932,6 +929,18 @@ impl Job {
     }
 }
 
+/// The pinned programs, read again after any change. Every start of one passes here.
+async fn checked(source: &Source) -> Result<Programs, Refused> {
+    let source = source.clone();
+    blocking(move || source.programs()).await?.map_err(|error| {
+        tracing::warn!(%error, "no browser for agents");
+        Refused::new(
+            "no_programs",
+            format!("Nothing was opened: {error}. ticketd uses no other browser instead."),
+        )
+    })
+}
+
 /// Finishes when the driver died by itself. Never without a driver.
 async fn died(gate: Option<&Gate>) {
     match gate {
@@ -1123,6 +1132,10 @@ impl Room {
             job.cut(Ended::Failed);
             Ended::Failed.told()
         };
+        // Every step starts the driver, and the files may have changed since the last one.
+        let programs = checked(&self.source)
+            .await
+            .inspect_err(|_| job.cut(Ended::Failed))?;
         let number = job.state().holding.number();
         job.end_old_driver(self, number).await;
         if self.driver.is_none() {
@@ -1136,7 +1149,7 @@ impl Room {
                 .await
                 .map_err(|error| failed(&error))?;
             let gate = Arc::new(gate);
-            let driver = AgentBrowser::new(&self.programs, self.browser.folder(), gate.url())
+            let driver = AgentBrowser::new(&programs, self.browser.folder(), gate.url())
                 .map_err(|error| failed(&error))?;
             let number = {
                 let mut state = job.state();
@@ -1555,6 +1568,8 @@ impl Room {
         };
         job.change(|state| {
             state.secrets.clone_from(&self.secrets);
+            state.looked =
+                (!held_back && address.starts_with("http")).then(|| look.address.clone());
             if address.starts_with("http") {
                 state.view.address.clone_from(&look.address);
                 state.view.title.clone_from(&look.title);

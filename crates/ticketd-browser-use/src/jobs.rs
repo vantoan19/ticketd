@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     folder::sweep,
-    install::Source,
+    install::{InstallState, Source},
     job::{Job, LOCK_AGAIN, Task, held, no_server},
     site::Site,
 };
@@ -499,9 +499,14 @@ impl BrowserJobs {
                         // when it comes just after that, or after somebody took the page from the agent.
                         // The holder comes from `now`: the state's lock comes before this one.
                         let registry = inner.registry();
-                        let job = registry.jobs.get(&owner);
-                        if job.is_none_or(|job| job.is_over() || job.holder() != Holder::Agent) {
-                            told.page = None;
+                        match registry.jobs.get(&owner).filter(|job| !job.is_over()) {
+                            None => told.page = None,
+                            Some(job) => {
+                                let holder = job.holder();
+                                if holder != Holder::Agent && told.page.is_some() {
+                                    told = held(holder).into();
+                                }
+                            }
                         }
                         answer.told.send_replace(Some(told));
                     });
@@ -603,6 +608,14 @@ impl BrowserJobs {
         }
         for job in jobs {
             job.gone().await;
+        }
+    }
+
+    /// Before a fetch replaces a damaged pair: Windows lets nobody remove a program that runs.
+    pub async fn end_if_damaged(&self) {
+        let programs = self.inner.setup.programs.as_ref();
+        if programs.is_some_and(|programs| programs.state() != InstallState::Ready) {
+            self.end(Which::All, Ended::Failed).await;
         }
     }
 
@@ -775,11 +788,18 @@ impl Registry {
         })
     }
 
-    /// Text of a page doesn't outlive its browser.
-    fn forget_pages(&mut self, owner: &Owner) {
+    /// Text of a page doesn't outlive its browser, and isn't read again once somebody took the page from
+    /// the agent. Such an answer then says who holds it.
+    fn forget_pages(&mut self, owner: &Owner, held_by: Option<Holder>) {
         for kept in self.answers.get(owner).into_iter().flatten() {
             kept.answer.told.send_if_modified(|told| {
-                told.as_mut().is_some_and(|told| told.page.take().is_some())
+                told.as_mut().is_some_and(|told| {
+                    let had = told.page.take().is_some();
+                    if let Some(holder) = held_by.filter(|_| had) {
+                        *told = held(holder).into();
+                    }
+                    had
+                })
             });
         }
     }
@@ -853,7 +873,13 @@ impl Inner {
         if let Some(why) = self.unavailable() {
             return why.to_owned();
         }
-        if let Err(refused) = self.programs() {
+        // The registry is free again before the browser is asked.
+        let job = self.registry().jobs.get(&owner(who)).cloned();
+        let job = job.filter(|job| !job.is_over());
+        // A browser that is open stays, whatever became of the programs meanwhile.
+        if job.is_none()
+            && let Err(refused) = self.programs()
+        {
             return refused.why;
         }
         let allowed = self.setup.allowed.borrow().clone();
@@ -870,10 +896,8 @@ impl Inner {
                 said.push_str(" (throwaway: you may change anything)");
             }
         }
-        // The registry is free again before the browser is asked.
-        let job = self.registry().jobs.get(&owner(who)).cloned();
         said.push('\n');
-        match job.filter(|job| !job.is_over()) {
+        match job {
             Some(job) => said.push_str(&job.status(who.turn)),
             None => said.push_str("You have no browser open."),
         }
@@ -1155,11 +1179,11 @@ impl Inner {
         let owner = owner(who);
         let mut registry = self.registry();
         registry.ends.insert(owner.clone(), (who.turn, why));
-        registry.forget_pages(&owner);
+        registry.forget_pages(&owner, None);
     }
 
-    pub(crate) fn forget_pages(&self, who: &Who) {
-        self.registry().forget_pages(&owner(who));
+    pub(crate) fn forget_pages(&self, who: &Who, held_by: Holder) {
+        self.registry().forget_pages(&owner(who), Some(held_by));
     }
 
     /// Nothing of a browser is left.

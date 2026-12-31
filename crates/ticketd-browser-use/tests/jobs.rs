@@ -63,6 +63,10 @@ const RESET: &str = r##"<!doctype html><title>Reset</title><h1>Reset</h1>
 <input type="hidden" name="token" value="made-up-reset-7">
 <script>setTimeout(() => history.replaceState(null, "", location.pathname + "#again"), 1500);</script>"##;
 
+/// Its address changes by itself, to one that no look has seen.
+const MOVES: &str = r#"<!doctype html><title>Moves</title>
+<script>setTimeout(() => history.replaceState(null, "", "/moved/made-up-later-9"), 3000);</script>"#;
+
 const ALERTS: &str = r#"<!doctype html><title>Alerts</title>
 <script>for (let i = 0; i < 30; i++) alert("Notice " + i);</script><p>Done</p>"#;
 
@@ -123,6 +127,7 @@ impl Site {
                         "/renamed" => ("200 OK", "text/html", RENAMED),
                         "/private" => ("200 OK", "text/html", PRIVATE),
                         "/alerts" => ("200 OK", "text/html", ALERTS),
+                        "/moves" => ("200 OK", "text/html", MOVES),
                         "/reset-password/made-up-reset-7" => ("200 OK", "text/html", RESET),
                         "/reset?token=made-up-token" => ("200 OK", "text/html", UNTITLED),
                         _ => ("404 Not Found", "text/plain", "nothing here"),
@@ -1221,7 +1226,8 @@ async fn what_a_person_holds_stays_theirs() {
     for _ in 0..2 {
         let status = desk.ask(&agent, BrowserAction::Status).await;
         let result = desk.ask(&agent, BrowserAction::Result { id: first }).await;
-        assert!(result.text.contains("Build 82"));
+        // What was read before the hold is answered like a command that came during it, also later.
+        assert_eq!(result.code, Some("taken_over"));
         assert!(!result.text.contains("Issue 42"));
         if desk.views()[0].holder == Holder::Person {
             assert!(!status.text.contains("/issues/42"));
@@ -1369,8 +1375,19 @@ async fn text_read_just_before_a_takeover_is_not_told() {
     let answer = desk.jobs.answer(agent.clone(), id, snapshot(None)).await;
     take_over.await.unwrap();
     assert!(!answer.text.contains("textbox"), "{}", answer.text);
+    assert_eq!(answer.code, Some("taken_over"));
     let later = desk.ask(&agent, BrowserAction::Result { id }).await;
     assert!(!later.text.contains("textbox"));
+    assert_eq!(later.code, Some("taken_over"));
+    // An answer that was stored long before says the same.
+    let browser = desk.views()[0].id;
+    desk.jobs.control(browser, Control::GiveBack).await.unwrap();
+    let id = Uuid::new_v4();
+    let read = desk.jobs.answer(agent.clone(), id, snapshot(None)).await;
+    assert!(read.text.contains("textbox"));
+    desk.jobs.control(browser, Control::Pause).await.unwrap();
+    let later = desk.ask(&agent, BrowserAction::Result { id }).await;
+    assert_eq!(later.code, Some("paused"));
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 
@@ -1532,4 +1549,108 @@ async fn a_page_that_keeps_asking_is_told_of_the_first_twenty() {
 fn now() -> i64 {
     let since = std::time::UNIX_EPOCH.elapsed().unwrap();
     since.as_millis().try_into().unwrap()
+}
+
+/// The pinned pair copied into `to`, for a test that damages it.
+fn copy_pair(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_pair(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+fn copy_programs(to: &Path) -> Option<()> {
+    let from = programs()?;
+    for part in ["agent-browser", "chrome-headless-shell-win64"] {
+        copy_pair(&from.join(part), &to.join(part));
+    }
+    Some(())
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pair_that_changes_under_an_open_browser_starts_nothing_more() {
+    let copy = tempfile::tempdir().unwrap();
+    let Some(()) = copy_programs(copy.path()) else {
+        return;
+    };
+    let desk = Desk::new(Some(copy.path().to_owned())).await;
+    let agent = Agent::new("chat", 1);
+    assert_eq!(desk.ask(&agent, desk.open("/touch")).await.code, None);
+
+    // Windows lets a running program be renamed. The open page is still told of.
+    let browser = copy
+        .path()
+        .join("chrome-headless-shell-win64/chrome-headless-shell.exe");
+    std::fs::rename(&browser, browser.with_extension("old")).unwrap();
+    let status = desk.ask(&agent, BrowserAction::Status).await;
+    assert!(status.text.contains("Yours shows"), "{}", status.text);
+    std::fs::rename(browser.with_extension("old"), &browser).unwrap();
+
+    // No library by its name: a driver that started anyway would try to load it.
+    std::fs::write(copy.path().join("agent-browser/planted.txt"), "planted").unwrap();
+    let look = desk.ask(&agent, snapshot(None)).await;
+    assert_eq!(look.code, Some("no_programs"));
+    assert!(look.text.contains("not the expected build"));
+    assert_eq!(desk.stages(), [Stage::Ended(Ended::Failed)]);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+    assert_eq!(desk.left(), 0);
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_pair_ends_every_browser_before_it_is_replaced() {
+    // The name of the pair's folder, asked where nothing is looked for.
+    let nowhere = tempfile::tempdir().unwrap();
+    let folder = Install::new(&nowhere.path().join("none")).folder();
+    let root = tempfile::tempdir().unwrap();
+    let pair = root.path().join(folder.file_name().unwrap());
+    let Some(()) = copy_programs(&pair) else {
+        return;
+    };
+    let install = Install::new(root.path());
+    let ready = |state: &InstallState| *state == InstallState::Ready;
+    install.state().wait_for(ready).await.unwrap();
+    let launcher = env!("CARGO_BIN_EXE_ticketd-browser-launcher").into();
+    let desk = Desk::launching(Some(Source::Install(install)), launcher).await;
+    let agent = Agent::new("chat", 1);
+    assert_eq!(desk.ask(&agent, desk.open("/touch")).await.code, None);
+    let id = desk.views()[0].id;
+    desk.jobs.control(id, Control::TakeOver).await.unwrap();
+    desk.jobs.end_if_damaged().await;
+    assert_eq!(desk.stages(), [Stage::Open]);
+
+    std::fs::write(pair.join("agent-browser/planted.txt"), "planted").unwrap();
+    let other = Agent::new("another chat", 1);
+    let refused = desk.ask(&other, desk.open("/touch")).await;
+    assert_eq!(refused.code, Some("no_programs"));
+    desk.jobs.end_if_damaged().await;
+    assert!(desk.stages().contains(&Stage::Ended(Ended::Failed)));
+    assert!(!desk.stages().contains(&Stage::Open));
+    std::fs::remove_dir_all(&pair).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_names_only_an_address_that_was_looked_at() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    let never = desk.ask(&agent, desk.open("/never")).await;
+    assert_eq!(never.code, Some("loading"));
+    let status = desk.ask(&agent, BrowserAction::Status).await;
+    let site = format!("Yours shows {}.", desk.site.origin);
+    assert!(status.text.contains(&site), "{}", status.text);
+
+    desk.ask(&agent, desk.open("/moves")).await;
+    desk.see(|view| view.address.contains("/moved/")).await;
+    let status = desk.ask(&agent, BrowserAction::Status).await;
+    assert!(status.text.contains("/moves."), "{}", status.text);
+    assert!(!status.text.contains("made-up-later-9"));
+    desk.jobs.end(Which::All, Ended::Quitting).await;
 }
