@@ -40,7 +40,7 @@ import {
 } from "./arrange";
 import type { CanvasSlots } from "./canvas-context";
 import { EditableText, type Editing } from "../hand/EditableText";
-import type { HandSurface } from "../hand/use-hand-canvas";
+import { ADDED, type HandSurface } from "../hand/use-hand-canvas";
 import { ScreenNode, type ScreenData } from "./ScreenNode";
 import type { Camera } from "./use-camera";
 import { keepSize } from "./use-keep-size";
@@ -476,12 +476,16 @@ export function CanvasSurface({
               <DropdownMenuItem onSelect={() => camera.fit()}>
                 All screens
               </DropdownMenuItem>
-              {hand.items.length > 0 && <DropdownMenuSeparator />}
-              {hand.items.map((item) => (
-                <DropdownMenuItem key={item.label} onSelect={item.run}>
-                  {item.label}
-                </DropdownMenuItem>
-              ))}
+              {hand.editable && <DropdownMenuSeparator />}
+              {hand.editable &&
+                ADDED.map(({ label, kind }) => (
+                  <DropdownMenuItem
+                    key={kind}
+                    onSelect={() => hand.addInView(kind)}
+                  >
+                    {label}
+                  </DropdownMenuItem>
+                ))}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

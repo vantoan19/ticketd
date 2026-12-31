@@ -43,6 +43,13 @@ export type HandBoard = {
   propose: (edits: DesignEdit[] | null) => void;
 };
 
+type Kind = "note" | "section";
+/** What can be added by hand, in the desk's menu and the zoom menu. */
+export const ADDED: { kind: Kind; label: string }[] = [
+  { kind: "note", label: "Add a note" },
+  { kind: "section", label: "Add a section title" },
+];
+
 /** A press that moves this far is a drag. */
 const DRAG = 5;
 /** How near the canvas' edge a drag makes the canvas follow. */
@@ -321,7 +328,7 @@ export function useHandCanvas({
     });
   };
 
-  const add = (kind: "note" | "section", at: Point) => {
+  const add = (kind: Kind, at: Point) => {
     const { design, page } = latest.current;
     const taken = kind === "note" ? design.notes : design.sections;
     const id = freeId(taken, `${kind}-${crypto.randomUUID().slice(0, 8)}`);
@@ -471,15 +478,6 @@ export function useHandCanvas({
     }
   };
 
-  const items = editable
-    ? [
-        { label: "Add a note", run: (at: Point) => add("note", at) },
-        {
-          label: "Add a section title",
-          run: (at: Point) => add("section", at),
-        },
-      ]
-    : [];
   return {
     editable,
     announced,
@@ -491,11 +489,8 @@ export function useHandCanvas({
       press,
       doubleClick,
       contextMenu,
-      /** For the zoom menu, where the keyboard reaches them. */
-      items: items.map(({ label, run }) => ({
-        label,
-        run: () => run(middle()),
-      })),
+      /** For the zoom menu, where the keyboard reaches it. */
+      addInView: (kind: Kind) => add(kind, middle()),
     },
     menu: menu && (
       <DropdownMenu open onOpenChange={(open) => !open && setMenu(null)}>
@@ -507,8 +502,8 @@ export function useHandCanvas({
           />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
-          {items.map(({ label, run }) => (
-            <DropdownMenuItem key={label} onSelect={() => run(menu.at)}>
+          {ADDED.map(({ label, kind }) => (
+            <DropdownMenuItem key={kind} onSelect={() => add(kind, menu.at)}>
               {label}
             </DropdownMenuItem>
           ))}
