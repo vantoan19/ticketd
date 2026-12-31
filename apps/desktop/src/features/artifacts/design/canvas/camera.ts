@@ -110,9 +110,11 @@ export function fitAll(
   size: Size,
   /** The room a panel at the right takes, which no screen may lie under. */
   panel = 0,
+  notes: readonly Rect[] = [],
 ): View {
   const rects = [
     ...screens,
+    ...notes,
     ...titles.map(({ x, y }) => ({ x, y: y - TITLE.height, ...TITLE })),
   ];
   if (!rects.length)

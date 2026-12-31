@@ -16,6 +16,8 @@ const screen = (id: string) => ({
   width: 340,
   height: 648,
   destination: at(id),
+  page: "",
+  position: null,
 });
 const design: ArtifactDesign = {
   screens: [screen("bag"), screen("payment"), screen("receipt")],
@@ -25,18 +27,24 @@ const design: ArtifactDesign = {
       title: "Card declined",
       screen: "payment",
       destination: at("declined"),
+      page: "",
+      position: null,
     },
     {
       id: "checking",
       title: "Checking payment",
       screen: "payment",
       destination: at("checking"),
+      page: "",
+      position: null,
     },
     {
       id: "empty",
       title: "Empty bag",
       screen: "bag",
       destination: at("empty"),
+      page: "",
+      position: null,
     },
   ],
   flows: [
@@ -47,6 +55,10 @@ const design: ArtifactDesign = {
       steps: ["bag", "payment", "declined"],
     },
   ],
+  pages: [],
+  sections: [],
+  notes: [],
+  omitted: [],
 };
 const reduce = playReducer(design);
 const play = (from: string | null, flow: string | null = null) =>

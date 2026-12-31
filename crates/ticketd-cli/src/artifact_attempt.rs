@@ -214,7 +214,20 @@ pub fn run(
                 },
             )?;
             let copy = fill(workspace, &attempt)?;
-            answer(&attempt, copy)?
+            // A screen left out of the list is not planned: say so before it is written.
+            let left_out = workspace
+                .artifact_attempt(&attempt.id)?
+                .design
+                .map(|design| design.omitted)
+                .unwrap_or_default();
+            let answer = answer(&attempt, copy)?;
+            if left_out.is_empty() {
+                answer
+            } else {
+                let mut value: serde_json::Value = serde_json::from_str(&answer)?;
+                value["design_left_out"] = serde_json::to_value(left_out)?;
+                value.to_string()
+            }
         }
         AttemptCommand::Add {
             id,

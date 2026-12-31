@@ -577,7 +577,24 @@ impl Workspace {
             File::open(&found.staged)?
                 .take(design::MANIFEST_BYTES + 1)
                 .read_to_end(&mut bytes)?;
-            match design::parse(&bytes, None) {
+            // A screen the list would lose takes its handed-over page along, so a
+            // list with a bad screen, state or flow changes nothing until mended.
+            let parsed = design::parse(&bytes, None, &Default::default()).and_then(|next| {
+                let lost = next.omitted.iter().find(|omission| {
+                    omission.left_out
+                        && matches!(
+                            omission.list,
+                            design::DesignList::Screens
+                                | design::DesignList::States
+                                | design::DesignList::Flows
+                        )
+                });
+                match lost {
+                    Some(lost) => Err(invalid(format!("{} {}", lost.problem, lost.fix))),
+                    None => Ok(next),
+                }
+            });
+            match parsed {
                 Ok(next) if bytes.len() as u64 <= design::MANIFEST_BYTES => {
                     design = next;
                     relisted = true;

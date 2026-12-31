@@ -27,7 +27,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { MAX_ZOOM, MIN_ZOOM } from "./camera";
-import { ROW_GAP, type PlacedScreen, type PlacedTitle } from "./arrange";
+import {
+  ROW_GAP,
+  type PlacedNote,
+  type PlacedScreen,
+  type PlacedTitle,
+} from "./arrange";
 import type { CanvasSlots } from "./canvas-context";
 import { ScreenNode, type ScreenData } from "./ScreenNode";
 import type { Camera } from "./use-camera";
@@ -53,13 +58,32 @@ function TitleNode({ data }: NodeProps<TitleNodeType>) {
   return <h3 className="design-section-title">{data.title}</h3>;
 }
 
+type NoteNodeType = Node<{ text: string }, "note">;
+
+/** Text only, never read as HTML. Focus is how it is selected. */
+function NoteNode({ data }: NodeProps<NoteNodeType>) {
+  return (
+    <div
+      className="design-note"
+      role="note"
+      aria-label={`Note: ${data.text}`}
+      tabIndex={0}
+    >
+      {data.text}
+    </div>
+  );
+}
+
 const SEEN = { pointerEvents: "all" } as const;
-const NODE_TYPES = { screen: ScreenNode, title: TitleNode };
+const NODE_TYPES = { screen: ScreenNode, title: TitleNode, note: NoteNode };
+/** What a press on does not count as a press on the empty desk. */
+const ON_THE_DESK = ".design-note, .design-section-title";
 
 export function CanvasSurface({
   camera,
   screens,
   titles,
+  notes,
   dataOf,
   slots,
   onSpace,
@@ -67,6 +91,7 @@ export function CanvasSurface({
   camera: Camera;
   screens: PlacedScreen[];
   titles: PlacedTitle[];
+  notes: PlacedNote[];
   dataOf: (id: string) => ScreenData;
   slots: CanvasSlots;
   /** Space is held, so a drag moves even over a surface that would take it. */
@@ -164,6 +189,11 @@ export function CanvasSurface({
     const id = target.closest("[data-screen]")?.getAttribute("data-screen");
     if (id) {
       if (id !== here) camera.openScreen(id);
+    } else if (target.closest(ON_THE_DESK)) {
+      // WebKit gives a clicked element no focus.
+      target.closest<HTMLElement>(".design-note")?.focus({
+        preventScroll: true,
+      });
     } else if (here) camera.allScreens();
   };
 
@@ -187,7 +217,7 @@ export function CanvasSurface({
       ? screen.getAttribute("data-screen") === here
         ? ""
         : "screen"
-      : here && !target.closest("[data-float]")
+      : here && !target.closest(`[data-float], ${ON_THE_DESK}`)
         ? "out"
         : "";
   };
@@ -202,28 +232,38 @@ export function CanvasSurface({
   if (sized !== z && (!moving || z > sized * RESIZE || z * RESIZE < sized))
     setSized(z);
 
-  const nodes: (Node<ScreenData, "screen"> | TitleNodeType)[] = view
-    ? [
-        ...titles.map((title) => ({
-          id: `title:${title.id}`,
-          type: "title" as const,
-          position: { x: title.x, y: title.y },
-          width: 1,
-          height: 1,
-          data: { title: title.title },
-        })),
-        ...screens.map((screen) => ({
-          id: screen.id,
-          type: "screen" as const,
-          position: { x: screen.x, y: screen.y },
-          width: screen.width,
-          height: screen.height,
-          data: dataOf(screen.id),
-          // Nodes that neither drag nor select would let the pointer through.
-          style: SEEN,
-        })),
-      ]
-    : [];
+  const nodes: (Node<ScreenData, "screen"> | TitleNodeType | NoteNodeType)[] =
+    view
+      ? [
+          ...titles.map((title) => ({
+            id: `title:${title.id}`,
+            type: "title" as const,
+            position: { x: title.x, y: title.y },
+            width: 1,
+            height: 1,
+            data: { title: title.title },
+          })),
+          ...screens.map((screen) => ({
+            id: screen.id,
+            type: "screen" as const,
+            position: { x: screen.x, y: screen.y },
+            width: screen.width,
+            height: screen.height,
+            data: dataOf(screen.id),
+            // Nodes that neither drag nor select would let the pointer through.
+            style: SEEN,
+          })),
+          ...notes.map((note) => ({
+            id: `note:${note.id}`,
+            type: "note" as const,
+            position: { x: note.x, y: note.y },
+            width: note.width,
+            height: note.height,
+            data: { text: note.text },
+            style: SEEN,
+          })),
+        ]
+      : [];
 
   return (
     <div

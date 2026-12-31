@@ -170,6 +170,7 @@ fn the_design_guides_own_example_and_commands_make_a_design_that_passes_the_chec
         );
         let printed: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
         assert_eq!(printed.get("design_problem"), None, "{args:?}");
+        assert_eq!(printed.get("design_left_out"), None, "{args:?}");
         if verb == "check" {
             assert_eq!(printed["complete"], true);
             assert_eq!(printed["missing"], serde_json::json!([]));
@@ -224,6 +225,60 @@ fn a_list_of_screens_that_cannot_be_used_is_named_as_the_design_guide_says() {
     ))
     .unwrap();
     assert!(saved["design_problem"].is_string(), "{saved}");
+}
+
+#[test]
+fn every_entry_left_out_of_a_design_is_named_after_a_save_and_by_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    assert!(guide(root).contains("`design_left_out`"));
+    std::fs::write(root.join("pay.html"), "<!doctype html><p>Pay</p>").unwrap();
+    std::fs::write(
+        root.join("ticketd-design.json"),
+        r#"{"screens":[
+  {"id":"pay","title":"Payment","size":{"width":390,"height":844},"file":"pay.html"},
+  {"id":"done","title":"Done","size":{"width":390,"height":844},"file":"done.html"}
+],"notes":[{"id":"n","text":""}]}"#,
+    )
+    .unwrap();
+    let saved: Value = serde_json::from_str(&run(
+        root,
+        &[
+            "artifact",
+            "save",
+            "--title",
+            "Checkout",
+            "--type",
+            "design",
+            "--member",
+            "list=ticketd-design.json",
+            "--member",
+            "page=pay.html",
+            "--primary",
+            "pay.html",
+        ],
+    ))
+    .unwrap();
+    let checked: Value = serde_json::from_str(&run(
+        root,
+        &["artifact", "check", saved["id"].as_str().unwrap()],
+    ))
+    .unwrap();
+    assert_eq!(checked["complete"], true);
+    for printed in [saved, checked] {
+        let named: Vec<_> = printed["design_left_out"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|each| {
+                (
+                    each["entry"].as_str().unwrap(),
+                    each["line"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(named, [("done", 3), ("n", 4)], "{printed}");
+    }
 }
 
 #[test]

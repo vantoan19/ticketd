@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { PlacedScreen, PlacedTitle, Rect } from "./arrange";
+import type { PlacedNote, PlacedScreen, PlacedTitle, Rect } from "./arrange";
 import {
   between,
   fitAll,
@@ -58,6 +58,9 @@ export function useCamera(
   start: string | null,
   /** The room a panel at the right takes while everything is shown. */
   panel: number,
+  notes: PlacedNote[] = [],
+  /** A change of page starts the view anew. */
+  page = "",
 ) {
   const measured = size.width > 0 && size.height > 0;
   const [spot, setSpot] = useState<Spot | null>(null);
@@ -67,9 +70,9 @@ export function useCamera(
   const from = useRef<View | null>(null);
   const fitted = useRef(true);
   const flight = useRef(0);
-  const scene = useRef({ screens, titles, size, panel });
+  const scene = useRef({ screens, titles, size, panel, notes });
   useLayoutEffect(() => {
-    scene.current = { screens, titles, size, panel };
+    scene.current = { screens, titles, size, panel, notes };
   });
 
   const put = useCallback((view: View, here: string | null) => {
@@ -119,10 +122,10 @@ export function useCamera(
   );
   const fit = useCallback(
     (glide = true) => {
-      const { screens, titles, size, panel } = scene.current;
+      const { screens, titles, size, panel, notes } = scene.current;
       from.current = null;
       fitted.current = true;
-      fly(fitAll(screens, titles, size, panel), null, glide);
+      fly(fitAll(screens, titles, size, panel, notes), null, glide);
     },
     [fly],
   );
@@ -178,12 +181,15 @@ export function useCamera(
 
   // The first view, and what you look at staying in sight when the room changes.
   const sized = useRef("");
+  const shownPage = useRef(page);
   const laid = screens.map((each) => each.id).join("\n");
   useLayoutEffect(() => {
     if (!measured) return;
     const key = `${size.width}x${size.height}`;
     const now = current.current;
-    if (!now) {
+    if (!now || shownPage.current !== page) {
+      shownPage.current = page;
+      from.current = null;
       sized.current = key;
       const known = start && scene.current.screens.some((s) => s.id === start);
       if (known) openScreen(start, false);
@@ -200,6 +206,7 @@ export function useCamera(
     size.height,
     panel,
     laid,
+    page,
     start,
     openScreen,
     fit,

@@ -3,11 +3,11 @@ use std::{io::Write, path::PathBuf};
 use clap::{Args, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    Artifact, ArtifactEdit, ArtifactGroupingPlan, ArtifactLibraryQuery, ArtifactLibraryView,
-    ArtifactLookup, ArtifactPlanLink, ArtifactProject, ArtifactProposal, ArtifactReference,
-    ArtifactReview, ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource,
-    ArtifactStart, ArtifactSuggestionScope, ArtifactTicketLink, ArtifactType, GroupStatus,
-    NewArtifact, NewArtifactMember, Workspace,
+    Artifact, ArtifactDesignStatus, ArtifactEdit, ArtifactGroupingPlan, ArtifactLibraryQuery,
+    ArtifactLibraryView, ArtifactLookup, ArtifactPlanLink, ArtifactProject, ArtifactProposal,
+    ArtifactReference, ArtifactReview, ArtifactRevision, ArtifactSave, ArtifactSaveStatus,
+    ArtifactSource, ArtifactStart, ArtifactSuggestionScope, ArtifactTicketLink, ArtifactType,
+    GroupStatus, NewArtifact, NewArtifactMember, Workspace,
 };
 
 pub(crate) type Failure = Box<dyn std::error::Error>;
@@ -582,17 +582,24 @@ fn changed_set(
     Ok(members)
 }
 
-/// A saved version's JSON. A Design whose list of destinations cannot be used says why.
+/// A version's JSON. A Design says why its list of destinations cannot be used, or
+/// what of it is not used.
 fn saved(
     workspace: &Workspace,
     artifact: &Artifact,
     value: &impl Serialize,
 ) -> Result<String, Failure> {
-    let Some(problem) = workspace.artifact_design_problem(artifact) else {
-        return Ok(serde_json::to_string(value)?);
+    let (key, said) = match workspace.artifact_design_check(artifact) {
+        ArtifactDesignStatus::Invalid { problem } => ("design_problem", problem.into()),
+        ArtifactDesignStatus::Ready { design } if !design.omitted.is_empty() => {
+            ("design_left_out", serde_json::to_value(design.omitted)?)
+        }
+        ArtifactDesignStatus::None | ArtifactDesignStatus::Ready { .. } => {
+            return Ok(serde_json::to_string(value)?);
+        }
     };
     let mut value = serde_json::to_value(value)?;
-    value["design_problem"] = problem.into();
+    value[key] = said;
     Ok(value.to_string())
 }
 
@@ -755,7 +762,9 @@ pub fn run(
             agent.as_deref(),
         )?)?,
         ArtifactCommand::Check { id, version } => {
-            serde_json::to_string(&workspace.artifact_availability(&id, version.as_deref())?)?
+            let availability = workspace.artifact_availability(&id, version.as_deref())?;
+            let artifact = workspace.artifact(&id, version.as_deref())?;
+            saved(workspace, &artifact, &availability)?
         }
         ArtifactCommand::Edit {
             id,

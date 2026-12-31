@@ -34,11 +34,19 @@ export function ArtifactStage(
 ) {
   const { view, entry, onBack } = props;
   const files = useContext(MissingFilesContext);
-  const missing = missingIn(view);
-  // Removed is final: nothing of the Design is drawn, and nothing offers a retry.
+  const design = view.artifact_type === "design";
+  // Removed is final, so nothing offers a retry for it.
+  const missing = missingIn(view).filter((file) => !(design && file.removed));
+  // A Design keeps its canvas while its list of screens is there to say which
+  // screens are gone. A version that cleanup released cannot be previewed, and
+  // without the list nothing of it is drawn.
   if (
-    view.artifact_type === "design" &&
-    view.files.some((file) => file.removed)
+    design &&
+    view.files.some((file) => file.removed) &&
+    (files?.removed ||
+      !view.files.some(
+        (file) => file.name === "ticketd-design.json" && !file.removed,
+      ))
   )
     return <RemovedArtifact title={view.title} onBack={onBack} />;
   // A Design shows the screens it has; any other type is its primary File.
@@ -50,7 +58,10 @@ export function ArtifactStage(
   // A link to another place in the same version opens the viewer anew, as do the
   // Files it lacked once they are here.
   const place = entry ? JSON.stringify(entry) : "";
-  const lacking = missing.map((file) => file.name).join("/");
+  // A removal also opens it anew: its list then names the screens it lost.
+  const lacking = missingIn(view)
+    .map((file) => file.name)
+    .join("/");
   return (
     <>
       {files && missing.length > 0 && (

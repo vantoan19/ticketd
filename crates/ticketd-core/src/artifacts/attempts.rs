@@ -1142,7 +1142,7 @@ impl Workspace {
                         "{ARTIFACT_DESIGN_MEMBER} is larger than 256 KiB"
                     )));
                 }
-                Some(design::parse(&bytes, None)?)
+                Some(design::parse(&bytes, None, &Default::default())?)
             }
             (None, ArtifactType::Design) => Some(self.base_design(base.as_ref())?),
             (Some(_), _) => return Err(invalid("only a Design declares screens")),
@@ -1252,7 +1252,7 @@ impl Workspace {
         self.open_member(member)?
             .take(design::MANIFEST_BYTES)
             .read_to_end(&mut bytes)?;
-        design::parse(&bytes, None)
+        design::parse(&bytes, None, &Default::default())
     }
 
     /// Hand over one screen, or the newest complete set of another type. Repeating it
