@@ -23,6 +23,24 @@ const LISTED: usize = 20;
 const QUIET: Duration = Duration::from_millis(200);
 const LONGEST: Duration = Duration::from_millis(1500);
 
+/// Returns when nothing changed for `quiet`, or after `longest`. With `since`, an earlier answer, it waits
+/// for a change first, for `still` at most. The answer names the document and counts its changes.
+const SETTLE: &str = "(since, still, quiet, longest) => new Promise((done) => {
+    const all = {subtree: true, childList: true, attributes: true, characterData: true};
+    if (globalThis.ticketdChanges === undefined) {
+        globalThis.ticketdChanges = 0;
+        new MutationObserver(() => ticketdChanges++).observe(document, all);
+    }
+    const now = () => `${performance.timeOrigin} ${ticketdChanges}`;
+    let next, latest;
+    const end = () => { watcher.disconnect(); clearTimeout(next); clearTimeout(latest); done(now()); };
+    const rest = (time) => { clearTimeout(next); next = setTimeout(end, time); };
+    const moves = () => { latest ??= setTimeout(end, longest); rest(quiet); };
+    const watcher = new MutationObserver(moves);
+    watcher.observe(document, all);
+    if (now() === since) rest(still); else moves();
+})";
+
 /// What a hung page may cost beyond that.
 const HUNG: Duration = Duration::from_secs(4);
 
@@ -294,7 +312,8 @@ impl Page {
     }
 
     /// Returns when the page has been quiet for a moment. A page that never rests is not waited for.
-    pub(crate) async fn settle(&self) {
+    /// With the answer of an earlier call, a page that didn't change since is given up to `still` for it.
+    pub(crate) async fn settle(&self, since: Option<&str>, still: Duration) -> Option<String> {
         let quiet = async {
             let session = self.session()?;
             let tree = self.call(&session, "Page.getFrameTree", json!({})).await?;
@@ -306,27 +325,27 @@ impl Page {
                 )
                 .await?;
             let script = format!(
-                "new Promise((done) => {{
-                    let quiet;
-                    const watcher = new MutationObserver(() => again());
-                    const end = () => {{ watcher.disconnect(); clearTimeout(quiet); done(); }};
-                    const again = () => {{ clearTimeout(quiet); quiet = setTimeout(end, {}); }};
-                    watcher.observe(document, {{subtree: true, childList: true, attributes: true, characterData: true}});
-                    setTimeout(end, {});
-                    again();
-                }})",
+                "({SETTLE})({}, {}, {}, {})",
+                json!(since),
+                still.as_millis(),
                 QUIET.as_millis(),
                 LONGEST.as_millis(),
             );
             self.call(
                 &session,
                 "Runtime.evaluate",
-                json!({"contextId": world["executionContextId"], "expression": script, "awaitPromise": true}),
+                json!({
+                    "contextId": world["executionContextId"],
+                    "expression": script,
+                    "awaitPromise": true,
+                    "returnByValue": true,
+                }),
             )
             .await
         };
         // A page that was replaced meanwhile ends the wait too, and the look that follows shows it.
-        let _ = tokio::time::timeout(LONGEST + HUNG, quiet).await;
+        let settled = tokio::time::timeout(still + LONGEST + HUNG, quiet).await;
+        Some(settled.ok()?.ok()?["result"]["value"].as_str()?.to_owned())
     }
 
     /// Every secret on the page now. An error means that some part could not be looked at.

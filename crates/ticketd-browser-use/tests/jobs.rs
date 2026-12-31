@@ -66,6 +66,10 @@ const RESET: &str = r##"<!doctype html><title>Reset</title><h1>Reset</h1>
 const ALERTS: &str = r#"<!doctype html><title>Alerts</title>
 <script>for (let i = 0; i < 30; i++) alert("Notice " + i);</script><p>Done</p>"#;
 
+/// After a while its field holds something else. A page doesn't tell of that.
+const TYPED: &str = r#"<!doctype html><title>Typed</title><input aria-label="Name" value="Oak">
+<script>setTimeout(() => { document.querySelector("input").value = "Birch"; }, 3000);</script>"#;
+
 const SLOW: &str = "<!doctype html><title>Slow</title><p>Too late</p>";
 
 /// Its title changes without a navigation, which Chromium tells nobody.
@@ -112,6 +116,7 @@ impl Site {
                         "/issues/42" => ("200 OK", "text/html", ISSUE),
                         "/asking" => ("200 OK", "text/html", ASKING),
                         "/touch" => ("200 OK", "text/html", TOUCH),
+                        "/typed" => ("200 OK", "text/html", TYPED),
                         "/slow" => ("200 OK", "text/html", SLOW),
                         "/unfinished" => ("200 OK", "text/html", UNFINISHED),
                         "/worker" => ("200 OK", "text/html", WORKER),
@@ -491,6 +496,23 @@ async fn a_page_that_never_finishes_loading_is_read_anyway() {
     assert!(next.text.contains("heading \"Issue 42\""));
     assert!(!next.text.contains("still loading"));
     assert_eq!(desk.stages(), [Stage::Open]);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wait_finds_a_change_that_the_page_does_not_tell_of() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/typed")).await;
+    let wait = BrowserAction::Wait {
+        expect: Some("Birch".to_owned()),
+        seconds: 30,
+    };
+    let started = Instant::now();
+    assert_eq!(desk.ask(&agent, wait).await.code, None);
+    // At a look in between, not at the last one.
+    assert!(started.elapsed() < Duration::from_secs(25));
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 

@@ -32,9 +32,13 @@ use crate::{
 /// How long a third browser waits for a place.
 const QUEUE: Duration = Duration::from_secs(30);
 
-/// Loading a page, and any other step.
+/// Loading a page or reading it, which can take a busy computer long, and any other step.
 const LOADING: Duration = Duration::from_secs(25);
 const STEP: Duration = Duration::from_secs(10);
+
+/// A look starts a program, so a page that didn't change is looked at only this often. A typed text, a frame
+/// or a style changes without a word.
+const LOOK_ANYWAY: Duration = Duration::from_secs(2);
 
 /// How often a watched browser is asked whether it still answers, and how long it may take.
 const ASK_AGAIN: Duration = Duration::from_secs(2);
@@ -1168,7 +1172,7 @@ impl Room {
         }
         // A page that is still loading has had its time.
         if !slow {
-            self.page.settle().await;
+            self.page.settle(None, Duration::ZERO).await;
         }
         let look = self.look(job, permit).await?;
         let build = self.contract.as_ref().map_or_else(
@@ -1230,8 +1234,11 @@ impl Room {
         let until = Instant::now() + Duration::from_secs(seconds.into());
         // What the agent knows. The looks in between are not told.
         let before = self.look.clone();
+        let mut settled = None;
         loop {
-            self.page.settle().await;
+            let left = until.saturating_duration_since(Instant::now());
+            let still = LOOK_ANYWAY.min(left);
+            settled = self.page.settle(settled.as_deref(), still).await;
             let look = match self.look(job, permit).await {
                 Err(refused) if refused.code == "loading" && Instant::now() < until => continue,
                 look => look?,
@@ -1270,12 +1277,12 @@ impl Room {
         // Before and after: a code can be typed, sent and cleared while the driver reads.
         let earlier = self.page.protected().await;
         let step = vec!["snapshot".to_owned()];
-        let mut replies = self.drive(job, permit, from_ref(&step), STEP).await?;
+        let mut replies = self.drive(job, permit, from_ref(&step), LOADING).await?;
         // Reading changes nothing, so a driver that lost its answer or its way is replaced, once.
         let read_nothing = !replies.first().is_some_and(|reply| reply.success);
         if read_nothing && !self.driver.as_ref().is_some_and(|it| it.0.navigating()) {
             self.replace_driver(job).await;
-            replies = self.drive(job, permit, &[step], STEP).await?;
+            replies = self.drive(job, permit, &[step], LOADING).await?;
         }
         let later = self.page.protected().await;
         let reply = replies.first().filter(|reply| reply.success);
