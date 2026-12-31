@@ -61,11 +61,16 @@ export function useChanges({
   old: boolean;
 }): Changes | null {
   const key = `${artifactId}/${versionId}`;
-  const [read, setRead] = useState<{ key: string; value: DesignChanges | null }>();
+  const [read, setRead] = useState<{
+    key: string;
+    value: DesignChanges | null;
+  }>();
   const [closed, setClosed] = useState<string>();
   const hidden = closed === versionId || isHidden(versionId);
+  // Nothing is asked about a version whose list of screens cannot be used.
+  const listed = !!design;
   useEffect(() => {
-    if (looksBack || hidden) return;
+    if (looksBack || hidden || !listed) return;
     let wanted = true;
     artifactDesign.changes(artifactId, versionId).then(
       (value) => wanted && setRead({ key, value }),
@@ -75,7 +80,7 @@ export function useChanges({
     return () => {
       wanted = false;
     };
-  }, [artifactId, versionId, key, looksBack, hidden]);
+  }, [artifactId, versionId, key, looksBack, hidden, listed]);
   const found = read?.key === key ? read.value : null;
   // The person's own saves are no news to them.
   const changes = !looksBack && !hidden && found?.by ? found : null;

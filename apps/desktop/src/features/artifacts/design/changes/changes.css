@@ -35,10 +35,10 @@
   position: absolute;
   z-index: 1;
   border: calc(1px * var(--k)) solid var(--status-unread);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--status-unread) 8%, transparent);
   pointer-events: none;
-  animation: design-change-in 240ms var(--ease-out);
+  animation: design-change-in var(--dur-4) var(--ease-out);
 }
 @keyframes design-change-in {
   from {

@@ -2,9 +2,7 @@
 import type { Changes } from "./context";
 
 const named = (titles: string[]) =>
-  titles.length > 2
-    ? `${titles.length} screens`
-    : titles.join(" and ");
+  titles.length > 2 ? `${titles.length} screens` : titles.join(" and ");
 
 export function changeWords({ changes, different, compared, unsure }: Changes) {
   const version = `v${changes.base_number}`;
@@ -26,7 +24,11 @@ export function changeWords({ changes, different, compared, unsure }: Changes) {
       ? `Nothing looks different from ${version}`
       : "";
   if (changes.note)
-    return [changes.note, removed.length && `Removed ${named(removed)}`, nothing]
+    return [
+      changes.note,
+      removed.length && `Removed ${named(removed)}`,
+      nothing,
+    ]
       .filter(Boolean)
       .join(" · ");
   if (parts.length) return sentence(parts.join(", "));

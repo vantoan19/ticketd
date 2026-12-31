@@ -316,7 +316,9 @@ export function useHtmlPreviewBridge(
     null,
   );
   const lastParts = useRef(0);
-  const pendingParts = useRef<{ token: string; requestId: number } | null>(null);
+  const pendingParts = useRef<{ token: string; requestId: number } | null>(
+    null,
+  );
   const lastPlaceShown = useRef(0);
   const pendingShow = useRef<{ token: string; requestId: number } | null>(null);
   const lastLocationCheck = useRef(0);

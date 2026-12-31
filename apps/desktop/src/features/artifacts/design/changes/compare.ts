@@ -12,10 +12,7 @@ const signature = (part: HtmlPreviewPart) =>
  * The outermost parts of `after` that `before` did not have with the same tag, words
  * and look. A part that only holds old ones is looked into, not named itself.
  */
-export function newParts(
-  before: HtmlPreviewPart[],
-  after: HtmlPreviewPart[],
-) {
+export function newParts(before: HtmlPreviewPart[], after: HtmlPreviewPart[]) {
   const seen = new Set(before.map(signature));
   const children = after.map((): number[] => []);
   const roots: number[] = [];
@@ -25,14 +22,17 @@ export function newParts(
   const holdsOld = after.map(() => false);
   for (let at = after.length - 1; at >= 0; at--) {
     const { parent, words } = after[at]!;
-    if (parent >= 0 && (holdsOld[at] || (words && seen.has(signature(after[at]!)))))
+    if (
+      parent >= 0 &&
+      (holdsOld[at] || (words && seen.has(signature(after[at]!))))
+    )
       holdsOld[parent] = true;
   }
   const found: HtmlPreviewPart[] = [];
   const walk = (at: number) => {
     const part = after[at]!;
-    if (seen.has(signature(part))) return;
-    if (holdsOld[at]) children[at]!.forEach(walk);
+    // What is inside an old part can still look different than before.
+    if (seen.has(signature(part)) || holdsOld[at]) children[at]!.forEach(walk);
     else found.push(part);
   };
   roots.forEach(walk);

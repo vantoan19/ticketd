@@ -20,10 +20,7 @@ export function BroughtLine({
   onPoint?: (resting: boolean) => void;
 }) {
   return (
-    <FieldLine
-      mark={<HarnessMark harness={by} name={by} />}
-      actions={actions}
-    >
+    <FieldLine mark={<HarnessMark harness={by} name={by} />} actions={actions}>
       <span
         onPointerEnter={onPoint && (() => onPoint(true))}
         onPointerLeave={onPoint && (() => onPoint(false))}
