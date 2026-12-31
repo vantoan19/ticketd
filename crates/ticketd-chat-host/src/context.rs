@@ -10,18 +10,33 @@ use ticketd_core::{ChatBoard, ChatLinkKind, ChatLinkedRecord, Error, Instruction
 
 use crate::cli::CliStatus;
 
-/// The current linked records and available instructions for one Chat.
-pub fn for_chat(workspace: &Workspace, chat_id: &str, cli: &CliStatus) -> Result<String, Error> {
+/// What an agent reads about its browser.
+const BROWSER_HINT: &str = "For a website interaction, a rendered defect or a layout check you have \
+    your own temporary browser. Run `ticketd skills get browser-use` first. A test, an API or a project \
+    command is better for anything it can answer, and for preparing data.";
+
+/// The current linked records and available instructions for one Chat. `browser` says that
+/// Browser Use is available and on.
+pub fn for_chat(
+    workspace: &Workspace,
+    chat_id: &str,
+    cli: &CliStatus,
+    browser: bool,
+) -> Result<String, Error> {
     workspace.read(|workspace| {
         let chat = workspace.chat(chat_id)?;
         if cli.path.is_none() || cli.version.is_none() || cli.problem().is_some() {
-            return Ok(context(cli, &chat.harness, &[], &[], None));
+            return Ok(context(cli, &chat.harness, &[], &[], None, false));
         }
+        // Only a Turn that a person started gets a browser.
+        let browser = browser
+            && workspace.automation_chat_run_id(chat_id)?.is_none()
+            && workspace.advice_lead_chat(chat_id)?.is_none();
         let records = workspace.chat_linked_records_for(&chat)?;
         let project = workspace.resolve_chat_project_for(&chat)?;
         let project_id = project.as_ref().map(|project| project.id.as_str());
         let topics = workspace.effective_instruction_topics(project_id)?;
-        let mut text = context(cli, &chat.harness, &records, &topics, project_id);
+        let mut text = context(cli, &chat.harness, &records, &topics, project_id, browser);
         if let Some(board) = workspace.chat_board(chat_id)? {
             append_board(&mut text, &board);
         }
@@ -32,7 +47,7 @@ pub fn for_chat(workspace: &Workspace, chat_id: &str, cli: &CliStatus) -> Result
 /// `harness` is offered as the agent's `--agent` name. That name describes who wrote a
 /// change; it is not the Chat's identity and grants nothing.
 pub fn agent_context(cli: &CliStatus, harness: &str, records: &[ChatLinkedRecord]) -> String {
-    context(cli, harness, records, &[], None)
+    context(cli, harness, records, &[], None, false)
 }
 
 fn context(
@@ -41,6 +56,7 @@ fn context(
     records: &[ChatLinkedRecord],
     topics: &[InstructionTopic],
     project_id: Option<&str>,
+    browser: bool,
 ) -> String {
     let (Some(_), Some(version), None) = (&cli.path, &cli.version, cli.problem()) else {
         let problem = cli
@@ -66,6 +82,10 @@ fn context(
          current topic instructions for tracking work, reporting and updating tickets. Name yourself with \
          `--agent {harness}` on writes that accept it.\n\n"
     );
+    if browser {
+        // Writing to a String cannot fail.
+        let _ = writeln!(text, "{BROWSER_HINT}\n");
+    }
     if records.is_empty() {
         text.push_str("No records are linked to this Chat.\n");
     } else {
@@ -143,4 +163,45 @@ fn append_linked_records(text: &mut String, records: &[ChatLinkedRecord]) {
     text.push_str(
         "\nLinks are context only. Keep working in the current folder and follow its instructions.\n",
     );
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn the_browser_is_offered_only_where_a_person_can_start_a_turn() {
+        assert!(BROWSER_HINT.split_whitespace().count() < 80);
+        let folder = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: folder.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let cli = CliStatus {
+            found: true,
+            on_path: true,
+            path: Some("ticketd".into()),
+            version: Some("0.1.0".into()),
+            version_matches: Some(true),
+            workspace_path: None,
+            workspace_matches: Some(true),
+            app_version: "0.1.0".into(),
+            app_workspace_path: None,
+            suggested_directory: "bin".into(),
+        };
+        let text = |browser| for_chat(&workspace, &chat.id, &cli, browser).unwrap();
+        assert!(text(true).contains(BROWSER_HINT));
+        assert!(!text(false).contains("browser"));
+    }
 }

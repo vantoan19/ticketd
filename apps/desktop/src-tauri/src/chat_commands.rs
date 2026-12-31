@@ -71,7 +71,12 @@ fn context_source(app_version: String) -> ContextSource {
             // calls this off the async threads.
             let status = cli::locate(&app_version, Some(&path));
             let workspace = crate::open_workspace()?;
-            context::for_chat(&workspace, chat_id, &status)
+            context::for_chat(
+                &workspace,
+                chat_id,
+                &status,
+                crate::browser_use::is_offered(),
+            )
         };
         context().map(Some).map_err(|error| error.to_string())
     })

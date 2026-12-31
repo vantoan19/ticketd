@@ -4307,9 +4307,14 @@ async fn a_project_no_guide_stays_frozen_when_link_changes_refresh_context() {
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
         Some(Arc::new(move |chat_id| {
             let workspace = context_workspace().map_err(|error| error.to_string())?;
-            ticketd_chat_host::context::for_chat(&workspace, chat_id, &crate::support::ready_cli())
-                .map(Some)
-                .map_err(|error| error.to_string())
+            ticketd_chat_host::context::for_chat(
+                &workspace,
+                chat_id,
+                &crate::support::ready_cli(),
+                false,
+            )
+            .map(Some)
+            .map_err(|error| error.to_string())
         })),
     )
     .unwrap();

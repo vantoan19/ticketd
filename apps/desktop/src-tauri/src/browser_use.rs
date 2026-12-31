@@ -5,7 +5,10 @@ mod sites;
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -28,6 +31,13 @@ use crate::{BridgeFailure, app_channel::AppPart, chat_commands::ChatBridge, chat
 
 const CHANGED: &str = "agent-browsers-changed";
 const SETTINGS_CHANGED: &str = "agent-browser-settings-changed";
+
+/// Whether a Chat's context tells its agent about the browser: there is one here, and it is on.
+static OFFERED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn is_offered() -> bool {
+    OFFERED.load(Ordering::Relaxed)
+}
 
 /// A viewer that draws nothing for this long is gone: the window was reloaded, or it hangs.
 const DRAWN: Duration = Duration::from_secs(5);
@@ -219,15 +229,29 @@ fn is_locked() -> impl Fn() -> bool + Send + Sync + 'static {
     move || watched && locked()
 }
 
-/// Tells the window what the person allows now.
+/// Tells the window and the running Chats what the person allows now.
 fn follow_settings(app: &AppHandle, mut allowed: watch::Receiver<Allowed>) {
     let available = programs().is_some();
+    OFFERED.store(available && allowed.borrow().on, Ordering::Relaxed);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         while allowed.changed().await.is_ok() {
             let settings = AgentBrowserSettings::new(available, &allowed.borrow_and_update());
+            let offered = settings.available && settings.on;
+            let changed = OFFERED.swap(offered, Ordering::Relaxed) != offered;
             if let Err(error) = app.emit_to("main", SETTINGS_CHANGED, settings) {
                 tracing::warn!(%error, "could not show the agent browser settings");
+            }
+            // A running Chat reads its context again for its next Turn.
+            if changed
+                && let Some(chats) = app.try_state::<ChatBridge>()
+                && let Some(host) = chats.chats().started_host()
+            {
+                for chat in host.live().keys() {
+                    if let Err(error) = host.links_changed(chat).await {
+                        tracing::warn!(%error, "could not give a Chat its new context");
+                    }
+                }
             }
         }
     });
