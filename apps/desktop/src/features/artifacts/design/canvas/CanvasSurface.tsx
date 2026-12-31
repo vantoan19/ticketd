@@ -6,6 +6,7 @@
  * zooms and a drag moves you wherever it starts.
  */
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -404,7 +405,11 @@ export function CanvasSurface({
         >
           <Follow watch={watch} />
           {slots.between && (
-            <ViewportPortal>{slots.between(screens)}</ViewportPortal>
+            <ViewportPortal>
+              {slots.between.map((part, index) => (
+                <Fragment key={index}>{part(screens)}</Fragment>
+              ))}
+            </ViewportPortal>
           )}
         </ReactFlow>
       )}

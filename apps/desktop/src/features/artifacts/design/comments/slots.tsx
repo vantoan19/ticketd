@@ -4,6 +4,6 @@ import { FieldSlot } from "./FieldSlot";
 
 /** One object for every Design, so that no screen draws again for it. */
 export const COMMENT_SLOTS: CanvasSlots = {
-  between: (screens) => <BoxLayer screens={screens} />,
+  between: [(screens) => <BoxLayer screens={screens} />],
   bottomCenter: <FieldSlot />,
 };
