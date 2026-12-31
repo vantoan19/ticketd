@@ -1806,8 +1806,8 @@ describe("the Design tool", () => {
   };
   const NAME = "mcp__ticketd_design__ticketd_design";
 
-  /** Calls the tool the session was given, as Claude Code does: over MCP. */
-  async function call(options: Options, input: Record<string, unknown>) {
+  /** Talks to the tool the session was given, as Claude Code does: over MCP. */
+  async function connect(options: Options) {
     const server = options.mcpServers?.ticketd_design;
     if (server?.type !== "sdk") throw new Error("no Design tool");
     const replies = new Map<number, (result: unknown) => void>();
@@ -1820,10 +1820,12 @@ describe("the Design tool", () => {
         }
       },
     };
+    // A server takes one connection for as long as it lives.
     await server.instance.connect(transport);
-    const ask = (id: number, method: string, params: object) =>
+    let id = 0;
+    const ask = (method: string, params: object) =>
       new Promise<unknown>((resolve) => {
-        replies.set(id, resolve);
+        replies.set(++id, resolve);
         transport.onmessage?.({
           jsonrpc: "2.0",
           id,
@@ -1831,15 +1833,19 @@ describe("the Design tool", () => {
           params: { ...params },
         });
       });
-    const listed = (await ask(1, "tools/list", {})) as {
-      tools: Array<{ name: string; _meta?: Record<string, unknown> }>;
+    return {
+      tools: async () =>
+        (await ask("tools/list", {})) as {
+          tools: Array<{ name: string; _meta?: Record<string, unknown> }>;
+        },
+      call: async (input: Record<string, unknown>) => {
+        const result = (await ask("tools/call", {
+          name: "ticketd_design",
+          arguments: input,
+        })) as { isError?: boolean; content: Array<{ text: string }> };
+        return { ...result, text: result.content[0]?.text ?? "" };
+      },
     };
-    const result = (await ask(2, "tools/call", {
-      name: "ticketd_design",
-      arguments: input,
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    await server.instance.close();
-    return { tools: listed.tools, result, text: result.content[0]?.text ?? "" };
   }
 
   /** A folder where `node design …` runs a stand-in for `ticketd design …`. */
@@ -1869,23 +1875,24 @@ process.stdin.on("end", () => {
         cwd: folder,
         design_tool: design,
       });
-      const opened = await call(fake.options, {
+      const tool = await connect(fake.options);
+      const opened = await tool.call({
         arguments: ["open", "a b; echo $HOME"],
         stdin: "from the Agent",
       });
-      expect(opened.result.isError).toBeUndefined();
+      expect(opened.isError).toBeUndefined();
       expect(JSON.parse(opened.text)).toEqual({
         words: ["open", "a b; echo $HOME"],
         input: "from the Agent",
       });
       // Claude Code keeps it loaded instead of waiting for a search.
-      expect(opened.tools).toMatchObject([
+      expect((await tool.tools()).tools).toMatchObject([
         { name: "ticketd_design", _meta: { "anthropic/alwaysLoad": true } },
       ]);
 
       // What the command says when it refuses reaches the Agent word for word.
-      const refused = await call(fake.options, { arguments: ["save", "a"] });
-      expect(refused.result.isError).toBe(true);
+      const refused = await tool.call({ arguments: ["save", "a"] });
+      expect(refused.isError).toBe(true);
       expect(refused.text).toContain(
         "no message of this turn was sent from this Design.",
       );
@@ -1896,13 +1903,14 @@ process.stdin.on("end", () => {
 
   it("runs nothing but the Design commands", async () => {
     const fake = await harness().open(1, { design_tool: design });
+    const tool = await connect(fake.options);
     for (const words of [
       ["show", "T-1"],
       ["design", "open", "a"],
       ["open", "a", "--workspace=/elsewhere"],
     ]) {
-      const refused = await call(fake.options, { arguments: words });
-      expect(refused.result.isError).toBe(true);
+      const refused = await tool.call({ arguments: words });
+      expect(refused.isError).toBe(true);
       expect(refused.text).toContain("ticketd_design tool:");
     }
   });
