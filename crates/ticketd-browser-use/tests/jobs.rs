@@ -903,3 +903,109 @@ async fn a_stop_counts_for_the_turn_that_waited_for_the_page() {
     assert_eq!(again.code, Some("stopped"));
     assert_eq!(desk.left(), 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_third_browser_waits_for_a_place_and_says_until_when() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let other = Site::start().await;
+    desk.allowed.send_modify(|allowed| {
+        allowed.sites.push(AllowedSite {
+            origin: other.origin.clone(),
+            throwaway: false,
+        });
+    });
+    let first = Agent::new("first", 1);
+    let second = Agent::new("second", 1);
+    desk.ask(&first, desk.open("/touch")).await;
+    desk.ask(&second, desk.open("/touch")).await;
+    let open = BrowserAction::Open {
+        address: format!("{}/touch", other.origin),
+        purpose: "Wait for a place".to_owned(),
+        record: None,
+        confirm: false,
+    };
+    // A third one that waits, until `end` ends the wait.
+    let waits = async |chat: &str, end: &dyn Fn(&Agent, Uuid)| {
+        let agent = Agent::new(chat, 1);
+        let wait = desk.ask(&agent, open.clone());
+        let end = async {
+            let view = desk
+                .see(|view| view.chat == chat && view.stage == Stage::Queued)
+                .await;
+            let left = view.closes_at.unwrap() - now();
+            assert!((20_000..=30_000).contains(&left), "{left}");
+            end(&agent, view.id);
+        };
+        let both = async { tokio::join!(wait, end).0 };
+        tokio::time::timeout(Duration::from_secs(10), both)
+            .await
+            .unwrap()
+            .code
+    };
+
+    // Paused too: a Turn that ends gives up its place, there is no page to keep.
+    assert_eq!(
+        waits("over", &|agent, id| {
+            let paused = desk.jobs.control(id, Control::Pause);
+            assert_eq!(
+                futures_util::FutureExt::now_or_never(paused),
+                Some(Ok(None))
+            );
+            agent.turn.send_replace(false);
+        })
+        .await,
+        Some("turn_over")
+    );
+    assert_eq!(
+        waits("stopped", &|_, id| {
+            // Stop takes the access away when first polled. Nobody waits for the rest here.
+            let _ = futures_util::FutureExt::now_or_never(desk.jobs.control(id, Control::Stop));
+        })
+        .await,
+        Some("stopped")
+    );
+    assert_eq!(
+        waits("taken back", &|_, _| {
+            desk.allowed.send_modify(|allowed| {
+                allowed.sites.pop();
+            });
+        })
+        .await,
+        Some("not_allowed")
+    );
+    desk.allowed.send_modify(|allowed| {
+        allowed.sites.push(AllowedSite {
+            origin: other.origin.clone(),
+            throwaway: false,
+        });
+    });
+
+    // None of them keeps its turn in the line: the next one gets the place that is freed.
+    let third = Agent::new("third", 1);
+    let close = async {
+        desk.see(|view| view.chat == "third" && view.stage == Stage::Queued)
+            .await;
+        desk.ask(&first, BrowserAction::Close).await
+    };
+    let (opened, _) = tokio::join!(desk.ask(&third, open.clone()), close);
+    assert_eq!(opened.code, None);
+    let view = desk.see(|view| view.chat == "third").await;
+    assert_eq!((view.stage, view.closes_at), (Stage::Open, None));
+
+    let fourth = Agent::new("fourth", 1);
+    let id = Uuid::new_v4();
+    let began = std::time::Instant::now();
+    let answer = desk.jobs.answer(fourth.clone(), id, open.clone()).await;
+    assert_eq!(answer.code, Some("no_place"));
+    assert!(began.elapsed() >= Duration::from_secs(30));
+    let again = desk.ask(&fourth, BrowserAction::Result { id }).await;
+    assert_eq!(again, answer);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+/// The time as the window knows it.
+fn now() -> i64 {
+    let since = std::time::UNIX_EPOCH.elapsed().unwrap();
+    since.as_millis().try_into().unwrap()
+}

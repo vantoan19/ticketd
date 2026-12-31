@@ -32,7 +32,8 @@ returning: boolean,
  */
 number: number,
 /**
- * When it closes by itself, in milliseconds since 1970. Only while the person holds it.
+ * When it closes by itself, in milliseconds since 1970. Only while the person holds it, and while it is
+ * queued: then this is when it gives up.
  */
 closes_at: number | null, question: AgentBrowserQuestion | null,
 /**

@@ -84,6 +84,8 @@ pub(crate) struct Job {
     throwaway: bool,
     for_task: bool,
     record: Option<String>,
+    /// When it stops waiting for a place.
+    waits_until: Instant,
     inner: Arc<Inner>,
     state: Mutex<State>,
     now: watch::Sender<Now>,
@@ -175,6 +177,7 @@ impl Job {
     pub(crate) fn start(inner: Arc<Inner>, permit: Permit, task: Task) -> Arc<Self> {
         let (requests, waiting) = mpsc::channel(WAITING);
         let holding = Holding::new(Instant::now());
+        let waits_until = Instant::now() + QUEUE;
         let who = permit.who.clone();
         let job = Arc::new(Self {
             id: Uuid::new_v4(),
@@ -182,6 +185,7 @@ impl Job {
             throwaway: task.throwaway,
             for_task: task.for_task,
             record: task.record.clone(),
+            waits_until,
             now: watch::Sender::new(Now {
                 ended: None,
                 holder: holding.holder(),
@@ -207,7 +211,7 @@ impl Job {
                     holder: holding.holder(),
                     returning: false,
                     number: holding.number(),
-                    closes_at: None,
+                    closes_at: in_milliseconds(waits_until),
                     question: None,
                     live: false,
                 },
@@ -242,9 +246,12 @@ impl Job {
         view.holder = holding.holder();
         view.returning = holding.is_returning();
         view.number = holding.number();
-        view.closes_at = (view.holder != Holder::Agent)
-            .then(|| in_milliseconds(holding.closes_at()))
-            .flatten();
+        // While it is queued, this stays the end of the wait.
+        if view.stage != Stage::Queued {
+            view.closes_at = (view.holder != Holder::Agent)
+                .then(|| in_milliseconds(holding.closes_at()))
+                .flatten();
+        }
         self.now.send_if_modified(|now| {
             now.holder = holding.holder();
             std::mem::replace(&mut now.number, holding.number()) != holding.number()
@@ -328,7 +335,8 @@ impl Job {
             let mut state = job.state();
             // A later Turn may have it by now.
             if state.permit.who.turn == permit.who.turn {
-                if state.holding.turn_ended() {
+                // Only a page outlives its Turn. A wait for a place doesn't.
+                if state.holding.turn_ended() && state.ways.is_some() {
                     job.show(&mut state);
                 } else {
                     job.cut_with(&mut state, Ended::TurnOver);
@@ -568,7 +576,10 @@ impl Job {
         let place = tokio::select! {
             biased;
             () = self.over() => return Err(self.why().told()),
-            place = tokio::time::timeout(QUEUE, Arc::clone(&self.inner.places).acquire_owned()) => place,
+            place = tokio::time::timeout_at(
+                self.waits_until.into(),
+                Arc::clone(&self.inner.places).acquire_owned(),
+            ) => place,
         };
         let Ok(Ok(place)) = place else {
             return Err(Refused::new(

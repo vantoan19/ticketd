@@ -355,7 +355,8 @@ pub struct BrowserView {
     /// Goes with every input, so that a late one is noticed.
     #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
     pub number: u64,
-    /// When it closes by itself, in milliseconds since 1970. Only while the person holds it.
+    /// When it closes by itself, in milliseconds since 1970. Only while the person holds it, and while it is
+    /// queued: then this is when it gives up.
     #[cfg_attr(feature = "desktop-bindings", ts(type = "number | null"))]
     pub closes_at: Option<i64>,
     pub question: Option<PageQuestion>,
