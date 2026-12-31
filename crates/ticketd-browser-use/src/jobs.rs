@@ -96,9 +96,7 @@ pub enum Verdict {
         pictures: bool,
     },
     /// The site is allowed on this computer from now on. It is in [`Setup::allowed`] by now.
-    Always {
-        pictures: bool,
-    },
+    Always,
     No,
 }
 
@@ -771,7 +769,7 @@ impl Registry {
     fn has_yes(&self, owner: &Owner, turn: u64, site: &Site) -> bool {
         self.asked.get(owner).is_some_and(|asked| {
             let yes = |(known, cell): &(Site, Arc<OnceCell<Verdict>>)| {
-                known == site && cell.get() == Some(&Verdict::ThisTask)
+                known == site && matches!(cell.get(), Some(Verdict::ThisTask { .. }))
             };
             asked.turn == turn && asked.sites.iter().any(yes)
         })

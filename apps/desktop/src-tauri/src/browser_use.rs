@@ -123,7 +123,7 @@ impl Asker for InTurn {
                         "The person allowed the site, but ticketd could not save that, so nothing was opened. Tell them.",
                     )
                 })?;
-                Verdict::Always { pictures }
+                Verdict::Always
             }
         })
     }

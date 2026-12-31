@@ -1350,6 +1350,7 @@ impl Room {
             None => None,
             Some(part) => Some(self.boxed(job, permit, part).await?),
         };
+        self.page.refresh().await;
         let mut steady = None;
         for _ in 0..3 {
             let view = within(self.page.view()).await.ok_or_else(held_back)?;
@@ -1405,6 +1406,8 @@ impl Room {
             }
         }
         let (shot, of, cut, places) = steady.ok_or_else(held_back)?;
+        // Of the page in the picture, not of one that comes while it is being written.
+        let Seen { address, title, .. } = self.page.seen().borrow().clone();
         let (png, width, height) =
             finish(&shot, of, scale.into(), &places.areas, cut).map_err(|_| held_back())?;
         let number = self.taken + 1;
@@ -1435,8 +1438,6 @@ impl Room {
         if let Some(old) = number.checked_sub(KEPT_PICTURES) {
             let _ = std::fs::remove_file(folder.join(format!("{old}.png")));
         }
-        self.page.refresh().await;
-        let Seen { address, title, .. } = self.page.seen().borrow().clone();
         let what = match &control {
             None => "the visible part of the page".to_owned(),
             Some((name, _)) => name.clone(),

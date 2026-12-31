@@ -1096,7 +1096,7 @@ async fn always_needs_the_site_among_the_allowed_and_off_closes_one_task() {
     let desk = Desk::new(Some(programs)).await;
     desk.disallow();
     // A yes for always that was not saved opens nothing.
-    let agent = Agent::new("chat", 1).will_hear(Verdict::Always { pictures: false });
+    let agent = Agent::new("chat", 1).will_hear(Verdict::Always);
     let unsaved = desk.ask(&agent, desk.open("/issues/42")).await;
     assert_eq!(unsaved.code, Some("not_allowed"));
     let agent = Agent::new("chat", 2).will_hear(Verdict::ThisTask { pictures: false });
@@ -1427,7 +1427,7 @@ async fn a_yes_after_the_command_heard_asked_opens_nothing_and_is_kept() {
     assert_eq!(waited.code, Some("asked"));
     agent
         .answers
-        .send_modify(|answers| answers.push(Verdict::ThisTask));
+        .send_modify(|answers| answers.push(Verdict::ThisTask { pictures: false }));
     let read = desk.ask(&agent, BrowserAction::Result { id }).await;
     assert_eq!(read.code, Some("allowed"));
     assert!(read.text.contains("Open the page again"));
@@ -1499,7 +1499,7 @@ async fn a_yes_for_one_task_does_not_survive_off_and_on() {
     let programs = no_browser();
     let desk = Desk::new(Some(programs.path().to_owned())).await;
     desk.disallow();
-    let agent = Agent::new("chat", 1).will_hear(Verdict::ThisTask);
+    let agent = Agent::new("chat", 1).will_hear(Verdict::ThisTask { pictures: false });
     let allowed = desk.allowed.clone();
     // After the yes and before the browser opens.
     *agent.after_answer.lock().unwrap() = Some(Box::new(move || {
