@@ -189,5 +189,5 @@ test("A Design whose File was removed says so beside the Chat, with no way back 
   await screen.findByText("This File was removed");
   expect(
     screen.queryByRole("button", { name: "Back to Artifacts" }),
-  ).not.toBeInTheDocument();
+  ).toBeNull();
 });

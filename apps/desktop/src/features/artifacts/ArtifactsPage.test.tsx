@@ -328,11 +328,9 @@ test("a Design whose File was removed says so on its page and leads back to Arti
   );
   await screen.findByText("This File was removed");
   screen.getByText("Checkout can no longer show its screens or pictures.");
-  expect(
-    screen.queryByRole("button", { name: /Retry/ }),
-  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Back to Artifacts" }));
   await waitFor(() =>
-    expect(screen.queryByText("This File was removed")).not.toBeInTheDocument(),
+    expect(screen.queryByText("This File was removed")).toBeNull(),
   );
 });
