@@ -3,6 +3,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
+    slice::from_ref,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -172,6 +173,8 @@ struct Room {
     secrets: BTreeSet<String>,
     /// How many blocked requests the agent has heard of.
     blocked: usize,
+    /// The number of the holding that `blocked` and the page's questions are counted for.
+    counted: u64,
     _place: OwnedSemaphorePermit,
 }
 
@@ -679,6 +682,7 @@ impl Job {
             numbers: Numbers::default(),
             secrets: BTreeSet::new(),
             blocked: 0,
+            counted: 0,
             _place: place,
         };
         let open = {
@@ -1059,8 +1063,11 @@ impl Room {
         job.end_old_driver(self, number).await;
         if self.driver.is_none() {
             // The first step after a hold. What the page asked and tried before it was the person's.
-            self.page.answered();
-            self.blocked = self.proxy.report().borrow().refused.len();
+            if self.counted != number {
+                self.counted = number;
+                self.page.answered();
+                self.blocked = self.proxy.report().borrow().refused.len();
+            }
             let gate = Gate::new(self.browser.line())
                 .await
                 .map_err(|error| failed(&error))?;
@@ -1121,6 +1128,9 @@ impl Room {
             .answer_with(if confirm { Answers::Yes } else { Answers::No });
         let step = vec!["open".to_owned(), address.to_owned()];
         let replies = self.drive(job, permit, &[step], LOADING).await;
+        // A lost answer says nothing about the page. ticketd's own line knows what became of it.
+        let lost = matches!(&replies, Ok(replies) if replies.first().is_some_and(|it| it.lost));
+        let landed = if lost { self.landed(job).await } else { None };
         self.page.answer_with(Answers::No);
         let replies = replies?;
         let reply = replies.first().ok_or_else(|| Ended::Failed.told())?;
@@ -1129,8 +1139,9 @@ impl Room {
         }
         let error = reply.error.as_deref().unwrap_or("no reason given");
         // The driver's words for a page that isn't done yet. An image that never ends must not hide the rest.
-        let slow = !reply.success && error.starts_with("Timed out after ");
-        if !reply.success && !slow {
+        let slow =
+            !reply.success && (error.starts_with("Timed out after ") || (lost && landed.is_none()));
+        if !reply.success && !slow && landed != Some(true) {
             let mut told = Told::from(Refused::new(
                 "not_loaded",
                 "The page did not load. Its error is below.",
@@ -1164,6 +1175,21 @@ impl Room {
         }
         let shown = self.look.show(SHORT);
         Ok(self.tell(said, &look, shown))
+    }
+
+    /// Waits for the page load that the driver lost track of, and replaces the driver. `None` while the
+    /// page is still on its way: ending the driver would stop it.
+    async fn landed(&mut self, job: &Job) -> Option<bool> {
+        let gate = Arc::clone(&self.driver.as_ref()?.0);
+        let until = Instant::now() + LOADED_WITHIN;
+        while gate.navigating() {
+            if Instant::now() >= until {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        job.end_driver(self).await;
+        Some(gate.arrived())
     }
 
     async fn wait(
@@ -1216,7 +1242,13 @@ impl Room {
         // Before and after: a code can be typed, sent and cleared while the driver reads.
         let earlier = self.page.protected().await;
         let step = vec!["snapshot".to_owned()];
-        let replies = self.drive(job, permit, &[step], STEP).await?;
+        let mut replies = self.drive(job, permit, from_ref(&step), STEP).await?;
+        // Reading changes nothing, so a driver that lost its answer or its way is replaced, once.
+        let read_nothing = !replies.first().is_some_and(|reply| reply.success);
+        if read_nothing && !self.driver.as_ref().is_some_and(|it| it.0.navigating()) {
+            job.end_driver(self).await;
+            replies = self.drive(job, permit, &[step], STEP).await?;
+        }
         let later = self.page.protected().await;
         let reply = replies.first().filter(|reply| reply.success);
         let result = reply.map(|reply| &reply.result);

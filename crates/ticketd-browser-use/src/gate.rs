@@ -29,6 +29,9 @@ use tokio_tungstenite::{
 
 use crate::line::{Line, LineError};
 
+/// Chromium's own words for a session that it no longer has.
+const NO_SESSION: &str = "Session with given id not found.";
+
 /// Held answers beyond this are lost. A driver has a handful of commands under way.
 const HELD: usize = 256;
 
@@ -88,6 +91,8 @@ struct State {
     navigating: Option<(u64, String)>,
     /// How many page loads were passed on.
     navigations: u64,
+    /// The latest page load since the gate opened brought its page.
+    arrived: bool,
     /// The sessions that belong to the driver.
     sessions: HashSet<String>,
     /// Answers that came while the gate was closed.
@@ -153,10 +158,21 @@ impl Gate {
     pub fn open(&self) -> Open {
         let mut state = self.shared.state();
         state.open = true;
+        state.arrived = false;
         for answer in std::mem::take(&mut state.held) {
             state.deliver(answer);
         }
         Open(self.shared.clone())
+    }
+
+    /// Whether a page load is still on its way.
+    pub(crate) fn navigating(&self) -> bool {
+        self.shared.state().navigating.is_some()
+    }
+
+    /// What became of the latest page load since the gate opened, whether or not the driver heard it.
+    pub(crate) fn arrived(&self) -> bool {
+        self.shared.state().arrived
     }
 
     /// Never waits: Stop calls this. Once it returns, no further command reaches the browser.
@@ -240,7 +256,7 @@ impl Shared {
                 _ => {}
             }
         }
-        if state.open {
+        if state.open && !unread(event["method"].as_str().unwrap_or_default()) {
             let mut event = event.clone();
             if session == self.root
                 && let Some(object) = event.as_object_mut()
@@ -296,6 +312,9 @@ impl Shared {
                     // Chromium answers a load that the next one replaced, and that one is still on its way.
                     if state.navigating.as_ref().map(|it| it.0) == navigation {
                         state.navigating = None;
+                        state.arrived = navigation.is_some()
+                            && answer["error"].is_null()
+                            && answer["result"]["errorText"].is_null();
                     }
                     if state.open {
                         state.deliver(answer);
@@ -331,7 +350,10 @@ impl Shared {
             return Err("the gate is closed");
         }
         if session.is_some_and(|session| !state.sessions.contains(session)) {
-            return Err("this session belongs to somebody else");
+            // A frame or worker that just ended, mostly: the driver hears of it later than the gate.
+            // Any other words than Chromium's make it print a warning, and that costs it the answer to
+            // the command it is running (its error output is a pipe that nobody reads).
+            return Err(NO_SESSION);
         }
         if !ALLOWED.contains(&method) {
             return Err("this command is not allowed");
@@ -361,7 +383,22 @@ impl Shared {
     }
 }
 
+/// Events that no command of ticketd reads. A busy page sends thousands of them, more than the
+/// driver's buffer holds. It then prints a warning, which costs it the answer to the command it is
+/// running (its error output is a pipe that nobody reads). Its `wait --load networkidle` would see no
+/// request at all: ticketd never sends it.
+fn unread(method: &str) -> bool {
+    method.starts_with("Network.")
+        || matches!(
+            method,
+            "Runtime.consoleAPICalled" | "Runtime.exceptionThrown"
+        )
+}
+
 fn refusal(why: &str) -> Value {
+    if why == NO_SESSION {
+        return json!({"error": {"code": -32001, "message": why}});
+    }
     json!({"error": {"code": -32000, "message": format!("ticketd refused: {why}")}})
 }
 

@@ -36,6 +36,8 @@ pub struct StepReply {
     /// What the step returned. It holds page text: never log it.
     pub result: Value,
     pub error: Option<String>,
+    /// The step reached the driver's background program and no answer came back. It may have run.
+    pub lost: bool,
 }
 
 #[derive(Debug)]
@@ -231,6 +233,7 @@ fn replies(steps: &[Step], output: &[u8]) -> Option<Vec<StepReply>> {
             success: reply["success"].as_bool()?,
             result: reply["result"].take(),
             error: reply["error"].as_str().map(str::to_owned),
+            lost: reply["code"] == "outcome_unknown",
         });
     }
     let complete = raw.len() == steps.len()
@@ -254,6 +257,8 @@ mod tests {
         assert_eq!(check(&format!("[{a}]")), None);
         assert_eq!(check(&format!("[{b},{a}]")), None);
         assert_eq!(check(&format!("[{a},{b},{b}]")), None);
+        let lost = r#"[{"command":["a"],"success":false,"error":"no","code":"outcome_unknown"}]"#;
+        assert!(replies(&steps, lost.as_bytes()).unwrap()[0].lost);
         assert_eq!(check("[]"), None);
         assert_eq!(check("Error: no"), None);
     }

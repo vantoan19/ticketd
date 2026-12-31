@@ -475,7 +475,8 @@ async fn a_gate_takes_one_connection_and_only_allowed_commands() {
         );
     }
     let foreign = ask("Browser.getVersion", json!({}), Some("0123")).await;
-    assert!(foreign.unwrap().contains("somebody else"));
+    // A frame that ended gets the same words. With others, the driver loses the answer it owes.
+    assert_eq!(foreign.unwrap(), "Session with given id not found.");
     drop(open);
     assert!(ask("Browser.getVersion", json!({}), None).await.is_some());
 
@@ -506,6 +507,9 @@ async fn closing_the_gate_stops_the_page_load_that_replaced_another() {
     let answer = async |socket: &mut WebSocketStream<TcpStream>, id: u64| loop {
         let message = socket.next().await.unwrap().unwrap();
         let mut message: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+        // The driver never hears of requests: a busy page would fill its buffer with them.
+        let method = message["method"].as_str().unwrap_or_default();
+        assert!(!method.starts_with("Network."), "{method}");
         if message["id"] == id {
             break message["result"].take();
         }
@@ -528,6 +532,12 @@ async fn closing_the_gate_stops_the_page_load_that_replaced_another() {
         .await
         .unwrap();
     let session = answer(&mut socket, 2).await["sessionId"].take();
+
+    socket
+        .send(ask(5, "Network.enable", json!({}), &session))
+        .await
+        .unwrap();
+    answer(&mut socket, 5).await;
 
     // The site takes two seconds for both. The second load replaces the first, which Chromium answers.
     for (id, path) in [(3, "/slow/a"), (4, "/slow/b")] {

@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -19,8 +19,8 @@ use ticketd_browser_use::{
 };
 use ticketd_core::browser_use::BrowserAction;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, TcpStream},
     sync::watch,
 };
 use uuid::Uuid;
@@ -487,6 +487,71 @@ async fn a_page_that_never_finishes_loading_is_read_anyway() {
     assert!(!next.text.contains("still loading"));
     assert_eq!(desk.stages(), [Stage::Open]);
     desk.jobs.end(Which::All, Ended::Quitting).await;
+}
+
+/// What the drivers of the desk's browsers keep about their background programs.
+fn driver_files(desk: &Desk, kind: &str) -> Vec<PathBuf> {
+    let entries = |folder: &Path| {
+        (std::fs::read_dir(folder).into_iter().flatten().flatten())
+            .map(|entry| entry.path())
+            .collect::<Vec<_>>()
+    };
+    (entries(desk.folder.path()).iter())
+        .flat_map(|job| entries(job))
+        .filter(|file| file.extension().is_some_and(|it| it == kind))
+        .collect()
+}
+
+/// Stands between the driver's command and its background program, which lives on and keeps its
+/// line to the browser, as after a warning that costs it an answer. With `passed_on` the step
+/// still happens.
+async fn lose_the_answers(desk: &Desk, passed_on: bool) {
+    for file in driver_files(desk, "port") {
+        let port: u16 = std::fs::read_to_string(&file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        std::fs::write(&file, relay.local_addr().unwrap().port().to_string()).unwrap();
+        tokio::spawn(async move {
+            let mut under_way = Vec::new();
+            while let Ok((stream, _)) = relay.accept().await {
+                let mut command = String::new();
+                let mut stream = BufReader::new(stream);
+                let read = stream.read_line(&mut command).await;
+                if passed_on && read.is_ok_and(|size| size > 0) {
+                    let mut program = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+                    program.write_all(command.as_bytes()).await.unwrap();
+                    under_way.push(program);
+                }
+            }
+        });
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_answer_of_the_driver_hides_nothing_that_ticketd_can_see() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/issues/42")).await;
+    // Opening may have changed something: it is not tried again, and the page is read as it is.
+    lose_the_answers(&desk, true).await;
+    let open = desk.ask(&agent, desk.open("/slow")).await;
+    assert_eq!(open.code, None);
+    assert!(open.text.contains("Too late"));
+    // Reading changes nothing: once more with a new driver.
+    lose_the_answers(&desk, false).await;
+    let look = desk.ask(&agent, snapshot(None)).await;
+    assert_eq!(look.code, None);
+    assert!(look.text.contains("Too late"));
+    let slow = (desk.site.asked.lock().unwrap().iter())
+        .filter(|line| line.starts_with("GET /slow"))
+        .count();
+    assert_eq!(slow, 1);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
+    assert_eq!(desk.left(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
