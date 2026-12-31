@@ -71,6 +71,7 @@ mod context_graph;
 mod current_work;
 mod design_messages;
 mod design_pictures;
+mod design_hand;
 mod design_waiting;
 mod device_references;
 mod discussion_continuation;

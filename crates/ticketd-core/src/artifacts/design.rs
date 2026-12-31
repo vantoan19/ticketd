@@ -4,10 +4,12 @@
 //! the HTML, and an entry that does not check out is left out and named (ADR 0066).
 
 pub(crate) mod combine;
+pub(crate) mod draft;
 pub(crate) mod list;
 mod read;
 
 pub use combine::{CombineChoice, CombineSide};
+pub use draft::{DesignEdit, DesignHand, DesignHandSave, DesignThing};
 
 use std::{collections::HashSet, io::Read};
 

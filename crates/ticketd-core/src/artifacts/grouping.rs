@@ -250,6 +250,9 @@ struct State {
     /// Chat messages that carry it.
     #[serde(default)]
     requests: BTreeSet<String>,
+    /// Changes by hand that are not saved.
+    #[serde(default)]
+    edited_by_hand: bool,
 }
 
 impl State {
@@ -306,6 +309,7 @@ fn read_state(tx: &Connection, id: &str) -> Result<Option<State>, Error> {
         requests: crate::design_messages::kept_requests(tx, id)?
             .into_iter()
             .collect(),
+        edited_by_hand: super::design::draft::drafted_version(tx, id)?.is_some(),
     }))
 }
 
@@ -340,6 +344,9 @@ fn changes(created: &State, now: &State) -> Option<String> {
     }
     if !now.requests.is_subset(&created.requests) {
         found.push("it was sent to a Chat");
+    }
+    if now.edited_by_hand && !created.edited_by_hand {
+        found.push("it has unsaved changes by hand");
     }
     if !now.releases.is_subset(&created.releases) {
         found.push("a version was released");
