@@ -351,7 +351,7 @@ impl TicketTool {
             text.push_str(&errors);
         }
         if !status.success() {
-            text.push_str(&format!("\n[exit {status}]"));
+            text.push_str(&format!("\n[{status}]"));
         }
         Ok(response(status.success(), bounded(&text)))
     }
