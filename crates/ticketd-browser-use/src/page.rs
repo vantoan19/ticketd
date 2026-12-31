@@ -282,6 +282,12 @@ impl Page {
         (answered, std::mem::take(&mut state.unlisted))
     }
 
+    /// Whether an answer that is still to be told kept a page from being left.
+    pub(crate) fn stayed(&self) -> bool {
+        let state = self.shared.state();
+        (state.answered.iter()).any(|(question, yes)| question.kind == "beforeunload" && !yes)
+    }
+
     /// What was refused after the first `heard` entries.
     pub(crate) fn unmet(&self, heard: usize) -> Vec<(Unmet, String)> {
         let state = self.shared.state();

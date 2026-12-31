@@ -1112,6 +1112,22 @@ fn writes(task: &Task, contract: Option<&Contract>) -> Result<Writes, Refused> {
     }
 }
 
+/// Chromium's own words where they would not help an agent.
+fn why_not_loaded(error: &str) -> Option<&'static str> {
+    if error.contains("net::ERR_ABORTED") {
+        // All that Chromium says of a redirect to another app, and of an answer without a page.
+        Some(
+            "The page did not load: Chromium gave up on that address and didn't say why. A redirect to another app ends like this, and so does an answer with no page in it.",
+        )
+    } else if error.contains("net::ERR_UNSAFE_REDIRECT") {
+        Some(
+            "The page did not load: it redirects to an address that Chromium lets no website send it to, such as a file.",
+        )
+    } else {
+        None
+    }
+}
+
 /// What the person reads beside the picture while a step runs.
 fn doing(action: &BrowserAction, _look: &Outline) -> String {
     match action {
@@ -1315,11 +1331,21 @@ impl Room {
                 told.code.get_or_insert("download");
                 return Ok(told);
             }
+            // A page that asked to stay is why, and ticketd knows that.
+            let ours = if self.page.stayed() {
+                Some("The page before stayed open, so this one did not load.")
+            } else {
+                why_not_loaded(error)
+            };
             let mut told = Told::from(Refused::new(
                 "not_loaded",
-                "The page did not load. Its error is below.",
+                ours.unwrap_or("The page did not load. Its error is below."),
             ));
-            told.page = Some(short(&self.hidden(error), 300));
+            // Such as the question whether to leave the page before, which is one more way to end up here.
+            self.add_events(&mut told.said);
+            if ours.is_none() {
+                told.page = Some(short(&self.hidden(error), 300));
+            }
             return Ok(told);
         }
         // A page that is still loading has had its time.

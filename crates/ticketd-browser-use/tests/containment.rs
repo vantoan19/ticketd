@@ -1144,3 +1144,53 @@ async fn a_part_of_a_page_that_is_held_back_is_held_back_too() {
     assert!(picture.text.contains("for passwords"), "{}", picture.text);
     desk.quit().await;
 }
+
+/// Chromium only says that it gave the address up, so ticketd says no more than that.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn an_address_that_leads_to_no_page_is_told_in_our_words() {
+    let programs = programs();
+    let site = listener().await;
+    let origin = format!("http://{}", site.local_addr().unwrap());
+    let moved = |to: &str| ("302 Found", format!("location: {to}\r\n"), String::new());
+    serve(site, Heard::default(), move |path| match path {
+        "/plain" => page("<title>Plain</title><h1>Plain</h1>"),
+        "/app" => moved("ticketd-redirect:private-words"),
+        "/file" => moved("file:///C:/ticketd-nowhere"),
+        "/nothing" => reply("204 No Content", "text/plain", ""),
+        "/stay" => page(
+            "<title>Stay</title><button style='position:fixed;inset:0'>x</button><script>onbeforeunload = (event) => event.preventDefault()</script>",
+        ),
+        _ => missing(),
+    });
+    let desk = Desk::new(programs, origin, None);
+    assert_eq!(desk.open("/plain").await.code, None);
+    for path in ["/app", "/nothing", "/file"] {
+        let told = desk.open(path).await;
+        assert_eq!(told.code, Some("not_loaded"), "{path}: {}", told.text);
+        assert!(!told.text.contains("net::"), "{path}: {}", told.text);
+        let ours = if path == "/file" {
+            "such as a file"
+        } else {
+            "didn't say why"
+        };
+        assert!(told.text.contains(ours), "{path}: {}", told.text);
+        // Only the refused redirect to a file leaves Chromium's own empty page behind.
+        if path != "/file" {
+            let now = desk.look().await;
+            assert!(now.text.contains("heading \"Plain\""), "{}", now.text);
+        }
+    }
+    // A page that asks to stay is named at once. Only a page that somebody has clicked may ask.
+    assert_eq!(desk.open("/stay").await.code, None);
+    let person = desk.take_over().await;
+    desk.click(person);
+    desk.jobs
+        .control(person.0, Control::GiveBack)
+        .await
+        .unwrap();
+    let kept = desk.open("/plain").await;
+    assert!(kept.text.contains("whether to leave it"), "{}", kept.text);
+    assert!(!kept.text.contains("didn't say why"), "{}", kept.text);
+    desk.quit().await;
+}
