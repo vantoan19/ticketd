@@ -5443,8 +5443,10 @@ test("a receipt from an older host, with no net list, says each change", async (
       }),
     ]),
   );
-  expect(document.querySelector(".chat-records-items")?.textContent).toBe(
-    "Moved T-12 to In progress · Moved T-12 to Done",
+  await waitFor(() =>
+    expect(document.querySelector(".chat-records-items")?.textContent).toBe(
+      "Moved T-12 to In progress · Moved T-12 to Done",
+    ),
   );
 });
 
