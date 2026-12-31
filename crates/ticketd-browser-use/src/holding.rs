@@ -64,6 +64,11 @@ impl Holding {
         self.number
     }
 
+    /// Handed back, and the agent's next Turn hasn't picked it up yet.
+    pub(crate) fn is_returning(&self) -> bool {
+        self.returning.is_some()
+    }
+
     pub(crate) fn touch(&mut self, now: Instant) {
         self.touched = now;
     }

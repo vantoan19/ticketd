@@ -301,6 +301,8 @@ pub struct BrowserView {
     /// The step that runs now, in the agent's own words and the page's.
     pub doing: Option<String>,
     pub holder: Holder,
+    /// Handed back after the agent's Turn was over: the page waits for its next one.
+    pub returning: bool,
     /// Goes with every input, so that a late one is noticed.
     #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
     pub number: u64,

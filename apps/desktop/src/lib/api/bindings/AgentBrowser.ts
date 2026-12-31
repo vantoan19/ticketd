@@ -24,6 +24,10 @@ record: string | null,
  */
 doing: string | null, holder: AgentBrowserHolder,
 /**
+ * Handed back after the agent's Turn was over: the page waits for its next one.
+ */
+returning: boolean,
+/**
  * Goes with every input, so that a late one is noticed.
  */
 number: number,

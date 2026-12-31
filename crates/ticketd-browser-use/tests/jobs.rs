@@ -420,6 +420,7 @@ async fn a_person_takes_over_and_only_their_hand_back_lets_the_agent_in() {
     agent.turn.send_replace(false);
     let message = desk.jobs.control(id, Control::GiveBack).await.unwrap();
     assert!(message.is_some());
+    desk.see(|view| view.returning).await;
     let mut next = Agent::new("chat", 2);
     next.who.message = Some(Uuid::new_v4());
     assert_eq!(desk.ask(&next, snapshot(None)).await.code, Some("held"));
@@ -427,6 +428,8 @@ async fn a_person_takes_over_and_only_their_hand_back_lets_the_agent_in() {
     next.who.message = message;
     let back = desk.ask(&next, snapshot(None)).await;
     assert!(back.text.contains("textbox \"Name\" = \"Hi\""));
+    desk.see(|view| view.holder == Holder::Agent && !view.returning)
+        .await;
 
     desk.jobs.control(id, Control::Stop).await.unwrap();
     assert_eq!(desk.stages(), [Stage::Ended(Ended::Stopped)]);

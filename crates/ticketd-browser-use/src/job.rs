@@ -194,6 +194,7 @@ impl Job {
                     record: task.record.clone(),
                     doing: None,
                     holder: holding.holder(),
+                    returning: false,
                     number: holding.number(),
                     closes_at: None,
                     question: None,
@@ -228,6 +229,7 @@ impl Job {
     fn show(&self, state: &mut State) {
         let State { holding, view, .. } = state;
         view.holder = holding.holder();
+        view.returning = holding.is_returning();
         view.number = holding.number();
         view.closes_at = (view.holder != Holder::Agent)
             .then(|| in_milliseconds(holding.closes_at()))

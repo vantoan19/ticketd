@@ -299,13 +299,21 @@ async fn agent_browser_control(
         .find(|view| view.id == id)
         .cloned();
     let view = view.ok_or_else(|| BridgeFailure::not_found("This browser is closed."))?;
-    let message = chats
+    let sent = chats
         .chats()
         .send_for_click(&view.chat, view.agent.as_deref(), HANDED_BACK)
-        .await
-        .map_err(|failure| BridgeFailure::coded(failure.code, failure.message))?;
-    handed_back.insert(message, waits_for);
-    Ok(())
+        .await;
+    match sent {
+        Ok(message) => {
+            handed_back.insert(message, waits_for);
+            Ok(())
+        }
+        Err(failure) => {
+            // No Turn will come for it, so the page is the person's to decide on again.
+            let _ = browsers.jobs.control(id, Control::Pause).await;
+            Err(BridgeFailure::coded(failure.code, failure.message))
+        }
+    }
 }
 
 /// What a person does on the page while they hold it. `number` is the view's, so that a late one is
