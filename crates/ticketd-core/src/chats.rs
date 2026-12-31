@@ -4157,6 +4157,8 @@ pub(crate) fn delete_where(
         "chat_context_receipts",
         "chat_agent_requests",
         "chat_input_notes",
+        "design_message_comments",
+        "design_messages",
         "chat_boards",
         "note_chat_origins",
         "chat_participants",
@@ -6047,6 +6049,20 @@ impl Workspace {
                 advance_change_floor(connection, chat_id, position)?;
             }
             trim(connection, chat_id)?;
+            crate::design_messages::input_saved(
+                connection,
+                &crate::design_messages::SavedInput {
+                    chat_id,
+                    request_id: command_id.unwrap_or(&id),
+                    message_id: &id,
+                    text,
+                    replaces,
+                    by_person: matches!(
+                        source,
+                        InputSource::Person | InputSource::AutomationReply
+                    ),
+                },
+            )?;
             if let Some((command_id, mut request)) = request {
                 request["input_source"] = json!(source.receipt_name());
                 request["links_ordered"] = Value::Bool(true);

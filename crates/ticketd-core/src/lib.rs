@@ -55,8 +55,8 @@ pub use artifacts::{
     MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
 pub use artifacts::{
-    DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignSaved,
-    DesignScreenFile, DesignVersion,
+    DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
+    DesignSaved, DesignScreenFile, DesignVersion,
 };
 pub use artifacts::{DesignCopy, DesignCopySkip, has_design_copy};
 pub use office::{
@@ -130,6 +130,7 @@ pub use participation::{
     ChatAgentInput, ChatAgents, ChatFollowUp, ChatInputSkips, DiscussionHistory, FirstMessage,
     MessageReference, MessageReferences, NewAgentRequest, TicketStart,
 };
+mod design_messages;
 mod documents;
 mod note_links;
 mod note_tags;
@@ -139,6 +140,10 @@ mod whiteboard_chat;
 mod whiteboard_find;
 mod whiteboard_trash;
 mod whiteboards;
+pub use design_messages::{
+    DesignChanges, DesignMention, DesignPurpose, DesignRequest, DesignRequestComment,
+    DesignRequestResult, DesignRequests,
+};
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,

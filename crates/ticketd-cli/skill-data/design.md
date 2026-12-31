@@ -144,6 +144,9 @@ with `ticketd design save ARTIFACT_ID --note "What changed"`. Stop ends that
 permission. If it says you may not save, do not work around it: tell the person
 why.
 
+Then reply to each listed comment:
+`ticketd design reply ARTIFACT_ID --comment ID --text "Done"`.
+
 ## Final check
 
 1. Every page you made is in the list, and every state opens from its address.

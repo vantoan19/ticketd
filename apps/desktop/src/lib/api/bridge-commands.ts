@@ -295,6 +295,8 @@ export type BridgeCommand =
   | "delete_workspace_field_option"
   | "delete_workspace_status"
   | "dependency_graph"
+  | "design_requests"
+  | "design_send"
   | "detach_child"
   | "detect_project_remote"
   | "design_picture"

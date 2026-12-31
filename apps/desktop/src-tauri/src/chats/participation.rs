@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use ticketd_chat_host::{Activity, ChatHost, HostError, SendMode, StartSettings};
 use ticketd_core::{
-    AgentRequest, AgentRequestState, ChangeTarget, DiscussionSource, DiscussionSourceKind,
-    FileLocator, FirstMessage, NewAgentRequest, NewChat, NewSelection, TicketStart,
+    AgentRequest, AgentRequestState, ChangeTarget, DesignChanges, DiscussionSource,
+    DiscussionSourceKind, FileLocator, FirstMessage, NewAgentRequest, NewChat, NewSelection,
+    TicketStart,
 };
 
 use super::{
@@ -94,6 +95,23 @@ pub(super) enum Follows {
         agent_id: String,
         expected_status: Option<ticketd_core::Status>,
     },
+    /// A new Chat for comments sent together from a Design.
+    Design { changes: DesignChanges },
+}
+
+/// Comments of a Design that the person sends together.
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignSendInput {
+    /// A UUID made once per send and repeated on a retry.
+    pub request_id: String,
+    pub artifact_id: String,
+    /// The version on screen.
+    pub version_id: String,
+    pub discussion_ids: Vec<String>,
+    /// An existing Chat to ask. Without one, `agent_id` starts a new Chat.
+    pub chat_id: Option<String>,
+    pub agent_id: Option<String>,
 }
 
 /// Starts the Agent assigned to a ticket.
@@ -133,6 +151,78 @@ pub fn asked_on(document_id: Option<&str>, source: Option<&DiscussionSource>) ->
 }
 
 impl Chats {
+    /// The person's Send from a Design: one ordinary Chat message that carries the
+    /// Design and its comments. Repeating `request_id` cannot send it twice.
+    pub async fn send_design_changes(self: &Arc<Self>, input: DesignSendInput) -> Outcome<Created> {
+        let changes = DesignChanges {
+            artifact_id: input.artifact_id,
+            version_id: input.version_id,
+            discussion_ids: input.discussion_ids,
+            agent_id: input.agent_id.filter(|_| input.chat_id.is_none()),
+        };
+        let chats = Arc::clone(self);
+        match input.chat_id {
+            Some(chat_id) => {
+                let host = self.host_async().await?;
+                let request_id = input.request_id.clone();
+                let target = chat_id.clone();
+                let words = blocking(move || -> Outcome<_> {
+                    let mut workspace = chats.workspace()?;
+                    workspace.prepare_design_changes(&request_id, &target, &changes)?;
+                    Ok(workspace.design_changes_message(&changes)?)
+                })
+                .await
+                .map_err(|error| failed(error.to_string()))??;
+                host.send_identified(
+                    &chat_id,
+                    &input.request_id,
+                    &words,
+                    SendMode::Auto,
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .await?;
+                self.resync(&chat_id);
+                Ok(Created {
+                    chat_id,
+                    send_error: None,
+                })
+            }
+            None => {
+                let new = blocking(move || -> Outcome<_> {
+                    let workspace = chats.workspace()?;
+                    let agent_id = changes
+                        .agent_id
+                        .as_deref()
+                        .ok_or_else(|| failed("choose who to ask"))?;
+                    let agent = workspace.agent(agent_id)?;
+                    let message = workspace.design_changes_message(&changes)?;
+                    let new = NewChatInput {
+                        home: None,
+                        command_id: input.request_id,
+                        harness_id: agent.runs_with.harness.as_str().to_owned(),
+                        codex_account_id: None,
+                        folder: None,
+                        new_worktree: None,
+                        worktree_id: None,
+                        links: Vec::new(),
+                        message,
+                        attachments: Vec::new(),
+                        notes: Vec::new(),
+                        board: None,
+                        model: agent.runs_with.model,
+                        effort: None,
+                        permission: None,
+                    };
+                    Ok((new, Follows::Design { changes }))
+                })
+                .await
+                .map_err(|error| failed(error.to_string()))??;
+                self.create_following(new.0, Some(new.1), None).await
+            }
+        }
+    }
+
     /// Continues a Chat with an Agent on another Chat app: a new Chat in the same
     /// folder with the same linked records, whose first message is this one. The
     /// earlier Chat is only read.

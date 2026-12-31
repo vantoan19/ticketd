@@ -839,6 +839,22 @@ pub(crate) fn source_of(conn: &Connection, id: &str) -> Result<DiscussionSource,
         .ok_or_else(|| Error::DiscussionNotFound(id.to_owned()))
 }
 
+pub(crate) fn exists(conn: &Connection, id: &str) -> Result<bool, Error> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM discussions WHERE id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Mark a discussion as changed, where it is still there.
+pub(crate) fn touch_known(conn: &Connection, id: &str) -> Result<(), Error> {
+    if exists(conn, id)? {
+        touch(conn, id)?;
+    }
+    Ok(())
+}
+
 fn find(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     conn.query_row(
         &format!("SELECT {COLUMNS} FROM discussions d WHERE d.id = ?1"),

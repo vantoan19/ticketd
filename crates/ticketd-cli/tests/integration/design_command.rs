@@ -9,7 +9,15 @@ use ticketd_core::app_channel::{SESSION_VARIABLE, SessionSecret};
 fn design_commands_need_the_open_desktop_and_say_what_works_without_it() {
     let directory = tempfile::tempdir().unwrap();
     let workspace = directory.path().join("workspace.sqlite3");
-    for words in [vec!["open", "a-design"], vec!["save", "a-design"]] {
+    let reply = vec![
+        "reply",
+        "a-design",
+        "--comment",
+        "a-comment",
+        "--text",
+        "Done",
+    ];
+    for words in [vec!["open", "a-design"], vec!["save", "a-design"], reply] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
         command
             .arg("design")

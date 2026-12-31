@@ -50,7 +50,7 @@ pub(crate) use today::{TodayGiveInput, TodayGiven, TodayStartStatus};
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
 pub use participation::{
-    AgentSend, ArtifactAsk, ContinueChatInput, FileAsk, StartTicketInput, asked_on,
+    AgentSend, ArtifactAsk, ContinueChatInput, DesignSendInput, FileAsk, StartTicketInput, asked_on,
 };
 pub(crate) use readiness::{HarnessReadiness, HarnessSnapshotView, LiveProfiles};
 #[cfg(test)]
@@ -4455,6 +4455,10 @@ impl Chats {
                 agent_id,
                 ..
             }) => workspace.begin_ticket_start(first, chat_id, &ticket_id, &agent_id)?,
+            Some(participation::Follows::Design { changes }) => {
+                workspace.prepare_chat_input(first, chat_id, changes.agent_id.as_deref(), &[])?;
+                workspace.prepare_design_changes(first, chat_id, &changes)?;
+            }
             None => {}
         }
         Ok(())
