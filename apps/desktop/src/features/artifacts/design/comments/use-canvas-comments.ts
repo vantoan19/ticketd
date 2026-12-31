@@ -132,6 +132,19 @@ export function useCanvasComments({
     [artifactId, old, openAt],
   );
   const close = useCallback(() => setOpen(null), []);
+  const reword = useCallback((words: string, why: string) => {
+    const key = ++opening.current;
+    setOpen(
+      (now) =>
+        now && {
+          ...now,
+          key,
+          why,
+          // Words that already wait there stay as they are.
+          start: { ...now.start, words: now.start.words || words },
+        },
+    );
+  }, []);
 
   const remove = useCallback(
     async (discussionId: string) => {
@@ -225,6 +238,7 @@ export function useCanvasComments({
     setSheet,
     show,
     close,
+    reword,
     remove,
     undo,
     sendAll,

@@ -42,16 +42,17 @@ const design = {
 type Edit = { kind: string; [key: string]: unknown };
 
 /** The desktop, keeping one draft as core would. */
-function backend({ current = true, steps = [] as Edit[][] } = {}) {
+function backend({ steps = [] as Edit[][] } = {}) {
   const kept: Edit[][] = [...steps];
   const calls: { command: string; input: Record<string, unknown> }[] = [];
   const hand = () =>
     kept.length
       ? {
           artifact_id: "a",
-          version_id: current ? "v" : "before",
+          version_id: "v",
           version_number: 1,
-          current,
+          carried_from: null,
+          choices: [],
           steps: [...kept],
           redo: false,
         }
@@ -237,21 +238,6 @@ describe("arranging a Design by hand", () => {
       text: "Ask five shoppers",
     });
     screen.getByRole("note", { name: "Note: Ask five shoppers" });
-  });
-
-  it("keeps a draft of an earlier version apart and says so", async () => {
-    const desk = backend({
-      current: false,
-      steps: [[{ ...pin("Payment", 900), from: { x: 420, y: 0 } }]],
-    });
-    await open();
-    await screen.findByText(/Your changes by hand are on v1/);
-    expect(canvas().dataset.hand).toBeUndefined();
-    expect(screen.queryByRole("button", { name: "Save version" })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
-    await waitFor(() => expect(canvas().dataset.hand).toBeDefined());
-    expect(desk.sent("design_hand_discard")).toHaveLength(1);
   });
 
   it("edits nothing on an earlier version", async () => {

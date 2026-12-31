@@ -27,3 +27,48 @@
   width: 0;
   height: 0;
 }
+
+/* While words are written the page takes the pointer and the keys. */
+.design-screen-page[data-writing] > .design-screen-pick,
+.design-screen-page[data-writing] > .design-point {
+  display: none;
+}
+
+.design-screen-page[data-writing] > .design-page {
+  z-index: 3;
+  pointer-events: auto;
+}
+
+/* What you and a newer version say, side by side. */
+.design-diff {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--muted);
+}
+
+.design-diff dt {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+.design-diff dd {
+  margin: 0 0 4px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.design-choose {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.design-review-words {
+  margin: 0;
+  color: var(--muted-foreground);
+}

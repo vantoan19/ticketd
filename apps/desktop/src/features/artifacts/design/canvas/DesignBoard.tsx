@@ -30,6 +30,7 @@ import {
   previousStep,
   type FrameState,
 } from "../design-model";
+import type { DesignTextEdit } from "@/lib/api/design-hand";
 import { useHandCanvas, type HandBoard } from "../hand/use-hand-canvas";
 import { useElementSize } from "../use-design";
 import { arrange } from "./arrange";
@@ -67,6 +68,7 @@ const MOST_LIVE = 4;
 const SLOW_MS = 1_500;
 /** A screen you only pass over does not start its page. */
 const SETTLE_MS = 120;
+const NO_TEXTS: readonly DesignTextEdit[] = [];
 /** Below this width the search panel would cover the canvas. */
 const ROOMY = 780;
 
@@ -180,6 +182,12 @@ export function DesignBoard({
     page,
   );
   const { here } = camera;
+  const texts = useMemo(() => {
+    const files = new Map<string, DesignTextEdit[]>();
+    for (const edit of hand?.texts ?? [])
+      files.set(edit.file, [...(files.get(edit.file) ?? []), edit]);
+    return files;
+  }, [hand?.texts]);
   const arranging = useHandCanvas({
     hand,
     design,
@@ -315,6 +323,7 @@ export function DesignBoard({
       comments: commentsOn(marks?.pins, id),
       commenting,
       marks,
+      texts: texts.get(item.location.file) ?? NO_TEXTS,
     };
   };
 
@@ -351,11 +360,18 @@ export function DesignBoard({
     latest.current = actions;
   });
   const can = { play: playable, comment: !!marks, move: arranging.editable };
+  const ask = hand?.ask;
+  const keep = hand?.keep;
+  const words = useMemo(
+    () => (arranging.editable && ask && keep ? { ask, keep } : undefined),
+    [arranging.editable, ask, keep],
+  );
   const context = useMemo<CanvasActions>(
     () => ({
       pictures,
       slots,
       report: reportPicture,
+      words,
       open: (id) => latest.current.open(id),
       play: can.play ? (id) => latest.current.play?.(id) : undefined,
       move: can.move ? (id) => latest.current.move?.(id) : undefined,
@@ -367,7 +383,7 @@ export function DesignBoard({
           }
         : undefined,
     }),
-    [pictures, slots, reportPicture, can.play, can.comment, can.move],
+    [pictures, slots, reportPicture, can.play, can.comment, can.move, words],
   );
 
   // By page, then section.

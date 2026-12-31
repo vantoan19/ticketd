@@ -9,6 +9,7 @@ import {
   designHand,
   type DesignEdit,
   type DesignHand,
+  type DesignTextEdit,
 } from "@/lib/api/design-hand";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { HandActions, HandLineState } from "./context";
@@ -42,6 +43,8 @@ export function useHand({
   const [proposed, propose] = useState<DesignEdit[] | null>(null);
   const [said, setSaid] = useState<HandLineState | null>(null);
   const [saving, setSaving] = useState(false);
+  /** The panel was closed with these choices in it. */
+  const [closed, setClosed] = useState("");
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const known = read?.artifactId === artifactId;
   const hand = known ? read.hand : null;
@@ -94,9 +97,10 @@ export function useHand({
     });
   }, []);
 
-  const here = !old && !!hand && hand.version_id === versionId && hand.current;
-  const stale =
-    !old && !!hand && !hand.current && hand.steps.length > 0 ? hand : null;
+  const here = !old && !!hand && hand.version_id === versionId;
+  const choices = useMemo(() => (here ? hand!.choices : []), [here, hand]);
+  const question = choices.map((choice) => choice.id).join("\n");
+  const reviewing = choices.length > 0 && closed !== question;
   const steps = useMemo(
     () => [...(here ? hand!.steps : []), ...pending],
     [here, hand, pending],
@@ -111,7 +115,22 @@ export function useHand({
   );
   const several = !!design && design.screens.length + design.states.length > 1;
   /** A screen may be moved and a note added. */
-  const editable = known && !old && several && !stale;
+  const editable = known && !old && several;
+  const texts = useMemo(
+    () =>
+      steps
+        .flat()
+        .filter((edit): edit is DesignTextEdit => edit.kind === "text"),
+    [steps],
+  );
+  const ask = useCallback(
+    async (screen: string, words: string, address: string) => {
+      // What was just written is kept before the next is asked about.
+      await queue.current;
+      return designHand.words(artifactId, versionId, screen, words, address);
+    },
+    [artifactId, versionId],
+  );
 
   const keep = useCallback(
     (edits: DesignEdit[]) => {
@@ -144,11 +163,18 @@ export function useHand({
       line:
         said?.kind === "failed"
           ? said
-          : stale
-            ? { kind: "stale", number: stale.version_number }
-            : words
-              ? { kind: "draft", words }
-              : said,
+          : words || choices.length
+            ? { kind: "draft", words }
+            : said,
+      choices,
+      number: here ? hand!.version_number : null,
+      reviewing,
+      review: (open) => setClosed(open ? "" : question),
+      decide: (choice, side) =>
+        run(
+          async () => take(await designHand.decide(artifactId, choice, side)),
+          "keep this choice",
+        ),
       saving,
       undo: () => step(true),
       redo: () => step(false),
@@ -172,7 +198,20 @@ export function useHand({
           take(null);
         }, "discard these changes"),
     }),
-    [said, stale, words, saving, step, run, take, artifactId],
+    [
+      said,
+      words,
+      saving,
+      step,
+      run,
+      take,
+      artifactId,
+      choices,
+      here,
+      hand,
+      reviewing,
+      question,
+    ],
   );
-  return { design: shown, editable, keep, propose, actions };
+  return { design: shown, editable, keep, propose, actions, texts, ask };
 }

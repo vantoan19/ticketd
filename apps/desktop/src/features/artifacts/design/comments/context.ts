@@ -14,6 +14,8 @@ export type OpenBox = {
   place: DesignPlace;
   side: BoxSide;
   start: DraftStart;
+  /** Why a change is asked for here and cannot be written in place. */
+  why?: string;
 };
 
 export type CanvasComments = {
@@ -29,6 +31,8 @@ export type CanvasComments = {
   setSheet: (element: HTMLElement | null) => void;
   show: (waiting: DesignWaiting) => void;
   close: () => void;
+  /** Starts the open box again with `words`, saying `why` it takes them. */
+  reword: (words: string, why: string) => void;
   remove: (discussionId: string) => Promise<void>;
   undo: () => Promise<void>;
   /** Sends everything that waits. */

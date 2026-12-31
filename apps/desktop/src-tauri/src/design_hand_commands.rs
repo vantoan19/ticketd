@@ -1,7 +1,7 @@
 //! A Design's edits by hand: the draft on this computer, and saving it as a version.
 
 use tauri::{AppHandle, Emitter as _};
-use ticketd_core::{DesignEdit, DesignHand, DesignHandSave};
+use ticketd_core::{CombineSide, DesignEdit, DesignHand, DesignHandSave, DesignWords};
 
 use crate::{BridgeFailure, open_workspace};
 
@@ -49,6 +49,37 @@ fn design_hand_step(
     Ok(hand)
 }
 
+/// Whether the words shown at `address` can be changed in place.
+#[tauri::command]
+fn design_words(
+    artifact_id: String,
+    version_id: String,
+    screen: String,
+    words: String,
+    address: String,
+) -> Result<DesignWords, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| {
+            workspace.design_words(&artifact_id, &version_id, &screen, &words, &address)
+        })
+        .map_err(BridgeFailure::from)
+}
+
+/// Takes a side on something the draft and a newer version both changed.
+#[tauri::command]
+fn design_hand_decide(
+    app: AppHandle,
+    artifact_id: String,
+    choice: String,
+    side: CombineSide,
+) -> Result<Option<DesignHand>, BridgeFailure> {
+    let hand = open_workspace()
+        .and_then(|mut workspace| workspace.decide_design_hand(&artifact_id, &choice, side))
+        .map_err(BridgeFailure::from)?;
+    changed(&app, &artifact_id);
+    Ok(hand)
+}
+
 #[tauri::command]
 fn design_hand_discard(app: AppHandle, artifact_id: String) -> Result<(), BridgeFailure> {
     open_workspace()
@@ -78,4 +109,6 @@ command_family![
     design_hand_step: blocking,
     design_hand_discard: blocking,
     design_hand_save: blocking,
+    design_hand_decide: blocking,
+    design_words: blocking,
 ];

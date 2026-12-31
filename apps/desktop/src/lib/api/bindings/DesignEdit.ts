@@ -9,4 +9,4 @@ export type DesignEdit = { "kind": "move", thing: DesignThing, id: string, from:
 /**
  * Empty in a Design without pages.
  */
-page: string, position: DesignPosition, } | { "kind": "add_note", id: string, text: string, page: string, position: DesignPosition, } | { "kind": "remove_section", id: string, from: string, } | { "kind": "remove_note", id: string, from: string, };
+page: string, position: DesignPosition, } | { "kind": "add_note", id: string, text: string, page: string, position: DesignPosition, } | { "kind": "remove_section", id: string, from: string, } | { "kind": "remove_note", id: string, from: string, } | { "kind": "text", screen: string, file: string, from: string, to: string, address: string, digest: string, };

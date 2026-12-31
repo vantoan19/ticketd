@@ -21,11 +21,11 @@ const PAGE_BYTES: u64 = 16 * 1024 * 1024;
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum DesignWords {
     Editable {
-        /// The page that holds the words.
+        // The page that holds the words.
         file: String,
-        /// Of that page as the version has it.
+        // Of that page as the version has it.
         digest: String,
-        /// The other screens on the same page, which change with it.
+        // The other screens on the same page, which change with it.
         also: Vec<String>,
     },
     Refused {

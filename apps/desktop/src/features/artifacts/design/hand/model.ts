@@ -84,6 +84,9 @@ function apply(design: ArtifactDesign, edit: DesignEdit): ArtifactDesign {
       };
     case "remove_note":
       return { ...design, notes: notes.filter((each) => each.id !== edit.id) };
+    // The words are in the screen's page, not in the list.
+    case "text":
+      return design;
   }
 }
 
@@ -152,6 +155,13 @@ function said(design: ArtifactDesign, edit: DesignEdit) {
     if (edit.thing === "section") return "Moved a section title";
     if (edit.thing === "note") return "Moved a note";
     return `Moved ${destinationsOf(design).get(edit.id)?.title ?? "a screen"}`;
+  }
+  if (edit.kind === "text") {
+    // Every screen on the same page changes with it.
+    const names = [...destinationsOf(design).values()]
+      .filter((each) => each.location.file === edit.file)
+      .map((each) => each.title);
+    return `Changed a text on ${names.join(", ") || "a screen"}`;
   }
   return {
     section_title: "Changed a section title",

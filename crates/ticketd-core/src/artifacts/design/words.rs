@@ -10,13 +10,13 @@ use std::ops::Range;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WordsRefused {
-    /// The file is not UTF-8 text.
+    // The file is not UTF-8 text.
     NotText,
-    /// The file does not hold these words as one piece of text.
+    // The file does not hold these words as one piece of text.
     NotFound,
-    /// They stand in the file more than once.
+    // They stand in the file more than once.
     Repeated,
-    /// The part the person pointed at is not certainly the one that holds them.
+    // The part the person pointed at is not certainly the one that holds them.
     Elsewhere,
 }
 

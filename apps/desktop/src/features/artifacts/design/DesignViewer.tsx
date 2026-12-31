@@ -7,6 +7,9 @@ import { CommentsContext } from "./comments/context";
 import { COMMENT_SLOTS } from "./comments/slots";
 import { HandContext } from "./hand/context";
 import { useHand } from "./hand/use-hand";
+import { keepAsComment } from "./hand/as-comment";
+import { ReviewPanel } from "./hand/ReviewPanel";
+import type { CanvasSlots } from "./canvas/canvas-context";
 import { useCanvasComments } from "./comments/use-canvas-comments";
 import { useDesignPreview } from "./use-design";
 import "./canvas/canvas.css";
@@ -75,8 +78,10 @@ export function DesignViewer({
       editable: hand.editable,
       keep: hand.keep,
       propose: hand.propose,
+      texts: hand.texts,
+      ask: hand.ask,
     }),
-    [hand.editable, hand.keep, hand.propose],
+    [hand.editable, hand.keep, hand.propose, hand.texts, hand.ask],
   );
   const comments = useCanvasComments({
     artifactId,
@@ -86,6 +91,31 @@ export function DesignViewer({
     marks: discussion?.marks,
     old,
   });
+  const { choices, reviewing } = hand.actions;
+  const design = hand.design;
+  const commentable = !!comments.marks;
+  const slots = useMemo<CanvasSlots>(
+    () => ({
+      ...COMMENT_SLOTS,
+      overRight: (
+        <>
+          {COMMENT_SLOTS.overRight}
+          <ReviewPanel
+            onComment={
+              member && design && commentable
+                ? (choice) =>
+                    keepAsComment(
+                      { artifactId, versionId, member, design },
+                      choice,
+                    )
+                : undefined
+            }
+          />
+        </>
+      ),
+    }),
+    [commentable, member, artifactId, versionId, design],
+  );
   useEffect(() => {
     if (ready && member)
       onFacts?.({ member, picture: false, places: null, exact: "design" });
@@ -121,7 +151,8 @@ export function DesignViewer({
       onPage={onPage}
       marks={comments.marks}
       // The field stands for your unsaved edits too.
-      slots={COMMENT_SLOTS}
+      slots={slots}
+      reserve={reviewing && choices.length > 0}
     />
   );
   return (

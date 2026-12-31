@@ -111,15 +111,15 @@ pub enum DesignEdit {
         id: String,
         from: String,
     },
-    /// A few words of a screen's own page. The list of screens stays as it is.
+    // A few words of a screen's own page. The list of screens stays as it is.
     Text {
         screen: String,
         file: String,
         from: String,
         to: String,
-        /// Where the live page showed them.
+        // Where the live page showed them.
         address: String,
-        /// Of the file in the version the edit is made on.
+        // Of the file in the version the edit is made on.
         digest: String,
     },
 }
@@ -131,6 +131,7 @@ pub struct DesignHand {
     pub artifact_id: String,
     /// The current version, which the steps are on and `Save version` changes.
     pub version_id: String,
+    pub version_number: u32,
     /// The draft was started on an earlier version and put on top of this one.
     pub carried_from: Option<u32>,
     /// What both sides changed, for the person to decide. Nothing is saved before.
@@ -241,15 +242,19 @@ impl Workspace {
         let current = current_version(conn, artifact_id)?;
         let carried = self.carried(artifact_id, &current, &draft)?;
         let redo = draft.done < draft.steps.len();
-        let carried_from = if current == draft.version_id {
-            None
-        } else {
+        let number = |version: &str| {
             conn.prepare_cached(
                 "SELECT number FROM artifact_versions WHERE artifact_id = ?1 AND id = ?2",
             )?
-            .query_row([artifact_id, &draft.version_id], |row| row.get(0))
-            .optional()?
+            .query_row([artifact_id, version], |row| row.get(0))
+            .optional()
         };
+        let carried_from = if current == draft.version_id {
+            None
+        } else {
+            number(&draft.version_id)?
+        };
+        let version_number = number(&current)?.ok_or_else(|| refused("the version is gone"))?;
         // Everything in it is there already, such as after a save that was cut off.
         if carried.steps.is_empty() && carried.choices.is_empty() && !redo {
             return Ok(None);
@@ -257,6 +262,7 @@ impl Workspace {
         Ok(Some(DesignHand {
             artifact_id: artifact_id.to_owned(),
             version_id: current,
+            version_number,
             carried_from,
             choices: carried.choices,
             steps: carried.steps,

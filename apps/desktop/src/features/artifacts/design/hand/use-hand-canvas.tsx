@@ -19,7 +19,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
-import type { DesignEdit } from "@/lib/api/design-hand";
+import type {
+  DesignEdit,
+  DesignTextEdit,
+  DesignWords,
+} from "@/lib/api/design-hand";
 import type { arrange } from "../canvas/arrange";
 import type { Camera } from "../canvas/use-camera";
 import { destinationsOf } from "../design-model";
@@ -41,6 +45,10 @@ export type HandBoard = {
   keep: (edits: DesignEdit[]) => void;
   /** Shows a new title or note that is still being written; null takes it back. */
   propose: (edits: DesignEdit[] | null) => void;
+  /** The words of screens the draft has changed. */
+  texts: readonly DesignTextEdit[];
+  /** Whether the words at `address` on a screen can be changed in place. */
+  ask: (screen: string, words: string, address: string) => Promise<DesignWords>;
 };
 
 type Kind = "note" | "section";

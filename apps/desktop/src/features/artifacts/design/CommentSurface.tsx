@@ -109,8 +109,19 @@ export function CommentSurface({
     const current = hover ? elements.indexOf(hover) : by > 0 ? -1 : 0;
     setHover(elements[(current + by + elements.length) % elements.length]!);
   };
-  const keys = (event: KeyboardEvent) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowRight") step(1);
+  const keys = (event: KeyboardEvent<HTMLElement>) => {
+    // F2 writes the words of the part, as a double-click on them does.
+    if (event.key === "F2" && hover) {
+      event.currentTarget.dispatchEvent(
+        new CustomEvent("design-write", {
+          bubbles: true,
+          detail: {
+            x: hover.x + hover.width / 2,
+            y: hover.y + hover.height / 2,
+          },
+        }),
+      );
+    } else if (event.key === "ArrowDown" || event.key === "ArrowRight") step(1);
     else if (event.key === "ArrowUp" || event.key === "ArrowLeft") step(-1);
     else if (event.key === "Enter") {
       if (hover) pickByKey();

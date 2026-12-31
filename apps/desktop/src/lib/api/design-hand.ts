@@ -6,6 +6,8 @@ import { lazySchema } from "@/lib/api/lazy-schema";
 import type { DesignEdit } from "./bindings/DesignEdit";
 import type { DesignHand as WireHand } from "./bindings/DesignHand";
 import type { DesignHandSave as WireSave } from "./bindings/DesignHandSave";
+import type { DesignWords as WireWords } from "./bindings/DesignWords";
+import type { CombineSide } from "./bindings/CombineSide";
 import type { ValidatedWire } from "./validated-wire";
 
 export type { DesignEdit };
@@ -33,18 +35,57 @@ const editSchema = lazySchema(() => {
     z.object({ kind: z.literal("add_note"), text: z.string(), ...added }),
     z.object({ kind: z.literal("remove_section"), ...removed }),
     z.object({ kind: z.literal("remove_note"), ...removed }),
+    z.object({
+      kind: z.literal("text"),
+      screen: z.string(),
+      file: z.string(),
+      from: z.string(),
+      to: z.string(),
+      address: z.string(),
+      digest: z.string(),
+    }),
   ]);
 });
+
+const choiceSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    screens: z.array(z.string()),
+    title: z.string(),
+    subject: z.string(),
+    yours: z.string(),
+    theirs: z.string(),
+    can_yours: z.boolean(),
+    can_theirs: z.boolean(),
+    chosen: z.enum(["yours", "theirs"]).nullable(),
+  }),
+);
 
 const handSchema = lazySchema(() =>
   z.object({
     artifact_id: z.string(),
     version_id: z.string(),
-    version_number: z.number().nullable(),
-    current: z.boolean(),
+    version_number: z.number(),
+    carried_from: z.number().nullable(),
+    choices: z.array(choiceSchema),
     steps: z.array(z.array(editSchema)),
     redo: z.boolean(),
   }),
+);
+
+const wordsSchema = lazySchema(() =>
+  z.discriminatedUnion("status", [
+    z.object({
+      status: z.literal("editable"),
+      file: z.string(),
+      digest: z.string(),
+      also: z.array(z.string()),
+    }),
+    z.object({
+      status: z.literal("refused"),
+      why: z.enum(["not_text", "not_found", "repeated", "elsewhere"]),
+    }),
+  ]),
 );
 
 const saveSchema = lazySchema(() =>
@@ -60,6 +101,9 @@ const saveSchema = lazySchema(() =>
 
 export type DesignHand = ValidatedWire<typeof handSchema, WireHand>;
 export type DesignHandSave = ValidatedWire<typeof saveSchema, WireSave>;
+export type DesignWords = ValidatedWire<typeof wordsSchema, WireWords>;
+export type DesignChoice = DesignHand["choices"][number];
+export type DesignTextEdit = Extract<DesignEdit, { kind: "text" }>;
 
 export const designHand = {
   get: async (artifactId: string) =>
@@ -73,6 +117,27 @@ export const designHand = {
     handSchema
       .nullable()
       .parse(await invoke("design_hand_step", { artifactId, back })),
+  /** Whether the words shown at `address` can be changed in place. */
+  words: async (
+    artifactId: string,
+    versionId: string,
+    screen: string,
+    words: string,
+    address: string,
+  ) =>
+    wordsSchema.parse(
+      await invoke("design_words", {
+        artifactId,
+        versionId,
+        screen,
+        words,
+        address,
+      }),
+    ),
+  decide: async (artifactId: string, choice: string, side: CombineSide) =>
+    handSchema
+      .nullable()
+      .parse(await invoke("design_hand_decide", { artifactId, choice, side })),
   discard: async (artifactId: string) => {
     await invoke("design_hand_discard", { artifactId });
   },

@@ -90,6 +90,7 @@ function Box({
   const box = (
     <CommentBox
       name={place.words || place.title}
+      why={open.why}
       draft={draft}
       at={at}
       side={side}

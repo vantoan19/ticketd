@@ -28,6 +28,7 @@ export type BoxSide = {
 
 export function CommentBox({
   name,
+  why,
   draft,
   at,
   side,
@@ -42,6 +43,8 @@ export function CommentBox({
 }: {
   /** What the part is called, such as "Pay button". */
   name: string;
+  /** Why this is asked for in words and not written on the screen. */
+  why?: string | undefined;
   draft: Draft;
   at: { x: number; y: number };
   side: BoxSide;
@@ -93,6 +96,11 @@ export function CommentBox({
         onClose();
       }}
     >
+      {why && (
+        <p role="status" className="design-box-state">
+          {why}
+        </p>
+      )}
       <div className="design-box-text">
         <textarea
           ref={field}
