@@ -272,7 +272,7 @@ A **tick** records completion of a to-do on a particular day.
 
 **Adviser** is the Agent asked for **Advice**. It sees only the question and the source material the person approved, and cannot ask anyone else.
 
-**Lead** is the Agent that asked for **Advice**, and stays responsible for the published reply. It is a role in that exchange, not the Harness's **Main agent**.
+**Lead** is the Agent that asked for **Advice**, and stays responsible for the published reply. It is a role in that exchange, not the Harness's **Main agent**. After a handover, a **withheld** reply is an answer the Agent now responsible may not have; only the person can read it.
 
 **Discussion** is a thread attached to a source record or a location in it. It can contain comments alone. After an invitation, one visible Chat can show replies from several Agents running in separate sessions.
 

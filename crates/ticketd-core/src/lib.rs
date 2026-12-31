@@ -379,7 +379,10 @@ pub use activities::{
     Activity, ActivityFeedEntry, ActivityPatch, AgentUpdate, LatestUpdate, ReportedUpdate,
     UpdateBrief,
 };
-pub use advice::{ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceState, LeadInput, NewAdvice};
+pub use advice::{
+    ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceState, LeadInput, NewAdvice, ReplyStanding,
+    WaitingReply,
+};
 pub use agent_home::{AgentChats, AgentHome};
 pub use agent_templates::{AgentTemplate, agent_templates};
 pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith, owner_profile_access};

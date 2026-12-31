@@ -7,8 +7,13 @@
 //! what came of it ([`Workspace::settle_advice`]). Times are passed in, so the caller
 //! owns the clock.
 
+mod replies;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+
+use replies::{AFTER_REPLY, LATE, RESUMED, touched_sql};
+pub use replies::{ReplyStanding, WaitingReply};
 
 use crate::chats::addressing::{ParticipantKey, SettledStatus, quoted, settled_statuses};
 use crate::participation::{profile_section, saved_input};
@@ -159,17 +164,12 @@ pub struct LeadInput {
 
 struct Stored {
     advice: Advice,
-    /// The answer is still owed to the lead: after a resume, or (`late`) because it
-    /// was asked for again and came after the lead had replied.
-    resumed: bool,
-    late: bool,
+    /// Whether the answer is still to reach the lead, and why (see `replies`).
+    resumed: i64,
     generation: String,
     command_id: Option<String>,
     state: String,
 }
-
-/// `resumed` for an answer that came after the lead had replied.
-const LATE: i64 = 2;
 
 const SELECT: &str = "SELECT r.id, r.lead_chat_id, r.lead_message_id, r.lead_agent_id,
         r.adviser_id, r.adviser_name, r.question, r.attempt, r.answer, r.lead_turn_id,
@@ -197,8 +197,7 @@ fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
             stop_unconfirmed: false,
             with_next_message: false,
         },
-        resumed: row.get::<_, i64>(10)? > 0,
-        late: row.get::<_, i64>(10)? == LATE,
+        resumed: row.get(10)?,
         generation: row.get(11)?,
         state: row.get(12)?,
         command_id: row.get(14)?,
@@ -241,6 +240,16 @@ fn one(connection: &Connection, id: &str) -> Result<Stored, Error> {
     stored(connection, "r.id = ?1", id)?
         .pop()
         .ok_or_else(|| Error::Advice("that request for advice is unknown".into()))
+}
+
+/// Whether this input was sent before position `since`, where an accepted handover's
+/// message stands.
+fn asked_before(connection: &Connection, message_id: &str, since: i64) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached("SELECT position < ?2 FROM chat_messages WHERE id = ?1")?
+        .query_row(params![message_id, since], |row| row.get(0))
+        .optional()?
+        .unwrap_or(false))
 }
 
 fn refused(reason: impl Into<String>) -> Error {
@@ -410,15 +419,7 @@ impl Workspace {
                             CASE WHEN ro.outcome IS NOT NULL
                                   AND json_valid(ro.outcome)
                                   AND json_type(ro.outcome) = 'text'
-                                 THEN json_extract(ro.outcome, '$') END,
-                            CASE WHEN r.resumed = 2 THEN EXISTS (
-                                SELECT 1
-                                FROM chat_context_receipts ccr
-                                JOIN chat_submission_attempts csa ON csa.id = ccr.attempt_id
-                                WHERE ccr.chat_id = r.lead_chat_id
-                                  AND ccr.section_id = 'advice:' || r.id
-                                  AND csa.delivery NOT IN ('not_delivered', 'rejected')
-                            ) ELSE 0 END
+                                 THEN json_extract(ro.outcome, '$') END
                      FROM advice_requests r
                      LEFT JOIN advice_attempts a ON a.request_id = r.id AND a.number = r.attempt
                      LEFT JOIN request_outcomes ro ON ro.id = a.command_id
@@ -444,19 +445,18 @@ impl Workspace {
                                 stop_unconfirmed: false,
                                 with_next_message: false,
                             },
-                            row.get::<_, i64>(9)? == LATE,
+                            row.get::<_, i64>(9)?,
                             row.get::<_, String>(10)?,
                             row.get::<_, Option<String>>(13)?,
-                            row.get::<_, bool>(14)?,
                         ))
                     })?
                     .collect::<Result<Vec<_>, _>>()?
             };
             let mut advices = Vec::with_capacity(rows.len());
             let mut sents: Vec<Option<String>> = Vec::with_capacity(rows.len());
-            for (mut advice, late, state, sent, supplied) in rows {
+            for (mut advice, resumed, state, sent) in rows {
                 advice.state = parse_advice_state(&state, sent.is_some())?;
-                advice.with_next_message = late && !supplied;
+                workspace.show_reply(&mut advice, resumed)?;
                 advices.push(advice);
                 sents.push(sent);
             }
@@ -556,23 +556,20 @@ impl Workspace {
             Some(command) => saved_input(&self.connection, command)?,
             None => None,
         };
-        let supplied = request.late && self.advice_supplied(&request.advice)?;
         self.finalize_advice_view(
             request.advice,
-            request.late,
+            request.resumed,
             &request.state,
             sent.as_deref(),
-            supplied,
         )
     }
 
     fn finalize_advice_view(
         &self,
         mut advice: Advice,
-        late: bool,
+        resumed: i64,
         stored_state: &str,
         sent: Option<&str>,
-        supplied: bool,
     ) -> Result<Advice, Error> {
         advice.state = parse_advice_state(stored_state, sent.is_some())?;
         if let (Some(chat_id), Some(message), None) = (&advice.chat_id, sent, &advice.answer) {
@@ -590,7 +587,7 @@ impl Workspace {
                         Err(error) => return Err(error),
                     };
         }
-        advice.with_next_message = late && !supplied;
+        self.show_reply(&mut advice, resumed)?;
         Ok(advice)
     }
 
@@ -724,10 +721,12 @@ impl Workspace {
     fn save_advice_answer(&self, id: &str, answer: &str) -> Result<(), Error> {
         self.connection.execute(
             "UPDATE advice_requests SET state = 'answered', answer = ?2,
-               resumed = CASE WHEN attempt > 1 AND EXISTS(SELECT 1 FROM chat_turns
-                 WHERE id = lead_turn_id AND state = 'completed') THEN ?3 ELSE resumed END
+               resumed = CASE WHEN EXISTS(SELECT 1 FROM chat_turns
+                   WHERE id = lead_turn_id AND state = 'completed')
+                 THEN CASE WHEN attempt > 1 THEN ?3 ELSE ?4 END
+                 ELSE resumed END
              WHERE id = ?1",
-            params![id, answer, LATE],
+            params![id, answer, LATE, AFTER_REPLY],
         )?;
         Ok(())
     }
@@ -896,11 +895,17 @@ impl Workspace {
         lead_chat_id: &str,
         lead_message_id: Option<&str>,
     ) -> Result<(), Error> {
+        // An answer already saved keeps its standing where a handover is concerned.
         self.connection.execute(
-            "UPDATE advice_requests SET resumed = 0,
-               state = CASE state WHEN 'answered' THEN state ELSE 'cancelled' END
-             WHERE lead_chat_id = ?1 AND (?2 IS NULL OR lead_message_id = ?2)",
-            params![lead_chat_id, lead_message_id],
+            &format!(
+                "UPDATE advice_requests AS r SET
+                   resumed = CASE WHEN r.state = 'answered'
+                       AND (r.resumed >= ?3 OR {}) THEN r.resumed ELSE 0 END,
+                   state = CASE r.state WHEN 'answered' THEN r.state ELSE 'cancelled' END
+                 WHERE r.lead_chat_id = ?1 AND (?2 IS NULL OR r.lead_message_id = ?2)",
+                touched_sql()
+            ),
+            params![lead_chat_id, lead_message_id, AFTER_REPLY],
         )?;
         Ok(())
     }
@@ -1000,18 +1005,30 @@ impl Workspace {
             let mut resumed = std::collections::BTreeSet::new();
             // Requests that asked for no advice are sent again too.
             resumed.extend(workspace.interrupted_request_inputs(lead_chat_id)?);
+            // The Agent that had the Chat before a handover is not asked or woken again.
+            let since =
+                crate::chats::handover::since_handover(&workspace.connection, lead_chat_id)?;
             let candidates = stored(
                 &workspace.connection,
-                "r.lead_chat_id = ?1 AND (r.state = 'interrupted' OR (r.state = 'answered' AND r.resumed = 0))",
+                &format!(
+                    "r.lead_chat_id = ?1 AND (r.state = 'interrupted'
+                         OR (r.state = 'answered' AND r.resumed IN (0, {AFTER_REPLY})))"
+                ),
                 lead_chat_id,
             )?;
             let mut lead_answered_cache: std::collections::HashMap<String, bool> =
                 std::collections::HashMap::new();
             for request in candidates {
                 let id = &request.advice.id;
+                let earlier = asked_before(
+                    &workspace.connection,
+                    &request.advice.lead_message_id,
+                    since,
+                )?;
                 match request.state.as_str() {
                     "interrupted" => match workspace.advice_answer(&request)? {
                         Some(Some(answer)) => workspace.save_advice_answer(id, &answer)?,
+                        _ if earlier => continue,
                         _ => {
                             workspace.connection.execute(
                                 "UPDATE advice_requests SET state = 'open', attempt = attempt + 1
@@ -1020,24 +1037,23 @@ impl Workspace {
                             )?;
                         }
                     },
-                    "answered" if !request.resumed => {
-                        let lead_answered = match lead_answered_cache
-                            .get(&request.advice.lead_message_id)
-                        {
-                            Some(&answered) => answered,
-                            None => {
-                                let answered = matches!(
-                                    workspace.chat_settled_result(
-                                        lead_chat_id,
-                                        &request.advice.lead_message_id,
-                                    )?,
-                                    ChatSettledResult::Answered { .. }
-                                );
-                                lead_answered_cache
-                                    .insert(request.advice.lead_message_id.clone(), answered);
-                                answered
-                            }
-                        };
+                    "answered" => {
+                        let lead_answered =
+                            match lead_answered_cache.get(&request.advice.lead_message_id) {
+                                Some(&answered) => answered,
+                                None => {
+                                    let answered = matches!(
+                                        workspace.chat_settled_result(
+                                            lead_chat_id,
+                                            &request.advice.lead_message_id,
+                                        )?,
+                                        ChatSettledResult::Answered { .. }
+                                    );
+                                    lead_answered_cache
+                                        .insert(request.advice.lead_message_id.clone(), answered);
+                                    answered
+                                }
+                            };
                         if lead_answered {
                             continue;
                         }
@@ -1045,7 +1061,9 @@ impl Workspace {
                     _ => continue,
                 }
                 workspace.mark_resumed(id)?;
-                resumed.insert(request.advice.lead_message_id);
+                if !earlier {
+                    resumed.insert(request.advice.lead_message_id);
+                }
             }
             // An earlier resume that never reached the Chat goes out under its own ID, so
             // it cannot be sent twice.
@@ -1055,6 +1073,9 @@ impl Workspace {
                 .map(|(command_id, text)| LeadInput { command_id, text })
                 .collect();
             for message in resumed {
+                if asked_before(&workspace.connection, &message, since)? {
+                    continue;
+                }
                 if let Some((command_id, text)) =
                     workspace.rearm_agent_request(lead_chat_id, &message)?
                 {
@@ -1066,8 +1087,10 @@ impl Workspace {
     }
 
     fn mark_resumed(&self, id: &str) -> Result<(), Error> {
-        self.connection
-            .execute("UPDATE advice_requests SET resumed = 1 WHERE id = ?1", [id])?;
+        self.connection.execute(
+            "UPDATE advice_requests SET resumed = ?2 WHERE id = ?1",
+            params![id, RESUMED],
+        )?;
         Ok(())
     }
 
@@ -1265,32 +1288,49 @@ impl Workspace {
             }
             let resumed = {
                 let mut statement = workspace.connection.prepare_cached(&format!(
-                    "{SELECT} WHERE r.lead_chat_id = ?1 AND r.resumed > 0 AND r.lead_agent_id = ?2 ORDER BY r.rowid"
+                    "{SELECT} WHERE r.lead_chat_id = ?1 AND r.resumed > 0 ORDER BY r.rowid"
                 ))?;
                 statement
-                    .query_map(params![chat_id, lead.id], stored_row)?
+                    .query_map([chat_id], stored_row)?
                     .collect::<Result<Vec<_>, _>>()?
             };
             let left_out =
                 crate::chats::handover::not_passed_on(&workspace.connection, chat_id, &lead.id)?;
             for request in resumed {
                 let id = format!("advice:{}", request.advice.id);
-                if left_out.contains(&id) || workspace.advice_supplied(&request.advice)? {
+                if left_out.contains(&id) {
                     continue;
                 }
                 let (name, asked) = (&request.advice.adviser_name, &request.advice.id);
                 if let Some(answer) = &request.advice.answer {
-                    let when = if request.late {
-                        format!("Advice from {name} that arrived after you had replied")
-                    } else {
+                    if !workspace.reply_owed(&request)? {
+                        continue;
+                    }
+                    let reply = workspace.reply_route(&request.advice)?;
+                    if !matches!(&reply.standing,
+                        ReplyStanding::NextMessage { agent_id, .. } if *agent_id == lead.id)
+                    {
+                        continue;
+                    }
+                    let when = if reply.handed_over {
+                        format!(
+                            "Advice from {name} that {} asked for before the handoff",
+                            reply.asked_by
+                        )
+                    } else if request.resumed == RESUMED {
                         format!("Advice {name} gave before the interruption")
+                    } else {
+                        format!("Advice from {name} that arrived after you had replied")
                     };
                     address.sections.push(ContextSection::new(
                         id,
                         ContextSectionKind::TaskContext,
                         format!("{when}:\n{}", quoted(answer)),
                     ));
-                } else if request.state == "open" {
+                } else if request.state == "open"
+                    && request.advice.lead_agent_id == lead.id
+                    && !workspace.reply_route(&request.advice)?.handed_over
+                {
                     address.sections.push(ContextSection::new(
                         format!("{id}:pending"),
                         ContextSectionKind::TaskContext,

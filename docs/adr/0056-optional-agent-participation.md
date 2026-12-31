@@ -66,3 +66,14 @@ before retrying. A completed Turn alone cannot prove a linked write.
 - Stopping revokes publication authority before requesting cancellation.
   A late answer cannot publish. A previously committed outcome remains visible.
   Unconfirmed cancellation and uncertainty about delivery remain observable.
+
+## Amendment, 1 January 2027: a private reply after a handover
+
+A [handover](0090-a-chat-can-change-who-does-its-work.md) doesn't widen who may
+read a private answer. When the Agent that asked was responsible for the Chat,
+the answer goes to whoever is responsible now, once, and only if that Agent may
+ask the same adviser itself and, for a question asked in a discussion, was
+invited there. Otherwise, or when that can't be told, ticketd withholds it: the
+person is told one is waiting and only they can read it. A reply they read is
+never sent. A guest keeps the answers to their own questions and never gets
+anyone else's.

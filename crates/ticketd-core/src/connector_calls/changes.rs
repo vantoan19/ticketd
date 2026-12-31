@@ -1153,7 +1153,7 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
         &chat_id,
         &ChatObservation::Tool {
             tool_id: format!("ticketd:connector:{id}"),
-            turn_id: Some(turn_id),
+            turn_id: Some(turn_id.clone()),
             owner: ChatOwner::Main,
             name: CHANGE_STEP_RECORD.into(),
             input: serde_json::to_string(&step)?,
@@ -1175,10 +1175,21 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
         step.target,
         end.why.as_deref().unwrap_or_default()
     );
-    db.execute(
-        "INSERT INTO chat_later_notes VALUES (?1, ?2, ?3)",
-        params![id, chat_id, text.trim()],
+    // A change of an Agent that has since handed the Chat over is only history: its
+    // result is never added to the next Agent's messages.
+    let handed_over: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_handovers h JOIN chat_turns t ON t.id = ?2
+         WHERE h.chat_id = ?1 AND t.chat_id = h.chat_id AND h.phase = 'accepted'
+           AND h.position > t.position)",
+        params![chat_id, turn_id],
+        |row| row.get(0),
     )?;
+    if !handed_over {
+        db.execute(
+            "INSERT INTO chat_later_notes VALUES (?1, ?2, ?3)",
+            params![id, chat_id, text.trim()],
+        )?;
+    }
     Ok(())
 }
 
