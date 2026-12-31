@@ -11,10 +11,10 @@ use std::time::Duration;
 use ticketd_chat_host::{ChatHost, EventKind, NativeTurnId, SendMode, TurnOutcome};
 use ticketd_core::app_channel::{self, AppCommand, AppReply, CallerClaims, SessionSecret};
 use ticketd_core::{
-    AgentChanges, AgentHarness, ArtifactRevision, ArtifactSource, ArtifactType, ChangeCheck,
-    ChangeTarget, DesignAnswer, DesignCommand, DesignOpened, DesignOutcome, DesignSaved, Error,
-    FileLocator, NewAgentRequest, NewArtifact, NewArtifactMember, NewChat, RunsWith, Workspace,
-    WorkspaceGuard, WorkspaceSession,
+    AgentChanges, AgentHarness, ArtifactAttempt, ArtifactAttemptState, ArtifactRevision,
+    ArtifactSource, ArtifactType, ChangeCheck, ChangeTarget, DesignAnswer, DesignCommand,
+    DesignOpened, DesignOutcome, DesignSaved, Error, FileLocator, NewAgentRequest, NewArtifact,
+    NewArtifactMember, NewChat, RunsWith, Workspace, WorkspaceGuard, WorkspaceSession,
 };
 use ticketd_test_support::chat::FakeAdapter;
 use ticketd_test_support::workspace::temp_workspace;
@@ -296,6 +296,24 @@ impl Desk {
         }
     }
 
+    /// The unfinished versions of the Design.
+    fn unfinished(&self) -> Vec<ArtifactAttempt> {
+        self.workspace()
+            .artifact_attempts(Some(&self.artifact))
+            .unwrap()
+    }
+
+    /// The end of a turn saves the folder off the event's own path.
+    async fn unfinished_until(&self, what: impl Fn(&[ArtifactAttempt]) -> bool) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !what(&self.unfinished()) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
     fn versions(&self) -> usize {
         self.workspace()
             .artifact_history(&self.artifact)
@@ -424,6 +442,8 @@ async fn a_follow_up_keeps_the_permission_and_a_later_turn_has_none() {
     assert!(desk.open().await.may_save);
 
     desk.end_turn("turn-1").await;
+    // A turn that changed nothing leaves no unfinished version behind.
+    desk.unfinished_until(<[ArtifactAttempt]>::is_empty).await;
     let ended = desk.save("s1").await.unwrap_err();
     assert!(ended.contains("turn has ended"), "{ended}");
 
@@ -433,10 +453,39 @@ async fn a_follow_up_keeps_the_permission_and_a_later_turn_has_none() {
     assert!(!later.may_save);
     let why = later.why_not.unwrap();
     assert!(why.contains("no message of this turn"), "{why}");
+    assert!(why.contains("in your folder"), "{why}");
+    // Looking starts nothing, and leaves what the Agent changed alone.
+    assert_eq!(later.attempt_id, None);
     fs::write(opened.folder.join("bag.html"), "<p>kept</p>").unwrap();
+    let note = desk.open().await.folder_note.unwrap();
+    assert!(note.contains("bag.html"), "{note}");
+    assert_eq!(
+        fs::read_to_string(opened.folder.join("bag.html")).unwrap(),
+        "<p>kept</p>"
+    );
+    assert!(desk.unfinished().is_empty());
     let refused = desk.save("s2").await.unwrap_err();
     assert!(refused.contains("no message of this turn"), "{refused}");
     assert_eq!(desk.versions(), 1);
+}
+
+#[tokio::test]
+async fn looking_does_not_wake_stopped_work() {
+    let desk = Desk::new().await;
+    let opened = desk.open().await;
+    fs::write(opened.folder.join("bag.html"), "<p>half</p>").unwrap();
+    let attempt = opened.attempt_id.unwrap();
+    desk.end_turn("turn-1").await;
+    desk.unfinished_until(|work| work.first().is_some_and(|work| work.done > 0))
+        .await;
+    desk.workspace().stop_artifact_attempt(&attempt).unwrap();
+    desk.send("next", "What do you think of it?").await;
+    desk.running().await;
+
+    let looked = desk.open().await;
+
+    assert_eq!(looked.attempt_id.as_deref(), Some(attempt.as_str()));
+    assert_eq!(desk.unfinished()[0].state, ArtifactAttemptState::Unfinished);
 }
 
 #[tokio::test]

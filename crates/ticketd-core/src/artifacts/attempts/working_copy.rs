@@ -310,28 +310,90 @@ fn saved_members<'a>(
 }
 
 impl Workspace {
-    /// A version's Files in a scratchpad, only to read: no attempt, so nothing saved from
-    /// there counts. For a caller that may look but not change.
+    /// A version's Files in a scratchpad, only to read: no unfinished version, so nothing
+    /// saved from there counts. A file the Agent changed stays as it is and is named in
+    /// the answered note.
     pub(super) fn view_design_copy(
         &self,
         artifact_id: &str,
         version: &ArtifactVersion,
         scratchpad: &Path,
-    ) -> Result<PathBuf, Error> {
+    ) -> Result<(PathBuf, Option<String>), Error> {
         let folder = copy_folder(scratchpad, artifact_id);
         if fs::symlink_metadata(&folder).is_ok_and(|found| !found.is_dir()) {
             fs::remove_file(&folder).or_else(|_| fs::remove_dir(&folder))?;
         }
         fs::create_dir_all(&folder)?;
         let _files = self.attachment_backup_lock()?;
+        let mut kept = read_copy_record(scratchpad, artifact_id).unwrap_or_default();
+        kept.attempt = String::new();
+        kept.disputed.clear();
+        let mut left = Vec::new();
         for member in &version.members {
-            put(
-                &folder,
-                &member.name,
-                &mut self.open_attempt_member(member)?,
-            )?;
+            let path = folder.join(&member.name);
+            match fs::symlink_metadata(&path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                Ok(found) if !found.is_file() => {
+                    left.push(member.name.as_str());
+                    continue;
+                }
+                Ok(_) => {
+                    let found = path_digest(&path);
+                    if found.as_ref() != Some(&member.sha256)
+                        && (found.is_none() || found.as_ref() != kept.files.get(&member.name))
+                    {
+                        left.push(member.name.as_str());
+                        continue;
+                    }
+                }
+                Err(_) => {}
+            }
+            if path_digest(&path).as_ref() != Some(&member.sha256) {
+                put(
+                    &folder,
+                    &member.name,
+                    &mut self.open_attempt_member(member)?,
+                )?;
+            }
+            kept.files
+                .insert(member.name.clone(), member.sha256.clone());
         }
-        Ok(folder)
+        write_record(scratchpad, artifact_id, &kept)?;
+        let note = (!left.is_empty()).then(|| {
+            format!(
+                "Changed in your folder and left as they are: {}.",
+                left.join(", ")
+            )
+        });
+        Ok((folder, note))
+    }
+
+    /// Drop an unfinished version of a Design that holds nothing its starting version does
+    /// not, so that a turn that changed nothing leaves nothing behind. The folder stays.
+    fn discard_if_nothing_new(&mut self, key: &str, copy: &DesignCopy) -> Result<(), Error> {
+        if !copy.differing.is_empty() || !copy.skipped.is_empty() {
+            return Ok(());
+        }
+        let record = read_record(&self.connection, &copy.attempt_id)?;
+        if record.attempt.artifact_id.is_none()
+            || record.attempt.state == ArtifactAttemptState::Finished
+            || record.attempt.reason == Some(ArtifactAttemptReason::SaveFailed)
+            || !delivered_parts(&self.connection, &copy.attempt_id)?.is_empty()
+        {
+            return Ok(());
+        }
+        let base = self.attempt_base(&record.attempt)?;
+        if record.design != Some(self.base_design(base.as_ref())?) {
+            return Ok(());
+        }
+        self.discard_artifact_attempt(&copy.attempt_id)?;
+        if let Some(scratchpad) = copy.folder.parent()
+            && let Some(mut kept) = read_copy_record(scratchpad, key)
+        {
+            kept.attempt = String::new();
+            write_record(scratchpad, key, &kept)?;
+        }
+        Ok(())
     }
 
     /// Put the saved contents beside a file that differs from them, and remember both, so
@@ -483,15 +545,15 @@ impl Workspace {
         let kept = read_copy_record(scratchpad, &key);
         // A finished attempt takes nothing, and a folder filled from another is its own.
         if record.attempt.state == ArtifactAttemptState::Finished
-            || kept.as_ref().is_some_and(|kept| kept.attempt != attempt_id)
+            || kept
+                .as_ref()
+                .is_some_and(|kept| !kept.attempt.is_empty() && kept.attempt != attempt_id)
             || !fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir())
         {
             return Ok(copy);
         }
-        let mut kept = kept.unwrap_or_else(|| Record {
-            attempt: attempt_id.to_owned(),
-            ..Record::default()
-        });
+        let mut kept = kept.unwrap_or_default();
+        kept.attempt = attempt_id.to_owned();
         let base = self.attempt_base(&record.attempt)?;
         let held = files(&self.connection, attempt_id)?;
         let saved = saved_members(base.as_ref(), &held);
@@ -778,8 +840,11 @@ impl Workspace {
     /// Take every working copy of a scratchpad over, as at the end of a turn. One that
     /// cannot be saved stays in its folder and does not stop the others.
     pub fn take_over_design_copies(&mut self, scratchpad: &Path) {
-        for (_, record) in self.design_copies(scratchpad) {
-            if let Err(error) = self.take_over_design_copy(&record.attempt, scratchpad, &[]) {
+        for (key, record) in self.design_copies(scratchpad) {
+            let taken = self
+                .take_over_design_copy(&record.attempt, scratchpad, &[])
+                .and_then(|copy| self.discard_if_nothing_new(&key, &copy));
+            if let Err(error) = taken {
                 tracing::warn!(
                     attempt_id = record.attempt,
                     error_kind = error.kind().code(),

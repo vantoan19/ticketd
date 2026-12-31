@@ -186,12 +186,18 @@ enum Refused {
     Stopped,
 }
 
-/// What a refused caller can still do with its work.
-const KEPT: &str = "Your work stays in the unfinished version; ask the person to send the \
-                    request from the Design.";
-
 impl Refused {
-    fn words(self) -> String {
+    /// `unfinished` says whether the caller has an unfinished version of the Design.
+    fn words(self, unfinished: bool) -> String {
+        // What a refused caller can still do with its work.
+        let place = if unfinished {
+            "the unfinished version"
+        } else {
+            "your folder"
+        };
+        let kept = format!(
+            "Your work stays in {place}; ask the person to send the request from the Design."
+        );
         match self {
             Self::Run => "an Automation run can look at a Design but not change it".into(),
             Self::Adviser => "an adviser can look at a Design but not change it; tell the lead \
@@ -201,16 +207,16 @@ impl Refused {
             Self::NoTurnYet => {
                 "ticketd has not seen this turn start yet; try again in a moment".into()
             }
-            Self::TurnOver => format!("this turn has ended. {KEPT}"),
+            Self::TurnOver => format!("this turn has ended. {kept}"),
             Self::NotSentFromHere => format!(
-                "no message of this turn was sent from this Design. {KEPT} If the person asked \
+                "no message of this turn was sent from this Design. {kept} If the person asked \
                  in this Chat itself, `ticketd artifact attempt …` and `ticketd artifact revise` \
                  work and follow the Chat's permissions."
             ),
             Self::SentToAnother => {
-                format!("the request from this Design was sent to another Agent. {KEPT}")
+                format!("the request from this Design was sent to another Agent. {kept}")
             }
-            Self::Stopped => format!("the person stopped this request. {KEPT}"),
+            Self::Stopped => format!("the person stopped this request. {kept}"),
         }
     }
 }
@@ -440,7 +446,7 @@ impl Workspace {
         }
         let Verdict { requests, may } = judge(&self.connection, caller, artifact_id)?;
         if may == Err(Refused::NoTurnYet) {
-            return Err(invalid(Refused::NoTurnYet.words()));
+            return Err(invalid(Refused::NoTurnYet.words(false)));
         }
         let mine: &[usize] = match &may {
             Ok(MaySave::Save(at)) => at,
@@ -459,50 +465,49 @@ impl Workspace {
             Ok(MaySave::Save(at)) => at.first().map(|&at| requests[at].asked.base().to_owned()),
             _ => None,
         };
-        let (attempt_id, start, folder, folder_note, design, unsaved) =
-            if matches!(may, Err(Refused::Run | Refused::Adviser | Refused::Trashed)) {
-                let folder = self.view_design_copy(artifact_id, &artifact.version, scratchpad)?;
-                let design = self.base_design(Some(&artifact.version))?;
-                (
-                    None,
-                    artifact.current_version_id.clone(),
-                    folder,
-                    None,
-                    design,
-                    HashSet::new(),
-                )
-            } else {
-                let known =
-                    self.working_attempt(artifact_id, &caller.chat_id, asked_base.as_deref())?;
-                let attempt = match known {
-                    Some(attempt) if attempt.state == ArtifactAttemptState::Writing => attempt,
-                    Some(attempt) => self.continue_artifact_attempt(&attempt.id)?,
-                    None => {
-                        let version = asked_base
-                            .clone()
-                            .unwrap_or_else(|| artifact.current_version_id.clone());
-                        let new = NewArtifactAttempt {
-                            target: ArtifactAttemptTarget::Artifact {
-                                artifact_id: artifact_id.to_owned(),
-                                expected_version_id: None,
-                            },
-                            design: None,
-                            unit: None,
-                            total: None,
-                            primary: None,
-                            note: None,
-                            agent: Some(self.writer_name(caller)?),
-                        };
-                        self.start_attempt(
-                            &Uuid::new_v4().to_string(),
-                            new,
-                            Some(SessionStart {
-                                chat_id: &caller.chat_id,
-                                version_id: &version,
-                            }),
-                        )?
-                    }
+        // Only a caller that may save starts an unfinished version or takes one up. Any
+        // other reads what there is and changes nothing about it.
+        let permitted = matches!(may, Ok(MaySave::Save(_)));
+        let onlooker = matches!(may, Err(Refused::Run | Refused::Adviser | Refused::Trashed));
+        let known = if onlooker {
+            None
+        } else {
+            self.working_attempt(artifact_id, &caller.chat_id, asked_base.as_deref())?
+        };
+        let attempt = match known {
+            Some(attempt) if permitted && attempt.state != ArtifactAttemptState::Writing => {
+                Some(self.continue_artifact_attempt(&attempt.id)?)
+            }
+            Some(attempt) => Some(attempt),
+            None if permitted => {
+                let version = asked_base
+                    .clone()
+                    .unwrap_or_else(|| artifact.current_version_id.clone());
+                let new = NewArtifactAttempt {
+                    target: ArtifactAttemptTarget::Artifact {
+                        artifact_id: artifact_id.to_owned(),
+                        expected_version_id: None,
+                    },
+                    design: None,
+                    unit: None,
+                    total: None,
+                    primary: None,
+                    note: None,
+                    agent: Some(self.writer_name(caller)?),
                 };
+                Some(self.start_attempt(
+                    &Uuid::new_v4().to_string(),
+                    new,
+                    Some(SessionStart {
+                        chat_id: &caller.chat_id,
+                        version_id: &version,
+                    }),
+                )?)
+            }
+            None => None,
+        };
+        let (attempt_id, start, folder, folder_note, design, unsaved) = match attempt {
+            Some(attempt) => {
                 let copy = self.fill_design_copy(&attempt.id, scratchpad)?;
                 let design = read_record(&self.connection, &attempt.id)?
                     .design
@@ -518,7 +523,21 @@ impl Workspace {
                     design,
                     unsaved,
                 )
-            };
+            }
+            None => {
+                let (folder, note) =
+                    self.view_design_copy(artifact_id, &artifact.version, scratchpad)?;
+                let design = self.base_design(Some(&artifact.version))?;
+                (
+                    None,
+                    artifact.current_version_id.clone(),
+                    folder,
+                    note,
+                    design,
+                    HashSet::new(),
+                )
+            }
+        };
         let asked = mine
             .iter()
             .map(|&at| self.design_comment(&requests[at], &design))
@@ -531,7 +550,7 @@ impl Workspace {
             Ok(MaySave::Answered(_)) => Some(
                 "this request already has its result; ask the person to send another one".into(),
             ),
-            Err(refused) => Some(refused.words()),
+            Err(refused) => Some(refused.words(attempt_id.is_some())),
         };
         Ok(DesignOpened {
             artifact_id: artifact_id.to_owned(),
@@ -713,7 +732,16 @@ impl Workspace {
             return Ok(known);
         }
         let verdict = judge(&self.connection, caller, artifact_id)?;
-        let to_save = match verdict.may.map_err(|refused| invalid(refused.words()))? {
+        let may = match verdict.may {
+            Ok(may) => may,
+            Err(refused) => {
+                let unfinished = self
+                    .working_attempt(artifact_id, &caller.chat_id, None)?
+                    .is_some();
+                return Err(invalid(refused.words(unfinished)));
+            }
+        };
+        let to_save = match may {
             MaySave::Save(at) => at,
             MaySave::Waiting(_) => return Ok(person_decides(artifact_id)),
             MaySave::Answered(at) => {
@@ -806,7 +834,7 @@ impl Workspace {
             // Everything that may have moved is read again, under the write lock.
             check()?;
             let now = judge(tx, caller, artifact_id)?;
-            let at = match now.may.map_err(|refused| invalid(refused.words()))? {
+            let at = match now.may.map_err(|refused| invalid(refused.words(true)))? {
                 MaySave::Save(at)
                     if at
                         .iter()
