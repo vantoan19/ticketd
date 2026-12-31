@@ -3,8 +3,8 @@
 use std::{fs, path::Path};
 
 use ticketd_core::{
-    ARTIFACT_DESIGN_MEMBER, Artifact, ArtifactDesignStatus, ArtifactSource, ArtifactType,
-    NewArtifact, NewArtifactMember, Workspace,
+    ARTIFACT_DESIGN_MEMBER, Artifact, ArtifactDesignStatus, ArtifactRevision, ArtifactSource,
+    ArtifactType, NewArtifact, NewArtifactMember, Workspace,
 };
 
 fn workspace() -> (tempfile::TempDir, Workspace) {
@@ -265,4 +265,55 @@ fn a_file_changed_after_its_preview_checked_it_is_not_served() {
 
     assert!(session.read("index.html").is_err());
     assert!(session.ended());
+}
+
+#[test]
+fn a_view_says_which_files_were_removed() {
+    let (dir, mut workspace) = workspace();
+    let first = save(
+        &mut workspace,
+        dir.path(),
+        "one",
+        &[("index.html", "<p>one</p>")],
+    );
+    let folder = dir.path().join("later");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("index.html"), "<p>two</p>").unwrap();
+    workspace
+        .revise_artifact(
+            "two",
+            &first.id,
+            ArtifactRevision {
+                expected_version_id: first.version.id.clone(),
+                members: vec![NewArtifactMember {
+                    name: Some("index.html".into()),
+                    role: "part".into(),
+                    source: ArtifactSource::Path(folder.join("index.html")),
+                }],
+                primary: None,
+                agent: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let removed = |workspace: &Workspace| {
+        workspace
+            .artifact_view(&first.id, Some(&first.version.id))
+            .unwrap()
+            .files[0]
+            .removed
+    };
+    assert!(!removed(&workspace));
+    workspace
+        .release_artifact_versions(
+            "release",
+            &first.id,
+            std::slice::from_ref(&first.version.id),
+            None,
+        )
+        .unwrap();
+    workspace
+        .quarantine_attachment(&first.version.members[0].file_id)
+        .unwrap();
+    assert!(removed(&workspace));
 }

@@ -150,3 +150,44 @@ test("A File picked in the details opens in the tab, and leads back", async () =
   );
   expect(screen.queryByText("coast.bin · v1")).toBeNull();
 });
+
+test("A Design whose File was removed says so beside the Chat, with no way back to offer", async () => {
+  mockIPC((command) => {
+    if (command === "artifact_open")
+      return {
+        ...artifactView,
+        artifact_type: "design",
+        title: "Checkout",
+        files: [
+          {
+            name: "index.html",
+            role: "primary",
+            primary: true,
+            file_id: "file-1",
+            filename: "index.html",
+            size_bytes: 1,
+            locator: "file-1/index.html",
+            target: null,
+            missing: "its File was removed",
+            removed: true,
+          },
+        ],
+      };
+    if (command === "artifact_versions") return [];
+    return null;
+  });
+  render(
+    <TestReads>
+      <ArtifactTabStage
+        id={artifactView.id}
+        version={artifactView.version_id}
+        active
+        onVersion={() => {}}
+      />
+    </TestReads>,
+  );
+  await screen.findByText("This File was removed");
+  expect(
+    screen.queryByRole("button", { name: "Back to Artifacts" }),
+  ).not.toBeInTheDocument();
+});

@@ -46,6 +46,6 @@ waiting. Persisting a revision's expiry now removes a marker for the expired
 payload as well as draining, and restoring the Workspace drains before it removes
 the bookkeeping.
 
-With that, a preview of an Artifact version ([ADR 0066](0066-name-design-destinations-and-preview-one-version.md))
+With that, a preview of an Artifact version ([ADR 0066](0066-design-destinations-and-version-previews.md))
 delivers without SQLite. A report or ZIP preview of a File, whose current target
 can move, still takes the writer lock and checks the target as described above.

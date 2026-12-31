@@ -16,4 +16,8 @@ target: string | null,
 /**
  * Why these bytes cannot be read now.
  */
-missing: string | null, };
+missing: string | null,
+/**
+ * Its File was removed, so these bytes are not coming back by themselves.
+ */
+removed: boolean, };
