@@ -17,12 +17,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .design-agent::after {
-    animation: design-agent-turn 1.2s linear infinite;
-  }
-}
-@keyframes design-agent-turn {
-  to {
-    rotate: 1turn;
+    animation: ui-spin var(--dur-spin) steps(36) infinite;
   }
 }
 .design-since {

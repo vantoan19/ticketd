@@ -1,5 +1,5 @@
 /** The line above the field: who works, waits for an answer or stopped. */
-import { lazy, Suspense, useContext, useState } from "react";
+import { Suspense, useContext, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
@@ -9,12 +9,9 @@ import { CommentsContext } from "../comments/context";
 import { FieldLine } from "../comments/FieldLine";
 import { useActions, useDismiss } from "./actions";
 import { WorkContext } from "./context";
-import { ChooseAnother, Mark, Next } from "./parts";
+import { ChooseAnother, Mark, Next, RequestCard } from "./parts";
 import { about, phaseOf, shownJob } from "./phase";
 import "./work.css";
-
-/** The Chat's own card, loaded when something asks. */
-const RequestCard = lazy(() => import("./RequestCard"));
 
 const clock = (at: number) =>
   new Date(at * 1000).toLocaleTimeString(undefined, {

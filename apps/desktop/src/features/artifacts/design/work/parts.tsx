@@ -1,4 +1,5 @@
 /** What the line and its queue are drawn from. */
+import { lazy } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -11,6 +12,9 @@ import { IconButton } from "@/components/ui/icon-button";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useSend } from "../comments/use-send";
 import type { Work, WorkJob } from "./context";
+
+/** The Chat's own card, loaded when something asks. */
+export const RequestCard = lazy(() => import("./RequestCard"));
 
 export function Mark({ job }: { job: WorkJob }) {
   return (

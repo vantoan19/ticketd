@@ -7,7 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatClientContext, type ChatClient } from "@/features/chats/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { PreviewDiscussionContext } from "../../preview-discussion";
@@ -20,9 +20,23 @@ window.ResizeObserver = class {
 };
 Element.prototype.scrollIntoView ??= () => {};
 
+/** A window of 1000 by 800 where every move is made at once. */
+beforeEach(() => {
+  for (const side of ["clientWidth", "clientHeight"] as const)
+    vi.spyOn(HTMLElement.prototype, side, "get").mockReturnValue(
+      side === "clientWidth" ? 1000 : 800,
+    );
+  const media = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    ...media(query),
+    matches: query.includes("reduced-motion"),
+  }));
+});
+
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.restoreAllMocks();
 });
 
 const secret = "a".repeat(64);
@@ -202,7 +216,7 @@ describe("following an Agent on the canvas", () => {
         words: ["Let people pay later"],
       }),
     ]);
-    const { client, calls } = chats();
+    const { client, calls } = chats({ queue: [{ id: "queued" }] });
     open(client);
 
     expect(await screen.findByText("Let people pay later")).toBeDefined();
