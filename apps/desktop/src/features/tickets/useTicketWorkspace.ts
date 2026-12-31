@@ -313,21 +313,25 @@ export function useTicketWorkspace(
   // ticket edits. A later visit gets a new scope, even for the same Plan.
   const [archivedVisit, setArchivedVisit] = useState<{
     scope: TicketScope;
-    before: typeof plans;
+    confirmed: boolean;
   } | null>(null);
   const keepArchivedPlan = useCallback(
-    () => setArchivedVisit({ scope: navigation, before: plans }),
-    [navigation, plans],
+    () => setArchivedVisit({ scope: navigation, confirmed: false }),
+    [navigation],
   );
-  // Only a fresh read can tell us the Plan was reactivated.
-  if (
-    archivedVisit &&
-    (archivedVisit.scope !== navigation ||
-      (plansState.current &&
-        plans !== archivedVisit.before &&
-        !plans.some((plan) => plan.id === navigation.plan && plan.archived)))
-  )
+  if (archivedVisit && archivedVisit.scope !== navigation) {
     setArchivedVisit(null);
+  } else if (archivedVisit && plansState.current) {
+    // An unrelated refresh can still show the active Plan while Archive runs.
+    // Only treat an active read as reactivation after observing the archive.
+    const archived = plans.some(
+      (plan) => plan.id === navigation.plan && plan.archived,
+    );
+    if (archived !== archivedVisit.confirmed)
+      setArchivedVisit(
+        archived ? { scope: navigation, confirmed: true } : null,
+      );
+  }
   function scopeUnavailable(key: string | null): boolean {
     const scope = key ? ticketScopeOf(key) : null;
     if (!scope) return false;

@@ -13,6 +13,7 @@ import { preloadAllLazyViews } from "@/app/lazy-view";
 import type { FindFilter, Ticket } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { clearWorkspaceFailure } from "@/lib/workspace-state";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { chooseFilter } from "@/test/filters";
 import { planFlowFixture } from "@/test/plan-work-fixture";
@@ -436,13 +437,7 @@ test("archiving a Plan on Board preserves ticket editing and restricts Plan memb
   await openPlan();
   await chooseView("Board");
   await settle();
-  fireEvent.keyDown(screen.getByRole("button", { name: "Plan actions" }), {
-    key: "Enter",
-  });
-  await settle();
-  // Archiving is reversible, so it acts at once (Undo on the status line).
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Archive Plan/ }));
-  await settle();
+  await archivePlan();
   expect(
     screen.getByText("Archived", { selector: '[data-slot="badge"]' }),
   ).toBeTruthy();
@@ -489,12 +484,7 @@ test("after reactivation, an external archive leaves the current Plan", async ()
   render(<App />);
   await settle();
   await openPlan();
-  fireEvent.keyDown(screen.getByRole("button", { name: "Plan actions" }), {
-    key: "Enter",
-  });
-  await settle();
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Archive Plan/ }));
-  await settle();
+  await archivePlan();
   fireEvent.click(screen.getByRole("button", { name: "Reactivate" }));
   await settle();
   expect(screen.getByRole("button", { name: "Add tickets" })).toBeTruthy();
@@ -506,6 +496,49 @@ test("after reactivation, an external archive leaves the current Plan", async ()
   await settle(2000);
   expect(
     screen.getByRole("button", { name: "All tickets", current: "page" }),
+  ).toBeTruthy();
+});
+
+test("archiving from Board keeps the Plan open when another Plan changes during the write", async () => {
+  const archive = deferred<void>();
+  const archiveToken = deferred<void>();
+  let archiving = false;
+  const answer = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "change_plan" && args?.archived) {
+      await archive.promise;
+      archiving = true;
+    }
+    if (command === "workspace_change_token" && archiving)
+      await archiveToken.promise;
+    return answer(command, args);
+  });
+  render(<App />);
+  await settle();
+  await openPlan();
+  await chooseView("Board");
+  await settle();
+  await archivePlan();
+  expect(bridge.invoke).toHaveBeenCalledWith("change_plan", {
+    id: "launch",
+    name: null,
+    archived: true,
+  });
+
+  plans = plans.map((plan) =>
+    plan.id === "beta-plan" ? { ...plan, name: "Renamed release" } : plan,
+  );
+  change++;
+  await settle(2000);
+  expect(screen.getByRole("button", { name: "Renamed release" })).toBeTruthy();
+
+  // Let the archive response render before its write report refreshes the catalog.
+  await act(async () => archive.resolve());
+  await act(async () => archiveToken.resolve());
+  await settle();
+  expect(screen.getByRole("button", { name: "Reactivate" })).toBeTruthy();
+  expect(
+    screen.getByRole("radio", { name: "Board", checked: true }),
   ).toBeTruthy();
 });
 
@@ -556,6 +589,15 @@ async function openTitleEditor() {
 }
 async function returnToBoard() {
   // Plan Board stays visible beside the Plan's Tabs panel.
+  await settle();
+}
+async function archivePlan() {
+  fireEvent.keyDown(screen.getByRole("button", { name: "Plan actions" }), {
+    key: "Enter",
+  });
+  await settle();
+  // Archiving is reversible, so it acts at once (Undo on the status line).
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Archive Plan/ }));
   await settle();
 }
 async function openPlan(name = "Launch") {
