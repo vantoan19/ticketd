@@ -245,6 +245,15 @@ impl Page {
         std::mem::take(&mut self.shared.state().answered)
     }
 
+    /// A page that loads its next address, or whose script is busy, holds every question back.
+    pub(crate) async fn gives_no_answer(&self) -> bool {
+        let Ok(session) = self.session() else {
+            return false;
+        };
+        let asked = self.call(&session, "Page.getFrameTree", json!({}));
+        tokio::time::timeout(HUNG, asked).await.is_err()
+    }
+
     fn session(&self) -> Result<String, LineError> {
         let state = self.shared.state();
         state.session().map(str::to_owned).ok_or(LineError::Gone)

@@ -25,6 +25,9 @@ pub type Step = Vec<String>;
 const LIMIT: usize = 8 << 20;
 /// Output that is still on its way when the program has ended.
 const DRAIN: Duration = Duration::from_millis(100);
+/// How long the driver waits until a page has loaded. Less than any caller's deadline, or the
+/// caller would end a driver that only waits.
+pub const LOADED_WITHIN: Duration = Duration::from_secs(12);
 const END: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
@@ -119,6 +122,10 @@ impl AgentBrowser {
             .env("AGENT_BROWSER_CONFIG", self.folder.join("empty.json"))
             .env("AGENT_BROWSER_SOCKET_DIR", &self.folder)
             .env("AGENT_BROWSER_CDP", &self.gate)
+            .env(
+                "AGENT_BROWSER_DEFAULT_TIMEOUT",
+                LOADED_WITHIN.as_millis().to_string(),
+            )
             .env("AGENT_BROWSER_NO_VERSION_CHECK", "1")
             .env("AGENT_BROWSER_DISABLE_VERSION_CHECK", "1")
             .env("AGENT_BROWSER_NO_AUTO_DIALOG", "1")

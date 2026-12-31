@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::{
     browser::{Browser, StartError},
     contract::{Contract, read_contract},
-    driver::{AgentBrowser, Driver, DriverError, Step, StepReply},
+    driver::{AgentBrowser, Driver, DriverError, LOADED_WITHIN, Step, StepReply},
     gate::Gate,
     holding::{GivenBack, Holder, Holding},
     jobs::{Allowed, BrowserView, Ended, Inner, PageQuestion, Permit, Refused, Stage, Told, Who},
@@ -1111,16 +1111,21 @@ impl Room {
         if let Some(target) = reply.result["targetId"].as_str() {
             self.page.follow(target);
         }
-        if !reply.success {
+        let error = reply.error.as_deref().unwrap_or("no reason given");
+        // The driver's words for a page that isn't done yet. An image that never ends must not hide the rest.
+        let slow = !reply.success && error.starts_with("Timed out after ");
+        if !reply.success && !slow {
             let mut told = Told::from(Refused::new(
                 "not_loaded",
                 "The page did not load. Its error is below.",
             ));
-            let error = reply.error.as_deref().unwrap_or("no reason given");
             told.page = Some(short(&hide_in_addresses(error), 300));
             return Ok(told);
         }
-        self.page.settle().await;
+        // A page that is still loading has had its time.
+        if !slow {
+            self.page.settle().await;
+        }
         let look = self.look(job, permit).await?;
         let build = self.contract.as_ref().map_or_else(
             || "The site doesn't name its build".to_owned(),
@@ -1131,10 +1136,16 @@ impl Room {
             (Some(_), _) => "saving is limited to your one record",
             _ => "you can only read",
         };
-        let said = format!(
+        let mut said = format!(
             "Open: {build}, {limits}. Chromium {}, fresh and without sign-ins.",
             Programs::BROWSER_VERSION
         );
+        if slow {
+            said.push_str(&format!(
+                "\nThe page is still loading after {} seconds. This is what it shows so far.",
+                LOADED_WITHIN.as_secs()
+            ));
+        }
         let shown = self.look.show(SHORT);
         Ok(self.tell(said, &look, shown))
     }
@@ -1151,7 +1162,10 @@ impl Room {
         let before = self.look.clone();
         loop {
             self.page.settle().await;
-            let look = self.look(job, permit).await?;
+            let look = match self.look(job, permit).await {
+                Err(refused) if refused.code == "loading" && Instant::now() < until => continue,
+                look => look?,
+            };
             let found = expect.is_some_and(|words| self.look.says(words));
             let changes = self.look.changes_since(&before);
             let changed = !changes.new.is_empty() || !changes.gone.is_empty();
@@ -1176,6 +1190,13 @@ impl Room {
 
     /// Reads the whole page, without what nobody may read.
     async fn look(&mut self, job: &Job, permit: &Permit) -> Result<Look, Refused> {
+        // The driver would only run into its deadline, and nothing is unclear about reading.
+        if self.page.gives_no_answer().await {
+            return Err(Refused::new(
+                "loading",
+                "The page doesn't answer yet: it is loading its next address, or one of its scripts is busy. `ticketd browser wait --seconds 15` waits for it, and opening another address works too.",
+            ));
+        }
         // Before and after: a code can be typed, sent and cleared while the driver reads.
         let earlier = self.page.protected().await;
         let step = vec!["snapshot".to_owned()];

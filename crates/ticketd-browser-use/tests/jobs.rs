@@ -39,6 +39,10 @@ const ISSUE: &str = r#"<!doctype html><title>Issue 42</title><h1>Issue 42</h1>
 const ASKING: &str = r#"<!doctype html><title>Asking</title><p id="said"></p>
 <script>alert("Read me"); said.textContent = confirm("Delete all?") ? "Deleted" : "Kept";</script>"#;
 
+/// Its image never comes.
+const UNFINISHED: &str =
+    r#"<!doctype html><title>Unfinished</title><h1>Slow issue</h1><img src="/never">"#;
+
 /// The upper half is a field, the lower half a button.
 const TOUCH: &str = r#"<!doctype html><title>Touch</title><style>input, button { position: fixed; left: 0;
 width: 100vw; height: 50vh } input { top: 0 } button { top: 50vh }</style><p role="status" id="said"></p>
@@ -87,12 +91,14 @@ impl Site {
                         "/asking" => ("200 OK", "text/html", ASKING),
                         "/touch" => ("200 OK", "text/html", TOUCH),
                         "/slow" => ("200 OK", "text/html", SLOW),
+                        "/unfinished" => ("200 OK", "text/html", UNFINISHED),
                         "/worker" => ("200 OK", "text/html", WORKER),
                         _ => ("404 Not Found", "text/plain", "nothing here"),
                     };
                     let wait = match path {
                         "/slow" => 3,
                         "/.well-known/ticketd-test-site" if slowly.load(Ordering::Relaxed) => 1,
+                        "/never" => 3600,
                         _ => 0,
                     };
                     requests.lock().unwrap().push(line.clone());
@@ -415,6 +421,33 @@ async fn a_page_that_asks_gets_no_unless_the_agent_said_yes() {
     assert_eq!(desk.left(), 0);
     let late = desk.ask(&agent, desk.open("/asking")).await;
     assert_eq!(late.code, Some("stopped"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_never_finishes_loading_is_read_anyway() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    let slow = desk.ask(&agent, desk.open("/unfinished")).await;
+    assert_eq!(slow.code, None);
+    assert!(slow.text.contains("still loading"));
+    assert!(slow.text.contains("heading \"Slow issue\""));
+    // The page itself never comes. Nothing is read, and the browser stays usable.
+    let never = desk.ask(&agent, desk.open("/never")).await;
+    assert_eq!(never.code, Some("loading"));
+    assert!(!never.text.contains("Slow issue"));
+    let look = desk.ask(&agent, snapshot(None)).await;
+    assert_eq!(look.code, Some("loading"));
+    let wait = BrowserAction::Wait {
+        expect: None,
+        seconds: 1,
+    };
+    assert_eq!(desk.ask(&agent, wait).await.code, Some("loading"));
+    let next = desk.ask(&agent, desk.open("/issues/42")).await;
+    assert!(next.text.contains("heading \"Issue 42\""));
+    assert!(!next.text.contains("still loading"));
+    assert_eq!(desk.stages(), [Stage::Open]);
+    desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
