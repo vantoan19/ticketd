@@ -16,39 +16,90 @@ const SLIM = 520;
 /** How far a screen's edge stays inside the window while you move. */
 const KEPT = 120;
 const BOTTOM = 80;
+/** How much of the screen beside the open one stays in the window. */
+const PEEK = 24;
 /** A title's room above the first row. */
 const TITLE = { width: 200, height: 120 };
 
 const clamp = (low: number, high: number, value: number) =>
   Math.min(high, Math.max(low, value));
 
-/** The view that shows a rectangle in the room the field at the bottom leaves free. */
-export function showRect(rect: Rect, size: Size, max = 1): View {
-  const pad =
-    size.width < SLIM
-      ? { x: 20, top: 44, bottom: 72 }
-      : { x: 40, top: 40, bottom: size.width < TIGHT ? 144 : 108 };
-  const width = size.width - pad.x * 2;
+type Beside = { left?: number | undefined; right?: number | undefined };
+
+const padding = (size: Size) =>
+  size.width < SLIM
+    ? { x: 20, top: 44, bottom: 72 }
+    : { x: 40, top: 40, bottom: size.width < TIGHT ? 144 : 108 };
+
+/**
+ * The view that shows a rectangle in the room the field at the bottom leaves
+ * free. `beside` is how far away something stands at each side whose edge must
+ * stay in the window.
+ */
+export function showRect(
+  rect: Rect,
+  size: Size,
+  max = 1,
+  beside: Beside = {},
+): View {
+  const pad = padding(size);
+  const { left, right } = beside;
+  const edge = (gap: number | undefined) => (gap === undefined ? pad.x : PEEK);
   const height = size.height - pad.top - pad.bottom;
   const z = clamp(
     MIN_ZOOM,
     max,
-    Math.min(width / rect.width, height / rect.height),
+    Math.min(
+      (size.width - edge(left) - edge(right)) /
+        (rect.width + (left ?? 0) + (right ?? 0)),
+      height / rect.height,
+    ),
   );
+  const drawn = rect.width * z;
+  const atLeast = edge(left) + (left ?? 0) * z;
+  const atMost = size.width - edge(right) - (right ?? 0) * z - drawn;
   return {
     z,
-    x: pad.x + (width - rect.width * z) / 2 - rect.x * z,
+    x: clamp(atLeast, atMost, (size.width - drawn) / 2) - rect.x * z,
     y: pad.top + (height - rect.height * z) / 2 - rect.y * z,
   };
 }
 
-export const openView = (screen: Rect, size: Size) => showRect(screen, size);
+/** How far the nearest screen in the same row stands at each side. */
+function neighbors(screen: Rect, screens: readonly Rect[]) {
+  let left: number | undefined;
+  let right: number | undefined;
+  for (const other of screens) {
+    if (
+      other.y >= screen.y + screen.height ||
+      other.y + other.height <= screen.y
+    )
+      continue;
+    const before = screen.x - (other.x + other.width);
+    const after = other.x - (screen.x + screen.width);
+    if (before >= 0) left = Math.min(left ?? before, before);
+    if (after >= 0) right = Math.min(right ?? after, after);
+  }
+  return { left, right };
+}
+
+/** A screen whole, with the edges of the ones beside it. */
+export const openView = (
+  screen: Rect,
+  size: Size,
+  screens: readonly Rect[] = [],
+) => showRect(screen, size, 1, neighbors(screen, screens));
 
 /** From here on a screen is big enough to read, and you can be at it. */
 export function openZoom(screens: readonly Rect[], size: Size) {
   const first = screens[0];
   if (!first) return 0.5;
-  return Math.min(0.5, openView(first, size).z - 0.01);
+  // A screen in the middle of a row opens smallest: it has both neighbors.
+  const { right } = neighbors(first, screens);
+  const least = showRect(first, size, 1, {
+    ...(right !== undefined && { left: right, right }),
+  }).z;
+  return Math.min(0.5, least - 0.01);
 }
 
 export function fitAll(

@@ -38,6 +38,8 @@ const DRAG = 5;
 /** A screen narrower than this on the glass is small: titles step back. */
 const SMALL = 110;
 const TINY = 0.064;
+/** Rows stand so close that not even a screen's number fits between them. */
+const PACKED = 0.028;
 
 type TitleData = { title: string };
 type TitleNodeType = Node<TitleData, "title">;
@@ -222,6 +224,7 @@ export function CanvasSurface({
       data-small={small ? "" : undefined}
       // So far out that section titles would lie over the screens.
       data-tiny={z < TINY ? "" : undefined}
+      data-packed={z < PACKED ? "" : undefined}
       data-space={onSpace ? "" : undefined}
       data-panning={panning ? "" : undefined}
       data-zoom={view ? Math.round(view.z * 100) : undefined}

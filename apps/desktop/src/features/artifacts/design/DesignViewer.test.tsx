@@ -182,6 +182,24 @@ describe("a Design on its canvas", () => {
     expect(openScreens()).toEqual(["declined"]);
   });
 
+  it("counts only the pictures in sight at a screen a link names", async () => {
+    const many = {
+      screens: Array.from({ length: 12 }, (_, at) => ({
+        id: `s${at}`,
+        title: `Screen ${at}`,
+        width: 340,
+        height: 648,
+        destination: at_(`s${at}`),
+      })),
+      states: [],
+      flows: [],
+    };
+    backend(many, { status: "later" });
+    render(viewer({ screen: "s5" }));
+    await screen.findByText("0 of 3 pictures ready", {}, { timeout: 3000 });
+    screen.getByRole("button", { name: "Show all" });
+  });
+
   it("opens a screen from the list at the top", async () => {
     backend();
     render(viewer());

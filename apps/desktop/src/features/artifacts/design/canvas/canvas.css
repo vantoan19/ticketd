@@ -178,8 +178,9 @@
   .design-screen-page::after {
   background: color-mix(in srgb, var(--desk) 66%, transparent);
 }
-[data-theme="dark"] .design-screen-page {
-  box-shadow: none !important;
+/* No shadows on a dark desk, but the screen you are at keeps its own. */
+[data-theme="dark"] .design-canvas .design-screen-page {
+  box-shadow: none;
 }
 [data-theme="dark"]
   .design-canvas[data-open]
@@ -303,6 +304,14 @@
 /* A large Design shows numbers from far away, and names once you are at one. */
 .design-canvas[data-small]:not([data-open]) .design-screen-number {
   display: inline;
+}
+/* A number alone sits on its screen, in the little room between two rows. */
+.design-canvas[data-small]:not([data-open]) .design-screen-name[data-numbered] {
+  height: 8px;
+  overflow: visible;
+}
+.design-canvas[data-packed]:not([data-open]) .design-screen-number {
+  display: none;
 }
 .design-canvas[data-small]:not([data-open]) .design-screen-number ~ b {
   position: absolute;
@@ -445,6 +454,7 @@
   color: var(--faint);
 }
 [data-path-list] {
+  gap: 6px;
   min-width: 0;
   color: var(--foreground);
   font-size: var(--text-row);
