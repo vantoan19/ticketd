@@ -520,7 +520,6 @@ async fn lose_the_answers(desk: &Desk, passed_on: bool) {
         let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
         std::fs::write(&file, relay.local_addr().unwrap().port().to_string()).unwrap();
         tokio::spawn(async move {
-            let mut under_way = Vec::new();
             while let Ok((stream, _)) = relay.accept().await {
                 let mut command = String::new();
                 let mut stream = BufReader::new(stream);
@@ -528,7 +527,9 @@ async fn lose_the_answers(desk: &Desk, passed_on: bool) {
                 if passed_on && read.is_ok_and(|size| size > 0) {
                     let mut program = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
                     program.write_all(command.as_bytes()).await.unwrap();
-                    under_way.push(program);
+                    // All that the step asks of the browser is answered before its own answer is lost.
+                    let mut answer = String::new();
+                    let _ = BufReader::new(program).read_line(&mut answer).await;
                 }
             }
         });

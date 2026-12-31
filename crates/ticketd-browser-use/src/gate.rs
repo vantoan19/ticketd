@@ -325,11 +325,12 @@ impl Shared {
                     }
                     let mut state = shared.state();
                     // Chromium answers a load that the next one replaced, and that one is still on its way.
-                    if state.navigating.as_ref().map(|it| it.0) == navigation {
+                    if navigation.is_some()
+                        && state.navigating.as_ref().map(|it| it.0) == navigation
+                    {
                         state.navigating = None;
-                        state.arrived = navigation.is_some()
-                            && answer["error"].is_null()
-                            && answer["result"]["errorText"].is_null();
+                        state.arrived =
+                            answer["error"].is_null() && answer["result"]["errorText"].is_null();
                     }
                     if state.open {
                         state.deliver(answer);
