@@ -436,7 +436,10 @@ export function useHandCanvas({
       event.stopPropagation();
     };
     const letter = event.key.toLowerCase();
-    if ((event.metaKey || event.ctrlKey) && (letter === "z" || letter === "y")) {
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      (letter === "z" || letter === "y")
+    ) {
       taken();
       endMove(false);
       const hand = latest.current.hand!;

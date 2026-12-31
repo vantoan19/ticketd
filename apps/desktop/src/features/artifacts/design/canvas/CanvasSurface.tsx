@@ -359,6 +359,8 @@ export function CanvasSurface({
             position: { x: title.x, y: title.y },
             width: 1,
             height: 1,
+            // A title is picked up and written, so the pointer has to find it.
+            style: SEEN,
             data: {
               title: title.title,
               editable: hand.editable,
