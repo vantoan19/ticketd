@@ -328,9 +328,18 @@ describe("a Design on its canvas", () => {
     };
     backend(many);
     render(viewer());
-    const find = await screen.findByRole("searchbox", {
-      name: "Find a screen",
-    });
+    const box = { name: "Find a screen" };
+    await screen.findByRole("searchbox", box);
+    // The search comes back with All screens and leaves the keys on the screen.
+    const left = document.querySelector<HTMLElement>(
+      '[data-screen="s3"] .design-screen-pick',
+    )!;
+    left.focus();
+    fireEvent.click(left);
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    fireEvent.keyDown(left, { key: "Escape" });
+    const find = screen.getByRole("searchbox", box);
+    expect(document.activeElement).toBe(left);
     fireEvent.change(find, { target: { value: "screen 37" } });
     fireEvent.keyDown(find, { key: "Enter" });
     expect(openScreens()).toEqual(["s37"]);
@@ -338,13 +347,6 @@ describe("a Design on its canvas", () => {
     // The panel took the focused field with it; the keys still work.
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(openScreens()).toEqual([]);
-    // The search comes back with All screens and leaves the keys on the screen.
-    screen.getByRole("searchbox", { name: "Find a screen" });
-    expect(
-      document.activeElement
-        ?.closest("[data-screen]")
-        ?.getAttribute("data-screen"),
-    ).toBe("s37");
   });
 });
 
