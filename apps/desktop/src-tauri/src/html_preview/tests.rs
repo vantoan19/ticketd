@@ -733,6 +733,137 @@ async fn a_design_zip_serves_its_folders_and_lasts_while_it_is_shown() {
 }
 
 #[tokio::test]
+async fn a_claude_design_zip_gets_ticketds_script_and_its_uploads_by_path() {
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let canvas = br#"{"boards":{"Home.dc.html":{"x":0,"y":0,"w":800,"h":600},
+        "Gone.dc.html":{"x":900,"y":0,"w":800,"h":600}}}"#;
+    let home = br#"<!doctype html><head><script src="./support.js"></script></head>
+<x-dc><img src="/_blob/abc123"></x-dc>"#;
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in [
+        ("project/canvas.json", canvas.as_slice()),
+        ("project/Home.dc.html", home.as_slice()),
+        // Claude Design's own script, which is never served.
+        ("project/support.js", b"theirs".as_slice()),
+        ("assets.json", br#"{"abc123":"assets/logo.png"}"#.as_slice()),
+        ("assets/logo.png", b"png".as_slice()),
+    ] {
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(bytes).unwrap();
+    }
+    let zip = dir.path().join("board.zip");
+    std::fs::write(&zip, writer.finish().unwrap().into_inner()).unwrap();
+    let saved = Workspace::open(&db)
+        .unwrap()
+        .save_artifact(
+            "save",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![NewArtifactMember {
+                    name: None,
+                    role: "primary".into(),
+                    source: ArtifactSource::Path(zip),
+                }],
+                primary: Some("board.zip".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+
+    let host = PreviewHost::default();
+    let session = open_version(&host, &db, &saved.id, &saved.version.id).await;
+    let base = format!("/p/{}/project", session.token);
+    let get = async |file: &str| {
+        let (headers, body) = fetch(&session, "GET", &format!("{base}/{file}"), "").await;
+        (headers, String::from_utf8(body).unwrap())
+    };
+    let (headers, page) = get("Home.dc.html").await;
+    assert!(headers.contains("Content-Type: text/html"), "{headers}");
+    assert!(headers.contains("Content-Security-Policy: default-src 'self' data: blob:;"));
+    assert!(page.contains(r#"<img src="../assets/logo.png">"#), "{page}");
+    let (headers, script) = get("support.js").await;
+    assert!(headers.contains("Content-Type: text/javascript"), "{headers}");
+    assert!(script.starts_with("// ticketd dc-runtime"), "{script}");
+    let (headers, gone) = get("Gone.dc.html").await;
+    assert!(headers.starts_with("HTTP/1.1 200"), "{headers}");
+    assert!(gone.contains("Gone.dc.html</b>"), "{gone}");
+    let (headers, _) = fetch(
+        &session,
+        "GET",
+        &format!("/p/{}/assets/logo.png", session.token),
+        "",
+    )
+    .await;
+    assert!(headers.contains("Content-Type: image/png"), "{headers}");
+    host.shutdown();
+}
+
+/// A path that leaves the ZIP, for every separator, refuses the whole archive.
+#[test]
+fn a_canvas_zip_with_a_path_that_leads_out_is_refused() {
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    for (at, path) in [
+        "../x.css",
+        "a\\..\\..\\x.css",
+        "/x.css",
+        "C:\\x.css",
+        "\\server\\x.css",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for name in ["canvas.json", "A.dc.html", path] {
+            writer
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            writer
+                .write_all(br#"{"boards":{"A.dc.html":{}}}"#)
+                .unwrap();
+        }
+        let zip = dir.path().join(format!("{at}.zip"));
+        std::fs::write(&zip, writer.finish().unwrap().into_inner()).unwrap();
+        let attachment = workspace
+            .import_attachment_bytes(
+                &format!("zip-{at}"),
+                "board.zip",
+                &std::fs::read(zip).unwrap(),
+                |_, _| true,
+            )
+            .unwrap();
+        let refused = workspace.open_attachment_html_preview(
+            &identity,
+            &attachment.id,
+        );
+        assert!(
+            matches!(
+                refused,
+                Ok(AttachmentHtmlPreview::Archive {
+                    archive_status: PreviewStatus::InvalidArchive,
+                    ..
+                })
+            ),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_live_zip_cannot_serve_a_replacement() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("workspace.sqlite3");

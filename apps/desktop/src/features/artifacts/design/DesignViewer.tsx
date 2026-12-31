@@ -79,6 +79,7 @@ export function DesignViewer({
       design={status.design}
       session={session}
       pictures={pictures}
+      zip={!!member?.toLowerCase().endsWith(".zip")}
       incomplete={incomplete}
       playHint={playHint}
       screen={screen}
