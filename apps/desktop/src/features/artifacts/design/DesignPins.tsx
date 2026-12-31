@@ -19,6 +19,7 @@ export function DesignPins({
         key={id}
         type="button"
         className="design-anchor"
+        data-keep-size=""
         data-many={count > 1 || undefined}
         aria-current={current || undefined}
         aria-label={`Comment ${number} on ${locator.words || "a region"}${

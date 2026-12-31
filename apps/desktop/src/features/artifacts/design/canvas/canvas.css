@@ -1,6 +1,8 @@
 /*
- * The Design canvas. `--k` is one screen pixel in canvas units, so what must
- * keep its size on screen (names, edges, pins) multiplies by it.
+ * The Design canvas. `--k` is one screen pixel in canvas units. What must keep
+ * its size on screen (names, titles, notes, pins) is scaled by it and carries
+ * `data-keep-size`, so that it is exact in every frame (`use-keep-size.ts`).
+ * Edges and rings multiply by it too, and follow a zoom in steps.
  */
 .design-viewer {
   outline: none;
@@ -94,6 +96,10 @@
 /* While it moves, the canvas is one picture to the screen; it sharpens at rest. */
 .design-canvas[data-moving] .react-flow__viewport {
   will-change: transform;
+}
+/* Each on its own layer, a new scale costs neither layout nor drawing. */
+.design-canvas[data-moving] [data-keep-size] {
+  will-change: scale;
 }
 .design-canvas .react-flow__node {
   cursor: inherit;
@@ -207,20 +213,32 @@
   outline: calc(2px * var(--k)) solid var(--ring);
   outline-offset: calc(3px * var(--k));
 }
-.design-screen-name {
+/* The strip over a page: the name from the left, count and menu at the right. */
+.design-screen-name,
+.design-screen-end {
   position: absolute;
   bottom: 100%;
-  left: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  width: calc(100% / var(--k));
   height: 30px;
-  padding: 0 2px;
-  transform: scale(var(--k));
-  transform-origin: 0 100%;
   color: var(--muted-foreground);
   white-space: nowrap;
+  scale: var(--k);
+}
+.design-screen-name {
+  left: 0;
+  width: calc(100% / var(--k));
+  padding: 0 32px 0 2px;
+  transform-origin: 0 100%;
+}
+.design-screen-name[data-counted] {
+  padding-right: 72px;
+}
+.design-screen-end {
+  right: 0;
+  padding-right: 2px;
+  transform-origin: 100% 100%;
 }
 .design-screen-name > b {
   min-width: 0;
@@ -243,7 +261,6 @@
   align-items: center;
   gap: 4px;
   height: 20px;
-  margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
 .design-screen-count svg {
@@ -252,10 +269,6 @@
 .design-screen-actions {
   display: flex;
   flex: none;
-  margin-left: auto;
-}
-.design-screen-count + .design-screen-actions {
-  margin-left: 0;
 }
 .design-screen-actions .ui-button {
   width: 24px;
@@ -343,7 +356,7 @@
   opacity: 0.35;
 }
 /* From far away names and titles step back. */
-.design-canvas[data-small] .design-screen-name {
+.design-canvas[data-small] :is(.design-screen-name, .design-screen-end) {
   height: 21px;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
@@ -367,10 +380,23 @@
   display: inline;
 }
 /* A number alone sits on its screen, in the little room between two rows. */
-.design-canvas[data-small]:not([data-open]) .design-screen-name[data-numbered] {
+.design-canvas[data-small]:not([data-open]) .design-screen-name[data-numbered],
+.design-canvas[data-small]:not([data-open])
+  .design-screen-name[data-numbered]
+  + .design-screen-end {
   height: 13px;
 }
-.design-canvas[data-packed]:not([data-open]) .design-screen-number {
+/* Its menu is hidden here, so a name has that room. */
+.design-canvas[data-small] .design-screen-name {
+  padding-right: 2px;
+}
+.design-canvas[data-small] .design-screen-name[data-counted] {
+  padding-right: 40px;
+}
+/* What shows nothing is not drawn at all: it would still cost a layer. */
+.design-canvas[data-cramped] .design-screen-end,
+.design-canvas[data-packed]:not([data-open])
+  .design-screen-name[data-numbered] {
   display: none;
 }
 .design-canvas[data-small]:not([data-open]) .design-screen-number ~ b {
@@ -642,6 +668,11 @@
 .design-comment:focus-visible {
   outline: calc(2px * var(--k)) solid var(--ring);
   outline-offset: calc(2px * var(--k));
+}
+/* A pin is scaled already, so its ring is in its own pixels. */
+.design-anchor:focus-visible {
+  outline-width: 2px;
+  outline-offset: 2px;
 }
 .design-comment {
   position: absolute;
