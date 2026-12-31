@@ -1,4 +1,4 @@
-use super::read;
+use super::{FolderError, read};
 use crate::source::ExtensionRegistry;
 use std::{fs, path::Path};
 
@@ -951,6 +951,37 @@ fn only_an_approved_copy_can_supply_an_online_connector() {
             .to_string()
             .contains("already uses")
     );
+}
+
+#[test]
+fn choosing_an_added_folder_again_is_told_apart_from_a_folder_that_cannot_be_read() {
+    const SERVER: &str = r#""docs":{"type":"streamable-http","url":"https://docs.example/mcp"}"#;
+    let origin = folder("acme.again", SERVER);
+    let storage = tempfile::tempdir().unwrap();
+    let plugins = ExtensionRegistry::new(storage.path().join("extensions")).plugins();
+    let added = plugins
+        .add(
+            plugins.prepare(origin.path()).unwrap(),
+            &approval_workspace(storage.path()),
+        )
+        .unwrap();
+    let choose = |folder: &Path| plugins.prepare_import(folder).map(drop).unwrap_err();
+
+    assert!(matches!(
+        choose(origin.path()),
+        FolderError::AlreadyAdded(name) if name == added.folder.display_name
+    ));
+    let other = folder("acme.again", SERVER);
+    assert!(matches!(choose(other.path()), FolderError::NameTaken(name) if name == "acme.again"));
+    let manifest = origin.path().join("plugin.json");
+    let valid = fs::read(&manifest).unwrap();
+    fs::write(&manifest, "{").unwrap();
+    assert!(matches!(choose(origin.path()), FolderError::Refused(_)));
+    fs::write(&manifest, valid).unwrap();
+
+    let installed = plugins.list().unwrap();
+    assert_eq!(installed.len(), 1);
+    assert_eq!(installed[0].approval_id(), added.approval_id());
 }
 
 #[test]
