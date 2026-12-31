@@ -417,7 +417,21 @@ impl Outline {
             };
         }
         let mut order: Vec<usize> = (0..whole.len()).collect();
-        order.sort_by_key(|&index| self.lines[index].rank());
+        // A dialog's words and buttons stand in the lines below it, and go with it.
+        let mut blocking = None;
+        let ranks: Vec<u8> = self
+            .lines
+            .iter()
+            .map(|line| {
+                if blocking.is_some_and(|depth| line.depth > depth) {
+                    return 0;
+                }
+                let rank = line.rank();
+                blocking = (rank == 0).then_some(line.depth);
+                rank
+            })
+            .collect();
+        order.sort_by_key(|&index| ranks[index]);
         let mut size = 0;
         let mut chosen: Vec<usize> = order
             .into_iter()
@@ -975,14 +989,19 @@ contentinfo: Build 82"#
         page.push_str(
             "- alert\n  - StaticText \"The session has ended\"\n- button \"Sign in\" [ref=e1]",
         );
+        page.push_str("\n- alertdialog \"Leave?\"\n  - paragraph\n    - StaticText \"Nothing is saved\"\n  - paragraph\n    - StaticText \"Sign in again\"");
         let outline = read(&page, &named(&[("e1", "button", "Sign in")]));
         let shown = outline.show(1000);
         assert!(shown.text.len() <= 1000);
         assert!(
             shown
                 .text
-                .ends_with("alert: The session has ended\nbutton \"Sign in\" [e1]")
+                .contains("alert: The session has ended\nbutton \"Sign in\" [e1]")
         );
+        // A dialog's own words are in lines below it.
+        for words in ["Leave?", "Nothing is saved", "Sign in again"] {
+            assert!(shown.text.contains(words), "{words}: {}", shown.text);
+        }
         assert!(shown.left_out > 150);
         assert_eq!(
             outline.find("issue 150 ").show(1000).text,
