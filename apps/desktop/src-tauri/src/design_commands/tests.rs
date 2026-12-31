@@ -989,6 +989,9 @@ async fn a_send_that_meets_a_newer_version_waits_for_the_person() {
         )
         .unwrap();
     let version = Some(chosen.artifact.version.id);
-    assert_eq!(desk.result_at(&desk.discussion), [version.clone()]);
+    assert_eq!(
+        desk.result_at(&desk.discussion),
+        std::slice::from_ref(&version)
+    );
     assert_eq!(desk.result_at(desk.second.as_ref().unwrap()), [version]);
 }
