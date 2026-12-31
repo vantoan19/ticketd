@@ -282,6 +282,7 @@ beforeEach(() => {
       }
       case "list_projects":
         return [];
+      case "attachment_workspace_id":
       case "plan_flow":
       case "plan_record":
       case "plan_record_feed":
@@ -575,7 +576,8 @@ test.each(["Start Chat", "Retry"] as const)(
       message: "The earlier request",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Launch" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Launch" }));
     fireEvent.click(
       await screen.findByRole("button", {
         name: "Start chat with this plan",
