@@ -13,11 +13,16 @@ use super::{
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{Addressing, Error, Workspace};
 
+mod brief;
 mod claim;
 mod owner;
 mod review;
 mod settle;
 
+pub use brief::{
+    BriefEdit, BriefKind, BriefOmission, BriefRoom, BriefSection, BriefSource, HandoverBrief,
+    LeftOut,
+};
 pub use claim::ContinueHandover;
 pub(crate) use owner::accepted_owner;
 pub use owner::{ChatResponsible, HandoverBlocker, HandoverBlockerCode, ResponsibleAgent};
@@ -75,7 +80,14 @@ pub(crate) const STORAGE: Storage = Storage {
                 );
                 CREATE UNIQUE INDEX chat_handovers_open ON chat_handovers(chat_id)
                     WHERE settled_at IS NULL;
-                CREATE INDEX chat_handovers_message ON chat_handovers(message_id);",
+                CREATE INDEX chat_handovers_message ON chat_handovers(message_id);
+                CREATE TABLE chat_handover_briefs (
+                    handover_id TEXT NOT NULL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
+                    edits TEXT NOT NULL
+                );
+                CREATE INDEX chat_handover_briefs_chat ON chat_handover_briefs(chat_id);
+                CREATE INDEX chat_handovers_chat ON chat_handovers(chat_id);",
             )?;
             Ok(())
         },
@@ -83,6 +95,11 @@ pub(crate) const STORAGE: Storage = Storage {
             Table::omitted(
                 "chat_handovers",
                 "device-local authority to change who does a Chat's work",
+                Unchanged,
+            ),
+            Table::omitted(
+                "chat_handover_briefs",
+                "what the person changed in a pending change of who does a Chat's work",
                 Unchanged,
             ),
             super::CHATS_WITH_BINDING_TABLE,

@@ -105,7 +105,7 @@ pub(crate) const RESUME: Migration = Migration {
 const PUBLISHED_CHARS: usize = 19_000;
 const EXCERPT_CHARS: usize = 2_000;
 /// How much of a thread goes along to a fresh Chat; the newest comments are kept.
-const THREAD_CHARS: usize = 8_000;
+pub(crate) const THREAD_CHARS: usize = 8_000;
 /// Stands for the discussion in section IDs previewed before it exists.
 const NEW_DISCUSSION: &str = "new";
 const MEMORY_SECTION: &str = "memory:";
