@@ -76,6 +76,8 @@ struct State {
     submit_write_holds: VecDeque<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
     admitted_submit_write_holds: VecDeque<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
     prompt_refusal_holds: VecDeque<(oneshot::Sender<Refusal>, oneshot::Receiver<()>)>,
+    /// The texts sent straight to a sub-agent, once the fake accepts them.
+    sub_agent_inputs: Option<Vec<String>>,
     interrupt_outcomes: VecDeque<InterruptOutcome>,
     stop_task_outcomes: VecDeque<ticketd_chat_host::StopBackgroundTaskOutcome>,
     child_interrupt_holds: VecDeque<oneshot::Receiver<()>>,
@@ -152,6 +154,7 @@ impl FakeAdapter {
                 submit_write_holds: VecDeque::new(),
                 admitted_submit_write_holds: VecDeque::new(),
                 prompt_refusal_holds: VecDeque::new(),
+                sub_agent_inputs: None,
                 interrupt_outcomes: VecDeque::new(),
                 stop_task_outcomes: VecDeque::new(),
                 child_interrupt_holds: VecDeque::new(),
@@ -282,6 +285,16 @@ impl FakeAdapter {
             .submit_replies
             .push_back(ScriptedReply::Held(receiver));
         sender
+    }
+
+    /// Accepts input sent straight to a sub-agent, which is refused as unsupported
+    /// otherwise. [`Self::hold_next_submit_write`] holds it at its write too.
+    pub fn accept_sub_agent_input(&self) {
+        self.state().sub_agent_inputs = Some(Vec::new());
+    }
+
+    pub fn sub_agent_inputs(&self) -> Vec<String> {
+        self.state().sub_agent_inputs.clone().unwrap_or_default()
     }
 
     /// Waits after a Prompt holds its run's fence, before checking ownership and
@@ -739,6 +752,38 @@ impl HarnessRuntime for FakeRuntime {
             .interrupt_outcomes
             .pop_front()
             .unwrap_or(InterruptOutcome::Acknowledged)
+    }
+
+    async fn send_sub_agent_with_admission(
+        &self,
+        request: ticketd_chat_host::SendSubAgentRequest,
+        admission: Option<ticketd_chat_host::PromptAdmission>,
+    ) -> DispatchOutcome {
+        if self.fake.state().sub_agent_inputs.is_none() {
+            return DispatchOutcome::NotSent(Refusal::Unsupported);
+        }
+        let _prompt = match &admission {
+            Some(admission) => admission.lock().await,
+            None => None,
+        };
+        let hold = self.fake.state().submit_write_holds.pop_front();
+        if let Some((reached, permit)) = hold {
+            let _ = reached.send(());
+            let _ = permit.await;
+        }
+        if let Some(admission) = &admission
+            && let Err(refusal) = admission.check()
+        {
+            return DispatchOutcome::NotSent(refusal);
+        }
+        if let Some(inputs) = &mut self.fake.state().sub_agent_inputs {
+            inputs.push(request.text);
+        }
+        let turn = match request.kind {
+            SubmissionKind::Steer { expected_turn } => expected_turn,
+            SubmissionKind::StartTurn => NativeTurnId::new("sub-agent-turn"),
+        };
+        DispatchOutcome::Acknowledged { turn }
     }
 
     async fn stop_sub_agent(

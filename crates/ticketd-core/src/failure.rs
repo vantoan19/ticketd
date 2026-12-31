@@ -118,6 +118,7 @@ impl Error {
             Self::ChatNotFound(_) => "chat_not_found",
             Self::ChatSubmissionUnresolved(_) => "chat_submission_unresolved",
             Self::ChatTrashed(_) => "chat_trashed",
+            Self::ChatHandoverPending(_) => "chat_handover_pending",
             Self::CheckoutNotRegistered(_) => "checkout_not_registered",
             Self::CheckoutTaken(_) => "checkout_taken",
             Self::ConflictingActivitySupport => "conflicting_activity_support",
@@ -363,6 +364,7 @@ impl Error {
             | Self::TopicInstructionsAlreadyExist { .. }
             | Self::TodayUndoChanged
             | Self::RequestConflict(_)
+            | Self::ChatHandoverPending(_)
             | Self::ConnectSourceChanged
             | Self::ProjectAlreadyHasRemote(_)
             | Self::ProjectCheckoutRequired(_)

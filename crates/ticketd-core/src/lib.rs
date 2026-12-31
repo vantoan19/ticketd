@@ -407,6 +407,10 @@ pub use chats::addressing::{
 pub use chats::artifacts::{
     ArtifactCard, ArtifactOriginChat, ChatArtifact, ChatArtifactFile, ChatFileCopy,
 };
+pub use chats::handover::{
+    BeginHandover, ChatHandover, HandoverPhase, HandoverSource, HandoverTarget, HandoverTiming,
+    HandoverTo,
+};
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
 };
@@ -535,6 +539,9 @@ pub enum Error {
     ChatNotFound(String),
     #[error("Chat '{0}' is in trash; restore it before sending")]
     ChatTrashed(String),
+    /// Carries the pending handover, so a caller can name it.
+    #[error("A handoff is waiting in this Chat. Finish or cancel it first.")]
+    ChatHandoverPending(String),
     #[error(
         "input '{0}' already has a submission that may have been delivered; it is not submitted again"
     )]

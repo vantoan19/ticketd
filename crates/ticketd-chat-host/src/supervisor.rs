@@ -6,6 +6,7 @@
 //! being handled while they are pending. Every durable write goes through the core.
 
 mod background_tasks;
+mod handover;
 mod journal;
 mod link_context;
 mod permissions;
@@ -210,6 +211,8 @@ pub(crate) enum Command {
         settings: StartSettings,
         reply: Reply<()>,
     },
+    /// The Chat's handover hold began or ended.
+    HandoverChanged(Reply<()>),
     Changed,
     #[cfg(test)]
     StallNextClaimedWrite(Box<dyn FnOnce() + Send + Sync>),
@@ -690,6 +693,8 @@ pub(crate) struct Supervisor {
     pending_shutdown: Option<StopReason>,
     pending_shutdown_save: Option<crate::unattended::ShutdownSaveSender>,
     accepted_stop_epoch: u64,
+    /// The Chat's Stop epoch when this task last acted on a Stop.
+    processed_stop_epoch: u64,
     stop_pause_epoch: u64,
     stop_revision: u64,
     direct_held_after_off: bool,
@@ -869,6 +874,7 @@ impl Supervisor {
             harness_id: adapter.harness().key.as_str(),
             profile_id: chat.codex_account.as_ref().map(|account| account.id),
         });
+        let processed_stop_epoch = lifecycle.advice_stops().epoch(&chat.id);
         let supervisor = Self {
             span,
             chat_id: chat.id.clone(),
@@ -893,6 +899,7 @@ impl Supervisor {
             pending_shutdown: None,
             pending_shutdown_save: None,
             accepted_stop_epoch: 0,
+            processed_stop_epoch,
             stop_pause_epoch: 0,
             stop_revision: 0,
             direct_held_after_off: false,
@@ -1131,7 +1138,9 @@ impl Supervisor {
                 continue;
             }
             self.stop_if_storage_failed().await;
+            // A held Chat keeps its program: a reopen waits for the hold to end.
             if !self.journal.waiting_for_admission()
+                && !self.held()
                 && let Some(value) = self.permissions.take_reopen()
             {
                 self.reopen_for_permission(value).await;
@@ -1323,6 +1332,7 @@ impl Supervisor {
             | Command::Resend { .. }
             | Command::StartWith(_)
             | Command::PrepareFirstSend { .. }
+            | Command::HandoverChanged(_)
             | Command::Changed
             | Command::LinksChanged => true,
             #[cfg(test)]
@@ -1331,7 +1341,14 @@ impl Supervisor {
         if needs_queue_probe {
             self.queue_probe_needed = true;
         }
+        let Some(command) = self.refuse_while_held(command) else {
+            return;
+        };
         match command {
+            Command::HandoverChanged(reply) => {
+                self.on_handover_changed();
+                let _ = reply.send(Ok(()));
+            }
             Command::Attach {
                 start,
                 load_earlier,
@@ -1903,6 +1920,9 @@ impl Supervisor {
         }
         let chat = self.chat_id.clone();
         let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
+        // Saved during a hold, the input waits in the Queue even if the hold ends
+        // before this returns.
+        let held = self.held();
         let auto = mode == SendMode::Auto;
         let (receipt, linked, older) = self
             .write_user_input(move |core| {
@@ -1939,6 +1959,8 @@ impl Supervisor {
         }
         self.continue_state.cancel();
         if auto
+            && !held
+            && !self.held()
             && self.stop_revision == stop_revision
             && runtime == self.runtime.as_ref().map(|runtime| runtime.generation)
             && let Some(message) = &receipt.message
@@ -2365,6 +2387,7 @@ impl Supervisor {
 
     fn on_continue_dispatched(&mut self, attempt: String, current: bool, outcome: DispatchOutcome) {
         match outcome {
+            DispatchOutcome::NotSent(Refusal::Held) => self.continue_state.cancel(),
             DispatchOutcome::NotSent(refusal) => self.continue_failed(refusal.reason()),
             DispatchOutcome::Rejected { reason } => self.continue_failed(&reason),
             DispatchOutcome::Written => {
@@ -2565,6 +2588,7 @@ impl Supervisor {
     }
 
     async fn stop_requested(&mut self, write_in_progress: bool) -> Result<(), HostError> {
+        self.processed_stop_epoch = self.lifecycle.advice_stops().epoch(&self.chat_id);
         self.expire_part_questions();
         self.continue_state.cancel();
         self.clear_continue_at_if_set().await;
@@ -2889,6 +2913,11 @@ impl Supervisor {
             let _ = reply.send(Err(error));
             return;
         }
+        // The hold can have landed during the waits above: keep the program.
+        if let Err(error) = self.require_unheld() {
+            let _ = reply.send(Err(error));
+            return;
+        }
         if self.runtime.is_some() {
             self.stop_runtime(StopReason::ExplicitResume).await;
         }
@@ -2959,6 +2988,7 @@ impl Supervisor {
     ) {
         self.queue_probe_needed = true;
         let readiness = self.lifecycle.serving().and_then(|()| {
+            self.require_unheld()?;
             if self.lifecycle.has_runtime_cleanup(&self.chat_id) {
                 return Err(HostError::PermissionRestartCleanupUnconfirmed);
             }
@@ -3679,6 +3709,7 @@ impl Supervisor {
         }
         if self.shutting_down
             || self.direct_held_after_off
+            || self.held()
             || self.lifecycle.serving().is_err()
             || self.lifecycle.has_runtime_cleanup(&self.chat_id)
             || self.journal.failure().is_some()
@@ -4123,7 +4154,10 @@ impl Supervisor {
             let progress = self
                 .defer_image_steer_or_dispatch(&input.id, resend.is_some(), from_queue)
                 .await;
-            if self.stop_revision != stop_revision || self.lifecycle.serving().is_err() {
+            if self.stop_revision != stop_revision
+                || self.lifecycle.serving().is_err()
+                || self.held()
+            {
                 return;
             }
             match progress {
@@ -4464,6 +4498,10 @@ impl Supervisor {
             Err(HostError::Core(error)) if error.kind() == FailureKind::WorkspaceLocked => {
                 return DispatchProgress::WorkspaceBusy;
             }
+            // The hold landed during preparation: the input stays queued.
+            Err(HostError::Core(Error::ChatHandoverPending(_))) => {
+                return DispatchProgress::Finished;
+            }
             Err(HostError::Core(error)) => {
                 // A storage failure is already reported; a refusal is said here.
                 // The queue is paused so the same refusal is not met again unasked.
@@ -4525,6 +4563,7 @@ impl Supervisor {
             || self.stop_revision != stop_revision
             || self.lifecycle.serving().is_err()
             || self.journal.failure().is_some()
+            || self.held()
         {
             self.record(vec![ChatObservation::SubmissionNotDelivered {
                 attempt_id: attempt,
@@ -5101,7 +5140,7 @@ impl Supervisor {
             return;
         }
         if is_wake(&attempt_id) {
-            self.on_wake_dispatched(attempt_id, current, outcome);
+            self.on_wake_dispatched(attempt_id, current, outcome, dispatch.finished);
             return;
         }
         // Only a written steer with no answer stays open; every other outcome settles it.
@@ -5120,6 +5159,8 @@ impl Supervisor {
                     detail: Some(detail.clone()),
                 }]);
                 let admission_refused = prompt_admission_refused(&refusal);
+                // A held input goes back to the Queue with no problem card.
+                let held = refusal == Refusal::Held;
                 if current && admission_refused {
                     self.problem = Some(match refusal {
                         Refusal::AutomationPromptOwnershipUnavailable => {
@@ -5134,7 +5175,7 @@ impl Supervisor {
                 }
                 self.not_accepted(
                     dispatch,
-                    current && !admission_refused && !codex_unavailable,
+                    current && !admission_refused && !codex_unavailable && !held,
                     detail,
                 );
             }
@@ -6215,6 +6256,7 @@ impl Supervisor {
                 .collect(),
             stop: self.stop,
             can_retry_stop,
+            held: self.held(),
             // A failed drain blocks every Chat behind it, including one with
             // nothing of its own waiting to be saved.
             problem: match self.journal.failure().or(shared_failure.as_ref()) {
@@ -6310,6 +6352,7 @@ impl Supervisor {
             || prev.saving != self.saving()
             || prev.stop != self.stop
             || prev.can_retry_stop != can_retry_stop
+            || prev.held != self.held()
         {
             return false;
         }

@@ -195,6 +195,7 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
             | Error::ChatNotFound(_)
             | Error::ChatTrashed(_)
             | Error::ChatSubmissionUnresolved(_)
+            | Error::ChatHandoverPending(_)
             | Error::RequestConflict(_)
             | Error::UploadLimit { .. }
             | Error::NotFound(_)
@@ -313,6 +314,8 @@ pub struct ChatLive {
     pub stop: Option<StopState>,
     /// Stop can retry cleanup of a retained harness even if the Chat has gone idle.
     pub can_retry_stop: bool,
+    /// A pending handover holds the Chat: nothing starts or feeds a Turn in it.
+    pub held: bool,
     pub problem: Option<ChatProblem>,
     /// The live session's last context report; a new session starts without one.
     pub context: Option<ContextReport>,
@@ -345,6 +348,7 @@ impl ChatLive {
             interactions: Vec::new(),
             stop: None,
             can_retry_stop: false,
+            held: false,
             problem: None,
             context: None,
             settings: None,
@@ -535,6 +539,7 @@ struct Inner {
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
     monitor: Arc<HarnessMonitor>,
     chats: Mutex<HashMap<String, CommandSender>>,
+    handover_turns: crate::handover::HandoverTurns,
     journal_rebind: RwLock<()>,
     /// The settings of each Chat that is running unattended, read when its
     /// supervisor starts.
@@ -927,6 +932,8 @@ impl ChatHost {
     ) -> Result<Self, HostError> {
         let lifecycle = Arc::new(HostLifecycle::default());
         crate::persistence::replay_before_reconciliation(workspace, store.as_mut(), &lifecycle)?;
+        // Before any command is served.
+        lifecycle.load_holds(workspace)?;
         let persistence = crate::persistence::Persistence::new(
             open_workspace.clone(),
             lifecycle.clone(),
@@ -948,6 +955,7 @@ impl ChatHost {
                 monitor,
                 chats: Mutex::new(HashMap::new()),
                 journal_rebind: RwLock::new(()),
+                handover_turns: Default::default(),
                 unattended: Mutex::new(HashMap::new()),
                 automation_control: Control::default(),
                 closing_agents: Mutex::new(HashMap::new()),
@@ -1779,7 +1787,25 @@ impl ChatHost {
         // stopping another step of the run. Keep the interrupt ahead of storage.
         self.stop_with_advisers(chat_id, self.ask(chat_id, Command::Stop))
             .await?;
-        self.ask(chat_id, Command::Trash).await
+        let trashed = self.ask(chat_id, Command::Trash).await;
+        // Trash cancels a pending handover, so the Chat is not held if it comes back.
+        if self.sync_hold(chat_id).await {
+            self.tell_supervisor(chat_id).await;
+        }
+        trashed
+    }
+
+    pub(crate) fn handover_turns(&self) -> &crate::handover::HandoverTurns {
+        &self.inner.handover_turns
+    }
+
+    /// Tells the Chat's supervisor, when it has one, that its hold changed.
+    pub(crate) async fn tell_supervisor(&self, chat_id: &str) {
+        let sender = self.chats().get(chat_id).cloned();
+        if let Some(sender) = sender {
+            // A supervisor that has gone has nothing scheduled.
+            let _ = Self::ask_sender(sender, Command::HandoverChanged).await;
+        }
     }
 
     pub(crate) async fn stop_input(
@@ -1797,6 +1823,9 @@ impl ChatHost {
     /// Publishes Chat changes written directly through the core (title, links, folder,
     /// archive, restore) to attached views.
     pub async fn notify_changed(&self, chat_id: &str) -> Result<(), HostError> {
+        if self.sync_hold(chat_id).await {
+            self.tell_supervisor(chat_id).await;
+        }
         self.routed_sender(chat_id, None, false)
             .await?
             .send(Command::Changed)
@@ -1963,6 +1992,13 @@ impl ChatHost {
 
     /// The restore is over, whether or not it replaced anything; requests are served again.
     pub fn finish_restore(&self) {
+        // A restored backup has no handover; a refused restore keeps the old ones.
+        let loaded = self
+            .workspace()
+            .and_then(|core| Ok(self.inner.lifecycle.load_holds(&core)?));
+        if loaded.is_err() {
+            tracing::warn!("could not load pending handoffs after a restore");
+        }
         self.inner
             .lifecycle
             .restoring
@@ -2088,6 +2124,7 @@ impl ChatHost {
             self.closing_agents().clear();
         }
         self.inner.persistence.resume_on_workspace(&mut workspace)?;
+        self.inner.lifecycle.load_holds(&workspace)?;
         Ok(())
     }
 

@@ -7193,7 +7193,7 @@ async fn reasoning_plan_and_files_are_kept_with_their_turn_each_replacing_the_la
     assert_eq!(kept["files"][0]["confirmed"], true);
 }
 
-fn settings(permission: &str) -> HarnessSettings {
+pub(crate) fn settings(permission: &str) -> HarnessSettings {
     let option = |id: &str, kind| SettingOption {
         resolved: None,
         id: id.to_owned(),
@@ -7504,7 +7504,7 @@ async fn an_idle_chat_shows_its_next_permission_and_a_pick_goes_to_the_resumed_s
     );
 }
 
-fn recorded(permission: &str) -> EventKind {
+pub(crate) fn recorded(permission: &str) -> EventKind {
     EventKind::Notice {
         turn: None,
         kind: NoticeKind::EffectiveSettings,

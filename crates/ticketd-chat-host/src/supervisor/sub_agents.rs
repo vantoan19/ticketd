@@ -618,6 +618,9 @@ impl Supervisor {
             || !self.commands.ordinary.is_empty()
             || !self.commands.control.is_empty()
             || chat.queue_paused
+            || self.held()
+            // A Stop marked but not yet processed here.
+            || self.stop_not_yet_processed()
             || self.unattended.is_some()
             || self.shutting_down
             || self.active.is_some()
@@ -637,6 +640,18 @@ impl Supervisor {
             return;
         };
         let (handle, generation) = (runtime.handle.clone(), runtime.generation);
+        // Checked again at the write. It starts no Turn of the person's, so it keeps
+        // the session's Stop marks as they are.
+        let Some(admission) = crate::advice::ChatPromptAdmission::register(
+            &self.lifecycle,
+            &self.chat_id,
+            None,
+            false,
+            None,
+            None,
+        ) else {
+            return;
+        };
         let finished = std::mem::take(&mut self.sub_agents.unreported);
         self.sub_agents.wake_after = None;
         self.sub_agents.wakes += 1;
@@ -653,7 +668,7 @@ impl Supervisor {
             starts_turn: true,
             early_rejection: None,
             preamble: None,
-            finished: Vec::new(),
+            finished,
         });
         let submission = Submission {
             submission: SubmissionId(attempt),
@@ -668,7 +683,7 @@ impl Supervisor {
             let attempt_id = submission.submission.0.clone();
             let outcome = timeout(
                 HARNESS_CALL_TIMEOUT,
-                handle.submit_with_admission(submission, None),
+                handle.submit_with_admission(submission, Some(PromptAdmission::Chat(admission))),
             )
             .await
             .ok();
@@ -755,8 +770,14 @@ impl Supervisor {
         attempt: String,
         current: bool,
         outcome: DispatchOutcome,
+        finished: Vec<Finished>,
     ) {
         match outcome {
+            DispatchOutcome::NotSent(Refusal::Held) => {
+                // Not told after all: the news goes with what comes after the hold.
+                self.sub_agents.wake_sent = None;
+                self.sub_agents.restore_finished(finished);
+            }
             DispatchOutcome::NotSent(refusal) => self.wake_failed(refusal.reason()),
             DispatchOutcome::Rejected { reason } => self.wake_failed(&reason),
             DispatchOutcome::Written => {

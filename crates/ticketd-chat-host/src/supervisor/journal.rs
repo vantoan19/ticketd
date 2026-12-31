@@ -583,7 +583,13 @@ impl Supervisor {
                 input_checkout_timeout(),
                 WorkspaceAccess::Read,
                 None,
-                move |core| Ok(core.chat(&chat_id)?.continue_at.is_some()),
+                move |core| {
+                    // A pending handover keeps the restart while it holds the Chat.
+                    Ok(core.chat(&chat_id)?.continue_at.is_some()
+                        || core
+                            .open_chat_handover(&chat_id)?
+                            .is_some_and(|handover| handover.continue_at.is_some()))
+                },
             )
             .await,
             Ok(Ok(true))
