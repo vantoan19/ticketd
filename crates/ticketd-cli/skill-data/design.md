@@ -142,6 +142,8 @@ this order:
    do not work around it. Stop ends that permission.
 2. Change the files there and look at them, as below.
 3. Save one version: `ticketd design save ARTIFACT_ID --note "What changed"`.
+   A Design that is still a Claude Design ZIP fills the folder with ordinary
+   files; `missing` names what the ZIP lacks.
 4. Reply to each comment `open` listed:
    `ticketd design reply ARTIFACT_ID --comment ID --text "Done"`.
 
