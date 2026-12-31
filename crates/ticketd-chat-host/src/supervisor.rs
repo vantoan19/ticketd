@@ -3083,6 +3083,7 @@ impl Supervisor {
             taken_over: false,
             isolate_memory: false,
             scratchpad: None,
+            design_tool: false,
         };
         let may_use_scratchpad = self.may_use_scratchpad();
         let start_claimed = Arc::new(AtomicBool::new(false));
@@ -3131,6 +3132,9 @@ impl Supervisor {
                         && workspace
                             .chat_ran_an_automation_agent(&admission_chat.id)
                             .unwrap_or(true);
+                    // An adviser may look at a Design and never saves one.
+                    let design_tool = ordinary_chat
+                        && workspace.advice_lead_chat(&admission_chat.id)?.is_none();
                     let participant = workspace.chat_participant(&admission_chat.id)?;
                     let saved_agent =
                         workspace.chat_session_agent(&admission_chat.id, participant.as_deref())?;
@@ -3165,6 +3169,7 @@ impl Supervisor {
                         saved_agent,
                         task_runs,
                         scratchpad,
+                        design_tool,
                     ))
                 });
                 let cli_fut = tokio::task::spawn_blocking(crate::cli::executable);
@@ -3183,6 +3188,7 @@ impl Supervisor {
                     saved_agent,
                     task_runs,
                     scratchpad,
+                    design_tool,
                 ) = match admission {
                     Ok(admission) => admission,
                     Err(message) => {
@@ -3210,6 +3216,7 @@ impl Supervisor {
                 // Reading the context runs the CLI and can take seconds: off the async threads,
                 // after admission locks in the execution folder and before claiming the harness start.
                 request.scratchpad = scratchpad.clone();
+                request.design_tool = design_tool;
                 let context = match source {
                     Some(source) => {
                         tokio::task::spawn_blocking(move || source(&chat_id, scratchpad.as_deref()))

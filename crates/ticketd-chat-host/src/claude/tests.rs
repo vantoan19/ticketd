@@ -57,6 +57,7 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -846,6 +847,7 @@ async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
         scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
 
     async fn open_marker(peer: &mut Peer) -> std::path::PathBuf {
@@ -944,6 +946,7 @@ async fn a_new_session_opens_with_new_chats_picks() {
         taken_over: false,
         isolate_memory: false,
         scratchpad: None,
+        design_tool: false,
         recorded_settings: None,
         settings: StartSettings {
             model: Some("sonnet".to_owned()),
@@ -979,6 +982,7 @@ async fn a_chat_taken_over_from_a_run_resumes_with_new_chats_defaults() {
         scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1005,6 +1009,7 @@ async fn a_chat_taken_over_before_its_session_exists_opens_with_new_chats_defaul
         scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1040,6 +1045,7 @@ async fn a_resumed_chat_opens_with_the_settings_it_last_ran_with() {
         scratchpad: None,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1070,6 +1076,7 @@ async fn an_agent_without_a_model_does_not_resume_on_anothers() {
         taken_over: false,
         isolate_memory: false,
         scratchpad: None,
+        design_tool: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings {
             forget_recorded_model: true,
@@ -1106,6 +1113,7 @@ async fn a_resumed_chat_in_full_access_stays_in_it() {
         scratchpad: None,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1138,6 +1146,7 @@ async fn a_resumed_chat_opens_with_the_effort_it_last_ran_with() {
         scratchpad: None,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1216,6 +1225,7 @@ async fn a_record_from_an_earlier_ticketd_reopens_asking_before_edits() {
         scratchpad: None,
         recorded_settings: Some(earlier.to_string()),
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1766,6 +1776,7 @@ async fn an_unattended_session_opens_with_the_agents_settings_and_reports_limit_
         scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -3664,6 +3675,7 @@ async fn claude_code_s_version_is_asked_once_until_the_executable_changes() {
         scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let session = |fixture: String| {
         let options = options.clone();
@@ -4467,6 +4479,7 @@ async fn branching_opens_claude_bridge_with_branch_fields_and_tracks_main_chain_
         taken_over: false,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let (opened, ()) = tokio::join!(
         open_over(io, &request, Path::new(CLAUDE), Options::default()),
