@@ -1,0 +1,1115 @@
+//! The Design commands: what an Agent asks of ticketd about one Design, what it is told,
+//! and the one rule for who may change it.
+//!
+//! The command and its answer are one type each, shared by the CLI and the desktop. The
+//! desktop hands over the caller it authenticated, never one an argument names, and a
+//! check of that caller which the save makes again under the write lock.
+
+use std::{collections::BTreeMap, path::Path};
+
+use super::working_copy::copy_folder;
+use super::*;
+use crate::app_channel::AppCaller;
+use crate::chats::addressing::ParticipantKey;
+use crate::discussions::revisions::{self, Request};
+use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
+use crate::{FileLocator, artifacts};
+
+/// The failure kind of a save that met a newer current version.
+const NEWER_VERSION: &str = "newer_version";
+const LINK: &str = "ticketd://artifact/";
+
+/// What an Agent asks of ticketd about a Design.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum DesignCommand {
+    /// Put the Design into the Agent's scratchpad and say what is asked.
+    Open { design: String },
+    /// Make one version of what is in the folder.
+    Save {
+        design: String,
+        note: Option<String>,
+        request_id: String,
+    },
+}
+
+impl DesignCommand {
+    /// The command as the app channel carries it: the verb, then one JSON word.
+    pub fn words(&self) -> Result<Vec<String>, Error> {
+        match serde_json::to_value(self)? {
+            serde_json::Value::Object(map) => Ok(map
+                .into_iter()
+                .flat_map(|(verb, rest)| [verb, rest.to_string()])
+                .collect()),
+            _ => Err(invalid("not a Design command")),
+        }
+    }
+
+    pub fn from_words(words: &[String]) -> Result<Self, Error> {
+        let [verb, rest] = words else {
+            return Err(invalid("expected a Design command"));
+        };
+        let rest: serde_json::Value = serde_json::from_str(rest)?;
+        let command = serde_json::Map::from_iter([(verb.clone(), rest)]);
+        Ok(serde_json::from_value(command.into())?)
+    }
+}
+
+/// What ticketd answers to a [`DesignCommand`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "snake_case")]
+pub enum DesignAnswer {
+    Open(Box<DesignOpened>),
+    Save(DesignSaved),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignVersion {
+    pub version_id: String,
+    pub number: u32,
+    pub link: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignScreenFile {
+    pub id: String,
+    pub title: String,
+    /// The page in the folder that draws it.
+    pub file: String,
+    /// Its page or a file it shares holds work that is in no version yet.
+    pub unsaved: bool,
+}
+
+/// One comment of the request this turn answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignComment {
+    /// The comment's discussion.
+    pub id: String,
+    pub words: String,
+    pub screen: Option<String>,
+    /// The part of the screen it points at, in that part's own words.
+    pub part: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignOpened {
+    pub artifact_id: String,
+    pub title: String,
+    /// The folder in the Agent's scratchpad.
+    pub folder: PathBuf,
+    /// The unfinished version the folder is saved into; none for a caller that only looks.
+    pub attempt_id: Option<String>,
+    pub starts_from: DesignVersion,
+    /// The current version, when it moved on from the starting one.
+    pub current: Option<DesignVersion>,
+    pub screens: Vec<DesignScreenFile>,
+    pub asked: Vec<DesignComment>,
+    /// What was saved, put back or left alone in the folder.
+    pub folder_note: Option<String>,
+    pub may_save: bool,
+    pub why_not: Option<String>,
+    /// The version the request already has.
+    pub result: Option<DesignVersion>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesignOutcome {
+    Saved,
+    /// The folder holds what is saved already, so no version was added.
+    Unchanged,
+    /// The request had its result before; nothing more was saved.
+    AlreadySaved,
+    /// Current moved on: the unfinished version is kept for the person to decide.
+    PersonDecides,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignSaved {
+    pub artifact_id: String,
+    pub outcome: DesignOutcome,
+    /// The request's version; none while the person decides.
+    pub version: Option<DesignVersion>,
+    pub note: String,
+}
+
+// Who may change a Design.
+
+/// The turn the caller's session is running, as ticketd knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TurnNow {
+    /// Sent, and not yet seen to start.
+    Unknown,
+    Running,
+    Over,
+}
+
+/// One message of this turn that the person sent from this Design.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FromDesign {
+    /// The saved Agent it was sent to; none for the Chat's own Harness.
+    sent_to: Option<String>,
+    stopped: bool,
+    answered: bool,
+    /// Its save waits for the person to decide.
+    waiting: bool,
+}
+
+struct Facts<'a> {
+    run: bool,
+    adviser: bool,
+    chat_trashed: bool,
+    turn: TurnNow,
+    /// The participant of the caller's session; none for the Chat's own.
+    participant: Option<&'a str>,
+    messages: &'a [FromDesign],
+}
+
+/// What a caller that may change the Design has to do, by the messages' places.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MaySave {
+    /// Its save is the result of these.
+    Save(Vec<usize>),
+    Waiting(usize),
+    Answered(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    Run,
+    Adviser,
+    Trashed,
+    NoTurnYet,
+    TurnOver,
+    NotSentFromHere,
+    SentToAnother,
+    Stopped,
+}
+
+/// What a refused caller can still do with its work.
+const KEPT: &str = "Your work stays in the unfinished version; ask the person to send the \
+                    request from the Design.";
+
+impl Refused {
+    fn words(self) -> String {
+        match self {
+            Self::Run => "an Automation run can look at a Design but not change it".into(),
+            Self::Adviser => "an adviser can look at a Design but not change it; tell the lead \
+                              Agent what you would change"
+                .into(),
+            Self::Trashed => "this Chat is in the trash".into(),
+            Self::NoTurnYet => {
+                "ticketd has not seen this turn start yet; try again in a moment".into()
+            }
+            Self::TurnOver => format!("this turn has ended. {KEPT}"),
+            Self::NotSentFromHere => format!(
+                "no message of this turn was sent from this Design. {KEPT} If the person asked \
+                 in this Chat itself, `ticketd artifact attempt …` and `ticketd artifact revise` \
+                 work and follow the Chat's permissions."
+            ),
+            Self::SentToAnother => {
+                format!("the request from this Design was sent to another Agent. {KEPT}")
+            }
+            Self::Stopped => format!("the person stopped this request. {KEPT}"),
+        }
+    }
+}
+
+/// The one rule for who may change a Design: the lead of a running turn that answers a
+/// message the person sent to it from this Design. `open`, `save` and `reply` use it,
+/// inside the write that needs it, with the host's check of the session beside it.
+fn who_may_change(facts: &Facts<'_>) -> Result<MaySave, Refused> {
+    if facts.run {
+        return Err(Refused::Run);
+    }
+    if facts.adviser {
+        return Err(Refused::Adviser);
+    }
+    if facts.chat_trashed {
+        return Err(Refused::Trashed);
+    }
+    match facts.turn {
+        TurnNow::Unknown => return Err(Refused::NoTurnYet),
+        TurnNow::Over => return Err(Refused::TurnOver),
+        TurnNow::Running => {}
+    }
+    if facts.messages.is_empty() {
+        return Err(Refused::NotSentFromHere);
+    }
+    let caller = facts
+        .participant
+        .map(|participant| ParticipantKey::parse(participant).agent_id);
+    let mine: Vec<(usize, &FromDesign)> = facts
+        .messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| message.sent_to.as_deref() == caller)
+        .collect();
+    if mine.is_empty() {
+        return Err(Refused::SentToAnother);
+    }
+    let open: Vec<(usize, &FromDesign)> = mine
+        .into_iter()
+        .filter(|(_, message)| !message.stopped)
+        .collect();
+    let Some(&(first, _)) = open.first() else {
+        return Err(Refused::Stopped);
+    };
+    let to_save: Vec<usize> = open
+        .iter()
+        .filter(|(_, message)| !message.answered && !message.waiting)
+        .map(|(at, _)| *at)
+        .collect();
+    Ok(if !to_save.is_empty() {
+        MaySave::Save(to_save)
+    } else if let Some(&(at, _)) = open.iter().find(|(_, message)| message.waiting) {
+        MaySave::Waiting(at)
+    } else {
+        MaySave::Answered(first)
+    })
+}
+
+/// The rule applied to what the Workspace holds now.
+struct Verdict {
+    requests: Vec<Request>,
+    may: Result<MaySave, Refused>,
+}
+
+fn judge(tx: &Connection, caller: &AppCaller, artifact_id: &str) -> Result<Verdict, Error> {
+    let trashed: bool = tx
+        .query_row(
+            "SELECT trashed FROM chats WHERE id = ?1",
+            [&caller.chat_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(true);
+    let (turn, requests) = match &caller.turn_id {
+        None => (TurnNow::Unknown, Vec::new()),
+        Some(turn) => {
+            let running: Option<bool> = tx
+                .query_row(
+                    "SELECT state = 'active' FROM chat_turns WHERE id = ?1 AND chat_id = ?2",
+                    params![turn, caller.chat_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            (
+                if running == Some(true) {
+                    TurnNow::Running
+                } else {
+                    TurnNow::Over
+                },
+                revisions::requests_of_turn(tx, &caller.chat_id, turn, artifact_id)?,
+            )
+        }
+    };
+    let messages = requests
+        .iter()
+        .map(|request| {
+            Ok(FromDesign {
+                sent_to: Some(request.agent_id.clone()),
+                stopped: request.asked.withdrawn(),
+                answered: request.asked.result(tx)?.is_some(),
+                waiting: request.asked.awaits_person(tx)?,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let may = who_may_change(&Facts {
+        run: caller.run_id.is_some(),
+        adviser: caller.advice_lead_chat_id.is_some(),
+        chat_trashed: trashed,
+        turn,
+        participant: caller.participant_id.as_deref(),
+        messages: &messages,
+    });
+    Ok(Verdict { requests, may })
+}
+
+/// An Artifact's ID out of what names it: the ID or a link.
+fn design_id(design: &str) -> &str {
+    let design = design.trim();
+    let design = design.strip_prefix(LINK).unwrap_or(design);
+    design.split(['/', '?', '#', '~']).next().unwrap_or(design)
+}
+
+fn version_of(
+    tx: &Connection,
+    artifact_id: &str,
+    version_id: &str,
+) -> Result<DesignVersion, Error> {
+    Ok(DesignVersion {
+        version_id: version_id.to_owned(),
+        number: artifacts::read_version(tx, artifact_id, version_id)?.number,
+        link: format!("{LINK}{artifact_id}/{version_id}"),
+    })
+}
+
+/// The files a list of screens opens.
+fn destinations(design: &ArtifactDesign) -> BTreeSet<&str> {
+    design
+        .screens
+        .iter()
+        .map(|screen| screen.destination.file.as_str())
+        .chain(
+            design
+                .states
+                .iter()
+                .map(|state| state.destination.file.as_str()),
+        )
+        .collect()
+}
+
+impl Workspace {
+    /// Answer a Design command of an authenticated caller. `scratchpad` is that
+    /// caller's own, and `check` says whether its session may still act.
+    pub fn design_command(
+        &mut self,
+        command: DesignCommand,
+        caller: &AppCaller,
+        scratchpad: &Path,
+        check: &dyn Fn() -> Result<(), Error>,
+    ) -> Result<DesignAnswer, Error> {
+        match command {
+            DesignCommand::Open { design } => {
+                check()?;
+                Ok(DesignAnswer::Open(Box::new(self.open_design(
+                    design_id(&design),
+                    caller,
+                    scratchpad,
+                )?)))
+            }
+            DesignCommand::Save {
+                design,
+                note,
+                request_id,
+            } => Ok(DesignAnswer::Save(self.save_design(
+                design_id(&design),
+                note,
+                &request_id,
+                caller,
+                scratchpad,
+                check,
+            )?)),
+        }
+    }
+
+    /// The unfinished version this Chat works on for this Design, newest first. One that
+    /// waits for the person's choice is theirs now.
+    fn working_attempt(
+        &self,
+        artifact_id: &str,
+        chat_id: &str,
+        from: Option<&str>,
+    ) -> Result<Option<ArtifactAttempt>, Error> {
+        for attempt in self.artifact_attempts(Some(artifact_id))? {
+            if attempt.chat_id.as_deref() == Some(chat_id)
+                && from.is_none_or(|from| attempt.starting_version_id.as_deref() == Some(from))
+                && !revisions::waits_on(&self.connection, &attempt.id)?
+            {
+                return Ok(Some(attempt));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Who the history names for this caller's work.
+    fn writer_name(&self, caller: &AppCaller) -> Result<String, Error> {
+        if let Some(participant) = &caller.participant_id {
+            return Ok(self
+                .agent(ParticipantKey::parse(participant).agent_id)?
+                .name);
+        }
+        let harness = self.chat(&caller.chat_id)?.harness;
+        Ok(find_descriptor(HARNESS_DESCRIPTORS, &harness)
+            .map_or(harness.clone(), |found| found.name.to_owned()))
+    }
+
+    fn open_design(
+        &mut self,
+        artifact_id: &str,
+        caller: &AppCaller,
+        scratchpad: &Path,
+    ) -> Result<DesignOpened, Error> {
+        let artifact = self.artifact(artifact_id, None)?;
+        if artifact.artifact_type != ArtifactType::Design {
+            return Err(invalid(
+                "only a Design opens this way; use `ticketd artifact show` and \
+                 `ticketd artifact revise`",
+            ));
+        }
+        let Verdict { requests, may } = judge(&self.connection, caller, artifact_id)?;
+        if may == Err(Refused::NoTurnYet) {
+            return Err(invalid(Refused::NoTurnYet.words()));
+        }
+        let mine: &[usize] = match &may {
+            Ok(MaySave::Save(at)) => at,
+            Ok(MaySave::Waiting(at) | MaySave::Answered(at)) => std::slice::from_ref(at),
+            Err(_) => &[],
+        };
+        let result = match mine.first() {
+            Some(&at) => match requests[at].asked.result(&self.connection)? {
+                Some(Some(version)) => Some(version_of(&self.connection, artifact_id, &version)?),
+                _ => None,
+            },
+            None => None,
+        };
+        // Work starts from the version the person asked about.
+        let asked_base = match &may {
+            Ok(MaySave::Save(at)) => at.first().map(|&at| requests[at].asked.base().to_owned()),
+            _ => None,
+        };
+        let (attempt_id, start, folder, folder_note, design, unsaved) =
+            if matches!(may, Err(Refused::Run | Refused::Adviser | Refused::Trashed)) {
+                let folder = self.view_design_copy(artifact_id, &artifact.version, scratchpad)?;
+                let design = self.base_design(Some(&artifact.version))?;
+                (
+                    None,
+                    artifact.current_version_id.clone(),
+                    folder,
+                    None,
+                    design,
+                    HashSet::new(),
+                )
+            } else {
+                let known =
+                    self.working_attempt(artifact_id, &caller.chat_id, asked_base.as_deref())?;
+                let attempt = match known {
+                    Some(attempt) if attempt.state == ArtifactAttemptState::Writing => attempt,
+                    Some(attempt) => self.continue_artifact_attempt(&attempt.id)?,
+                    None => {
+                        let version = asked_base
+                            .clone()
+                            .unwrap_or_else(|| artifact.current_version_id.clone());
+                        let new = NewArtifactAttempt {
+                            target: ArtifactAttemptTarget::Artifact {
+                                artifact_id: artifact_id.to_owned(),
+                                expected_version_id: None,
+                            },
+                            design: None,
+                            unit: None,
+                            total: None,
+                            primary: None,
+                            note: None,
+                            agent: Some(self.writer_name(caller)?),
+                        };
+                        self.start_attempt(
+                            &Uuid::new_v4().to_string(),
+                            new,
+                            Some(SessionStart {
+                                chat_id: &caller.chat_id,
+                                version_id: &version,
+                            }),
+                        )?
+                    }
+                };
+                let copy = self.fill_design_copy(&attempt.id, scratchpad)?;
+                let design = read_record(&self.connection, &attempt.id)?
+                    .design
+                    .ok_or_else(|| invalid("only a Design has a working copy"))?;
+                let unsaved = delivered_parts(&self.connection, &attempt.id)?;
+                (
+                    Some(attempt.id),
+                    attempt
+                        .starting_version_id
+                        .unwrap_or_else(|| artifact.current_version_id.clone()),
+                    copy.folder,
+                    Some(copy.note).filter(|note| !note.is_empty()),
+                    design,
+                    unsaved,
+                )
+            };
+        let asked = mine
+            .iter()
+            .map(|&at| self.design_comment(&requests[at], &design))
+            .collect::<Result<Vec<_>, _>>()?;
+        let why_not = match &may {
+            Ok(MaySave::Save(_)) => None,
+            Ok(MaySave::Waiting(_)) => Some(
+                "the request's save waits for the person to decide about a newer version".into(),
+            ),
+            Ok(MaySave::Answered(_)) => Some(
+                "this request already has its result; ask the person to send another one".into(),
+            ),
+            Err(refused) => Some(refused.words()),
+        };
+        Ok(DesignOpened {
+            artifact_id: artifact_id.to_owned(),
+            title: artifact.title,
+            folder,
+            attempt_id,
+            current: (start != artifact.current_version_id)
+                .then(|| version_of(&self.connection, artifact_id, &artifact.current_version_id))
+                .transpose()?,
+            starts_from: version_of(&self.connection, artifact_id, &start)?,
+            screens: design
+                .screens
+                .iter()
+                .map(|screen| DesignScreenFile {
+                    id: screen.id.clone(),
+                    title: screen.title.clone(),
+                    file: screen.destination.file.clone(),
+                    unsaved: unsaved.contains(&screen.id),
+                })
+                .collect(),
+            asked,
+            folder_note,
+            may_save: why_not.is_none(),
+            why_not,
+            result,
+        })
+    }
+
+    fn design_comment(
+        &self,
+        request: &Request,
+        design: &ArtifactDesign,
+    ) -> Result<DesignComment, Error> {
+        let id = request.asked.discussion_id().to_owned();
+        let pinned = self
+            .discussion(&id, 1, 0)?
+            .discussion
+            .file
+            .map(|file| file.pinned);
+        let on_page = |page: &str| {
+            design
+                .screens
+                .iter()
+                .find(|screen| screen.destination.file == page)
+                .map(|screen| screen.id.clone())
+        };
+        let (screen, part) = match pinned {
+            None => (None, None),
+            Some(pinned) => match pinned.locator {
+                FileLocator::Design {
+                    screen,
+                    title,
+                    words,
+                    ..
+                } => (
+                    Some(screen),
+                    Some(if words.is_empty() { title } else { words }),
+                ),
+                FileLocator::HtmlPassage { page, quote, .. } => (on_page(&page), Some(quote)),
+                _ => (pinned.artifact.and_then(|spot| on_page(&spot.member)), None),
+            },
+        };
+        Ok(DesignComment {
+            id,
+            words: request.question.clone(),
+            screen,
+            part,
+        })
+    }
+
+    /// Save the folder into the unfinished version whole, or say why not.
+    fn take_over_whole(&mut self, attempt_id: &str, scratchpad: &Path) -> Result<(), Error> {
+        let screens = |workspace: &Self| -> Result<Vec<String>, Error> {
+            Ok(read_record(&workspace.connection, attempt_id)?
+                .design
+                .map(|design| design.screens.into_iter().map(|screen| screen.id).collect())
+                .unwrap_or_default())
+        };
+        // First without handing anything over by name, which would settle differences the
+        // Agent has not looked at. The list of screens may change while it is read.
+        for by_name in [false, true] {
+            let hand_over = if by_name { screens(self)? } else { Vec::new() };
+            let copy = self.take_over_design_copy(attempt_id, scratchpad, &hand_over)?;
+            if !(copy.differing.is_empty() && copy.skipped.is_empty()) {
+                return Err(invalid(format!(
+                    "the folder was not saved whole, so no version was made. {}",
+                    copy.note
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// A page the list of screens named in the starting version and no longer names
+    /// leaves the unfinished version, unless a page or stylesheet that stays names it.
+    /// Answers with what left.
+    fn leave_out_removed_pages(
+        &mut self,
+        attempt_id: &str,
+        base: &ArtifactVersion,
+        design: &ArtifactDesign,
+    ) -> Result<Vec<ArtifactMember>, Error> {
+        let before = self.base_design(Some(base))?;
+        let held = files(&self.connection, attempt_id)?;
+        let members: BTreeMap<&str, &ArtifactMember> = base
+            .members
+            .iter()
+            .chain(&held)
+            .map(|member| (member.name.as_str(), member))
+            .collect();
+        let now = destinations(design);
+        let mut gone: BTreeSet<&str> = destinations(&before)
+            .into_iter()
+            .filter(|file| !now.contains(file) && members.contains_key(file))
+            .collect();
+        if gone.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut texts = Vec::new();
+        for (name, member) in &members {
+            let names_others = Path::new(name)
+                .extension()
+                .and_then(|found| found.to_str())
+                .is_some_and(|found| ["html", "htm", "css", "js"].contains(&found));
+            if names_others {
+                let mut text = String::new();
+                if self
+                    .open_attempt_member(member)?
+                    .read_to_string(&mut text)
+                    .is_ok()
+                {
+                    texts.push((*name, text));
+                }
+            }
+        }
+        // A page that stays may in turn name another.
+        while let Some(named) = gone.iter().copied().find(|file| {
+            texts
+                .iter()
+                .any(|(name, text)| !gone.contains(name) && text.contains(file))
+        }) {
+            gone.remove(named);
+        }
+        let left: Vec<ArtifactMember> = gone.iter().map(|name| members[name].clone()).collect();
+        write_scope::run(&self.connection, |tx| {
+            require_open(&read_record(tx, attempt_id)?.attempt)?;
+            for name in &gone {
+                for table in ["artifact_attempt_parts", "artifact_attempt_files"] {
+                    tx.execute(
+                        &format!("DELETE FROM {table} WHERE attempt_id = ?1 AND name = ?2"),
+                        params![attempt_id, name],
+                    )?;
+                }
+            }
+            Ok::<_, Error>(())
+        })?;
+        let root = self.attachment_directory()?;
+        self.drop_folders(&root, left.iter().map(|member| member.file_id.clone()));
+        Ok(left)
+    }
+
+    fn save_design(
+        &mut self,
+        artifact_id: &str,
+        note: Option<String>,
+        request_id: &str,
+        caller: &AppCaller,
+        scratchpad: &Path,
+        check: &dyn Fn() -> Result<(), Error>,
+    ) -> Result<DesignSaved, Error> {
+        if request_id.trim().is_empty() {
+            return Err(Error::EmptyRequestId);
+        }
+        check()?;
+        let note = normalize_note(note)?;
+        let input = serde_json::to_string(&("design_save", &caller.chat_id, artifact_id, &note))?;
+        // A reply that was lost is looked up, whatever became of the turn since.
+        if let Some(known) = write_scope::replay_outcome(&self.connection, request_id, &input)? {
+            return Ok(known);
+        }
+        let verdict = judge(&self.connection, caller, artifact_id)?;
+        let to_save = match verdict.may.map_err(|refused| invalid(refused.words()))? {
+            MaySave::Save(at) => at,
+            MaySave::Waiting(_) => return Ok(person_decides(artifact_id)),
+            MaySave::Answered(at) => {
+                let version = verdict.requests[at]
+                    .asked
+                    .result(&self.connection)?
+                    .flatten()
+                    .map(|version| version_of(&self.connection, artifact_id, &version))
+                    .transpose()?;
+                return Ok(DesignSaved {
+                    artifact_id: artifact_id.to_owned(),
+                    outcome: DesignOutcome::AlreadySaved,
+                    version,
+                    note: "This request already has its result, so nothing more was saved. \
+                           What you changed since stays in your folder; ask the person to send \
+                           another request."
+                        .into(),
+                });
+            }
+        };
+        let first = &verdict.requests[to_save[0]].asked;
+        let base_id = first.base().to_owned();
+        let writer = first.agent().to_owned();
+        let answers: Vec<String> = to_save
+            .iter()
+            .map(|&at| verdict.requests[at].asked.request_id().to_owned())
+            .collect();
+        let attempt = self
+            .working_attempt(artifact_id, &caller.chat_id, Some(&base_id))?
+            .ok_or_else(|| {
+                invalid(format!(
+                    "nothing is open for this request; run `ticketd design open {artifact_id}` \
+                     first"
+                ))
+            })?;
+        if matches!(
+            attempt.reason,
+            Some(ArtifactAttemptReason::Stopped | ArtifactAttemptReason::Restored)
+        ) {
+            return Err(invalid(format!(
+                "this unfinished version was stopped; run `ticketd design open {artifact_id}` \
+                 to take it up again"
+            )));
+        }
+        self.take_over_whole(&attempt.id, scratchpad)?;
+        let base = artifacts::read_version(&self.connection, artifact_id, &base_id)?;
+        let design = read_record(&self.connection, &attempt.id)?
+            .design
+            .ok_or_else(|| invalid("only a Design is saved this way"))?;
+        let left = self.leave_out_removed_pages(&attempt.id, &base, &design)?;
+
+        // Read and hash before the write lock is taken.
+        let _files = self.attachment_backup_lock()?;
+        let mut record = read_record(&self.connection, &attempt.id)?;
+        if !record.attempt.missing.is_empty() {
+            return Err(invalid(format!(
+                "screens are listed without their page: {}. Write each page into the folder, or \
+                 remove the screen from {ARTIFACT_DESIGN_MEMBER}",
+                record.attempt.missing.join(", ")
+            )));
+        }
+        let held = files(&self.connection, &attempt.id)?;
+        let unopened: Vec<&str> = destinations(&design)
+            .into_iter()
+            .filter(|file| !held.iter().any(|member| member.name == *file))
+            .collect();
+        if !unopened.is_empty() {
+            return Err(invalid(format!(
+                "{ARTIFACT_DESIGN_MEMBER} names pages that are not in the folder: {}",
+                unopened.join(", ")
+            )));
+        }
+        // The version keeps opening with the same page while it has it.
+        let opens_first = Some(&base.primary)
+            .filter(|primary| held.iter().any(|member| member.name == **primary));
+        let primary = self.attempt_primary(&record, &held, opens_first)?;
+        for outcome in self.verify_attempt_members(&held)? {
+            outcome?;
+        }
+        if note.is_some() {
+            record.attempt.note.clone_from(&note);
+        }
+        let finish = ArtifactAttemptFinish {
+            primary: Some(primary.clone()),
+            agent: Some(writer),
+            ..ArtifactAttemptFinish::default()
+        };
+        let root = self.attachment_directory()?;
+        let saved = self.publish(request_id, &input, |tx, published| {
+            // Everything that may have moved is read again, under the write lock.
+            check()?;
+            let now = judge(tx, caller, artifact_id)?;
+            let at = match now.may.map_err(|refused| invalid(refused.words()))? {
+                MaySave::Save(at)
+                    if at
+                        .iter()
+                        .map(|&at| now.requests[at].asked.request_id())
+                        .eq(answers.iter().map(String::as_str)) =>
+                {
+                    at
+                }
+                _ => {
+                    return Err(invalid(
+                        "the request changed while its save was made; run the command again",
+                    ));
+                }
+            };
+            let asked = at.iter().map(|&at| &now.requests[at].asked);
+            let attempt_now = read_record(tx, &attempt.id)?;
+            require_open(&attempt_now.attempt)?;
+            if files(tx, &attempt.id)? != held || attempt_now.design.as_ref() != Some(&design) {
+                return Err(invalid(
+                    "the unfinished version changed while it was saved; run the command again",
+                ));
+            }
+            let current = read_artifact(tx, artifact_id, None)?;
+            if current.unresolved.is_some() || current.current_version_id != base_id {
+                // The person's choice makes the version, with the dialogs for a save
+                // that failed.
+                tx.execute(
+                    "UPDATE artifact_attempts SET state = 'unfinished', reason = 'save_failed',
+                         error = 'a newer version was saved first', error_code = ?2,
+                         pending = ?3, note = ?4
+                     WHERE id = ?1",
+                    params![
+                        attempt.id,
+                        NEWER_VERSION,
+                        serde_json::to_string(&Pending::Finish(finish.clone()))?,
+                        record.attempt.note
+                    ],
+                )?;
+                for asked in asked {
+                    asked.waits_on_attempt(tx, &attempt.id)?;
+                }
+                return Ok(person_decides(artifact_id));
+            }
+            let submitted = artifacts::handoff_key(
+                &primary,
+                held.iter()
+                    .map(|m| (m.name.as_str(), m.role.as_str(), m.sha256.as_str())),
+            );
+            if version_key(&current.version) == submitted {
+                finished(tx, &attempt.id, &current.version)?;
+                for asked in asked {
+                    asked.unchanged(tx)?;
+                }
+                return Ok(DesignSaved {
+                    artifact_id: artifact_id.to_owned(),
+                    outcome: DesignOutcome::Unchanged,
+                    version: Some(version_of(tx, artifact_id, &base_id)?),
+                    note: "The folder holds what is saved already, so no version was added.".into(),
+                });
+            }
+            let (_, version) = insert_attempt_version(
+                tx,
+                &root,
+                &record,
+                &AttemptVersion {
+                    primary: &primary,
+                    members: &held,
+                    base: Some(&base),
+                    current: Some(&current),
+                    expected: &base_id,
+                    finish: &finish,
+                },
+                published,
+            )?;
+            crate::chats::artifacts::credit(
+                tx,
+                &version.id,
+                &caller.chat_id,
+                caller.turn_id.as_deref(),
+            )?;
+            for asked in asked {
+                asked.saved(tx, &version.id)?;
+            }
+            finished(tx, &attempt.id, &version)?;
+            Ok(DesignSaved {
+                artifact_id: artifact_id.to_owned(),
+                outcome: DesignOutcome::Saved,
+                version: Some(version_of(tx, artifact_id, &version.id)?),
+                note: format!(
+                    "Saved v{}. Say in a few words what you changed.",
+                    version.number
+                ),
+            })
+        })?;
+        if matches!(
+            saved.outcome,
+            DesignOutcome::Saved | DesignOutcome::Unchanged
+        ) {
+            self.release_held(&root, &held);
+        }
+        // A page that left the Design leaves the folder with it, unless it changed since:
+        // older versions keep it.
+        let folder = copy_folder(scratchpad, artifact_id);
+        for member in left {
+            let path = folder.join(&member.name);
+            if path_digest(&path).as_ref() == Some(&member.sha256)
+                && let Err(error) = fs::remove_file(&path)
+            {
+                tracing::warn!(error_kind = ?error.kind(), "could not remove a page from a folder");
+            }
+        }
+        Ok(saved)
+    }
+}
+
+fn person_decides(artifact_id: &str) -> DesignSaved {
+    DesignSaved {
+        artifact_id: artifact_id.to_owned(),
+        outcome: DesignOutcome::PersonDecides,
+        version: None,
+        note: "A newer version was saved first. Nothing was overwritten: your work is kept as \
+               an unfinished version, and the person decides what becomes of it. Tell them, and \
+               do not save it another way."
+            .into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(sent_to: Option<&str>, stopped: bool, answered: bool, waiting: bool) -> FromDesign {
+        FromDesign {
+            sent_to: sent_to.map(str::to_owned),
+            stopped,
+            answered,
+            waiting,
+        }
+    }
+
+    #[test]
+    fn who_may_change_a_design() {
+        let mine = || message(Some("lead"), false, false, false);
+        let stopped = || message(Some("lead"), true, false, false);
+        let answered = || message(Some("lead"), false, true, false);
+        let waiting = || message(Some("lead"), false, false, true);
+        let other = || message(Some("other"), false, false, false);
+        let own_harness = || message(None, false, false, false);
+        let lead = Some("lead");
+        let ok = |may| Ok::<_, Refused>(may);
+        let save = |at: &[usize]| Ok(MaySave::Save(at.to_vec()));
+        use Refused::*;
+        use TurnNow::{Over, Running, Unknown};
+
+        type Case<'a> = (
+            &'a str,
+            (bool, bool, bool),
+            TurnNow,
+            Option<&'a str>,
+            Vec<FromDesign>,
+            Result<MaySave, Refused>,
+        );
+        let none = (false, false, false);
+        let cases: Vec<Case<'_>> = vec![
+            (
+                "the lead it was sent to",
+                none,
+                Running,
+                lead,
+                vec![mine()],
+                save(&[0]),
+            ),
+            (
+                "the Agent's Project session",
+                none,
+                Running,
+                Some("lead/project:p1"),
+                vec![mine()],
+                save(&[0]),
+            ),
+            (
+                "the Chat's own Harness, sent to it",
+                none,
+                Running,
+                None,
+                vec![own_harness()],
+                save(&[0]),
+            ),
+            (
+                "a request that joined the turn",
+                none,
+                Running,
+                lead,
+                vec![mine(), answered(), mine()],
+                save(&[0, 2]),
+            ),
+            (
+                "an Automation run",
+                (true, false, false),
+                Running,
+                lead,
+                vec![mine()],
+                Err(Run),
+            ),
+            (
+                "an adviser",
+                (false, true, false),
+                Running,
+                lead,
+                vec![mine()],
+                Err(Adviser),
+            ),
+            (
+                "a trashed Chat",
+                (false, false, true),
+                Running,
+                lead,
+                vec![mine()],
+                Err(Trashed),
+            ),
+            (
+                "a turn not seen to start",
+                none,
+                Unknown,
+                lead,
+                vec![mine()],
+                Err(NoTurnYet),
+            ),
+            (
+                "a turn that ended",
+                none,
+                Over,
+                lead,
+                vec![mine()],
+                Err(TurnOver),
+            ),
+            (
+                "no message from the Design",
+                none,
+                Running,
+                lead,
+                vec![],
+                Err(NotSentFromHere),
+            ),
+            (
+                "sent to another Agent",
+                none,
+                Running,
+                lead,
+                vec![other()],
+                Err(SentToAnother),
+            ),
+            (
+                "sent to an Agent, called by the Chat's own Harness",
+                none,
+                Running,
+                None,
+                vec![mine()],
+                Err(SentToAnother),
+            ),
+            (
+                "sent to the Chat, called by a saved Agent",
+                none,
+                Running,
+                lead,
+                vec![own_harness()],
+                Err(SentToAnother),
+            ),
+            (
+                "a stopped request",
+                none,
+                Running,
+                lead,
+                vec![stopped()],
+                Err(Stopped),
+            ),
+            (
+                "a request answered already",
+                none,
+                Running,
+                lead,
+                vec![answered()],
+                ok(MaySave::Answered(0)),
+            ),
+            (
+                "a save the person decides about",
+                none,
+                Running,
+                lead,
+                vec![answered(), waiting()],
+                ok(MaySave::Waiting(1)),
+            ),
+        ];
+        for (what, (run, adviser, chat_trashed), turn, participant, messages, expected) in cases {
+            let facts = Facts {
+                run,
+                adviser,
+                chat_trashed,
+                turn,
+                participant,
+                messages: &messages,
+            };
+            assert_eq!(who_may_change(&facts), expected, "{what}");
+        }
+    }
+}

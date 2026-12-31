@@ -134,6 +134,13 @@ pub(crate) fn find(chat_id: &str) -> Option<PathBuf> {
         .then_some(folder)
 }
 
+/// The folder of the Chat whose live session sent a command. It is made again if the
+/// computer cleared it, but never for an Automation run, which has one only when it may
+/// write files.
+pub fn for_caller(core: &Workspace, chat_id: &str, run: bool) -> Option<PathBuf> {
+    find(chat_id).or_else(|| (!run).then(|| ensure(core, chat_id)).flatten())
+}
+
 /// Saves what the Chat's working copies of Designs hold, as at the end of a turn.
 pub(crate) fn keep_work(core: &mut Workspace, chat_id: &str) {
     if let Some(folder) = find(chat_id) {

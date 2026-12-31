@@ -10,6 +10,7 @@ mod artifact_command;
 mod attachment_command;
 mod board_command;
 mod connector_command;
+mod design_command;
 mod design_copy;
 mod discussion_command;
 mod github_cli;

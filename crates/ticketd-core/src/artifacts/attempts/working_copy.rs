@@ -120,7 +120,7 @@ fn key(attempt: &ArtifactAttempt) -> &str {
     attempt.artifact_id.as_deref().unwrap_or(&attempt.id)
 }
 
-fn copy_folder(scratchpad: &Path, key: &str) -> PathBuf {
+pub(super) fn copy_folder(scratchpad: &Path, key: &str) -> PathBuf {
     scratchpad.join(format!("{PREFIX}{key}"))
 }
 
@@ -139,7 +139,7 @@ fn read_copy_record(scratchpad: &Path, key: &str) -> Option<Record> {
 }
 
 /// Put `bytes` at `folder/name`, replacing a link itself and never writing through one.
-fn put(folder: &Path, name: &str, bytes: &mut impl Read) -> io::Result<()> {
+pub(super) fn put(folder: &Path, name: &str, bytes: &mut impl Read) -> io::Result<()> {
     let mut file = tempfile::Builder::new()
         .prefix(".ticketd-")
         .tempfile_in(folder)?;
@@ -310,6 +310,30 @@ fn saved_members<'a>(
 }
 
 impl Workspace {
+    /// A version's Files in a scratchpad, only to read: no attempt, so nothing saved from
+    /// there counts. For a caller that may look but not change.
+    pub(super) fn view_design_copy(
+        &self,
+        artifact_id: &str,
+        version: &ArtifactVersion,
+        scratchpad: &Path,
+    ) -> Result<PathBuf, Error> {
+        let folder = copy_folder(scratchpad, artifact_id);
+        if fs::symlink_metadata(&folder).is_ok_and(|found| !found.is_dir()) {
+            fs::remove_file(&folder).or_else(|_| fs::remove_dir(&folder))?;
+        }
+        fs::create_dir_all(&folder)?;
+        let _files = self.attachment_backup_lock()?;
+        for member in &version.members {
+            put(
+                &folder,
+                &member.name,
+                &mut self.open_attempt_member(member)?,
+            )?;
+        }
+        Ok(folder)
+    }
+
     /// Put the saved contents beside a file that differs from them, and remember both, so
     /// that nothing is saved over either until the Agent settles it.
     fn dispute(
