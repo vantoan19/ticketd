@@ -58,8 +58,7 @@
     failed(String(event.reason?.message ?? event.reason)),
   );
   addEventListener("securitypolicyviolation", (event) => {
-    if (/^https?:/.test(event.blockedURI))
-      note(missing, 20, event.blockedURI);
+    if (/^https?:/.test(event.blockedURI)) note(missing, 20, event.blockedURI);
   });
 
   const styles = window.getComputedStyle.bind(window);
@@ -131,19 +130,21 @@
       if (outside) note(cut, 20, text.slice(0, 60));
     }
     const page = styles(body).backgroundColor;
-    const paints = [...body.querySelectorAll("*")].slice(0, 5000).some((element) => {
-      const box = element.getBoundingClientRect();
-      if (box.width < 1 || box.height < 1 || !shown(element)) return false;
-      if (/^(img|svg|canvas|video|iframe)$/i.test(element.localName))
-        return true;
-      const style = styles(element);
-      return (
-        style.backgroundImage !== "none" ||
-        !["rgba(0, 0, 0, 0)", "transparent", page].includes(
-          style.backgroundColor,
-        )
-      );
-    });
+    const paints = [...body.querySelectorAll("*")]
+      .slice(0, 5000)
+      .some((element) => {
+        const box = element.getBoundingClientRect();
+        if (box.width < 1 || box.height < 1 || !shown(element)) return false;
+        if (/^(img|svg|canvas|video|iframe)$/i.test(element.localName))
+          return true;
+        const style = styles(element);
+        return (
+          style.backgroundImage !== "none" ||
+          !["rgba(0, 0, 0, 0)", "transparent", page].includes(
+            style.backgroundColor,
+          )
+        );
+      });
     return {
       blank: !words && !paints && styles(body).backgroundImage === "none",
       errors,

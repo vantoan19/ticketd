@@ -1,20 +1,19 @@
 # Making a Design
 
 A Design is an Artifact of HTML pages plus one list of them,
-`ticketd-design.json`. ticketd shows only what the list names, so write the list
+`ticketd-design.json`. ticketd shows only what the list names, so write it
 first: every screen, state and flow a person should be able to open.
 
 ## Before you draw
 
 1. **Continue or start.** `ticketd artifact find --query "card checkout" --type design`
-   names a Design to continue. `ticketd skills get context` says what to do.
+   names one to continue; see `ticketd skills get context`.
 2. **Ask only what changes what you make**, such as who it is for or which
-   device: at most three questions, once. Then decide the rest yourself and say
-   what you assumed.
-3. **Find the Project's look.** Read its instructions, style files, theme values
-   and components. Reuse their exact colors, fonts, spacing, corners and
-   wording. A Project without any gets one simple look you choose: neutral
-   surfaces, one accent, system fonts, one spacing scale.
+   device: at most three questions, once. Decide the rest and say what you
+   assumed.
+3. **Find the Project's look** in its instructions, style files, theme values
+   and components, and reuse it exactly, wording too. Without one, choose a
+   simple look: neutral surfaces, one accent, system fonts, one spacing scale.
 
 Work in your scratchpad folder, not in the Project.
 
@@ -74,24 +73,23 @@ Work in your scratchpad folder, not in the Project.
   390×844 for a phone, 1440×900 for a desktop, or the Project's own.
 - A state is one condition of a screen, with its size and, unless it gives a
   `file`, its page. It opens from its address alone: the page reads the `hash`
-  or `query` on load and on `hashchange`. Clicks and stored data are not there.
+  or `query` on load and on `hashchange`, not clicks or stored data.
 - A flow lists screen and state IDs in the order a person walks them.
-- Several ideas are screens beside each other in **one** Design, each titled by
-  its idea, not several Artifacts.
+- Several ideas are screens in **one** Design, each titled by its idea.
 - A large Design may use `pages`, `sections` (a titled row of screens and
-  states, in reading order) and plain-text `notes` in a `section`. Naming a
-  `page` on the screens is enough: states and sections follow. A `position` such as
-  `{"x":0,"y":0}` fixes a top left corner; ticketd arranges the rest.
+  states) and plain-text `notes` in a `section`. A `page` named on a screen
+  covers its states and section. A `position` such as `{"x":0,"y":0}` fixes a
+  top left corner; ticketd arranges the rest.
 
 ## The pages
 
-- **Self-contained.** The preview has no network: ship every style, script, font
-  and image as a member or inline. Members link to each other by member name.
+- **Self-contained.** There is no network: ship every style, script, font and
+  image as a member or inline. Members link to each other by name.
 - Fit the stated width; give a long screen its real height.
-- **Real words and data**, never filler text. One main action per screen, and a
-  clear order of title, content and action.
-- Draw the states people forget: empty, loading, error, very long names, and
-  dark when the Project has a dark theme.
+- **Real words and data**, never filler. One main action per screen, in a clear
+  order of title, content and action.
+- Draw the forgotten states: empty, loading, error, very long names, and dark
+  when the Project has a dark theme.
 - Accessible: real buttons, labels and headings; text contrast of 4.5:1 or
   more; visible keyboard focus; touch targets of 44 pixels on a phone; meaning
   never by color alone; no motion when reduced motion is asked for.
@@ -107,8 +105,8 @@ ticketd artifact save --title "Checkout" --type design \
   --note "Cart and payment, colors from the app's theme" --agent NAME
 ```
 
-Say in the note what look you used. With many screens and a person waiting,
-hand them over one at a time instead, each with every file it needs:
+Name the look in the note. With many screens and a person waiting, hand them
+over one at a time, each with every file it needs:
 
 ```sh
 ticketd artifact attempt start --title "Checkout" --type design \
@@ -120,8 +118,8 @@ ticketd artifact attempt finish ATTEMPT_ID
 
 ## Revise
 
-Start from the current version, not from files you kept: the person may have
-changed it. Read the version ID, then copy the files into a new folder.
+The person may have changed it, so start from the current version: read its ID
+and copy its files into a new folder.
 
 ```sh
 ticketd artifact show ARTIFACT_ID
@@ -131,9 +129,8 @@ ticketd artifact revise ARTIFACT_ID --expect VERSION_ID \
 ```
 
 Change only what was asked. Keep the person's own edits, the other screens and
-every field of the list you do not know. For a new screen,
-`ticketd artifact revise --add` its page and `--replace` the list. On a
-conflict, show the person both versions.
+every field of the list you do not know. For a new screen, `ticketd artifact revise --add`
+its page and `--replace` the list. On a conflict, show the person both.
 
 ## Asked from the Design
 
@@ -141,14 +138,21 @@ When the request came from the Design itself, work through the running app:
 `ticketd design open ARTIFACT_ID` puts the files in your scratchpad and says
 what is asked and whether you may save. Change them there, then save one version
 with `ticketd design save ARTIFACT_ID --note "What changed"`. Stop ends that
-permission. If it says you may not save, do not work around it: tell the person
-why.
+permission. If you may not save, tell the person why; do not work around it.
+
+## Look
+
+In a ticketd Chat, `ticketd design look ARTIFACT_ID` pictures the screens you
+added or changed, from your folder if you opened the Design, and names faults.
+Before you finish, look at every new or changed screen: open the pictures, fix
+what is wrong, look again, then save. Add `--dark` when the Design has a dark
+theme, and `--screen ID` for one screen, such as those in `next`.
 
 ## Final check
 
-1. Every page you made is in the list, and every state opens from its address.
-2. The command that saved printed no `design_problem` or `design_left_out`. If
-   it did, fix what it names and save the next version.
+1. Every page is in the list and every state opens from its address.
+2. Saving printed no `design_problem` or `design_left_out`; if it did, fix that
+   and save again.
 3. `ticketd artifact check ARTIFACT_ID` prints `"complete":true`.
 
 ```sh
