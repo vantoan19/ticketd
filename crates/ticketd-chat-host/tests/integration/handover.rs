@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+mod r#continue;
 mod release;
 
 use crate::settle::settle;
@@ -251,7 +252,7 @@ async fn a_held_chat_saves_what_the_person_sends_and_gives_the_harness_nothing()
     f.assert_waits_quietly(&["first"], &["new", "waiting"])
         .await;
     assert_eq!(f.fake.opens().len(), 1);
-    assert_eq!(f.closes(), 0, "the source's program was left running");
+    assert_eq!(f.closes(), 1, "the idle source is closed for the handoff");
 
     f.cancel(&handover).await;
     assert!(!f.live().await.held);
@@ -402,8 +403,11 @@ async fn a_restart_keeps_the_hold_and_what_waits_behind_it() {
     assert_eq!(f.queued(), ["with a file", "second", "after restart"]);
     assert_eq!(f.message(&first.id).attachments.len(), 1);
     assert_eq!(
-        f.core().open_chat_handover(&f.chat).unwrap(),
-        Some(handover)
+        f.core()
+            .open_chat_handover(&f.chat)
+            .unwrap()
+            .map(|open| open.id),
+        Some(handover.id)
     );
 }
 
@@ -587,7 +591,7 @@ async fn a_wake_up_refused_by_the_hold_still_tells_the_agent_later() {
     f.assert_waits_quietly(&["first"], &[]).await;
 
     f.cancel(&handover).await;
-    f.resume_queue().await;
+    f.send("go on").await;
     tokio::time::sleep(Duration::from_secs(30)).await;
     settle(&f.host).await;
 
@@ -616,11 +620,15 @@ async fn a_permission_reopen_waits_for_the_hold_to_end() {
 
     answer.send(SettingOutcome::ReopenSession).unwrap();
     settle(&f.host).await;
-    assert_eq!(f.closes(), 0, "the source's program was left running");
-    assert_eq!(f.fake.opens().len(), 1);
+    assert_eq!(f.fake.opens().len(), 1, "nothing opens while held");
 
+    // The idle program was closed for the handoff, so the next message is what opens
+    // one, with the choice that was waiting.
     f.cancel(&handover).await;
-    assert_eq!(f.fake.opens().len(), 2);
+    f.send("go on").await;
+    let opens = f.fake.opens();
+    assert_eq!(opens.len(), 2);
+    assert_eq!(opens[1].settings.permission.as_deref(), Some("ask"));
 }
 
 #[tokio::test(start_paused = true)]

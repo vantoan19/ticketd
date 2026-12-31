@@ -28,6 +28,11 @@ struct SubAgentNote {
     spawned_in: Option<String>,
 }
 
+pub(super) struct News {
+    finished: Vec<Finished>,
+    names: Vec<(String, SubAgentNote)>,
+}
+
 pub(super) struct SubAgents {
     /// The sub-agents running in this runtime, by native ID, and whether each runs in the
     /// background. One in the foreground ends with its turn.
@@ -178,6 +183,22 @@ impl SubAgents {
             self.wake_after = None;
         }
         finished
+    }
+
+    /// The finished results not yet told, with the names they are told by, across a
+    /// close that forgets this runtime's sub-agents.
+    pub(super) fn set_news_aside(&mut self) -> News {
+        let finished = self.take_finished();
+        let names = finished
+            .iter()
+            .filter_map(|one| self.sub_agent_notes.remove_entry(&one.native))
+            .collect();
+        News { finished, names }
+    }
+
+    pub(super) fn bring_news_back(&mut self, news: News) {
+        self.sub_agent_notes.extend(news.names);
+        self.restore_finished(news.finished);
     }
 
     pub(super) fn restore_finished(&mut self, finished: Vec<Finished>) {

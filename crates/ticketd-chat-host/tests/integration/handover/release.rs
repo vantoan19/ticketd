@@ -18,7 +18,11 @@ use ticketd_test_support::chat::FakeAdapter;
 use super::{Fixture, held_error, settle, start_host, turn};
 
 fn kinds(release: &Release) -> Vec<OutstandingKind> {
-    release.outstanding.iter().map(|work| work.kind).collect()
+    kinds_of(&release.outstanding)
+}
+
+fn kinds_of(outstanding: &[OutstandingWork]) -> Vec<OutstandingKind> {
+    outstanding.iter().map(|work| work.kind).collect()
 }
 
 impl Fixture {
@@ -45,12 +49,11 @@ impl Fixture {
             .unwrap()
     }
 
-    /// A held Chat whose one Turn has ended.
-    async fn held_after_a_turn(fake: FakeAdapter) -> Self {
+    /// A Chat whose one Turn has ended, its program still running.
+    async fn after_a_turn(fake: FakeAdapter) -> Self {
         let f = Self::new(fake);
         f.send("first").await;
         f.end_turn().await;
-        f.begin().await;
         f
     }
 
@@ -106,9 +109,10 @@ impl Fixture {
 
 #[tokio::test(start_paused = true)]
 async fn a_chat_with_nothing_running_is_released_and_its_program_closed() {
-    let f = Fixture::held_after_a_turn(FakeAdapter::codex()).await;
-    assert!(f.live().await.held_idle);
+    let f = Fixture::after_a_turn(FakeAdapter::codex()).await;
     assert!(f.program_may_be_live());
+    f.begin().await;
+    assert!(f.live().await.held_idle);
 
     assert_eq!(f.release().await, Release::default());
 
@@ -252,10 +256,11 @@ async fn a_turn_lost_with_its_program_does_not_block_and_is_reported() {
 
 #[tokio::test(start_paused = true)]
 async fn an_unconfirmed_close_releases_only_once_a_later_one_is_confirmed() {
-    let f = Fixture::held_after_a_turn(FakeAdapter::codex()).await;
+    let f = Fixture::after_a_turn(FakeAdapter::codex()).await;
     f.fake.set_close_outcome(CloseOutcome::Unconfirmed {
         reason: "child processes may remain".to_owned(),
     });
+    f.begin().await;
 
     assert_eq!(kinds(&f.release().await), [OutstandingKind::Program]);
     assert!(!f.released());
@@ -268,21 +273,34 @@ async fn an_unconfirmed_close_releases_only_once_a_later_one_is_confirmed() {
 
 #[tokio::test(start_paused = true)]
 async fn a_close_that_times_out_is_not_a_proof() {
-    let f = Fixture::held_after_a_turn(FakeAdapter::codex()).await;
+    let f = Fixture::after_a_turn(FakeAdapter::codex()).await;
     let _never = f.fake.hold_next_close();
+    // Whatever tries again by itself gets no proof either.
+    f.fake.set_close_outcome(CloseOutcome::Unconfirmed {
+        reason: "child processes may remain".to_owned(),
+    });
+    f.begin().await;
+    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    settle(&f.host).await;
 
-    assert_eq!(kinds(&f.release().await), [OutstandingKind::Program]);
+    assert!(!f.released());
+    assert_eq!(
+        kinds_of(&f.live().await.outstanding),
+        [OutstandingKind::Program]
+    );
 
+    f.fake
+        .set_close_outcome(CloseOutcome::Confirmed { exit_code: Some(0) });
     assert_eq!(f.release().await, Release::default());
 }
 
 #[tokio::test(start_paused = true)]
 async fn after_a_restart_an_unconfirmed_program_still_blocks() {
-    let mut f = Fixture::held_after_a_turn(FakeAdapter::codex()).await;
+    let mut f = Fixture::after_a_turn(FakeAdapter::codex()).await;
     f.fake.set_close_outcome(CloseOutcome::Unconfirmed {
         reason: "child processes may remain".to_owned(),
     });
-    f.release().await;
+    f.begin().await;
 
     f.host = start_host(&f.path, &FakeAdapter::codex());
 
@@ -407,7 +425,8 @@ fn branch(f: &Fixture) -> BranchSessionRequest {
 
 #[tokio::test(start_paused = true)]
 async fn a_held_chat_is_not_branched() {
-    let f = Fixture::held_after_a_turn(FakeAdapter::codex()).await;
+    let f = Fixture::after_a_turn(FakeAdapter::codex()).await;
+    f.begin().await;
 
     assert!(held_error(f.host.branch_session(branch(&f)).await));
     assert_eq!(f.fake.opens().len(), 1);

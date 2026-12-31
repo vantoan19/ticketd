@@ -12,8 +12,8 @@ mod release;
 pub use release::ChatReleaseRecords;
 
 use super::{
-    addressing, invalid, journal::workspace_generation, log, name, named, owns_running_chat,
-    read_chat, set_queue_paused, trim,
+    ChatContextRecord, addressing, invalid, journal::workspace_generation, log, name, named,
+    owns_running_chat, read_chat, set_queue_paused, trim,
 };
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{Addressing, Error, Workspace};
@@ -86,6 +86,8 @@ pub(crate) const STORAGE: Storage = Storage {
                     sections TEXT,
                     claim_request_id TEXT,
                     left_out TEXT NOT NULL DEFAULT '[]',
+                    told_links TEXT,
+                    told_links_seq INTEGER,
                     stopped INTEGER NOT NULL DEFAULT 0,
                     started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
                     settled_at TEXT
@@ -526,6 +528,76 @@ pub(crate) fn end_restored(staged: &Connection) -> Result<(), Error> {
 }
 
 impl Workspace {
+    /// Why the destination's message could not be tried, kept for the review. An
+    /// attempt's own answer, or a reason already kept, stands.
+    pub fn note_chat_handover_refusal(&mut self, id: &str, reason: &str) -> Result<(), Error> {
+        self.chat_write(|connection| {
+            connection.execute(
+                "UPDATE chat_handovers SET refusal = COALESCE(refusal, ?2)
+                 WHERE id = ?1 AND settled_at IS NULL AND phase = 'starting'
+                   AND attempt_id IS NULL",
+                params![id, reason],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The Chat's linked records as they stood when the destination opened. What the
+    /// person left out of its message is among them, so they are not sent again until
+    /// they change.
+    pub fn record_chat_handover_links(
+        &mut self,
+        id: &str,
+        links: &str,
+        silent_link_seq: Option<i64>,
+    ) -> Result<(), Error> {
+        self.chat_write(|connection| {
+            connection.execute(
+                "UPDATE chat_handovers SET told_links = ?2, told_links_seq = ?3
+                 WHERE id = ?1 AND settled_at IS NULL",
+                params![id, links, silent_link_seq],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// What a resumed session of `participant` was last told of the Chat's records:
+    /// what a handover to it left as told, or for the ordinary Agent the later saved
+    /// context record.
+    pub fn chat_session_context_record(
+        &self,
+        chat_id: &str,
+        participant: Option<&str>,
+        record_name: &str,
+    ) -> Result<Option<ChatContextRecord>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let saved = match participant {
+                None => self.chat_latest_context_record(chat_id, record_name)?,
+                Some(_) => None,
+            };
+            let told = connection
+                .query_row(
+                    "SELECT told_links, position, told_links_seq FROM chat_handovers
+                     WHERE chat_id = ?1 AND phase = 'accepted' AND told_links IS NOT NULL
+                       AND to_participant IS ?2
+                     ORDER BY position DESC LIMIT 1",
+                    params![chat_id, participant],
+                    |row| {
+                        Ok(ChatContextRecord {
+                            input: row.get(0)?,
+                            position: row.get(1)?,
+                            silent_link_seq: row.get(2)?,
+                        })
+                    },
+                )
+                .optional()?;
+            Ok([saved, told]
+                .into_iter()
+                .flatten()
+                .max_by_key(|record| record.position))
+        })
+    }
+
     /// Holds the Chat for a change of who does its work: the Queue pauses and the
     /// scheduled restart moves into the record. Repeating the request returns it.
     pub fn begin_chat_handover(&mut self, request: &BeginHandover) -> Result<ChatHandover, Error> {

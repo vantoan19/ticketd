@@ -7,6 +7,7 @@
 
 mod background_tasks;
 mod handover;
+pub(crate) use handover::OpeningRequest;
 mod journal;
 mod link_context;
 mod permissions;
@@ -26,8 +27,8 @@ mod questions;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ticketd_core::{
@@ -45,6 +46,7 @@ use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 use tracing::Instrument;
 use uuid::Uuid;
 
+use crate::handover::{CLOSED_BEFORE_SENT, STOPPED_BEFORE_SENT};
 use crate::host::{
     Activity, Board, CLOSE_TIMEOUT, CONTEXT_RECORD_NAME, ChatLive, ChatProblem, ChatView,
     ContextReport, ContextSource, DELIVERY_CONFIRMATION_TIMEOUT, HostError, HostLifecycle,
@@ -215,6 +217,13 @@ pub(crate) enum Command {
     HandoverChanged(Reply<()>),
     /// Proves the held Chat's work has ended, closing its program once it can.
     Release(Reply<crate::Release>),
+    /// Open the handover's destination and give it the reviewed message.
+    SendOpening(Box<OpeningRequest>, Reply<()>),
+    /// Whether a fresh supervisor may take this one's place.
+    Replaceable(Reply<()>),
+    /// End, handing over what is still waiting. Answers `None` when a program of its
+    /// own stops it from ending.
+    Retire(oneshot::Sender<Option<Retired>>),
     Changed,
     #[cfg(test)]
     StallNextClaimedWrite(Box<dyn FnOnce() + Send + Sync>),
@@ -561,7 +570,7 @@ static NEXT_SUPERVISOR: AtomicU64 = AtomicU64::new(1);
 // Replacement supervisors must reject events and commands left by earlier runtimes.
 static NEXT_RUNTIME_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-struct RoutedCommand {
+pub(crate) struct RoutedCommand {
     stop_epoch: u64,
     command: Command,
 }
@@ -573,10 +582,15 @@ pub(crate) struct CommandSender {
     control: mpsc::UnboundedSender<RoutedCommand>,
     stop_epoch: Arc<AtomicU64>,
     ordinary_workspace: Option<u64>,
+    /// The route of the supervisor that replaces this one. A command this one no longer
+    /// takes goes there, so whoever fetched the old route loses nothing.
+    successor: Arc<Mutex<Option<CommandSender>>>,
 }
 
 pub(crate) struct CommandMailbox {
     pending_control: Option<RoutedCommand>,
+    /// What a replaced supervisor had not taken yet, in the order it was sent.
+    inherited: VecDeque<RoutedCommand>,
     ordinary: mpsc::Receiver<RoutedCommand>,
     control: mpsc::UnboundedReceiver<RoutedCommand>,
 }
@@ -591,18 +605,55 @@ impl CommandSender {
                 control,
                 stop_epoch: Arc::new(AtomicU64::new(0)),
                 ordinary_workspace: None,
+                successor: Arc::default(),
             },
             CommandMailbox {
                 pending_control: None,
+                inherited: VecDeque::new(),
                 ordinary: pending,
                 control: priority,
             },
         )
     }
 
-    pub(crate) async fn send(&self, command: Command) -> Result<(), ()> {
+    pub(crate) async fn send(&self, mut command: Command) -> Result<(), ()> {
+        let mut route = self.clone();
+        loop {
+            match route.deliver(command).await {
+                Ok(()) => return Ok(()),
+                Err(refused) => command = *refused,
+            }
+            let next = route.successor().clone();
+            route = next.ok_or(())?;
+        }
+    }
+
+    fn successor(&self) -> std::sync::MutexGuard<'_, Option<CommandSender>> {
+        self.successor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn same_route(&self, other: &CommandSender) -> bool {
+        self.ordinary.same_channel(&other.ordinary)
+    }
+
+    /// Takes over again after `next` could not: what waited for it comes back here.
+    pub(crate) fn take_back(&self, mut next: CommandMailbox) {
+        *self.successor() = None;
+        let route = self.clone();
+        tokio::spawn(async move {
+            for routed in next.drain().await {
+                // A supervisor that has gone drops the reply, which answers the caller.
+                let _ = route.deliver(routed.command).await;
+            }
+        });
+    }
+
+    /// Delivers to this route's own supervisor only.
+    async fn deliver(&self, command: Command) -> Result<(), Box<Command>> {
         // Stamp before waiting for space, so newer Stop also fences old blocked senders.
-        match command {
+        let refused = match command {
             Command::Stop(_) | Command::StopOrdinary(_) | Command::Shutdown(..) => {
                 let stop_epoch = self.stop_epoch.fetch_add(1, Ordering::Relaxed) + 1;
                 self.control
@@ -610,7 +661,7 @@ impl CommandSender {
                         stop_epoch,
                         command,
                     })
-                    .map_err(|_| ())
+                    .map_err(|refused| refused.0)
             }
             _ => {
                 let stop_epoch = self.stop_epoch.load(Ordering::Relaxed);
@@ -620,9 +671,29 @@ impl CommandSender {
                         command,
                     })
                     .await
-                    .map_err(|_| ())
+                    .map_err(|refused| refused.0)
             }
+        };
+        refused.map_err(|routed| Box::new(routed.command))
+    }
+
+    /// One count of Stops for both, so a command keeps its place relative to them.
+    pub(crate) fn count_stops_with(&mut self, old: &CommandSender) {
+        self.stop_epoch = old.stop_epoch.clone();
+    }
+
+    /// Makes `next` the route that follows this one, and asks this one's supervisor to
+    /// end. What it had not taken is answered to the caller, in order.
+    /// `None` when the supervisor stays: it refused, and it keeps its own route.
+    pub(crate) async fn retire_into(&self, next: &CommandSender) -> Option<Retired> {
+        *self.successor() = Some(next.clone());
+        let (reply, retired) = oneshot::channel();
+        if self.deliver(Command::Retire(reply)).await.is_err() {
+            // It has ended already.
+            return Some(Retired::default());
         }
+        // A supervisor that goes without answering took nothing with it.
+        retired.await.unwrap_or_else(|_| Some(Retired::default()))
     }
 
     pub(crate) fn with_ordinary_workspace(mut self, generation: Option<u64>) -> Self {
@@ -645,7 +716,11 @@ impl CommandSender {
 
 impl CommandMailbox {
     async fn recv_routed(&mut self) -> Option<RoutedCommand> {
-        if let Some(command) = self.pending_control.take() {
+        if let Some(command) = self
+            .pending_control
+            .take()
+            .or_else(|| self.inherited.pop_front())
+        {
             return Some(command);
         }
         tokio::select! {
@@ -664,6 +739,31 @@ impl CommandMailbox {
         self.ordinary.close();
         self.control.close();
     }
+
+    /// Closes the mailbox and empties it.
+    async fn drain(&mut self) -> Vec<RoutedCommand> {
+        self.close();
+        let mut left: Vec<_> = self.pending_control.take().into_iter().collect();
+        left.extend(self.inherited.drain(..));
+        while let Some(command) = self.control.recv().await {
+            left.push(command);
+        }
+        while let Some(command) = self.ordinary.recv().await {
+            left.push(command);
+        }
+        left
+    }
+
+    pub(crate) fn inherit(&mut self, commands: Vec<RoutedCommand>) {
+        self.inherited.extend(commands);
+    }
+}
+
+/// What a supervisor leaves to the one that replaces it.
+#[derive(Default)]
+pub(crate) struct Retired {
+    pub(crate) commands: Vec<RoutedCommand>,
+    pub(crate) accepted_stop_epoch: u64,
 }
 
 pub(crate) struct Supervisor {
@@ -773,6 +873,7 @@ pub(crate) struct Supervisor {
     closing: bool,
     permissions: permissions::PermissionSettings,
     lifecycle: Arc<HostLifecycle>,
+    handover: handover::Watch,
 }
 
 async fn next_event(runtime: &mut Option<Runtime>) -> Option<RuntimeEvent> {
@@ -819,6 +920,24 @@ pub(crate) struct Sources {
     pub(crate) addressing: Option<AddressSource>,
 }
 
+/// A route made before its supervisor, so commands wait for it in order.
+pub(crate) struct Route {
+    pub(crate) sender: CommandSender,
+    pub(crate) mailbox: CommandMailbox,
+    pub(crate) accepted_stop_epoch: u64,
+}
+
+impl Route {
+    pub(crate) fn new() -> Self {
+        let (sender, mailbox) = CommandSender::channel(64);
+        Self {
+            sender,
+            mailbox,
+            accepted_stop_epoch: 0,
+        }
+    }
+}
+
 impl Supervisor {
     // Passing the host's core dependencies individually keeps `Supervisor`'s boundary explicit.
     #[allow(clippy::too_many_arguments)]
@@ -831,8 +950,9 @@ impl Supervisor {
         monitor: Arc<crate::HarnessMonitor>,
         unattended: Option<Arc<UnattendedChat>>,
         lifecycle: Arc<HostLifecycle>,
+        route: Route,
     ) -> CommandSender {
-        let (mut supervisor, sender) = Self::new(
+        let (mut supervisor, _) = Self::new(
             chat,
             persistence,
             adapter,
@@ -843,9 +963,11 @@ impl Supervisor {
             lifecycle,
         );
         supervisor.addressing = sources.addressing;
+        supervisor.commands = route.mailbox;
+        supervisor.accepted_stop_epoch = route.accepted_stop_epoch;
         let span = supervisor.span.clone();
         tokio::spawn(supervisor.run().instrument(span));
-        sender
+        route.sender
     }
 
     // Matches `Supervisor::spawn`; dependencies are already owned by `ChatHost`.
@@ -952,6 +1074,7 @@ impl Supervisor {
             closing: false,
             permissions: permissions::PermissionSettings::new(chat.effective_settings.clone()),
             lifecycle,
+            handover: handover::Watch::default(),
         };
         (supervisor, sender)
     }
@@ -983,6 +1106,9 @@ impl Supervisor {
                     Some(RoutedCommand { stop_epoch, command: Command::Shutdown(why, reply) }) => {
                         self.accepted_stop_epoch = self.accepted_stop_epoch.max(stop_epoch);
                         self.shutting_down = true;
+                        // Nothing is sent later by itself, also by a supervisor kept
+                        // to finish its saves.
+                        self.end_opening(CLOSED_BEFORE_SENT);
                         self.views.cancel_attaches();
                         let keep_permission_recovery = self.permissions.restart_pending()
                             && self.runtime.is_none()
@@ -1084,6 +1210,26 @@ impl Supervisor {
                         }
                         return;
                     }
+                    Some(RoutedCommand { command: Command::Retire(reply), .. }) => {
+                        // Nobody waits any more: whoever asked has kept this one.
+                        if reply.is_closed() {
+                            continue;
+                        }
+                        if self.saving() {
+                            let _ = self.wait_for_save_bounded().await;
+                        }
+                        if self.require_replaceable_now().is_err() {
+                            let _ = reply.send(None);
+                            continue;
+                        }
+                        let commands = self.commands.drain().await;
+                        let _ = self.views.finish_history_read().await;
+                        self.board.report(&self.chat_id, self.number, None);
+                        let accepted_stop_epoch = self.accepted_stop_epoch;
+                        drop(self);
+                        let _ = reply.send(Some(Retired { commands, accepted_stop_epoch }));
+                        return;
+                    }
                     Some(routed) => {
                         if self.shutting_down {
                             if self.lifecycle.is_off() {
@@ -1156,6 +1302,7 @@ impl Supervisor {
             // Dispatch preparation can fail without sending anything that would wake us.
             self.stop_if_storage_failed().await;
             self.publish();
+            self.signal_handover();
         }
     }
 
@@ -1163,8 +1310,10 @@ impl Supervisor {
         let Some(error) = self.journal.failure() else {
             return;
         };
+        let error = error.to_string();
         self.persistence
-            .fail_unadmitted_sub_agent_replies(self.number, error);
+            .fail_unadmitted_sub_agent_replies(self.number, &error);
+        self.fail_opening(&error);
         if self.runtime.is_some() || self.opening.is_some() {
             // Publish the storage failure while the Harness is still being closed.
             self.publish();
@@ -1195,6 +1344,13 @@ impl Supervisor {
     }
 
     fn pause(&mut self, problem: ChatProblem) {
+        match &problem {
+            ChatProblem::OpenFailed { problem, .. } => self.fail_opening(&problem.message),
+            ChatProblem::DispatchRefused { detail } | ChatProblem::RuntimeLost { detail } => {
+                self.fail_opening(detail);
+            }
+            _ => {}
+        }
         self.hold_queue();
         self.problem = Some(problem);
     }
@@ -1271,6 +1427,7 @@ impl Supervisor {
             | Command::PrepareFirstSend { reply, .. }
             | Command::SendSubAgent { reply, .. }
             | Command::Respond { reply, .. }
+            | Command::SendOpening(_, reply)
             | Command::ContinueInterrupted { reply, .. } => {
                 let _ = reply.send(Err(superseded()));
                 None
@@ -1336,6 +1493,9 @@ impl Supervisor {
             | Command::PrepareFirstSend { .. }
             | Command::HandoverChanged(_)
             | Command::Release(_)
+            | Command::Replaceable(_)
+            | Command::SendOpening(..)
+            | Command::Retire(_)
             | Command::Changed
             | Command::LinksChanged => true,
             #[cfg(test)]
@@ -1348,12 +1508,23 @@ impl Supervisor {
             return;
         };
         match command {
+            Command::SendOpening(request, reply) => self.start_opening(*request, reply),
+            Command::Replaceable(reply) => {
+                let _ = reply.send(self.require_replaceable());
+            }
+            // Taken by the loop itself, which owns the mailbox.
+            Command::Retire(reply) => {
+                let _ = reply.send(None);
+            }
             Command::HandoverChanged(reply) => {
                 self.on_handover_changed();
                 let _ = reply.send(Ok(()));
             }
             Command::Release(reply) => {
                 let release = self.release().await;
+                if let Ok(found) = &release {
+                    self.handover.outstanding.clone_from(&found.outstanding);
+                }
                 let _ = reply.send(release);
             }
             Command::Attach {
@@ -1582,9 +1753,10 @@ impl Supervisor {
                 self.continue_state.cancel();
                 let chat = self.chat_id.clone();
                 let result = async {
+                    let kept = self.close_destination_before_trash().await?;
                     self.write_workspace_command(move |core| core.set_chat_trashed(&chat, true))
                         .await?;
-                    let unconfirmed = self.stop_runtime(StopReason::Trashed).await;
+                    let unconfirmed = kept.or(self.stop_runtime(StopReason::Trashed).await);
                     // Retention already committed. A pending history save has its
                     // own status and must not change the result of moving to Trash.
                     if self.saving() {
@@ -2619,6 +2791,7 @@ impl Supervisor {
     /// nothing to hold back, and the pause would outlive the Stop: with no turn to end, no
     /// later wake or message would be dispatched, and the Chat would read as working.
     fn request_stop(&mut self, pause_queue: bool) -> Result<(), HostError> {
+        self.end_opening(STOPPED_BEFORE_SENT);
         self.fence_queue_dispatch();
         let paused = if pause_queue {
             self.stage_stop_pause()
@@ -2995,7 +3168,9 @@ impl Supervisor {
     ) {
         self.queue_probe_needed = true;
         let readiness = self.lifecycle.serving().and_then(|()| {
-            self.require_unheld()?;
+            if !self.opening_waits() {
+                self.require_unheld()?;
+            }
             if self.lifecycle.has_runtime_cleanup(&self.chat_id) {
                 return Err(HostError::PermissionRestartCleanupUnconfirmed);
             }
@@ -3031,7 +3206,12 @@ impl Supervisor {
             }
             return;
         }
-        let Some(adapter) = self.adapter.clone() else {
+        // A supervisor only ever opens the Harness it was made for.
+        let Some(adapter) = self
+            .adapter
+            .clone()
+            .filter(|adapter| adapter.harness().key.as_str() == chat.harness)
+        else {
             self.pause(ChatProblem::OpenFailed {
                 problem: Problem {
                     kind: crate::ProblemKind::NotInstalled,
@@ -3119,15 +3299,18 @@ impl Supervisor {
                         workspace.chat_session_agent(&admission_chat.id, participant.as_deref())?;
                     // A participant's session is told the records again: the latest
                     // context record may belong to another session of this Chat.
-                    let previous_context = (origin == ChatSessionOrigin::NativeResume
-                        && participant.is_none())
-                    .then(|| {
-                        workspace
-                            .chat_latest_context_record(&admission_chat.id, CONTEXT_RECORD_NAME)
-                            .ok()
-                            .flatten()
-                    })
-                    .flatten();
+                    let previous_context = (origin == ChatSessionOrigin::NativeResume)
+                        .then(|| {
+                            workspace
+                                .chat_session_context_record(
+                                    &admission_chat.id,
+                                    participant.as_deref(),
+                                    CONTEXT_RECORD_NAME,
+                                )
+                                .ok()
+                                .flatten()
+                        })
+                        .flatten();
                     let task_runs = workspace
                         .chat_background_task_runs(&admission_chat.id)
                         .unwrap_or_default();
@@ -3586,6 +3769,7 @@ impl Supervisor {
     }
 
     fn on_loss(&mut self, detail: String) {
+        self.fail_opening(&detail);
         self.queue_probe_needed = true;
         // With nothing in flight, or while ticketd itself closes the runtime, the
         // session simply ended: no turn failed, and the next message opens it again.
@@ -3723,7 +3907,7 @@ impl Supervisor {
         }
         if self.shutting_down
             || self.direct_held_after_off
-            || self.held()
+            || self.held() && !self.opening_waits()
             || self.lifecycle.serving().is_err()
             || self.lifecycle.has_runtime_cleanup(&self.chat_id)
             || self.journal.failure().is_some()
@@ -3739,6 +3923,10 @@ impl Supervisor {
             || self.unconfirmed_start.is_some()
             || self.setting_on_its_way()
         {
+            return;
+        }
+        if self.opening_waits() {
+            self.pump_opening().await;
             return;
         }
         if !self.schedule_takeover_reply().await {
@@ -4275,6 +4463,7 @@ impl Supervisor {
 
     /// The input stays saved and unsent, and the queue waits for the person.
     fn hold_addressed(&mut self, reason: &str) {
+        self.fail_opening(reason);
         self.notice(format!("A message was not sent: {reason}"));
         let _ = self.stage_pause();
     }
@@ -4304,10 +4493,22 @@ impl Supervisor {
             None => (SubmissionKind::StartTurn, ChatSubmissionIntent::NewTurn),
         };
         let starts_turn = kind == SubmissionKind::StartTurn;
-        let carries_context =
-            starts_turn && !self.links.refresh_pending() && self.links.has_pending_delivery();
+        // A handover's own message carries what was reviewed and nothing ticketd would
+        // otherwise add.
+        let handover = self
+            .handover
+            .opening
+            .as_ref()
+            .filter(|opening| opening.attempt.is_none() && opening.message_id == message_id)
+            .map(|opening| opening.handover_id.clone());
+        let reviewed = handover.is_some();
+        let carries_context = starts_turn
+            && !reviewed
+            && !self.links.refresh_pending()
+            && self.links.has_pending_delivery();
         // The frozen guide can go on its own while link context is refreshing.
-        let needs_guide = starts_turn && (carries_context || !runtime.links.guide_given());
+        let needs_guide =
+            starts_turn && !reviewed && (carries_context || !runtime.links.guide_given());
         let native_session = runtime.native_session.clone();
         let runtime_participant = runtime.participant.clone();
         let session = runtime.session.as_ref().map(|session| session.secret);
@@ -4320,7 +4521,15 @@ impl Supervisor {
         let prepare_attempt = attempt.clone();
         let allows_images = handle.supports_steer_image_input() != Some(false);
         let stop_revision = self.stop_revision;
-        let addressing = self.addressing.clone().filter(|_| unattended.is_none());
+        let addressing = if reviewed {
+            let saved: AddressSource = Arc::new(|core, chat, message| {
+                core.address_chat_input(chat, message)
+                    .map_err(|error| error.to_string())
+            });
+            Some(saved)
+        } else {
+            self.addressing.clone().filter(|_| unattended.is_none())
+        };
         let lifecycle = self.lifecycle.clone();
         // Opening another session closes this one, which ends whatever it still runs.
         let background_work = !self.background_tasks.is_empty()
@@ -4372,6 +4581,10 @@ impl Supervisor {
                     session,
                     None,
                 );
+                let chat_admission = match &handover {
+                    Some(handover) => chat_admission.map(|input| input.for_handover(handover)),
+                    None => chat_admission,
+                };
                 if chat_admission.is_none() {
                     return Ok(PreparedDispatch::Held("you stopped this request".into()));
                 }
@@ -4440,7 +4653,12 @@ impl Supervisor {
                     } else {
                         ChatDispatch::Direct(intent)
                     };
-                    (dispatch, lost_work_note(core, chat, resume)?)
+                    let note = if reviewed {
+                        None
+                    } else {
+                        lost_work_note(core, chat, resume)?
+                    };
+                    (dispatch, note)
                 };
                 #[cfg(test)]
                 if note.is_some()
@@ -4472,7 +4690,7 @@ impl Supervisor {
                         .iter()
                         .any(|section| section.kind == ContextSectionKind::AgentDefaults)
                 });
-                let agent = if starts_turn && !unattended_run && !has_defaults {
+                let agent = if starts_turn && !unattended_run && !has_defaults && !reviewed {
                     core.agent_turn_context(chat)
                 } else {
                     Ok(None)
@@ -4577,7 +4795,7 @@ impl Supervisor {
             || self.stop_revision != stop_revision
             || self.lifecycle.serving().is_err()
             || self.journal.failure().is_some()
-            || self.held()
+            || self.held() && !reviewed
         {
             self.record(vec![ChatObservation::SubmissionNotDelivered {
                 attempt_id: attempt,
@@ -4612,7 +4830,7 @@ impl Supervisor {
         };
         // What finished since their last message goes ahead of this one, in place of the
         // message ticketd would have sent.
-        let finished = if self.unattended.is_none() {
+        let finished = if self.unattended.is_none() && !reviewed {
             self.sub_agents.take_finished()
         } else {
             Vec::new()
@@ -4685,6 +4903,9 @@ impl Supervisor {
                     written: false,
                 },
             );
+        }
+        if reviewed && let Some(opening) = &mut self.handover.opening {
+            opening.attempt = Some(attempt.clone());
         }
         self.dispatching = Some(Dispatch {
             attempt,
@@ -4975,6 +5196,13 @@ impl Supervisor {
             return;
         };
         let _ = accepted.send(());
+        let handover = self
+            .handover
+            .opening
+            .as_ref()
+            .filter(|_| self.opening_waits())
+            .map(|opening| opening.handover_id.clone());
+        let mut told = None;
         let result = match result {
             Ok(opened) => {
                 self.permissions.opened();
@@ -5019,6 +5247,12 @@ impl Supervisor {
                 }
                 if let Some(runtime) = &mut self.runtime {
                     match context {
+                        // The reviewed message carries what the person chose to say of
+                        // the Chat's records.
+                        Ok(context) if handover.is_some() => {
+                            runtime.links.told(context.clone(), silent_link_seq);
+                            told = context;
+                        }
                         Ok(Some(context))
                             if opening.origin == ChatSessionOrigin::NativeResume
                                 && !silent_changed_since_context
@@ -5080,6 +5314,16 @@ impl Supervisor {
         if let Some(reply) = opening.reply {
             let _ = reply.send(result);
         }
+        if let (Some(handover), Some(links)) = (handover, told) {
+            let saved = self
+                .write_user_input(move |core| {
+                    core.record_chat_handover_links(&handover, &links, silent_link_seq)
+                })
+                .await;
+            if saved.is_err() {
+                tracing::warn!("could not save what a handoff's destination was told");
+            }
+        }
     }
 
     async fn fresh_fallback_chat(&mut self, native_only: bool) -> Option<Chat> {
@@ -5131,6 +5375,12 @@ impl Supervisor {
             return;
         };
         let attempt_id = dispatch.attempt.clone();
+        // Its evidence is recorded below; dropping it then has the host look.
+        let opening = self
+            .handover
+            .opening
+            .take_if(|opening| opening.attempt.as_ref() == Some(&attempt_id));
+        let stopped = opening.is_some() && self.lifecycle.advice_stops().stopped(&self.chat_id);
         let current = self
             .runtime
             .as_ref()
@@ -5167,7 +5417,11 @@ impl Supervisor {
         }
         match outcome {
             DispatchOutcome::NotSent(refusal) => {
-                let detail = refusal.reason().to_owned();
+                let detail = if stopped {
+                    STOPPED_BEFORE_SENT.to_owned()
+                } else {
+                    refusal.reason().to_owned()
+                };
                 self.record(vec![ChatObservation::SubmissionNotDelivered {
                     attempt_id,
                     detail: Some(detail.clone()),
@@ -6272,7 +6526,7 @@ impl Supervisor {
             can_retry_stop,
             held: self.held(),
             held_idle: self.held_idle(),
-            outstanding: Vec::new(),
+            outstanding: self.outstanding(),
             // A failed drain blocks every Chat behind it, including one with
             // nothing of its own waiting to be saved.
             problem: match self.journal.failure().or(shared_failure.as_ref()) {
@@ -6370,6 +6624,7 @@ impl Supervisor {
             || prev.can_retry_stop != can_retry_stop
             || prev.held != self.held()
             || prev.held_idle != self.held_idle()
+            || prev.outstanding != self.outstanding()
         {
             return false;
         }
@@ -8583,8 +8838,7 @@ mod tests {
     async fn a_harness_that_resumes_the_main_agent_itself_is_not_woken() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
-        let (mut supervisor, chat) = supervisor(path);
-        supervisor.adapter = Some(Arc::new(FakeAdapter::claude()));
+        let (mut supervisor, chat) = supervisor_with(path, FakeAdapter::claude());
         let generation = open(&mut supervisor, &chat).await;
         sub_agent_finishes_at_rest(&mut supervisor, generation).await;
         assert!(supervisor.dispatching.is_none());

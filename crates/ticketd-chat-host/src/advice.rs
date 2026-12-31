@@ -146,6 +146,8 @@ pub struct ChatPromptAdmission {
     marks: DispatchMarks,
     session: Option<ticketd_core::app_channel::SessionSecret>,
     start_pending: AtomicBool,
+    /// The handover whose own message this is, so its first write passes the hold.
+    handover: Option<String>,
 }
 
 impl ChatPromptAdmission {
@@ -176,6 +178,7 @@ impl ChatPromptAdmission {
             },
             session,
             start_pending: AtomicBool::new(starts_turn),
+            handover: None,
         });
         if let Some((lead, _)) = &input.marks.lead {
             let advisers = &mut stops.chats.entry(lead.clone()).or_default().advisers;
@@ -183,6 +186,14 @@ impl ChatPromptAdmission {
             advisers.push(Arc::downgrade(&input));
         }
         Some(input)
+    }
+
+    /// Call it on an admission just registered and not yet shared.
+    pub(crate) fn for_handover(mut self: Arc<Self>, handover: &str) -> Arc<Self> {
+        if let Some(input) = Arc::get_mut(&mut self) {
+            input.handover = Some(handover.to_owned());
+        }
+        self
     }
 
     pub(crate) fn check(&self) -> Result<(), crate::Refusal> {
@@ -203,6 +214,13 @@ impl ChatPromptAdmission {
 
     fn unheld(&self, stops: &AdviceStops) -> Result<(), crate::Refusal> {
         match stops.held(&self.chat) {
+            // Only until its own first write: a later Steer in the same Turn is held.
+            Some(id)
+                if self.handover.as_deref() == Some(id)
+                    && self.start_pending.load(Ordering::Relaxed) =>
+            {
+                Ok(())
+            }
             Some(_) => Err(crate::Refusal::Held),
             None => Ok(()),
         }
@@ -536,4 +554,29 @@ async fn a_hold_refuses_input_before_it_is_prepared_and_lets_a_prepared_one_out(
         peer.try_written().await.unwrap(),
         Some(serde_json::json!(2))
     );
+}
+
+#[test]
+fn only_a_handover_s_own_first_write_passes_the_hold() {
+    let lifecycle = Arc::new(HostLifecycle::default());
+    lifecycle
+        .advice_stops()
+        .set_hold("chat", Some("handover".to_owned()));
+    let admission = |handover: &str| {
+        ChatPromptAdmission::register(&lifecycle, "chat", None, true, None, None)
+            .unwrap()
+            .for_handover(handover)
+    };
+
+    let other = admission("an-earlier-handover");
+    assert!(matches!(other.check(), Err(crate::Refusal::Held)));
+
+    let opening = admission("handover");
+    assert!(opening.before_prepare().is_ok());
+    assert!(opening.check().is_ok());
+    // A later Steer in the same Turn reuses it.
+    assert!(matches!(
+        opening.before_prepare(),
+        Err(crate::Refusal::Held)
+    ));
 }

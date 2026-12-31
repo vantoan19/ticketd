@@ -34,3 +34,18 @@ A new way into a Harness has to take an admission for its Chat, or it is not
 held. An input whose preparation began just before the hold is still sent. A
 restored backup carries no hold. A permission change that only reopening can
 apply waits until the handover ends.
+
+## Amendment, 2027-01-01: Continue
+
+The host now moves a held Chat on by itself, so an idle program is closed for the
+handover as soon as it begins, and after Cancel the next message opens one.
+
+One input passes the hold: the reviewed message's own admission carries the
+handover's ID, and it passes only until its first write. A later steer in that
+Turn is held like any other. Until then the destination's supervisor sends
+nothing else.
+
+A supervisor cannot replace itself. It only signals; the host reads the saved row
+and takes one step, and a step that fails for a passing reason is taken again.
+Changing the Chat's Harness, in either direction, replaces the supervisor, and a
+command sent to the old one moves to the new one.

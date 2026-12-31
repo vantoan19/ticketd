@@ -159,6 +159,11 @@ impl Supervisor {
         change.state = SettingChangeState::Done(outcome.clone());
         if setting == SettingKey::Permission {
             if outcome == SettingOutcome::ReopenSession {
+                // A handover closes this program before it can be opened again, and
+                // may give the Chat back: the choice is saved now.
+                if self.held() {
+                    let _ = self.record_permission(&value);
+                }
                 self.permissions.reopen = Some(value);
             } else if outcome == SettingOutcome::Applied {
                 // The harness already runs it: unsaved, this process still opens

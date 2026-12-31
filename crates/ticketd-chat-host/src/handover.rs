@@ -1,14 +1,35 @@
 //! Holds a Chat for a change of who does its work. The saved record decides; the mark
 //! in memory, under the Stop marks, is what a write checks at its own moment.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-use ticketd_core::{BeginHandover, ChatHandover, ContinueHandover, Error, Workspace};
+use ticketd_core::{
+    BeginHandover, ChatHandover, ContinueHandover, Error, HandoverPhase, HandoverTarget, Workspace,
+};
+use tokio::sync::mpsc;
 
-use crate::host::HostLifecycle;
-use crate::supervisor::Command;
+use crate::host::WeakChatHost;
+use crate::host::{HostLifecycle, is_refusal};
+use crate::supervisor::{Command, OpeningRequest};
 use crate::{ChatHost, HostError};
+
+/// The words for a message that was never tried because ticketd ended.
+pub(crate) const CLOSED_BEFORE_SENT: &str = "ticketd closed before it was sent.";
+
+pub(crate) const STOPPED_BEFORE_SENT: &str = "You stopped it before it was sent.";
+
+/// The longest pause before a step that failed is tried again.
+const LONGEST_RETRY_PAUSE: Duration = Duration::from_secs(30);
+
+/// What a person calls the one who takes over.
+pub(crate) fn destination_name(to: &HandoverTarget) -> String {
+    to.agent_name.clone().unwrap_or_else(|| {
+        ticketd_core::harnesses::descriptor(&to.harness)
+            .map_or_else(|| to.harness.clone(), |harness| harness.name.to_owned())
+    })
+}
 
 /// The answer to whether a held Chat's last work has ended. Nothing outstanding is the
 /// proof, and it is then saved.
@@ -50,7 +71,7 @@ pub struct OutstandingWork {
 pub(crate) struct HandoverTurns(Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>);
 
 impl HandoverTurns {
-    async fn take(&self, chat_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    pub(crate) async fn take(&self, chat_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
         let turn = self
             .0
             .lock()
@@ -62,10 +83,75 @@ impl HandoverTurns {
     }
 }
 
+/// Chats whose handover may be able to take its next step. A supervisor can't release
+/// or replace itself, so it says so here and the host looks. The saved record decides
+/// what happens, so a signal too many or too few in order never matters.
+pub(crate) struct HandoverSignals {
+    send: mpsc::UnboundedSender<String>,
+    receive: Mutex<Option<mpsc::UnboundedReceiver<String>>>,
+    /// Why a destination's message was never tried, by handover, until it is saved.
+    reasons: Mutex<HashMap<String, String>>,
+    /// Chats given back whose supervisor still belongs to the destination.
+    stale: Mutex<HashSet<String>>,
+}
+
+impl Default for HandoverSignals {
+    fn default() -> Self {
+        let (send, receive) = mpsc::unbounded_channel();
+        Self {
+            send,
+            receive: Mutex::new(Some(receive)),
+            reasons: Mutex::default(),
+            stale: Mutex::default(),
+        }
+    }
+}
+
+impl HandoverSignals {
+    pub(crate) fn look_at(&self, chat_id: &str) {
+        // The loop only ends with the host, and then nothing is left to move.
+        let _ = self.send.send(chat_id.to_owned());
+    }
+
+    /// The destination's message will not be tried. The first reason stands.
+    pub(crate) fn never_sent(&self, chat_id: &str, handover_id: &str, reason: String) {
+        self.reasons
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(handover_id.to_owned())
+            .or_insert(reason);
+        self.look_at(chat_id);
+    }
+
+    fn reason(&self, handover_id: &str) -> Option<String> {
+        self.reasons
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(handover_id)
+            .cloned()
+    }
+
+    fn forget_reason(&self, handover_id: &str) {
+        self.reasons
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(handover_id);
+    }
+
+    pub(crate) fn stale(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.stale.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 impl HostLifecycle {
     /// Replaces every mark with what this Workspace has saved.
     pub(crate) fn load_holds(&self, workspace: &Workspace) -> Result<(), Error> {
         let open = workspace.open_chat_handovers()?;
+        // No supervisor outlives what made the marks be read again.
+        self.handovers.stale().clear();
+        for handover in &open {
+            self.handovers.look_at(&handover.chat_id);
+        }
         self.advice_stops().replace_holds(
             open.into_iter()
                 .map(|handover| (handover.chat_id, handover.id)),
@@ -97,6 +183,9 @@ impl ChatHost {
                 .await;
             host.sync_hold(&chat).await;
             host.tell_supervisor(&chat).await;
+            // The row is answered at once; its first step follows.
+            host.start_handover_loop();
+            host.inner_lifecycle().handovers.look_at(&chat);
             saved
         })
         .await
@@ -114,18 +203,234 @@ impl ChatHost {
 
     /// Continues a reviewed handover: the destination becomes the Chat's program and
     /// gets the instruction as its first message. Answers once that is saved; what
-    /// follows arrives as Chat changes. Repeating a request never sends twice.
+    /// follows arrives as Chat changes. Repeating a request never sends twice. The
+    /// caller going away does not stop it half way.
     pub async fn continue_handover(
         &self,
-        _request: ContinueHandover,
+        request: ContinueHandover,
     ) -> Result<ChatHandover, HostError> {
-        Err(Error::Chat("A handoff cannot be continued yet.".into()).into())
+        self.serving()?;
+        self.start_handover_loop();
+        let host = self.clone();
+        tokio::spawn(async move {
+            let id = request.handover_id.clone();
+            let chat = host
+                .route_io(move |host| Ok(host.workspace()?.chat_handover(&id)?.chat_id))
+                .await?;
+            let _turn = host.handover_turns().take(&chat).await;
+            host.claim_and_open(&chat, request).await
+        })
+        .await
+        .map_err(|_| HostError::Quitting)?
+    }
+
+    async fn claim_and_open(
+        &self,
+        chat_id: &str,
+        request: ContinueHandover,
+    ) -> Result<ChatHandover, HostError> {
+        let id = request.handover_id.clone();
+        let reviewing = self
+            .route_io(move |host| Ok(host.workspace()?.chat_handover(&id)?.phase))
+            .await?
+            == HandoverPhase::Review;
+        let stop_epoch = self.advice_stops().epoch(chat_id);
+        if reviewing {
+            if self.is_unattended(chat_id) {
+                return Err(Error::Chat(
+                    "An Automation is running this Chat. Stop it before you hand off.".into(),
+                )
+                .into());
+            }
+            // Refused before anything is written, when the source's can't be replaced.
+            self.ask(chat_id, Command::Replaceable).await?;
+        }
+        // In any other phase this answers a repeated request, or says why not.
+        let claimed = self
+            .route_io(move |host| Ok(host.workspace()?.claim_chat_handover(&request)?))
+            .await?;
+        let message = claimed.message_id.clone();
+        let Some(message_id) = message.filter(|_| reviewing) else {
+            return Ok(claimed);
+        };
+        if claimed.phase != HandoverPhase::Starting {
+            return Ok(claimed);
+        }
+        // A reason left from an earlier try is not this one's.
+        self.inner_lifecycle().handovers.forget_reason(&claimed.id);
+        let opening = OpeningRequest {
+            handover_id: claimed.id.clone(),
+            message_id,
+            to: claimed.to.clone(),
+            stop_epoch,
+        };
+        let started = match self.replace_supervisor(chat_id).await {
+            Ok(fresh) => {
+                Self::ask_sender(fresh, |reply| {
+                    Command::SendOpening(Box::new(opening), reply)
+                })
+                .await
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = started {
+            // The row says it, and the next step gives the Chat back. A Stop that
+            // overtook the request is why it failed.
+            let reason = if self.advice_stops().epoch(chat_id) == stop_epoch {
+                format!("{} couldn't start: {error}", destination_name(&claimed.to))
+            } else {
+                STOPPED_BEFORE_SENT.to_owned()
+            };
+            self.inner_lifecycle()
+                .handovers
+                .never_sent(chat_id, &claimed.id, reason);
+        }
+        Ok(claimed)
     }
 
     /// Looks again at what the Chat's handover waits for and takes the next step once
-    /// nothing is left. Safe to repeat at any time.
+    /// nothing is left. It is the only thing that moves a handover forward, and it is
+    /// safe to repeat at any time.
     pub async fn check_handover(&self, chat_id: &str) -> Result<Release, HostError> {
-        self.release(chat_id).await
+        self.serving()?;
+        let host = self.clone();
+        let chat = chat_id.to_owned();
+        tokio::spawn(async move {
+            let _turn = host.handover_turns().take(&chat).await;
+            host.step_handover(&chat).await
+        })
+        .await
+        .map_err(|_| HostError::Quitting)?
+    }
+
+    /// One step from the saved row. The caller holds the Chat's handover turn.
+    async fn step_handover(&self, chat_id: &str) -> Result<Release, HostError> {
+        if self.inner_lifecycle().handovers.stale().contains(chat_id) {
+            self.replace_given_back(chat_id).await?;
+        }
+        let chat = chat_id.to_owned();
+        let open = self
+            .route_io(move |host| Ok(host.workspace()?.open_chat_handover(&chat)?))
+            .await?;
+        // The mark follows the row just read, whatever an earlier read left.
+        self.advice_stops()
+            .set_hold(chat_id, open.as_ref().map(|handover| handover.id.clone()));
+        let Some(handover) = open else {
+            self.tell_supervisor(chat_id).await;
+            return Ok(Release::default());
+        };
+        match handover.phase {
+            HandoverPhase::Waiting => self.ask(chat_id, Command::Release).await,
+            // An opening still under way is listed, and then nothing is closed.
+            HandoverPhase::Starting => {
+                self.keep_reason(&handover.id).await?;
+                let found = self.ask(chat_id, Command::Release).await?;
+                if found.outstanding.is_empty() {
+                    self.give_chat_back(&handover).await?;
+                }
+                Ok(found)
+            }
+            _ => Ok(Release::default()),
+        }
+    }
+
+    async fn keep_reason(&self, handover_id: &str) -> Result<(), HostError> {
+        let Some(reason) = self.inner_lifecycle().handovers.reason(handover_id) else {
+            return Ok(());
+        };
+        let id = handover_id.to_owned();
+        self.route_io(move |host| {
+            Ok(host.workspace()?.note_chat_handover_refusal(&id, &reason)?)
+        })
+        .await?;
+        self.inner_lifecycle().handovers.forget_reason(handover_id);
+        Ok(())
+    }
+
+    /// The destination has no program left and was never given the message: the source
+    /// has the Chat again, under a supervisor of its own, and the review waits.
+    async fn give_chat_back(&self, handover: &ChatHandover) -> Result<(), HostError> {
+        let id = handover.id.clone();
+        // Read again: the opening may have ended since the step began.
+        let reason = self
+            .inner_lifecycle()
+            .handovers
+            .reason(&handover.id)
+            .unwrap_or_else(|| CLOSED_BEFORE_SENT.to_owned());
+        self.route_io(move |host| Ok(host.workspace()?.return_chat_handover(&id, &reason)?))
+            .await?;
+        self.inner_lifecycle().handovers.forget_reason(&handover.id);
+        self.inner_lifecycle()
+            .handovers
+            .stale()
+            .insert(handover.chat_id.clone());
+        self.replace_given_back(&handover.chat_id).await?;
+        self.sync_hold(&handover.chat_id).await;
+        self.tell_supervisor(&handover.chat_id).await;
+        Ok(())
+    }
+
+    /// The Chat's supervisor still belongs to the other side: replaces it, and has the
+    /// step try again when that fails.
+    pub(crate) async fn replace_after_give_back(&self, chat_id: &str) {
+        self.inner_lifecycle()
+            .handovers
+            .stale()
+            .insert(chat_id.to_owned());
+        if self.replace_given_back(chat_id).await.is_err() {
+            tracing::warn!("a Chat's supervisor could not be replaced yet");
+            self.inner_lifecycle().handovers.look_at(chat_id);
+        }
+    }
+
+    async fn replace_given_back(&self, chat_id: &str) -> Result<(), HostError> {
+        // Not a refusal: a supervisor that is busy now is asked again.
+        self.replace_supervisor(chat_id)
+            .await
+            .map_err(|_| HostError::Working)?;
+        Ok(())
+    }
+
+    /// Looks at every pending handover, as after a start.
+    pub(crate) fn check_open_handovers(&self) {
+        let open = self
+            .workspace()
+            .and_then(|core| Ok(core.open_chat_handovers()?));
+        match open {
+            Ok(open) => {
+                for handover in open {
+                    self.inner_lifecycle().handovers.look_at(&handover.chat_id);
+                }
+            }
+            Err(_) => tracing::warn!("could not read pending handoffs"),
+        }
+    }
+
+    /// Starts, once, the task that acts on signals. It needs a runtime, so whoever
+    /// first has one starts it; what was signalled before waits in the channel.
+    pub(crate) fn start_handover_loop(&self) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let receive = self
+            .inner_lifecycle()
+            .handovers
+            .receive
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let Some(mut receive) = receive else {
+            return;
+        };
+        let host = self.downgrade();
+        runtime.spawn(async move {
+            while let Some(chat) = receive.recv().await {
+                if host.upgrade().is_none() {
+                    return;
+                }
+                tokio::spawn(step_until_answered(host.clone(), chat));
+            }
+        });
     }
 
     /// Releases the hold. The Queue stays paused.
@@ -150,6 +455,19 @@ impl ChatHost {
         .map_err(|_| HostError::Quitting)?
     }
 
+    /// Whether a handover holds this Chat, by its saved row. A read that fails says it
+    /// does, as the mark would.
+    pub(crate) async fn has_open_handover(&self, chat_id: &str) -> bool {
+        let chat = chat_id.to_owned();
+        let open = self
+            .route_io(move |host| Ok(host.workspace()?.open_chat_handover(&chat)?))
+            .await;
+        match open {
+            Ok(open) => open.is_some(),
+            Err(_) => self.advice_stops().held(chat_id).is_some(),
+        }
+    }
+
     /// Sets the Chat's mark from its saved row, and says whether that changed it. A
     /// row that can't be read keeps the mark.
     pub(crate) async fn sync_hold(&self, chat_id: &str) -> bool {
@@ -165,5 +483,25 @@ impl ChatHost {
             tracing::warn!("could not read a Chat's handoff; keeping its hold");
             false
         })
+    }
+}
+
+/// Takes the Chat's next step, and takes it again after a failure that may pass: no
+/// news would follow to signal it. The pauses keep no host alive.
+async fn step_until_answered(host: WeakChatHost, chat_id: String) {
+    let mut pause = Duration::from_secs(1);
+    loop {
+        let Some(strong) = host.upgrade() else {
+            return;
+        };
+        let step = strong.check_handover(&chat_id).await;
+        drop(strong);
+        match step {
+            Ok(_) | Err(HostError::Quitting | HostError::Restoring) => return,
+            Err(HostError::Core(error)) if is_refusal(&error) => return,
+            Err(_) => tracing::debug!("a handoff could not take its next step"),
+        }
+        tokio::time::sleep(pause).await;
+        pause = (pause * 2).min(LONGEST_RETRY_PAUSE);
     }
 }

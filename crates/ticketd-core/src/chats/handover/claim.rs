@@ -264,7 +264,8 @@ impl Workspace {
                 "UPDATE chat_handovers SET
                      continue_at = ?12, phase = ?2, message_id = ?3, sections = ?4, claim_request_id = ?5,
                      left_out = ?6, draft = ?7, to_participant = ?8, to_model = ?9,
-                     to_account = ?10, refusal = NULL, attempt_id = NULL,
+                     to_account = ?10, refusal = NULL, attempt_id = NULL, stopped = 0,
+                     told_links = NULL, told_links_seq = NULL,
                      sessions_through =
                          (SELECT COALESCE(MAX(position), 0) FROM chat_sessions WHERE chat_id = ?11)
                  WHERE id = ?1",
@@ -322,7 +323,8 @@ impl Workspace {
                 "UPDATE chat_handovers SET
                      phase = ?2, message_id = NULL, attempt_id = NULL, sections = NULL,
                      sessions_through = NULL,
-                     released_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), refusal = ?3
+                     released_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                     refusal = COALESCE(refusal, ?3), told_links = NULL, told_links_seq = NULL
                  WHERE id = ?1",
                 params![handover_id, name(HandoverPhase::Review)?, reason],
             )?;

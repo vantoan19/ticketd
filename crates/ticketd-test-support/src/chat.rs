@@ -327,6 +327,11 @@ impl FakeAdapter {
         (refused, release)
     }
 
+    /// Whether a program opened by this fake is still running.
+    pub fn runtime_is_live(&self) -> bool {
+        self.state().live.is_some()
+    }
+
     /// Observes when the Host releases the last reference to a fake runtime.
     pub fn runtime_dropped(&self) -> watch::Receiver<()> {
         self.runtime_dropped.subscribe()

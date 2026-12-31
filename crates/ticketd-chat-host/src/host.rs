@@ -21,7 +21,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 use crate::AddressSource;
 use crate::StopReason;
 use crate::monitor::HarnessMonitor;
-use crate::supervisor::{Command, CommandSender, Reply, Sources, Supervisor, bounded_close};
+use crate::supervisor::{Command, CommandSender, Reply, Route, Sources, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::{
     ContextUsage, EventKind, HarnessAdapter, HarnessCommand, HarnessRuntime, HarnessSettings,
@@ -432,6 +432,15 @@ pub struct ChatHost {
     inner: Arc<Inner>,
 }
 
+#[derive(Clone)]
+pub(crate) struct WeakChatHost(std::sync::Weak<Inner>);
+
+impl WeakChatHost {
+    pub(crate) fn upgrade(&self) -> Option<ChatHost> {
+        self.0.upgrade().map(|inner| ChatHost { inner })
+    }
+}
+
 /// What every Chat's supervisor last reported, for readers that have no view attached:
 /// the Chats list, the counts, and the checks before Quit or turning Chat off.
 pub(crate) struct Board {
@@ -586,6 +595,7 @@ pub(crate) struct HostLifecycle {
     /// Lost programs of ordinary Chats whose exit isn't confirmed yet. Unlike a retired
     /// one, they don't keep the Chat from opening again.
     lost_runtimes: Mutex<HashMap<String, Vec<Arc<dyn HarnessRuntime>>>>,
+    pub(crate) handovers: crate::handover::HandoverSignals,
 }
 
 impl HostLifecycle {
@@ -1001,7 +1011,7 @@ impl ChatHost {
             store,
         );
         let monitor = Arc::new(HarnessMonitor::new(adapters.clone(), locator));
-        Ok(Self {
+        let host = Self {
             inner: Arc::new(Inner {
                 open_workspace,
                 persistence,
@@ -1021,7 +1031,9 @@ impl ChatHost {
                 closing_agents: Mutex::new(HashMap::new()),
                 lifecycle,
             }),
-        })
+        };
+        host.start_handover_loop();
+        Ok(host)
     }
 
     /// Deep device-local monitor owning readiness, usage, coalesced options/skills
@@ -1868,12 +1880,30 @@ impl ChatHost {
         // stopping another step of the run. Keep the interrupt ahead of storage.
         self.stop_with_advisers(chat_id, self.ask(chat_id, Command::Stop))
             .await?;
+        // No step or Continue of its handover runs while the Chat is trashed.
+        let _turn = self.handover_turns().take(chat_id).await;
+        let open = self.has_open_handover(chat_id).await;
         let trashed = self.ask(chat_id, Command::Trash).await;
         // Trash cancels a pending handover, so the Chat is not held if it comes back.
+        let cancelled = open && !self.has_open_handover(chat_id).await;
         if self.sync_hold(chat_id).await {
             self.tell_supervisor(chat_id).await;
         }
+        if cancelled {
+            // The handover may have moved the Chat to its destination and back, so
+            // the next request must reach a supervisor of the program it names now.
+            self.replace_after_give_back(chat_id).await;
+        }
         trashed
+    }
+
+    pub(crate) fn inner_lifecycle(&self) -> &HostLifecycle {
+        &self.inner.lifecycle
+    }
+
+    /// For a task of the host's own, which must not keep it alive.
+    pub(crate) fn downgrade(&self) -> WeakChatHost {
+        WeakChatHost(Arc::downgrade(&self.inner))
     }
 
     pub(crate) fn handover_turns(&self) -> &crate::handover::HandoverTurns {
@@ -2084,6 +2114,7 @@ impl ChatHost {
             .lifecycle
             .restoring
             .store(false, Ordering::SeqCst);
+        self.check_open_handovers();
     }
 
     /// Whether Chats are served: `Err` says why not (quitting, restoring, turned off).
@@ -2099,7 +2130,7 @@ impl ChatHost {
         Self::ask_sender(self.routed_sender(chat_id, None, false).await?, command).await
     }
 
-    async fn ask_sender<T>(
+    pub(crate) async fn ask_sender<T>(
         sender: CommandSender,
         command: impl FnOnce(Reply<T>) -> Command,
     ) -> Result<T, HostError> {
@@ -2364,6 +2395,17 @@ impl ChatHost {
         adapter: Option<Arc<dyn HarnessAdapter>>,
         unattended: Option<Arc<UnattendedChat>>,
     ) -> CommandSender {
+        self.spawn_on(chat, adapter, unattended, Route::new())
+    }
+
+    fn spawn_on(
+        &self,
+        chat: &ticketd_core::Chat,
+        adapter: Option<Arc<dyn HarnessAdapter>>,
+        unattended: Option<Arc<UnattendedChat>>,
+        route: Route,
+    ) -> CommandSender {
+        self.start_handover_loop();
         Supervisor::spawn(
             chat,
             self.inner.persistence.clone(),
@@ -2376,7 +2418,60 @@ impl ChatHost {
             self.inner.monitor.clone(),
             unattended,
             self.inner.lifecycle.clone(),
+            route,
         )
+    }
+
+    /// Gives the Chat a fresh supervisor for the program its saved binding names now:
+    /// the same Chat, none of the last program's state. No command is lost or run twice.
+    /// The caller has changed the binding and seen that the old one has no program.
+    pub(crate) async fn replace_supervisor(
+        &self,
+        chat_id: &str,
+    ) -> Result<CommandSender, HostError> {
+        let generation = self.workspace_generation();
+        let id = chat_id.to_owned();
+        let chat = self
+            .route_io(move |host| Ok(host.workspace()?.chat(&id)?))
+            .await?;
+        let mut route = Route::new();
+        route.sender = route.sender.with_ordinary_workspace(Some(generation));
+        // Everyone who asks from here on waits in the new mailbox.
+        let old = {
+            let mut chats = self.chats();
+            self.check_route_workspace(generation)?;
+            if let Some(old) = chats.get(chat_id) {
+                route.sender.count_stops_with(old);
+            }
+            chats.insert(chat_id.to_owned(), route.sender.clone())
+        };
+        if let Some(old) = old {
+            let retired = timeout(SHUTDOWN_TIMEOUT, old.retire_into(&route.sender))
+                .await
+                .ok()
+                .flatten();
+            let Some(retired) = retired else {
+                // The old one may still run its program, so it stays the way to it.
+                // Once it has gone, dropping the mailbox lets the next request start over.
+                if !old.is_closed() {
+                    let mut chats = self.chats();
+                    if chats
+                        .get(chat_id)
+                        .is_some_and(|held| held.same_route(&route.sender))
+                    {
+                        chats.insert(chat_id.to_owned(), old.clone());
+                        old.take_back(route.mailbox);
+                    }
+                }
+                return Err(Error::Chat("The Chat did not finish in time.".to_owned()).into());
+            };
+            route.mailbox.inherit(retired.commands);
+            route.accepted_stop_epoch = retired.accepted_stop_epoch;
+        }
+        let adapter = self.inner.adapters.get(chat.harness.as_str()).cloned();
+        let fresh = self.spawn_on(&chat, adapter, None, route);
+        self.inner.lifecycle.handovers.stale().remove(chat_id);
+        Ok(fresh)
     }
 
     /// The registration for a run that can still work in this Chat.
@@ -3690,5 +3785,38 @@ mod tests {
         assert!(host.taking_over().contains_key(&chat_id));
         drop(gate);
         assert!(host.taking_over().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_route_fetched_before_a_replacement_reaches_the_new_supervisor() {
+        use crate::testing::FakeAdapter;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let chat = Workspace::open(&path)
+            .unwrap()
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let host = ChatHost::new(
+            crate::test_hooks::warm_opener(&path),
+            vec![Arc::new(FakeAdapter::codex())],
+        )
+        .unwrap();
+        let old = host.sender(&chat.id).unwrap();
+
+        host.replace_supervisor(&chat.id).await.unwrap();
+
+        ChatHost::ask_sender(old, Command::HandoverChanged)
+            .await
+            .unwrap();
     }
 }
