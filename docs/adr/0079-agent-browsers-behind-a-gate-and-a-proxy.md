@@ -26,7 +26,8 @@ second connection. The driver doesn't decide whether a step is allowed.
 
 Every request of the page goes through a proxy that knows one site, allows no
 tunnel and decides for each request whether it may change something. One call
-closes the gate and the proxy. Only then are both programs ended, as one group.
+closes the gate and the proxy. Only then are both programs ended, each as a group of
+its own, the driver first.
 
 ticketd takes the pictures and sends a person's clicks and keys itself. The
 driver's stream stays off.
