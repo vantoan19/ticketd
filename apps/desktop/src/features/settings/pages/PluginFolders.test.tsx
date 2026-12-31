@@ -2430,6 +2430,7 @@ test.each([
     [
       {
         ...pausedConnector,
+        status: "unavailable",
         program_stopped: false,
         refresh_failure: {
           code: "program_unavailable",

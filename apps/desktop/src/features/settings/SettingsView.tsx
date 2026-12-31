@@ -151,6 +151,7 @@ export function SettingsView({
     target,
     clearTarget,
     setNavOpen,
+    reopened = 0,
     browserSupported: contextBrowserSupported,
   } = useSettingsState();
   const detectedBrowserSupported = useBrowserSupported(
@@ -338,7 +339,7 @@ export function SettingsView({
       />
       {(selected === "plugins" || selected === "plugin-linear") && (
         <PluginsPage
-          key={selected}
+          key={`${selected}:${reopened}`}
           initialLinear={selected === "plugin-linear"}
           onBackToPlugins={() => onSelect?.("plugins")}
           onOpenTicketSources={() => onSelect?.("ticket-sources")}

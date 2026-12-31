@@ -42,12 +42,13 @@ const connected = {
   },
 };
 
+const directory = vi.hoisted(() => ({ connectors: [] as unknown[] }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string) =>
     command === "workspace_instructions"
       ? { active_guide_id: null, guides: [], trashed_guide: null, topics: [] }
       : command === "list_plugin_connectors"
-        ? []
+        ? directory.connectors
         : 104857600,
   ),
 }));
@@ -142,6 +143,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  directory.connectors = [];
   vi.clearAllMocks();
   vi.restoreAllMocks();
 });
@@ -327,6 +329,32 @@ test("choosing a page opens only it and moves focus to its title", async () => {
   expect(
     screen.getByRole("navigation", { name: "Breadcrumb" }).textContent,
   ).toBe("WorkspaceBackups & export");
+});
+
+test("choosing Plugins again from an open connector returns to the directory", async () => {
+  directory.connectors = [
+    {
+      id: "linear",
+      name: "Linear",
+      description: "Issues, projects, and comments.",
+      host: "mcp.example.test",
+      opens: "In the teams your API key opens.",
+      reads: "",
+      asks: "",
+      sign_in: "browser_or_api_key",
+      uses_browser: false,
+      status: "connected",
+      account: { name: "sample-user", details: "Sample team" },
+    },
+  ];
+  render(<Settings initial="plugins" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Linear" }));
+  await screen.findByRole("heading", { level: 1, name: "Linear" });
+  fireEvent.click(navItem(/^Plugins$/));
+  await screen.findByRole("heading", { level: 1, name: "Plugins" });
+  expect(
+    screen.queryByRole("heading", { level: 1, name: "Linear" }),
+  ).toBeNull();
 });
 
 test("the old page names land on the page that replaced them", async () => {

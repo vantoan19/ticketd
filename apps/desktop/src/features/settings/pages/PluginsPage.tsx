@@ -1209,11 +1209,7 @@ function InstalledPluginRow({
   const { folder } = plugin;
   const stopped = plugin.changes_pending || plugin.removal_pending;
   const waiting = stopped ? [] : waitingConnectors(connectors);
-  const canRetry =
-    waiting.length > 0 &&
-    waiting.every(
-      ({ status }) => status === "connected" || status === "session_only",
-    );
+  const canRetry = waiting.length > 0;
   const canReview =
     plugin.changes_pending && !plugin.removal_pending && !plugin.name_reserved;
 

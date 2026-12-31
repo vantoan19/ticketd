@@ -83,6 +83,8 @@ export function SettingsStateProvider({
   );
   const [query, setQuery] = useState("");
   const [navOpen, setNavOpen] = useState(false);
+  const [reopened, setReopened] = useState(0);
+  const reopenPage = useCallback(() => setReopened((count) => count + 1), []);
   const [target, setTarget] = useState<SettingsTarget | null>(null);
   const targets = useRef(0);
   const openSetting = useCallback(
@@ -308,6 +310,8 @@ export function SettingsStateProvider({
       hideSetup,
       navOpen,
       setNavOpen,
+      reopened,
+      reopenPage,
       browserSupported,
     }),
     [
@@ -324,6 +328,8 @@ export function SettingsStateProvider({
       setupRow,
       hideSetup,
       navOpen,
+      reopened,
+      reopenPage,
       browserSupported,
     ],
   );

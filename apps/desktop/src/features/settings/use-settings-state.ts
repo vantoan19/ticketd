@@ -66,6 +66,9 @@ export interface SettingsState {
    */
   navOpen?: boolean;
   setNavOpen?: (open: boolean) => void;
+  /** Counts how often the nav chose the page that was already open: it closes what the page has open inside it. */
+  reopened?: number;
+  reopenPage?: () => void;
   /**
    * Whether the embedded Browser setting is available on this computer
    * (`false` on Linux). Undefined when rendered outside `SettingsStateProvider`.
