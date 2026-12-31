@@ -51,6 +51,8 @@ impl Desk {
                 "page=pay.html",
                 "--member",
                 "asset=site.css",
+                "--primary",
+                "bag.html",
             ],
         );
         desk.artifact = saved["id"].as_str().unwrap().to_owned();
