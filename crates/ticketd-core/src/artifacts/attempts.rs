@@ -24,7 +24,7 @@ mod design_look;
 mod working_copy;
 pub use combine::{ArtifactCombined, ArtifactCombinedSave};
 pub use design_commands::{
-    DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
+    DesignAnswer, DesignAsked, DesignPartFound, DesignPartPage, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
     DesignSaved, DesignScreenFile, DesignVersion,
 };
 pub use design_faults::{DesignFault, DesignFaultKind, DrawnPage, design_faults};

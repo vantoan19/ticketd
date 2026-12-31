@@ -1,0 +1,274 @@
+//! An Agent's question about a Design: who may ask, what is kept, and what an answer does.
+
+#![allow(clippy::panic, clippy::unwrap_used)] // Test setup and assertions.
+
+use std::fs;
+
+use ticketd_core::{
+    ChatObservation, ChatSubmissionIntent, ChatTurnState, DesignAnswer, DesignAsked,
+    DesignChanges, DesignCommand, DesignPartFound, DesignQuestion, DiscussionSource, Error,
+    FileLocator,
+};
+
+use super::design_messages::{Sent, sent};
+
+const QUESTION: &str = "Should a declined card keep the address?";
+
+impl Sent {
+    fn question(&self, screen: Option<&str>, part: Option<&str>, id: &str) -> DesignCommand {
+        DesignCommand::Ask {
+            design: self.design.id.clone(),
+            question: QUESTION.into(),
+            screen: screen.map(str::to_owned),
+            part: part.map(str::to_owned),
+            answers: vec!["Keep it".into(), "Clear it".into()],
+            request_id: id.into(),
+        }
+    }
+
+    fn ask(&mut self, turn: &str, command: DesignCommand) -> Result<DesignAsked, Error> {
+        match self.command(turn, command)? {
+            DesignAnswer::Ask(asked) => Ok(asked),
+            other => panic!("expected a question, got {other:?}"),
+        }
+    }
+
+    fn questions(&self) -> Vec<DesignQuestion> {
+        self.desk
+            .workspace
+            .design_questions(&self.design.id)
+            .unwrap()
+    }
+
+    fn first_screen(&mut self) -> String {
+        self.open("1").screens.remove(0).id
+    }
+}
+
+#[test]
+fn a_question_is_a_discussion_that_anyone_can_read_and_only_one_stands_at_a_time() {
+    let mut sent = sent();
+    sent.change_and_save("1");
+
+    let command = sent.question(None, None, "ask");
+    let asked = sent.ask("1", command.clone()).unwrap();
+    // The same request again is the same question.
+    assert_eq!(sent.ask("1", command).unwrap(), asked);
+
+    let thread = sent
+        .desk
+        .workspace
+        .discussion(&asked.comment, 10, 0)
+        .unwrap();
+    assert_eq!(
+        thread.discussion.source,
+        DiscussionSource::artifact(&sent.design.id)
+    );
+    assert_eq!(
+        thread.entries[0].body,
+        format!("{QUESTION}\n\n1. Keep it\n2. Clear it")
+    );
+    assert_eq!(thread.entries[0].editing_agent.as_deref(), Some("Codex"));
+    let [question] = sent.questions().try_into().unwrap();
+    assert_eq!(question.question, QUESTION);
+    assert_eq!(question.answers, ["Keep it", "Clear it"]);
+    assert_eq!(question.chat_id.as_deref(), Some(sent.desk.chat.as_str()));
+    assert!(question.open);
+
+    let second = sent.question(None, None, "again");
+    let refused = sent.ask("1", second.clone()).unwrap_err().to_string();
+    assert!(refused.contains(QUESTION), "{refused}");
+
+    sent.desk
+        .workspace
+        .set_discussion_resolved(&asked.comment, true)
+        .unwrap();
+    sent.ask("1", second).unwrap();
+}
+
+#[test]
+fn a_question_waits_until_the_work_is_saved_and_the_turn_is_running() {
+    let mut sent = sent();
+    let opened = sent.open("1");
+    fs::write(opened.folder.join("bag.html"), "<p>bigger</p>").unwrap();
+
+    let command = sent.question(None, None, "ask");
+    let refused = sent.ask("1", command.clone()).unwrap_err().to_string();
+    assert!(refused.contains("save first"), "{refused}");
+
+    sent.save("1").unwrap();
+    // A change made after the save is not in a version either.
+    fs::write(opened.folder.join("bag.html"), "<p>biggest</p>").unwrap();
+    assert!(sent.ask("1", command.clone()).is_err());
+    fs::write(opened.folder.join("bag.html"), "<p>bigger</p>").unwrap();
+    sent.say_and_end("1", "Done", ChatTurnState::Completed);
+    assert!(sent.ask("1", command).is_err());
+    assert!(sent.questions().is_empty());
+}
+
+#[test]
+fn a_part_stands_where_it_was_found_and_else_on_its_screen() {
+    let mut sent = sent();
+    let screen = sent.first_screen();
+    let unfound = sent.question(Some(&screen), Some("Pay button"), "unfound");
+
+    let asked = sent.ask("1", unfound).unwrap();
+
+    assert!(asked.note.contains("not found"), "{}", asked.note);
+    let pinned = sent.questions().remove(0).pinned.unwrap();
+    let FileLocator::Design {
+        selector, words, ..
+    } = pinned.locator
+    else {
+        panic!("expected a place on the screen");
+    };
+    assert_eq!((selector, words), (None, String::new()));
+    sent.desk
+        .workspace
+        .set_discussion_resolved(&asked.comment, true)
+        .unwrap();
+
+    let found = sent.question(Some(&screen), Some("one"), "found");
+    let caller = ticketd_core::app_channel::AppCaller {
+        chat_id: sent.desk.chat.clone(),
+        turn_id: Some("1".into()),
+        ..Default::default()
+    };
+    let asked = sent
+        .desk
+        .workspace
+        .design_ask(
+            found,
+            Some(DesignPartFound {
+                selector: "p".into(),
+                words: "one".into(),
+                control: false,
+                place: [100, 200, 300, 400],
+            }),
+            &caller,
+            &sent.scratchpad,
+            &|| Ok(()),
+        )
+        .unwrap();
+
+    let question = sent
+        .questions()
+        .into_iter()
+        .find(|question| question.discussion_id == asked.comment)
+        .unwrap();
+    let FileLocator::Design { words, x, .. } = question.pinned.unwrap().locator else {
+        panic!("expected a place on the screen");
+    };
+    assert_eq!((words.as_str(), x), ("one", 100));
+}
+
+impl Sent {
+    /// Answer the question as the person does from the Design.
+    fn answer(&mut self, question: &str, request_id: &str, words: &str) -> Result<String, Error> {
+        let changes = DesignChanges {
+            artifact_id: self.design.id.clone(),
+            version_id: self.design.version.id.clone(),
+            words: Some(words.into()),
+            answers: Some(question.into()),
+            ..DesignChanges::default()
+        };
+        let chat = self.desk.chat.clone();
+        self.desk
+            .workspace
+            .prepare_design_changes(request_id, &chat, &changes)?;
+        let text = self
+            .desk
+            .workspace
+            .design_changes_message(request_id, &changes)?;
+        Ok(self
+            .desk
+            .workspace
+            .save_chat_input(Some(request_id), &chat, &text)?
+            .id)
+    }
+
+    fn entries(&self, question: &str) -> Vec<(Option<String>, String)> {
+        self.desk
+            .workspace
+            .discussion(question, 10, 0)
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|entry| (entry.editing_agent, entry.body))
+            .collect()
+    }
+
+    /// A first turn that saved, asked and ended.
+    fn asked(&mut self) -> String {
+        self.change_and_save("1");
+        let command = self.question(None, None, "ask");
+        let comment = self.ask("1", command).unwrap().comment;
+        self.say_and_end("1", "Asked you one thing.", ChatTurnState::Completed);
+        comment
+    }
+}
+
+#[test]
+fn an_answer_closes_the_question_and_its_turn_may_save() {
+    let mut sent = sent();
+    let question = sent.asked();
+
+    let message = sent.answer(&question, "answer", "Keep it").unwrap();
+
+    assert!(!sent.questions()[0].open);
+    assert_eq!(sent.entries(&question)[1], (None, "Keep it".to_owned()));
+    let context = sent
+        .desk
+        .workspace
+        .design_message_context(&sent.desk.chat, &message)
+        .unwrap()
+        .unwrap();
+    assert!(context.contains(QUESTION), "{context}");
+    assert!(context.contains("Keep it"), "{context}");
+
+    // A second window: its words are kept, nothing more is sent.
+    let refused = sent.answer(&question, "late", "Clear it").unwrap_err();
+    assert!(refused.to_string().contains("already"), "{refused}");
+    assert_eq!(sent.entries(&question)[2], (None, "Clear it".to_owned()));
+
+    sent.desk
+        .workspace
+        .record_chat_submission(
+            &sent.desk.chat,
+            &message,
+            "answered",
+            ChatSubmissionIntent::NewTurn,
+        )
+        .unwrap();
+    sent.observe(vec![
+        ChatObservation::SubmissionAcknowledged {
+            attempt_id: "answered".into(),
+        },
+        ChatObservation::TurnStarted {
+            turn_id: "2".into(),
+            native_turn_id: None,
+            origin: None,
+        },
+        ChatObservation::SubmissionProcessing {
+            attempt_id: "answered".into(),
+            turn_id: "2".into(),
+        },
+    ]);
+    let opened = sent.open("2");
+    assert!(opened.may_save, "{:?}", opened.why_not);
+}
+
+#[test]
+fn taking_a_queued_answer_back_opens_the_question_again() {
+    let mut sent = sent();
+    let question = sent.asked();
+    let chat = sent.desk.chat.clone();
+    let message = sent.answer(&question, "answer", "Keep it").unwrap();
+
+    sent.desk
+        .workspace
+        .withdraw_chat_input(&chat, &message)
+        .unwrap();
+
+    assert!(sent.questions()[0].open);
+}

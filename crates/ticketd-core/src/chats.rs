@@ -6229,6 +6229,7 @@ impl Workspace {
             let Some(message) = message.filter(|message| message.queued) else {
                 return Err(invalid("this input is not in the queue"));
             };
+            crate::design_messages::taken_back(connection, message_id)?;
             delete_user_input(connection, message_id)?;
             let position = log(connection, chat_id, "chat", chat_id)?;
             if message.editing {

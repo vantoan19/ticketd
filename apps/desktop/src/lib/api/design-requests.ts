@@ -59,6 +59,9 @@ export type DesignSend = {
   /** An existing Chat to ask. Without one, `agent_id` starts a new Chat. */
   chat_id: string | null;
   agent_id: string | null;
+  /** The words typed with it, and the design question they answer. */
+  words?: string;
+  answers?: string;
 };
 
 export const designRequests = {
