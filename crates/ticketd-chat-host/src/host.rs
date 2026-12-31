@@ -84,6 +84,10 @@ pub enum HostError {
     StorageFailed(String),
     #[error("this request is no longer waiting for an answer")]
     InteractionExpired,
+    #[error("This Chat already has eight open questions.")]
+    QuestionQueueFull,
+    #[error("Could not save the approval prompt in the Workspace.")]
+    ApprovalPromptNotSaved(#[source] Box<HostError>),
     #[error("contact with the harness was lost; whether the answer arrived is unknown")]
     ContactLost,
     #[error(
@@ -122,6 +126,54 @@ pub enum HostError {
     Restoring,
     #[error("Chat is turned off")]
     TurnedOff,
+}
+
+/// Both publication and tool calls use the same one-shot Chat approval.
+pub enum PromptOutcome {
+    Allowed,
+    Declined,
+    Expired,
+    Full,
+    NotSaved,
+    Closing,
+    Unavailable,
+}
+
+impl PromptOutcome {
+    pub fn from_host(answer: Option<Result<crate::ApprovalDecision, HostError>>) -> Self {
+        use crate::ApprovalDecision;
+        match answer {
+            Some(Ok(ApprovalDecision::Allow)) => Self::Allowed,
+            Some(Ok(ApprovalDecision::Deny)) => Self::Declined,
+            Some(Err(HostError::InteractionExpired)) => Self::Expired,
+            Some(Err(HostError::QuestionQueueFull)) => Self::Full,
+            Some(Err(HostError::ApprovalPromptNotSaved(_) | HostError::StorageFailed(_))) => {
+                Self::NotSaved
+            }
+            Some(Err(HostError::Quitting)) => Self::Closing,
+            Some(Ok(ApprovalDecision::AllowForSession))
+            | Some(Err(
+                HostError::Core(_)
+                | HostError::ContactLost
+                | HostError::PermissionRestartCleanupUnconfirmed
+                | HostError::Harness(_)
+                | HostError::HarnessUnavailable(_)
+                | HostError::SubAgentGone
+                | HostError::SubAgentNotStopped(_)
+                | HostError::BackgroundTaskGone
+                | HostError::BackgroundTaskNotStopped(_)
+                | HostError::BackgroundTaskUnconfirmed
+                | HostError::SubAgentInputRefused(_)
+                | HostError::SubAgentInputRejected(_)
+                | HostError::SubAgentInputUnconfirmed
+                | HostError::Busy
+                | HostError::Working
+                | HostError::Restoring
+                | HostError::TurnedOff,
+            ))
+            | None => Self::Unavailable,
+        }
+    }
 }
 
 impl From<Error> for HostError {
@@ -479,8 +531,6 @@ struct Inner {
     persistence: Arc<crate::persistence::Persistence>,
     context: Option<ContextSource>,
     addressing: std::sync::OnceLock<AddressSource>,
-    /// Chats the person stopped whose revocation the Workspace has not saved yet.
-    unsaved_stops: Arc<Mutex<HashSet<String>>>,
     board: Arc<Board>,
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
     monitor: Arc<HarnessMonitor>,
@@ -506,6 +556,8 @@ struct RetiredRuntime {
 /// Eligibility and process cleanup outlive any one supervisor.
 #[derive(Default)]
 pub(crate) struct HostLifecycle {
+    advice_stops: Mutex<crate::advice::AdviceStops>,
+    pub(crate) sessions: crate::caller::SessionCalls,
     quitting: AtomicBool,
     /// Set while the workspace is being replaced by a backup. Checked where `quitting`
     /// is, so every clone of the host refuses to start or reach a supervisor.
@@ -521,6 +573,12 @@ pub(crate) struct HostLifecycle {
 }
 
 impl HostLifecycle {
+    pub(crate) fn advice_stops(&self) -> MutexGuard<'_, crate::advice::AdviceStops> {
+        self.advice_stops
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn workspace_generation(&self) -> u64 {
         self.workspace_generation.load(Ordering::SeqCst)
     }
@@ -740,6 +798,17 @@ struct SendWithChange<'a> {
 }
 
 impl ChatHost {
+    pub fn admit_caller(
+        &self,
+        proof: Option<ticketd_core::app_channel::SessionSecret>,
+        claims: &ticketd_core::app_channel::CallerClaims,
+    ) -> Result<crate::CallerAdmission, crate::CallerError> {
+        self.inner
+            .lifecycle
+            .sessions
+            .admit(&self.inner.lifecycle, proof, claims)
+    }
+
     /// Starts the host. Stored state from an earlier process has no runtime behind it,
     /// so accepted history is replayed before reconciling lost contact.
     pub fn new(
@@ -871,7 +940,6 @@ impl ChatHost {
                 persistence,
                 context,
                 addressing: std::sync::OnceLock::new(),
-                unsaved_stops: Arc::default(),
                 board: Arc::new(Board::new()),
                 adapters: adapters
                     .into_iter()
@@ -898,41 +966,36 @@ impl ChatHost {
     /// right after starting the host: a Chat already open keeps what it started with,
     /// and a second call changes nothing.
     pub fn set_addressing(&self, source: AddressSource) {
-        let stops = Arc::clone(&self.inner.unsaved_stops);
+        let lifecycle = Arc::clone(&self.inner.lifecycle);
         let _ = self
             .inner
             .addressing
             .set(Arc::new(move |core, chat, message| {
-                let stopped = stops.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                for lead in stopped {
-                    // A request's input, or anything for an adviser of the stopped Chat.
-                    let covered = if lead == chat {
-                        core.is_agent_request_input(chat, message)
-                    } else {
-                        core.advice_lead_chat(chat)
-                            .map(|of| of.is_some_and(|of| of == lead))
-                    }
-                    .map_err(|error| error.to_string())?;
-                    if covered {
-                        return Ok(Addressing::Held {
-                            reason: "you stopped this request".to_owned(),
-                        });
-                    }
+                let pending = lifecycle.advice_stops().pending(chat);
+                if pending
+                    && core
+                        .is_agent_request_input(chat, message)
+                        .map_err(|error| error.to_string())?
+                {
+                    return Ok(Addressing::Held {
+                        reason: "you stopped this request".to_owned(),
+                    });
                 }
                 source(core, chat, message)
             }));
     }
 
-    /// Whether a Stop still waits to be saved. Nothing publishes until it is.
-    pub fn stops_unsaved(&self) -> bool {
-        !self.unsaved_stops().is_empty()
+    pub(crate) fn has_addressing(&self) -> bool {
+        self.inner.addressing.get().is_some()
     }
 
-    pub(crate) fn unsaved_stops(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
-        self.inner
-            .unsaved_stops
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// Whether a Stop still waits to be saved. Nothing publishes until it is.
+    pub fn stops_unsaved(&self) -> bool {
+        self.advice_stops().unsaved()
+    }
+
+    pub(crate) fn advice_stops(&self) -> MutexGuard<'_, crate::advice::AdviceStops> {
+        self.inner.lifecycle.advice_stops()
     }
 
     /// Live state of every Chat that has a supervisor. A Chat that is absent is idle
@@ -1245,6 +1308,7 @@ impl ChatHost {
             }));
         }
         let request = OpenRequest {
+            secret: None,
             generation: RuntimeGeneration(0),
             chat_id: String::new(),
             codex_account,
@@ -1586,6 +1650,22 @@ impl ChatHost {
         .await
     }
 
+    /// Ask the person in the caller's Chat. The owning desktop operation waits
+    /// for the answer and can withdraw its own question by dropping this future.
+    pub async fn ask_connector_approval(
+        &self,
+        admission: crate::CallerAdmission,
+        approval: ticketd_core::connector_calls::ConnectorApproval,
+    ) -> Result<crate::ApprovalDecision, HostError> {
+        let chat_id = admission.identity().chat_id.clone();
+        self.ask(&chat_id, |reply| Command::AskConnectorApproval {
+            admission,
+            approval: Box::new(approval),
+            reply,
+        })
+        .await
+    }
+
     pub async fn respond(
         &self,
         chat_id: &str,
@@ -1695,7 +1775,23 @@ impl ChatHost {
     /// Moves the Chat to the trash and stops its work. Returns why cleanup could not be
     /// confirmed, if it could not.
     pub async fn trash(&self, chat_id: &str) -> Result<Option<String>, HostError> {
+        // Trash interrupts this Chat without taking over its Automation or
+        // stopping another step of the run. Keep the interrupt ahead of storage.
+        self.stop_with_advisers(chat_id, self.ask(chat_id, Command::Stop))
+            .await?;
         self.ask(chat_id, Command::Trash).await
+    }
+
+    pub(crate) async fn stop_input(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<(), HostError> {
+        self.ask(chat_id, |reply| Command::StopInput {
+            message_id: message_id.to_owned(),
+            reply,
+        })
+        .await
     }
 
     /// Publishes Chat changes written directly through the core (title, links, folder,
@@ -1722,7 +1818,8 @@ impl ChatHost {
     /// Chat was switched off: refuses every request that would reach or start a
     /// supervisor, on every clone of this host, then stops every running Chat.
     pub async fn turn_off(&self) -> Vec<UnconfirmedCleanup> {
-        self.inner.lifecycle.off.store(true, Ordering::SeqCst);
+        let lifecycle = &self.inner.lifecycle;
+        lifecycle.sessions.suspend(&lifecycle.off);
         self.stop_all(StopReason::TurnedOff).await
     }
 
@@ -1828,7 +1925,8 @@ impl ChatHost {
 
     /// Refuses new work, then stops every running Chat. Close storage after this returns.
     pub async fn quit(&self) -> Vec<UnconfirmedCleanup> {
-        self.inner.lifecycle.quitting.store(true, Ordering::SeqCst);
+        let lifecycle = &self.inner.lifecycle;
+        lifecycle.sessions.suspend(&lifecycle.quitting);
         let unconfirmed = self.stop_all(StopReason::Quit).await;
         let _ = timeout(CLOSE_TIMEOUT, self.inner.persistence.pause_drain()).await;
         unconfirmed
@@ -1844,7 +1942,8 @@ impl ChatHost {
     /// reach or start a supervisor, on every clone of this host, then stops every
     /// running Chat. Nothing runs until `finish_restore`.
     pub async fn begin_restore(&self) -> Result<Vec<UnconfirmedCleanup>, UnconfirmedCleanup> {
-        self.inner.lifecycle.restoring.store(true, Ordering::SeqCst);
+        let lifecycle = &self.inner.lifecycle;
+        lifecycle.sessions.suspend(&lifecycle.restoring);
         let mut warnings = self.stop_all(StopReason::Restore).await;
         // Cleanup may save to the original file. Fence it once restore is
         // ready to hand off to the Workspace's exclusive replacement.
@@ -2163,7 +2262,7 @@ impl ChatHost {
     }
 
     /// The registration for a run that can still work in this Chat.
-    fn settings(&self, chat_id: &str) -> Option<Arc<UnattendedChat>> {
+    pub(crate) fn settings(&self, chat_id: &str) -> Option<Arc<UnattendedChat>> {
         self.unattended()
             .get(chat_id)
             .filter(|unattended| {
@@ -2289,6 +2388,7 @@ impl ChatHost {
                 }));
                 return (true, Some(done));
             }
+            self.inner.lifecycle.sessions.revoke_chat(chat_id);
             let commands = chats.remove(chat_id);
             // This live Stop's takeover transaction sets its first Prompt aside.
             let prompt_settled_by_takeover = owner.is_some() && why == StopReason::TakenOver;
@@ -2801,6 +2901,7 @@ mod tests {
         let generation = host.workspace_generation();
         UnattendedChat::new(
             Unattended {
+                agent: Some("fixture-agent".into()),
                 run_id: run_id.to_owned(),
                 model: None,
                 tools: AutomationAgentSettings::default().tools,

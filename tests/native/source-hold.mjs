@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync, spawn } from "node:child_process";
 import console from "node:console";
+import { once } from "node:events";
 import {
   copyFileSync,
   existsSync,
@@ -58,15 +59,6 @@ function source(expected, ...args) {
   return JSON.parse(result.stdout);
 }
 
-source(0, "extension", "link", extension);
-source(0, "add", provider, "--name", name);
-const beforeRefresh = Date.now();
-const failure = source(1, provider, "refresh").failures[0];
-const afterRefresh = Date.now();
-assert.equal(failure.code, "rate_limited");
-assert.equal(failure.retry_after_secs, 3600);
-assert.equal(attempts(), 2);
-
 const browser = await remote({
   hostname: "127.0.0.1",
   port: 4444,
@@ -92,6 +84,26 @@ async function click(selector) {
 }
 
 try {
+  await browser.waitUntil(() => existsSync(`${workspace}.terminal-ipc.json`), {
+    timeout: 15000,
+  });
+  const link = spawn(cli, ["source", "extension", "link", extension], {
+    timeout: 30000,
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  const linked = once(link, "close");
+  await click(
+    '//div[@role="dialog"]//button[normalize-space(.)="Link source"]',
+  );
+  assert.equal((await linked)[0], 0);
+  source(0, "add", provider, "--name", name);
+  const beforeRefresh = Date.now();
+  const failure = source(1, provider, "refresh").failures[0];
+  const afterRefresh = Date.now();
+  assert.equal(failure.code, "rate_limited");
+  assert.equal(failure.retry_after_secs, 3600);
+  assert.equal(attempts(), 2);
+
   const deadlines = await browser.execute(
     (times) =>
       times.map((time) =>

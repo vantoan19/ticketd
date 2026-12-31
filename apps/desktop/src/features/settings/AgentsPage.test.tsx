@@ -31,6 +31,7 @@ import { SettingsStateProvider } from "@/features/settings/settings-state";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
 import { agentSkillsClient } from "@/lib/api/agent-skills";
 import { cliClient } from "@/lib/api/cli";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { notificationClient } from "@/lib/api/notifications";
 import { sourcesClient } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -170,20 +171,22 @@ function Settings({
   return (
     <ChatClientContext value={client}>
       <ChatProvider>
-        <SettingsStateProvider onOpenPage={setSelected}>
-          <SettingsNav
-            selected={selected}
-            onSelect={setSelected}
-            onBack={() => {}}
-          />
-          <SettingsView
-            selected={selected}
-            onSelect={setSelected}
-            onOpenAutomations={onOpenAutomations}
-            onRestore={async () => {}}
-          />
-          <ChatRequestProbe />
-        </SettingsStateProvider>
+        <TestReads>
+          <SettingsStateProvider onOpenPage={setSelected}>
+            <SettingsNav
+              selected={selected}
+              onSelect={setSelected}
+              onBack={() => {}}
+            />
+            <SettingsView
+              selected={selected}
+              onSelect={setSelected}
+              onOpenAutomations={onOpenAutomations}
+              onRestore={async () => {}}
+            />
+            <ChatRequestProbe />
+          </SettingsStateProvider>
+        </TestReads>
       </ChatProvider>
     </ChatClientContext>
   );

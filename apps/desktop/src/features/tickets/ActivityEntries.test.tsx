@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { githubSource } from "@/test/source-fixtures";
+import { githubWireSource } from "@/test/source-fixtures";
 import {
   act,
   cleanup,
@@ -520,7 +520,7 @@ test("an update that occupies five lines clamps at four lines and offers Show fu
 
 test("a change that came from a source reads as the source, not as an agent", async () => {
   bridge.invoke.mockImplementation(async (command: string) => {
-    if (command === "list_sources") return [githubSource];
+    if (command === "list_sources") return [githubWireSource];
     if (command === "activity_feed")
       return [
         {

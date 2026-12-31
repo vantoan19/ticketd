@@ -65,6 +65,7 @@ const table = [
   ["apps/design-system/.storybook/main.ts", FRONTEND],
   ["apps/docs/content/docs/install.mdx", FRONTEND],
   ["apps/docs/check-pages.mjs", FRONTEND],
+  ["apps/docs/public/examples/plugins/sample-board/server.mjs", ALL],
   // The docs site includes the glossary (content/docs/reference/glossary.mdx).
   ["GLOSSARY.md", FRONTEND],
   // The docs site includes the privacy policy (content/docs/reference/privacy.mdx).

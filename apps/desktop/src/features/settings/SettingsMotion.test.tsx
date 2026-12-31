@@ -19,6 +19,7 @@ import { SettingsStateProvider } from "@/features/settings/settings-state";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
 import { agentSkillsClient } from "@/lib/api/agent-skills";
 import { sourcesClient } from "@/lib/api/sources";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   applyTokens,
   instantTokens,
@@ -67,18 +68,20 @@ function Settings() {
   const [selected, setSelected] = useState<SettingsPageId>("appearance");
   return (
     <MotionProvider>
-      <SettingsStateProvider onOpenPage={setSelected}>
-        <SettingsNav
-          selected={selected}
-          onSelect={setSelected}
-          onBack={() => {}}
-        />
-        <SettingsView
-          selected={selected}
-          onSelect={setSelected}
-          onRestore={async () => {}}
-        />
-      </SettingsStateProvider>
+      <TestReads>
+        <SettingsStateProvider onOpenPage={setSelected}>
+          <SettingsNav
+            selected={selected}
+            onSelect={setSelected}
+            onBack={() => {}}
+          />
+          <SettingsView
+            selected={selected}
+            onSelect={setSelected}
+            onRestore={async () => {}}
+          />
+        </SettingsStateProvider>
+      </TestReads>
     </MotionProvider>
   );
 }

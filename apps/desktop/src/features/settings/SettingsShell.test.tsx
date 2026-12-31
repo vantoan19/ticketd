@@ -42,11 +42,14 @@ const connected = {
   },
 };
 
+const directory = vi.hoisted(() => ({ connectors: [] as unknown[] }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string) =>
     command === "workspace_instructions"
       ? { active_guide_id: null, guides: [], trashed_guide: null, topics: [] }
-      : 104857600,
+      : command === "list_plugin_connectors"
+        ? directory.connectors
+        : 104857600,
   ),
 }));
 vi.mock("@/lib/api/workspace", () => ({
@@ -140,6 +143,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  directory.connectors = [];
   vi.clearAllMocks();
   vi.restoreAllMocks();
 });
@@ -231,7 +235,7 @@ test("the nav lists the decided groups and pages in order, with no entry per con
         "Automations",
       ],
     ],
-    ["Connections", ["Ticket sources", "Source Control"]],
+    ["Connections", ["Ticket sources", "Plugins", "Source Control"]],
     ["Help", ["Keyboard shortcuts", "Diagnostics", "About"]],
   ]);
   // The search field sits above the groups and is a field, not a row.
@@ -278,6 +282,7 @@ test("every page opens with its title and one job line, and no page says changes
     ],
     ["Instructions", "Tell agents how you work in this Workspace."],
     ["Ticket sources", "Bring issues from your other trackers in as tickets."],
+    ["Plugins", "Let your agents use the services you work in."],
     [
       "Source Control",
       "Use your GitHub CLI login to see review and checks on linked pull requests.",
@@ -324,6 +329,32 @@ test("choosing a page opens only it and moves focus to its title", async () => {
   expect(
     screen.getByRole("navigation", { name: "Breadcrumb" }).textContent,
   ).toBe("WorkspaceBackups & export");
+});
+
+test("choosing Plugins again from an open connector returns to the directory", async () => {
+  directory.connectors = [
+    {
+      id: "linear",
+      name: "Linear",
+      description: "Issues, projects, and comments.",
+      host: "mcp.example.test",
+      opens: "In the teams your API key opens.",
+      reads: "",
+      asks: "",
+      sign_in: "browser_or_api_key",
+      uses_browser: false,
+      status: "connected",
+      account: { name: "sample-user", details: "Sample team" },
+    },
+  ];
+  render(<Settings initial="plugins" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Linear" }));
+  await screen.findByRole("heading", { level: 1, name: "Linear" });
+  fireEvent.click(navItem(/^Plugins$/));
+  await screen.findByRole("heading", { level: 1, name: "Plugins" });
+  expect(
+    screen.queryByRole("heading", { level: 1, name: "Linear" }),
+  ).toBeNull();
 });
 
 test("the old page names land on the page that replaced them", async () => {
@@ -400,6 +431,7 @@ test("the Needs setup dot is read at startup, so Settings opens with it already 
   vi.mocked(cliClient.check).mockResolvedValue({ ...installed, found: false });
   const view = render(
     <SettingsStateProvider active={false}>{null}</SettingsStateProvider>,
+    { wrapper: TestReads },
   );
   await act(async () => {});
   expect(cliClient.check).toHaveBeenCalledTimes(1);
@@ -751,6 +783,7 @@ test("SettingsNav truncates a long Back to origin label on one line", () => {
     <SettingsStateProvider active>
       <SettingsNav origin={origin} onBack={() => {}} />
     </SettingsStateProvider>,
+    { wrapper: TestReads },
   );
   const back = screen.getByRole("button", { name: `Back to ${origin}` });
   const label = back.querySelector(".settings-nav-label");

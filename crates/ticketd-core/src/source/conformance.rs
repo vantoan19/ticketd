@@ -9,9 +9,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Capability, ConfigValues, Connector, Conversation, DiscoveryRequest, Engine, ErrorClass,
-    ExternalIssue, ExternalRef, FieldKind, OptionSource, PublicationSearch, PublishRequest,
-    SourceError, StateCategory,
+    Capability, ConfigValues, Conversation, Engine, ErrorClass, ExternalIssue, ExternalRef,
+    FieldKind, OptionSource, PublicationSearch, PublishRequest, SourceError, StateCategory, Which,
     engine::{verify_identity, verify_issue_timestamps},
     publication::check_destination,
 };
@@ -173,7 +172,7 @@ pub(super) fn run(
     report.result("version_refusal", refusal);
     // A test for one provider must not receive a credential intended for
     // another provider or a saved connection.
-    let permitted_env = HashSet::new();
+    let permitted_env = super::CredentialEnvironment::default();
     let engine = match engine
         .for_connection_with_secret_refs(
             provider,
@@ -181,6 +180,7 @@ pub(super) fn run(
             raw,
             &Default::default(),
             Some(&permitted_env),
+            None,
         )
         .with_workflow_credentials(provider, raw)
     {
@@ -190,10 +190,11 @@ pub(super) fn run(
             return Ok(report);
         }
     };
-    let connector = engine.connector(provider)?;
-    let checked = engine
-        .validate_configuration(provider, raw)
-        .and_then(|config| engine.check(provider, &config).map(|check| (config, check)));
+    let checked = engine.normalize_draft(provider, raw).and_then(|config| {
+        engine
+            .account(provider, &config, true)
+            .map(|check| (config, check))
+    });
     let (config, connection) = match checked {
         Ok(checked) => {
             report.pass("handshake");
@@ -271,30 +272,27 @@ pub(super) fn run(
     }
 
     let control = super::RefreshControl::cancellation_probe();
-    if let Some(cancellable) = connector.for_refresh(&control) {
-        let canceled = cancellable.discover(DiscoveryRequest {
-            config: &config,
-            cursor: None,
-            page_size: SAMPLE_SIZE,
-        });
-        match canceled {
-            Err(SourceError::RefreshCanceled) if control.acknowledged() => {
-                report.pass("cancellation")
-            }
-            Err(SourceError::RefreshCanceled) => report.fail(
-                "cancellation",
-                "the extension did not acknowledge cancellation before the grace period expired",
-            ),
-            Ok(_) => report.unobserved(
-                "cancellation",
-                "the discover request returned before reporting progress",
-                options,
-            ),
-            Err(error) => report.fail("cancellation", error),
-        }
+    let canceled = engine.clone().with_refresh_control(control.clone()).ask(
+        provider,
+        &config,
+        true,
+        |source, by| source.list(by, None, SAMPLE_SIZE),
+    );
+    match canceled {
+        Err(SourceError::RefreshCanceled) if control.acknowledged() => report.pass("cancellation"),
+        Err(SourceError::RefreshCanceled) => report.fail(
+            "cancellation",
+            "the extension did not acknowledge cancellation before the grace period expired",
+        ),
+        Ok(_) => report.unobserved(
+            "cancellation",
+            "the discover request returned before reporting progress",
+            options,
+        ),
+        Err(error) => report.fail("cancellation", error),
     }
 
-    let paging = probe_pages(connector, &config);
+    let paging = probe_pages(&engine, provider, &config);
     match paging {
         Ok(true) => report.pass("empty_continuation"),
         Ok(false) => report.unobserved(
@@ -307,7 +305,7 @@ pub(super) fn run(
     match options.past_end_cursor.as_deref() {
         Some(cursor) => report.result(
             "past_end_cursor",
-            check_past_end(connector, &config, cursor),
+            check_past_end(&engine, provider, &config, cursor),
         ),
         None => report.unobserved(
             "past_end_cursor",
@@ -354,7 +352,7 @@ pub(super) fn run(
         );
     } else {
         match first {
-            Ok(issues) => match verify_conversation(connector, &config, &issues) {
+            Ok(issues) => match verify_conversation(&engine, provider, &config, &issues) {
                 Ok(ConversationCheck::Stable) => report.pass("conversation"),
                 Ok(ConversationCheck::Changed) => report.unobserved(
                     "conversation",
@@ -376,7 +374,10 @@ pub(super) fn run(
         }
     }
     match options.closure_probes.as_ref() {
-        Some(probes) => report.result("typed_closure", check_closures(connector, &config, probes)),
+        Some(probes) => report.result(
+            "typed_closure",
+            check_closures(&engine, provider, &config, probes),
+        ),
         None => report.unobserved(
             "typed_closure",
             "known tracker states require a seeded fixture",
@@ -410,14 +411,13 @@ pub(super) fn run(
 }
 
 fn check_past_end(
-    connector: &dyn Connector,
+    engine: &Engine,
+    provider: &str,
     config: &ConfigValues,
     cursor: &str,
 ) -> Result<(), SourceError> {
-    let page = connector.discover(DiscoveryRequest {
-        config,
-        cursor: Some(cursor),
-        page_size: SAMPLE_SIZE,
+    let page = engine.ask(provider, config, false, |source, by| {
+        source.list(by, Some(cursor), SAMPLE_SIZE)
     })?;
     require(
         page.issues.is_empty() && page.next_cursor.is_none() && page.skipped.is_empty(),
@@ -426,17 +426,27 @@ fn check_past_end(
 }
 
 fn check_closures(
-    connector: &dyn Connector,
+    engine: &Engine,
+    provider: &str,
     config: &ConfigValues,
     probes: &ClosureProbes,
 ) -> Result<(), SourceError> {
+    // Only the tracker can demonstrate a missing or unreadable issue. A
+    // rejection by the engine's identity check is not a provider failure.
+    let read = |reference: &ExternalRef| {
+        engine.ask(provider, config, false, |source, by| {
+            source
+                .get(by, Which::Known(reference))
+                .map(|found| found.issue)
+        })
+    };
     for (reference, category) in [
         (&probes.open, StateCategory::Open),
         (&probes.completed, StateCategory::Completed),
         (&probes.no_reason, StateCategory::Unknown),
         (&probes.unknown_reason, StateCategory::Unknown),
     ] {
-        let issue = connector.fetch(config, reference)?;
+        let issue = read(reference)?;
         require(
             issue.reference.identity == reference.identity,
             "a closure probe returned a different issue ID",
@@ -450,22 +460,24 @@ fn check_closures(
     }
     for reference in [&probes.missing, &probes.unreadable] {
         require(
-            connector.fetch(config, reference).is_err(),
+            read(reference).is_err(),
             "a missing or unreadable issue must return a failure",
         )?;
     }
     Ok(())
 }
 
-fn probe_pages(connector: &dyn Connector, config: &ConfigValues) -> Result<bool, SourceError> {
+fn probe_pages(
+    engine: &Engine,
+    provider: &str,
+    config: &ConfigValues,
+) -> Result<bool, SourceError> {
     let mut cursor = None;
     let mut seen = HashSet::new();
     let mut empty_continuation = false;
     for _ in 0..PROBE_PAGES {
-        let page = connector.discover(DiscoveryRequest {
-            config,
-            cursor: cursor.as_deref(),
-            page_size: 1,
+        let page = engine.ask(provider, config, true, |source, by| {
+            source.list(by, cursor.as_deref(), 1)
         })?;
         let Some(next) = page.next_cursor else {
             return Ok(empty_continuation);
@@ -546,18 +558,28 @@ enum ConversationCheck {
 }
 
 fn verify_conversation(
-    connector: &dyn Connector,
+    engine: &Engine,
+    provider: &str,
     config: &ConfigValues,
     issues: &[ExternalIssue],
 ) -> Result<ConversationCheck, SourceError> {
+    // Inspect raw records before the engine drops repeated comment and event IDs.
+    let read = |reference: &ExternalRef| {
+        engine.ask(provider, config, true, |source, by| {
+            source
+                .conversations(by, &[reference])
+                .next()
+                .unwrap_or_else(|| Err(SourceError::Protocol("a conversation is missing".into())))
+        })
+    };
     let mut observed = ConversationCheck::Empty;
     for issue in issues {
         let reference = &issue.reference;
-        let initial = connector.conversation(config, reference)?;
+        let initial = read(reference)?;
         if initial.comments.is_empty() && initial.events.is_empty() {
             continue;
         }
-        let repeated = connector.conversation(config, reference)?;
+        let repeated = read(reference)?;
         if compare_conversation(&initial, &repeated)? {
             return Ok(ConversationCheck::Stable);
         }

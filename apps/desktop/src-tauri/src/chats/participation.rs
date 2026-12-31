@@ -477,33 +477,10 @@ impl Chats {
 
     /// Stop one request: publication is revoked before anything is cancelled.
     pub async fn stop_agent_request(self: &Arc<Self>, request_id: &str) -> Outcome<AgentRequest> {
-        let chats = Arc::clone(self);
-        let request_id = request_id.to_owned();
-        let (request, withdrawn) = blocking(move || -> Outcome<(AgentRequest, Option<bool>)> {
-            let mut workspace = chats.workspace()?;
-            let request = workspace.stop_agent_request(&request_id)?;
-            if request.state != AgentRequestState::Stopped {
-                return Ok((request, None));
-            }
-            let withdrawn = request.message_id.as_deref().map(|message| {
-                workspace
-                    .withdraw_chat_input(&request.chat_id, message)
-                    .is_ok()
-            });
-            Ok((request, withdrawn))
-        })
-        .await
-        .map_err(|error| failed(error.to_string()))??;
-        if let Some(withdrawn) = withdrawn {
-            let host = self.host_async().await?;
-            if withdrawn {
-                host.notify_changed(&request.chat_id).await?;
-            } else {
-                host.stop(&request.chat_id).await?;
-            }
-            self.advice(host).stop_abandoned(&request.chat_id).await?;
-        }
-        Ok(request)
+        Ok(self
+            .advice(self.host_async().await?)
+            .stop_agent_request(request_id)
+            .await?)
     }
 
     /// Mark read the Chats whose latest outcome these discussions show.

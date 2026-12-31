@@ -26,12 +26,13 @@ use crate::{
     chat_commands, chat_drop, cli_status, codex_install_commands, codex_sign_in_commands,
     diagnostics_commands, discussion_commands, document_commands, drive_commands, github_commands,
     graph_commands, html_preview, inbox_commands, instruction_commands, notification_permission,
-    participation_commands, plan_commands, plan_record_commands, project_commands,
-    project_field_commands, project_status_commands, proposal_commands, pull_request_refresh,
-    quick_capture, quick_capture_prefs, restore_points, review_commands, s3_commands,
-    screen_capture, source_commands, sync_commands, tag_group_organizing_commands, terminal,
-    ticket_commands, ticket_record_commands, today_commands, updates, upgrade_progress,
-    webview_report, whiteboard_commands, workspace_commands, worktree_storage_commands,
+    participation_commands, plan_commands, plan_record_commands, plugin_connector_commands,
+    plugin_folder_commands, project_commands, project_field_commands, project_status_commands,
+    proposal_commands, pull_request_refresh, quick_capture, quick_capture_prefs, restore_points,
+    review_commands, s3_commands, screen_capture, source_commands, sync_commands,
+    tag_group_organizing_commands, terminal, ticket_commands, ticket_record_commands,
+    today_commands, updates, upgrade_progress, webview_report, whiteboard_commands,
+    workspace_commands, worktree_storage_commands,
 };
 
 const COMMAND_FAMILIES: &[CommandFamily] = &[
@@ -65,6 +66,8 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     notification_permission::COMMAND_FAMILY,
     plan_commands::COMMAND_FAMILY,
     plan_record_commands::COMMAND_FAMILY,
+    plugin_connector_commands::COMMAND_FAMILY,
+    plugin_folder_commands::COMMAND_FAMILY,
     project_commands::COMMAND_FAMILY,
     project_field_commands::COMMAND_FAMILY,
     project_status_commands::COMMAND_FAMILY,
@@ -160,6 +163,40 @@ pub(crate) const SCRATCH_WINDOW_COMMANDS: &[&str] = &[
 
 /// Whether a trusted window may call one of the app's own commands.
 pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
+    if matches!(
+        command,
+        "source_extension_pending"
+            | "source_extension_prepare"
+            | "source_extension_add"
+            | "source_extension_cancel"
+            | "list_plugin_folders"
+            | "take_plugin_folder_request"
+            | "plugin_folder_prepare"
+            | "plugin_folder_prepare_update"
+            | "plugin_folder_develop"
+            | "plugin_folder_approve"
+            | "plugin_folder_cancel"
+            | "plugin_folder_preview_removal"
+            | "plugin_folder_remove"
+            | "list_plugin_connectors"
+            | "list_connector_tool_settings"
+            | "choose_connector_tool_settings"
+            | "list_recent_connector_calls"
+            | "connect_plugin_connector"
+            | "connect_folder_connector"
+            | "retry_program_connector"
+            | "list_program_source_sign_ins"
+            | "share_program_source_sign_in"
+            | "plugin_source_connector_sign_in"
+            | "share_linear_source_sign_in"
+            | "disconnect_plugin_connector"
+            | "prepare_plugin_connector_browser"
+            | "open_plugin_connector_browser"
+            | "finish_plugin_connector_browser"
+            | "cancel_plugin_connector_browser"
+    ) {
+        return label == "main";
+    }
     !is_scratch_window_label(label) || SCRATCH_WINDOW_COMMANDS.contains(&command)
 }
 
@@ -340,7 +377,23 @@ mod tests {
     }
 
     #[test]
-    fn window_may_call_limits_only_scratch_windows() {
+    fn only_the_main_window_can_review_and_change_extension_approvals() {
+        for command in [
+            "source_extension_pending",
+            "source_extension_prepare",
+            "source_extension_add",
+            "source_extension_cancel",
+            "plugin_folder_preview_removal",
+            "plugin_folder_remove",
+        ] {
+            assert!(window_may_call("main", command));
+            assert!(!window_may_call("quick-capture", command));
+            assert!(!window_may_call("scratch-browser-2", command));
+        }
+    }
+
+    #[test]
+    fn window_may_call_limits_scratch_windows() {
         assert!(!window_may_call("scratch-browser-2", "create_ticket"));
         assert!(!window_may_call(
             "scratch-browser-2",
@@ -349,6 +402,18 @@ mod tests {
         assert!(window_may_call("scratch-browser-2", "browser_navigate"));
         assert!(window_may_call("main", "create_ticket"));
         assert!(window_may_call("quick-capture", "create_ticket"));
+    }
+
+    #[test]
+    fn source_extension_mutations_use_the_blocking_dispatcher() {
+        for command in ["source_extension_add", "source_extension_remove"] {
+            assert!(
+                COMMAND_FAMILIES
+                    .iter()
+                    .any(|(commands, _)| commands.contains(&(command, true))),
+                "{command} must allow the app to respond while waiting for an extension to stop"
+            );
+        }
     }
 
     #[test]

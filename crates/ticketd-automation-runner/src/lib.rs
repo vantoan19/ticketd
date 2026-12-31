@@ -289,6 +289,7 @@ impl Runner {
         let agent = &start.agent;
         let settings = &agent.settings;
         let unattended = Unattended {
+            agent: Some(agent.id.clone()),
             run_id: run_id.to_owned(),
             model: settings.model.clone(),
             tools: settings.tools.clone(),
@@ -313,6 +314,7 @@ impl Runner {
                 end @ (TurnEnd::TurnLimitReached
                 | TurnEnd::TimeLimitReached
                 | TurnEnd::ToolDenied { .. }
+                | TurnEnd::ConnectorRefused { .. }
                 | TurnEnd::CommandsUnavailable { .. }
                 | TurnEnd::Crashed { .. }
                 | TurnEnd::Failed { .. }),
@@ -488,6 +490,9 @@ fn failure_reason(end: &TurnEnd, agent: &AutomationAgent) -> String {
                 detail,
             )
         ),
+        TurnEnd::ConnectorRefused { detail } => {
+            format!("{} {}", settings.name, sentence(detail))
+        }
         TurnEnd::CommandsUnavailable { detail } => {
             with("The agent could not run commands.", detail)
         }

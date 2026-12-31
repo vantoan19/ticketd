@@ -18,6 +18,7 @@ export const SETTINGS_SECTION_IDS = [
   "instructions",
   "automations",
   "ticket-sources",
+  "plugins",
   "source-control",
   "keyboard-shortcuts",
   "diagnostics",
@@ -77,7 +78,11 @@ export const SEARCH_INPUT_ID = "settings-search-input";
  * because no section id has one: `agent-skills` is a section of its own.
  */
 export type SettingsPageId =
-  SettingsSectionId | "search" | `source-${string}` | `agent:${string}`;
+  | SettingsSectionId
+  | "search"
+  | "plugin-linear"
+  | `source-${string}`
+  | `agent:${string}`;
 
 /** The page id of an agent opened in place. */
 export function agentPageId(harnessId: string): SettingsPageId {
@@ -109,6 +114,7 @@ export function resolveSettingsPage(
     return LEGACY_PAGES[page as LegacySettingsPageId];
   if (
     page === "search" ||
+    page === "plugin-linear" ||
     page.startsWith("source-") ||
     page.startsWith("agent:")
   )
@@ -121,6 +127,7 @@ export function resolveSettingsPage(
 /** The sidebar entry a page belongs to: a connection opens under Ticket sources, an agent under Agents, Search under none. */
 export function navSectionOf(page: SettingsPageId): SettingsSectionId | null {
   if (page === "search") return null;
+  if (page === "plugin-linear") return "plugins";
   if (page !== "source-control" && page.startsWith("source-"))
     return "ticket-sources";
   if (page.startsWith("agent:")) return "agents";

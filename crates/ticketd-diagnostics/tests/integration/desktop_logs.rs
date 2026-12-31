@@ -505,3 +505,22 @@ fn a_path_under_the_home_folder_is_logged_with_a_tilde() {
         "/var/elsewhere/ticketd"
     );
 }
+
+#[test]
+fn raw_mcp_replies_never_reach_desktop_diagnostics_even_at_trace_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = DesktopLogs::open(
+        dir.path(),
+        Config {
+            filter_override: Some("trace,rmcp::service=trace".into()),
+            ..Config::default()
+        },
+    );
+    logs.with_default(|| {
+        tracing::error!(target: "rmcp::service::client", reply = "lin_api_planted", "raw response");
+        tracing::info!(target: "ticketd_desktop_lib::plugin_connector_commands", "connector setup finished");
+    });
+    let contents = fs::read_to_string(&log_files(dir.path())[0]).unwrap();
+    assert!(contents.contains("connector setup finished"));
+    assert!(!contents.contains("lin_api_planted"));
+}

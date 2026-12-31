@@ -206,7 +206,7 @@ test("the header count is one child, so a changed count crossfades", async () =>
   // Count crossfades only a plain number or string: a number beside a word for
   // screen readers is an array of children, and would swap in place.
   expect(count?.querySelector('[data-slot="crossfade"]')).not.toBeNull();
-  expect(count?.textContent).toBe("1");
+  await waitFor(() => expect(count?.textContent).toBe("1"));
   // The screen-reader word still follows the number.
   expect(
     container.querySelector('[data-slot="pane-header"] .sr-only')?.textContent,

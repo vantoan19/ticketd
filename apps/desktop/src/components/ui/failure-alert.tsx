@@ -4,6 +4,7 @@ import {
   type MouseEventHandler,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import { cn } from "cn";
 import {
@@ -17,6 +18,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
+  PopoverAnchor,
   PopoverBody,
   PopoverContent,
   PopoverFooter,
@@ -36,6 +38,7 @@ export function FailureDetails({
   details,
   small = false,
   variant = "inline",
+  popoverAnchor,
   className,
   iconOnly = false,
 }: {
@@ -45,6 +48,8 @@ export function FailureDetails({
   small?: boolean;
   /** A lasting band opens details over content without changing its height. */
   variant?: "inline" | "popover";
+  /** Keep Details clear of the entire message when it wraps around the trigger. */
+  popoverAnchor?: RefObject<HTMLElement | null>;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -86,6 +91,7 @@ export function FailureDetails({
   );
   return variant === "popover" ? (
     <Popover open={open} onOpenChange={setOpen}>
+      {popoverAnchor && <PopoverAnchor virtualRef={popoverAnchor} />}
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
         align="end"

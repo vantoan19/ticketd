@@ -102,6 +102,7 @@ const meta = {
       description: {
         component: [
           "Choose a small confirmation, a medium form or a large review. Pair a clear title with one primary action and a text-only dismissal.",
+          "When a retry replaces a destructive preview, pass a cancelRef and focus Cancel after the new review renders. A second Enter should dismiss the review safely.",
           "Tab stays inside. A destructive confirmation focuses Cancel. Escape restores the opener. Replace the body for another step instead of stacking dialogs. Reserve [DialogContent](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/dialog.tsx) for a viewer without a commit action.",
           "[DialogShell source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/dialog-shell.tsx) · [Production example](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/sync/UseAnotherAccountDialog.tsx)",
         ].join("\n\n"),

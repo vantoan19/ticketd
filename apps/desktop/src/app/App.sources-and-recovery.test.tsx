@@ -5,10 +5,12 @@ vi.mock(
   "@/lib/feature-availability",
   async () => (await import("./app-test-mocks")).graphAvailability,
 );
-vi.mock(
-  "@tauri-apps/api/core",
-  async () => (await import("./app-test-mocks")).tauriCoreMock,
-);
+vi.mock("@tauri-apps/api/core", async () => ({
+  ...(await import("./app-test-mocks")).tauriCoreMock,
+  Channel: class {
+    onmessage: (payload: unknown) => void = () => {};
+  },
+}));
 vi.mock("@/lib/sync-api", async (original) => ({
   ...(await original<typeof import("@/lib/sync-api")>()),
   onSyncStatus: (await import("./app-test-mocks")).onSyncStatusMock,
@@ -25,9 +27,9 @@ vi.mock(
 
 import {
   beaconIcon,
-  beaconSource,
+  beaconWireSource,
   githubIntegration,
-  githubSource,
+  githubWireSource,
 } from "@/test/source-fixtures";
 import {
   act,
@@ -40,6 +42,11 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
+import type { RefreshReport, WireSourceEntry } from "@/lib/api/sources";
+import { workspaceClient } from "@/lib/api/workspace";
+import { pluginFoldersClient } from "@/lib/api/plugin-folders";
+import { showAnswersByFrame } from "@/lib/workspace-reads";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { planFlowFixture } from "@/test/plan-work-fixture";
 import {
@@ -162,7 +169,7 @@ test("an archived Project's scope reflects reactivation even if the catalog refr
 
 test("Settings renders the registered providers' display data as text and an isolated icon", async () => {
   await renderReviewApp({
-    list_sources: [githubSource, beaconSource],
+    list_sources: [githubWireSource, beaconWireSource],
     source_check_connection: () => {
       throw { code: "unauthenticated", message: "Signed out", fields: [] };
     },
@@ -204,8 +211,552 @@ test("Settings renders the registered providers' display data as text and an iso
   expect(icon?.querySelector("script")).toBeNull();
 });
 
+test("an external plugin approval refreshes the cached connector directory on return to Settings", async ({
+  onTestFinished,
+}) => {
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  let requestFolder: ((folder: string) => void) | undefined;
+  const listen = vi
+    .spyOn(pluginFoldersClient, "listen")
+    .mockImplementation(async (onRequest) => {
+      requestFolder = onRequest;
+      return () => {};
+    });
+  onTestFinished(() => {
+    listen.mockRestore();
+    token.mockRestore();
+  });
+
+  const path = "/fixtures/harbor";
+  const connector = {
+    id: "plugin:harbor:crm",
+    name: "Harbor CRM",
+    description: "Find customers",
+    sign_in: "none_required",
+    sign_in_fields: [],
+    status: "disconnected",
+    plugin_name: "harbor",
+    server_name: "crm",
+    plugin_display_name: "Harbor",
+    host: "mcp.harbor.test",
+    opens: "",
+    reads: "",
+    asks: "",
+    uses_browser: false,
+    account: null,
+    last_used_at: null,
+  };
+  const installed = {
+    folder: {
+      name: "harbor",
+      display_name: "Harbor",
+      publisher: null,
+      version: null,
+      warnings: [],
+      servers: [
+        {
+          name: "crm",
+          type: "streamable-http",
+          hosts: [connector.host],
+          address: "https://mcp.harbor.test/team",
+          sign_in: [],
+          sign_in_fields: [],
+          tools: {},
+          tickets: null,
+          program: null,
+        },
+      ],
+    },
+    origin: path,
+    revision: "reviewed",
+    approval_id: "reviewed@approval",
+  };
+  let approved = false;
+  const listConnectors = vi.fn(() => (approved ? [connector] : []));
+  await renderReviewApp({
+    list_plugin_connectors: listConnectors,
+    list_plugin_folders: () => (approved ? [installed] : []),
+    plugin_folder_prepare: { ...installed, id: "review" },
+    plugin_folder_approve: () => {
+      approved = true;
+      return installed;
+    },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Plugins" }));
+  const cachedList = await screen.findByRole("list", { name: "Connectors" });
+  expect(
+    within(cachedList).queryByRole("button", { name: "Connect Harbor CRM" }),
+  ).toBeNull();
+  expect(listConnectors).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Back to All tickets" }));
+  await waitFor(() => expect(cachedList.isConnected).toBe(false));
+
+  expect(requestFolder).toBeDefined();
+  act(() => requestFolder?.(path));
+  const review = await screen.findByRole("dialog", { name: "Add Harbor?" });
+  fireEvent.click(within(review).getByRole("button", { name: "Add plugin" }));
+
+  expect(
+    await screen.findByRole(
+      "button",
+      { name: "Connect Harbor CRM" },
+      { timeout: 4_000 },
+    ),
+  ).toBeTruthy();
+});
+
+test("entering Ticket sources checks the registry after an older startup read finishes", async ({
+  onTestFinished,
+}) => {
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  const startup = deferred<WireSourceEntry[]>();
+  const afterEntry = deferred<WireSourceEntry[]>();
+  const list = vi
+    .fn(() => afterEntry.promise)
+    .mockImplementationOnce(() => startup.promise);
+  await renderReviewApp({ list_sources: list });
+  await waitFor(() => expect(list).toHaveBeenCalledOnce());
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ticket sources" }),
+  );
+  await screen.findByRole("heading", { name: "Ticket sources" });
+  expect(list).toHaveBeenCalledOnce();
+
+  // The old read saw Beacon before a separate process removed the program.
+  await act(async () => {
+    startup.resolve([githubWireSource, { ...beaconWireSource, saved: null }]);
+  });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2), { timeout: 1000 });
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Open Beacon Tracker",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  await act(async () => afterEntry.resolve([githubWireSource]));
+  await screen.findByRole("button", { name: "Open GitHub" });
+  expect(
+    screen.queryByRole("button", { name: "Open Beacon Tracker" }),
+  ).toBeNull();
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+test("a failed catalog check keeps old source rows unavailable until retry confirms the current programs", async ({
+  onTestFinished,
+}) => {
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  const afterEntry = deferred<WireSourceEntry[]>();
+  const initial = [githubWireSource, { ...beaconWireSource, saved: null }];
+  let listed = initial;
+  let unreadable = false;
+  await renderReviewApp({
+    list_sources: () => (unreadable ? afterEntry.promise : listed),
+    source_check_connection: { account: "demo" },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ticket sources" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open Beacon Tracker" }),
+  );
+  unreadable = true;
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Back to Ticket sources" }),
+  );
+  await screen.findByRole("heading", { name: "Ticket sources" });
+  const open = screen.getByRole("button", {
+    name: "Open Beacon Tracker",
+  }) as HTMLButtonElement;
+  const staleRow = open.closest('[role="listitem"]')!;
+  const add = screen.getByRole("button", {
+    name: "Add a custom source",
+  }) as HTMLButtonElement;
+  expect(open.disabled).toBe(true);
+  expect(add.disabled).toBe(true);
+  open.focus();
+  expect(document.activeElement).not.toBe(open);
+  fireEvent.keyDown(open, { key: "Enter" });
+  fireEvent.click(staleRow);
+  fireEvent.click(open);
+  fireEvent.click(add);
+  expect(screen.getByRole("heading", { name: "Ticket sources" })).toBeTruthy();
+
+  // A native frame may not have delivered the observer notification yet.
+  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+  const stopFraming = showAnswersByFrame();
+  try {
+    await act(async () => afterEntry.reject(new Error("unreadable registry")));
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Couldn't load ticket sources",
+    );
+    expect(screen.getByRole("button", { name: "Open Beacon Tracker" })).toBe(
+      open,
+    );
+    expect(open.disabled).toBe(true);
+    expect(add.disabled).toBe(true);
+  } finally {
+    stopFraming();
+    frame.mockRestore();
+  }
+  const failure = screen.getByRole("alert");
+  unreadable = false;
+  listed = [githubWireSource];
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(add.disabled).toBe(false));
+  expect(
+    screen.queryByRole("button", { name: "Open Beacon Tracker" }),
+  ).toBeNull();
+
+  const github = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Open GitHub",
+  });
+  expect(github.disabled).toBe(false);
+  github.focus();
+  expect(document.activeElement).toBe(github);
+  fireEvent.click(github.closest('[role="listitem"]')!);
+  await screen.findByRole("heading", { name: "GitHub", level: 1 });
+});
+
+test.for(["installed", "development", "project setup"])(
+  "a %s first-save draft survives catalog removal and a competing connection",
+  async (kind, { onTestFinished }) => {
+    const development = kind === "development";
+    const fromProject = kind === "project setup";
+    const saveLabel = development ? "Save" : "Add connection";
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let token = 0;
+    const changes = vi
+      .spyOn(bridge.token, "next")
+      .mockImplementation(() => token);
+    onTestFinished(() => changes.mockRestore());
+    const project = { ...projectForRemote, remote: "github.com/acme/api" };
+    const source = {
+      ...beaconWireSource.saved!,
+      id: "beacon",
+      name: "Beacon Tracker",
+    };
+    const preview = {
+      provider: "beacon",
+      account: "demo",
+      matched: 0,
+      complete: true,
+      issues: [],
+    };
+    const extension = {
+      id: "beacon",
+      version: "0.1.0",
+      path: "/fixture/a",
+      approval_revision: "a".repeat(64),
+      development,
+      hosts: [],
+      command: "beacon",
+      stopped: false,
+      bundled: false,
+    };
+    const unsaved = {
+      ...beaconWireSource,
+      development,
+      saved: null,
+      next_id: "beacon",
+      extension,
+    };
+    let catalog: WireSourceEntry[] = [githubWireSource, unsaved];
+    let catalogRead: Promise<WireSourceEntry[]> | null = null;
+    const list = vi.fn(() => catalogRead ?? catalog);
+    const pick = vi
+      .spyOn(workspaceClient, "chooseFolder")
+      .mockResolvedValue("/fixture/b");
+    onTestFinished(() => pick.mockRestore());
+    const replacement = {
+      ...unsaved,
+      extension: {
+        ...extension,
+        version: "0.2.0",
+        path: "/fixture/b",
+        approval_revision: "b".repeat(64),
+      },
+    };
+    const competing = { ...source, name: "Existing Beacon connection" };
+    const replacementCatalog = [
+      githubWireSource,
+      { ...replacement, saved: competing, next_id: "beacon-2" },
+    ];
+    const firstSave = deferred<unknown>();
+    const save = vi
+      .fn<(args: unknown) => unknown>(() => ({
+        source: { ...source, id: "beacon-2" },
+        preview,
+      }))
+      .mockImplementationOnce(() => firstSave.promise);
+    await renderReviewApp({
+      list_sources: list,
+      source_check_connection: { account: "demo" },
+      source_preview: preview,
+      add_source_connection: save,
+      source_extension_prepare: {
+        token: "approved-b",
+        extension: replacement.extension,
+        executable: "/fixture/b/beacon",
+        saved_keys: [],
+        args: [],
+      },
+      source_extension_add: () => {
+        catalog = replacementCatalog;
+        return replacement.extension;
+      },
+      ...(fromProject && {
+        list_projects: [project],
+        project_source_candidates: [
+          {
+            source: "beacon",
+            provider: "beacon",
+            connection_id: null,
+            name: "Beacon Tracker",
+          },
+        ],
+        preview_connect_source: {
+          project_id: project.id,
+          project_remote: project.remote,
+          provider: "beacon",
+          connection_id: null,
+          repository: "acme/api",
+          source: "not_connected",
+          tickets: [],
+          fingerprint: "setup",
+        },
+      }),
+    });
+
+    if (fromProject) {
+      const sidebar = within(
+        screen.getByRole("navigation", { name: "Project scopes" }),
+      );
+      fireEvent.click(await sidebar.findByRole("button", { name: "API repo" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Set up Beacon Tracker" }),
+      );
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Ticket sources" }),
+      );
+      await waitFor(() =>
+        expect(
+          (
+            screen.getByRole("button", {
+              name: "Open Beacon Tracker",
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(false),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open Beacon Tracker" }),
+      );
+      if (!development)
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Add a connection" }),
+        );
+    }
+    fireEvent.change(await screen.findByPlaceholderText("e.g. PLATFORM"), {
+      target: { value: "PLATFORM" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+    await screen.findByRole("region", { name: "Preview" });
+    fireEvent.click(screen.getByRole("button", { name: saveLabel }));
+    await screen.findByRole("button", { name: "Saving…" });
+
+    const publish = async (entries: WireSourceEntry[]) => {
+      catalog = entries;
+      token++;
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      expect(list).toHaveLastReturnedWith(entries);
+    };
+    await publish([githubWireSource]);
+    firstSave.reject({
+      code: "extension_approval_retired",
+      message: "approval retired",
+    });
+    await screen.findByText(
+      /This source was removed or replaced/,
+      {},
+      { timeout: 1_000 },
+    );
+    expect(screen.getByPlaceholderText("e.g. PLATFORM")).toHaveProperty(
+      "value",
+      "PLATFORM",
+    );
+    expect(
+      (
+        screen.getByRole("button", {
+          name: saveLabel,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    if (kind === "installed") {
+      fireEvent.click(screen.getByRole("button", { name: "Add again…" }));
+      const consent = await screen.findByRole("dialog", {
+        name: "Add Beacon as a ticket source?",
+      });
+      expect(consent.textContent).toContain("beacon 0.2.0");
+      fireEvent.click(
+        within(consent).getByRole("button", { name: "Add source" }),
+      );
+    } else {
+      if (development) {
+        const unavailable = deferred<WireSourceEntry[]>();
+        catalogRead = unavailable.promise;
+        fireEvent.click(
+          screen.getByRole("button", { name: "Check for source" }),
+        );
+        await screen.findByRole("button", { name: "Checking for source…" });
+        unavailable.reject(new Error("registry not readable"));
+        await screen.findByText("Couldn't load ticket sources.");
+      }
+      catalogRead = null;
+      catalog = replacementCatalog;
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: development ? "Retry" : "Check for source",
+        }),
+      );
+    }
+    await waitFor(() => expect(list).toHaveLastReturnedWith(catalog));
+    expect(screen.getByPlaceholderText("e.g. PLATFORM")).toHaveProperty(
+      "value",
+      "PLATFORM",
+    );
+    const previewButton = screen.getByRole("button", {
+      name: "Preview matches",
+    }) as HTMLButtonElement;
+    await waitFor(() => expect(previewButton.disabled).toBe(false));
+    expect(
+      (
+        screen.getByRole("button", {
+          name: saveLabel,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    fireEvent.click(previewButton);
+    await screen.findByRole("region", { name: "Preview" });
+    catalog = [
+      githubWireSource,
+      { ...replacement, saved: competing, next_id: "beacon-2" },
+      {
+        ...replacement,
+        saved: { ...source, id: "beacon-2" },
+        next_id: "beacon-3",
+      },
+    ];
+    fireEvent.click(screen.getByRole("button", { name: saveLabel }));
+    if (!fromProject) await screen.findByText("Saved configuration");
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        connection: "beacon",
+        approvalRevision: extension.approval_revision,
+      }),
+    );
+    expect(save).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        connection: "beacon-2",
+        approvalRevision: replacement.extension.approval_revision,
+      }),
+    );
+    const previews = bridge.invoke.mock.calls.filter(
+      ([name]) => name === "source_preview",
+    );
+    expect(previews.map(([, args]) => args.approvalRevision)).toEqual([
+      extension.approval_revision,
+      replacement.extension.approval_revision,
+    ]);
+  },
+);
+
+test("returning to Ticket sources shows a saved connection as unavailable after its program is removed", async ({
+  onTestFinished,
+}) => {
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  const connection = {
+    ...beaconWireSource,
+    saved: { ...beaconWireSource.saved!, id: "beacon" },
+  };
+  let removed = false;
+  const refresh = deferred<RefreshReport>();
+  await renderReviewApp({
+    list_sources: () => [
+      githubWireSource,
+      removed ? { ...connection, unavailable: true } : connection,
+    ],
+    source_check_connection: { account: "demo" },
+    refresh_sources: () => refresh.promise,
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ticket sources" }),
+  );
+  const before = await screen.findByRole("button", {
+    name: "Open Beacon Tracker",
+  });
+  expect(
+    within(before.closest<HTMLElement>('[role="listitem"]')!).getByText(
+      "Connected",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(before);
+  fireEvent.click(await screen.findByRole("button", { name: "Sync now" }));
+  await screen.findByText("Syncing Beacon Tracker…");
+
+  // The CLI changes the registry independently of the Workspace token.
+  removed = true;
+  refresh.resolve({
+    imported: [],
+    updated: [],
+    unchanged: 0,
+    failures: [
+      {
+        provider: "beacon",
+        reference: null,
+        scope: "source",
+        code: "extension_approval_retired",
+        message: "Beacon was removed while the sync ran",
+      },
+    ],
+    refreshed_at: "2026-02-02T00:00:00Z",
+  });
+  await screen.findByText(/Changes from the old program were discarded/);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Back to Ticket sources" }),
+  );
+  const after = await screen.findByRole("button", {
+    name: "Open Beacon Tracker",
+  });
+  expect(
+    await within(after.closest<HTMLElement>('[role="listitem"]')!).findByText(
+      "Unavailable",
+      {},
+      { timeout: 1_000 },
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open GitHub" })).toBeTruthy();
+});
+
 test("a new connection can be configured while the shared source list is refreshing", async () => {
-  const available = { ...beaconSource, saved: null, next_id: "beacon" };
+  const available = { ...beaconWireSource, saved: null, next_id: "beacon" };
   const source = {
     id: "beacon",
     name: "Work tracker",
@@ -308,7 +859,7 @@ test("setting up the source from a project pre-fills discovery and resumes backf
   };
   await renderReviewApp({
     list_projects: () => [{ ...project, archived }],
-    list_sources: [githubSource],
+    list_sources: [githubWireSource],
     get_github_repositories: () => ({
       id: available.id,
       repositories: saved ? [configured] : [],

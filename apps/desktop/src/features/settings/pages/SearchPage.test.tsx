@@ -263,7 +263,7 @@ test("arrows and Enter still drive the results after the nav replaces the search
 test("a selection past the end of a shortened result list falls back to the last result", () => {
   const second: SourceEntry = {
     ...githubSource,
-    connector: { ...githubSource.connector, provider: "work-issues" },
+    source: { ...githubSource.source, provider: "work-issues" },
     saved: {
       id: "work-issues",
       name: "GitHub work",
@@ -297,8 +297,8 @@ test("a selection past the end of a shortened result list falls back to the last
 test("search keeps a saved connection and a colliding unsaved provider on separate pages", () => {
   const desk: SourceEntry = {
     ...githubSource,
-    connector: {
-      ...githubSource.connector,
+    source: {
+      ...githubSource.source,
       provider: "desk",
       name: "Desk",
       schema: {
@@ -318,7 +318,7 @@ test("search keeps a saved connection and a colliding unsaved provider on separa
   };
   const deskNext: SourceEntry = {
     ...desk,
-    connector: { ...desk.connector, provider: "desk-2", name: "Desk Next" },
+    source: { ...desk.source, provider: "desk-2", name: "Desk Next" },
     saved: null,
   };
   sourceList = [desk, deskNext];
@@ -439,7 +439,10 @@ test("unavailable connected-only Workspace sync actions are omitted when sync is
     const stopView = render(
       <Harness openSetting={() => {}} query="disconnect" sync={status} />,
     );
-    expect(screen.queryByRole("link"), `${label}: disconnect`).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: /^Stop syncing on this computer/ }),
+      `${label}: disconnect`,
+    ).toBeNull();
     stopView.unmount();
   }
 });

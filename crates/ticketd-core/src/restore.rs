@@ -375,6 +375,7 @@ impl Workspace {
         }
         // Whoever was writing an attempt is not writing into this copy.
         crate::artifacts::attempts::end_restored(&restored)?;
+        crate::connector_calls::end_restored(&restored)?;
         // For the same reason it joins its sync folder as a device of its own.
         if backup::table_exists(&restored, "sync_state")? {
             restored.execute("UPDATE sync_state SET device_id = NULL", [])?;
@@ -399,46 +400,29 @@ impl Workspace {
         {
             return Err(error);
         }
-        let local_recovery = backup
-            .parent()
-            .and_then(|path| path.canonicalize().ok())
-            .as_deref()
-            == Some(parent)
-            && backup
-                .file_name()
-                .zip(workspace.file_name())
-                .is_some_and(|(copy, live)| {
-                    copy.to_str()
-                        .zip(live.to_str())
-                        .is_some_and(|(copy, live)| {
-                            copy.strip_prefix(live).is_some_and(|suffix| {
-                                suffix.starts_with(backup::PRE_MIGRATION_MARKER)
-                                    || suffix.starts_with(backup::SAFETY_MARKER)
-                            })
-                        })
-                });
+        crate::keys::validate_current(&current, version)?;
         if !keep_sync_folder && backup::table_exists(&restored, "sync_state")? {
             crate::sync::remember_replaced_folder(&restored, &current)?;
         }
-        if !local_recovery {
-            // Convert the old connection binding before discarding settings
-            // carried by the incoming backup. The attempt's original GitHub
-            // account and tracker clock remain useful on the restored ticket.
-            if backup::table_exists(&restored, "source_connections")?
-                && !backup::table_exists(&restored, "github_publication_context")?
-                && restored.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM source_connections WHERE provider = 'github')",
-                    [],
-                    |row| row.get::<_, bool>(0),
-                )?
-            {
-                let version =
-                    restored.pragma_query_value(None, "user_version", |row| row.get(0))?;
-                crate::workspace_storage::SCHEMA.migrate(&mut restored, version)?;
-            }
-            crate::source::forget_connections(&restored)?;
-            crate::source::retain_connections(&mut restored, &current)?;
+        // Convert the old connection binding before discarding settings
+        // carried by the incoming backup. The attempt's original GitHub
+        // account and tracker clock remain useful on the restored ticket.
+        if backup::table_exists(&restored, "source_connections")?
+            && !backup::table_exists(&restored, "github_publication_context")?
+            && restored.query_row(
+                "SELECT EXISTS(SELECT 1 FROM source_connections WHERE provider = 'github')",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            let version = restored.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            crate::workspace_storage::SCHEMA.migrate(&mut restored, version)?;
         }
+        crate::source::forget_connections(&restored)?;
+        crate::source::retain_connections(&mut restored, &current)?;
+        crate::keys::retain(&mut restored, &current)?;
+        crate::connector_calls::policy::retain_local(&mut restored, &current)?;
+        crate::connector_calls::automation::retain(&mut restored, &current)?;
         if let Some(record) = Self::read_last_backup(&current).ok().flatten()
             && backup::table_exists(&restored, "last_backup")?
         {

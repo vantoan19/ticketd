@@ -33,6 +33,18 @@
     "active": true,
     "targets": "all",
     "createUpdaterArtifacts": false,
+    "fileAssociations": [
+      {
+        "ext": ["ticketd-plugin"],
+        "name": "ticketd Plugin",
+        "role": "Viewer",
+        "mimeType": "application/x-ticketd-plugin",
+        "exportedType": {
+          "identifier": "com.vantoan19.ticketd.plugin",
+          "conformsTo": ["public.data"]
+        }
+      }
+    ],
     "externalBin": ["../../chat-bridge-claude/dist/ticketd-chat-bridge-claude"],
     "icon": [
       "icons/32x32.png",

@@ -291,6 +291,8 @@ pub struct OpenRequest {
     /// The Chat the runtime serves, given to the harness process as
     /// `ticketd_core::CHAT_ID_VARIABLE` so the ticketd CLI it runs credits that Chat.
     pub chat_id: String,
+    /// Per-process proof, omitted for probes or opens without a saved Chat.
+    pub secret: Option<ticketd_core::app_channel::SessionSecret>,
     pub codex_account: Option<ticketd_core::CodexAccount>,
     pub working_directory: PathBuf,
     pub session: SessionStart,
@@ -325,6 +327,8 @@ pub struct Unattended {
     /// `ticketd_core::AUTOMATION_RUN_ID_VARIABLE` so the ticketd CLI it runs logs its
     /// writes as an Automation's.
     pub run_id: String,
+    /// The saved Automation Agent, absent for a Today helper using an app directly.
+    pub agent: Option<String>,
     /// `None` is the harness's default model.
     pub model: Option<String>,
     /// The agent's switches as saved. Codex reads through its shell, which needs
@@ -390,15 +394,51 @@ pub struct AutomationPromptAdmission {
     pub(crate) workspace_generation: u64,
     pub(crate) chat_id: String,
     pub(crate) run_id: String,
+    pub(crate) chat: Option<Arc<crate::advice::ChatPromptAdmission>>,
+}
+
+/// The last check, under the transport writer lock, before handing a Prompt to a Harness.
+pub enum PromptAdmission {
+    Automation(AutomationPromptAdmission),
+    Chat(Arc<crate::advice::ChatPromptAdmission>),
+}
+
+impl PromptAdmission {
+    pub async fn lock(&self) -> Option<OwnedMutexGuard<()>> {
+        match self {
+            Self::Automation(run) => Some(run.fence.clone().lock_owned().await),
+            Self::Chat(_) => None,
+        }
+    }
+
+    pub fn check(&self) -> Result<(), Refusal> {
+        match self {
+            Self::Automation(run) => run.check(),
+            Self::Chat(input) => input.check(),
+        }
+    }
+
+    pub(crate) async fn for_write(
+        admission: Option<Self>,
+    ) -> Result<Option<OwnedMutexGuard<()>>, Refusal> {
+        if let Some(admission) = admission {
+            let guard = admission.lock().await;
+            admission.check()?;
+            Ok(guard)
+        } else {
+            Ok(None)
+        }
+    }
 }
 
 impl AutomationPromptAdmission {
-    pub async fn lock(&self) -> OwnedMutexGuard<()> {
-        self.fence.clone().lock_owned().await
-    }
-
     /// Rechecks independently ended runs immediately before attempting the write.
     pub fn check(&self) -> Result<(), Refusal> {
+        self.check_owner()?;
+        self.chat.as_ref().map_or(Ok(()), |chat| chat.check())
+    }
+
+    pub(crate) fn check_owner(&self) -> Result<(), Refusal> {
         if !self
             .lifecycle
             .serves_workspace_generation(self.workspace_generation)
@@ -423,18 +463,6 @@ impl AutomationPromptAdmission {
             Err(_) => Err(Refusal::AutomationPromptOwnershipUnavailable),
         }
     }
-
-    pub(crate) async fn for_write(
-        admission: Option<Self>,
-    ) -> Result<Option<OwnedMutexGuard<()>>, Refusal> {
-        if let Some(admission) = admission {
-            let guard = admission.lock().await;
-            admission.check()?;
-            Ok(Some(guard))
-        } else {
-            Ok(None)
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -457,6 +485,8 @@ pub enum InteractionAnswer {
     Approval(ApprovalDecision),
     NativeApproval(String),
     Answers(Vec<QuestionAnswer>),
+    /// The host refused admission. Carry the reason to the harness without choosing an answer.
+    Refuse(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1827,14 +1857,14 @@ pub trait HarnessRuntime: Send + Sync + std::fmt::Debug {
     /// immediately before the write.
     async fn submit(&self, submission: Submission) -> DispatchOutcome;
 
-    /// The built-in unattended runtimes hold the admission through the bounded
+    /// The built-in runtimes check admission at the bounded transport
     /// write, then release it before waiting for evidence from the harness.
     async fn submit_with_admission(
         &self,
         submission: Submission,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
     ) -> DispatchOutcome {
-        let _guard = match AutomationPromptAdmission::for_write(admission).await {
+        let _guard = match PromptAdmission::for_write(admission).await {
             Ok(guard) => guard,
             Err(refusal) => return DispatchOutcome::NotSent(refusal),
         };
@@ -1880,7 +1910,15 @@ pub trait HarnessRuntime: Send + Sync + std::fmt::Debug {
 
     /// Sends a direct message or steer to a sub-agent whose harness confirms support.
     async fn send_sub_agent(&self, request: SendSubAgentRequest) -> DispatchOutcome {
-        let _ = request;
+        self.send_sub_agent_with_admission(request, None).await
+    }
+
+    async fn send_sub_agent_with_admission(
+        &self,
+        request: SendSubAgentRequest,
+        admission: Option<PromptAdmission>,
+    ) -> DispatchOutcome {
+        let _ = (request, admission);
         DispatchOutcome::NotSent(Refusal::Unsupported)
     }
 

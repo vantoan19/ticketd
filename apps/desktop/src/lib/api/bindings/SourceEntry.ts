@@ -4,8 +4,8 @@ import type { SavedSource } from "./SavedSource";
 import type { SourceConnectionPresentation } from "./SourceConnectionPresentation";
 import type { SourceDescription } from "./SourceDescription";
 
-export type SourceEntry = { development?: boolean, unavailable?: boolean, connector: SourceDescription, saved: SavedSource | null, integration_revision?: string, connection_presentation?: SourceConnectionPresentation, next_id?: string,
+export type SourceEntry = { development?: boolean, unavailable?: boolean, connector: SourceDescription, saved: SavedSource | null, integration_revision?: string, connection_revision?: string, connection_presentation?: SourceConnectionPresentation, next_id?: string,
 /**
  * The program behind a source a person added: what it runs and where from.
  */
-extension?: ExtensionState, };
+extension?: ExtensionState, plugin_name?: string, plugin_approval_revision?: string, };

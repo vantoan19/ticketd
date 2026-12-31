@@ -212,7 +212,7 @@ impl GraphProbe {
 
 fn probe_graph(tx: &rusqlite::Connection) -> Result<GraphProbe, Error> {
     Ok(tx
-        .prepare_cached(
+        .prepare_cached(concat!(
             "SELECT
                 EXISTS(SELECT 1 FROM dependencies),
                 EXISTS(SELECT 1 FROM tickets WHERE plan_id IS NOT NULL),
@@ -227,11 +227,13 @@ fn probe_graph(tx: &rusqlite::Connection) -> Result<GraphProbe, Error> {
                 EXISTS(SELECT 1 FROM contextual_relationships WHERE kind = 'related'),
                 EXISTS(SELECT 1 FROM contextual_relationships WHERE kind = 'discovered'),
                 EXISTS(SELECT 1 FROM ticket_documents),
-                EXISTS(SELECT 1 FROM documents WHERE COALESCE(originating_activity_id, originating_plan_update_id) IS NOT NULL AND NOT kept),
+                EXISTS(SELECT 1 FROM documents d WHERE ",
+            document_visibility!(hidden),
+            "),
                 EXISTS(SELECT 1 FROM project_statuses),
                 EXISTS(SELECT 1 FROM ticket_tags),
-                EXISTS(SELECT 1 FROM document_tags)",
-        )?
+                EXISTS(SELECT 1 FROM document_tags)"
+        ))?
         .query_row([], |row| {
             Ok(GraphProbe {
                 dependencies: row.get(0)?,
@@ -255,7 +257,7 @@ fn probe_graph(tx: &rusqlite::Connection) -> Result<GraphProbe, Error> {
         })?)
 }
 
-use crate::{Error, Workspace};
+use crate::{Error, Workspace, documents::document_visibility};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -496,7 +498,10 @@ impl Workspace {
                     }
                     let ids_json = serde_json::to_string(&candidate_ids)?;
                     let mut statement = tx.prepare_cached(
-                        "SELECT id FROM documents WHERE id IN (SELECT value FROM json_each(?1)) AND COALESCE(originating_activity_id, originating_plan_update_id) IS NOT NULL AND NOT kept",
+                        concat!(
+                            "SELECT d.id FROM documents d WHERE d.id IN (SELECT value FROM json_each(?1)) AND ",
+                            document_visibility!(hidden),
+                        ),
                     )?;
                     hidden.extend(
                         statement
@@ -640,8 +645,9 @@ fn graph_nodes(
         "NULL".to_owned()
     };
     let sql = format!(
-        "SELECT id, 'ticket', reference || ' · ' || substr(title, 1, 200), status, trashed, 0, reference, {status_ref} FROM tickets WHERE id IN (SELECT value FROM json_each(?1)) UNION ALL SELECT d.id, 'document', {}, NULL, d.trashed, COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept, NULL, NULL FROM documents d WHERE d.id IN (SELECT value FROM json_each(?1)) UNION ALL SELECT id, 'plan', substr(name, 1, 200), CASE WHEN archived THEN 'Archived' ELSE 'Active' END, 0, 0, NULL, NULL FROM plans WHERE id IN (SELECT value FROM json_each(?1))",
-        crate::documents::HEADING
+        "SELECT id, 'ticket', reference || ' · ' || substr(title, 1, 200), status, trashed, 0, reference, {status_ref} FROM tickets WHERE id IN (SELECT value FROM json_each(?1)) UNION ALL SELECT d.id, 'document', {}, NULL, d.trashed, {hidden}, NULL, NULL FROM documents d WHERE d.id IN (SELECT value FROM json_each(?1)) UNION ALL SELECT id, 'plan', substr(name, 1, 200), CASE WHEN archived THEN 'Archived' ELSE 'Active' END, 0, 0, NULL, NULL FROM plans WHERE id IN (SELECT value FROM json_each(?1))",
+        crate::documents::HEADING,
+        hidden = document_visibility!(hidden),
     );
     let mut statement = tx.prepare_cached(&sql)?;
     let mut nodes = statement
@@ -781,7 +787,11 @@ impl Workspace {
                 args.push(kind.to_owned().into());
             }
             if !request.include_details && probe.has_hidden_details {
-                filter.push_str(" AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id = e.id AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL AND NOT d.kept)");
+                filter.push_str(concat!(
+                    " AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id = e.id AND ",
+                    document_visibility!(hidden),
+                    ")"
+                ));
             }
             if let Some(search) = request.search.as_deref().filter(|s| !s.trim().is_empty()) {
                 // Same rule as Document search: every word is a prefix term, so partial words
@@ -1114,11 +1124,11 @@ impl<'a> GraphAnchors<'a> {
                 && probe.has_hidden_details
                 && group.can_touch_document
             {
-                " AND NOT EXISTS (
-                    SELECT 1 FROM documents d WHERE d.id IN (edges.source, edges.target)
-                    AND COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NOT NULL
-                    AND NOT d.kept
-                )"
+                concat!(
+                    " AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id IN (edges.source, edges.target) AND ",
+                    document_visibility!(hidden),
+                    ")"
+                )
             } else {
                 ""
             };

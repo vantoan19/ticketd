@@ -82,6 +82,7 @@ export function SegmentedTab({
 export function SegmentedControl<T extends string>({
   value,
   onValueChange,
+  onReselect,
   options,
   className,
   iconOnly = false,
@@ -91,6 +92,8 @@ export function SegmentedControl<T extends string>({
 }: {
   value: T;
   onValueChange: (value: T) => void;
+  /** Pressing the chosen option again, while the choice waits to be confirmed. */
+  onReselect?: (value: T) => void;
   options: SegmentedOption<T>[];
   "aria-label"?: string;
   "aria-labelledby"?: string;
@@ -120,6 +123,9 @@ export function SegmentedControl<T extends string>({
           value={option.value}
           disabled={option.disabled ?? false}
           title={option.title ?? (iconOnly ? option.label : undefined)}
+          onClick={
+            option.value === value ? () => onReselect?.(value) : undefined
+          }
           className={cn(segment, iconOnly && "px-1.5 gap-0")}
         >
           {option.value === value && <Glide id={highlight} />}

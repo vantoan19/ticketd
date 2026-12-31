@@ -977,6 +977,42 @@ fn with_gone_batch(workspace: &Workspace, items: &mut [Item]) {
     }
 }
 
+fn item_needs_workspace(item: &Item) -> bool {
+    matches!(item, Item::Records { .. })
+        || matches!(item, Item::Steps { id, .. } if connector_step_id(id).is_some())
+}
+
+fn enrich_items(workspace: &Workspace, chat_id: &str, items: &mut [Item]) {
+    with_gone_batch(workspace, items);
+    for item in items {
+        with_connector_receipt(workspace, chat_id, item);
+    }
+}
+
+fn with_connector_receipt(workspace: &Workspace, chat_id: &str, item: &mut Item) {
+    if let Item::Steps {
+        id,
+        turn_id: Some(turn),
+        steps,
+        ..
+    } = item
+        && let Some(id) = connector_step_id(id)
+        && let [step] = steps.as_mut_slice()
+        && let Some([call]) = step.ticketd.as_deref_mut()
+        && call.connector.is_some()
+        && let Ok(Some(receipt)) = workspace.connector_change_receipt(chat_id, turn, id)
+    {
+        if receipt.summary.outcome == ticketd_core::connector_calls::ConnectorOutcome::Declined {
+            step.state = "declined";
+        }
+        call.receipt = Some(receipt.into());
+    }
+}
+
+fn connector_step_id(id: &str) -> Option<uuid::Uuid> {
+    id.strip_prefix("ticketd:connector:")?.parse().ok()
+}
+
 fn project_title(project: &Project) -> String {
     if project.archived {
         format!("{} (archived)", project.name)
@@ -2390,7 +2426,7 @@ impl Chats {
         Some((sequence, live))
     }
 
-    fn started_host(&self) -> Option<ChatHost> {
+    pub(crate) fn started_host(&self) -> Option<ChatHost> {
         lock(&self.host).clone()
     }
 
@@ -5231,7 +5267,7 @@ impl Chats {
                 items.extend(shown);
             }
             if let Some(workspace) = stored {
-                with_gone_batch(workspace, &mut items);
+                enrich_items(workspace, &chat_id_owned, &mut items);
             }
             let sent = items
                 .iter()
@@ -5437,18 +5473,15 @@ impl Chats {
             ));
         }
 
-        let needs_gone_items = items
-            .iter()
-            .any(|item| matches!(item, Item::Records { .. }));
-        let needs_gone_pending = pending_changes
-            .iter()
-            .any(|item| matches!(item, Item::Records { .. }));
+        let enrich_page = items.iter().any(item_needs_workspace);
+        let enrich_changes = pending_changes.iter().any(item_needs_workspace);
         let needs_around = view.around_stale && !view.live.saving;
         let probe_branch = needs_around && view.branch_stale;
         let check_folder = needs_around
             && (view.folder_stale || view.folder_checked_at.elapsed() >= FEED_FOLDER_CHECK_TTL);
-        if needs_gone_items || needs_gone_pending || needs_around {
+        if enrich_page || enrich_changes || needs_around {
             let chats = Arc::clone(self);
+            let chat_id = view.chat.id.clone();
             let chat_snapshot = needs_around.then(|| view.chat.clone());
             let live_snapshot = needs_around.then(|| view.live.clone());
             let cached_folder_missing = (!check_folder).then_some(view.around.folder_missing);
@@ -5461,11 +5494,11 @@ impl Chats {
             };
             if let Ok((updated_items, updated_pending, refreshed_around)) = blocking(move || {
                 if let Ok(workspace) = chats.workspace() {
-                    if needs_gone_items {
-                        with_gone_batch(&workspace, &mut items);
+                    if enrich_page {
+                        enrich_items(&workspace, &chat_id, &mut items);
                     }
-                    if needs_gone_pending {
-                        with_gone_batch(&workspace, &mut pending_changes);
+                    if enrich_changes {
+                        enrich_items(&workspace, &chat_id, &mut pending_changes);
                     }
                     let refreshed_around = if let (Some(chat_snapshot), Some(live_snapshot)) =
                         (chat_snapshot, live_snapshot)
@@ -6039,16 +6072,15 @@ impl Chats {
                 }
                 pending_items.extend(shown);
             }
-            let needs_gone = pending_items
-                .iter()
-                .any(|item| matches!(item, Item::Records { .. }));
+            let enrich_changes = pending_items.iter().any(item_needs_workspace);
             let needs_around =
                 !hidden && view.around_stale && (!view.live.saving || refresh_while_saving);
             let probe_branch = needs_around && view.branch_stale;
             let check_folder = needs_around
                 && (view.folder_stale || view.folder_checked_at.elapsed() >= FEED_FOLDER_CHECK_TTL);
-            let (pending_items, refreshed_around) = if needs_gone || needs_around {
+            let (pending_items, refreshed_around) = if enrich_changes || needs_around {
                 let chats = Arc::clone(self);
+                let chat_id = view.chat.id.clone();
                 let chat_snapshot = needs_around.then(|| view.chat.clone());
                 let live_snapshot = needs_around.then(|| view.live.clone());
                 let cached_folder_missing = (!check_folder).then_some(view.around.folder_missing);
@@ -6061,8 +6093,8 @@ impl Chats {
                 };
                 blocking(move || {
                     if let Ok(workspace) = chats.workspace() {
-                        if needs_gone {
-                            with_gone_batch(&workspace, &mut pending_items);
+                        if enrich_changes {
+                            enrich_items(&workspace, &chat_id, &mut pending_items);
                         }
                         let refreshed_around = if let (Some(chat_snapshot), Some(live_snapshot)) =
                             (chat_snapshot, live_snapshot)

@@ -113,7 +113,7 @@ impl Chats {
         let _start = self.planning_starts.lock().await;
         let host = self.host()?;
         let now = Local::now();
-        let (chat, claim, prompt, model, harness) = {
+        let (chat, claim, prompt, agent_id, model, harness) = {
             let mut workspace = self.workspace()?;
             let day = workspace.today_day(now)?;
             let settings = workspace.planning_settings()?;
@@ -253,8 +253,9 @@ impl Chats {
                 workspace.finish_planning_turn(&claim, "failed")?;
                 return Err(error.into());
             }
+            let agent_id = agent.as_ref().map(|agent| agent.id.clone());
             let model = agent.and_then(|agent| agent.runs_with.model);
-            (chat, claim, prompt, model, harness)
+            (chat, claim, prompt, agent_id, model, harness)
         };
         let service = self.clone();
         let started = claim.clone();
@@ -269,6 +270,7 @@ impl Chats {
                     &prompt,
                     Unattended {
                         run_id: claim.clone(),
+                        agent: agent_id,
                         model,
                         tools: AutomationAgentTools {
                             read_files: false,

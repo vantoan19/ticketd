@@ -263,6 +263,7 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
     let (mut peer, io) = pipes();
     peer.load(fixture);
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -1844,6 +1845,7 @@ async fn a_new_session_sends_the_chosen_model_and_effort_with_its_first_turn() {
     let (mut peer, io) = pipes();
     peer.load(fixture!("start_settings"));
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -1888,6 +1890,7 @@ async fn full_access_goes_out_with_each_turn_and_leaving_it_restores_the_threads
     let (mut peer, io) = pipes();
     peer.load(fixture!("full_access"));
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -2030,6 +2033,7 @@ async fn a_reopened_chat_shows_and_applies_the_choice_its_record_kept() {
     let (mut peer, io) = pipes();
     peer.load(fixture!("resume_recorded_choice"));
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -2063,6 +2067,7 @@ async fn a_resumed_chat_in_full_access_leaves_it_for_the_recorded_own_settings()
                           "excludeTmpdirEnvVar": false, "excludeSlashTmp": false},
     });
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -2443,6 +2448,7 @@ fn terminal_cleanup_is_refused_for_a_turn_a_later_turn_has_replaced_even_when_it
 
 fn unattended(edit_files: bool, use_web: bool) -> crate::Unattended {
     crate::Unattended {
+        agent: Some("fixture-agent".into()),
         run_id: "run-1".into(),
         model: Some("gpt-test".into()),
         tools: ticketd_core::AutomationAgentTools {
@@ -2543,6 +2549,7 @@ async fn an_unattended_thread_never_asks_and_a_declined_tool_fails_its_turn() {
     let (mut peer, io) = pipes();
     peer.load(fixture!("unattended"));
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -2574,6 +2581,7 @@ async fn open_unattended(fixture: &str) -> Result<OpenedRuntime, Problem> {
     let (mut peer, io) = pipes();
     peer.load(fixture);
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -2736,6 +2744,7 @@ async fn open_with_ticketd_tool_at(
     let (mut peer, io) = pipes();
     peer.load(&script);
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: working_directory.to_owned(),
@@ -3072,6 +3081,7 @@ async fn a_taken_over_thread_is_resumed_with_its_configuration_read_first() {
     let (mut peer, io) = pipes();
     peer.load(fixture!("resume_taken_over"));
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -3104,6 +3114,7 @@ async fn a_taken_over_chat_still_answers_the_ticketd_tool() {
     let (mut peer, io) = pipes();
     peer.load(fixture!("resume_taken_over_tool"));
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -3184,6 +3195,7 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
     let (mut peer, io) = pipes();
     peer.load(fixture!("settings"));
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -4557,6 +4569,7 @@ mod background_tasks {
         let (mut peer, io) = pipes();
         peer.load(fixture!("handshake"));
         let request = OpenRequest {
+            secret: None,
             generation: GENERATION,
             chat_id: "chat-1".into(),
             working_directory: PathBuf::from("/work/chat-1"),
@@ -4702,6 +4715,7 @@ async fn browser_login_canceled_during_verification_ignores_the_late_account() {
 async fn branching_calls_thread_fork_inclusively_and_rejects_same_thread_or_error() {
     let (mut peer, io) = pipes();
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-branch".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -4834,6 +4848,7 @@ async fn open_target_rejects_system_and_profile_account_mismatches() {
         recovery: None,
     };
     let req = |codex_account: Option<ticketd_core::CodexAccount>| crate::OpenRequest {
+        secret: None,
         generation: RuntimeGeneration(1),
         chat_id: "mismatch-chat".to_owned(),
         codex_account,

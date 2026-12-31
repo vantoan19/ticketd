@@ -77,6 +77,11 @@ const GUIDES: &[Guide] = &[
         content: include_str!("../skill-data/workspace.md"),
     },
     Guide {
+        name: "connectors",
+        description: "Discover connector tools, make a call, and pick up a late result",
+        content: include_str!("../skill-data/connectors.md"),
+    },
+    Guide {
         name: "today",
         description: "Plan a day, manage to-dos, and suggest what to do next",
         content: include_str!("../skill-data/today.md"),

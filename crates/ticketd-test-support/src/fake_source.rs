@@ -9,12 +9,13 @@ use std::{
 };
 
 use super::ticketd_core::source::{
-    CONTRACT_VERSION, Capability, ChoiceOption, ConfigSchema, ConfigValues, ConnectionCheck,
-    ConnectionInfo, Connector, ConnectorDescriptor, Conversation, DerivedConfiguration,
-    DestinationRules, DestinationValidation, DiscoveryPage, DiscoveryRequest, ErrorClass,
-    ExternalIdentity, ExternalIssue, ExternalRef, ExternalState, FieldIssue, FieldKind,
-    OptionSource, Publication, PublicationCandidates, PublicationSearch, PublishRequest,
-    SchemaField, SkippedPartition, SourceError, SourcePresentation, StateCategory, ValueFormat,
+    Asking, CONTRACT_VERSION, Capability, ChoiceOption, ConfigSchema, ConfigValues,
+    ConnectionCheck, ConnectionInfo, Conversation, Conversations, DerivedConfiguration,
+    DestinationRules, DestinationValidation, DiscoveryPage, ErrorClass, ExternalIdentity,
+    ExternalIssue, ExternalRef, ExternalState, Facts, FetchedIssue, FieldIssue, FieldKind, New,
+    OptionSource, PublicationCandidates, PublicationSearch, PublishRequest, SchemaField,
+    SkippedPartition, SourceDescription, SourceDescriptor, SourceError, SourcePresentation,
+    StateCategory, TicketSource, ValueFormat, Which,
 };
 
 pub type Hook = Arc<dyn Fn() + Send + Sync>;
@@ -72,6 +73,7 @@ pub struct Remote {
     pub after_check: Option<Hook>,
     pub validate_config: Option<fn(&ConfigValues) -> Vec<FieldIssue>>,
     pub version: Option<u32>,
+    pub provider: Option<String>,
     pub display_name: Option<String>,
     pub presentation: SourcePresentation,
     pub repositories_optional: bool,
@@ -121,11 +123,13 @@ impl FakeSource {
     }
 }
 
-impl Connector for FakeSource {
-    fn descriptor(&self) -> ConnectorDescriptor {
+const DESTINATION_FORMAT_MESSAGE: &str = "must be a repository in the form owner/name";
+
+impl TicketSource for FakeSource {
+    fn facts(&self, _: &ConfigValues) -> Facts {
         let remote = self.0.lock().unwrap();
-        ConnectorDescriptor {
-            provider: "fake".into(),
+        let descriptor = SourceDescriptor {
+            provider: remote.provider.clone().unwrap_or_else(|| "fake".into()),
             name: remote.display_name.clone().unwrap_or_else(|| "Fake".into()),
             contract_version: remote.version.unwrap_or(CONTRACT_VERSION),
             capabilities: vec![
@@ -161,21 +165,33 @@ impl Connector for FakeSource {
                 .chain(remote.extra_fields.iter().cloned())
                 .collect(),
             },
+        };
+        Facts {
+            description: SourceDescription {
+                descriptor,
+                presentation: remote.presentation.clone(),
+            },
+            site: None,
+            repository_host: Some(
+                remote
+                    .repository_host
+                    .clone()
+                    .unwrap_or_else(|| "example.test".into()),
+            ),
         }
     }
 
-    fn presentation(&self) -> SourcePresentation {
-        self.0.lock().unwrap().presentation.clone()
-    }
-
-    fn validate(&self, config: &ConfigValues) -> Result<Vec<FieldIssue>, SourceError> {
-        let validate = self.0.lock().unwrap().validate_config;
-        Ok(validate
-            .map(|validate| validate(config))
-            .unwrap_or_default())
-    }
-
-    fn check_connection(&self, config: &ConfigValues) -> Result<ConnectionCheck, SourceError> {
+    fn account(&self, by: Asking<'_>, saving: bool) -> Result<ConnectionCheck, SourceError> {
+        let config = by.settings;
+        if saving {
+            let validate = self.0.lock().unwrap().validate_config;
+            if let Some(validate) = validate {
+                let issues = validate(config);
+                if !issues.is_empty() {
+                    return Err(SourceError::InvalidConfiguration(issues));
+                }
+            }
+        }
         let (
             connection_error,
             choices,
@@ -246,11 +262,11 @@ impl Connector for FakeSource {
         })
     }
 
-    fn options(
+    fn choices(
         &self,
+        _: Asking<'_>,
         _: &str,
         query: &str,
-        _: &ConfigValues,
     ) -> Result<Vec<ChoiceOption>, SourceError> {
         Ok(vec![ChoiceOption {
             value: format!("o/{query}"),
@@ -259,23 +275,27 @@ impl Connector for FakeSource {
         }])
     }
 
-    fn discover(&self, request: DiscoveryRequest<'_>) -> Result<DiscoveryPage, SourceError> {
+    fn list(
+        &self,
+        by: Asking<'_>,
+        cursor: Option<&str>,
+        size: usize,
+    ) -> Result<DiscoveryPage, SourceError> {
         let hook = self.0.lock().unwrap().before_discovery.take();
         if let Some(hook) = hook {
             hook();
         }
         let mut remote = self.0.lock().unwrap();
         remote.discover_calls += 1;
-        remote.cursors_seen.push(request.cursor.map(str::to_owned));
+        remote.cursors_seen.push(cursor.map(str::to_owned));
         if let Some(failure) = &remote.outage {
             return Err(failure.error());
         }
-        let start = request
-            .cursor
+        let start = cursor
             .map_or(Ok(0), str::parse::<usize>)
             .map_err(|_| SourceError::Protocol("unrecognized discovery cursor".into()))?;
         let page = if remote.pages.is_empty() {
-            issue_page(&remote, request, start)
+            issue_page(&remote, by.settings, start, size, cursor.is_none())
         } else {
             remote.pages.get(start).map_or_else(
                 || Ok(discovery_page(Vec::new(), None)),
@@ -290,79 +310,25 @@ impl Connector for FakeSource {
         Ok(page)
     }
 
-    fn fetch(
-        &self,
-        config: &ConfigValues,
-        reference: &ExternalRef,
-    ) -> Result<ExternalIssue, SourceError> {
-        let mut remote = self.0.lock().unwrap();
-        let id = issue_id(reference)?;
-        remote.fetch_calls.push(id);
-        if let Some(failure) = &remote.outage {
-            return Err(failure.error());
+    fn get(&self, by: Asking<'_>, which: Which<'_>) -> Result<FetchedIssue, SourceError> {
+        match which {
+            Which::Known(reference) => self.fetch(by.settings, reference),
+            Which::Named { place, text } => self.locate(place, text),
         }
-        if remote.broken.contains(&id) {
-            return Err(SourceError::Protocol("answered with status 500".into()));
-        }
-        if remote.deleted.contains(&id) || hidden(&remote, config, id) {
-            return Err(SourceError::NotFound("the issue was deleted".into()));
-        }
-        remote
-            .issues
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| SourceError::NotFound("gone".into()))
+        .map(Into::into)
     }
 
-    fn conversation(
-        &self,
-        config: &ConfigValues,
-        reference: &ExternalRef,
-    ) -> Result<Conversation, SourceError> {
-        let id = issue_id(reference)?;
-        let hook = self.0.lock().unwrap().before_conversation.remove(&id);
-        if let Some(hook) = hook {
-            hook();
-        }
-        let mut remote = self.0.lock().unwrap();
-        remote.conversation_calls.push(id);
-        if let Some(message) = remote.conversation_outage.clone() {
-            return Err(SourceError::Unavailable(message));
-        }
-        let account = config.get("assignee").and_then(serde_json::Value::as_str);
-        let conversation = account
-            .and_then(|name| remote.conversations_by_account.get(&(name.to_owned(), id)))
-            .or_else(|| remote.conversations.get(&id));
-        Ok(conversation.cloned().unwrap_or_default())
+    fn conversations<'a>(&'a self, by: Asking<'a>, of: &'a [&'a ExternalRef]) -> Conversations<'a> {
+        Box::new(
+            of.iter()
+                .map(move |reference| self.conversation(by.settings, reference)),
+        )
     }
 
-    fn repository_for_destination(&self, destination: &str) -> Option<String> {
-        ValueFormat::OwnerName.is_valid(destination).then(|| {
-            let remote = self.0.lock().unwrap();
-            let host = remote.repository_host.as_deref().unwrap_or("example.test");
-            format!("{host}/{}", destination.to_ascii_lowercase())
-        })
-    }
-
-    fn same_destination(&self, first: &str, second: &str) -> bool {
-        first.eq_ignore_ascii_case(second)
-    }
-
-    fn publication(&self) -> Option<&dyn Publication> {
-        Some(self)
-    }
-}
-
-const DESTINATION_FORMAT_MESSAGE: &str = "must be a repository in the form owner/name";
-
-impl Publication for FakeSource {
     // A panic simulates the process dying after the provider created its issue.
     #[allow(clippy::panic)]
-    fn publish(
-        &self,
-        _: &ConfigValues,
-        request: &PublishRequest,
-    ) -> Result<ExternalIssue, SourceError> {
+    fn create(&self, _: Asking<'_>, new: New<'_>) -> Result<ExternalIssue, SourceError> {
+        let request = new.request;
         if !request
             .destination
             .split_once('/')
@@ -412,37 +378,9 @@ impl Publication for FakeSource {
         }
     }
 
-    fn locate(
+    fn recent(
         &self,
-        _: &ConfigValues,
-        destination: &str,
-        text: &str,
-    ) -> Result<ExternalIssue, SourceError> {
-        self.lookup(|remote| {
-            let (repository, number) = text.rsplit_once('#').unwrap_or((destination, text));
-            let not_in_destination =
-                || configuration_error("issue", format!("is not in {destination}"));
-            if !repository.eq_ignore_ascii_case(destination) {
-                return Err(not_in_destination());
-            }
-            let id = number
-                .parse()
-                .map_err(|_| SourceError::NotFound("not an issue".into()))?;
-            let issue = remote
-                .issues
-                .get(&id)
-                .cloned()
-                .ok_or_else(|| SourceError::NotFound("no such issue".into()))?;
-            if !repository_of(&issue.reference).eq_ignore_ascii_case(destination) {
-                return Err(not_in_destination());
-            }
-            Ok(issue)
-        })
-    }
-
-    fn find_published(
-        &self,
-        _: &ConfigValues,
+        _: Asking<'_>,
         search: &PublicationSearch,
     ) -> Result<PublicationCandidates, SourceError> {
         self.lookup(|remote| {
@@ -469,6 +407,77 @@ impl Publication for FakeSource {
                 recent,
                 complete: !remote.search_incomplete,
             })
+        })
+    }
+}
+
+impl FakeSource {
+    fn fetch(
+        &self,
+        config: &ConfigValues,
+        reference: &ExternalRef,
+    ) -> Result<ExternalIssue, SourceError> {
+        let mut remote = self.0.lock().unwrap();
+        let id = issue_id(reference)?;
+        remote.fetch_calls.push(id);
+        if let Some(failure) = &remote.outage {
+            return Err(failure.error());
+        }
+        if remote.broken.contains(&id) {
+            return Err(SourceError::Protocol("answered with status 500".into()));
+        }
+        if remote.deleted.contains(&id) || hidden(&remote, config, id) {
+            return Err(SourceError::NotFound("the issue was deleted".into()));
+        }
+        remote
+            .issues
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| SourceError::NotFound("gone".into()))
+    }
+
+    fn conversation(
+        &self,
+        config: &ConfigValues,
+        reference: &ExternalRef,
+    ) -> Result<Conversation, SourceError> {
+        let id = issue_id(reference)?;
+        let hook = self.0.lock().unwrap().before_conversation.remove(&id);
+        if let Some(hook) = hook {
+            hook();
+        }
+        let mut remote = self.0.lock().unwrap();
+        remote.conversation_calls.push(id);
+        if let Some(message) = remote.conversation_outage.clone() {
+            return Err(SourceError::Unavailable(message));
+        }
+        let account = config.get("assignee").and_then(serde_json::Value::as_str);
+        let conversation = account
+            .and_then(|name| remote.conversations_by_account.get(&(name.to_owned(), id)))
+            .or_else(|| remote.conversations.get(&id));
+        Ok(conversation.cloned().unwrap_or_default())
+    }
+
+    fn locate(&self, destination: &str, text: &str) -> Result<ExternalIssue, SourceError> {
+        self.lookup(|remote| {
+            let (repository, number) = text.rsplit_once('#').unwrap_or((destination, text));
+            let not_in_destination =
+                || configuration_error("issue", format!("is not in {destination}"));
+            if !repository.eq_ignore_ascii_case(destination) {
+                return Err(not_in_destination());
+            }
+            let id = number
+                .parse()
+                .map_err(|_| SourceError::NotFound("not an issue".into()))?;
+            let issue = remote
+                .issues
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| SourceError::NotFound("no such issue".into()))?;
+            if !repository_of(&issue.reference).eq_ignore_ascii_case(destination) {
+                return Err(not_in_destination());
+            }
+            Ok(issue)
         })
     }
 }
@@ -532,8 +541,14 @@ fn hidden(remote: &Remote, config: &ConfigValues, id: u64) -> bool {
         .is_some_and(|ids| ids.contains(&id))
 }
 
-fn issue_page(remote: &Remote, request: DiscoveryRequest<'_>, start: usize) -> DiscoveryPage {
-    let repositories = strings(request.config, "repositories");
+fn issue_page(
+    remote: &Remote,
+    config: &ConfigValues,
+    start: usize,
+    page_size: usize,
+    first: bool,
+) -> DiscoveryPage {
+    let repositories = strings(config, "repositories");
     let mut matching: Vec<_> = repositories
         .iter()
         .filter_map(|repository| remote.matching_by_repository.get(*repository))
@@ -541,16 +556,15 @@ fn issue_page(remote: &Remote, request: DiscoveryRequest<'_>, start: usize) -> D
     if matching.is_empty() {
         matching.push(&remote.matching);
     }
-    let labels = strings(request.config, "labels");
+    let labels = strings(config, "labels");
     let issues: Vec<_> = matching
         .into_iter()
         .flatten()
-        .filter(|id| !hidden(remote, request.config, **id))
+        .filter(|id| !hidden(remote, config, **id))
         .filter_map(|id| remote.issues.get(id))
         .filter(|issue| issue.state.category == StateCategory::Open)
         .filter(|issue| {
-            request
-                .config
+            config
                 .get("assignee")
                 .and_then(serde_json::Value::as_str)
                 .is_none_or(|assignee| {
@@ -572,13 +586,13 @@ fn issue_page(remote: &Remote, request: DiscoveryRequest<'_>, start: usize) -> D
         .cloned()
         .collect();
     let start = start.min(issues.len());
-    let size = remote.page_size.unwrap_or(request.page_size).max(1);
+    let size = remote.page_size.unwrap_or(page_size).max(1);
     let end = start.saturating_add(size).min(issues.len());
     let mut page = discovery_page(
         issues[start..end].to_vec(),
         (end < issues.len()).then(|| end.to_string()),
     );
-    if request.cursor.is_none() {
+    if first {
         page.skipped = remote
             .inaccessible
             .iter()

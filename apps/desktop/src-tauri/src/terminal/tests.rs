@@ -6,9 +6,12 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ticketd_core::app_channel::{
+    AppCommand, AppReply, AppRequest, CallerClaims, SESSION_VARIABLE, SessionSecret, call_endpoint,
+};
 use ticketd_core::terminal_ipc::{
-    TerminalEndpointMetadata, TerminalIpcAction, TerminalIpcResponse, endpoint_path_for_workspace,
-    read_endpoint_metadata, send_request_to_endpoint,
+    TerminalEndpointMetadata, TerminalIpcAction, endpoint_path_for_workspace,
+    read_endpoint_metadata,
 };
 use ticketd_core::{
     CHAT_ID_VARIABLE, ChatLink, ChatLinkKind, ManagedWorktree, NewChat, NewManagedWorktree,
@@ -16,12 +19,12 @@ use ticketd_core::{
 };
 use tokio::sync::mpsc;
 
-use super::ipc::TerminalIpcServer;
 use super::registry::{
     MainObjectOwner, TerminalFolderSource, TerminalRegistry, TerminalStatus, TerminalStreamEvent,
     canonicalize_best_effort, resolve_terminal_folder,
 };
 use super::settings::{TerminalSettings, load_from_path, normalize_default_folder, save_to_path};
+use crate::app_channel::AppChannelServer;
 
 fn git_repo(path: &std::path::Path) {
     fs::create_dir_all(path).unwrap();
@@ -246,10 +249,13 @@ fn test_registry(db_path: PathBuf, default_folder: Option<PathBuf>) -> Arc<Termi
     // would otherwise replace the titles these tests check.
     static EMPTY_ZDOTDIR: std::sync::LazyLock<tempfile::TempDir> =
         std::sync::LazyLock::new(|| tempfile::tempdir().unwrap());
-    Arc::new(TerminalRegistry::new(open, default).with_shell_env(vec![(
-        "ZDOTDIR".into(),
-        EMPTY_ZDOTDIR.path().as_os_str().to_owned(),
-    )]))
+    Arc::new(TerminalRegistry::new(open, default).with_shell_env(vec![
+        (
+            "ZDOTDIR".into(),
+            EMPTY_ZDOTDIR.path().as_os_str().to_owned(),
+        ),
+        (SESSION_VARIABLE.into(), "injected-test-value".into()),
+    ]))
 }
 
 fn channel_sink() -> (
@@ -941,12 +947,18 @@ async fn run_cli(
     db_path: PathBuf,
     args: Vec<String>,
     chat_id: Option<String>,
+    proof: Option<SessionSecret>,
 ) -> std::process::Output {
     tokio::task::spawn_blocking(move || {
         let mut cmd = Command::new(ticketd_cli_binary());
         cmd.args(&args)
             .env("TICKETD_TEST_WORKSPACE", &db_path)
-            .env_remove(CHAT_ID_VARIABLE);
+            .env_remove(CHAT_ID_VARIABLE)
+            .env_remove(SESSION_VARIABLE)
+            .env_remove(ticketd_core::AUTOMATION_RUN_ID_VARIABLE);
+        if let Some(proof) = proof {
+            cmd.env(SESSION_VARIABLE, proof.expose());
+        }
         if let Some(chat_id) = chat_id {
             cmd.env(CHAT_ID_VARIABLE, chat_id);
         }
@@ -1011,14 +1023,116 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
     drop(workspace);
 
     let registry = test_registry(db.clone(), None);
-    let ipc = TerminalIpcServer::start(
+    let fake = ticketd_test_support::chat::FakeAdapter::codex();
+    let workspace_session = ticketd_core::WorkspaceSession::for_file(&db).unwrap();
+    let host = ticketd_chat_host::ChatHost::new(
+        Arc::new(move || workspace_session.workspace()),
+        vec![Arc::new(fake.clone())],
+    )
+    .unwrap();
+    host.send(
+        &chat_a.id,
+        None,
+        "Read terminal output",
+        ticketd_chat_host::SendMode::Auto,
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(TEST_WAIT, fake.wait_for_submissions(1))
+        .await
+        .unwrap();
+    let proof = fake.opens()[0].secret.unwrap();
+    let callers = host.clone();
+    let (printed, mut receipts) = mpsc::unbounded_channel();
+    let fixture_part = crate::app_channel::AppPart::new("fixture", move |caller, command| {
+        let printed = printed.clone();
+        async move {
+            caller.check().unwrap();
+            crate::app_channel::PartReply {
+                reply: AppReply::Success {
+                    output: serde_json::json!(command.words),
+                },
+                printed: Some(Box::new(move || {
+                    let _ = printed.send(command.id);
+                })),
+            }
+        }
+    });
+    let ipc = AppChannelServer::start(
         &tokio::runtime::Handle::current(),
         &db,
-        Arc::clone(&registry),
+        registry.open_workspace_fn(),
+        dialogs_for_test(&db, Arc::new(|_| false)),
+        Arc::new(move |proof, claims| callers.admit_caller(proof, claims)),
+        vec![super::ipc::part(registry.clone()), fixture_part],
     )
     .unwrap();
     let endpoint_path = endpoint_path_for_workspace(&db);
     assert!(endpoint_path.exists());
+
+    let endpoint = read_endpoint_metadata(&endpoint_path).unwrap();
+    let claims = CallerClaims {
+        chat_id: Some(chat_a.id.clone()),
+        ..CallerClaims::default()
+    };
+    let command = AppCommand::new("fixture", vec!["A page of text\n".repeat(4096)]);
+    let page_id = command.id;
+    let page = command.words.clone();
+    let mut oversized = command.clone();
+    oversized.words[0] = "x".repeat(ticketd_core::terminal_ipc::MAX_REQUEST_BYTES);
+    let blocking_endpoint = endpoint.clone();
+    let blocking_claims = claims.clone();
+    tokio::task::spawn_blocking(move || {
+        let oversized_result = call_endpoint(
+            &blocking_endpoint,
+            blocking_claims.clone(),
+            proof,
+            oversized,
+        );
+        assert!(matches!(
+            oversized_result,
+            Err(ticketd_core::terminal_ipc::TerminalIpcError::RequestTooLarge)
+        ));
+        let result = call_endpoint(&blocking_endpoint, blocking_claims, proof, command).unwrap();
+        assert_eq!(
+            result.reply,
+            AppReply::Success {
+                output: serde_json::json!(page)
+            }
+        );
+        result.acknowledge_printed();
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        tokio::time::timeout(TEST_WAIT, receipts.recv())
+            .await
+            .unwrap(),
+        Some(page_id)
+    );
+
+    let obsolete = AppRequest {
+        version: 1,
+        token: endpoint.token.clone(),
+        proof: Some(proof.expose()),
+        claims,
+        command: AppCommand::new("fixture", vec![]),
+    };
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut old_cli = tokio::net::TcpStream::connect(("127.0.0.1", endpoint.port))
+        .await
+        .unwrap();
+    let frame = ticketd_core::app_channel::encode_frame(&obsolete, 4096).unwrap();
+    old_cli.write_all(&frame).await.unwrap();
+    let mut denied = Vec::new();
+    BufReader::new(old_cli)
+        .read_until(b'\n', &mut denied)
+        .await
+        .unwrap();
+    assert!(matches!(
+        serde_json::from_slice::<AppReply>(&denied).unwrap(),
+        AppReply::Error { code, .. } if code == "version_mismatch"
+    ));
 
     let (s_chat_a, mut rx_chat_a) = channel_sink();
     let (s_ticket_linked, mut rx_ticket_linked) = channel_sink();
@@ -1173,11 +1287,28 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
     wait_for_output_contains(&mut rx_plan_linked, "__PLAN_VISIBLE__", TEST_WAIT).await;
     wait_for_output_contains(&mut rx_chat_b, "__CHAT_B_SECRET__", TEST_WAIT).await;
 
+    #[cfg(unix)]
+    registry
+        .write(
+            &t_chat_a.id,
+            b"if [ -z \"$TICKETD_SESSION\" ]; then printf '__SESSION_%s__\\n' 'ABSENT'; fi\n",
+        )
+        .unwrap();
+    #[cfg(windows)]
+    registry
+        .write(
+            &t_chat_a.id,
+            b"if not defined TICKETD_SESSION echo __SESSION_^A^B^S^E^N^T__\r\n",
+        )
+        .unwrap();
+    wait_for_output_contains(&mut rx_chat_a, "__SESSION_ABSENT__", TEST_WAIT).await;
+
     // 1. Authorized `ticketd terminal list` for chat_a returns only own Chat + directly linked Ticket & Plan.
     let list_out = run_cli(
         db.clone(),
         vec!["terminal".into(), "list".into()],
         Some(chat_a.id.clone()),
+        Some(proof),
     )
     .await;
     assert!(
@@ -1206,6 +1337,7 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
         db.clone(),
         vec!["terminal".into(), "read".into(), t_chat_a.id.clone()],
         Some(chat_a.id.clone()),
+        Some(proof),
     )
     .await;
     assert!(
@@ -1227,6 +1359,7 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
         db.clone(),
         vec!["terminal".into(), "read".into(), t_plan_linked.id.clone()],
         Some(chat_a.id.clone()),
+        Some(proof),
     )
     .await;
     assert!(
@@ -1254,6 +1387,7 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
             "5".into(),
         ],
         Some(chat_a.id.clone()),
+        Some(proof),
     )
     .await;
     assert!(page1_out.status.success());
@@ -1275,6 +1409,7 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
             "5".into(),
         ],
         Some(chat_a.id.clone()),
+        Some(proof),
     )
     .await;
     assert!(page2_out.status.success());
@@ -1295,6 +1430,7 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
             db.clone(),
             vec!["terminal".into(), "read".into(), forbidden_id.clone()],
             Some(chat_a.id.clone()),
+            Some(proof),
         )
         .await;
         assert_eq!(denied.status.code(), Some(1), "should deny {forbidden_id}");
@@ -1305,7 +1441,13 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
         );
         assert!(!combined.contains("__CHAT_B_SECRET__"));
     }
-    let no_chat = run_cli(db.clone(), vec!["terminal".into(), "list".into()], None).await;
+    let no_chat = run_cli(
+        db.clone(),
+        vec!["terminal".into(), "list".into()],
+        None,
+        None,
+    )
+    .await;
     assert_eq!(no_chat.status.code(), Some(1));
 
     // 5. Hide from agents removes from list and blocks direct read; show restores both.
@@ -1314,6 +1456,7 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
         db.clone(),
         vec!["terminal".into(), "list".into()],
         Some(chat_a.id.clone()),
+        Some(proof),
     )
     .await;
     assert!(list_after_hide.status.success());
@@ -1331,6 +1474,7 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
         db.clone(),
         vec!["terminal".into(), "read".into(), t_chat_a.id.clone()],
         Some(chat_a.id.clone()),
+        Some(proof),
     )
     .await;
     assert_eq!(read_hidden.status.code(), Some(1));
@@ -1342,6 +1486,7 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
         db.clone(),
         vec!["terminal".into(), "read".into(), t_chat_a.id.clone()],
         Some(chat_a.id.clone()),
+        Some(proof),
     )
     .await;
     assert!(read_restored.status.success());
@@ -1366,6 +1511,7 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
         db.clone(),
         vec!["terminal".into(), "list".into()],
         Some(chat_a.id.clone()),
+        Some(proof),
     )
     .await;
     assert!(list_after_unlink.status.success());
@@ -1384,6 +1530,7 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
             db.clone(),
             vec!["terminal".into(), "read".into(), revoked.clone()],
             Some(chat_a.id.clone()),
+            Some(proof),
         )
         .await;
         assert_eq!(denied.status.code(), Some(1), "revoked {revoked} must fail");
@@ -1394,14 +1541,44 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
     bad_meta.token = "0".repeat(64);
     let chat_a_id_for_bad = chat_a.id.clone();
     let bad_resp = tokio::task::spawn_blocking(move || {
-        send_request_to_endpoint(&bad_meta, &chat_a_id_for_bad, TerminalIpcAction::List).unwrap()
+        call_endpoint(
+            &bad_meta,
+            CallerClaims {
+                chat_id: Some(chat_a_id_for_bad),
+                ..CallerClaims::default()
+            },
+            proof,
+            TerminalIpcAction::List.command(),
+        )
+        .unwrap()
+        .reply
     })
     .await
     .unwrap();
     assert!(matches!(
         bad_resp,
-        TerminalIpcResponse::Error { ref code, .. } if code == "unauthorized"
+        AppReply::Error { ref code, .. } if code == "unauthorized"
     ));
+
+    let mismatched = run_cli(
+        db.clone(),
+        vec!["terminal".into(), "list".into()],
+        Some(chat_b.id),
+        Some(proof),
+    )
+    .await;
+    assert!(!mismatched.status.success());
+    assert!(String::from_utf8_lossy(&mismatched.stderr).contains("does not match"));
+
+    let outside = run_cli(
+        db.clone(),
+        vec!["terminal".into(), "list".into()],
+        Some(chat_a.id.clone()),
+        None,
+    )
+    .await;
+    assert!(!outside.status.success());
+    assert!(String::from_utf8_lossy(&outside.stderr).contains(SESSION_VARIABLE));
 
     // 8. Shutting down the IPC server cleans up metadata; CLI reports desktop not running.
     ipc.shutdown();
@@ -1410,6 +1587,7 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
         db.clone(),
         vec!["terminal".into(), "list".into()],
         Some(chat_a.id),
+        Some(proof),
     )
     .await;
     assert_eq!(after_shutdown.status.code(), Some(1));
@@ -1420,4 +1598,111 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
     );
 
     registry.shutdown_all().await;
+}
+
+fn dialogs_for_test(
+    db: &std::path::Path,
+    notify: Arc<dyn Fn(bool) -> bool + Send + Sync>,
+) -> crate::extension_requests::ExtensionDialogs {
+    crate::extension_requests::ExtensionDialogs {
+        sources: Arc::new(ticketd_core::source::ExtensionRegistry::new(
+            db.with_extension("extensions"),
+        )),
+        pending: Arc::default(),
+        open_plugin: Arc::new(|_| Err("No plugin dialog.".into())),
+        notify,
+    }
+}
+
+#[tokio::test]
+async fn extension_requests_use_the_live_window_for_the_only_decision() {
+    use ticketd_core::{source::ExtensionAction, terminal_ipc::request_extension};
+    let root = tempfile::tempdir().unwrap();
+    let db = root.path().join("workspace.sqlite3");
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../crates/ticketd-core/tests/fixtures/source-extension");
+    let (shown, mut notices) = mpsc::unbounded_channel();
+    let dialogs = dialogs_for_test(&db, Arc::new(move |show| shown.send(show).is_ok()));
+    let _ipc = AppChannelServer::start(
+        &tokio::runtime::Handle::current(),
+        &db,
+        test_registry(db.clone(), None).open_workspace_fn(),
+        dialogs.clone(),
+        Arc::new(|_, _| Err(ticketd_chat_host::CallerError::Inactive)),
+        Vec::new(),
+    )
+    .unwrap();
+    let ask = |action| {
+        let path = fixture.clone();
+        let db = db.clone();
+        tokio::task::spawn_blocking(move || request_extension(&db, action, path))
+    };
+    let first = ask(ExtensionAction::Link);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(20), notices.recv())
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    let held = dialogs.pending.command().unwrap();
+    assert!(held.consent.extension.development);
+    assert!(ask(ExtensionAction::Add).await.unwrap().is_err());
+    assert!(dialogs.sources.list().unwrap().is_empty());
+    dialogs.pending.cancel(&held.token);
+    assert!(first.await.unwrap().is_err());
+
+    // A command that exits while its request is visible leaves no usable decision.
+    use tokio::io::AsyncWriteExt;
+    let endpoint = read_endpoint_metadata(&endpoint_path_for_workspace(&db)).unwrap();
+    let mut client = tokio::net::TcpStream::connect(("127.0.0.1", endpoint.port))
+        .await
+        .unwrap();
+    let request = ticketd_core::terminal_ipc::ExtensionIpcRequest {
+        token: endpoint.token,
+        action: ExtensionAction::Link,
+        folder: fixture.clone(),
+    };
+    let mut bytes = serde_json::to_vec(&request).unwrap();
+    bytes.push(b'\n');
+    client.write_all(&bytes).await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(20), notices.recv())
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    let abandoned = dialogs.pending.command().unwrap();
+    drop(client);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(20), notices.recv())
+            .await
+            .unwrap(),
+        Some(false)
+    );
+    assert!(
+        dialogs
+            .pending
+            .approve(&dialogs.sources, &abandoned.token, &[])
+            .is_err()
+    );
+    assert!(dialogs.sources.list().unwrap().is_empty());
+
+    let next = ask(ExtensionAction::Add);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(20), notices.recv())
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    let pending = dialogs.pending.command().unwrap();
+    assert!(!pending.consent.extension.development);
+    tokio::task::spawn_blocking(move || {
+        dialogs
+            .pending
+            .approve(&dialogs.sources, &pending.token, &[])
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(next.await.unwrap().unwrap().id, "scripted");
 }

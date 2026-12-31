@@ -114,15 +114,16 @@ A location picked in a preview reads as `pdf_region` (page, region, `excerpt`) o
 When your Chat's context names advisers, you may ask one of them one question:
 
 ```sh
-ticketd advice ask @payments --chat CHAT_ID --question "Is the retry idempotent?"
+ticketd advice ask @payments --question "Is the retry idempotent?"
 ticketd advice wait ADVICE_ID
 ticketd advice retry ADVICE_ID
 ```
 
-The command in your context has the Chat ID. Send only the question: ticketd adds the
-approved excerpts, and the adviser answers in a Chat of its own. You stay responsible
-for the answer. When the state is `timed_out` or `failed`, say what is missing and offer
-a retry. An adviser cannot ask anyone else.
+Run `ask` and `retry` from the Chat with the ticketd desktop open. The live session
+identifies the Chat. Send only the question. ticketd adds the approved excerpts, and
+the adviser answers in a Chat of its own. You stay responsible for the answer. When the
+state is `timed_out` or `failed`, say what is missing and offer a retry. An adviser
+cannot ask anyone else.
 
 ## Document and File tags
 

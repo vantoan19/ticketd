@@ -156,6 +156,41 @@ jq -n --arg ref "$ticket_ref" '{
 
 See [Ticket sources](/docs/concepts/ticket-sources) or run `ticketd skills get sources`.
 
+## Plugins
+
+| Command                              | What it does                                                                        |
+| ------------------------------------ | ----------------------------------------------------------------------------------- |
+| `plugin pack FOLDER [--output PATH]` | Pack a Plugin into one file.                                                        |
+| `plugin check FILE`                  | Check a bundle offline, even if the Plugin is installed.                            |
+| `plugin add FILE`                    | Open a bundle for installation or update review in the desktop app.                 |
+| `plugin add FOLDER`                  | Open a folder for review in the desktop app to link it for development.             |
+| `plugin check ./FOLDER`              | Check local manifests. For an approved folder, run the installed check.             |
+| `plugin check NAME`                  | Check the installed Plugin named in `plugin.json` using the open desktop app.       |
+| `connector tools [WORDS]`            | Discover Connector tools and their input schemas from a ticketd Chat or Automation. |
+| `connector call CONNECTOR TOOL`      | Call a tool, using `--set=KEY=VALUE` or `--input FILE` for arguments.               |
+| `connector result CALL_ID`           | Retrieve the result of a call. Pass `--from OFFSET` to request the next page.       |
+
+`plugin pack` writes `NAME.ticketd-plugin` in the current directory, using the
+`name` from `plugin.json`. To pick another filename, use `--output PATH` with
+a `.ticketd-plugin` or `.zip` extension. Both are ZIP files. The command refuses
+to overwrite an existing file. It prints the Plugin name, output path and warnings as JSON.
+
+For a bundle or an uninstalled folder, `plugin check` prints a JSON summary with the Plugin name,
+usable servers and warnings. An invalid manifest, a name conflict or a lack of
+usable servers gives a nonzero exit status. The static check reads the local
+files without opening the Workspace database, starting a program or contacting
+an MCP server.
+
+Use a bare name such as `ticketd plugin check notion` to check the built-in service,
+even when the current directory contains a folder called `notion`. To check the
+folder instead, use `ticketd plugin check ./notion`.
+
+When you check an installed Plugin by name or approved folder path, the JSON object contains `plugin` and `findings`.
+Each finding has `connector`, `tool` (a name or null), `state` and `message`.
+A `fix` finding gives a nonzero exit status. The check can run reads through
+a saved connection. It skips writes. See [Check an installed Plugin](/docs/plugins/author#check-an-installed-plugin)
+and the [Plugin format](/docs/plugins/format).
+
 ## Duplicates [#duplicates]
 
 `ticketd mark-duplicate SOURCE CANONICAL` refuses while `SOURCE` has blocking dependencies in either direction. Preview the edges first, choose `replace` (move to canonical), `remove`, or `retain` (leaves dependent waiting), and commit atomically with `ticketd write`. Choose a distinct `--request-id` for each reviewed decision and reuse it only when retrying that exact same request (reusing an ID with different content fails):

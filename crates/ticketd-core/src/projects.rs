@@ -118,7 +118,7 @@ fn is_windows_reserved_name(component: &str) -> bool {
     }
 }
 
-fn is_safe_win32_component(component: &str) -> bool {
+pub(crate) fn is_safe_win32_component(component: &str) -> bool {
     !component.is_empty()
         && component != "."
         && component != ".."

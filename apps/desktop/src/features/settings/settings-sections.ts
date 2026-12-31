@@ -13,6 +13,7 @@ import {
   Keyboard,
   ListChecks,
   Puzzle,
+  Plug,
   RefreshCw,
   ScrollText,
   Search,
@@ -181,6 +182,13 @@ export const SETTINGS_SECTIONS = [
     group: "Connections",
     icon: CircleDot,
     job: "Bring issues from your other trackers in as tickets.",
+  },
+  {
+    id: "plugins",
+    label: "Plugins",
+    group: "Connections",
+    icon: Plug,
+    job: "Let your agents use the services you work in.",
   },
   {
     id: "source-control",

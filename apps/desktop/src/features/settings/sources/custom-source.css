@@ -6,7 +6,6 @@
   font: inherit;
   color: inherit;
   text-align: left;
-  cursor: pointer;
 }
 .settings-list-row:has(.custom-source-add) {
   position: relative;
@@ -24,6 +23,22 @@
 .custom-source-chevron {
   display: inline-flex;
   color: var(--disabled-foreground);
+}
+.program-facts dd {
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+.ui-dialog .program-facts {
+  --set-inset: 12px;
+}
+.source-approval .program-facts {
+  --set-inset: 16px;
+}
+.source-approval .program-facts dd {
+  padding-block: 12px;
+}
+.source-approval code {
+  line-height: 20px;
 }
 .program-facts dt:first-of-type,
 .program-facts dt:first-of-type + dd {

@@ -159,9 +159,9 @@ function sourceRowSummaries(
   }
   const rows: SyncRowSummary[] = [];
   for (const entry of activity.entries ?? []) {
-    const { saved, connector } = entry;
+    const { saved, source } = entry;
     const builtInGithub =
-      connector.provider === "github" && !saved ? github : null;
+      source.provider === "github" && !saved ? github : null;
     const id = builtInGithub?.id ?? saved?.id;
     if (!id) continue;
     const health = activity.sources.find((item) =>

@@ -755,6 +755,7 @@ pub(crate) fn write(
     title: Option<&str>,
     body: Option<&str>,
 ) -> Result<(), Error> {
+    crate::dispatch::before_ticket_change(connection, ticket_id)?;
     connection
         .prepare_cached(
             "UPDATE tickets SET title = COALESCE(?1, title), body = COALESCE(?2, body),

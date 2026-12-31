@@ -11,7 +11,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 
 use super::{
-    DEFAULT_API_URL, GithubConnector, HttpRequest, HttpResponse,
+    DEFAULT_API_URL, GithubSource, HttpRequest, HttpResponse,
     api::Api,
     credentials::Secret,
     transport::{HttpTransport, TransportError},
@@ -43,7 +43,7 @@ fn watch_uses_reported_merge_commit_checks_and_keeps_review_independent() {
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
     let ticket = linked_ticket(&mut workspace);
 
-    let connector = github("fixture", |request: &HttpRequest| {
+    let adapter = github("fixture", |request: &HttpRequest| {
         if request.url.ends_with("/user") {
             return Ok(json_response(json!({"login": "reader", "id": 41})));
         }
@@ -64,11 +64,7 @@ fn watch_uses_reported_merge_commit_checks_and_keeps_review_independent() {
         })))
     });
     let watches = workspace
-        .read_linked_pull_requests(
-            &ticket.reference,
-            GithubPullRequestRead::Refresh,
-            &connector,
-        )
+        .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Refresh, &adapter)
         .unwrap();
     let snapshot = serde_json::to_value(watches[0].observation.as_ref().unwrap()).unwrap();
     assert_eq!(snapshot["review"]["decision"], "approved");
@@ -120,7 +116,7 @@ fn http_github_evidence_is_watched_with_its_https_equivalent() {
     let link = &page.pull_requests[0];
     assert_eq!(link.evidence.len(), 2);
     assert!(link.evidence.iter().any(|item| item.value == http));
-    let connector = github("fixture", |request: &HttpRequest| {
+    let adapter = github("fixture", |request: &HttpRequest| {
         if request.url == "https://api.github.com/user" {
             return Ok(json_response(json!({"login": "reader", "id": 41})));
         }
@@ -133,11 +129,7 @@ fn http_github_evidence_is_watched_with_its_https_equivalent() {
         Ok(pull_request_response(Value::Null))
     });
     let watches = workspace
-        .read_linked_pull_requests(
-            &ticket.reference,
-            GithubPullRequestRead::Refresh,
-            &connector,
-        )
+        .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Refresh, &adapter)
         .unwrap();
     assert_eq!(watches.len(), 1);
     assert_eq!(watches[0].key, link.key);
@@ -206,7 +198,7 @@ fn watch_replaces_merge_checks_and_reruns_and_requires_a_complete_empty_read() {
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
     let ticket = linked_ticket(&mut workspace);
     let reads = AtomicUsize::new(0);
-    let connector = github("fixture", move |request: &HttpRequest| {
+    let adapter = github("fixture", move |request: &HttpRequest| {
         if request.url.ends_with("/user") {
             return Ok(json_response(json!({"login": "reader", "id": 41})));
         }
@@ -252,11 +244,7 @@ fn watch_replaces_merge_checks_and_reruns_and_requires_a_complete_empty_read() {
         (Unavailable, None),
     ] {
         let watches = workspace
-            .read_linked_pull_requests(
-                &ticket.reference,
-                GithubPullRequestRead::Refresh,
-                &connector,
-            )
+            .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Refresh, &adapter)
             .unwrap();
         let observation = watches[0].observation.as_ref().unwrap();
         let checks = observation.checks.as_ref().unwrap();
@@ -284,7 +272,7 @@ fn watch_reads_later_checks_from_the_selected_commit_rollup() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
     let ticket = linked_ticket(&mut workspace);
-    let connector = github("fixture", |request: &HttpRequest| {
+    let adapter = github("fixture", |request: &HttpRequest| {
         if request.url.ends_with("/user") {
             return Ok(json_response(json!({"login": "reader", "id": 41})));
         }
@@ -313,11 +301,7 @@ fn watch_reads_later_checks_from_the_selected_commit_rollup() {
     });
 
     let watches = workspace
-        .read_linked_pull_requests(
-            &ticket.reference,
-            GithubPullRequestRead::Refresh,
-            &connector,
-        )
+        .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Refresh, &adapter)
         .unwrap();
     let checks = watches[0]
         .observation
@@ -396,7 +380,7 @@ fn a_rerun_supersedes_its_old_failure_without_hiding_same_named_checks() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
     let ticket = linked_ticket(&mut workspace);
-    let connector = github("fixture", |request: &HttpRequest| {
+    let adapter = github("fixture", |request: &HttpRequest| {
         if request.url.ends_with("/user") {
             return Ok(json_response(json!({"login": "reader", "id": 41})));
         }
@@ -451,11 +435,7 @@ fn a_rerun_supersedes_its_old_failure_without_hiding_same_named_checks() {
         })))
     });
     let watches = workspace
-        .read_linked_pull_requests(
-            &ticket.reference,
-            GithubPullRequestRead::Refresh,
-            &connector,
-        )
+        .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Refresh, &adapter)
         .unwrap();
     let checks = watches[0]
         .observation
@@ -490,7 +470,7 @@ fn an_external_build_reference_does_not_supersede_distinct_checks() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("work.sqlite3")).unwrap();
     let ticket = linked_ticket(&mut workspace);
-    let connector = github("fixture", |request: &HttpRequest| {
+    let adapter = github("fixture", |request: &HttpRequest| {
         if request.url.ends_with("/user") {
             return Ok(json_response(json!({"login": "reader", "id": 41})));
         }
@@ -511,11 +491,7 @@ fn an_external_build_reference_does_not_supersede_distinct_checks() {
         })))
     });
     let watches = workspace
-        .read_linked_pull_requests(
-            &ticket.reference,
-            GithubPullRequestRead::Refresh,
-            &connector,
-        )
+        .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Refresh, &adapter)
         .unwrap();
     let checks = watches[0]
         .observation
@@ -645,16 +621,16 @@ impl HttpTransport for Offline {
     }
 }
 
-fn github(token: &'static str, transport: impl HttpTransport + 'static) -> GithubConnector {
-    GithubConnector::using_api(
+fn github(token: &'static str, transport: impl HttpTransport + 'static) -> GithubSource {
+    GithubSource::using_api(
         DEFAULT_API_URL.into(),
         Api::new(move |_, _, _| Ok(Secret::new(token)), transport),
     )
 }
 
-fn github_with_switching_active_credential(original: &'static str) -> GithubConnector {
+fn github_with_switching_active_credential(original: &'static str) -> GithubSource {
     let lookups = AtomicUsize::new(0);
-    GithubConnector::using_api(
+    GithubSource::using_api(
         DEFAULT_API_URL.into(),
         Api::new(
             move |_, pin, _| {
@@ -742,7 +718,7 @@ fn ticket_attention_counts_distinct_current_prs_with_one_credential_recheck() {
             })
         },
     );
-    let cached = GithubConnector::using_api(DEFAULT_API_URL.into(), api.clone());
+    let cached = GithubSource::using_api(DEFAULT_API_URL.into(), api.clone());
     let now = Utc::now();
     let scope = [
         first.reference.clone(),
@@ -1096,7 +1072,7 @@ fn moving_a_ticket_to_a_different_project_login_hides_an_in_flight_observation()
     );
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register_source(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api.clone(),
         )))
@@ -1109,7 +1085,7 @@ fn moving_a_ticket_to_a_different_project_login_hides_an_in_flight_observation()
         .read_linked_pull_requests(
             &ticket.reference,
             GithubPullRequestRead::Refresh,
-            &GithubConnector::using_api(DEFAULT_API_URL.into(), api),
+            &GithubSource::using_api(DEFAULT_API_URL.into(), api),
         )
         .unwrap();
     assert!(watches[0].observation.is_none());
@@ -1176,7 +1152,7 @@ fn scheduled_watches_use_the_foreground_interval_only_while_checks_are_active() 
         .with_timezone(&Utc);
     let elapsed = Arc::new(AtomicUsize::new(0));
     let refresher = refresher_with_elapsed_clock(started, &elapsed);
-    let connector = github("cadence", |request: &HttpRequest| {
+    let adapter = github("cadence", |request: &HttpRequest| {
         if request.url.ends_with("/user") {
             return Ok(json_response(json!({"login": "reader", "id": 41})));
         }
@@ -1206,13 +1182,13 @@ fn scheduled_watches_use_the_foreground_interval_only_while_checks_are_active() 
     for (seconds, visible, updated) in cases {
         elapsed.store(seconds, Ordering::Relaxed);
         assert_eq!(
-            refresher.tick(&workspace, visible, &connector).unwrap(),
+            refresher.tick(&workspace, visible, &adapter).unwrap(),
             updated,
             "at {seconds} seconds with foreground {visible:?}"
         );
     }
     let cached = workspace
-        .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Cached, &connector)
+        .read_linked_pull_requests(&ticket.reference, GithubPullRequestRead::Cached, &adapter)
         .unwrap();
     let observation = cached[0].observation.as_ref().unwrap();
     assert_eq!(observation.last_checked_at, started + TimeDelta::minutes(6));
@@ -1295,20 +1271,20 @@ fn a_manual_refresh_joins_the_scheduled_read_of_the_same_linked_pull_request() {
         let path = path.clone();
         std::thread::spawn(move || {
             let workspace = Workspace::open(path).unwrap();
-            let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api);
-            refresher.tick(&workspace, None, &connector).unwrap()
+            let adapter = GithubSource::using_api(DEFAULT_API_URL.into(), api);
+            refresher.tick(&workspace, None, &adapter).unwrap()
         })
     };
     started.recv_timeout(Duration::from_secs(5)).unwrap();
     let manual = std::thread::spawn(move || {
         let workspace = Workspace::open(path).unwrap();
-        let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api);
+        let adapter = GithubSource::using_api(DEFAULT_API_URL.into(), api);
         refresher
             .read_ticket(
                 &workspace,
                 &second.reference,
                 GithubPullRequestRead::Refresh,
-                &connector,
+                &adapter,
             )
             .unwrap()
     });
@@ -1342,7 +1318,7 @@ fn scheduled_watches_announce_a_shared_rate_limit_once() {
         let counted = limited_calls.clone();
         let account_calls = Arc::new(AtomicUsize::new(0));
         let accounts = Arc::clone(&account_calls);
-        let connector = github("scheduled-pause", move |request: &HttpRequest| {
+        let adapter = github("scheduled-pause", move |request: &HttpRequest| {
             if request.url.ends_with("/user") {
                 accounts.fetch_add(1, Ordering::Relaxed);
             }
@@ -1358,24 +1334,24 @@ fn scheduled_watches_announce_a_shared_rate_limit_once() {
         });
         let foreground = Some(ticket.reference.as_str());
         if warm {
-            assert!(refresher.tick(&workspace, foreground, &connector).unwrap());
+            assert!(refresher.tick(&workspace, foreground, &adapter).unwrap());
         }
         elapsed.store(300, Ordering::Relaxed);
         limit.store(true, Ordering::Relaxed);
-        assert!(refresher.tick(&workspace, foreground, &connector).unwrap());
+        assert!(refresher.tick(&workspace, foreground, &adapter).unwrap());
         let cached = refresher
             .read_ticket(
                 &workspace,
                 &ticket.reference,
                 GithubPullRequestRead::Cached,
-                &connector,
+                &adapter,
             )
             .unwrap()
             .remove(0);
         assert_shared_retry(&cached, started + TimeDelta::minutes(5), 30);
         assert_eq!(cached.observation.is_some(), warm);
         elapsed.store(305, Ordering::Relaxed);
-        assert!(!refresher.tick(&workspace, foreground, &connector).unwrap());
+        assert!(!refresher.tick(&workspace, foreground, &adapter).unwrap());
         let initial_account_calls = if warm { 2 } else { 1 };
         assert_eq!(
             account_calls.load(Ordering::Relaxed),
@@ -1388,7 +1364,7 @@ fn scheduled_watches_announce_a_shared_rate_limit_once() {
                 &workspace,
                 &ticket.reference,
                 GithubPullRequestRead::Refresh,
-                &connector,
+                &adapter,
             )
             .unwrap()
             .remove(0);
@@ -1463,9 +1439,9 @@ fn scheduled_watches_skip_verification_for_a_selected_graphql_primary_pause() {
             PrivatePullRequest.send(request, Duration::ZERO)
         },
     );
-    let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api.clone());
+    let adapter = GithubSource::using_api(DEFAULT_API_URL.into(), api.clone());
     let foreground = Some(ticket.reference.as_str());
-    assert!(refresher.tick(&workspace, foreground, &connector).unwrap());
+    assert!(refresher.tick(&workspace, foreground, &adapter).unwrap());
     // A different workflow spends this credential's GraphQL quota.
     assert!(matches!(
         api.request(
@@ -1481,14 +1457,14 @@ fn scheduled_watches_skip_verification_for_a_selected_graphql_primary_pause() {
     ));
 
     elapsed.store(5, Ordering::Relaxed);
-    assert!(refresher.tick(&workspace, foreground, &connector).unwrap());
-    assert!(!refresher.tick(&workspace, foreground, &connector).unwrap());
+    assert!(refresher.tick(&workspace, foreground, &adapter).unwrap());
+    assert!(!refresher.tick(&workspace, foreground, &adapter).unwrap());
     let paused = refresher
         .read_ticket(
             &workspace,
             &ticket.reference,
             GithubPullRequestRead::Cached,
-            &connector,
+            &adapter,
         )
         .unwrap()
         .remove(0);
@@ -1501,8 +1477,8 @@ fn scheduled_watches_skip_verification_for_a_selected_graphql_primary_pause() {
     assert!(!refresher.tick(&workspace, foreground, &cleared).unwrap());
 
     elapsed.store(300, Ordering::Relaxed);
-    assert!(refresher.tick(&workspace, foreground, &connector).unwrap());
-    assert!(!refresher.tick(&workspace, foreground, &connector).unwrap());
+    assert!(refresher.tick(&workspace, foreground, &adapter).unwrap());
+    assert!(!refresher.tick(&workspace, foreground, &adapter).unwrap());
     assert_eq!(
         calls.lock().unwrap().len(),
         3,
@@ -1526,7 +1502,7 @@ fn scheduled_watches_skip_verification_for_a_selected_graphql_primary_pause() {
         .unwrap();
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register_source(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -1535,8 +1511,8 @@ fn scheduled_watches_skip_verification_for_a_selected_graphql_primary_pause() {
         .set_github_project_login(&engine, &project.id, "github.com", Some("pinned"))
         .unwrap();
     let before_pinned_refresh = calls.lock().unwrap().len();
-    assert!(refresher.tick(&workspace, foreground, &connector).unwrap());
-    assert!(!refresher.tick(&workspace, foreground, &connector).unwrap());
+    assert!(refresher.tick(&workspace, foreground, &adapter).unwrap());
+    assert!(!refresher.tick(&workspace, foreground, &adapter).unwrap());
     assert_eq!(
         calls.lock().unwrap()[before_pinned_refresh..],
         [
@@ -1550,7 +1526,7 @@ fn scheduled_watches_skip_verification_for_a_selected_graphql_primary_pause() {
             &workspace,
             &ticket.reference,
             GithubPullRequestRead::Refresh,
-            &connector,
+            &adapter,
         )
         .unwrap();
     assert_eq!(
@@ -1594,7 +1570,7 @@ fn a_local_primary_pause_cannot_replace_an_in_flight_pull_request_read() {
             PrivatePullRequest.send(request, Duration::ZERO)
         },
     );
-    let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api.clone());
+    let adapter = GithubSource::using_api(DEFAULT_API_URL.into(), api.clone());
     let original = GithubPullRequestRefresher::new(Utc::now);
     let newer = GithubPullRequestRefresher::new(Utc::now);
     let (blocked, completed) = std::thread::scope(|scope| {
@@ -1604,7 +1580,7 @@ fn a_local_primary_pause_cannot_replace_an_in_flight_pull_request_read() {
                     &Workspace::open(&path).unwrap(),
                     &ticket.reference,
                     GithubPullRequestRead::Refresh,
-                    &connector,
+                    &adapter,
                 )
                 .unwrap()
                 .remove(0)
@@ -1622,7 +1598,7 @@ fn a_local_primary_pause_cannot_replace_an_in_flight_pull_request_read() {
             &workspace,
             &ticket.reference,
             GithubPullRequestRead::Refresh,
-            &connector,
+            &adapter,
         );
         release.send(()).unwrap();
         let completed = delayed.join().unwrap();
@@ -1709,10 +1685,10 @@ fn a_paused_or_failed_verification_returns_a_newer_pull_request_access_denial() 
                 })
             });
         let api = Api::new(move |_, _, _| Ok(Secret::new(token)), transport);
-        let paused = GithubConnector::using_api(DEFAULT_API_URL.into(), api.clone());
-        let read = |workspace: &Workspace, mode, connector: &GithubConnector| {
+        let paused = GithubSource::using_api(DEFAULT_API_URL.into(), api.clone());
+        let read = |workspace: &Workspace, mode, adapter: &GithubSource| {
             GithubPullRequestRefresher::new(Utc::now)
-                .read_ticket(workspace, &ticket.reference, mode, connector)
+                .read_ticket(workspace, &ticket.reference, mode, adapter)
                 .unwrap()
                 .remove(0)
         };
@@ -1825,7 +1801,7 @@ fn a_primary_pause_preserves_access_denials_for_unattempted_pull_requests() {
             }
             PrivatePullRequest.send(request, Duration::ZERO)
         });
-        let read = |mode, github: &GithubConnector| {
+        let read = |mode, github: &GithubSource| {
             refresher
                 .read_ticket(&workspace, &ticket.reference, mode, github)
                 .unwrap()
@@ -1909,7 +1885,7 @@ fn a_finished_ticket_revalidates_the_visible_credential_without_contacting_githu
         .unwrap();
     let switched = Arc::new(AtomicBool::new(false));
     let selected = Arc::clone(&switched);
-    let connector = GithubConnector::using_api(
+    let adapter = GithubSource::using_api(
         DEFAULT_API_URL.into(),
         Api::new(
             move |_, _, _| {
@@ -1925,7 +1901,7 @@ fn a_finished_ticket_revalidates_the_visible_credential_without_contacting_githu
     let refresher = GithubPullRequestRefresher::new(Utc::now);
     let tick = || {
         refresher
-            .tick(&workspace, Some(&ticket.reference), &connector)
+            .tick(&workspace, Some(&ticket.reference), &adapter)
             .unwrap()
     };
     let cached = || {
@@ -1934,7 +1910,7 @@ fn a_finished_ticket_revalidates_the_visible_credential_without_contacting_githu
                 &workspace,
                 &ticket.reference,
                 GithubPullRequestRead::Cached,
-                &connector,
+                &adapter,
             )
             .unwrap()
             .remove(0)
@@ -2073,7 +2049,7 @@ fn a_shared_rate_limit_visible_on_cache_reads_does_not_survive_restart() {
         let limited = limit.clone();
         let calls = Arc::new(AtomicUsize::new(0));
         let counted = calls.clone();
-        let connector = GithubConnector::using_api(
+        let adapter = GithubSource::using_api(
             DEFAULT_API_URL.into(),
             Api::new(
                 move |_, _, _| {
@@ -2105,30 +2081,30 @@ fn a_shared_rate_limit_visible_on_cache_reads_does_not_survive_restart() {
                 },
             ),
         );
-        let read = |refresher: &GithubPullRequestRefresher, mode, github: &GithubConnector| {
+        let read = |refresher: &GithubPullRequestRefresher, mode, github: &GithubSource| {
             refresher
                 .read_ticket(&workspace, &ticket.reference, mode, github)
                 .unwrap()
                 .remove(0)
         };
-        let warm = read(&refresher, GithubPullRequestRead::Refresh, &connector);
+        let warm = read(&refresher, GithubPullRequestRead::Refresh, &adapter);
         assert!(warm.observation.is_some());
         limit.store(true, Ordering::Relaxed);
-        let limited = read(&refresher, GithubPullRequestRead::Refresh, &connector);
+        let limited = read(&refresher, GithubPullRequestRead::Refresh, &adapter);
         assert_shared_retry(&limited, now, 30);
         assert_eq!(limited.observation, warm.observation);
         let before_cache_read = calls.load(Ordering::Relaxed);
         // Advance during the final credential recheck, after the sidecar read.
         lookups_until_advance.store(2, Ordering::Relaxed);
-        let reread = read(&refresher, GithubPullRequestRead::Cached, &connector);
+        let reread = read(&refresher, GithubPullRequestRead::Cached, &adapter);
         let presented_at = now + TimeDelta::minutes(1);
         assert_shared_retry(&reread, presented_at, 30);
         assert_eq!(reread.observation, warm.observation);
         assert_eq!(reread.attempt_order, warm.attempt_order);
-        assert!(refresher.tick(&workspace, None, &connector).unwrap());
-        assert!(!refresher.tick(&workspace, None, &connector).unwrap());
+        assert!(refresher.tick(&workspace, None, &adapter).unwrap());
+        assert!(!refresher.tick(&workspace, None, &adapter).unwrap());
         other.store(true, Ordering::Relaxed);
-        let other_cached = read(&refresher, GithubPullRequestRead::Cached, &connector);
+        let other_cached = read(&refresher, GithubPullRequestRead::Cached, &adapter);
         assert_shared_retry(&other_cached, presented_at, 30);
         assert!(other_cached.observation.is_none());
         assert_eq!(calls.load(Ordering::Relaxed), before_cache_read);
@@ -2169,7 +2145,7 @@ fn cached_watches_use_the_selected_credentials_primary_rate_limit() {
         let ticket = linked_ticket(&mut workspace);
         let now = DateTime::from_timestamp_micros(Utc::now().timestamp_micros()).unwrap();
         let refresher = GithubPullRequestRefresher::new(move || now);
-        let read = |mode, github: &GithubConnector| {
+        let read = |mode, github: &GithubSource| {
             refresher
                 .read_ticket(&workspace, &ticket.reference, mode, github)
                 .unwrap()
@@ -2238,8 +2214,8 @@ fn cached_watches_use_the_selected_credentials_primary_rate_limit() {
             ),
             Err(RequestError::CombinedRateLimit { .. })
         ));
-        let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api);
-        let selected = read(GithubPullRequestRead::Cached, &connector);
+        let adapter = GithubSource::using_api(DEFAULT_API_URL.into(), api);
+        let selected = read(GithubPullRequestRead::Cached, &adapter);
         let Some(GithubPullRequestProblem::RateLimited {
             retry_at: Some(retry),
         }) = selected.problem
@@ -2252,7 +2228,7 @@ fn cached_watches_use_the_selected_credentials_primary_rate_limit() {
         assert_eq!(selected.attempt_order, stored.attempt_order);
 
         switched.store(true, Ordering::Relaxed);
-        let other = read(GithubPullRequestRead::Cached, &connector);
+        let other = read(GithubPullRequestRead::Cached, &adapter);
         assert_shared_retry(&other, now, 30);
         assert!(other.observation.is_none());
         assert_eq!(calls.load(Ordering::Relaxed), 1);
@@ -2292,9 +2268,9 @@ fn a_new_revision_is_pending_before_later_pages_and_stays_pending_during_backoff
             Ok(pull_request_response(Value::Null))
         })
     };
-    let read = |workspace: &Workspace, mode, connector: &GithubConnector| {
+    let read = |workspace: &Workspace, mode, adapter: &GithubSource| {
         refresher
-            .read_ticket(workspace, &ticket.reference, mode, connector)
+            .read_ticket(workspace, &ticket.reference, mode, adapter)
             .unwrap()
             .remove(0)
     };
@@ -2435,7 +2411,7 @@ fn a_closed_pull_request_on_a_finished_ticket_can_be_rediscovered_without_worksp
     let elapsed = Arc::new(AtomicUsize::new(0));
     let refresher = refresher_with_elapsed_clock(started, &elapsed);
     let calls = AtomicUsize::new(0);
-    let connector = github("terminal-fixture", move |request: &HttpRequest| {
+    let adapter = github("terminal-fixture", move |request: &HttpRequest| {
         if request.url.ends_with("/user") {
             return Ok(json_response(json!({"login": "reader", "id": 41})));
         }
@@ -2451,7 +2427,7 @@ fn a_closed_pull_request_on_a_finished_ticket_can_be_rediscovered_without_worksp
     });
     let read = |mode, workspace: &Workspace| {
         refresher
-            .read_ticket(workspace, &ticket.reference, mode, &connector)
+            .read_ticket(workspace, &ticket.reference, mode, &adapter)
             .unwrap()
             .remove(0)
             .observation
@@ -2459,7 +2435,7 @@ fn a_closed_pull_request_on_a_finished_ticket_can_be_rediscovered_without_worksp
             .state
     };
 
-    assert!(refresher.tick(&workspace, None, &connector).unwrap());
+    assert!(refresher.tick(&workspace, None, &adapter).unwrap());
     assert_eq!(
         read(GithubPullRequestRead::Cached, &workspace),
         GithubPullRequestState::Closed
@@ -2467,7 +2443,7 @@ fn a_closed_pull_request_on_a_finished_ticket_can_be_rediscovered_without_worksp
     elapsed.store(300, Ordering::Relaxed);
     assert!(
         !refresher
-            .tick(&workspace, Some(&ticket.reference), &connector)
+            .tick(&workspace, Some(&ticket.reference), &adapter)
             .unwrap()
     );
 
@@ -2488,7 +2464,7 @@ fn a_closed_pull_request_on_a_finished_ticket_can_be_rediscovered_without_worksp
     elapsed.store(600, Ordering::Relaxed);
     assert!(
         !refresher
-            .tick(&workspace, Some(&ticket.reference), &connector)
+            .tick(&workspace, Some(&ticket.reference), &adapter)
             .unwrap()
     );
     assert_eq!(workspace.change_token().unwrap(), change_token);
@@ -2576,9 +2552,9 @@ fn a_warm_watch_retries_when_credential_verification_can_resume() {
             ..Default::default()
         })
     });
-    let read = |mode, connector| {
+    let read = |mode, adapter| {
         refresher
-            .read_ticket(&workspace, &ticket.reference, mode, connector)
+            .read_ticket(&workspace, &ticket.reference, mode, adapter)
             .unwrap()
             .remove(0)
     };
@@ -2681,9 +2657,9 @@ fn a_later_revocation_hides_cached_observations_after_the_clock_moves_back() {
             ..Default::default()
         })
     });
-    let read = |time, mode, connector| {
+    let read = |time, mode, adapter| {
         GithubPullRequestRefresher::new(move || time)
-            .read_ticket(&workspace, &ticket.reference, mode, connector)
+            .read_ticket(&workspace, &ticket.reference, mode, adapter)
             .unwrap()
             .remove(0)
     };
@@ -2760,9 +2736,9 @@ fn a_delayed_401_returns_the_newer_verified_observation() {
     let old = github("delayed-pr-401", transport);
     let new = github("delayed-pr-401", PrivatePullRequest);
     let start = Utc::now();
-    let read = |time, workspace: &Workspace, mode, connector| {
+    let read = |time, workspace: &Workspace, mode, adapter| {
         GithubPullRequestRefresher::new(move || time)
-            .read_ticket(workspace, &ticket.reference, mode, connector)
+            .read_ticket(workspace, &ticket.reference, mode, adapter)
             .unwrap()
             .remove(0)
     };
@@ -2829,7 +2805,7 @@ fn newer_verification_supersedes_an_older_401_even_when_the_pr_read_is_paused() 
                     ..Default::default()
                 })
             });
-        let new = GithubConnector::using_api(
+        let new = GithubSource::using_api(
             DEFAULT_API_URL.into(),
             Api::new(
                 |_, login, _| Ok(Secret::new(login.unwrap_or("verification-order"))),
@@ -2847,9 +2823,9 @@ fn newer_verification_supersedes_an_older_401_even_when_the_pr_read_is_paused() 
         );
 
         let time = Utc::now();
-        let read = |workspace: &Workspace, mode, connector| {
+        let read = |workspace: &Workspace, mode, adapter| {
             GithubPullRequestRefresher::new(move || time)
-                .read_ticket(workspace, &ticket.reference, mode, connector)
+                .read_ticket(workspace, &ticket.reference, mode, adapter)
                 .unwrap()
                 .remove(0)
         };
@@ -2957,9 +2933,9 @@ fn an_in_flight_read_cannot_restore_a_revoked_observation() {
         });
         let online = github("revoking-pr-read", PrivatePullRequest);
         let time = Utc::now();
-        let read = |workspace: &Workspace, reference: &str, mode, connector| {
+        let read = |workspace: &Workspace, reference: &str, mode, adapter| {
             GithubPullRequestRefresher::new(move || time)
-                .read_ticket(workspace, reference, mode, connector)
+                .read_ticket(workspace, reference, mode, adapter)
                 .unwrap()
                 .remove(0)
         };

@@ -153,7 +153,7 @@ impl Workspace {
         {
             let scoped = source.bind(engine);
             if source.verify_effective_site(&scoped).is_ok()
-                && scoped.issue_site(github::PROVIDER)? == Some(host.as_str())
+                && scoped.issue_site(github::PROVIDER)?.as_deref() == Some(host.as_str())
             {
                 candidates.push(source);
             }
@@ -508,6 +508,7 @@ fn hold_transfers_from_inactive_origins(
     received_at: &dyn Fn() -> Option<String>,
 ) -> Result<HashSet<String>, Error> {
     let mut held = HashSet::new();
+    let router = super::SourceRouter::new(sources);
     for origin in tracked
         .iter()
         .filter(|ticket| ticket.provider == github::PROVIDER)
@@ -515,8 +516,8 @@ fn hold_transfers_from_inactive_origins(
         let Some(destinations) = rechecks.get(&origin.external_id) else {
             continue;
         };
-        if origin
-            .connection(sources)
+        if router
+            .connection(origin)
             .is_some_and(|source| jobs.iter().any(|job| job.saved.id == source.saved.id))
         {
             continue;
@@ -601,7 +602,7 @@ pub(super) fn apply_transfer(
             reference: Some(ticket.reference.clone()),
             conversation_of: None,
             provider: ticket.provider.clone(),
-            failure: failure_of(&SourceError::Protocol(message)),
+            failure: failure_of(&SourceError::Protocol(message)).into(),
         });
     };
     let [ticket] = claimed else {
@@ -968,7 +969,7 @@ pub(super) fn hold_unverified_identity(
         }
     }
     if !failures.iter().any(|found| {
-        found.reference.as_deref() == Some(&reference) && found.failure.message == message
+        found.reference.as_deref() == Some(&reference) && found.failure.stable.message == message
     }) {
         failures.push(Found {
             provider: issue.reference.identity.provider.clone(),
@@ -978,7 +979,8 @@ pub(super) fn hold_unverified_identity(
             failure: SourceFailure {
                 code: "github_host_unverified".into(),
                 message,
-            },
+            }
+            .into(),
         });
     }
     Ok(true)

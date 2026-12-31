@@ -240,6 +240,8 @@ pub struct WorkspaceSession {
     resolved: PathBuf,
     state: Mutex<State>,
     changed: Condvar,
+    #[cfg(feature = "test-connector-keys")]
+    test_keys: Option<crate::keys::Keys>,
 }
 
 /// The sessions of this process, one per Workspace file.
@@ -271,8 +273,26 @@ impl WorkspaceSession {
             resolved: resolved.clone(),
             state: Mutex::default(),
             changed: Condvar::new(),
+            #[cfg(feature = "test-connector-keys")]
+            test_keys: None,
         });
         sessions.insert(resolved, Arc::downgrade(&session));
+        Self::watch(Arc::downgrade(&session));
+        Ok(session)
+    }
+
+    /// An isolated test session. Reads, writes and connector setup never touch
+    /// the operating system keychain when this session opens the fixture file.
+    #[cfg(feature = "test-connector-keys")]
+    pub fn for_file_with_memory_keys(path: impl AsRef<Path>) -> Result<Arc<Self>, Error> {
+        let path = path.as_ref().to_owned();
+        let session = Arc::new(Self {
+            resolved: path.canonicalize()?,
+            path,
+            state: Mutex::default(),
+            changed: Condvar::new(),
+            test_keys: Some(crate::keys::Keys::memory()),
+        });
         Self::watch(Arc::downgrade(&session));
         Ok(session)
     }
@@ -329,6 +349,8 @@ impl WorkspaceSession {
                 exclusive: false,
             }),
             changed: Condvar::new(),
+            #[cfg(feature = "test-connector-keys")]
+            test_keys: None,
         });
         sessions.insert(resolved, Arc::downgrade(&session));
         drop(sessions);
@@ -444,7 +466,22 @@ impl WorkspaceSession {
     }
 
     fn open(&self) -> Result<Warm, Error> {
+        #[cfg(not(feature = "test-connector-keys"))]
         let workspace = Workspace::open_existing(&self.path)?;
+        #[cfg(feature = "test-connector-keys")]
+        let workspace = if let Some(keys) = &self.test_keys {
+            let guard = crate::MigrationGuard::from_environment();
+            Workspace::open_within(
+                &self.path,
+                crate::OpenOptions {
+                    create: false,
+                    keys: keys.clone(),
+                    ..crate::OpenOptions::new(&guard)
+                },
+            )?
+        } else {
+            Workspace::open_existing(&self.path)?
+        };
         Self::prepare_warm(&self.path, workspace)
     }
 

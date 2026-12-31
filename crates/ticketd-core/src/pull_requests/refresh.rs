@@ -20,7 +20,7 @@ use crate::{
     Error, Status, Workspace, embedded_attachments, relationships,
     source::{
         SourceError,
-        github::{GithubConnector, RequestError},
+        github::{GithubSource, RequestError},
     },
 };
 
@@ -79,7 +79,7 @@ struct IdleSchedule {
 
 struct Scope<'a> {
     cache: cache::AccountRef<'a>,
-    github: &'a GithubConnector,
+    github: &'a GithubSource,
     fingerprint: Fingerprint,
     pin: Option<&'a str>,
     on_progress: &'a dyn Fn(),
@@ -150,7 +150,7 @@ impl GithubPullRequestRefresher {
         &self,
         workspace: &Workspace,
         foreground: Option<&str>,
-        github: &GithubConnector,
+        github: &GithubSource,
     ) -> Result<bool, Error> {
         self.tick_with_progress(workspace, foreground, github, &|| {})
     }
@@ -159,7 +159,7 @@ impl GithubPullRequestRefresher {
         &self,
         workspace: &Workspace,
         foreground: Option<&str>,
-        github: &GithubConnector,
+        github: &GithubSource,
         on_progress: &dyn Fn(),
     ) -> Result<bool, Error> {
         let groups = scheduled_links(workspace, foreground)?;
@@ -183,7 +183,7 @@ impl GithubPullRequestRefresher {
         &self,
         open: &impl Fn() -> Result<W, Error>,
         foreground: Option<&str>,
-        github: &GithubConnector,
+        github: &GithubSource,
         on_progress: &dyn Fn(),
     ) -> Result<bool, Error>
     where
@@ -225,7 +225,7 @@ impl GithubPullRequestRefresher {
         workspace_id: String,
         cache_path: PathBuf,
         foreground: Option<&str>,
-        github: &GithubConnector,
+        github: &GithubSource,
         on_progress: &dyn Fn(),
         open_cache: &dyn Fn() -> Result<rusqlite::Connection, Error>,
     ) -> Result<bool, Error> {
@@ -240,7 +240,7 @@ impl GithubPullRequestRefresher {
         struct ResolvedGroup {
             login: Option<String>,
             candidates: BTreeMap<GithubPullRequest, bool>,
-            credential: Option<(GithubConnector, Fingerprint)>,
+            credential: Option<(GithubSource, Fingerprint)>,
         }
         let resolved: Vec<ResolvedGroup> = if groups.len() <= 1 {
             groups
@@ -337,7 +337,7 @@ impl GithubPullRequestRefresher {
 
         struct PinRefreshJob {
             login: Option<String>,
-            scoped: GithubConnector,
+            scoped: GithubSource,
             watches: Vec<(GithubPullRequest, CachedWatch)>,
         }
         let mut main_cache: Option<rusqlite::Connection> = None;
@@ -664,7 +664,7 @@ impl GithubPullRequestRefresher {
             .is_none_or(|next| *next <= now + REQUEST_SPACING * (BURST - requests))
     }
 
-    fn with_budget(&self, github: GithubConnector, fingerprint: Fingerprint) -> GithubConnector {
+    fn with_budget(&self, github: GithubSource, fingerprint: Fingerprint) -> GithubSource {
         let clock = Arc::clone(&self.budget_clock);
         let budgets = Arc::clone(&self.budgets);
         github.with_pull_request_budget(move |stop| {
@@ -757,7 +757,7 @@ impl GithubPullRequestRefresher {
         workspace: &Workspace,
         reference: &str,
         read: GithubPullRequestRead,
-        github: &GithubConnector,
+        github: &GithubSource,
     ) -> Result<Vec<GithubPullRequestWatch>, Error> {
         self.read_ticket_with_progress(workspace, reference, read, github, &|| {})
     }
@@ -767,7 +767,7 @@ impl GithubPullRequestRefresher {
         open: &impl Fn() -> Result<W, Error>,
         reference: &str,
         read: GithubPullRequestRead,
-        github: &GithubConnector,
+        github: &GithubSource,
         on_progress: &dyn Fn(),
     ) -> Result<Vec<GithubPullRequestWatch>, Error>
     where
@@ -896,7 +896,7 @@ impl GithubPullRequestRefresher {
         workspace: &Workspace,
         reference: &str,
         read: GithubPullRequestRead,
-        github: &GithubConnector,
+        github: &GithubSource,
         on_progress: &dyn Fn(),
     ) -> Result<Vec<GithubPullRequestWatch>, Error> {
         let ticket = workspace.read(|_| {
@@ -1252,7 +1252,7 @@ fn present_watches_detached<W>(
     open: &impl Fn() -> Result<W, Error>,
     ticket_id: &str,
     pin: Option<&str>,
-    github: &GithubConnector,
+    github: &GithubSource,
     fingerprint: [u8; 32],
     clock: &dyn Fn() -> DateTime<Utc>,
     watches: impl IntoIterator<Item = (GithubPullRequest, CachedWatch)>,
@@ -1305,7 +1305,7 @@ impl Workspace {
         GithubPullRequestRefresher::shared().tick_detached(
             &open,
             foreground,
-            &GithubConnector::for_pull_requests(),
+            &GithubSource::for_pull_requests(),
             &on_progress,
         )
     }
@@ -1325,7 +1325,7 @@ impl Workspace {
             &open,
             reference,
             read,
-            &GithubConnector::for_pull_requests(),
+            &GithubSource::for_pull_requests(),
             &on_progress,
         )
     }

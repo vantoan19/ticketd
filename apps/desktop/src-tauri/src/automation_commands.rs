@@ -4,8 +4,8 @@ use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use ticketd_core::{
     Automation, AutomationAgent, AutomationAgentSettings, AutomationDefinition, AutomationExample,
-    AutomationRun, AutomationRunScope, AutomationRunSummary, AutomationStepStatus,
-    DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE,
+    AutomationRun, AutomationRunAgain, AutomationRunScope, AutomationRunSummary,
+    AutomationStepStatus, DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE,
 };
 
 use crate::automation_runner::AutomationRunner;
@@ -72,6 +72,45 @@ pub fn automation_agent_update(
     open_workspace()
         .and_then(|mut workspace| workspace.update_automation_agent(&id, settings))
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn automation_agent_connectors(
+    broker: State<'_, std::sync::Arc<ticketd_connectors::reads::ReadBroker>>,
+    id: String,
+) -> Result<Vec<ticketd_connectors::reads::AutomationConnector>, crate::BridgeFailure> {
+    broker.automation_connectors(&id).map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn automation_agent_choose_connector(
+    broker: State<'_, std::sync::Arc<ticketd_connectors::reads::ReadBroker>>,
+    id: String,
+    connector: String,
+    tool: Option<ticketd_core::connector_calls::ConnectorToolKey>,
+    remove_tool: Option<String>,
+    enabled: bool,
+    here_only: Option<bool>,
+) -> Result<Vec<ticketd_connectors::reads::AutomationConnector>, crate::BridgeFailure> {
+    if let Some(remove_tool) = remove_tool {
+        if enabled || here_only.unwrap_or_default() || tool.is_some() {
+            return Err(crate::BridgeFailure::rejected(
+                "The connector tool selection is invalid.",
+            ));
+        }
+        return broker
+            .remove_automation_connector_tool(&id, &connector, &remove_tool)
+            .map_err(Into::into);
+    }
+    broker
+        .choose_automation_connector(
+            &id,
+            &connector,
+            tool,
+            enabled,
+            here_only.unwrap_or_default(),
+        )
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -293,17 +332,24 @@ pub async fn automation_run_stop(
 #[tauri::command]
 pub fn automation_run_again(
     id: String,
+    request_id: uuid::Uuid,
+    reviewed: Option<Vec<ticketd_core::connector_calls::AutomationConnectorEffect>>,
     must_need_you: Option<bool>,
-) -> Result<AutomationRun, String> {
+) -> Result<AutomationRunAgain, crate::BridgeFailure> {
     open_workspace()
         .and_then(|mut workspace| {
+            let reviewed = reviewed.as_deref().unwrap_or(&[]);
             if must_need_you.unwrap_or(false) {
-                workspace.run_automation_again_if_waiting(&id)
+                workspace.run_automation_again_with_receipt_if_waiting(
+                    &id,
+                    reviewed,
+                    Some(request_id),
+                )
             } else {
-                workspace.run_automation_again(&id)
+                workspace.run_automation_again_with_receipt(&id, reviewed, Some(request_id))
             }
         })
-        .map_err(|error| error.to_string())
+        .map_err(Into::into)
 }
 
 /// "Run now": queues a run of an Automation that is run by hand. The runner starts
@@ -398,6 +444,8 @@ command_family![
     automation_agent_create: blocking,
     automation_agent_update: blocking,
     automation_agent_delete: blocking,
+    automation_agent_connectors: blocking,
+    automation_agent_choose_connector: blocking,
     automation_list: blocking,
     automation_create: blocking,
     automation_create_example: blocking,

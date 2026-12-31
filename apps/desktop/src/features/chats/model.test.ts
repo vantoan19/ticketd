@@ -2140,3 +2140,73 @@ test("finished turn exposes summaryLabel and summarySpan without failed-step cou
     "stretch",
   ]);
 });
+
+test("a saved connector result still belongs to its original reply when it finishes later", () => {
+  const connectorResult = {
+    kind: "run" as const,
+    target: "Fixture issue",
+    ticketd: [
+      {
+        verb: "change" as const,
+        words: [{ text: "a fixture issue" }],
+        connector: "linear",
+        receipt: {
+          summary: {
+            connector: "linear",
+            target: "Fixture issue",
+            outcome: "made" as const,
+            link: null,
+            why: null,
+          },
+          approved_input: null,
+          allowed_at: null,
+        },
+      },
+    ],
+  };
+  const parts = turns(
+    [
+      {
+        id: "a1",
+        at,
+        kind: "response",
+        text: "First reply",
+        turn_id: "t1",
+        state: "complete",
+      },
+      {
+        id: "u2",
+        at,
+        kind: "user",
+        text: "Another request",
+        delivery: "delivered",
+      },
+      {
+        id: "a2",
+        at,
+        kind: "response",
+        text: "Second reply",
+        turn_id: "t2",
+        state: "complete",
+      },
+      {
+        id: "connector",
+        at,
+        kind: "steps",
+        turn_id: "t1",
+        steps: [connectorResult],
+      },
+    ],
+    { activity: "idle", problem: null },
+  );
+
+  expect(parts.filter((part) => part.kind === "turn")).toMatchObject([
+    {
+      turn: {
+        final: { text: "First reply" },
+        rows: [{ step: connectorResult }],
+      },
+    },
+    { turn: { final: { text: "Second reply" }, rows: [] } },
+  ]);
+});

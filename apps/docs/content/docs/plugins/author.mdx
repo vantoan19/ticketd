@@ -1,0 +1,135 @@
+---
+title: Write a Plugin
+description: Build a local MCP Plugin that offers one agent tool and imports a board as tickets.
+---
+
+Build a Plugin in an empty folder, pack it into one file you can share, then run it in ticketd. This example uses Node.js 22 and its standard library. It has one agent tool and a Ticket source with a synthetic issue. It sends no network requests and needs no account or key.
+
+## 1. Create the folder
+
+Create a folder named `sample-board`. Put these three files directly inside it:
+
+- [plugin.json](/examples/plugins/sample-board/plugin.json) identifies the Plugin. Use a different permanent name when you make your own.
+- [mcp.json](/examples/plugins/sample-board/mcp.json) runs `node server.mjs` from the folder. It declares one read tool and names the kind of place the Ticket source imports from.
+- [server.mjs](/examples/plugins/sample-board/server.mjs) implements that tool and four read tools for the Ticket source.
+
+```text
+sample-board/
+  plugin.json
+  mcp.json
+  server.mjs
+```
+
+### Minimal plugin.json
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "sample-board"
+}
+```
+
+The schema and permanent name are required. `version`, `displayName`,
+`description` and `author` are optional. The downloadable file includes them
+so the review can identify the Plugin and its publisher.
+
+### Minimal mcp.json
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "board": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["server.mjs"],
+      "extensions": {
+        "dev.ticketd": {
+          "tools": { "sample_board_summary": { "kind": "read" } },
+          "tickets": { "place": "Board" }
+        }
+      }
+    }
+  }
+}
+```
+
+`"type": "stdio"` tells ticketd to start the program and speak MCP through its
+standard input and output. The schema and server map are required. An Agent
+Plugins client can use the transport without the ticketd-specific extension.
+
+To point ticketd at a service's hosted MCP endpoint instead, use HTTPS and the `streamable-http` transport. See the two-file [Sentry example](/docs/plugins/sentry). Use `stdio` if you need your own program or a Ticket source. An existing Contract 2 extension uses the [ticket source extension format](https://github.com/vantoan19/ticketd/blob/main/docs/contracts/ticket-source-extensions.md).
+
+## 2. Pack and check the bundle
+
+From the parent directory, run these commands.
+
+```sh
+node --version
+ticketd plugin pack ./sample-board
+ticketd plugin check ./sample-board.ticketd-plugin
+```
+
+`pack` writes `sample-board.ticketd-plugin` in the current directory. The filename comes from the `name` in `plugin.json`. Share just this file. The recipient still needs Node.js 22 to run the example. For your own Plugin, [pack a clean folder](/docs/plugins/format#bundle-contents) and keep tokens and private settings out of it.
+
+Check that the report includes the `board` server, the command `node`, and Ticket source `sample-board`. Checking a bundle reads local files, even with the app closed. It cannot tell you whether the desktop can find Node or how the program answers.
+
+## 3. Add and connect
+
+Open the bundle in ticketd or run the following command to open the desktop review.
+
+```sh
+ticketd plugin add ./sample-board.ticketd-plugin
+```
+
+Review the command and tools, then choose **Add plugin**. Select **Connect…** for Sample Board and confirm the connection. This starts the program and checks its live tools. For a custom program that needs a key, declare a secret field in `mcp.json` and read its environment variable in the program. See [sign-in fields](/docs/plugins/format#sign-in-fields).
+
+## 4. Call the tool and import the issue
+
+In a ticketd Chat, ask the agent to run:
+
+```sh
+ticketd connector tools sample_board_summary
+ticketd connector call NAME_FROM_TOOLS sample_board_summary
+```
+
+Use the Connector name from the discovery response. The summary should report the Documentation board with one open issue, `DOC-7`.
+
+In **Settings › Ticket sources**, open the Sample Board source, choose **Documentation**, and choose **Add connection**. Refresh the connection. A ticket named **Write the release notes** should appear, with `DOC-7` as its source reference. The Connector serves the agent tool. Ticket source discovery and refresh run in a separate process.
+
+## Check an installed Plugin
+
+From a person's terminal with the app open, pass the name from `plugin.json`:
+
+```sh
+ticketd plugin check sample-board
+```
+
+The live report shows `passed`, `skipped` or `fix` for each finding. The check reads the live tool catalog and samples read tools that accept an empty input object. For a Ticket source it checks the account, chooses a visible place, samples its first page and reads one issue. If supported, it also tries comments. Use a sample board with an issue on its first page so the check can exercise both list and lookup. It never calls publication or any other write. An explicit folder path naming the approved copy or original folder also selects the live check.
+
+## Share an update
+
+Edit the title in `server.mjs` and advance the issue's `updated` timestamp. Keep its permanent ID and the Plugin's `name`. Pack the edited folder into a new file. Use `--output` to choose a different filename because `pack` never overwrites a file.
+
+```sh
+ticketd plugin pack ./sample-board --output sample-board-v2.ticketd-plugin
+ticketd plugin check ./sample-board-v2.ticketd-plugin
+ticketd plugin add ./sample-board-v2.ticketd-plugin
+```
+
+[Review the changes](/docs/plugins#review-an-update), approve the update and refresh the Ticket source to see the edited issue.
+
+## Develop from a folder
+
+For frequent edits, link a folder from the start. Select **Choose folder…** in **Settings › Plugins** or use the commands below in place of the bundle steps. A linked folder and a bundle cannot share an installed name.
+
+```sh
+ticketd plugin check ./sample-board
+ticketd plugin add ./sample-board
+```
+
+Approve the folder and connect as above. After editing the original, open **Settings › Plugins › Sample Board** and select **Review changes…**.
+
+Linked folders also offer **Development mode** in the Plugin's details. It runs the program from your original folder and uses new code without asking for each edit. Enable it only for a folder you control. Turn it off to return to normal approval. Approve the edited folder before continuing with the changed code.
+
+Use the [Plugin format reference](/docs/plugins/format) to replace the synthetic board with your service, add credentials or support publication.

@@ -1,5 +1,5 @@
 use super::super::{FieldIssue, SourceError};
-use super::redaction::Redactions;
+use crate::keys::Redactions;
 pub(super) use ticketd_source_sdk::wire::*;
 
 pub(super) trait RpcErrorExt {
@@ -12,7 +12,7 @@ impl RpcErrorExt for RpcError {
             && self.code == -32000
         {
             failure.message = secrets.text(&failure.message);
-            secrets.fields(&mut failure.fields);
+            super::redact_fields(secrets, &mut failure.fields);
             let error = into_source_error(failure);
             tracing::debug!(
                 source_id = source_id.unwrap_or_default(),

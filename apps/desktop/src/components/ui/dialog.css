@@ -98,6 +98,7 @@
 /* One inset for every dialog: 16px, a 16/24 title, fields as 32px recessed
    wells, a hairline above the footer. */
 .dialog-shell-header {
+  overflow-wrap: anywhere;
   padding: 16px 48px 0 16px;
 }
 .dialog-shell-header:only-child,

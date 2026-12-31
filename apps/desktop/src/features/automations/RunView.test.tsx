@@ -10,6 +10,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import userEvent from "@testing-library/user-event";
 import { AutomationsView } from "@/features/automations/AutomationsView";
 import type {
   Automation,
@@ -24,8 +26,10 @@ import {
 } from "@/features/chats/use-chats";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { deferred } from "@/lib/workspace-reads/test-support";
+import { TestReads } from "@/lib/workspace-reads/testing";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 window.ResizeObserver = class {
   observe() {}
   unobserve() {}
@@ -132,14 +136,41 @@ const reached = (
 let runs: AutomationRunDetail[] = [];
 let projects: unknown[] = [];
 let runReadFailure: string | undefined;
+const connectorEffects = [
+  {
+    id: "call-1",
+    connector: "notion",
+    tool: "notion-create-pages",
+    target: "“Confirm delivery”",
+    link: "https://notion.example/confirm-delivery",
+    confirmed: true,
+  },
+  {
+    id: "call-2",
+    connector: "linear",
+    tool: "create_comment",
+    target: "MOR-119",
+    link: null,
+    confirmed: false,
+  },
+];
+let reviewConnectorEffects = false;
+let loseConfirmation = false;
+let savedConfirmation: { id: unknown; run: AutomationRunDetail } | undefined;
 let nextRunRead: Promise<AutomationRunDetail> | undefined;
 beforeEach(() => {
   projects = [];
+  reviewConnectorEffects = false;
+  loseConfirmation = false;
+  savedConfirmation = undefined;
   runReadFailure = undefined;
   nextRunRead = undefined;
   vi.mocked(invoke).mockClear();
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    const { id } = (args ?? {}) as { id?: string };
+    const { id, requestId } = (args ?? {}) as {
+      id?: string;
+      requestId?: string;
+    };
     const found = runs.find((item) => item.id === id);
     switch (command) {
       case "automation_list":
@@ -150,6 +181,8 @@ beforeEach(() => {
         return projects;
       case "automation_agent_list":
         return [VERIFIER];
+      case "automation_agent_connectors":
+        return [];
       case "automation_run_list":
         return runs;
       case "automation_run_get": {
@@ -173,7 +206,21 @@ beforeEach(() => {
         );
         return null;
       case "automation_run_again": {
+        if (reviewConnectorEffects && !("reviewed" in (args ?? {}))) {
+          return { connector_effects: connectorEffects };
+        }
+        if (savedConfirmation && savedConfirmation.id === requestId) {
+          runReadFailure = undefined;
+          return savedConfirmation.run;
+        }
         const again = run({ id: "run-2", status: "queued", started_at: null });
+        if (loseConfirmation) {
+          loseConfirmation = false;
+          savedConfirmation = { id: requestId, run: again };
+          runs = [{ ...again, status: "completed" }, ...runs];
+          runReadFailure = "synthetic saved run read failure";
+          throw { code: "failed", message: "synthetic bridge diagnostic" };
+        }
         runs = [again, ...runs];
         return again;
       }
@@ -233,7 +280,7 @@ const page = (version: number) => (
 );
 /** Opens the Automation's newest run from its Runs list. */
 const openRun = async () => {
-  const view = render(page(0));
+  const view = render(page(0), { wrapper: TestReads });
   const rows = await screen.findByRole("list", { name: "Automations" });
   fireEvent.click(await within(rows).findByRole("button"));
   // The Automation's Steps/Runs control opens its history.
@@ -314,7 +361,137 @@ test("a run that needs attention opens on the canvas with each step's status and
   await waitFor(() =>
     expect(cards()[1]).toBe("Run agent: Verifier, step 1 of 2, Waiting"),
   );
-  expect(invoke).toHaveBeenCalledWith("automation_run_again", { id: "run-1" });
+  expect(invoke).toHaveBeenCalledWith("automation_run_again", {
+    id: "run-1",
+    requestId: expect.any(String),
+  });
+});
+
+test("a run whose agent failed opens that agent to change it", async () => {
+  runs = [
+    run({
+      status: "needs_attention",
+      ended_at: new Date().toISOString(),
+      steps: [
+        reached(
+          "verify",
+          "failed",
+          "Verifier tried to create an issue in Linear. This agent can only read Linear, so nothing was sent.",
+        ),
+      ],
+    }),
+  ];
+  await openRun();
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit agent" }));
+
+  const name = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "Name",
+  });
+  expect(name.value).toBe("Verifier");
+  expect(screen.queryByRole("application", { name: "Steps" })).toBeNull();
+});
+
+test("Run again lets the person review earlier changes and cancel before confirming", async () => {
+  reviewConnectorEffects = true;
+  runs = [
+    run({ status: "needs_attention", ended_at: new Date().toISOString() }),
+  ];
+  await openRun();
+
+  const user = userEvent.setup();
+  const opener = screen.getByRole("button", { name: "Run again" });
+  opener.focus();
+  await user.keyboard("{Enter}");
+  const review = await screen.findByRole("dialog", {
+    name: "Run “Verify on staging” again?",
+  });
+  const earlierRun = within(review).getByRole("region", {
+    name: "The earlier run",
+  });
+  expect(
+    within(earlierRun).getByText("1 change made · 1 not confirmed"),
+  ).toBeTruthy();
+  const [made, unconfirmed] = within(earlierRun).getAllByRole("listitem");
+  expect(made?.textContent).toContain("New page “Confirm delivery”");
+  expect(made?.textContent).toContain("Notion");
+  expect(unconfirmed?.textContent).toContain("Comment on MOR-119");
+  expect(unconfirmed?.textContent).toContain("Linear");
+  expect(unconfirmed?.textContent).toContain("Not confirmed");
+
+  const open = within(review).getByRole("button", {
+    name: "Open New page “Confirm delivery”",
+  });
+  expect(
+    within(review).queryByRole("button", { name: "Open Comment on MOR-119" }),
+  ).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(open));
+  vi.mocked(openUrl).mockResolvedValueOnce(undefined);
+  await user.keyboard("{Enter}");
+  expect(openUrl).toHaveBeenCalledWith(connectorEffects[0]?.link);
+  await user.tab();
+  expect(document.activeElement).toBe(
+    within(review).getByRole("button", { name: "Cancel" }),
+  );
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(runs).toHaveLength(1);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "automation_run_again"),
+  ).toEqual([
+    ["automation_run_again", { id: "run-1", requestId: expect.any(String) }],
+  ]);
+
+  await user.keyboard("{Enter}");
+  const reopened = await screen.findByRole("dialog", {
+    name: "Run “Verify on staging” again?",
+  });
+  const confirm = within(reopened).getByRole("button", { name: "Run again" });
+  await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
+  await user.tab();
+  await user.tab();
+  expect(document.activeElement).toBe(confirm);
+  await user.keyboard("{Enter}");
+  await waitFor(() =>
+    expect(runs.map(({ id }) => id)).toEqual(["run-2", "run-1"]),
+  );
+  expect(invoke).toHaveBeenCalledWith("automation_run_again", {
+    id: "run-1",
+    reviewed: connectorEffects,
+    requestId: expect.any(String),
+  });
+});
+
+test("a reviewed run replays its saved enqueue after the reply is lost", async () => {
+  reviewConnectorEffects = true;
+  loseConfirmation = true;
+  runs = [
+    run({ status: "needs_attention", ended_at: new Date().toISOString() }),
+  ];
+  await openRun();
+
+  fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+  const review = await screen.findByRole("dialog", {
+    name: "Run “Verify on staging” again?",
+  });
+  const confirm = within(review).getByRole("button", { name: "Run again" });
+  await waitFor(() => expect(confirm.hasAttribute("aria-busy")).toBe(false));
+  fireEvent.click(confirm);
+
+  const details = await within(review).findByRole("button", {
+    name: "Details",
+  });
+  expect(within(review).queryByText("synthetic bridge diagnostic")).toBeNull();
+  fireEvent.click(details);
+  expect(within(review).getByText("synthetic bridge diagnostic")).toBeTruthy();
+  expect(runs[0]?.status).toBe("completed");
+
+  fireEvent.click(confirm);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(runs.map(({ id }) => id)).toEqual(["run-2", "run-1"]);
 });
 
 test("a run that needs you can be dismissed from its own view", async () => {

@@ -2,7 +2,7 @@ import type { FailureCode } from "@/lib/api/bridge-failure";
 import type { GithubIntegration } from "@/lib/api/github";
 import { githubRepositoryHost, lastGithubRefresh } from "./github-repositories";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
-import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
+import type { SavedSource, SourceEntry, SourceStatus } from "@/lib/api/sources";
 import { relativeDateTime } from "@/lib/format";
 
 /** The core says these when the account itself is the problem. */
@@ -26,7 +26,7 @@ export function isExtensionLatched(code?: string): boolean {
 }
 
 export type SourceRowStatus =
-  "Connected" | "Not connected" | "Needs sign-in" | "Unavailable";
+  "Connected" | "Not connected" | "Needs sign-in" | "Unavailable" | "Stopped";
 
 export type SourceRow = {
   /** The Settings page id (`source-<id>` or `source-provider:<provider>`). */
@@ -56,18 +56,18 @@ export function withArticle(phrase: string): string {
   return `${/^[aeiou]/i.test(phrase) ? "An" : "A"} ${phrase}`;
 }
 
-/** GitHub signs in through the person's `gh` login, as long as its connector asks for no secret of its own. */
+/** GitHub signs in through the person's `gh` login, as long as its source asks for no secret of its own. */
 export function signsInWithGh(entry: SourceEntry): boolean {
-  const { provider, schema } = entry.connector;
+  const { provider, schema } = entry.source;
   return (
     provider === "github" &&
     !schema.fields.some(({ type }) => type === "secret")
   );
 }
 
-/** Who the source signs in as, in the person's words, from what the connector declares. */
+/** Who the source signs in as, in the person's words, from what the source declares. */
 export function signsInWith(entry: SourceEntry): string {
-  const { schema } = entry.connector;
+  const { schema } = entry.source;
   if (signsInWithGh(entry)) return "Your gh login";
   const secret = schema.fields.find((field) => field.type === "secret");
   if (!secret) return "No sign-in";
@@ -85,9 +85,9 @@ export function plural(noun: string, count: number): string {
   return /[^aeiou]y$/.test(noun) ? `${noun.slice(0, -1)}ies` : `${noun}s`;
 }
 
-/** What the saved configuration brings in, counted in the connector's own noun. */
+/** What the saved configuration brings in, counted in the source's own noun. */
 function bringsIn(entry: SourceEntry): string | null {
-  const target = entry.connector.presentation?.target;
+  const target = entry.source.presentation?.target;
   const config = entry.saved?.config;
   if (!target || !config) return null;
   const value = config[target.field];
@@ -109,6 +109,14 @@ function statusOf(
   if (health?.error && SIGNED_OUT.includes(health.error.code))
     return "Needs sign-in";
   return "Connected";
+}
+
+/** Local writes return saved settings without their new connection revision. */
+export function afterSourceWrite(
+  entry: SourceEntry,
+  saved: SavedSource,
+): SourceEntry {
+  return { ...entry, saved, connection_revision: undefined };
 }
 
 /** The Settings page id for a saved connection (`source-<id>`). */
@@ -152,12 +160,12 @@ export function sourceSettingsPageId(target: string): SettingsPageId {
  * provider ID can never collide with another provider's saved connection id.
  */
 export function sourcePageId(
-  entry: Pick<SourceEntry, "connector" | "saved">,
+  entry: Pick<SourceEntry, "source" | "saved">,
 ): SettingsPageId {
-  if (entry.connector.provider !== "github" && entry.saved) {
-    return sourceConnectionPageId(entry.saved.id ?? entry.connector.provider);
+  if (entry.source.provider !== "github" && entry.saved) {
+    return sourceConnectionPageId(entry.saved.id ?? entry.source.provider);
   }
-  return sourceProviderPageId(entry.connector.provider);
+  return sourceProviderPageId(entry.source.provider);
 }
 
 export function githubSourceRow(
@@ -213,23 +221,33 @@ export function sourceRows(
   health: readonly SourceStatus[],
   github: GithubIntegration | null,
   now = Date.now(),
+  pausedProgramConnections: readonly string[] = [],
 ): SourceRow[] {
   const rows: SourceRow[] = entries
-    .filter(({ connector }) => connector.provider !== "github")
+    .filter(({ source }) => source.provider !== "github")
     .map((entry) => {
-      const { saved, connector } = entry;
+      const { saved, source } = entry;
       const status = health.find((item) =>
         saved?.id
           ? item.connection_id === saved.id
-          : item.provider === connector.provider && !item.connection_id,
+          : item.provider === source.provider && !item.connection_id,
       );
       const brings = saved ? bringsIn(entry) : null;
       return {
         id: sourcePageId(entry),
-        name: saved?.name ?? connector.name,
-        origin: BUILT_IN.has(connector.provider) ? "Built in" : "Custom",
+        name: saved?.name ?? source.name,
+        origin: entry.plugin_name
+          ? `From ${entry.plugin_name}`
+          : BUILT_IN.has(source.provider)
+            ? "Built in"
+            : "Custom",
         development: entry.development === true,
-        status: statusOf(entry, status),
+        status:
+          !entry.unavailable &&
+          saved?.id &&
+          pausedProgramConnections.includes(saved.id)
+            ? "Stopped"
+            : statusOf(entry, status),
         signsInWith: signsInWith(entry),
         bringsIn: brings,
         refreshed:
@@ -241,10 +259,7 @@ export function sourceRows(
         entry,
       };
     });
-  if (
-    github ||
-    entries.some(({ connector }) => connector.provider === "github")
-  )
+  if (github || entries.some(({ source }) => source.provider === "github"))
     rows.unshift(githubSourceRow(github, now));
   return rows;
 }

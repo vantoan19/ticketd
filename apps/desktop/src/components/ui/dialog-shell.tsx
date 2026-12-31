@@ -59,9 +59,11 @@ export function DialogShell({
   description,
   size = "md",
   primaryLabel,
+  primaryRef,
   primaryIcon,
   primaryVariant = "default",
   cancelLabel = "Cancel",
+  cancelRef,
   blockedReason,
   blockedReasonId,
   onSubmit,
@@ -105,12 +107,16 @@ export function DialogShell({
    * review), so the footer holds only the dismissing button.
    */
   primaryLabel: string | null;
+  /** A multi-step flow can focus the next primary action without reopening. */
+  primaryRef?: RefObject<HTMLButtonElement | null>;
   /** Optional leading 14px icon for the primary commit button; Cancel stays text-only. */
   primaryIcon?: ReactNode;
   /** `destructive` when confirming stops or removes something. */
   primaryVariant?: "default" | "destructive";
   /** The dismissing button, when Cancel would mislead: Later, Close. */
   cancelLabel?: string;
+  /** A refreshed review can return to the same safe action without reopening. */
+  cancelRef?: RefObject<HTMLButtonElement | null>;
   /** Why the primary is unavailable ("Add a title to create."); null once valid. */
   blockedReason: string | null;
   /** ID for the footer message so a field can reference its validation text. */
@@ -160,8 +166,10 @@ export function DialogShell({
   const defaultReasonId = useId();
   const reasonId = blockedReasonId ?? defaultReasonId;
   const blocked = blockedReason !== null;
-  const primary = useRef<HTMLButtonElement>(null);
-  const dismiss = useRef<HTMLButtonElement>(null);
+  const internalPrimary = useRef<HTMLButtonElement>(null);
+  const primary = primaryRef ?? internalPrimary;
+  const internalDismiss = useRef<HTMLButtonElement>(null);
+  const dismiss = cancelRef ?? internalDismiss;
   const focus =
     initialFocus ?? (primaryVariant === "destructive" ? "cancel" : "first");
   const note = blockedReason ?? footerNote;

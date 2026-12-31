@@ -221,6 +221,9 @@ fn end_without_reacting(
             .query_map([run_id], |row| row.get(0))?
             .collect::<Result<Vec<String>, _>>()?
     };
+    if !chats.is_empty() {
+        crate::dispatch::before_authority_change(connection)?;
+    }
     if let StepFate::Fails(reason) = &ending.step {
         connection.execute(
             &format!("UPDATE automation_run_steps SET status = 'failed', reason = ?2, ended_at = {NOW} WHERE run_id = ?1 AND status = 'running'"),

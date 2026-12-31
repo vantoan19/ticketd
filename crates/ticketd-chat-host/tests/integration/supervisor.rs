@@ -30,12 +30,11 @@ use ticketd_chat_host::{
     SettingOption, SettingOutcome, StartSettings,
 };
 use ticketd_core::{
-    AgentChanges, AgentHarness, AutomationAgentSettings, AutomationAgentTools,
-    AutomationDefinition, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery,
-    ChatDeliveryDecision, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatMessage,
-    ChatQueueEdit, ChatRecord, ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState,
-    ChatTurn, ChatTurnState, Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace,
-    WorkspaceSession,
+    AgentChanges, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
+    CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision,
+    ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord,
+    ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState,
+    Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
 };
 use ticketd_test_support::chat::{
     FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
@@ -113,7 +112,7 @@ impl Fixture {
             .create_automation_agent(AutomationAgentSettings {
                 name: "Triage".into(),
                 tools: tools.clone(),
-                harness: AgentHarness::Codex,
+                harness: self.fake.harness().key.clone(),
                 model: None,
                 instructions: "Triage the ticket.".into(),
                 turn_limit: 2,
@@ -128,7 +127,7 @@ impl Fixture {
                 steps: vec![Step {
                     id: "triage".into(),
                     action: StepAction::RunAgent {
-                        agent_id: Some(agent.id),
+                        agent_id: Some(agent.id.clone()),
                         execution_folder: Some(folder.to_string_lossy().into_owned()),
                         on_failure: None,
                     },
@@ -143,6 +142,7 @@ impl Fixture {
         (
             step.chat_id,
             Unattended {
+                agent: Some(agent.id),
                 run_id: run.id,
                 model: None,
                 tools,
@@ -1922,6 +1922,12 @@ async fn sending_during_a_turn_steers_it_when_the_harness_supports_steering() {
     f.send("first").await;
     assert!(f.live().await.steering.is_some());
 
+    let proof = f.fake.opens()[0].secret;
+    let claims = ticketd_core::app_channel::CallerClaims::default();
+    let admit = || f.host.admit_caller(proof, &claims).unwrap().caller();
+    let initial = admit();
+    assert_eq!(initial.turn_id.as_deref(), Some(f.turns()[0].id.as_str()));
+
     let steer = f.send("also this").await;
 
     assert_eq!(
@@ -1935,6 +1941,7 @@ async fn sending_during_a_turn_steers_it_when_the_harness_supports_steering() {
     assert_eq!(attempt.delivery, ChatDelivery::Acknowledged);
     assert_eq!(f.turns().len(), 1);
     assert_eq!(attempt.turn_id, Some(f.turns()[0].id.clone()));
+    assert_eq!(admit(), initial);
 }
 
 #[tokio::test(start_paused = true)]
@@ -2069,6 +2076,97 @@ async fn stop_during_a_pending_submission_interrupts_its_turn_and_keeps_unsent_i
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     settle(&f.host).await;
     assert_eq!(f.submits()[1].text, "later");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_connector_outcome_rides_the_next_person_input_once() {
+    use ticketd_core::connector_calls::{
+        ChangeEnd, ChangeOwner, ChangeStart, DEVELOPMENT_CONNECTOR, NewChange,
+        ReviewedConnectorTool,
+    };
+
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("Please change that note.").await;
+    f.wait_for_submissions(1).await;
+    let mut core = f.core();
+    let tool = ReviewedConnectorTool::new(
+        DEVELOPMENT_CONNECTOR,
+        "update_note",
+        "Update note",
+        ticketd_core::connector_setup::ToolKind::Change,
+        &serde_json::json!({}),
+    );
+    let review = core
+        .review_connector_tools(DEVELOPMENT_CONNECTOR, &[tool])
+        .unwrap()
+        .remove(0)
+        .key;
+    let outcome = NewChange {
+        id: uuid::Uuid::new_v4(),
+        owner: ChangeOwner {
+            chat_id: f.chat.id.clone(),
+            run_id: None,
+            generation: core.chat_change_cursor().unwrap().0,
+        },
+        turn_id: core.chat(&f.chat.id).unwrap().active_turn.unwrap().id,
+        participant_id: None,
+        agent_id: None,
+        advice_lead_chat_id: None,
+        connector: DEVELOPMENT_CONNECTOR.into(),
+        tool: "update_note".into(),
+        review,
+        fingerprint: [1; 32],
+        place: "note-1".into(),
+        target: "The example note".into(),
+        again: false,
+    };
+    assert!(matches!(
+        core.open_connector_change(&outcome, false, || true)
+            .unwrap(),
+        ChangeStart::Opened { .. }
+    ));
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    core.finish_connector_change(
+        outcome.id,
+        &outcome.owner,
+        ChangeEnd::NotMade {
+            why: "The person declined this connector change.".into(),
+            next: "Continue without making the change.",
+        },
+    )
+    .unwrap();
+    drop(core);
+    settle(&f.host).await;
+    assert_eq!(f.submits().len(), 1, "a saved outcome never starts a turn");
+
+    let received = f.fake.hold_next_submit();
+    let reply = f.send("What happened?").await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(f.message(&reply.id).text, "What happened?");
+    assert!(submits[1].text.contains("The example note: not made."));
+    assert!(submits[1].text.contains(&outcome.id.to_string()));
+    assert_eq!(
+        f.core()
+            .pending_connector_change_notes(&f.chat.id)
+            .unwrap()
+            .len(),
+        1
+    );
+    received.send(SubmitReply::Acknowledge).unwrap();
+    settle(&f.host).await;
+
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+    let notes = f.core().pending_connector_change_notes(&f.chat.id).unwrap();
+    assert!(notes.is_empty());
+
+    f.send("Continue.").await;
+    let submits = f.wait_for_submissions(3).await;
+    assert_eq!(submits[2].text, "Continue.");
 }
 
 #[tokio::test(start_paused = true)]
@@ -2640,7 +2738,7 @@ async fn answering_a_saved_question_updates_its_preview_while_the_workspace_is_b
 
     let answer = InteractionAnswer::Answers(vec![QuestionAnswer {
         question_id: "choice".to_owned(),
-        values: vec!["yes".to_owned()],
+        values: vec!["always_allow".to_owned()],
     }]);
     f.host
         .respond(&f.chat.id, id, answer.clone())
@@ -2664,7 +2762,7 @@ async fn answering_a_saved_question_updates_its_preview_while_the_workspace_is_b
     .unwrap();
 
     assert_eq!(preview.state, ChatInteractionState::Answered);
-    assert_eq!(preview.response.as_deref(), Some("yes"));
+    assert_eq!(preview.response.as_deref(), Some("always_allow"));
     assert!(f.fake.written().iter().any(|command| matches!(
         command, Written::Respond(response) if response.request == request && response.answer == answer
     )));
@@ -2674,12 +2772,14 @@ async fn answering_a_saved_question_updates_its_preview_while_the_workspace_is_b
     )));
     locked.store(false, Ordering::SeqCst);
     eventually(|| {
-        f.items().iter().any(|item| {
-            matches!(
-                item, ChatItem::Interaction(stored) if stored.id == *id
-                    && stored.state == ChatInteractionState::Answered
-            )
-        })
+        f.journal_settled()
+            && f.items().iter().any(|item| {
+                matches!(
+                    item, ChatItem::Interaction(stored) if stored.id == *id
+                        && stored.state == ChatInteractionState::Answered
+                        && stored.response.as_deref() == Some("always_allow")
+                )
+            })
     })
     .await;
 }
@@ -2845,6 +2945,7 @@ async fn streamed_text_is_coalesced_checkpointed_and_flushed_before_a_request() 
     assert_eq!(assistant(&f), None);
 
     tokio::time::sleep(TEXT_CHECKPOINT_INTERVAL).await;
+    eventually(|| assistant(&f).is_some()).await;
     let saved = assistant(&f).unwrap();
     assert_eq!(
         (saved.text.as_str(), saved.complete),
@@ -2956,6 +3057,193 @@ async fn detaching_a_view_does_not_stop_the_turn_and_reattaching_starts_nothing(
     assert_eq!(view.live.activity, Activity::Working);
     assert_eq!(f.fake.opens().len(), 1);
     assert_eq!(f.fake.written().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn app_commands_identify_a_live_chat_and_expire_at_stop_and_process_exit() {
+    use ticketd_chat_host::CallerError;
+    use ticketd_core::app_channel::CallerClaims;
+
+    for fake in [
+        FakeAdapter::codex(),
+        FakeAdapter::claude(),
+        FakeAdapter::new(
+            &ticketd_core::harnesses::ANTIGRAVITY,
+            Capabilities {
+                steering: Capability::Unsupported {
+                    reason: "scripted harness".into(),
+                },
+            },
+        ),
+    ] {
+        let fixture = Fixture::new(fake);
+        let claims = CallerClaims {
+            chat_id: Some(fixture.chat.id.clone()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            fixture.host.admit_caller(None, &claims),
+            Err(CallerError::MissingProof)
+        ));
+        fixture.send("First turn").await;
+        let proof = fixture.fake.opens()[0].secret.unwrap();
+        let admission = fixture.host.admit_caller(Some(proof), &claims).unwrap();
+        assert_eq!(admission.identity().chat_id, fixture.chat.id);
+        assert!(matches!(
+            fixture.host.admit_caller(
+                Some(proof),
+                &CallerClaims {
+                    chat_id: Some("another-chat".into()),
+                    ..Default::default()
+                }
+            ),
+            Err(CallerError::IdentityMismatch)
+        ));
+
+        fixture.host.stop(&fixture.chat.id).await.unwrap();
+        assert_eq!(admission.check(), Err(CallerError::Inactive));
+        assert!(matches!(
+            fixture.host.admit_caller(Some(proof), &claims),
+            Err(CallerError::Inactive)
+        ));
+        fixture.fake.lose_process().await;
+        settle(&fixture.host).await;
+        fixture
+            .host
+            .resume(
+                &fixture.chat.id,
+                ResumeMode::FreshSession {
+                    history: String::new(),
+                },
+            )
+            .await
+            .unwrap();
+        let replacement = fixture.fake.opens().last().unwrap().secret.unwrap();
+        assert_ne!(proof, replacement);
+        assert!(matches!(
+            fixture.host.admit_caller(Some(replacement), &claims),
+            Err(CallerError::Inactive)
+        ));
+        fixture.send("New turn after Stop").await;
+        assert!(
+            fixture
+                .host
+                .admit_caller(Some(replacement), &claims)
+                .is_ok()
+        );
+        assert_eq!(admission.check(), Err(CallerError::Inactive));
+
+        let current = fixture
+            .host
+            .admit_caller(Some(replacement), &claims)
+            .unwrap();
+        fixture.fake.lose_process().await;
+        settle(&fixture.host).await;
+        assert_eq!(current.check(), Err(CallerError::Inactive));
+        assert!(matches!(
+            fixture.host.admit_caller(
+                Some(replacement),
+                &CallerClaims {
+                    chat_id: Some("another-chat".into()),
+                    ..Default::default()
+                },
+            ),
+            Err(CallerError::Inactive)
+        ));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_automation_command_identifies_the_saved_agent_and_run() {
+    use ticketd_chat_host::CallerError;
+    use ticketd_core::app_channel::CallerClaims;
+
+    let fixture = Fixture::new(FakeAdapter::codex());
+    let (chat_id, unattended) = fixture.automation_chat();
+    let claims = CallerClaims {
+        chat_id: Some(chat_id.clone()),
+        run_id: Some(unattended.run_id.clone()),
+        agent_id: unattended.agent.clone(),
+        ..Default::default()
+    };
+    let run = tokio::spawn({
+        let host = fixture.host.clone();
+        let chat_id = chat_id.clone();
+        async move {
+            host.run_unattended(&chat_id, "Use a tool", unattended, Duration::from_secs(60))
+                .await
+        }
+    });
+    settle(&fixture.host).await;
+    let proof = fixture.fake.opens()[0].secret;
+    let caller = fixture.host.admit_caller(proof, &claims).unwrap();
+    assert_eq!(caller.identity().chat_id, chat_id);
+    assert_eq!(caller.identity().run_id, claims.run_id);
+    assert_eq!(caller.identity().agent_id, claims.agent_id);
+    assert!(matches!(
+        fixture.host.admit_caller(
+            proof,
+            &CallerClaims {
+                run_id: Some("other-run".into()),
+                ..claims
+            }
+        ),
+        Err(CallerError::IdentityMismatch)
+    ));
+    fixture
+        .emit(turn_ended(turn_1(), TurnOutcome::Completed))
+        .await;
+    assert!(matches!(run.await.unwrap(), Ok(TurnEnd::Finished)));
+    assert_eq!(caller.check(), Err(CallerError::Inactive));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connector_refusal_ends_a_claude_or_codex_automation_without_asking() {
+    use ticketd_core::app_channel::CallerClaims;
+
+    for adapter in [FakeAdapter::claude(), FakeAdapter::codex()] {
+        let fixture = Fixture::new(adapter);
+        let (chat, unattended) = fixture.automation_chat();
+        let run = tokio::spawn({
+            let host = fixture.host.clone();
+            let chat = chat.clone();
+            async move {
+                host.run_unattended(&chat, "Use a tool", unattended, Duration::from_secs(60))
+                    .await
+            }
+        });
+        settle(&fixture.host).await;
+        let caller = fixture
+            .host
+            .admit_caller(
+                fixture.fake.opens()[0].secret,
+                &CallerClaims {
+                    chat_id: Some(chat.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let detail = "tried to read an issue in Linear. The sign-in ended.";
+        fixture
+            .host
+            .refuse_unattended_connector(&caller, detail.into());
+        settle(&fixture.host).await;
+        assert_eq!(
+            run.await.unwrap().unwrap(),
+            TurnEnd::ConnectorRefused {
+                detail: detail.into()
+            }
+        );
+        assert!(
+            fixture
+                .core()
+                .chat_history(&chat, i64::MAX, 50)
+                .unwrap()
+                .items
+                .iter()
+                .all(|item| !matches!(item, ChatItem::Interaction(_)))
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

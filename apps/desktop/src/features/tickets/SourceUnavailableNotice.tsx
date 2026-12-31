@@ -6,6 +6,7 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { FailureDetails } from "@/components/ui/failure-alert";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import type { Ticket } from "@/lib/api/client";
 import { TakeOwnership } from "./TakeOwnership";
@@ -37,6 +38,10 @@ export function SourceUnavailableNotice({
   const notice = source ? unavailableNotice(source) : null;
   if (!source || !notice || hidden) return null;
   const name = source.provider_name;
+  const retired = failure?.code === "extension_approval_retired";
+  const canRefresh =
+    notice.canRetry !== false &&
+    (!failure || failure.action === "retry" || retired);
   return (
     <Alert
       presentation="card"
@@ -55,36 +60,41 @@ export function SourceUnavailableNotice({
         <AlertDescription>
           {notice.detail.split(source.display).map((part, index) => (
             <span key={index}>
-              {index > 0 && <code>{source.display}</code>}
+              {index > 0 && <code className="font-mono">{source.display}</code>}
               {part}
             </span>
           ))}
         </AlertDescription>
+        {failure && !retrying && (
+          <div className="flex flex-wrap items-center gap-x-2">
+            <AlertDescription role="alert">
+              Still unavailable. {failure.sentence}
+            </AlertDescription>
+            <FailureDetails details={failure.details} variant="popover" small />
+          </div>
+        )}
       </div>
       <AlertActions
         leading={
           <>
             <SourceLink url={source.url}>Open on {name}</SourceLink>
-            {notice.canRetry !== false && retrying && (
+            {canRefresh && retrying && (
               <span role="status">Refreshing {name}…</span>
-            )}
-            {notice.canRetry !== false && failure && !retrying && (
-              <span role="alert">Still unavailable. {failure.sentence}</span>
             )}
           </>
         }
         trailing={
           <>
             <TakeOwnership ticket={ticket} refresh={refresh} variant="paper" />
-            {notice.canRetry !== false && (
+            {canRefresh && (
               <Button
                 size="compact"
                 variant="paper"
                 disabled={retrying}
-                onClick={() => void retry(true)}
+                onClick={() => void retry(!retired)}
               >
                 <DesktopIcon name="RefreshCw" size={14} />
-                Retry now
+                {retired ? "Refresh" : "Retry now"}
               </Button>
             )}
           </>

@@ -109,6 +109,10 @@ function plainCause(
     }
     case "too_large":
       return "The file is larger than the upload limit.";
+    case "automation_run_automation_deleted":
+      return "Its Automation was deleted.";
+    case "automation_unfinished":
+      return "Open the Automation and finish setting it up before running it again.";
     case "not_signed_in":
     case "unauthenticated":
       return "The account needs to be connected again.";
@@ -116,12 +120,72 @@ function plainCause(
       return "This build of ticketd has no Google Drive app configuration. Install a build with Google Drive enabled. Your local files are unaffected.";
     case "sign_in_cancelled":
       return "Sign-in wasn't finished in your browser, so nothing changed.";
+    case "invalid_key":
+      return "Paste the complete API key from the service.";
+    case "sign_in_refused":
+      return "Check the key’s access, or create a new one. Nothing was saved.";
+    case "sign_in_rate_limited":
+      return "The service asked ticketd to slow down. Wait a moment and try again.";
+    case "sign_in_timeout":
+      return "The service took too long to check the key. Try again.";
+    case "sign_in_unavailable":
+      return "ticketd couldn’t reach the service to check the key. Check the connection and try again.";
+    case "sign_in_unexpected_reply":
+      return "The service sent an unexpected reply while checking the key. Try again.";
+    case "browser_requires_key":
+      return "This service requires an API key.";
+    case "browser_insecure_page":
+      return "The service didn’t provide a secure sign-in page. You can use an API key.";
+    case "browser_sign_in_unavailable":
+      return "Check your connection and try again.";
+    case "browser_open_failed":
+      return "ticketd couldn’t open your system browser. Try again.";
+    case "atlassian_admin_approval":
+      return "Ask an Atlassian administrator to allow ticketd for your organization.";
+    case "browser_sign_in_denied":
+      return "You or your organization declined this sign-in. Nothing was saved.";
+    case "browser_sign_in_cancelled":
+      return "Sign-in was cancelled. Nothing was saved.";
+    case "browser_sign_in_timeout":
+      return "Sign-in timed out. Start again.";
+    case "sign_in_no_compatible_tools":
+      return "The service offered no compatible tools. Check for a ticketd update or contact your administrator.";
+    case "browser_unexpected_reply":
+      return "The service couldn’t finish sign-in. Try again.";
+    case "keychain_unavailable":
+      return "This computer’s keychain is unavailable. Check your keychain and try again.";
+    case "keychain_locked":
+      return "Unlock this computer’s keychain and try again.";
+    case "sign_in_again":
+      return "Sign in again in Settings → Plugins.";
+    case "connector_changed":
+      return "This connector changed while you were using it. Open Plugins again to check its sign-in.";
+    case "connector_damaged":
+      return "ticketd couldn’t read the saved connection. Its sign-in is unavailable.";
+    case "linear_source_changed":
+      return "The Linear ticket source changed or its saved key is unavailable. Open Plugins again to choose a sign-in.";
+    case "linear_source_account_changed":
+      return "Choose the ticket source’s verified sign-in in Settings → Plugins.";
+    case "linear_publication_unavailable":
+      return "Review Linear’s sign-in and issue creation tool in Settings → Plugins.";
+    case "question_queue_full":
+      return "This Chat already has eight open questions. Answer one before adding another.";
     case "not_configured":
       return "Configure the source before using it.";
     case "extension_crash_limit":
       return "The source extension stopped after repeated crashes.";
+    case "program_not_found":
+      return "Install the program that this plugin runs, then try again.";
+    case "program_unavailable":
+      return "Check the program’s command and working folder, then try again.";
     case "extension_timeout_limit":
       return "The source extension stopped after repeated timeouts.";
+    case "extension_approval_retired":
+      return "This source was removed or replaced. Try again with the current program, or add the source again.";
+    case "extension_shutdown_unconfirmed":
+      return "Quit and restart ticketd. The source program may still be running.";
+    case "extension_registration_changed":
+      return "Quit and restart ticketd. The old program may still be running.";
     case "offline":
     case "unavailable":
       return "ticketd can't reach the service. Check the connection.";
@@ -167,7 +231,24 @@ function plainCause(
 
 function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
   switch (code) {
+    case "invalid_key":
+    case "sign_in_refused":
+    case "browser_requires_key":
+    case "browser_insecure_page":
+    case "atlassian_admin_approval":
+      return "choose_another";
+    case "connector_changed":
+    case "linear_source_changed":
+      return "reload";
+    case "linear_source_account_changed":
+    case "linear_publication_unavailable":
+    case "sign_in_again":
+      return "reconnect";
     case "unrecognized":
+    case "sign_in_no_compatible_tools":
+    case "connector_damaged":
+    case "extension_shutdown_unconfirmed":
+    case "extension_registration_changed":
     case "not_configured":
     case "too_large":
       // Retrying cannot help and the Files page has no limit to change: the text says it.
@@ -192,6 +273,9 @@ function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
     case "publication_mismatch":
     case "worktree_selection_required":
       return "choose_another";
+    case "automation_run_automation_deleted":
+    case "automation_unfinished":
+    case "question_queue_full":
     case "forbidden":
     case "drive_unconfigured":
     case "project_archived":
@@ -224,7 +308,9 @@ export function describeFailure(
     title:
       code === "installed_workspace_unavailable"
         ? "Couldn't load the replacement Workspace"
-        : `Couldn't ${action}`,
+        : code === "extension_registration_changed"
+          ? "Source registration changed"
+          : `Couldn't ${action}`,
     sentence:
       // A read commits nothing, so an unclassified one can say so.
       code === "failed" && !readable && action.startsWith("load ")
@@ -245,4 +331,19 @@ export function describeFailure(
 export function failureText(reason: unknown, action: string): string {
   const { title, sentence } = describeFailure(reason, action);
   return `${title}. ${sentence}`;
+}
+
+/** Report a retired refresh without offering to replay it under the old approval. */
+export function describeSourceRefreshFailure(
+  reason: unknown,
+  action: string,
+): FailureDescription {
+  const failure = describeFailure(reason, action);
+  if (failure.code !== "extension_approval_retired") return failure;
+  return {
+    ...failure,
+    sentence:
+      "This source was removed or replaced. Changes from the old program were discarded. Use the current program or add the source again.",
+    action: null,
+  };
 }

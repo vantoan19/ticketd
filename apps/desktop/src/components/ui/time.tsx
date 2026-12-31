@@ -1,5 +1,6 @@
 import { Tooltip } from "@/components/ui/tooltip";
 import {
+  agoInWords,
   agoSentence,
   compactAgo,
   formatDateTime,
@@ -9,7 +10,8 @@ import { useNow } from "@/lib/use-now";
 
 /**
  * A stored time as people read it: `sentence` ("5 h ago", the default),
- * `ago` ("5h ago", "Yesterday") or `compact` for trailing columns ("5h"), both a short date after a week. The
+ * `ago` ("5h ago", "Yesterday") or `compact` for trailing columns ("5h"), both a short date after a week, or
+ * `words` ("5 hr ago", "Yesterday", then a short date). The
  * exact local time is in a tooltip on the focusable `<time>`. Not for a time
  * inside a row that is itself a button (nested focus): use the format helpers
  * there.
@@ -21,7 +23,7 @@ export function Time({
   className,
 }: {
   value: string;
-  format?: "sentence" | "compact" | "ago";
+  format?: "sentence" | "compact" | "ago" | "words";
   /** Use false for metadata on a row that already provides a keyboard stop. */
   focusable?: boolean;
   className?: string;
@@ -32,7 +34,9 @@ export function Time({
       ? (compactAgo(value, now) ?? value)
       : format === "ago"
         ? agoSentence(value, now)
-        : relativeDateTime(value, now);
+        : format === "words"
+          ? agoInWords(value, now)
+          : relativeDateTime(value, now);
   const exact = formatDateTime(value);
   if (exact === value) return <span className={className}>{value}</span>;
   return (

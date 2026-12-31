@@ -44,6 +44,7 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
     let (mut peer, io) = pipes();
     peer.load(fixture);
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -831,6 +832,7 @@ async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
         .acquire_managed_worktree_use(&checkout.path)
         .unwrap();
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: checkout.path.clone(),
@@ -929,6 +931,7 @@ async fn a_new_session_opens_with_new_chats_picks() {
     let (mut peer, io) = pipes();
     peer.load(fixture!("start_settings"));
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -960,6 +963,7 @@ async fn a_chat_taken_over_from_a_run_resumes_with_new_chats_defaults() {
     let (mut peer, io) = pipes();
     peer.load(fixture!("takeover_resume"));
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -984,6 +988,7 @@ async fn a_chat_taken_over_before_its_session_exists_opens_with_new_chats_defaul
     let (mut peer, io) = pipes();
     peer.load(fixture!("takeover_fresh"));
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -1017,6 +1022,7 @@ async fn a_resumed_chat_opens_with_the_settings_it_last_ran_with() {
         "reopen_with": {"permission_mode": "plan"},
     });
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -1047,6 +1053,7 @@ async fn an_agent_without_a_model_does_not_resume_on_anothers() {
         "reopen_with": {"permission_mode": "plan"},
     });
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -1079,6 +1086,7 @@ async fn a_resumed_chat_in_full_access_stays_in_it() {
         "reopen_with": {"permission_mode": "bypassPermissions"},
     });
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -1109,6 +1117,7 @@ async fn a_resumed_chat_opens_with_the_effort_it_last_ran_with() {
         "reopen_with": {"permission_mode": "plan", "effort": "low"},
     });
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -1185,6 +1194,7 @@ async fn a_record_from_an_earlier_ticketd_reopens_asking_before_edits() {
         "permission_mode": "acceptEdits",
     });
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -1543,6 +1553,7 @@ async fn closing_kills_a_process_that_stopped_reading_its_input_within_the_bound
 /// An agent that may read files and run `npm test`, on a named model.
 fn reader_that_tests() -> crate::Unattended {
     crate::Unattended {
+        agent: Some("fixture-agent".into()),
         run_id: "run-1".into(),
         model: Some("claude-test".into()),
         tools: ticketd_core::AutomationAgentTools {
@@ -1732,6 +1743,7 @@ async fn an_unattended_session_opens_with_the_agents_settings_and_reports_limit_
     let (mut peer, io) = pipes();
     peer.load(fixture!("unattended"));
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -3594,6 +3606,7 @@ async fn claude_code_s_version_is_asked_once_until_the_executable_changes() {
     let cached = lines([vec![hello, welcome], open("c2").into()].concat());
     let options = Options::default();
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
         working_directory: PathBuf::from("/work/chat-1"),
@@ -4392,6 +4405,7 @@ mod background_tasks {
 async fn branching_opens_claude_bridge_with_branch_fields_and_tracks_main_chain_uuids() {
     let (mut peer, io) = pipes();
     let request = OpenRequest {
+        secret: None,
         generation: GENERATION,
         chat_id: "chat-branch".into(),
         working_directory: PathBuf::from("/work/chat-1"),

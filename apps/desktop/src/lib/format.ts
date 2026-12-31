@@ -83,6 +83,8 @@ export function formatTime(date: Date): string {
   return format(date, { hour: "numeric", minute: "2-digit" });
 }
 
+const DAY = 86_400_000;
+
 /** Midnight at the start of the date's local day, in milliseconds. */
 export function startOfLocalDay(date: Date): number {
   return new Date(
@@ -138,6 +140,26 @@ export function agoSentence(timestamp: string, now = Date.now()): string {
   return shortDate(then, now);
 }
 
+/** The day a stored time fell on: "Dec 2", with the year when it is not this year. */
+export function formatDay(timestamp: string, now = Date.now()): string {
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? timestamp : shortDate(date, now);
+}
+
+/** A row's age in words: "12 min ago", "3 hr ago", "Yesterday", then "Dec 23". */
+export function agoInWords(timestamp: string, now = Date.now()): string {
+  const then = new Date(timestamp);
+  if (Number.isNaN(then.getTime())) return timestamp;
+  const minutes = Math.max(0, Math.floor((now - then.getTime()) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} hr ago`;
+  const days = Math.round(
+    (startOfLocalDay(new Date(now)) - startOfLocalDay(then)) / DAY,
+  );
+  return days === 1 ? "Yesterday" : shortDate(then, now);
+}
+
 /** Shortest reading age for trailing columns: "now", "2m", "1h", "3d", then "Nov 2". */
 export function compactAgo(timestamp: string, now = Date.now()): string | null {
   const then = new Date(timestamp);
@@ -149,8 +171,6 @@ export function compactAgo(timestamp: string, now = Date.now()): string | null {
   if (minutes < 10080) return `${Math.floor(minutes / 1440)}d`;
   return shortDate(then, now);
 }
-
-const DAY = 86_400_000;
 
 /**
  * The time a list row shows, by calendar day: the time of day today, a weekday for the

@@ -40,7 +40,7 @@ function discoverySettingsTarget(
 ): string {
   if (provider === "github") return "github";
   const saved = entries?.find(
-    (entry) => entry.connector.provider === provider && entry.saved,
+    (entry) => entry.source.provider === provider && entry.saved,
   );
   if (saved?.saved) return saved.saved.id ?? provider;
   return sourceProviderPageId(provider);

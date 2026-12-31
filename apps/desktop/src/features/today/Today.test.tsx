@@ -340,7 +340,9 @@ test("a grouped review keeps a ticket's failure after Move all from the context 
   }
 });
 
-test("a failed run's context menu opens its incomplete Automation instead of running it again", async () => {
+function showFailedRun(
+  problems: import("@/features/automations/client").Automation["problems"],
+) {
   const timestamp = new Date().toISOString();
   bridge.list.mockResolvedValue({ day: timestamp.slice(0, 10), rows: [] });
   const entry: Entry = {
@@ -361,7 +363,7 @@ test("a failed run's context menu opens its incomplete Automation instead of run
     conditions: [],
     steps: [],
   };
-  const readRun = vi.spyOn(automationsClient, "run").mockResolvedValue({
+  const run: Awaited<ReturnType<typeof automationsClient.run>> = {
     id: "run-1",
     automation_id: "automation-1",
     status: "needs_attention",
@@ -375,7 +377,8 @@ test("a failed run's context menu opens its incomplete Automation instead of run
     ended_at: timestamp,
     definition,
     steps: [],
-  });
+  };
+  const readRun = vi.spyOn(automationsClient, "run").mockResolvedValue(run);
   const readAutomations = vi
     .spyOn(automationsClient, "automations")
     .mockResolvedValue([
@@ -385,33 +388,48 @@ test("a failed run's context menu opens its incomplete Automation instead of run
         enabled: false,
         arrived_off: false,
         has_ticket: false,
-        problems: [{ step_id: null, message: "Add a step" }],
+        problems,
       },
     ]);
+  const open = vi.fn();
+  const attention: Attention = {
+    entries: [entry],
+    statuses: new Map(),
+    reminders: new Map(),
+    latestStatusChanges: new Map(),
+    loading: false,
+    needsCount: 1,
+    waitingChats: [],
+    chats: [],
+    error: null,
+    reload: vi.fn(),
+  };
+  render(
+    <AutomationNavigation value={open}>
+      <RunNavigation value={vi.fn()}>
+        <InboxAttentionContext value={attention}>
+          <Today />
+        </InboxAttentionContext>
+      </RunNavigation>
+    </AutomationNavigation>,
+    { wrapper: TestReads },
+  );
+  return {
+    run,
+    open,
+    reload: attention.reload,
+    restore() {
+      readRun.mockRestore();
+      readAutomations.mockRestore();
+    },
+  };
+}
+
+test("a failed run's context menu opens its incomplete Automation instead of running it again", async () => {
+  const { open, restore } = showFailedRun([
+    { step_id: null, message: "Add a step" },
+  ]);
   try {
-    const open = vi.fn();
-    const attention: Attention = {
-      entries: [entry],
-      statuses: new Map(),
-      reminders: new Map(),
-      latestStatusChanges: new Map(),
-      loading: false,
-      needsCount: 1,
-      waitingChats: [],
-      chats: [],
-      error: null,
-      reload: vi.fn(),
-    };
-    render(
-      <AutomationNavigation value={open}>
-        <RunNavigation value={vi.fn()}>
-          <InboxAttentionContext value={attention}>
-            <Today />
-          </InboxAttentionContext>
-        </RunNavigation>
-      </AutomationNavigation>,
-      { wrapper: TestReads },
-    );
     const row = await screen.findByRole("button", {
       name: "Open Prepare shipping labels",
     });
@@ -436,8 +454,63 @@ test("a failed run's context menu opens its incomplete Automation instead of run
     );
     expect(open).toHaveBeenCalledWith("automation-1");
   } finally {
-    readRun.mockRestore();
-    readAutomations.mockRestore();
+    restore();
+  }
+});
+
+test("Today reviews Connector effects before running an Automation again", async () => {
+  const { run, reload, restore } = showFailedRun([]);
+  const effect = {
+    id: "receipt-1",
+    connector: "mail",
+    tool: "send_email",
+    target: "Shipping labels",
+    link: null,
+    confirmed: true,
+  };
+  const runAgain = vi
+    .spyOn(automationsClient, "runAgain")
+    .mockResolvedValueOnce({ connector_effects: [effect] })
+    .mockResolvedValueOnce({ ...run, id: "run-2", status: "queued" });
+  try {
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Open Prepare shipping labels",
+      }),
+    );
+    const action = await screen.findByRole("button", { name: "Run again" });
+    vi.useFakeTimers();
+    fireEvent.click(action);
+    expect(runAgain).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    const review = screen.getByRole("dialog", {
+      name: "Run “Prepare shipping labels” again?",
+    });
+    expect(within(review).getByText("Shipping labels")).toBeTruthy();
+    expect(runAgain).toHaveBeenCalledExactlyOnceWith(
+      "run-1",
+      expect.any(String),
+      undefined,
+      true,
+    );
+    expect(reload).not.toHaveBeenCalled();
+
+    await act(async () =>
+      fireEvent.click(
+        within(review).getByRole("button", { name: "Run again" }),
+      ),
+    );
+    expect(runAgain).toHaveBeenLastCalledWith(
+      "run-1",
+      expect.any(String),
+      [effect],
+      true,
+    );
+    expect(reload).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    runAgain.mockRestore();
+    restore();
   }
 });
 

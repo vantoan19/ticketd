@@ -179,6 +179,7 @@ export function AutomationEditor({
   onClose,
   openRun,
   onOpenRun: setOpenRun,
+  onEditAgent,
   onChange,
   onSetEnabled,
   onStopAndTurnOff,
@@ -202,6 +203,8 @@ export function AutomationEditor({
   /** The run open in place of the Automation; closing it returns to the runs. */
   openRun: string | null;
   onOpenRun: (id: string | null) => void;
+  /** Opens an agent in the Agents list, from the run its step failed in. */
+  onEditAgent?: (id: string) => void;
   /**
    * Saves the definition and resolves to the Automation as it is then stored.
    * `typing` marks an edit still being made in a text field.
@@ -554,6 +557,7 @@ export function AutomationEditor({
         onClose={onClose}
         onBack={() => setOpenRun(null)}
         onOpenRun={setOpenRun}
+        onEditAgent={onEditAgent}
         onRead={onRead}
       />
     );

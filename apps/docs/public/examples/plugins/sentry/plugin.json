@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "sentry",
+  "displayName": "Sentry",
+  "version": "1.0.0",
+  "description": "Connect to Sentry's hosted MCP server.",
+  "author": { "name": "ticketd" },
+  "homepage": "https://mcp.sentry.dev/"
+}

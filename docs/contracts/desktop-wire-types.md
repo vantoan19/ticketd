@@ -23,7 +23,8 @@ families and the field types they use.
 - Ticket sources, GitHub integration and refresh status, and bridge failures
 - Sync status, settings, setup, pending records, conflicts, and versions
 - Chat lists, snapshots and transcript items, requests, agent rows, and worktrees
-- Automation definitions, agents, settings, runs, and run details
+- Plugin connectors, tool settings, folder approvals, and shared source sign-ins
+- Automation definitions, agents, settings, runs, run details, and rerun reviews
 - Native capture and its settings, and Drive picker configuration and results
 
 Scalar arguments and results such as a command's string ID use their existing
@@ -55,4 +56,5 @@ Commit the resulting files with the Rust change. Without the environment
 variable, the same test compares a fresh export with the checked-in files.
 It runs in the existing desktop test lane, including on Windows and macOS.
 The export also includes Rust-serialized examples for an omitted, cleared, or
-set Ticket project, a number beyond 32 bits, and a flattened Plan Activity event.
+set Ticket project, a number beyond 32 bits, a flattened Plan Activity event,
+connector directory entries, shared source sign-in choices, and Automation rerun results.

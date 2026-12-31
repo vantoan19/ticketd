@@ -15,9 +15,10 @@ use ts_rs::{Config, ExportError, TS};
 use crate::{
     BridgeFailure, artifact_attempt_commands, artifact_commands, artifact_organize_commands,
     attachment_commands, automation_commands, browser, chat_commands, chat_reports, chat_view,
-    chats, drive_commands, folder_probe, quick_capture, quick_capture_prefs, restore_points,
-    review_commands, screen_capture, source_commands, sync_commands, terminal, ticket_agents,
-    upgrade_progress, worktree_storage_commands,
+    chats, drive_commands, folder_probe, plugin_connector_commands, plugin_folder_commands,
+    quick_capture, quick_capture_prefs, restore_points, review_commands, screen_capture,
+    source_commands, sync_commands, terminal, ticket_agents, upgrade_progress,
+    worktree_storage_commands,
 };
 
 fn export_bindings(config: &Config) -> Result<(), ExportError> {
@@ -233,6 +234,24 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::source::RefreshReport,
     );
 
+    // Plugin Connectors, tool settings, and folder approval.
+    export!(
+        plugin_connector_commands::ConnectorDirectoryEntry,
+        plugin_connector_commands::ConnectorView,
+        plugin_connector_commands::FolderConnectResult,
+        plugin_connector_commands::BrowserConnectorPrompt,
+        plugin_folder_commands::InstalledPluginView,
+        plugin_folder_commands::PluginFolderReview,
+        plugin_folder_commands::PluginUpdateReview,
+        core::connector_calls::ConnectorToolKey,
+        core::connector_calls::ConnectorToolSetting,
+        core::connector_calls::RecentConnectorCall,
+        core::connector_setup::FolderConnectorView,
+        core::plugins::ApprovedPlugin,
+        core::plugins::PluginRemoval,
+        core::source::PluginSignInChoice,
+    );
+
     // Workspace sync and the desktop's sync status and conflict projections.
     export!(
         core::sync::SyncStatus,
@@ -337,6 +356,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::AutomationRunSummary,
         core::RunningAutomationRuns,
         automation_commands::RunDetails,
+        core::AutomationRunAgain,
+        ticketd_connectors::reads::AutomationConnector,
         automation_commands::ListedAgent,
         automation_commands::RunsAtOnce,
     );
@@ -397,6 +418,139 @@ fn bindings(base: &Path, folder: &Path) -> std::io::Result<BTreeMap<PathBuf, Str
         }
     }
     Ok(files)
+}
+
+fn export_plugin_connector_ids(folder: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    use core::connector_setup::PluginConnectorId;
+
+    // Both profiles share the same wire type, even though only debug builds list Development.
+    let ids: BTreeMap<_, _> = PluginConnectorId::ALL
+        .into_iter()
+        .map(|id| (id.as_str(), id))
+        .collect();
+    let path = folder.join("PluginConnectorId.ts");
+    let types = fs::read_to_string(&path)?;
+    let values = serde_json::to_string_pretty(&ids)?;
+    fs::write(
+        path,
+        format!(
+            "{types}\nexport const pluginConnectorIds = {values} as const satisfies {{ [Id in PluginConnectorId]: Id }};\n"
+        ),
+    )?;
+    Ok(())
+}
+
+fn plugin_wire_fixtures() -> Result<serde_json::Value, serde_json::Error> {
+    use core::connector_setup::{
+        FolderConnectorView, LinearSourceChoice, PluginConnector, PluginConnectorId,
+        PluginConnectorSignIn, PluginConnectorStatus,
+    };
+    use plugin_connector_commands::{ConnectorDirectoryEntry, ConnectorView};
+
+    let built_in = ConnectorDirectoryEntry {
+        connector: ConnectorView::BuiltIn(Box::new(PluginConnector {
+            id: PluginConnectorId::Linear,
+            name: "Linear",
+            description: "Project work",
+            host: None,
+            opens: "Issues",
+            reads: "Read issues",
+            asks: "Change issues",
+            sign_in: PluginConnectorSignIn::BrowserOrApiKey,
+            uses_browser: true,
+            status: PluginConnectorStatus::Disconnected,
+            account: None,
+            last_used_at: None,
+            signed_in_at: None,
+            sign_in_ended_at: None,
+        })),
+        linear_sources: vec![LinearSourceChoice {
+            id: "linear-source".into(),
+            name: "Linear team".into(),
+            account: "Example team".into(),
+            revision: "linear-revision".into(),
+        }],
+    };
+    let folder = ConnectorDirectoryEntry {
+        connector: ConnectorView::Folder(Box::new(
+            plugin_folder_commands::FolderConnectorStatus::from(FolderConnectorView {
+                id: "plugin:example:notes".into(),
+                name: "Example Notes".into(),
+                description: "Read notes".into(),
+                plugin_name: "example".into(),
+                server_name: "notes".into(),
+                plugin_display_name: "Example".into(),
+                host: None,
+                opens: "Notes",
+                reads: "Read notes",
+                asks: "Change notes",
+                sign_in: PluginConnectorSignIn::NoneRequired,
+                sign_in_fields: Vec::new(),
+                program: Some(core::plugins::ProgramPreview {
+                    command: "./notes".into(),
+                    args: Vec::new(),
+                    cwd: None,
+                    downloads_code: false,
+                }),
+                program_stopped: false,
+                program_last_message: None,
+                refresh_pending: false,
+                binding_revision: None,
+                plugin_changes_pending: false,
+                uses_browser: false,
+                status: PluginConnectorStatus::Connected,
+                account: None,
+                last_used_at: None,
+                signed_in_at: None,
+                sign_in_ended_at: None,
+            }),
+        )),
+        linear_sources: Vec::new(),
+    };
+    let sign_in = core::source::PluginSignInChoice {
+        id: "notes-source".into(),
+        name: "Example Notes".into(),
+        account: "Example account".into(),
+        revision: "00000000-0000-4000-8000-000000000002".into(),
+        approval: "folder-approval".into(),
+        settings: Default::default(),
+        secret_fields: vec!["token".into()],
+    };
+    let queued = core::AutomationRunAgain::Queued(Box::new(core::AutomationRun {
+        id: "automation-run".into(),
+        automation_id: "automation".into(),
+        automation_name: "Review notes".into(),
+        event: None,
+        ticket: None,
+        definition: core::AutomationDefinition {
+            name: "Review notes".into(),
+            ..Default::default()
+        },
+        status: core::AutomationRunStatus::Queued,
+        reason: None,
+        needs_you: false,
+        answer: None,
+        automation_deleted: false,
+        created_at: "2026-12-15T12:00:00Z".into(),
+        started_at: None,
+        ended_at: None,
+        steps: Vec::new(),
+    }));
+    let review = core::AutomationRunAgain::Review {
+        connector_effects: vec![core::connector_calls::AutomationConnectorEffect {
+            id: "call".into(),
+            connector: "plugin:example:notes".into(),
+            tool: "update_note".into(),
+            target: "Example note".into(),
+            link: None,
+            confirmed: false,
+        }],
+    };
+    Ok(json!({
+        "directory": serde_json::to_value([built_in, folder])?,
+        "signIns": serde_json::to_value([Some(sign_in), None])?,
+        "runAgain": { "queued": serde_json::to_value(queued)?, "review": serde_json::to_value(review)? },
+    }))
 }
 
 fn export_wire_fixtures(folder: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -508,6 +662,7 @@ fn export_wire_fixtures(folder: &Path) -> Result<(), Box<dyn std::error::Error>>
         "planEvent": plan_event,
         "newChat": new_chat,
         "harnessSnapshot": harness_snapshot,
+        "plugins": plugin_wire_fixtures()?,
     });
     fs::write(
         folder.join("wire-fixtures.json"),
@@ -523,6 +678,7 @@ fn desktop_bindings_match_rust_wire_types() -> Result<(), Box<dyn std::error::Er
         .with_large_int("number")
         .with_out_dir(generated.path());
     export_bindings(&config)?;
+    export_plugin_connector_ids(generated.path())?;
     export_wire_fixtures(generated.path())?;
     let checked_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/api/bindings");
     let expected = bindings(generated.path(), generated.path())?;

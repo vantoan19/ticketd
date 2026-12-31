@@ -9,7 +9,7 @@ use super::registry::{
     ExtensionConsent, ExtensionRegistry, MANIFEST, MANIFEST_LIMIT, Manifest, PreparedExtension,
     RegisteredExtension, read_limited,
 };
-use crate::source::SourceError;
+use crate::source::{SavedSource, SourceError};
 
 /// What the manifest of this version of ticketd can say. A folder with anything
 /// else was written for a newer ticketd.
@@ -93,69 +93,173 @@ pub fn check_extension_folder(path: &Path) -> Result<(), FolderRefusal> {
         })
 }
 
-/// What the person is asked to approve, and the token that approves exactly it.
-#[derive(Serialize)]
+/// The command only identifies a folder. The desktop prepares and approves it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionAction {
+    Add,
+    Link,
+}
+
+#[derive(Serialize, Clone)]
 pub struct PendingConsent {
     pub token: String,
     #[serde(flatten)]
     pub consent: ExtensionConsent,
+    pub saved_keys: Vec<String>,
 }
 
-/// The one folder copy the app is asking about. The copy cannot change through
-/// the original folder, so approving it approves what was shown.
+enum Prepared {
+    Add(Box<PreparedExtension>),
+    Link(Box<super::registry::Launch>),
+}
+
+type Outcome = Result<RegisteredExtension, String>;
+
+struct Review {
+    shown: PendingConsent,
+    prepared: Prepared,
+    reply: Option<tokio::sync::oneshot::Sender<Outcome>>,
+    keys: Vec<SavedKey>,
+}
+
+#[derive(PartialEq, Eq)]
+struct SavedKey {
+    id: String,
+    name: String,
+    revision: String,
+    fields: Vec<String>,
+}
+
+fn keys_for(provider: &str, saved: &[(SavedSource, String)]) -> Vec<SavedKey> {
+    saved
+        .iter()
+        .filter(|(source, _)| source.provider == provider && !source.secret_fields.is_empty())
+        .map(|(source, revision)| SavedKey {
+            id: source.id.clone(),
+            name: source.name.clone(),
+            revision: revision.clone(),
+            fields: source.secret_fields.clone(),
+        })
+        .collect()
+}
+
+/// Settings and commands share one review. The token stays inside the desktop.
 #[derive(Default)]
 pub struct PendingExtensions {
-    pending: Mutex<Option<(String, PreparedExtension)>>,
+    pending: Mutex<Option<Review>>,
 }
 
 impl PendingExtensions {
-    /// Copies and inspects the folder (running nothing) and holds it for approval.
-    /// A newer request replaces an older one that was never answered.
     pub fn prepare(
         &self,
         registry: &ExtensionRegistry,
         path: &Path,
+        saved: &[(SavedSource, String)],
     ) -> Result<PendingConsent, AddError> {
-        check_extension_folder(path)?;
-        let prepared = registry.prepare_add(path).map_err(AddError::Source)?;
-        let consent = ExtensionConsent {
-            extension: prepared.consent().extension.clone(),
-            executable: prepared.consent().executable.clone(),
-            args: prepared.consent().args.clone(),
-        };
-        let token = uuid::Uuid::new_v4().to_string();
-        *self.slot() = Some((token.clone(), prepared));
-        Ok(PendingConsent { token, consent })
+        self.hold(registry, path, ExtensionAction::Add, saved, None)
     }
 
-    /// Approves what `prepare` showed, the way `ticketd source extension add` does.
+    pub fn request(
+        &self,
+        registry: &ExtensionRegistry,
+        path: &Path,
+        action: ExtensionAction,
+        saved: &[(SavedSource, String)],
+    ) -> Result<(String, tokio::sync::oneshot::Receiver<Outcome>), AddError> {
+        let (reply, outcome) = tokio::sync::oneshot::channel();
+        let shown = self.hold(registry, path, action, saved, Some(reply))?;
+        Ok((shown.token, outcome))
+    }
+
+    pub fn command(&self) -> Option<PendingConsent> {
+        self.slot()
+            .as_ref()
+            .filter(|review| review.reply.is_some())
+            .map(|review| review.shown.clone())
+    }
+
+    fn hold(
+        &self,
+        registry: &ExtensionRegistry,
+        path: &Path,
+        action: ExtensionAction,
+        saved: &[(SavedSource, String)],
+        reply: Option<tokio::sync::oneshot::Sender<Outcome>>,
+    ) -> Result<PendingConsent, AddError> {
+        let busy = || {
+            AddError::Source(SourceError::NotSent(
+                "Finish the open ticket source request in ticketd first.".into(),
+            ))
+        };
+        let mut slot = self.pending.try_lock().map_err(|_| busy())?;
+        if slot.is_some() {
+            return Err(busy());
+        }
+        check_extension_folder(path)?;
+        let (prepared, consent) = match action {
+            ExtensionAction::Add => {
+                let package = registry.prepare_add(path).map_err(AddError::Source)?;
+                let consent = package.consent().clone();
+                (Prepared::Add(Box::new(package)), consent)
+            }
+            ExtensionAction::Link => {
+                let (launch, consent) =
+                    super::registry::Launch::prepare_link(path).map_err(AddError::Source)?;
+                (Prepared::Link(Box::new(launch)), consent)
+            }
+        };
+        let keys = keys_for(&consent.extension.id, saved);
+        let shown = PendingConsent {
+            token: uuid::Uuid::new_v4().to_string(),
+            consent,
+            saved_keys: keys.iter().map(|key| key.name.clone()).collect(),
+        };
+        *slot = Some(Review {
+            shown: shown.clone(),
+            prepared,
+            reply,
+            keys,
+        });
+        Ok(shown)
+    }
+
     pub fn approve(
         &self,
         registry: &ExtensionRegistry,
         token: &str,
+        saved: &[(SavedSource, String)],
     ) -> Result<RegisteredExtension, AddError> {
-        let prepared = {
-            let mut slot = self.slot();
-            match slot.take() {
-                Some((held, prepared)) if held == token => prepared,
-                other => {
-                    *slot = other;
-                    return Err(AddError::Expired);
-                }
+        // Keep rejecting competing requests until this handshake is complete.
+        let mut slot = self.slot();
+        let review = slot
+            .take_if(|review| review.shown.token == token)
+            .ok_or(AddError::Expired)?;
+        let result = if review.keys != keys_for(&review.shown.consent.extension.id, saved) {
+            Err(AddError::Expired)
+        } else {
+            match review.prepared {
+                Prepared::Add(package) => registry.add(*package),
+                Prepared::Link(launch) => registry.approve_link(*launch),
             }
+            .map_err(AddError::Source)
         };
-        registry.add(prepared).map_err(AddError::Source)
+        drop(slot);
+        if let Some(reply) = review.reply {
+            let _ = reply.send(result.as_ref().cloned().map_err(ToString::to_string));
+        }
+        result
     }
 
-    /// Drops the copy without registering it.
     pub fn cancel(&self, token: &str) {
-        let mut slot = self.slot();
-        if slot.as_ref().is_some_and(|(held, _)| held == token) {
-            *slot = None;
+        if let Some(review) = self.slot().take_if(|review| review.shown.token == token)
+            && let Some(reply) = review.reply
+        {
+            let _ = reply.send(Err("Ticket source request canceled.".into()));
         }
     }
 
-    fn slot(&self) -> std::sync::MutexGuard<'_, Option<(String, PreparedExtension)>> {
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Review>> {
         self.pending
             .lock()
             .unwrap_or_else(|error| error.into_inner())

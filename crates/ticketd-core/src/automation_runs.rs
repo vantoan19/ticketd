@@ -32,6 +32,18 @@ use crate::{Error, Workspace};
 const RETENTION_DAYS: i64 = 90;
 /// Events read from the log per query while matching.
 const EVENT_BATCH: u32 = 500;
+use crate::connector_calls::{AutomationConnectorEffect, automation::effects};
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum AutomationRunAgain {
+    Queued(Box<AutomationRun>),
+    Review {
+        connector_effects: Vec<AutomationConnectorEffect>,
+    },
+}
+
 pub(crate) const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 /// A run needs the person from when it ends as Needs attention until they run it
 /// again, take it over or dismiss it. Opening it changes nothing.
@@ -1026,7 +1038,68 @@ impl Workspace {
         run_id: &str,
         must_need_you: bool,
     ) -> Result<AutomationRun, Error> {
+        match self.run_automation_again_after_review_checked(run_id, &[], None, must_need_you)? {
+            AutomationRunAgain::Queued(run) => Ok(*run),
+            AutomationRunAgain::Review { .. } => Err(Error::AutomationRun(
+                "Review the earlier run's connector changes before running it again".into(),
+            )),
+        }
+    }
+
+    pub fn run_automation_again_after_review(
+        &mut self,
+        run_id: &str,
+        reviewed: &[AutomationConnectorEffect],
+    ) -> Result<AutomationRunAgain, Error> {
+        self.run_automation_again_with_receipt(run_id, reviewed, None)
+    }
+
+    /// Replay a desktop confirmation if its new run was already queued.
+    pub fn run_automation_again_with_receipt(
+        &mut self,
+        run_id: &str,
+        reviewed: &[AutomationConnectorEffect],
+        request_id: Option<Uuid>,
+    ) -> Result<AutomationRunAgain, Error> {
+        self.run_automation_again_after_review_checked(run_id, reviewed, request_id, false)
+    }
+
+    /// Confirm the reviewed effects while the run still needs attention.
+    pub fn run_automation_again_with_receipt_if_waiting(
+        &mut self,
+        run_id: &str,
+        reviewed: &[AutomationConnectorEffect],
+        request_id: Option<Uuid>,
+    ) -> Result<AutomationRunAgain, Error> {
+        self.run_automation_again_after_review_checked(run_id, reviewed, request_id, true)
+    }
+
+    fn run_automation_again_after_review_checked(
+        &mut self,
+        run_id: &str,
+        reviewed: &[AutomationConnectorEffect],
+        request_id: Option<Uuid>,
+        must_need_you: bool,
+    ) -> Result<AutomationRunAgain, Error> {
+        let receipt = request_id
+            .map(|id| {
+                let operation = if must_need_you {
+                    "run_automation_again_if_waiting"
+                } else {
+                    "run_automation_again"
+                };
+                Ok::<_, Error>((
+                    id.to_string(),
+                    serde_json::to_string(&(operation, run_id, reviewed))?,
+                ))
+            })
+            .transpose()?;
         crate::write_scope::run(&self.connection, |transaction| {
+            if let Some((id, request)) = &receipt
+                && let Some(again) = crate::write_scope::replay_outcome(transaction, id, request)?
+            {
+                return Ok(AutomationRunAgain::Queued(Box::new(again)));
+            }
             let run = one(transaction, run_id)?;
             if must_need_you && !run.needs_you {
                 return Err(Error::AutomationRun("the run no longer needs you".into()));
@@ -1039,6 +1112,10 @@ impl Workspace {
             }
             if run.automation_deleted {
                 return Err(Error::AutomationRunAutomationDeleted);
+            }
+            let connector_effects = effects(transaction, run_id)?;
+            if connector_effects != reviewed {
+                return Ok(AutomationRunAgain::Review { connector_effects });
             }
             let automation = crate::automations::one(transaction, &run.automation_id)?;
             // As for Run now and switching on: one that is unfinished cannot run.
@@ -1068,7 +1145,10 @@ impl Workspace {
             };
             answer(transaction, run_id, RAN_AGAIN)?;
             let again = one(transaction, &id)?;
-            Ok(again)
+            if let Some((id, request)) = &receipt {
+                crate::write_scope::save_outcome(transaction, id, request, &again)?;
+            }
+            Ok(AutomationRunAgain::Queued(Box::new(again)))
         })
     }
 

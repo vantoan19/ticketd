@@ -5,13 +5,14 @@ use std::{
 };
 
 use rusqlite::{Connection, OptionalExtension, Statement, params};
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{Error, Workspace};
 
 use super::{
     ConfigValues, ConfiguredSource, DerivedConfiguration, Engine, GITHUB_INTEGRATION, SavedSource,
-    connection_removed_at, credentials, github,
+    connection_removed_at, github,
     github_integration::{self, repository_for_partition, resolve_assignee, tracked_job},
 };
 
@@ -21,6 +22,15 @@ pub(super) fn is_aggregate_source(provider: &str) -> bool {
 
 pub(super) fn public_connection_id(id: &str) -> Option<&str> {
     GithubRefreshJob::parse(id).is_none().then_some(id)
+}
+
+pub(super) fn has_credential_namespace(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('source_connections')
+                       WHERE name = 'credential_namespace')",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 // Restoring device settings can read a Workspace from before the named migration.
@@ -313,39 +323,6 @@ pub(super) struct Tracked {
     pub(super) removed: bool,
 }
 
-impl Tracked {
-    pub(super) fn connection<'a>(
-        &self,
-        sources: &'a [super::ConfiguredSource],
-    ) -> Option<&'a super::ConfiguredSource> {
-        if self.removed {
-            return None;
-        }
-        if uses_repository_routing(&self.provider, self.affinity.as_deref()) {
-            let repository = repository_for_partition(&self.partition);
-            let rule = GithubRefreshJob::Rule(&repository);
-            let tracked = tracked_job(
-                self.github_repository.as_deref(),
-                self.github_legacy_account.as_deref(),
-            );
-            let find = |job| {
-                sources
-                    .iter()
-                    .find(|source| GithubRefreshJob::parse(&source.saved.id) == Some(job))
-            };
-            if let Some(source) = find(rule).or_else(|| tracked.and_then(find)) {
-                return Some(source);
-            }
-        }
-        select_connection(
-            sources,
-            self.affinity.as_deref(),
-            &self.provider,
-            &self.partition,
-        )
-    }
-}
-
 pub(super) fn tracked(connection: &Connection, only: Option<&str>) -> Result<Vec<Tracked>, Error> {
     let mut statement = connection.prepare(
             "SELECT t.id, t.reference, i.provider, i.external_id, i.locator, i.partition, c.connection_id, s.last_error_code, r.ticket_id IS NOT NULL, s.external_created_at, b.repository, l.connection_id FROM external_identities i \
@@ -449,7 +426,12 @@ pub(super) fn save_derived_check(
     account: &str,
 ) -> Result<usize, Error> {
     Ok(connection.execute(
-        "UPDATE source_connections SET derived_configuration = ?2, derived_checked_at = ?3,
+        "UPDATE source_connections
+         SET derived_configuration = json_set(?2, '$.ticketd_plugin_owner',
+                 json_extract(derived_configuration, '$.ticketd_plugin_owner'),
+                 '$.ticketd_plugin_server',
+                 json_extract(derived_configuration, '$.ticketd_plugin_server')),
+             derived_checked_at = ?3,
          account = CASE WHEN provider = 'github' THEN ?4 ELSE account END
          WHERE id = ?1 AND (derived_checked_at IS NULL OR julianday(derived_checked_at) <= julianday(?3))",
         params![id, serde_json::to_string(derived)?, now, account],
@@ -517,7 +499,7 @@ pub(super) fn bind_ticket(connection: &Connection, ticket_id: &str, id: &str) ->
     Ok(())
 }
 
-const CONFIGURED_SOURCE: &str = "SELECT id, name, provider, configuration, account, saved_at, derived_configuration, revision, site, account_key
+const CONFIGURED_SOURCE: &str = "SELECT id, name, provider, configuration, account, saved_at, derived_configuration, revision, site, account_key, credential_namespace
      FROM source_connections WHERE (?1 IS NULL OR id = ?1) ORDER BY rowid";
 
 /// Indexed O(1) lookup of configured sources and GitHub refresh jobs, avoiding
@@ -640,14 +622,18 @@ pub(super) fn configured_source(
     let raw = RawConfiguredRow::from_row(row)?;
     drop(rows);
     drop(statement);
-    let credentials = credentials::references(connection, &raw.id)?;
+    let credentials = crate::keys::Keys::source_references(connection, &raw.id)?;
     let mut names = connection.prepare_cached(
         "SELECT name FROM source_credential_env_reservations WHERE connection_id = ?1",
     )?;
     let permitted_env = names
         .query_map([&raw.id], |row| row.get::<_, String>(0))?
         .collect::<Result<_, _>>()?;
-    Ok(Some(raw.into_configured(credentials, permitted_env)?))
+    Ok(Some(raw.into_configured(
+        connection,
+        credentials,
+        permitted_env,
+    )?))
 }
 
 pub(super) fn configured_sources(connection: &Connection) -> Result<Vec<ConfiguredSource>, Error> {
@@ -663,7 +649,7 @@ pub(super) fn configured_sources(connection: &Connection) -> Result<Vec<Configur
     if raw_rows.is_empty() {
         return Ok(Vec::new());
     }
-    let mut all_credentials: HashMap<String, credentials::References> = HashMap::new();
+    let mut all_credentials: HashMap<String, crate::keys::References> = HashMap::new();
     {
         let mut fields = connection.prepare_cached(
             "SELECT connection_id, field, reference FROM source_secret_references",
@@ -702,7 +688,7 @@ pub(super) fn configured_sources(connection: &Connection) -> Result<Vec<Configur
     for raw in raw_rows {
         let credentials = all_credentials.remove(&raw.id).unwrap_or_default();
         let permitted_env = all_permitted_env.remove(&raw.id).unwrap_or_default();
-        sources.push(raw.into_configured(credentials, permitted_env)?);
+        sources.push(raw.into_configured(connection, credentials, permitted_env)?);
     }
     Ok(sources)
 }
@@ -726,6 +712,7 @@ struct RawConfiguredRow {
     revision: String,
     site: String,
     account_key: String,
+    namespace: Option<String>,
 }
 
 impl RawConfiguredRow {
@@ -741,18 +728,20 @@ impl RawConfiguredRow {
             revision: row.get(7)?,
             site: row.get(8)?,
             account_key: row.get(9)?,
+            namespace: row.get(10)?,
         })
     }
 
     fn into_configured(
         self,
-        credentials: credentials::References,
+        connection: &Connection,
+        credentials: crate::keys::References,
         permitted_env: HashSet<String>,
     ) -> Result<ConfiguredSource, Error> {
         let session_secret_fields = if credentials.is_empty() {
             Vec::new()
         } else {
-            credentials::session_fields(&credentials)
+            crate::keys::Keys::session_fields(&credentials)
         };
         let saved = SavedSource {
             id: self.id,
@@ -764,20 +753,44 @@ impl RawConfiguredRow {
             secret_fields: credentials.keys().cloned().collect(),
             session_secret_fields,
         };
-        let derived = match self.derived_raw {
-            Some(raw) => serde_json::from_str(&raw)?,
+        let metadata: Option<serde_json::Value> = self
+            .derived_raw
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?;
+        let plugin_field = |name| metadata.as_ref()?.get(name)?.as_str().map(str::to_owned);
+        let derived = match metadata.as_ref() {
+            Some(metadata) => DerivedConfiguration::deserialize(metadata)?,
             None => {
                 github::legacy_derived_configuration(&saved.provider, &self.site, &saved.config)
                     .unwrap_or_default()
             }
         };
+        let credential_binding = connection
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(|path| super::credentials::CredentialBinding {
+                path: path.into(),
+                provider: saved.provider.clone(),
+                plugin_owner: plugin_field("ticketd_plugin_owner"),
+                plugin_server: plugin_field("ticketd_plugin_server"),
+                site: self.site.clone(),
+                account_key: self.account_key.clone(),
+                configuration: self.config,
+                namespace: self.namespace.clone(),
+                pinned_revision: None,
+            });
         Ok(ConfiguredSource {
             saved,
             derived,
             revision: self.revision,
             site: self.site,
             credentials,
-            permitted_env,
+            credential_binding,
+            permitted_env: super::CredentialEnvironment {
+                namespace: self.namespace,
+                names: permitted_env,
+            },
             account_key: self.account_key,
             github_integration: false,
         })

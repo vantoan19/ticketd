@@ -359,6 +359,58 @@ test("pending requests show a 1 of N pager with Previous and Next controls that 
   expect(screen.getByText("npm install demo-package")).toBeTruthy();
 });
 
+test("clicking either connector request pager lets Escape return to the composer", async () => {
+  const user = userEvent.setup();
+  const connectorApproval = {
+    ...approval,
+    title: "Change the first page",
+    connector_approval: {
+      place: "Release checklist",
+      before: null,
+      exact: "{}",
+    },
+  };
+  const client = await open({
+    chat: chatState({ id: "c1", title: "Demo Chat", activity: "waiting" }),
+    items: [
+      connectorApproval,
+      { ...connectorApproval, id: "req-2", title: "Change the second page" },
+    ],
+  });
+  const answer = vi.spyOn(client, "answer");
+  const composer = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /Codex/,
+  });
+  fireEvent.change(composer, { target: { value: "Keep my draft" } });
+
+  for (const [pager, current, request] of [
+    ["Next request", "Change the first page", "Change the second page"],
+    ["Previous request", "Change the second page", "Change the first page"],
+  ] as const) {
+    const title = screen.getByRole("heading", { name: current });
+    act(() => title.focus());
+    expect(document.activeElement).toBe(title);
+    const button = screen.getByRole("button", { name: pager });
+    fireEvent.mouseDown(button);
+    fireEvent.click(button, { detail: 1 });
+    await screen.findByRole("heading", { name: request });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: pager }),
+    );
+    await user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(composer);
+    expect(composer.value).toBe("Keep my draft");
+  }
+
+  const next = screen.getByRole("button", { name: "Next request" });
+  fireEvent.mouseDown(next);
+  fireEvent.click(next, { detail: 1 });
+  await screen.findByRole("heading", { name: "Change the second page" });
+  expect(document.activeElement).toBe(composer);
+  expect(composer.value).toBe("Keep my draft");
+  expect(answer).not.toHaveBeenCalled();
+});
+
 test("keyboard Enter and Space on request pager retain button focus, isolate per-request drafts, and update aria-live", async () => {
   const user = userEvent.setup();
   const q1: TranscriptItem = {
@@ -903,3 +955,182 @@ test("partial branch failure surfaces send_error with Details and draft recovery
   await screen.findByRole("heading", { name: "Archived retries" });
   expect(screen.getByRole("button", { name: "Archived Chats" })).toBeTruthy();
 });
+
+test("connector approval shows the exact input and a quick second choice cannot answer the next request", async () => {
+  const change: Extract<TranscriptItem, { kind: "request" }> = {
+    id: "change-1",
+    at,
+    kind: "request",
+    request: "approval",
+    title: "An agent in this Chat wants to update a note in Notion",
+    options: [
+      { id: "allow", label: "Allow once" },
+      {
+        id: "always_allow",
+        label: "Always allow “Change a page” in Chats",
+      },
+      { id: "deny", label: "Decline" },
+    ],
+    free_text: false,
+    state: "pending",
+    connector_approval: {
+      connector: "notion",
+      service: "Notion",
+      place: "Launch checklist (launch)",
+      before: null,
+      preview: {
+        kind: "comparison",
+        passages: [
+          { before: "Prior note", after: "New note\nWith line breaks" },
+        ],
+      },
+      exact: JSON.stringify(
+        { id: "launch", text: "New note\nWith line breaks" },
+        null,
+        2,
+      ),
+    },
+  };
+  const renderDock = (
+    requests: Extract<TranscriptItem, { kind: "request" }>[],
+  ) => (
+    <ChatClientContext value={client}>
+      <ActivityDock
+        chat={chat}
+        requests={requests}
+        onAnswer={answer}
+        questionDrafts={drafts}
+        onLeave={() => {}}
+      />
+    </ChatClientContext>
+  );
+  const chat = chatState({ id: "c1", title: "Demo Chat", activity: "waiting" });
+  const client = createMockChatClient();
+  const drafts = new QuestionDrafts();
+  const answer = vi.fn(async () => {});
+  const next = {
+    ...change,
+    id: "change-2",
+    title: "Delete a note",
+    options: change.options.filter((option) => option.id !== "always_allow"),
+  };
+  const view = render(renderDock([change, next]));
+  const service = within(
+    screen.getByRole("heading", { name: change.title }),
+  ).getByText("Notion");
+  expect(service.querySelector("svg[aria-hidden=true]")).toBeTruthy();
+  expect(screen.getByText("Launch checklist (launch)")).toBeTruthy();
+  const removed = () =>
+    document.querySelector(".chat-connector-approval del")?.textContent;
+  expect(removed()).toBe("Removed: Prior");
+  fireEvent.click(screen.getByRole("radio", { name: "Exact text" }));
+  expect(
+    screen.getAllByRole("definition").map((value) => value.textContent),
+  ).toEqual(["launch", "New note\nWith line breaks"]);
+  fireEvent.click(screen.getByRole("radio", { name: "Preview" }));
+  expect(removed()).toBe("Removed: Prior");
+  expect(screen.queryByRole("definition")).toBeNull();
+  const user = userEvent.setup();
+  screen.getByRole("radio", { name: "Exact text" }).focus();
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("region", { name: "Proposed input" }),
+  );
+
+  const grant = screen.getByRole("button", {
+    name: "Always allow “Change a page” in Chats",
+  });
+  expect(grant.getAttribute("aria-keyshortcuts")).toBe("2");
+  fireEvent.keyDown(grant, { key: "2" });
+  expect(answer).toHaveBeenCalledExactlyOnceWith("change-1", {
+    option_id: "always_allow",
+  });
+
+  view.rerender(renderDock([next]));
+  const title = await screen.findByRole("heading", { name: next.title });
+  expect(screen.queryByRole("button", { name: /Always allow/ })).toBeNull();
+  fireEvent.keyDown(title, { key: "2", repeat: true });
+  fireEvent.click(screen.getByRole("button", { name: /Decline/ }), {
+    detail: 2,
+  });
+  expect(answer).toHaveBeenCalledTimes(1);
+
+  // Let the same physical choice settle before invoking a keyboard shortcut again.
+  await waitFor(() => {
+    fireEvent.keyDown(title, { key: "2" });
+    expect(answer).toHaveBeenLastCalledWith("change-2", { option_id: "deny" });
+  });
+  expect(answer).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ["1", "allow"],
+  ["2", "deny"],
+])(
+  "a delete decision shows the irreversible action and sends shortcut %s",
+  async (shortcut, option_id) => {
+    const request: Extract<TranscriptItem, { kind: "request" }> = {
+      id: "delete-note",
+      at,
+      kind: "request",
+      request: "approval",
+      title: "Codex wants to delete a note in Notion",
+      options: [
+        { id: "allow", label: "Allow once" },
+        { id: "deny", label: "Decline" },
+      ],
+      free_text: false,
+      state: "pending",
+      connector_approval: {
+        connector: "notion",
+        service: "Notion",
+        place: "Launch checklist",
+        before: null,
+        preview: { kind: "delete" },
+        exact: '{"page_id":"launch"}',
+      },
+    };
+    const answer = vi.fn(async () => {});
+    render(
+      <ChatClientContext value={createMockChatClient()}>
+        <ActivityDock
+          chat={chatState({
+            id: "c1",
+            title: "Demo Chat",
+            activity: "waiting",
+          })}
+          requests={[request]}
+          onAnswer={answer}
+          questionDrafts={new QuestionDrafts()}
+          onLeave={() => {}}
+        />
+      </ChatClientContext>,
+    );
+
+    expect(screen.getByRole("note").textContent).toBe(
+      "Notion can’t undo this.",
+    );
+    expect(screen.getByRole("definition").textContent).toBe("launch");
+    const remove = screen.getByRole("button", {
+      name: "Delete the note",
+      description: "Notion can’t undo this.",
+    });
+    const decline = screen.getByRole("button", { name: "Decline" });
+    expect(remove).toHaveProperty("type", "button");
+    expect(remove.getAttribute("data-variant")).toBe("destructive");
+    expect(remove.getAttribute("aria-keyshortcuts")).toBe("1");
+    expect(decline.getAttribute("aria-keyshortcuts")).toBe("2");
+    const footer = remove.closest<HTMLElement>(
+      '[data-slot="approval-footer"]',
+    )!;
+    expect(footer.hasAttribute("data-connector-choices")).toBe(true);
+    expect(within(footer).getAllByRole("button")).toEqual([remove, decline]);
+    remove.focus();
+    await userEvent.setup().tab();
+    expect(document.activeElement).toBe(decline);
+    fireEvent.keyDown(decline, { key: shortcut });
+    expect(answer).toHaveBeenCalledExactlyOnceWith("delete-note", {
+      option_id,
+    });
+  },
+);

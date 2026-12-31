@@ -39,7 +39,7 @@ pub(super) fn fingerprint(
     ]
     .into_iter()
     .chain(repository.as_deref())
-    .chain(site)
+    .chain(site.as_deref())
     {
         for byte in part.bytes().chain(std::iter::once(0)) {
             hash ^= u64::from(byte);
@@ -55,7 +55,7 @@ pub(super) fn configured_destination_site(
     destination: &str,
 ) -> Result<Option<String>, SourceError> {
     if provider == source::github::PROVIDER {
-        return Ok(engine.issue_site(provider)?.map(str::to_owned));
+        return engine.issue_site(provider);
     }
     Ok(engine
         .repository_for_destination(provider, destination)?
@@ -99,7 +99,7 @@ pub(super) fn check_recovery_host(
     let current = configured_destination_site(engine, &attempt.provider, &attempt.destination)?;
     let message = match (attempt.destination_host.as_deref(), current.as_deref()) {
         (Some(original), Some(current)) if original == current => return Ok(()),
-        // Connectors that have no repository mapping do not use a host here.
+        // Adapters that have no repository mapping do not use a host here.
         (None, None) if attempt.provider != source::github::PROVIDER => return Ok(()),
         (Some(original), Some(current)) => format!(
             "This publication was sent to {original}, but the current source uses {current}. Connect to {original} before resolving it."
@@ -177,7 +177,7 @@ pub(super) fn publication_target(
             .as_deref()
             .and_then(|repository| repository.split_once('/').map(|(_, name)| name))
             .unwrap_or(destination);
-        // The connector needs the repository for its authenticated preflight.
+        // The adapter needs the repository for its authenticated preflight.
         // Eligibility still uses the saved destinations from the offline preview.
         target
             .saved
@@ -236,7 +236,7 @@ pub(super) fn default_publication_connection(
 ) -> Result<String, Error> {
     let mut connected: Vec<_> = source::configured_sources(connection)?
         .into_iter()
-        .filter(|source| engine.can_publish(&source.saved.provider))
+        .filter(|source| source.bind(engine).can_publish(&source.saved.provider))
         .map(|source| source.saved.id)
         .collect();
     if engine.can_publish(source::GITHUB_INTEGRATION)
@@ -298,18 +298,23 @@ pub(super) fn publication_connection(
             )));
         }
     }
-    let id: Option<String> = connection
+    let binding: Option<(String, Option<String>)> = connection
         .query_row(
-            "SELECT connection_id FROM publication_connections WHERE attempt_id = ?1",
+            "SELECT c.connection_id, a.destination_partition FROM publication_connections c
+             JOIN publication_attempts a ON a.id = c.attempt_id WHERE c.attempt_id = ?1",
             [&attempt.id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    Ok(id
-        .map(|id| configured_source(connection, &id))
-        .transpose()?
-        .flatten()
-        .filter(|source| source.saved.provider == attempt.provider))
+    let Some((id, destination_partition)) = binding else {
+        return Ok(None);
+    };
+    Ok(configured_source(connection, &id)?.filter(|source| {
+        source.saved.provider == attempt.provider
+            && destination_partition.is_none_or(|partition| {
+                source::plugin_tickets::at_site(&source.site, &attempt.destination) == partition
+            })
+    }))
 }
 
 pub(super) fn publication_connection_missing() -> SourceError {
@@ -324,7 +329,7 @@ pub(super) fn publication_connection_error(message: impl Into<String>) -> Source
 
 pub(super) fn unbound_attach_help(attempt: &PublicationAttempt) -> String {
     if attempt.provider != source::github::PROVIDER {
-        return "The original publication connection is unavailable on this desktop.".into();
+        return "This desktop cannot verify a replacement for the original publication connection. Attach the issue where the original connection is still available.".into();
     }
     if attempt.destination_host.is_none() || attempt.destination_site_unconfirmed {
         return format!(
@@ -390,6 +395,7 @@ pub(crate) fn awaited_by_open_attempt(
 ) -> Result<bool, Error> {
     let provider = &issue.reference.identity.provider;
     let is_github = provider == source::github::PROVIDER;
+    let is_plugin = engine.plugin_source(provider).is_some();
     let (issue_site, issue_repository) = if is_github {
         // GitHub identity keeps the port; Project remotes map repositories by hostname.
         (
@@ -409,7 +415,8 @@ pub(crate) fn awaited_by_open_attempt(
     };
     let mut statement = connection.prepare_cached(
         "SELECT a.title, a.body, COALESCE(g.tracker_started_at, c.tracker_started_at, a.started_at),
-                a.destination, s.derived_configuration, a.destination_host, a.destination_site_unconfirmed
+                a.destination, s.derived_configuration, a.destination_host,
+                a.destination_site_unconfirmed, a.destination_partition, a.external_id
          FROM publication_attempts a LEFT JOIN publication_connections c ON c.attempt_id = a.id
          LEFT JOIN source_connections s ON s.id = c.connection_id
          LEFT JOIN github_publication_context g ON g.attempt_id = a.id
@@ -425,12 +432,45 @@ pub(crate) fn awaited_by_open_attempt(
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, bool>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    for (title, body, started_at, destination, configuration, destination_host, unconfirmed) in
-        attempts
+    for (
+        title,
+        body,
+        started_at,
+        destination,
+        configuration,
+        destination_host,
+        unconfirmed,
+        destination_partition,
+        external_id,
+    ) in attempts
     {
+        let matches_content = || {
+            !predates(&issue.created_at, &started_at)
+                && (plain(&issue.title) == plain(&title)
+                    || (!plain(&body).is_empty() && plain(&issue.body) == plain(&body)))
+        };
+        if is_plugin {
+            if let Some(known) = external_id {
+                if known == issue.reference.identity.id {
+                    return Ok(true);
+                }
+                continue;
+            }
+            // Older attempts without a response cannot prove the installation
+            // from a connection's current settings, which may have changed.
+            if destination_partition.as_deref() != Some(issue.reference.partition.as_str()) {
+                continue;
+            }
+            if matches_content() {
+                return Ok(true);
+            }
+            continue;
+        }
         if issue_site
             .zip(destination_host.as_deref())
             .is_some_and(|(observed, recorded)| {
@@ -466,7 +506,7 @@ pub(crate) fn awaited_by_open_attempt(
         {
             let configuration: source::DerivedConfiguration = serde_json::from_str(&configuration)?;
             let rules = &configuration.publication;
-            // Only use a partition as evidence when the connector's saved
+            // Only use a partition as evidence when the adapter's saved
             // discovery parts actually identify the publication destination.
             if configuration
                 .partitions
@@ -477,10 +517,7 @@ pub(crate) fn awaited_by_open_attempt(
                 continue;
             }
         }
-        if !predates(&issue.created_at, &started_at)
-            && (plain(&issue.title) == plain(&title)
-                || (!plain(&body).is_empty() && plain(&issue.body) == plain(&body)))
-        {
+        if matches_content() {
             return Ok(true);
         }
     }
@@ -664,7 +701,9 @@ pub(super) fn preview_destinations(
         });
     }
     let available = github_publication_repositories(connection, ticket)?;
-    let site = scoped.issue_site(provider)?.unwrap_or("github.com");
+    let site = scoped
+        .issue_site(provider)?
+        .unwrap_or_else(|| "github.com".into());
     let empty_help = (selected.is_none() && available.is_empty())
         .then_some("Set a Project remote or add a GitHub repository in Settings › Ticket sources.");
     Ok(PreviewDestinations {
@@ -826,12 +865,15 @@ pub(super) fn confirm_publication_site(
 
 pub(super) fn resolution_source(
     database: &Connection,
+    engine: &Engine,
     ticket: &Subject,
     attempt: &PublicationAttempt,
     resolution: &Resolution,
     unverified: impl Fn(SourceError) -> Error,
 ) -> Result<(ConfiguredSource, bool), Error> {
-    let original_source = publication_connection(database, attempt)?;
+    let program_binding = super::plugin::recovery_binding(database, &attempt.id)?;
+    let original_source =
+        bound_resolution_source(database, engine, attempt, program_binding.as_ref())?;
     let recovery = original_source.is_none();
     let source = match (original_source, resolution) {
         (Some(source), Resolution::AttachUsingConnection { connection, .. })
@@ -843,6 +885,18 @@ pub(super) fn resolution_source(
             ))));
         }
         (Some(source), _) => source,
+        (None, Resolution::Attach { .. } | Resolution::AttachUsingConnection { .. })
+            if program_binding.is_some() =>
+        {
+            let connection = match resolution {
+                Resolution::AttachUsingConnection { connection, .. } => Some(connection),
+                _ => None,
+            };
+            program_recovery_source(database, engine, attempt, program_binding.as_ref(), connection.map(String::as_str))?
+                .ok_or_else(|| unverified(publication_connection_error(
+                    "Reconnect the original plugin with the same account and installation, then choose that connection to attach the issue.",
+                )))?
+        }
         (None, Resolution::AttachUsingConnection { connection, .. })
             if attempt.provider == source::github::PROVIDER =>
         {
@@ -870,6 +924,36 @@ pub(super) fn resolution_source(
         (None, _) => return Err(unverified(publication_connection_missing())),
     };
     Ok((source, recovery))
+}
+
+pub(super) fn bound_resolution_source(
+    database: &Connection,
+    engine: &Engine,
+    attempt: &PublicationAttempt,
+    program_binding: Option<&super::plugin::RecoveryBinding>,
+) -> Result<Option<ConfiguredSource>, Error> {
+    let original = publication_connection(database, attempt)?;
+    if let Some(binding) = program_binding {
+        return super::plugin::recovery_source(engine, attempt, binding, original);
+    }
+    Ok(original)
+}
+
+pub(super) fn program_recovery_source(
+    database: &Connection,
+    engine: &Engine,
+    attempt: &PublicationAttempt,
+    program_binding: Option<&super::plugin::RecoveryBinding>,
+    connection: Option<&str>,
+) -> Result<Option<ConfiguredSource>, Error> {
+    let Some(binding) = program_binding else {
+        return Ok(None);
+    };
+    let candidates = match connection {
+        Some(id) => configured_source(database, id)?.into_iter().collect(),
+        None => source::configured_sources(database)?,
+    };
+    super::plugin::recovery_source(engine, attempt, binding, candidates)
 }
 
 pub(super) fn recovery_source_changed(
@@ -919,6 +1003,17 @@ pub(super) fn record_recovery_binding(
                 account.account,
                 account.account_key()
             ],
+        )?;
+    } else if let Some((source, _)) = recovery
+        && super::plugin::recovery_binding(transaction, &attempt.id)?.is_some()
+    {
+        // Record the verified attachment for replay and refresh routing. This
+        // recovery never creates a repeat permit for the replacement connection.
+        transaction.execute(
+            "INSERT INTO publication_connections (attempt_id, connection_id) VALUES (?1, ?2)
+             ON CONFLICT(attempt_id) DO UPDATE SET connection_id = excluded.connection_id,
+                 repeat_binding = NULL",
+            params![attempt.id, source.saved.id],
         )?;
     }
     Ok(())

@@ -1,30 +1,35 @@
-//! The ticketd-owned engine that runs connectors.
+//! The ticketd-owned engine that runs adapters.
 //!
-//! The engine validates configuration against each connector's schema, drives
+//! The engine validates configuration against each adapter's schema, drives
 //! paging, enforces bounds, and de-duplicates by external identity. It is the
-//! only caller of [`Connector`] methods and holds no database handle: workflows
+//! caller of [`TicketSource`] methods and holds no database handle: workflows
 //! on [`crate::Workspace`] fetch through the engine first and then apply the
 //! result in a short transaction.
 
-use std::{collections::HashSet, ops::ControlFlow, sync::OnceLock};
+use std::{
+    collections::HashSet,
+    ops::ControlFlow,
+    sync::{Arc, OnceLock},
+};
 
 use serde::{Deserialize, Serialize};
 
 use super::{
-    SourceDescription, SummaryPart,
+    Asking, Facts, New, SourceConnection, SourceDescription, SummaryPart, TicketSource, Which,
+    connection,
     contract::{
-        CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Connector,
-        ConnectorDescriptor, Conversation, DerivedConfiguration, DiscoveryRequest,
-        ExternalIdentity, ExternalIssue, ExternalRef, ExternalState, FetchedIssue, Publication,
-        PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition, SourceError,
-        StateCategory,
+        CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Conversation,
+        DerivedConfiguration, ExternalIdentity, ExternalIssue, ExternalRef, ExternalState,
+        FetchedIssue, PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition,
+        SourceDescriptor, SourceError, StateCategory,
     },
+    extension::{ExtensionApprovals, RegistryApprovals},
     schema::{ChoiceOption, ConfigValues, FieldKind, OptionSource},
 };
 
 /// Issues requested per provider call.
 const PAGE_SIZE: usize = 100;
-/// A connector that keeps returning continuations is stopped after this many pages.
+/// An adapter that keeps returning continuations is stopped after this many pages.
 const MAX_PAGES: usize = 200;
 /// Issues a preview examines before it stops counting.
 const PREVIEW_SCAN_LIMIT: usize = 200;
@@ -39,7 +44,7 @@ const OPTION_LIMIT: usize = 50;
 pub struct PreviewIssue {
     pub display: String,
     /// Short name for the preview table, with the place omitted only as
-    /// directed by the connector.
+    /// directed by the adapter.
     pub label: String,
     pub url: String,
     pub title: String,
@@ -73,25 +78,92 @@ pub struct DiscoverySummary {
     pub seen: usize,
     /// False when the visitor stopped the walk early.
     pub complete: bool,
-    /// Parts of the discovery rules the connector skipped because they could not
+    /// Parts of the discovery rules the adapter skipped because they could not
     /// be read (a repository that is gone, for example).
     pub skipped: Vec<SkippedPartition>,
 }
 
+#[derive(Clone)]
+struct Registered {
+    provider: String,
+    source: Arc<dyn TicketSource>,
+    connection: Option<Arc<SourceConnection>>,
+    github: Option<Arc<super::github::Workflow>>,
+}
+
+impl Registered {
+    fn new(source: Arc<dyn TicketSource>) -> Self {
+        let provider = source
+            .facts(&ConfigValues::new())
+            .description
+            .descriptor
+            .provider;
+        Self {
+            provider,
+            source,
+            connection: None,
+            github: None,
+        }
+    }
+
+    fn facts(&self) -> Facts {
+        match &self.connection {
+            Some(connection) => self.source.facts(&connection.settings),
+            None => self.source.facts(&ConfigValues::new()),
+        }
+    }
+
+    fn connection(&self, raw: &ConfigValues) -> Arc<SourceConnection> {
+        self.connection
+            .as_ref()
+            .map(|bound| bound.for_request(raw))
+            .unwrap_or_else(|| {
+                Arc::new(SourceConnection::open(
+                    self.facts().description.descriptor.schema,
+                    None,
+                    raw,
+                    Default::default(),
+                    None,
+                    crate::keys::Keys::default(),
+                    None,
+                ))
+            })
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Engine {
-    connectors: Vec<std::sync::Arc<dyn Connector>>,
+    sources: Vec<Registered>,
     refresh: Option<super::RefreshControl>,
+    publication_preflight: Option<super::publication::PublicationSend>,
+    key_replacement_revision: Option<Arc<OnceLock<String>>>,
+    extension_approvals: Option<std::sync::Arc<RegistryApprovals>>,
+    keys: crate::keys::Keys,
 }
 
 impl Engine {
+    pub(super) fn with_publication_preflight(
+        &self,
+        preflight: Option<super::publication::PublicationSend>,
+    ) -> Self {
+        let mut scoped = self.clone();
+        scoped.publication_preflight = preflight;
+        scoped
+    }
+
+    pub(super) fn using_keys(mut self, keys: crate::keys::Keys) -> Self {
+        self.keys = keys;
+        self
+    }
+
     /// An engine using the credential associated with one local connection.
     pub fn for_connection(&self, provider: &str, id: &str, config: &ConfigValues) -> Self {
         self.for_connection_with_secret_refs(
             provider,
             id,
             config,
-            &super::credentials::References::new(),
+            &crate::keys::References::new(),
+            None,
             None,
         )
     }
@@ -101,33 +173,67 @@ impl Engine {
         provider: &str,
         id: &str,
         config: &ConfigValues,
-        references: &super::credentials::References,
-        permitted_env: Option<&HashSet<String>>,
+        references: &crate::keys::References,
+        permitted_env: Option<&super::CredentialEnvironment>,
+        binding: Option<&super::credentials::CredentialBinding>,
     ) -> Self {
-        Self {
-            refresh: self.refresh.clone(),
-            connectors: self
-                .connectors
-                .iter()
-                .map(|connector| {
-                    if connector.descriptor().provider != provider {
-                        return connector.clone();
-                    }
-                    let bound = connector
-                        .for_connection_with_secret_refs(
-                            id,
-                            config,
-                            references.clone(),
-                            permitted_env.cloned(),
-                        )
-                        .map_or_else(|| connector.clone(), std::sync::Arc::from);
-                    self.refresh
-                        .as_ref()
-                        .and_then(|control| bound.for_refresh(control))
-                        .map_or(bound, std::sync::Arc::from)
-                })
-                .collect(),
+        let mut scoped = self.clone();
+        if let Some(entry) = scoped
+            .sources
+            .iter_mut()
+            .find(|entry| entry.provider == provider)
+        {
+            let schema = entry.facts().description.descriptor.schema;
+            let mut connection = SourceConnection::open(
+                schema,
+                Some(id),
+                config,
+                references.clone(),
+                permitted_env.cloned(),
+                self.keys.clone(),
+                binding.cloned(),
+            )
+            .with_key_replacement_revision(self.key_replacement_revision.clone());
+            // The integration selects a host outside the editable settings schema.
+            if provider == super::github::PROVIDER
+                && let Some(site) = config.get(super::github::SITE_CONFIG)
+            {
+                connection
+                    .settings
+                    .insert(super::github::SITE_CONFIG.into(), site.clone());
+            }
+            entry.connection = Some(Arc::new(connection));
+            entry.github = None;
         }
+        scoped
+    }
+
+    pub(super) fn with_borrowed_program_sign_in(
+        mut self,
+        provider: &str,
+        current: crate::plugins::programs::BindingCurrent,
+    ) -> Result<Self, SourceError> {
+        let connection = self
+            .sources
+            .iter_mut()
+            .find(|entry| entry.provider == provider)
+            .and_then(|entry| entry.connection.as_mut())
+            .and_then(Arc::get_mut)
+            .ok_or_else(|| {
+                SourceError::Protocol("missing exclusive source setup connection".into())
+            })?;
+        connection.set_borrowed_program_sign_in(current);
+        Ok(self)
+    }
+
+    pub(super) fn borrowed_program_tools(&self, provider: &str) -> Option<Vec<rmcp::model::Tool>> {
+        let borrowed = self
+            .entry(provider)
+            .ok()?
+            .connection
+            .as_ref()?
+            .borrowed_program_sign_in()?;
+        Some(borrowed.trial.get()?.program().tools())
     }
 
     pub(super) fn with_workflow_credentials(
@@ -136,27 +242,44 @@ impl Engine {
         config: &ConfigValues,
     ) -> Result<Self, SourceError> {
         self.check_refresh_canceled()?;
-        let connector = self.connector(provider)?;
-        let prepared = with_guidance(connector, connector.with_workflow_credentials(config))?;
         let mut scoped = self.clone();
-        if let Some(prepared) = prepared
-            && let Some(bound) = scoped
-                .connectors
-                .iter_mut()
-                .find(|candidate| candidate.descriptor().provider == provider)
-        {
-            *bound = prepared.into();
+        let entry = scoped
+            .sources
+            .iter_mut()
+            .find(|entry| entry.provider == provider)
+            .ok_or_else(|| SourceError::UnknownProvider(provider.to_owned()))?;
+        let facts = entry.facts();
+        let connection = self.checked_connection(entry, config)?;
+        if connection::has_key(&facts.description.descriptor.schema) {
+            with_guidance(&facts, connection.keys())?;
+        }
+        entry.connection = Some(connection);
+        if provider == super::github::PROVIDER {
+            entry.github = Some(Arc::new(super::github::Workflow::shared()));
         }
         Ok(scoped)
     }
 
+    fn checked_connection(
+        &self,
+        entry: &Registered,
+        raw: &ConfigValues,
+    ) -> Result<Arc<SourceConnection>, SourceError> {
+        let connection = entry.connection(raw);
+        if let Some(plugin) = self.plugin_source(&entry.provider) {
+            connection.verify_plugin_binding(plugin)?;
+        }
+        Ok(connection)
+    }
+
+    pub(super) fn with_key_recheck(&self, revision: Arc<OnceLock<String>>) -> Self {
+        let mut scoped = self.clone();
+        scoped.key_replacement_revision = Some(revision);
+        scoped
+    }
+
     /// Scopes progress and cancellation to this refresh and its connection calls.
     pub fn with_refresh_control(mut self, control: super::RefreshControl) -> Self {
-        for connector in &mut self.connectors {
-            if let Some(scoped) = connector.for_refresh(&control) {
-                *connector = scoped.into();
-            }
-        }
         self.refresh = Some(control);
         self
     }
@@ -166,14 +289,28 @@ impl Engine {
         progress: impl Fn(Option<super::RefreshProgress>) + Send + Sync + 'static,
     ) -> Self {
         Self {
-            connectors: self.connectors.clone(),
             refresh: Some(
                 self.refresh
                     .clone()
                     .unwrap_or_default()
                     .observe_connection(progress),
             ),
+            ..self.clone()
         }
+    }
+
+    pub(super) fn sharing_github_workflow(mut self, checked: &Self) -> Self {
+        if let Some(entry) = self
+            .sources
+            .iter_mut()
+            .find(|entry| entry.provider == super::github::PROVIDER)
+        {
+            entry.github = checked
+                .entry(super::github::PROVIDER)
+                .ok()
+                .and_then(|entry| entry.github.clone());
+        }
+        self
     }
 
     pub(super) fn refresh_control(&self) -> Option<&super::RefreshControl> {
@@ -188,30 +325,59 @@ impl Engine {
     }
 
     pub(super) fn effective_site(&self, provider: &str) -> Result<Option<String>, SourceError> {
-        Ok(self.connector(provider)?.effective_site())
+        Ok(self.entry(provider)?.facts().site)
     }
 
-    /// An engine with no connectors.
+    /// An engine with no adapters.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// An engine with every connector built into ticketd, using ambient
+    /// An engine with every adapter built into ticketd, using ambient
     /// credentials and the real network.
     pub fn builtin() -> Self {
-        // The built-in connector speaks the current contract by construction (a
-        // test registers it through `register` to prove it), so it is added directly
+        // The built-in adapter speaks the current contract by construction (a
+        // test registers it through `register_source` to prove it), so it is added directly
         // rather than through a check whose failure could only be ignored.
         Self {
-            connectors: super::builtin_connectors(),
-            refresh: None,
+            sources: super::builtin_sources()
+                .into_iter()
+                .map(Registered::new)
+                .collect(),
+            ..Self::default()
         }
     }
 
-    /// Adds a connector, refusing one that speaks another contract version or
+    pub(super) fn set_extension_approvals(&mut self, approvals: RegistryApprovals) {
+        self.extension_approvals = Some(approvals.into());
+    }
+
+    pub(super) fn extension_approvals(&self) -> Option<&RegistryApprovals> {
+        self.extension_approvals.as_deref()
+    }
+
+    // Workflows use the guard that belongs to the engine that gathered
+    // the results.
+    pub(super) fn lock_extension_approval(
+        &self,
+        provider: &str,
+        source_id: Option<&str>,
+    ) -> Result<ExtensionApprovals<'_>, SourceError> {
+        self.lock_extension_approvals_for([provider])
+            .require(provider, source_id)
+    }
+
+    pub(super) fn lock_extension_approvals_for<'a>(
+        &self,
+        providers: impl IntoIterator<Item = &'a str>,
+    ) -> ExtensionApprovals<'_> {
+        ExtensionApprovals::lock(self.extension_approvals(), providers)
+    }
+
+    /// Adds an adapter, refusing one that speaks another contract version or
     /// reuses a provider id.
-    pub fn register(&mut self, connector: Box<dyn Connector>) -> Result<(), SourceError> {
-        let descriptor = connector.descriptor();
+    pub fn register_source(&mut self, source: Box<dyn TicketSource>) -> Result<(), SourceError> {
+        let descriptor = source.facts(&ConfigValues::new()).description.descriptor;
         if descriptor.contract_version != CONTRACT_VERSION {
             return Err(SourceError::IncompatibleContract {
                 provider: descriptor.provider,
@@ -222,36 +388,60 @@ impl Engine {
             .schema
             .check_definition()
             .map_err(SourceError::InvalidConfiguration)?;
-        if self.find(&descriptor.provider).is_some() {
+        if self
+            .sources
+            .iter()
+            .any(|entry| entry.provider == descriptor.provider)
+        {
             return Err(SourceError::Protocol(format!(
                 "source '{}' is registered twice",
                 descriptor.provider
             )));
         }
-        if descriptor.capabilities.contains(&Capability::Publish)
-            != connector.publication().is_some()
-        {
-            return Err(SourceError::Protocol(
-                "the source must declare and implement publication together".into(),
-            ));
-        }
-        self.connectors.push(connector.into());
+        self.sources.push(Registered {
+            provider: descriptor.provider,
+            source: source.into(),
+            connection: None,
+            github: None,
+        });
         Ok(())
     }
 
-    pub fn connectors(&self) -> Vec<ConnectorDescriptor> {
-        self.connectors.iter().map(|c| c.descriptor()).collect()
+    pub fn descriptors(&self) -> Vec<SourceDescriptor> {
+        self.sources
+            .iter()
+            .map(|entry| entry.facts().description.descriptor)
+            .collect()
     }
 
     pub fn descriptions(&self) -> Vec<SourceDescription> {
-        self.connectors
+        self.sources
             .iter()
-            .map(|connector| describe(connector.as_ref()))
+            .map(|entry| entry.facts().description)
             .collect()
     }
 
     pub fn description(&self, provider: &str) -> Result<SourceDescription, SourceError> {
-        self.connector(provider).map(describe)
+        let entry = self.entry(provider)?;
+        let mut description = entry.facts().description;
+        if let Some(plugin) = self.plugin_source(provider)
+            && let Some(connection) = &entry.connection
+            && let Some(id) = &connection.id
+        {
+            description
+                .descriptor
+                .capabilities
+                .extend(plugin.cached_capabilities(id, &connection.settings));
+        }
+        Ok(description)
+    }
+
+    pub fn saved_description(
+        &self,
+        saved: &super::SavedSource,
+    ) -> Result<SourceDescription, SourceError> {
+        self.for_connection(&saved.provider, &saved.id, &saved.config)
+            .description(&saved.provider)
     }
 
     /// Metadata available for old workspaces and issues synced from another
@@ -269,14 +459,19 @@ impl Engine {
         provider: &str,
         config: &ConfigValues,
     ) -> Result<Vec<SummaryPart>, SourceError> {
-        Ok(self.connector(provider)?.configuration_summary(config))
+        self.entry(provider)?;
+        Ok(if provider == super::github::PROVIDER {
+            super::github::configuration_summary(config)
+        } else {
+            Vec::new()
+        })
     }
 
-    pub fn descriptor(&self, provider: &str) -> Result<ConnectorDescriptor, SourceError> {
-        self.connector(provider).map(|c| c.descriptor())
+    pub fn descriptor(&self, provider: &str) -> Result<SourceDescriptor, SourceError> {
+        Ok(self.description(provider)?.descriptor)
     }
 
-    /// Normalizes `raw` against the connector's schema.
+    /// Normalizes `raw` against the adapter's schema.
     pub fn validate(
         &self,
         provider: &str,
@@ -295,8 +490,21 @@ impl Engine {
         provider: &str,
         raw: &ConfigValues,
     ) -> Result<ConfigValues, SourceError> {
-        let connector = self.connector(provider)?;
-        with_guidance(connector, connector.validate_draft(raw))
+        let scoped = self.with_workflow_credentials(provider, raw)?;
+        let config = scoped.normalize_draft(provider, raw)?;
+        scoped.account(provider, &config, true)?;
+        Ok(config)
+    }
+
+    /// The preview checks the account next, so it needs only the normalized form here.
+    pub(super) fn normalize_draft(
+        &self,
+        provider: &str,
+        raw: &ConfigValues,
+    ) -> Result<ConfigValues, SourceError> {
+        let entry = self.entry(provider)?;
+        let connection = self.checked_connection(entry, raw)?;
+        with_guidance(&entry.facts(), connection.checked(raw))
     }
 
     /// Verifies credentials and permissions for validated or unvalidated values.
@@ -313,9 +521,30 @@ impl Engine {
         provider: &str,
         raw: &ConfigValues,
     ) -> Result<ConnectionCheck, SourceError> {
-        let connector = self.connector(provider)?;
-        // Connection setup is allowed before the discovery rules are complete.
-        with_guidance(connector, connector.check_connection(raw))
+        self.account(provider, raw, false)
+    }
+
+    pub(super) fn account(
+        &self,
+        provider: &str,
+        raw: &ConfigValues,
+        saving: bool,
+    ) -> Result<ConnectionCheck, SourceError> {
+        self.ask(provider, raw, false, |source, by| {
+            // Saving already checked the full form. GitHub binds its host
+            // separately and accepts settings outside the editable schema.
+            if saving || provider == super::github::PROVIDER {
+                return source.account(by, saving);
+            }
+            let settings = by.connection.account_settings(raw)?;
+            source.account(
+                Asking {
+                    settings: &settings,
+                    ..by
+                },
+                saving,
+            )
+        })
     }
 
     /// Dynamic options for a selector, narrowed by what the person typed.
@@ -326,8 +555,7 @@ impl Engine {
         query: &str,
         raw: &ConfigValues,
     ) -> Result<Vec<ChoiceOption>, SourceError> {
-        let connector = self.connector(provider)?;
-        let descriptor = connector.descriptor();
+        let descriptor = self.descriptor(provider)?;
         let known = descriptor.schema.field(field).map(|f| &f.kind);
         match known {
             Some(FieldKind::MultiSelect {
@@ -340,7 +568,9 @@ impl Engine {
                 ]));
             }
         }
-        let mut options = with_guidance(connector, connector.options(field, query.trim(), raw))?;
+        let mut options = self.ask(provider, raw, false, |source, by| {
+            source.choices(by, field, query.trim())
+        })?;
         options.truncate(OPTION_LIMIT);
         Ok(options)
     }
@@ -354,61 +584,60 @@ impl Engine {
         raw: &ConfigValues,
         mut visit: impl FnMut(ExternalIssue) -> ControlFlow<()>,
     ) -> Result<DiscoverySummary, SourceError> {
-        let connector = self.connector(provider)?;
-        let descriptor = connector.descriptor();
+        let descriptor = self.descriptor(provider)?;
         if !descriptor.capabilities.contains(&Capability::Discover) {
             return Err(SourceError::Unsupported("discovery"));
         }
-        let config = connector.configuration_for_request(raw)?;
-        let mut seen_identities = HashSet::new();
-        let mut seen_cursors = HashSet::new();
-        let mut cursor: Option<String> = None;
-        let mut seen = 0;
-        let mut skipped = Vec::new();
-        for _ in 0..MAX_PAGES {
-            self.check_refresh_canceled()?;
-            let page = with_guidance(
-                connector,
-                connector.discover(DiscoveryRequest {
-                    config: &config,
-                    cursor: cursor.as_deref(),
-                    page_size: PAGE_SIZE,
-                }),
-            )?;
-            skipped.extend(page.skipped);
-            for issue in page.issues {
-                verify_issue(provider, &issue)?;
-                if !seen_identities.insert(issue.reference.identity.clone()) {
-                    continue;
-                }
-                seen += 1;
-                if visit(issue).is_break() {
-                    return Ok(DiscoverySummary {
-                        seen,
-                        complete: false,
-                        skipped,
-                    });
-                }
-            }
-            match page.next_cursor {
-                None => {
-                    return Ok(DiscoverySummary {
-                        seen,
-                        complete: true,
-                        skipped,
-                    });
-                }
-                Some(next) => {
-                    if !seen_cursors.insert(next.clone()) {
-                        return Err(SourceError::Protocol("paging did not make progress".into()));
+        self.ask(provider, raw, true, |source, by| {
+            let mut seen_identities = HashSet::new();
+            let mut seen_cursors = HashSet::new();
+            let mut cursor: Option<String> = None;
+            let mut seen = 0;
+            let mut skipped = Vec::new();
+            for _ in 0..MAX_PAGES {
+                self.check_refresh_canceled()?;
+                let page = source.list(by, cursor.as_deref(), PAGE_SIZE)?;
+                skipped.extend(page.skipped);
+                for issue in page.issues {
+                    verify_issue(provider, &issue)?;
+                    if !seen_identities.insert(issue.reference.identity.clone()) {
+                        continue;
                     }
-                    cursor = Some(next);
+                    seen += 1;
+                    if visit(issue).is_break() {
+                        return Ok(DiscoverySummary {
+                            seen,
+                            complete: false,
+                            skipped,
+                        });
+                    }
+                }
+                match page.next_cursor {
+                    None => {
+                        return Ok(DiscoverySummary {
+                            seen,
+                            complete: true,
+                            skipped,
+                        });
+                    }
+                    Some(next) => {
+                        if !seen_cursors.insert(next.clone()) {
+                            return Err(SourceError::Protocol(
+                                "paging did not make progress".into(),
+                            ));
+                        }
+                        cursor = Some(next);
+                    }
                 }
             }
-        }
-        Err(SourceError::Protocol(
-            "discovery returned too many pages".into(),
-        ))
+            Err(SourceError::Protocol(
+                if self.plugin_source_name(provider).is_some() {
+                    "Discovery reached 200 pages. Choose fewer places or narrow the scope in the plugin's settings."
+                } else {
+                    "discovery returned too many pages"
+                }.into(),
+            ))
+        })
     }
 
     /// Reports what discovery would match, after confirming the connection.
@@ -419,7 +648,7 @@ impl Engine {
         raw: &ConfigValues,
     ) -> Result<DiscoveryPreview, SourceError> {
         let scoped = self.with_workflow_credentials(provider, raw)?;
-        let config = scoped.validate_configuration(provider, raw)?;
+        let config = scoped.normalize_draft(provider, raw)?;
         scoped
             .preview_with(provider, &config, |_| None)
             .map(|(preview, _, _)| preview)
@@ -434,7 +663,7 @@ impl Engine {
         let ConnectionCheck {
             connection,
             derived,
-        } = self.check(provider, config)?;
+        } = self.account(provider, config, true)?;
         let issue_name = self.description(provider)?.presentation.issue_name;
         let mut issues = Vec::new();
         let mut matched = 0;
@@ -521,16 +750,16 @@ impl Engine {
         reference: &ExternalRef,
     ) -> Result<FetchedIssue, SourceError> {
         verify_identity(provider, &reference.identity)?;
-        let connector = self.connector(provider)?;
-        if !connector
-            .descriptor()
+        if !self
+            .descriptor(provider)?
             .capabilities
             .contains(&Capability::Fetch)
         {
             return Err(SourceError::Unsupported("fetching"));
         }
-        let config = connector.configuration_for_request(raw)?;
-        let fetched = with_guidance(connector, connector.fetch_tracked(&config, reference))?;
+        let fetched = self.ask(provider, raw, true, |source, by| {
+            source.get(by, Which::Known(reference))
+        })?;
         verify_issue(provider, &fetched.issue)?;
         if fetched.issue.reference.identity != reference.identity
             && fetched.transferred_from.as_ref() != Some(reference)
@@ -540,8 +769,19 @@ impl Engine {
         Ok(fetched)
     }
 
-    pub(super) fn issue_site(&self, provider: &str) -> Result<Option<&str>, SourceError> {
-        Ok(self.connector(provider)?.issue_site())
+    // Only GitHub encodes the web host into the issue identity.
+    pub(super) fn issue_site(&self, provider: &str) -> Result<Option<String>, SourceError> {
+        let entry = self.entry(provider)?;
+        if provider != super::github::PROVIDER {
+            return Ok(None);
+        }
+        Ok(entry.facts().site.map(|site| {
+            if site.is_empty() {
+                "github.com".into()
+            } else {
+                site
+            }
+        }))
     }
 
     /// Maps a configured repository or publication destination to a Project remote, offline.
@@ -550,9 +790,10 @@ impl Engine {
         provider: &str,
         destination: &str,
     ) -> Result<Option<String>, SourceError> {
-        Ok(self
-            .connector(provider)?
-            .repository_for_destination(destination))
+        let entry = self.entry(provider)?;
+        Ok(entry.facts().repository_host.and_then(|host| {
+            crate::project_remote::normalize_project_remote(&format!("{host}/{destination}"))
+        }))
     }
 
     /// Whether both spellings name the same destination under the provider's rules.
@@ -562,7 +803,9 @@ impl Engine {
         first: &str,
         second: &str,
     ) -> Result<bool, SourceError> {
-        Ok(self.connector(provider)?.same_destination(first, second))
+        let entry = self.entry(provider)?;
+        Ok(first == second
+            || entry.facts().repository_host.is_some() && first.eq_ignore_ascii_case(second))
     }
 
     /// Whether `provider` declares the optional publication capability.
@@ -580,7 +823,13 @@ impl Engine {
         raw: &ConfigValues,
         request: &PublishRequest,
     ) -> Result<ExternalIssue, SourceError> {
-        self.publish_before(provider, raw, request, None)
+        self.publish_before(
+            provider,
+            raw,
+            request,
+            &uuid::Uuid::new_v4().to_string(),
+            None,
+        )
     }
 
     pub(super) fn publish_before(
@@ -588,16 +837,42 @@ impl Engine {
         provider: &str,
         raw: &ConfigValues,
         request: &PublishRequest,
+        once: &str,
         deadline: Option<std::time::Instant>,
     ) -> Result<ExternalIssue, SourceError> {
-        let connector = self.connector(provider)?;
-        let publication = publication(connector)?;
-        let config = connector.configuration_for_request(raw)?;
-        let result = match deadline {
-            Some(deadline) => publication.publish_before(&config, request, deadline),
-            None => publication.publish(&config, request),
-        };
-        let issue = with_guidance(connector, result)?;
+        self.publish_fenced_before(
+            provider,
+            raw,
+            request,
+            once,
+            super::publication::PublicationSend {
+                deadline,
+                fence: None,
+            },
+        )
+    }
+
+    pub(super) fn publish_fenced_before(
+        &self,
+        provider: &str,
+        raw: &ConfigValues,
+        request: &PublishRequest,
+        once: &str,
+        send: super::publication::PublicationSend,
+    ) -> Result<ExternalIssue, SourceError> {
+        self.require_publication(provider)?;
+        let issue = self.ask(provider, raw, true, |source, by| {
+            super::contract::check_publication_deadline(send.deadline)?;
+            source.create(
+                by,
+                New {
+                    request,
+                    once,
+                    until: send.deadline,
+                    fence: send.fence.as_ref(),
+                },
+            )
+        })?;
         verify_issue(provider, &issue)?;
         if issue.state.category != StateCategory::Open {
             return Err(SourceError::Protocol(
@@ -616,10 +891,18 @@ impl Engine {
         destination: &str,
         text: &str,
     ) -> Result<ExternalIssue, SourceError> {
-        let connector = self.connector(provider)?;
-        let publication = publication(connector)?;
-        let config = connector.configuration_for_request(raw)?;
-        let issue = with_guidance(connector, publication.locate(&config, destination, text))?;
+        self.require_publication(provider)?;
+        let issue = self
+            .ask(provider, raw, true, |source, by| {
+                source.get(
+                    by,
+                    Which::Named {
+                        place: destination,
+                        text,
+                    },
+                )
+            })?
+            .issue;
         verify_issue(provider, &issue)?;
         Ok(issue)
     }
@@ -631,90 +914,64 @@ impl Engine {
         raw: &ConfigValues,
         search: &PublicationSearch,
     ) -> Result<PublicationCandidates, SourceError> {
-        let connector = self.connector(provider)?;
-        let publication = publication(connector)?;
-        let config = connector.configuration_for_request(raw)?;
-        let found = with_guidance(connector, publication.find_published(&config, search))?;
+        self.require_publication(provider)?;
+        let found = self.ask(provider, raw, true, |source, by| source.recent(by, search))?;
         for issue in found.matches.iter().chain(&found.recent) {
             verify_issue(provider, issue)?;
         }
         Ok(found)
     }
 
-    pub(super) fn empty_conversations(
+    fn require_publication(&self, provider: &str) -> Result<(), SourceError> {
+        // Plugin reads needed for recovery do not require a create tool. A
+        // plugin send checks the live tool and the original dispatch fence.
+        if self.plugin_source(provider).is_some() || self.can_publish(provider) {
+            Ok(())
+        } else {
+            self.entry(provider)?;
+            Err(SourceError::Unsupported("publishing"))
+        }
+    }
+
+    pub(super) fn conversations(
         &self,
         provider: &str,
+        raw: &ConfigValues,
         references: &[&ExternalRef],
-    ) -> Result<HashSet<ExternalIdentity>, SourceError> {
-        const BATCH_SIZE: usize = 25;
-        const MAX_WORKERS: usize = 4;
-        let connector = self.connector(provider)?;
-        if references.is_empty() {
-            return Ok(HashSet::new());
+        mut visit: impl FnMut(usize, Result<Conversation, SourceError>) -> ControlFlow<()>,
+    ) -> Result<(), SourceError> {
+        let is_plugin = self.plugin_source(provider).is_some();
+        if references.is_empty()
+            || (!is_plugin
+                && !self
+                    .descriptor(provider)?
+                    .capabilities
+                    .contains(&Capability::Comments))
+        {
+            return Ok(());
         }
-        if references.len() <= BATCH_SIZE {
-            self.check_refresh_canceled()?;
-            return Ok(connector
-                .empty_conversations(references)
-                .into_iter()
-                .collect());
-        }
-        let chunks: Vec<&[&ExternalRef]> = references.chunks(BATCH_SIZE).collect();
-        let workers = chunks.len().min(MAX_WORKERS);
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let canceled = std::sync::atomic::AtomicBool::new(false);
-        let results: Vec<std::sync::Mutex<Option<Vec<ExternalIdentity>>>> = (0..chunks.len())
-            .map(|_| std::sync::Mutex::new(None))
-            .collect();
-        let run_worker = || {
-            loop {
-                if canceled.load(std::sync::atomic::Ordering::Acquire) {
+        let facts = self.entry(provider)?.facts();
+        self.ask(provider, raw, true, |source, by| {
+            let mut reads = source.conversations(by, references);
+            for index in 0..references.len() {
+                self.check_refresh_canceled()?;
+                let read = reads.next().unwrap_or_else(|| {
+                    Err(SourceError::Protocol("a conversation is missing".into()))
+                });
+                if is_plugin && matches!(read, Err(SourceError::Unsupported("comments"))) {
                     break;
                 }
-                if self.check_refresh_canceled().is_err() {
-                    canceled.store(true, std::sync::atomic::Ordering::Release);
+                if visit(index, with_guidance(&facts, read).map(in_order)).is_break() {
                     break;
-                }
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(chunk) = chunks.get(index) else {
-                    break;
-                };
-                let found = connector.empty_conversations(chunk);
-                if let Ok(mut slot) = results[index].lock() {
-                    *slot = Some(found);
-                }
-            }
-        };
-        std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(workers.saturating_sub(1));
-            for _ in 1..workers {
-                handles.push(scope.spawn(run_worker));
-            }
-            run_worker();
-            for handle in handles {
-                if handle.join().is_err() {
-                    return Err(SourceError::Protocol(
-                        "a conversation probe worker stopped".into(),
-                    ));
                 }
             }
             Ok(())
-        })?;
-        if canceled.load(std::sync::atomic::Ordering::Acquire) {
-            self.check_refresh_canceled()?;
-        }
-        let mut empty = HashSet::new();
-        for slot in results {
-            if let Ok(Some(ids)) = slot.into_inner() {
-                empty.extend(ids);
-            }
-        }
-        Ok(empty)
+        })
     }
 
     /// Reads an issue's conversation with repeated ids dropped, and the comments and
     /// the events each sorted chronologically (they are separate lists; interleaving
-    /// them is the reader's job). `None` when the connector does not declare
+    /// them is the reader's job). `None` when the adapter does not declare
     /// [`Capability::Comments`].
     pub fn conversation(
         &self,
@@ -722,44 +979,73 @@ impl Engine {
         raw: &ConfigValues,
         reference: &ExternalRef,
     ) -> Result<Option<Conversation>, SourceError> {
-        let connector = self.connector(provider)?;
-        if !connector
-            .descriptor()
-            .capabilities
-            .contains(&Capability::Comments)
-        {
-            return Ok(None);
+        let mut answer = None;
+        self.conversations(provider, raw, &[reference], |_, read| {
+            answer = Some(read);
+            ControlFlow::Break(())
+        })?;
+        answer.transpose()
+    }
+
+    pub(super) fn connection_presentation(
+        &self,
+        provider: &str,
+        site: &str,
+        config: &ConfigValues,
+        target_labels: std::collections::BTreeMap<String, String>,
+    ) -> super::SourceConnectionPresentation {
+        let link = match self.entry(provider) {
+            Ok(_) if provider == super::github::PROVIDER => {
+                return super::github::connection_presentation(site, config);
+            }
+            Ok(entry) => entry.facts().description.presentation.connection_link,
+            Err(_) => None,
+        };
+        let (open_url, open_label) =
+            link.map_or((None, None), |link| (Some(link.url), Some(link.label)));
+        super::SourceConnectionPresentation {
+            target_labels,
+            open_url,
+            open_label,
+            target_plural: None,
         }
-        let config = connector.configuration_for_request(raw)?;
-        let mut conversation =
-            with_guidance(connector, connector.conversation(&config, reference))?;
-        let mut comments = HashSet::new();
-        conversation
-            .comments
-            .retain(|comment| comments.insert(comment.id.clone()));
-        let mut events = HashSet::new();
-        conversation
-            .events
-            .retain(|event| events.insert(event.id.clone()));
-        conversation.comments.sort_by_cached_key(|comment| {
-            super::conversation::chronological_key(&comment.created_at)
-        });
-        conversation
-            .events
-            .sort_by_cached_key(|event| super::conversation::chronological_key(&event.created_at));
-        Ok(Some(conversation))
     }
 
-    fn find(&self, provider: &str) -> Option<&dyn Connector> {
-        self.connectors
+    fn entry(&self, provider: &str) -> Result<&Registered, SourceError> {
+        self.sources
             .iter()
-            .find(|c| c.descriptor().provider == provider)
-            .map(AsRef::as_ref)
+            .find(|entry| entry.provider == provider)
+            .ok_or_else(|| SourceError::UnknownProvider(provider.to_owned()))
     }
 
-    pub(super) fn connector(&self, provider: &str) -> Result<&dyn Connector, SourceError> {
-        self.find(provider)
-            .ok_or_else(|| SourceError::UnknownProvider(provider.to_owned()))
+    pub(super) fn ask<T>(
+        &self,
+        provider: &str,
+        raw: &ConfigValues,
+        full: bool,
+        question: impl FnOnce(&dyn TicketSource, Asking<'_>) -> Result<T, SourceError>,
+    ) -> Result<T, SourceError> {
+        self.check_refresh_canceled()?;
+        let entry = self.entry(provider)?;
+        let facts = entry.facts();
+        let connection = self.checked_connection(entry, raw)?;
+        let settings = if full {
+            let normalized = with_guidance(&facts, connection.checked(raw))?;
+            connection::split(&facts.description.descriptor.schema, &normalized).0
+        } else {
+            connection.draft_settings(raw)
+        };
+        // A bound engine may serve many previews. Scope GitHub credentials to
+        // one workflow or, for unprepared calls, just this one question.
+        let single_call = super::github::Workflow::default();
+        let by = Asking {
+            github: entry.github.as_deref().unwrap_or(&single_call),
+            connection: &connection,
+            settings: &settings,
+            refresh: self.refresh.as_ref(),
+            publication_preflight: self.publication_preflight.as_ref(),
+        };
+        with_guidance(&facts, question(entry.source.as_ref(), by))
     }
 }
 
@@ -818,22 +1104,24 @@ pub(super) fn verify_identity(
     Ok(())
 }
 
-fn describe(connector: &dyn Connector) -> SourceDescription {
-    SourceDescription {
-        descriptor: connector.descriptor(),
-        presentation: connector.presentation(),
-    }
+fn with_guidance<T>(facts: &Facts, result: Result<T, SourceError>) -> Result<T, SourceError> {
+    result.map_err(|error| error.with_sign_in(|| facts.description.presentation.sign_in.clone()))
 }
 
-fn with_guidance<T>(
-    connector: &dyn Connector,
-    result: Result<T, SourceError>,
-) -> Result<T, SourceError> {
-    result.map_err(|error| error.with_sign_in(|| connector.presentation().sign_in))
-}
-
-fn publication(connector: &dyn Connector) -> Result<&dyn Publication, SourceError> {
-    connector
-        .publication()
-        .ok_or(SourceError::Unsupported("publishing"))
+fn in_order(mut conversation: Conversation) -> Conversation {
+    let mut comments = HashSet::new();
+    conversation
+        .comments
+        .retain(|comment| comments.insert(comment.id.clone()));
+    let mut events = HashSet::new();
+    conversation
+        .events
+        .retain(|event| events.insert(event.id.clone()));
+    conversation
+        .comments
+        .sort_by_cached_key(|comment| super::conversation::chronological_key(&comment.created_at));
+    conversation
+        .events
+        .sort_by_cached_key(|event| super::conversation::chronological_key(&event.created_at));
+    conversation
 }

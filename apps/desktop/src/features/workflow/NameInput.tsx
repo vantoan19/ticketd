@@ -22,8 +22,11 @@ export function NameInput({
   // After the click or key that opened it has finished moving focus.
   useLayoutEffect(() => {
     const id = setTimeout(() => {
-      field.current?.focus();
-      field.current?.select();
+      const input = field.current;
+      // The person may already have placed the caret and started typing.
+      if (!input || input === input.ownerDocument.activeElement) return;
+      input.focus();
+      input.select();
     }, 20);
     return () => clearTimeout(id);
   }, []);

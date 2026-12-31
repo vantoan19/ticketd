@@ -86,6 +86,12 @@ ticketd terminal read <TERMINAL_ID> [--offset <N>] [--limit <N>]
 - Use `next_offset` and `has_more` from the JSON response to page through long
   output. Each read is shown as an expandable Step in the Chat.
 
+## Use connector tools
+
+Run `ticketd skills get connectors` before using a connector. Find available
+reads with `ticketd connector tools`. Keep the ID printed by a call so you
+can retrieve its result if the harness ends the command first.
+
 ## Follow the Chat's reporting instructions
 
 Use the workflow guide sent with the Chat's first message. Before working on a

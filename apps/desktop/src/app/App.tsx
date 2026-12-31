@@ -29,6 +29,10 @@ import { setReportedRoute } from "@/lib/error-report";
 import { usePageZoom } from "./use-page-zoom";
 import { useResponsiveNavigationFocus } from "./use-responsive-navigation-focus";
 import { PageZoomStatus } from "./PageZoomStatus";
+import { PluginFolderRequest } from "@/features/settings/plugins/PluginFolderRequest";
+import { PausePluginFolderRequests } from "@/features/settings/plugins/plugin-folder-request-pause";
+import { ExtensionRequest } from "@/features/settings/sources/ExtensionRequest";
+import { SourceShutdownNotice } from "./SourceShutdownNotice";
 import { useCommandKeys, type GoTo } from "./use-command-keys";
 import { useContextMenuGuard } from "./use-context-menu-guard";
 import {
@@ -634,6 +638,13 @@ function AppContent() {
   );
   const [settingsSection, setSettingsPage] =
     useState<SettingsPageId>("appearance");
+  const [pluginFolderRevision, setPluginFolderRevision] = useState(0);
+  const [pluginFolderReviewOpen, setPluginFolderReviewOpen] = useState(false);
+  const [chatConnectorDialogs, setChatConnectorDialogs] = useState(0);
+  const pausePluginFolderRequests = useCallback(() => {
+    setChatConnectorDialogs((count) => count + 1);
+    return () => setChatConnectorDialogs((count) => count - 1);
+  }, []);
   const [syncSetupProvider, setSyncSetupProvider] = useState<SyncProvider>();
   const [sourceControlTarget, setSourceControlTarget] =
     useState<SourceControlTarget>();
@@ -1061,6 +1072,8 @@ function AppContent() {
     githubCatalogFailure,
     githubReadinessFailure,
     sourceCatalogLoading,
+    checkSourceCatalogForPage,
+    checkedSourceCatalogPage,
     readSourceEntries,
     refreshGithubReadiness,
     checkGithubReadiness,
@@ -1543,6 +1556,7 @@ function AppContent() {
         Object.keys(connectionRefreshes.running).length > 0 ||
         connectionRefreshes.active.size > 0,
       sources: sourceHealth.sources,
+      pausedProgramConnections: sourceHealth.paused_program_connections,
       connectionRefreshes,
       entries: sourceEntries,
       github: githubIntegration,
@@ -1550,6 +1564,8 @@ function AppContent() {
       githubFailure: githubCatalogFailure,
       githubReadinessFailure,
       catalogLoading: sourceCatalogLoading,
+      checkCatalogForPage: checkSourceCatalogForPage,
+      checkedCatalogPage: checkedSourceCatalogPage,
       readCatalog: readSourceEntries,
       refreshGithubReadiness,
       checkGithubReadiness,
@@ -1570,6 +1586,8 @@ function AppContent() {
       githubCatalogFailure,
       githubReadinessFailure,
       sourceCatalogLoading,
+      checkSourceCatalogForPage,
+      checkedSourceCatalogPage,
       readSourceEntries,
       refreshGithubReadiness,
       checkGithubReadiness,
@@ -1954,6 +1972,7 @@ function AppContent() {
           }}
         >
           <ShellNavigation
+            pausePluginFolderRequests={pausePluginFolderRequests}
             showTodayWork={showTodayWork}
             setup={{
               newTicket: (trigger) => {
@@ -2110,6 +2129,26 @@ function AppContent() {
                                     }
                                   />
                                   <PageZoomStatus zoom={pageZoom} />
+                                  <SourceShutdownNotice />
+                                  <ExtensionRequest
+                                    onAdded={() => {
+                                      void sourceConnectionsChanged();
+                                    }}
+                                  />
+                                  <PluginFolderRequest
+                                    paused={
+                                      pluginFolderReviewOpen ||
+                                      chatConnectorDialogs > 0
+                                    }
+                                    onAdded={() => {
+                                      void sourceConnectionsChanged();
+                                      openView("settings");
+                                      setSettingsSection("plugins");
+                                      setPluginFolderRevision(
+                                        (revision) => revision + 1,
+                                      );
+                                    }}
+                                  />
                                   {createPlanMounted && (
                                     <NewPlanDialog
                                       open={creatingPlan}
@@ -2617,6 +2656,12 @@ function AppContent() {
                                               shownGraphOrigin === null && (
                                                 <SettingsView
                                                   selected={settingsSection}
+                                                  pluginFolderRevision={
+                                                    pluginFolderRevision
+                                                  }
+                                                  onPluginFolderReviewChange={
+                                                    setPluginFolderReviewOpen
+                                                  }
                                                   instructionProjectId={
                                                     instructionProjectId
                                                   }
@@ -3616,6 +3661,7 @@ function ShellNavigation({
   graph,
   settings,
   setup,
+  pausePluginFolderRequests,
   children,
 }: {
   showTodayWork: (reference: string) => void;
@@ -3623,6 +3669,7 @@ function ShellNavigation({
   settings: NavigateSettings;
   /** What Set up ticketd starts outside Settings. */
   setup: SetupActions;
+  pausePluginFolderRequests: () => () => void;
   children: ReactNode;
 }) {
   const newTicket = useSteady(setup.newTicket);
@@ -3638,7 +3685,9 @@ function ShellNavigation({
         <SteadyProvider context={ContextGraphNavigation} value={graph}>
           <TodayMenusContext.Provider value={!newTicketDisabledReason}>
             <SteadyProvider context={TodayWorkNavigation} value={showTodayWork}>
-              {children}
+              <PausePluginFolderRequests value={pausePluginFolderRequests}>
+                {children}
+              </PausePluginFolderRequests>
             </SteadyProvider>
           </TodayMenusContext.Provider>
         </SteadyProvider>

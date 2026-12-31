@@ -24,7 +24,7 @@ pub(crate) struct GithubReadinessChecks(
 );
 
 impl GithubReadinessChecks {
-    fn check(
+    pub(super) fn check(
         &self,
         engine: &Engine,
         host: &str,
@@ -319,33 +319,43 @@ mod tests {
     use ticketd_core::{
         Workspace,
         source::{
-            CONTRACT_VERSION, ChoiceOption, ConfigSchema, ConfigValues, ConnectionCheck,
-            ConnectionInfo, Connector, ConnectorDescriptor, DerivedConfiguration, DiscoveryPage,
-            DiscoveryRequest, ExternalIssue, ExternalRef, GITHUB_INTEGRATION, GithubReadiness,
-            SourceError,
+            Asking, CONTRACT_VERSION, ChoiceOption, ConfigSchema, ConfigValues, ConnectionCheck,
+            ConnectionInfo, DerivedConfiguration, DiscoveryPage, Facts, FetchedIssue,
+            GITHUB_INTEGRATION, GithubReadiness, SourceDescription, SourceDescriptor, SourceError,
+            TicketSource, Which,
         },
     };
 
     use super::*;
 
-    struct CountingGithubConnector {
+    struct CountingGithubSource {
         checks: Arc<AtomicUsize>,
     }
 
-    impl Connector for CountingGithubConnector {
-        fn descriptor(&self) -> ConnectorDescriptor {
-            ConnectorDescriptor {
+    impl TicketSource for CountingGithubSource {
+        fn facts(&self, _: &ConfigValues) -> Facts {
+            let descriptor = SourceDescriptor {
                 provider: GITHUB_INTEGRATION.into(),
                 name: "GitHub".into(),
                 contract_version: CONTRACT_VERSION,
                 capabilities: Vec::new(),
                 schema: ConfigSchema { fields: Vec::new() },
+            };
+            Facts {
+                description: SourceDescription {
+                    descriptor,
+                    presentation: Default::default(),
+                },
+                site: None,
+                repository_host: None,
             }
         }
 
-        fn check_connection(&self, config: &ConfigValues) -> Result<ConnectionCheck, SourceError> {
+        fn account(&self, by: Asking<'_>, _: bool) -> Result<ConnectionCheck, SourceError> {
             self.checks.fetch_add(1, Ordering::SeqCst);
-            let site = config
+            let site = by
+                .connection
+                .settings
                 .get("github_site")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("github.com")
@@ -362,30 +372,31 @@ mod tests {
             })
         }
 
-        fn options(
+        fn choices(
             &self,
+            _: Asking<'_>,
             _field: &str,
             _query: &str,
-            _config: &ConfigValues,
         ) -> Result<Vec<ChoiceOption>, SourceError> {
             Ok(Vec::new())
         }
 
-        fn discover(&self, _request: DiscoveryRequest<'_>) -> Result<DiscoveryPage, SourceError> {
+        fn list(
+            &self,
+            _: Asking<'_>,
+            _: Option<&str>,
+            _: usize,
+        ) -> Result<DiscoveryPage, SourceError> {
             Err(SourceError::Unsupported("discover"))
         }
 
-        fn fetch(
-            &self,
-            _config: &ConfigValues,
-            _reference: &ExternalRef,
-        ) -> Result<ExternalIssue, SourceError> {
+        fn get(&self, _: Asking<'_>, _: Which<'_>) -> Result<FetchedIssue, SourceError> {
             Err(SourceError::Unsupported("fetch"))
         }
     }
 
     #[test]
-    fn saved_repositories_command_makes_zero_network_or_connector_calls() {
+    fn saved_repositories_command_makes_zero_network_or_adapter_calls() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
         let mut workspace = Workspace::open(&path).unwrap();
@@ -428,7 +439,7 @@ mod tests {
         let checks = Arc::new(AtomicUsize::new(0));
         let mut engine = Engine::new();
         engine
-            .register(Box::new(CountingGithubConnector {
+            .register_source(Box::new(CountingGithubSource {
                 checks: Arc::clone(&checks),
             }))
             .unwrap();

@@ -1,3 +1,14 @@
+import { cn } from "cn";
+import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
+import {
+  ConnectorApprovalDetails,
+  ConnectorApprovalWarnings,
+} from "./ConnectorApprovalDetails";
+import {
+  deleteLabel,
+  isDeleteApproval,
+  requestedAction,
+} from "./connector-approval-warnings";
 import { useSharedNotes } from "@/features/chats/use-shared-notes";
 import { useChatClient } from "@/features/chats/client";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -15,18 +26,21 @@ import {
   useRef,
   useState,
   useCallback,
+  type MouseEvent,
   type ReactNode,
   type Ref,
 } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   ChevronLeft,
   ChevronRight,
   CornerDownRight,
   CornerUpRight,
   Paperclip,
   Pencil,
+  Trash2,
   TriangleAlert,
   X,
 } from "@/lib/icons";
@@ -67,6 +81,8 @@ import {
   approvalTitleParts,
   askerOf,
   cutTitle,
+  isDenyOption,
+  type IndexedOption,
   recordNamer,
   requestAskerTitle,
   requestTargetKey,
@@ -83,6 +99,8 @@ import { useRequestAnswer } from "@/features/chats/use-request-answer";
 type Queued = ChatState["queue"][number];
 
 type RequestFocus = boolean | number | (() => boolean);
+type PagerDirection = "prev" | "next";
+type PagerFocus = { direction: PagerDirection; from: Element | null };
 export type RequestFocusTarget = {
   id: string;
   n?: number | undefined;
@@ -132,11 +150,25 @@ function ApprovalTitle({
     request.title,
     requestAskerTitle(request, asker?.agents ?? []),
   );
+  const approval = request.connector_approval;
+  const service = approval?.service;
+  const brandedTitle =
+    service && title?.endsWith(service) ? (
+      <>
+        {title.slice(0, -service.length)}
+        <span className="chat-connector-title-service">
+          <ConnectorMark id={approval?.connector ?? ""} />
+          {service}
+        </span>
+      </>
+    ) : (
+      title
+    );
   return (
     <>
       {name && <RequestAskerName request={request} asker={asker} name={name} />}
       {name && title && " "}
-      {title}
+      {brandedTitle}
     </>
   );
 }
@@ -210,6 +242,13 @@ function CommandWell({
   );
 }
 
+function isConnectorDenyOption(option: IndexedOption["option"]): boolean {
+  return option.approval_scope
+    ? isDenyOption(option)
+    : option.id === "deny" ||
+        /^(deny|reject|decline|cancel)\b/i.test(option.label.trim());
+}
+
 function Request({
   request,
   position,
@@ -225,6 +264,7 @@ function Request({
   answerInComposer,
   answerDraft,
   questionDrafts,
+  canChoose,
   focusTitle = false,
 }: {
   request: PendingRequest;
@@ -233,8 +273,8 @@ function Request({
   asker?: RequestAsker;
   position: number;
   count: number;
-  onStep?: (direction: "prev" | "next", byKeyboard: boolean) => void;
-  restorePagerFocus?: "prev" | "next" | null;
+  onStep?: (direction: PagerDirection, focusFrom?: Element | null) => void;
+  restorePagerFocus?: PagerFocus | null;
   onPagerFocusRestored?: (requestId: string) => void;
   /** Take focus on the title when shown. */
   focusTitle?: RequestFocus;
@@ -242,6 +282,7 @@ function Request({
   answerInComposer: boolean;
   answerDraft?: AnswerDraft | undefined;
   questionDrafts: QuestionDrafts;
+  canChoose: () => boolean;
   /** Successful answers can return to the view that opened the Chat. */
   onAnswered?: (requestId: string, origin: Element | null) => void;
   /** ↓ from the last choice, Esc, or an answer: focus goes back to the message box. */
@@ -265,16 +306,21 @@ function Request({
   }, [focusTitle]);
   useLayoutEffect(() => {
     if (!restorePagerFocus) return;
+    const active = document.activeElement;
     if (
-      document.activeElement === document.body ||
-      document.activeElement === null
+      !focusTitle &&
+      (active === null ||
+        active === document.body ||
+        active === restorePagerFocus.from)
     ) {
       const button =
-        restorePagerFocus === "prev" ? prevButton.current : nextButton.current;
-      button?.focus({ preventScroll: true });
+        restorePagerFocus.direction === "prev"
+          ? prevButton.current
+          : nextButton.current;
+      (button ?? title.current)?.focus({ preventScroll: true });
     }
     onPagerFocusRestored?.(request.id);
-  }, [restorePagerFocus, onPagerFocusRestored, request.id]);
+  }, [focusTitle, restorePagerFocus, onPagerFocusRestored, request.id]);
   const text = answerDraft?.text ?? "";
   const [showCommand, setShowCommand] = useState(false);
   const question = request.request === "question";
@@ -322,8 +368,9 @@ function Request({
           sentence: `${refused.failure.sentence} Pick again to retry.`,
         }
       : (refused?.failure ?? null);
-  const pick = (option_id: string, origin?: Element | null) =>
-    submit({ option_id }, origin);
+  const pick = (option_id: string, origin?: Element | null) => {
+    if (canChoose()) submit({ option_id }, origin);
+  };
   const selected = sending && "option_id" in sending ? sending.option_id : null;
   const commandDisclosure = exact ? (
     <div className="chat-request-command">
@@ -337,11 +384,87 @@ function Request({
       </Disclosure>
     </div>
   ) : null;
-  const indexedOptions = request.options.map((option, index) => ({
-    option,
-    index,
-  }));
-  const split = question ? null : splitApprovalOptions(indexedOptions);
+  const indexedOptions: IndexedOption[] = request.options.map(
+    (option, index) => ({ option, index }),
+  );
+  const connectorApproval = request.connector_approval;
+  const split =
+    question || connectorApproval ? null : splitApprovalOptions(indexedOptions);
+  const leading = {
+    slot: "leading",
+    options: indexedOptions.filter(({ option }) =>
+      isConnectorDenyOption(option),
+    ),
+  };
+  const trailing = {
+    slot: "trailing",
+    options: indexedOptions.filter(
+      ({ option }) => !isConnectorDenyOption(option),
+    ),
+  };
+  const footerGroups =
+    leading.options[0]?.index === 0 ? [leading, trailing] : [trailing, leading];
+  const useChoiceRows =
+    question ||
+    indexedOptions.length > 3 ||
+    indexedOptions.some(({ option }) => option.warning || option.description) ||
+    // Interleaved choices use rows so the reading order follows the request.
+    footerGroups
+      .flatMap(({ options }) => options)
+      .some(({ index }, position) => index !== position);
+  const warningId = `${titleId}-connector-warning`;
+  const irreversible = isDeleteApproval(connectorApproval);
+  const renderApprovalChoice = (
+    { option, index }: IndexedOption,
+    role: "deny" | "secondary" | "primary",
+  ) => {
+    const deleteChoice = irreversible && role === "primary";
+    return (
+      <Button
+        key={option.id}
+        type="button"
+        variant={
+          role === "deny"
+            ? connectorApproval
+              ? "ghost-foreground"
+              : "ghost-destructive"
+            : deleteChoice
+              ? "destructive"
+              : role === "primary"
+                ? "default"
+                : "outline"
+        }
+        size="compact"
+        data-choice={index}
+        data-approval-primary={role === "primary" ? "" : undefined}
+        busy={sending !== null}
+        aria-describedby={deleteChoice ? warningId : undefined}
+        aria-keyshortcuts={String(index + 1)}
+        onClick={(event) => {
+          if (!request.connector_approval || event.detail < 2) pick(option.id);
+        }}
+      >
+        {role === "deny" ? (
+          <X aria-hidden />
+        ) : deleteChoice ? (
+          <Trash2 aria-hidden />
+        ) : (
+          <Check
+            className={cn(role === "secondary" && "text-icon-positive")}
+            aria-hidden
+          />
+        )}
+        <span>
+          {deleteChoice
+            ? deleteLabel(request.title, connectorApproval?.service)
+            : option.label}
+        </span>
+        <ButtonKeyHint>
+          {selected === option.id ? <Spinner size={12} /> : index + 1}
+        </ButtonKeyHint>
+      </Button>
+    );
+  };
   const choiceRows = (
     <div className="chat-request-options">
       {indexedOptions.map(({ option, index }) => {
@@ -358,7 +481,10 @@ function Request({
             aria-pressed={question ? selected === option.id : undefined}
             aria-describedby={described ? descriptionId : undefined}
             aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
-            onClick={() => pick(option.id)}
+            onClick={(event) => {
+              if (!request.connector_approval || event.detail < 2)
+                pick(option.id);
+            }}
           >
             <span>{option.label}</span>
             {selected === option.id ? (
@@ -405,6 +531,24 @@ function Request({
       ) : null}
     </>
   );
+  const pageRequest = (
+    direction: PagerDirection,
+    event: MouseEvent<HTMLButtonElement>,
+  ) => {
+    const active = document.activeElement;
+    // A connector request replaces its card on paging. Keep a way back to the
+    // composer by keyboard when the person came from the card or a heading.
+    const restoreAfterPointer =
+      request.connector_approval &&
+      (active === null ||
+        active === document.body ||
+        (active instanceof HTMLHeadingElement && !active.isContentEditable) ||
+        event.currentTarget.closest("[data-request]")?.contains(active));
+    onStep?.(
+      direction,
+      event.detail === 0 ? null : restoreAfterPointer ? active : undefined,
+    );
+  };
   const pager = count > 1 && (
     <span className="chat-request-pager">
       <span className="chat-request-count">
@@ -419,7 +563,7 @@ function Request({
             size="icon-card"
             label="Previous request"
             onMouseDown={(event) => event.preventDefault()}
-            onClick={(event) => onStep("prev", event.detail === 0)}
+            onClick={(event) => pageRequest("prev", event)}
           >
             <ChevronLeft aria-hidden />
           </IconButton>
@@ -430,7 +574,7 @@ function Request({
             size="icon-card"
             label="Next request"
             onMouseDown={(event) => event.preventDefault()}
-            onClick={(event) => onStep("next", event.detail === 0)}
+            onClick={(event) => pageRequest("next", event)}
           >
             <ChevronRight aria-hidden />
           </IconButton>
@@ -445,6 +589,7 @@ function Request({
       titleRef={title}
       titleTabIndex={-1}
       titleDescribedBy={command ? commandId : undefined}
+      maxTitleLines={request.connector_approval ? 2 : undefined}
       meta={
         questionAsker ? (
           <span className="chat-question-asker" id={askerId}>
@@ -458,18 +603,76 @@ function Request({
       }
       time={
         <>
-          <span className="sr-only">Asked </span>
-          <Time value={request.at} format="compact" />
+          <span className={connectorApproval ? undefined : "sr-only"}>
+            Asked{" "}
+          </span>
+          <Time
+            value={request.at}
+            format={connectorApproval ? "sentence" : "compact"}
+          />
         </>
       }
       aside={pager}
     />
+  );
+  const approvalBody = (
+    <div className="chat-approval-content">
+      {header}
+      <div className="chat-request-body">
+        {subject && (
+          <p id={subjectId} className="chat-request-reason">
+            <CodeSpans text={subject} />
+          </p>
+        )}
+        {request.reason && (
+          <p id={reasonId} className="chat-request-reason">
+            <CodeSpans text={request.reason} />
+          </p>
+        )}
+        {error && (
+          <div className="chat-approval-feedback">
+            <FailureState
+              size="inline"
+              label="Answer not sent"
+              detailsVariant="popover"
+              failure={error}
+              actions={<span>Pick again to retry.</span>}
+            />
+          </div>
+        )}
+        {request.connector_approval && (
+          <ConnectorApprovalDetails
+            approval={request.connector_approval}
+            action={requestedAction(
+              request.title,
+              request.connector_approval.service,
+            )}
+          />
+        )}
+        {command && (
+          <CommandWell
+            id={commandId}
+            text={command}
+            copy={Boolean(request.command)}
+          />
+        )}
+        {commandDisclosure}
+        {request.folder && (
+          <p className="chat-request-reason wrap-anywhere">
+            <span>Working folder</span>{" "}
+            <code className="chat-mono">{request.folder}</code>
+          </p>
+        )}
+        {(connectorApproval ? useChoiceRows : !split) && choiceRows}
+      </div>
+    </div>
   );
   return (
     <Rise
       role="group"
       tabIndex={-1}
       data-request={request.request}
+      data-connector-request={request.connector_approval ? "" : undefined}
       data-wait-card={request.request}
       data-parts={parts ? "" : undefined}
       aria-labelledby={
@@ -596,47 +799,42 @@ function Request({
         </>
       ) : (
         <>
-          <div className="chat-approval-content">
-            {header}
-            <div className="chat-request-body">
-              {subject && (
-                <p id={subjectId} className="chat-request-reason">
-                  <CodeSpans text={subject} />
-                </p>
-              )}
-              {request.reason && (
-                <p id={reasonId} className="chat-request-reason">
-                  <CodeSpans text={request.reason} />
-                </p>
-              )}
-              {error && (
-                <div className="chat-approval-feedback">
-                  <FailureState
-                    size="inline"
-                    label="Answer not sent"
-                    detailsVariant="popover"
-                    failure={error}
-                    actions={<span>Pick again to retry.</span>}
-                  />
-                </div>
-              )}
-              {command && (
-                <CommandWell
-                  id={commandId}
-                  text={command}
-                  copy={Boolean(request.command)}
-                />
-              )}
-              {commandDisclosure}
-              {request.folder && (
-                <p className="chat-request-reason wrap-anywhere">
-                  <span>Working folder</span>{" "}
-                  <code className="chat-mono">{request.folder}</code>
-                </p>
-              )}
-              {!split && choiceRows}
+          {connectorApproval ? (
+            <div className="chat-connector-review q-scroll">
+              {approvalBody}
+              <ConnectorApprovalWarnings
+                approval={connectorApproval}
+                id={warningId}
+              />
             </div>
-          </div>
+          ) : (
+            approvalBody
+          )}
+          {connectorApproval && indexedOptions.length > 0 && !useChoiceRows && (
+            <div
+              className="chat-request-footer"
+              data-slot="approval-footer"
+              data-connector-choices={connectorApproval ? "" : undefined}
+            >
+              {footerGroups.map(
+                ({ slot, options }) =>
+                  options.length > 0 && (
+                    <div key={slot} className={`ui-footer-${slot}`}>
+                      {options.map((item, index) =>
+                        renderApprovalChoice(
+                          item,
+                          slot === "leading"
+                            ? "deny"
+                            : index === 0
+                              ? "primary"
+                              : "secondary",
+                        ),
+                      )}
+                    </div>
+                  ),
+              )}
+            </div>
+          )}
           {split && (
             <ApprovalActions {...split} selected={selected} onPick={pick} />
           )}
@@ -916,10 +1114,9 @@ export function ActivityDock({
     targetKey: null,
   });
   const [selection, setSelection] = shownSelection ?? ownSelection;
-  const [pagerFocus, setPagerFocus] = useState<{
-    id: string;
-    dir: "prev" | "next";
-  } | null>(null);
+  const [pagerFocus, setPagerFocus] = useState<
+    ({ id: string } & PagerFocus) | null
+  >(null);
   const targetKey = requestTargetKey(focusTarget);
   const matchingTarget = focusTarget
     ? requests.find((item) => item.id === focusTarget.id)
@@ -932,14 +1129,42 @@ export function ActivityDock({
   );
   const activeIndex = shownRequestIndex(requests, selection, focusTarget);
   const request = requests[activeIndex];
-  const stepRequest = (direction: "prev" | "next", byKeyboard: boolean) => {
+  const stepRequest = (
+    direction: PagerDirection,
+    focusFrom?: Element | null,
+  ) => {
     if (requests.length < 2) return;
     const delta = direction === "next" ? 1 : -1;
     const nextIndex = (activeIndex + delta + requests.length) % requests.length;
     const next = requests[nextIndex];
     if (!next) return;
-    setPagerFocus(byKeyboard ? { id: next.id, dir: direction } : null);
+    setPagerFocus(
+      focusFrom === undefined
+        ? null
+        : { id: next.id, direction, from: focusFrom },
+    );
     setSelection({ selectedId: next.id, targetKey });
+  };
+  const lastChoice = useRef<{
+    id: string;
+    at: number;
+    connector: boolean;
+  } | null>(null);
+  const canChoose = () => {
+    if (!request) return false;
+    const connector = Boolean(request.connector_approval);
+    const now = performance.now();
+    const previous = lastChoice.current;
+    if (
+      previous &&
+      previous.id !== request.id &&
+      (connector || previous.connector) &&
+      now - previous.at < 350
+    ) {
+      return false;
+    }
+    lastChoice.current = { id: request.id, at: now, connector };
+    return true;
   };
   const clearPagerFocus = useCallback((id: string) => {
     setPagerFocus((current) => (current?.id === id ? null : current));
@@ -980,13 +1205,14 @@ export function ActivityDock({
             count={requests.length}
             onStep={stepRequest}
             restorePagerFocus={
-              pagerFocus?.id === request.id ? pagerFocus.dir : null
+              pagerFocus?.id === request.id ? pagerFocus : null
             }
             onPagerFocusRestored={clearPagerFocus}
             onAnswer={(answer) => onAnswer(request.id, answer)}
             answerInComposer={composerQuestion === request.id}
             answerDraft={activeDraft}
             questionDrafts={questionDrafts}
+            canChoose={canChoose}
             onLeave={onLeave}
             {...(onAnswered && { onAnswered })}
             name={recordNamer(chat.links)}

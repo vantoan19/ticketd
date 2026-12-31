@@ -80,7 +80,7 @@ const duplicateTargetSchema = lazySchema(() =>
 );
 export type DuplicateTarget = Infer<typeof duplicateTargetSchema>;
 /** The external issue a ticket is or was, with who owns it now and how fresh it is. */
-const ticketSourceSchema = lazySchema(() =>
+const externalSourceSchema = lazySchema(() =>
   g.object({
     provider: g.string(),
     /** What people call the provider, such as "GitHub". */
@@ -132,7 +132,7 @@ const ticketSourceSchema = lazySchema(() =>
     duplicate_target: duplicateTargetSchema.nullable(),
   }),
 );
-export type TicketSource = Infer<typeof ticketSourceSchema>;
+export type ExternalSource = Infer<typeof externalSourceSchema>;
 export const assignedAgentSchema = lazySchema(() =>
   g.object({
     id: g.string(),
@@ -223,7 +223,7 @@ export const ticketSchema = lazySchema(() =>
     ),
     duplicate_of: g.string().nullable().optional(),
     duplicates: g.array(g.string()).optional(),
-    source: ticketSourceSchema.nullish(),
+    source: externalSourceSchema.nullish(),
     /** The publication attempt that is running or whose outcome is unknown. */
     publication: publicationAttemptSchema.nullish(),
     prerequisites: g.array(

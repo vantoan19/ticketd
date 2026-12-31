@@ -1,8 +1,11 @@
 //! Shared ticket workflows for the desktop and CLI.
 pub mod agent_skills;
+pub mod app_channel;
+pub mod connector_calls;
 pub mod harnesses;
 mod office;
 mod ordered_names;
+pub mod plugins;
 pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
@@ -200,6 +203,9 @@ pub use plan_work::{
     PlanFlow, PlanFlowEdge, PlanFlowMember, PlanFlowTicket, PlanFlowWork, PlanWork,
     PlanWorkBlocker, PlanWorkGroup, PlanWorkMember, PlanWorkSummary,
 };
+pub mod connector_setup;
+pub mod keys;
+pub mod loopback;
 mod retry;
 pub mod source;
 pub mod sync;
@@ -266,6 +272,7 @@ pub use ticket_tag_moves::{
     AppliedTicketTagMove, TicketTagMove, TicketTagMoveCandidate, TicketTagMoveChoice,
     TicketTagMoveConflict, TicketTagMoveDestination, TicketTagMovePreview, TicketTagMoveTag,
 };
+mod dispatch;
 mod write_scope;
 pub use plans::{
     Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextFile,
@@ -381,7 +388,7 @@ pub use automation_agents::{
 pub use automation_examples::AutomationExample;
 pub use automation_run_machine::{RunEnd, StepOutcome};
 pub use automation_runs::{
-    AutomationRun, AutomationRunScope, AutomationRunStatus, AutomationRunStep,
+    AutomationRun, AutomationRunAgain, AutomationRunScope, AutomationRunStatus, AutomationRunStep,
     AutomationRunSummary, AutomationRunTicket, AutomationStepStatus, RunAnswer,
     RunningAutomationRuns,
 };
@@ -460,6 +467,8 @@ fn not_found_hint(reference: &str) -> String {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(transparent)]
+    ConnectorSignIn(#[from] connector_setup::ConnectorFailure),
     #[error("cannot reopen workspace at {}: {source}. Restore the workspace file or make its folder available, then retry", path.display())]
     WorkspaceUnavailable {
         path: std::path::PathBuf,
@@ -1019,7 +1028,7 @@ pub struct Ticket {
     pub duplicate_redirect: Option<String>,
     /// The external issue this ticket is or was, with current ownership and freshness.
     #[serde(default)]
-    pub source: Option<source::TicketSource>,
+    pub source: Option<source::ExternalSource>,
     /// The publication attempt that is running or whose outcome is unknown. While
     /// it is set the ticket cannot be published again.
     #[serde(default)]
@@ -1387,6 +1396,7 @@ struct OpenOptions<'a> {
     create: bool,
     observer: Option<&'a dyn Fn(UpgradeState)>,
     migration_guard: &'a MigrationGuard,
+    keys: keys::Keys,
 }
 
 impl<'a> OpenOptions<'a> {
@@ -1398,6 +1408,7 @@ impl<'a> OpenOptions<'a> {
             create: true,
             observer: None,
             migration_guard,
+            keys: keys::Keys::default(),
         }
     }
 }
@@ -1405,6 +1416,7 @@ impl<'a> OpenOptions<'a> {
 pub struct Workspace {
     connection: Connection,
     chat_write_budget: Option<write_scope::ChatWriteBudget>,
+    keys: keys::Keys,
     acting_local_person: bool,
     clean_upload_watermark: Option<sync::engine::CleanUploadWatermark>,
     clean_attachment_sync: Option<sync::attachments::CleanAttachmentSyncEntry>,
@@ -1506,6 +1518,18 @@ impl Workspace {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         let guard = MigrationGuard::from_environment();
         Self::open_within(path.as_ref(), OpenOptions::new(&guard))
+    }
+
+    #[cfg(test)]
+    fn open_with_keys(path: &Path, keys: keys::Keys) -> Result<Self, Error> {
+        let guard = MigrationGuard::from_environment();
+        Self::open_within(
+            path,
+            OpenOptions {
+                keys,
+                ..OpenOptions::new(&guard)
+            },
+        )
     }
 
     /// [`Workspace::open`] telling `observer` how an upgrade goes, before it returns.
@@ -1656,6 +1680,7 @@ impl Workspace {
             create,
             observer,
             migration_guard,
+            keys,
         } = options;
         // The observer hears each change once, and is told when the open is done if it heard anything.
         let last = std::cell::Cell::new(None);
@@ -1745,19 +1770,7 @@ impl Workspace {
                 }
                 let connection = Connection::open_with_flags(path, flags)?;
                 crate::workspace_storage::configure(&connection)?;
-                let probe = probe_open_state(&connection)?;
-                if probe.is_backup_container {
-                    return Err(Error::Backup("this is an attachment backup container; restore it with `ticketd restore-workspace <backup>` or Settings › Backups & export".into()));
-                }
-                if probe.is_legacy_effort {
-                    return Err(Error::LegacyEffortWorkspace);
-                }
-                let version = probe.version;
-                let needs_upgrade = crate::workspace_storage::SCHEMA.needs_upgrade_with_applied(
-                    &connection,
-                    version,
-                    probe.applied_migrations.as_deref(),
-                )?;
+                let (version, needs_upgrade) = crate::workspace_storage::format_state(&connection)?;
                 if version > 0 && needs_upgrade {
                     migration_guard.check(path, version)?;
                     trace.note_upgrade_needed(version);
@@ -1768,8 +1781,15 @@ impl Workspace {
                     if last.get().is_some() {
                         tell(UpgradeState::Done);
                     }
+                    if let Err(error) = keys.tidy(&connection) {
+                        tracing::warn!(
+                            error_kind = error.kind().code(),
+                            "could not retry pending keychain cleanup"
+                        );
+                    }
                     return Ok(Self {
                         connection,
+                        keys,
                         chat_write_budget: None,
                         acting_local_person: false,
                         clean_upload_watermark: None,
@@ -1823,19 +1843,7 @@ impl Workspace {
             }
             let mut connection = Connection::open_with_flags(path, flags)?;
             crate::workspace_storage::configure(&connection)?;
-            let probe = probe_open_state(&connection)?;
-            if probe.is_backup_container {
-                return Err(Error::Backup("this is an attachment backup container; restore it with `ticketd restore-workspace <backup>` or Settings › Backups & export".into()));
-            }
-            if probe.is_legacy_effort {
-                return Err(Error::LegacyEffortWorkspace);
-            }
-            let version = probe.version;
-            let needs_upgrade = crate::workspace_storage::SCHEMA.needs_upgrade_with_applied(
-                &connection,
-                version,
-                probe.applied_migrations.as_deref(),
-            )?;
+            let (version, needs_upgrade) = crate::workspace_storage::format_state(&connection)?;
             if version == 0 && format::is_empty_database(&connection)? {
                 trace.initialized = true;
                 drop(connection);
@@ -1900,6 +1908,7 @@ impl Workspace {
                     row.get(0)
                 })?;
             if old != trashed {
+                crate::dispatch::before_ticket_change(scope, &id)?;
                 scope.execute(
                     "UPDATE tickets SET trashed = ?1 WHERE id = ?2",
                     params![trashed, id],
@@ -2180,68 +2189,6 @@ impl Workspace {
                 .collect::<Result<_, _>>()?;
             Ok(found)
         })
-    }
-}
-
-struct OpenProbe {
-    version: i64,
-    is_backup_container: bool,
-    is_legacy_effort: bool,
-    applied_migrations: Option<Vec<String>>,
-}
-
-fn probe_open_state(connection: &Connection) -> Result<OpenProbe, Error> {
-    let fast = connection.prepare_cached(
-        "SELECT (SELECT user_version FROM pragma_user_version),
-                COALESCE(MAX(CASE WHEN name IN ('ticketd_backup_container', 'ticketd_backup_files') THEN 1 ELSE 0 END), 0),
-                COALESCE(MAX(CASE WHEN name = 'efforts' THEN 1 ELSE 0 END), 0),
-                (SELECT json_group_array(id) FROM workspace_migrations)
-           FROM sqlite_master
-          WHERE type = 'table'
-            AND name IN ('ticketd_backup_container', 'ticketd_backup_files', 'efforts')",
-    );
-    match fast {
-        Ok(mut stmt) => {
-            let (version, is_backup_container, is_legacy_effort, applied_json): (
-                i64,
-                bool,
-                bool,
-                String,
-            ) = stmt.query_row([], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-            })?;
-            let applied_migrations: Vec<String> = serde_json::from_str(&applied_json)?;
-            Ok(OpenProbe {
-                version,
-                is_backup_container,
-                is_legacy_effort,
-                applied_migrations: Some(applied_migrations),
-            })
-        }
-        Err(
-            rusqlite::Error::SqlInputError {
-                msg: ref message, ..
-            }
-            | rusqlite::Error::SqliteFailure(_, Some(ref message)),
-        ) if message.contains("no such table") || message.contains("no such column") => {
-            let (version, is_backup_container, is_legacy_effort) = connection
-                .prepare_cached(
-                    "SELECT (SELECT user_version FROM pragma_user_version),
-                            COALESCE(MAX(CASE WHEN name IN ('ticketd_backup_container', 'ticketd_backup_files') THEN 1 ELSE 0 END), 0),
-                            COALESCE(MAX(CASE WHEN name = 'efforts' THEN 1 ELSE 0 END), 0)
-                       FROM sqlite_master
-                      WHERE type = 'table'
-                        AND name IN ('ticketd_backup_container', 'ticketd_backup_files', 'efforts')",
-                )?
-                .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
-            Ok(OpenProbe {
-                version,
-                is_backup_container,
-                is_legacy_effort,
-                applied_migrations: None,
-            })
-        }
-        Err(error) => Err(error.into()),
     }
 }
 

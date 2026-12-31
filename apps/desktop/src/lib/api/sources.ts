@@ -1,24 +1,23 @@
 import { Channel } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { g, type Infer } from "@/lib/wire-guard";
+import { emitTo, listen } from "@tauri-apps/api/event";
+import type { PluginSignInChoice as WirePluginSignInChoice } from "@/lib/api/bindings/PluginSignInChoice";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
+import { g, type Infer, type Input } from "@/lib/wire-guard";
 import { BridgeFailure, invoke, structured, toFailure } from "./bridge-failure";
 import { publicationAttemptSchema } from "./publication";
 import type { PublicationResolution, ResolveConfirmation } from "./publication";
 import type {
   ConnectSourceMatchCount,
   ConnectSourcePreview,
-  ExtensionConsent,
   ProjectSourceCandidate,
   PublicationPreview,
   SourceRepositoryRoute,
   SummaryPart,
-  sourcesLazyClient,
 } from "./sources-lazy";
 
 export type {
   ConnectSourceMatchCount,
   ConnectSourcePreview,
-  ExtensionConsent,
   ProjectSourceCandidate,
   PublicationPreview,
   SourceRepositoryRoute,
@@ -104,7 +103,7 @@ const presentationSchema = g.object({
   hosts: g.array(g.string()),
 });
 
-const connectorSchema = g.object({
+const sourceDescriptionSchema = g.object({
   provider: g.string(),
   name: g.string(),
   contract_version: g.number(),
@@ -112,7 +111,7 @@ const connectorSchema = g.object({
   schema: g.object({ fields: g.array(schemaFieldSchema) }),
   presentation: presentationSchema.optional(),
 });
-export type Connector = Infer<typeof connectorSchema>;
+export type SourceDescription = Infer<typeof sourceDescriptionSchema>;
 
 /** Validated configuration values as the core stores them. */
 const configSchema = g.record(g.string(), g.unknown());
@@ -148,9 +147,43 @@ export type RegisteredExtension = Infer<typeof registeredExtensionSchema>;
 const extensionStateSchema = registeredExtensionSchema.extend({
   /** Its files changed since they were approved, so it is stopped until added again. */
   stopped: g.boolean(),
+  approval_revision: g.string().min(1),
   bundled: g.boolean(),
 });
 export type ExtensionState = Infer<typeof extensionStateSchema>;
+
+/** A folder read but not run, and the one approval that adds exactly it. */
+export const extensionConsentSchema = g.object({
+  token: g.string(),
+  extension: registeredExtensionSchema,
+  executable: g.string(),
+  args: g.array(g.string()),
+  saved_keys: g.array(g.string()),
+});
+export type ExtensionConsent = Infer<typeof extensionConsentSchema>;
+
+/** Re-read after subscribing so a request made during window startup survives. */
+export async function onExtensionRequest(
+  show: (request: ExtensionConsent | null) => void,
+  failed: (reason: unknown) => void,
+) {
+  if (!("__TAURI_INTERNALS__" in window)) return () => {};
+  let generation = 0;
+  async function refresh() {
+    const current = ++generation;
+    try {
+      const request = extensionConsentSchema
+        .nullable()
+        .parse(await invoke("source_extension_pending"));
+      if (current === generation) show(request);
+    } catch (reason) {
+      if (current === generation) failed(reason);
+    }
+  }
+  const stop = await listen("source-extension-request", () => void refresh());
+  void refresh();
+  return stop;
+}
 
 /** The codes of a folder that cannot be added, said before any consent. */
 export const FOLDER_REFUSALS = [
@@ -160,23 +193,43 @@ export const FOLDER_REFUSALS = [
   "invalid_manifest",
 ] as const;
 
-const sourceEntrySchema = g.object({
-  connector: connectorSchema,
-  saved: savedSourceSchema.nullable(),
-  connection_presentation: g
-    .object({
-      target_labels: g.record(g.string(), g.string()),
-      open_url: g.string().nullable(),
-      open_label: g.string().optional(),
-      target_plural: g.string().optional(),
-    })
-    .optional(),
-  next_id: g.string().optional(),
-  integration_revision: g.string().optional(),
-  development: g.boolean().optional(),
-  unavailable: g.boolean().optional(),
-  extension: extensionStateSchema.optional(),
+export const pluginSignInChoiceSchema = g.object({
+  id: g.string(),
+  name: g.string(),
+  account: g.string(),
+  revision: g.uuid(),
+  approval: g.string(),
+  settings: configSchema,
+  secret_fields: g.array(g.string()),
 });
+export type PluginSignInChoice = ValidatedWire<
+  typeof pluginSignInChoiceSchema,
+  WirePluginSignInChoice
+>;
+
+const sourceEntrySchema = g
+  .object({
+    connector: sourceDescriptionSchema,
+    saved: savedSourceSchema.nullable(),
+    connection_presentation: g
+      .object({
+        target_labels: g.record(g.string(), g.string()),
+        open_url: g.string().nullable(),
+        open_label: g.string().optional(),
+        target_plural: g.string().optional(),
+      })
+      .optional(),
+    next_id: g.string().optional(),
+    integration_revision: g.string().optional(),
+    connection_revision: g.string().optional(),
+    development: g.boolean().optional(),
+    unavailable: g.boolean().optional(),
+    extension: extensionStateSchema.optional(),
+    plugin_name: g.string().optional(),
+    plugin_approval_revision: g.string().optional(),
+  })
+  .transform(({ connector, ...entry }) => ({ ...entry, source: connector }));
+export type WireSourceEntry = Input<typeof sourceEntrySchema>;
 export type SourceEntry = Infer<typeof sourceEntrySchema>;
 
 export function providerName(
@@ -184,8 +237,8 @@ export function providerName(
   entries: readonly SourceEntry[],
 ): string {
   return (
-    entries.find(({ connector }) => connector.provider === provider)?.connector
-      .name ?? provider
+    entries.find(({ source }) => source.provider === provider)?.source.name ??
+    provider
   );
 }
 
@@ -263,6 +316,31 @@ export async function onSourceRefreshActivity(
   });
 }
 
+const sourceShutdownNoticeSchema = g.object({
+  id: g.number().int().positive(),
+  message: g.string().regex(/\S/),
+});
+
+export async function onSourceExtensionShutdownUnconfirmed(
+  handler: (notice: Infer<typeof sourceShutdownNoticeSchema>) => void,
+): Promise<() => void> {
+  if (!("__TAURI_INTERNALS__" in window)) return () => {};
+  const unlisten = await listen<unknown>(
+    "source-extension-shutdown-unconfirmed",
+    (event) => {
+      const notice = sourceShutdownNoticeSchema.safeParse(event.payload);
+      if (notice.success) handler(notice.data);
+    },
+  );
+  try {
+    await emitTo({ kind: "App" }, "source-extension-shutdown-listening");
+    return unlisten;
+  } catch (error) {
+    unlisten();
+    throw error;
+  }
+}
+
 /** How a source is doing, as the core decides it. Clients only word it. */
 export const sourceHealthValues = [
   "waiting",
@@ -297,6 +375,7 @@ const sourceHealthSchema = g.object({
   /** A refresh is running now: startup, periodic, or explicit. */
   refreshing: g.boolean(),
   sources: g.array(sourceStatusSchema),
+  paused_program_connections: g.array(g.string()).optional(),
   /** How often the periodic refresh runs while the app is open, in seconds. */
   interval_secs: g.number().nullish(),
 });
@@ -339,7 +418,7 @@ async function parseLazy<T>(
   return parse(mod.sourcesLazyParsers, reply);
 }
 
-const bootSourcesClient = {
+export const sourcesClient = {
   /**
    * Imports matching issues and refreshes every externally owned ticket, or only
    * `ticket`. Saved content stays in place when the source cannot be reached; the
@@ -451,11 +530,15 @@ const bootSourcesClient = {
     provider: string,
     config: SourceConfig,
     connection?: string,
+    approvalRevision?: string,
+    sharedSignIn?: string,
   ) {
     return parseLazy(
       structured(
         invoke("source_check_connection", {
           provider,
+          approvalRevision,
+          ...(sharedSignIn && { sharedSignIn }),
           config,
           ...(connection && { connection }),
         }),
@@ -463,10 +546,33 @@ const bootSourcesClient = {
       (p, reply) => p.connection(reply),
     );
   },
-  async configurationSummary(provider: string, config: SourceConfig) {
+  async configurationSummary(
+    provider: string,
+    config: SourceConfig,
+    approvalRevision?: string,
+  ) {
     return parseLazy(
-      structured(invoke("source_configuration_summary", { provider, config })),
+      structured(
+        invoke("source_configuration_summary", {
+          provider,
+          approvalRevision,
+          config,
+        }),
+      ),
       (p, reply) => p.configurationSummary(reply),
+    );
+  },
+  async pluginSignIn(
+    provider: string,
+    approvalRevision: string,
+  ): Promise<PluginSignInChoice | null> {
+    return pluginSignInChoiceSchema.nullable().parse(
+      await structured(
+        invoke("plugin_source_connector_sign_in", {
+          provider,
+          approvalRevision,
+        }),
+      ),
     );
   },
   async options(
@@ -475,11 +581,15 @@ const bootSourcesClient = {
     query: string,
     config: SourceConfig,
     connection?: string,
+    approvalRevision?: string,
+    sharedSignIn?: string,
   ) {
     return g.array(choiceOptionSchema).parse(
       await structured(
         invoke("source_options", {
           provider,
+          approvalRevision,
+          ...(sharedSignIn && { sharedSignIn }),
           field,
           query,
           config,
@@ -528,22 +638,38 @@ const bootSourcesClient = {
       (p, reply) => p.connectSourceOutcome(reply),
     );
   },
-  async preview(provider: string, config: SourceConfig, connection?: string) {
+  /** Lists what discovery would match. Imports and saves nothing. */
+  async preview(
+    provider: string,
+    config: SourceConfig,
+    connection?: string,
+    approvalRevision?: string,
+    sharedSignIn?: string,
+  ) {
     return previewSchema.parse(
       await structured(
         invoke("source_preview", {
           provider,
+          approvalRevision,
+          ...(sharedSignIn && { sharedSignIn }),
           config,
           ...(connection && { connection }),
         }),
       ),
     );
   },
-  async save(provider: string, config: SourceConfig, connection?: string) {
+  /** Validates, previews, and saves the discovery configuration. Imports nothing. */
+  async save(
+    provider: string,
+    config: SourceConfig,
+    connection?: string,
+    approvalRevision?: string,
+  ) {
     return parseLazy(
       structured(
         invoke("save_source", {
           provider,
+          approvalRevision,
           config,
           ...(connection && { connection }),
         }),
@@ -556,11 +682,15 @@ const bootSourcesClient = {
     connection: string,
     name: string,
     config: SourceConfig,
+    approvalRevision?: string,
+    sharedSignIn?: string,
   ) {
     return parseLazy(
       structured(
         invoke("add_source_connection", {
           provider,
+          approvalRevision,
+          ...(sharedSignIn && { sharedSignIn }),
           connection,
           name,
           config,
@@ -576,10 +706,22 @@ const bootSourcesClient = {
       ),
     );
   },
-  async signIn(connection: string, credentials: SourceConfig) {
+  async signIn(
+    connection: string,
+    credentials: SourceConfig,
+    provider: string,
+    connectionRevision: string | undefined,
+    approvalRevision: string | undefined,
+  ) {
     return savedSourceSchema.parse(
       await structured(
-        invoke("update_source_credentials", { connection, credentials }),
+        invoke("update_source_credentials", {
+          connection,
+          credentials,
+          provider,
+          connectionRevision,
+          approvalRevision,
+        }),
       ),
     );
   },
@@ -600,10 +742,10 @@ const bootSourcesClient = {
   async cancelExtension(token: string) {
     await structured(invoke("source_extension_cancel", { token }));
   },
-  async removeExtension(id: string) {
-    await structured(invoke("source_extension_remove", { id }));
+  /** Removes the program of a source that was added. Its connections stay saved. */
+  async removeExtension(id: string, approvalRevision: string) {
+    await structured(
+      invoke("source_extension_remove", { id, approvalRevision }),
+    );
   },
 };
-
-export const sourcesClient: typeof bootSourcesClient &
-  typeof sourcesLazyClient = bootSourcesClient;

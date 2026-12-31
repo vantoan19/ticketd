@@ -45,6 +45,12 @@ reads a JSON object of credential values from stdin when passed
 `--config-file -`. Read credential values through an already authorized secure
 mechanism and keep them out of command arguments and working files.
 
+When changing an address, unset the connection's current overrides and
+re-enter saved credentials for the new address. After saving, use
+`source CONNECTION show` to read each field's current `variable` and
+password `command` names under `credential_overrides`. Only an address
+change rotates the names. Old names no longer work, even after changing back.
+
 Removing a connection keeps the ticket’s last synced content, local work, and
 external identity. Its tickets read Connection removed on this desktop until a
 covering connection discovers the issue again. Taking ownership makes a ticket
@@ -71,11 +77,12 @@ active login unless a Project selects another through
 
 ## Register and test an extension
 
-Use `source extension list` to find registered extension IDs. `source extension
-add PATH` shows the exact command and asks for approval before running it
-with the user's OS permissions. `source extension link PATH` runs a trusted
-development folder in place. `source extension remove ID` removes the extension
-registration.
+Use `source extension list` to find registered extension IDs. Both
+`source extension add PATH` and `source extension link PATH` open a request
+in the running ticketd app. Only the person can approve it there. The program
+runs with their OS permissions. Adding installs a copy. Linking runs a
+development folder in place, including later changes without another prompt.
+`source extension remove ID` removes the extension registration.
 
 `source conformance PROVIDER` checks a registered extension with settings
 provided through `--set` or `--config-file -`. Read the report and its skip

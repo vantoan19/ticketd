@@ -19,7 +19,7 @@ pub struct SourceRepositoryProject {
 pub struct SourceRepositoryRoute {
     /// The repository as it appears in the saved discovery configuration.
     pub repository: String,
-    /// The connector's canonical Project remote, when it can identify the repository.
+    /// The adapter's canonical Project remote, when it can identify the repository.
     pub project_remote: Option<String>,
     /// The active Project that would receive a newly discovered ticket.
     pub project: Option<SourceRepositoryProject>,

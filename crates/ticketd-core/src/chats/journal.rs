@@ -832,6 +832,7 @@ fn apply_batch_without_trim(
             &loss.detail,
             &loss.ending,
             end.as_mut(),
+            false, // The live broker settles its own connector approvals.
         )?;
     }
     super::head(connection)

@@ -15,8 +15,8 @@ use crate::stdio::{
     write_bounded,
 };
 use crate::{
-    AutomationPromptAdmission, CloseOutcome, EVENT_BUFFER, EventKind, Harness, Refusal,
-    RuntimeEvent, RuntimeGeneration, WRITE_TIMEOUT,
+    CloseOutcome, EVENT_BUFFER, EventKind, Harness, PromptAdmission, Refusal, RuntimeEvent,
+    RuntimeGeneration, WRITE_TIMEOUT,
 };
 
 pub(crate) const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
@@ -77,19 +77,36 @@ impl Connection {
     pub(crate) async fn write_checked<T, Frames: IntoIterator<Item = Vec<u8>>>(
         &self,
         prepare: impl FnOnce() -> Result<(Frames, T), Refusal>,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
     ) -> Result<T, WriteFailure> {
         let mut stdin = self.stdin.lock().await;
-        let _prompt = AutomationPromptAdmission::for_write(admission)
-            .await
-            .map_err(WriteFailure::Refused)?;
+        let (mut first, _prompt) = match admission {
+            Some(PromptAdmission::Chat(chat)) => {
+                chat.before_prepare().map_err(WriteFailure::Refused)?;
+                (Some(chat), None)
+            }
+            Some(PromptAdmission::Automation(run)) => {
+                let guard = run.fence.clone().lock_owned().await;
+                run.check_owner().map_err(WriteFailure::Refused)?;
+                if let Some(chat) = &run.chat {
+                    chat.before_prepare().map_err(WriteFailure::Refused)?;
+                }
+                (run.chat, Some(guard))
+            }
+            None => (None, None),
+        };
         let (frames, prepared) = prepare().map_err(WriteFailure::Refused)?;
         let deadline = Instant::now() + WRITE_TIMEOUT;
         for frame in frames {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            write_bounded(&mut stdin, &self.child, &frame, remaining)
-                .await
-                .map_err(|_| WriteFailure::Lost)?;
+            write_bounded(
+                &mut stdin,
+                &self.child,
+                &frame,
+                remaining,
+                first.take().as_deref(),
+            )
+            .await?;
         }
         Ok(prepared)
     }

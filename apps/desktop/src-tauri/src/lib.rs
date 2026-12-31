@@ -7,6 +7,7 @@ mod advice_commands;
 mod agent_commands;
 mod agent_memory_commands;
 mod agent_skills;
+mod app_channel;
 mod artifact_attempt_commands;
 mod artifact_commands;
 mod artifact_organize_commands;
@@ -30,12 +31,14 @@ mod chats;
 mod cli_status;
 mod codex_install_commands;
 mod codex_sign_in_commands;
+mod connector_ipc;
 #[cfg(test)]
 mod desktop_bindings;
 mod diagnostics_commands;
 mod discussion_commands;
 mod document_commands;
 mod drive_commands;
+mod extension_requests;
 mod folder_probe;
 mod github_commands;
 mod graph_commands;
@@ -48,10 +51,13 @@ mod participation_commands;
 mod perf_agent;
 mod plan_commands;
 mod plan_record_commands;
+mod plugin_connector_commands;
+mod plugin_folder_commands;
 mod project_commands;
 mod project_field_commands;
 mod project_status_commands;
 mod proposal_commands;
+mod publication_ipc;
 mod pull_request_refresh;
 mod quick_capture;
 mod quick_capture_prefs;
@@ -88,7 +94,8 @@ use ticketd_test_support::workspace::worktree_git;
 mod worktree_storage_commands;
 
 use source_commands::{
-    Refresher, SourceRegistry, publish_source_refresh_activity, start_periodic_refresh,
+    Refresher, SourceRegistry, publish_source_refresh_activity, publish_source_shutdown_notices,
+    start_periodic_refresh,
 };
 use ticket_record_commands::OpenWorkspace;
 use ticketd_core::{Workspace, source::ExtensionRegistry};
@@ -801,7 +808,7 @@ pub fn run() -> Result<(), tauri::Error> {
         tauri::Error::Setup((Box::new(error) as Box<dyn std::error::Error>).into())
     })?);
     let bundled_sources = sources.clone();
-    let refresh_registry = sources.clone();
+    let setup_sources = sources.clone();
     let context = tauri::generate_context!();
     #[cfg(feature = "perf-lab")]
     if context.config().identifier == "com.vantoan19.ticketd" {
@@ -823,7 +830,9 @@ pub fn run() -> Result<(), tauri::Error> {
     let builder = tauri::Builder::default()
         // Must be the first plugin. One process owns Chat execution: starting ticketd
         // again shows the running app's window instead of starting a second host.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let paths = plugin_folder_commands::bundle_arguments(args, cwd.as_ref());
+            plugin_folder_commands::open_bundles(app, paths);
             chat_commands::show_window(app);
         }));
     #[cfg(target_os = "linux")]
@@ -852,6 +861,8 @@ pub fn run() -> Result<(), tauri::Error> {
         .manage(sources.clone())
         .manage(pull_request_refresh::ForegroundTicket::default())
         .manage(github_commands::GithubSignIns::default())
+        .manage(plugin_connector_commands::BrowserConnectorOperations::default())
+        .manage(plugin_folder_commands::PluginFolderOperations::at_launch())
         .manage(github_commands::GithubReadinessChecks::default())
         .manage(sync_commands::SyncHost {
             scheduler: std::sync::Arc::clone(&sync),
@@ -941,11 +952,6 @@ pub fn run() -> Result<(), tauri::Error> {
                 std::sync::Arc::new(open_workspace),
                 automation_runner::notifier(app.handle().clone()),
             );
-            automation_runner::start(runner.clone(), app.handle().clone());
-            tauri::async_runtime::spawn(chats::tend_advice(chat.chats()));
-            tauri::async_runtime::spawn(chats::tend_planning(chat.chats()));
-            tauri::Manager::manage(app, runner);
-            tauri::Manager::manage(app, chat);
             tauri::Manager::manage(app, chat_drop::DroppedFiles::default());
             terminal::settings::start(app.handle());
             let terminal_app = app.handle().clone();
@@ -957,28 +963,86 @@ pub fn run() -> Result<(), tauri::Error> {
                         .map(std::path::PathBuf::from)
                 }),
             ));
+            let connector_recovery = terminal_registry.open_workspace_fn()()
+                .and_then(|mut workspace| workspace.recover_connector_changes());
+            let connectors = connector_ipc::broker(
+                terminal_registry.open_workspace_fn(),
+                connector_recovery.is_ok(),
+            )?;
+            tauri::Manager::manage(
+                app,
+                plugin_folder_commands::FolderChanges(connector_recovery.is_ok()),
+            );
+            if plugin_folder_commands::register_approved(
+                app.handle(),
+                &connectors,
+                &setup_sources.plugins(),
+                connector_recovery.is_ok(),
+            )
+            .is_err()
+            {
+                tracing::warn!("could not register approved plugin connectors");
+            }
+            if let Err(error) = connector_recovery {
+                tracing::warn!(
+                    error_kind = error.kind().code(),
+                    "could not recover unfinished connector changes"
+                );
+            }
             match ticketd_core::default_workspace_path() {
                 Ok(workspace_path) => {
                     let tauri::async_runtime::RuntimeHandle::Tokio(runtime_handle) =
                         tauri::async_runtime::handle();
-                    match terminal::TerminalIpcServer::start(
+                    let chats = chat.chats();
+                    match app_channel::AppChannelServer::start(
                         &runtime_handle,
                         &workspace_path,
-                        std::sync::Arc::clone(&terminal_registry),
+                        terminal_registry.open_workspace_fn(),
+                        extension_requests::ExtensionDialogs::new(app.handle()),
+                        std::sync::Arc::new(move |proof, claims| {
+                            if proof.is_none() {
+                                return Err(ticketd_chat_host::CallerError::MissingProof);
+                            }
+                            chats
+                                .started_host()
+                                .ok_or(ticketd_chat_host::CallerError::Inactive)?
+                                .admit_caller(proof, claims)
+                        }),
+                        vec![
+                            terminal::ipc::part(terminal_registry.clone()),
+                            connector_ipc::part(connectors.clone(), chat.chats()),
+                            connector_ipc::plugin_check_part(
+                                connectors.clone(),
+                                setup_sources.plugins(),
+                            ),
+                            publication_ipc::part(
+                                terminal_registry.open_workspace_fn(),
+                                connectors.clone(),
+                                setup_sources.clone(),
+                                chat.chats(),
+                            ),
+                            advice_commands::part(terminal_registry.open_workspace_fn()),
+                        ],
                     ) {
                         Ok(server) => {
                             tauri::Manager::manage(app, server);
                         }
                         Err(error) => {
-                            tracing::warn!(%error, "could not start terminal IPC server");
+                            tracing::warn!(%error, "could not start app channel");
                         }
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "could not resolve workspace path for terminal IPC server");
+                    tracing::warn!(%error, "could not resolve workspace path for app channel");
                 }
             }
+            tauri::Manager::manage(app, connectors);
             tauri::Manager::manage(app, terminal_registry);
+            automation_runner::start(runner.clone(), app.handle().clone());
+            tauri::async_runtime::spawn(chats::tend_advice(chat.chats()));
+            tauri::async_runtime::spawn(chats::tend_planning(chat.chats()));
+            tauri::Manager::manage(app, runner);
+            tauri::Manager::manage(app, chat);
             quick_capture_prefs::start(app.handle());
             screen_capture::start(app.handle());
             quick_capture::start(app.handle());
@@ -990,7 +1054,8 @@ pub fn run() -> Result<(), tauri::Error> {
             updates::start(app.handle());
             agent_skills::refresh_at_launch(startup_gate.clone());
             publish_source_refresh_activity(app.handle().clone(), coordinator.activity());
-            start_periodic_refresh(coordinator, refresh_registry, startup_gate.clone());
+            publish_source_shutdown_notices(app.handle().clone(), setup_sources.clone());
+            start_periodic_refresh(coordinator, setup_sources, startup_gate.clone());
             pull_request_refresh::start(app.handle().clone(), startup_gate.clone());
             start_reminder_timer_after(
                 open_workspace,
@@ -1067,16 +1132,32 @@ pub fn run() -> Result<(), tauri::Error> {
     }
     app.run(|app, event| {
         use tauri::Manager;
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = &event {
+            let paths = urls.iter().filter_map(plugin_folder_commands::bundle_url);
+            plugin_folder_commands::open_bundles(app, paths);
+        }
         if let tauri::RunEvent::Exit = event {
             // Tauri ends the process with `std::process::exit`, so the handle is dropped
             // here, where it still runs.
             let logs = app
                 .try_state::<Logs>()
                 .and_then(|logs| logs.0.lock().ok()?.take());
-            if let Some(sources) = app.try_state::<SourceRegistry>() {
-                sources.shutdown();
-            }
             app.state::<html_preview::PreviewHost>().shutdown();
+            let channel = app.try_state::<app_channel::AppChannelServer>();
+            let connectors =
+                app.try_state::<std::sync::Arc<ticketd_connectors::reads::ReadBroker>>();
+            let sources = app.try_state::<SourceRegistry>();
+            if let Err(error) = connector_ipc::shutdown(
+                channel.as_deref(),
+                connectors.as_deref().map(std::sync::Arc::as_ref),
+                sources.as_deref().map(std::sync::Arc::as_ref),
+            ) {
+                tracing::warn!(
+                    error_kind = error.kind().code(),
+                    "could not settle connector changes at shutdown"
+                );
+            }
             terminal::shutdown(app);
             browser::shutdown(app);
             chat_commands::shutdown(app);

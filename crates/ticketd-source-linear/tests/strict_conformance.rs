@@ -4,7 +4,7 @@
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     thread,
     time::{Duration, SystemTime},
@@ -39,11 +39,10 @@ const TIME: &str = "2025-01-03T09:20:00.000Z";
 
 #[test]
 fn linear_passes_strict_conformance_through_the_host() {
-    // Set an endpoint on the test process before starting the host. The
-    // extension must receive it through its ordinary manifest environment.
+    // Keep the synthetic credentials and loopback endpoint in a separate process.
     if let Ok(endpoint) = std::env::var("LINEAR_CONFORMANCE_CHILD") {
         assert_eq!(std::env::var(ENDPOINT).unwrap(), endpoint);
-        return verify_connector();
+        return verify_adapter();
     }
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let address = listener.local_addr().unwrap();
@@ -86,28 +85,55 @@ fn linear_passes_strict_conformance_through_the_host() {
     assert_eq!(lost.unwrap()["id"], LOST);
 }
 
-fn verify_connector() {
-    let root = tempfile::tempdir().unwrap();
-    let package = root.path().join("extension");
-    std::fs::create_dir(&package).unwrap();
-    let artifact = Path::new(env!("CARGO_BIN_EXE_ticketd-source-linear"));
-    let name = artifact.file_name().unwrap().to_str().unwrap();
-    std::fs::copy(artifact, package.join(name)).unwrap();
+/// Bundled sidecars don't inherit the test endpoint. Pin it in a disposable
+/// launcher so the real Linear binary can only reach this fixture's server.
+fn linear_sidecar(root: &Path) -> PathBuf {
+    let source = root.join("launcher.rs");
+    let sidecar = root.join(format!(
+        "ticketd-source-linear{}",
+        std::env::consts::EXE_SUFFIX
+    ));
     std::fs::write(
-        package.join("ticketd-source.json"),
-        json!({
-            "id": "linear",
-            "version": env!("CARGO_PKG_VERSION"),
-            "executable": format!("./{name}"),
-            "env": [ENDPOINT],
-            "hosts": ["api.linear.app"],
-        })
-        .to_string(),
+        &source,
+        r#"
+fn main() {
+    let mut linear = std::process::Command::new(env!("LINEAR_BINARY"));
+    linear.env("LINEAR_GRAPHQL_TEST_ENDPOINT", env!("LINEAR_GRAPHQL_TEST_ENDPOINT"));
+    #[cfg(unix)]
+    panic!("{}", std::os::unix::process::CommandExt::exec(&mut linear));
+    #[cfg(not(unix))]
+    std::process::exit(linear.status().unwrap().code().unwrap_or(1));
+}
+"#,
     )
     .unwrap();
+    let output = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .env("LINEAR_BINARY", env!("CARGO_BIN_EXE_ticketd-source-linear"))
+        .arg(source)
+        .arg("-o")
+        .arg(&sidecar)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    sidecar
+}
 
+fn verify_adapter() {
+    let root = tempfile::tempdir().unwrap();
     let registry = ExtensionRegistry::new(root.path().join("registry"));
-    registry.link(&package).unwrap();
+    let description = serde_json::from_str(include_str!("../description.json")).unwrap();
+    registry
+        .install_bundled(
+            &linear_sidecar(root.path()),
+            env!("CARGO_PKG_VERSION"),
+            description,
+        )
+        .unwrap();
+    assert!(registry.states().unwrap()[0].bundled);
     let draft = ConfigValues::new();
     let engine = registry.engine().unwrap();
     let mut workspace = Workspace::open(root.path().join("draft.sqlite3")).unwrap();
@@ -160,7 +186,7 @@ fn verify_connector() {
     assert!(workspace.saved_sources().unwrap().is_empty());
     assert_conformance(&registry, &config, None);
 
-    let connector = engine.for_connection("linear", "linear", &config);
+    let adapter = engine.for_connection("linear", "linear", &config);
     let mut bare_teams = config;
     bare_teams.remove("assignee");
     assert_conformance(&registry, &bare_teams, None);
@@ -171,20 +197,20 @@ fn verify_connector() {
         body: String::new(),
         destination: TEAM_TWO.into(),
     };
-    let error = connector
+    let error = adapter
         .publish("linear", &bare_teams, &request)
         .unwrap_err();
     assert_eq!(error.code(), "rejected");
     assert!(error.ruled_out_creation());
 
     request.destination = "bad-destination".into();
-    let error = connector
+    let error = adapter
         .publish("linear", &bare_teams, &request)
         .unwrap_err();
     assert_eq!(error.code(), "unavailable");
     assert!(error.ruled_out_creation());
 
-    let incomplete = connector
+    let incomplete = adapter
         .find_published(
             "linear",
             &bare_teams,

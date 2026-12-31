@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ConversationEntry, TicketSource } from "@/lib/api/client";
+import type { ConversationEntry, ExternalSource } from "@/lib/api/client";
 import { SourceConversation } from "./SourceConversation";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -24,7 +24,7 @@ afterEach(() => {
   opener.openUrl.mockClear();
 });
 
-const source = (overrides: Partial<TicketSource> = {}): TicketSource => ({
+const source = (overrides: Partial<ExternalSource> = {}): ExternalSource => ({
   provider: "github",
   provider_name: "GitHub",
   place: "acme/api",
@@ -89,7 +89,7 @@ function conversation(entries: ConversationEntry[]) {
   });
 }
 
-function view(value: TicketSource, revision = 0) {
+function view(value: ExternalSource, revision = 0) {
   return (
     <SourceConversation
       source={value}

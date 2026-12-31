@@ -4,7 +4,7 @@ import type { KeyboardEvent } from "react";
 export function requestChoices(root: HTMLElement) {
   const choices = [...root.querySelectorAll<HTMLElement>("[data-choice]")];
   const primary = choices.find((choice) =>
-    choice.hasAttribute("data-approval-primary"),
+    choice.matches(".chat-approval-grants > [data-approval-primary]"),
   );
   return primary
     ? [primary, ...choices.filter((choice) => choice !== primary)]

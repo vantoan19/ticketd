@@ -8,36 +8,41 @@ import {
 import { useAddCustomSource } from "@/features/settings/sources/use-add-custom-source";
 import { homeRelative, withoutVerbatim } from "@/lib/paths";
 import { type RegisteredExtension } from "@/lib/api/sources";
+import "@/features/settings/settings.css";
 import "@/features/settings/sources/custom-source.css";
 
 /**
- * What a program is, as the person reads it: the same four facts in the
+ * What a program is, as the person reads it: the same core facts in the
  * consent and on the source's page.
  */
 export function ProgramFacts({
   extension,
   fromLabel,
+  children,
 }: {
   extension: Pick<
     RegisteredExtension,
     "id" | "version" | "command" | "hosts" | "origin"
   >;
+  children?: React.ReactNode;
   fromLabel: "From" | "Added from";
 }) {
   return (
     <dl className="cli-details program-facts">
       <dt>Source</dt>
       <dd>
-        <span className="cli-code">{`${extension.id} ${extension.version}`}</span>
+        <code className="font-mono">{`${extension.id} ${extension.version}`}</code>
       </dd>
       <dt>Runs</dt>
       <dd>
-        <span className="cli-code">{extension.command}</span>
+        <code className="whitespace-pre-wrap font-mono">
+          {extension.command}
+        </code>
       </dd>
       <dt>Connects to</dt>
       <dd>
         {extension.hosts.length > 0 ? (
-          <span className="cli-code">{extension.hosts.join(", ")}</span>
+          <code className="font-mono">{extension.hosts.join(", ")}</code>
         ) : (
           "No hosts declared"
         )}
@@ -46,21 +51,26 @@ export function ProgramFacts({
         <>
           <dt>{fromLabel}</dt>
           <dd>
-            <span className="cli-code">
-              {homeRelative(withoutVerbatim(extension.origin))}
-            </span>
+            <code className="whitespace-pre-wrap font-mono">
+              {fromLabel === "From"
+                ? extension.origin
+                : homeRelative(withoutVerbatim(extension.origin))}
+            </code>
           </dd>
         </>
       )}
+      {children}
     </dl>
   );
 }
 
 /** The row on Ticket sources that starts adding a custom source. */
 export function AddCustomSourceRow({
+  disabled = false,
   onAdded,
 }: {
-  onAdded: (extension: RegisteredExtension) => void;
+  disabled?: boolean;
+  onAdded: (id: string) => void;
 }) {
   const { choose, busy, refusal, dialog } = useAddCustomSource({ onAdded });
   return (
@@ -76,8 +86,10 @@ export function AddCustomSourceRow({
             <button
               type="button"
               className="custom-source-add"
-              disabled={busy}
-              onClick={choose}
+              disabled={disabled || busy}
+              onClick={() => {
+                if (!disabled && !busy) void choose();
+              }}
             >
               Add a custom source
             </button>

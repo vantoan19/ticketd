@@ -33,7 +33,7 @@ fn lowercase_percent_hex(input: &str) -> Vec<u8> {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Redactions(Arc<Mutex<Patterns>>);
+pub struct Redactions(Arc<Mutex<Patterns>>);
 
 #[derive(Default)]
 struct Patterns {
@@ -46,11 +46,11 @@ struct Patterns {
 }
 
 impl Redactions {
-    pub(super) fn register<'a>(&self, secrets: impl IntoIterator<Item = &'a str>) {
+    pub fn register<'a>(&self, secrets: impl IntoIterator<Item = &'a str>) {
         self.register_values(secrets, true);
     }
 
-    pub(super) fn register_for_logs<'a>(&self, values: impl IntoIterator<Item = &'a str>) {
+    pub fn register_for_logs<'a>(&self, values: impl IntoIterator<Item = &'a str>) {
         self.register_values(values, false);
     }
 
@@ -102,7 +102,7 @@ impl Redactions {
         }
     }
 
-    pub(super) fn bytes(&self, input: &[u8]) -> Vec<u8> {
+    pub fn bytes(&self, input: &[u8]) -> Vec<u8> {
         self.0
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -110,27 +110,18 @@ impl Redactions {
             .0
     }
 
-    pub(super) fn text(&self, input: &str) -> String {
+    pub fn text(&self, input: &str) -> String {
         String::from_utf8_lossy(&self.bytes(input.as_bytes())).into_owned()
     }
 
-    pub(super) fn contains_secret(&self, value: &Value) -> bool {
+    pub fn contains_secret(&self, value: &Value) -> bool {
         self.0
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .contains_value(value)
     }
 
-    pub(super) fn fields(&self, fields: &mut [super::FieldIssue]) {
-        for field in fields {
-            field.message = self.text(&field.message);
-            if let Some(key) = &mut field.field {
-                *key = self.text(key);
-            }
-        }
-    }
-
-    pub(super) fn stream(&self) -> RedactedStream {
+    pub fn stream(&self) -> RedactedStream {
         RedactedStream {
             redactions: self.clone(),
             pending: Vec::new(),
@@ -218,14 +209,14 @@ impl Patterns {
 }
 
 /// Holds back enough bytes to replace a secret split across pipe reads.
-pub(super) struct RedactedStream {
+pub struct RedactedStream {
     redactions: Redactions,
     pending: Vec<u8>,
     covered: usize,
 }
 
 impl RedactedStream {
-    pub(super) fn push(&mut self, chunk: &[u8]) -> Vec<u8> {
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<u8> {
         self.pending.extend_from_slice(chunk);
         let patterns = self
             .redactions
@@ -242,7 +233,7 @@ impl RedactedStream {
         result
     }
 
-    pub(super) fn finish(&mut self) -> Vec<u8> {
+    pub fn finish(&mut self) -> Vec<u8> {
         let pending = std::mem::take(&mut self.pending);
         let covered = std::mem::take(&mut self.covered);
         self.redactions

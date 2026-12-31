@@ -631,6 +631,7 @@ function AgentRequest({
     (item): item is PendingRequest =>
       item.kind === "request" &&
       item.state === "pending" &&
+      !item.connector_approval &&
       item.request === state.request &&
       (!requestId || item.id === requestId) &&
       (!state.agent ||

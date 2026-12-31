@@ -1,6 +1,6 @@
 //! Importing and refreshing externally owned tickets through the workspace
-//! workflow boundary, with a controllable fake connector and no transport.
-// Clippy exempts #[test] functions but not the fake connector and fixture helpers they
+//! workflow boundary, with a controllable fake adapter and no transport.
+// Clippy exempts #[test] functions but not the fake adapter and fixture helpers they
 // share; those unwrap so a broken setup fails the test loudly.
 #![allow(clippy::unwrap_used)]
 
@@ -212,7 +212,7 @@ impl Fixture {
     fn new() -> Self {
         let fake = FakeSource::default();
         let mut engine = Engine::new();
-        engine.register(Box::new(fake.clone())).unwrap();
+        engine.register_source(Box::new(fake.clone())).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
         let config = json!({"repositories": ["o/r"]})
@@ -582,7 +582,7 @@ fn connecting_rechecks_the_exact_ticket_set_after_remote_validation() {
     let fake = f.fake.clone();
     let connecting = std::thread::spawn(move || {
         let mut engine = Engine::new();
-        engine.register(Box::new(fake)).unwrap();
+        engine.register_source(Box::new(fake)).unwrap();
         let mut workspace = Workspace::open(path).unwrap();
         workspace.connect_source(&engine, "fake", &id, &expected)
     });
@@ -697,7 +697,7 @@ fn connecting_without_a_saved_source_previews_setup_and_requires_a_compatible_re
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let mut engine = Engine::new();
     let fake = FakeSource::default();
-    engine.register(Box::new(fake.clone())).unwrap();
+    engine.register_source(Box::new(fake.clone())).unwrap();
     let project = workspace.create_project("Project", checkout).unwrap();
     assert!(matches!(
         workspace.preview_connect_source(&engine, "fake", &project.id),
@@ -1667,7 +1667,7 @@ fn concurrent_refreshes_create_one_ticket_per_issue() {
             let path = path.clone();
             std::thread::spawn(move || {
                 let mut engine = Engine::new();
-                engine.register(Box::new(fake)).unwrap();
+                engine.register_source(Box::new(fake)).unwrap();
                 let mut workspace = Workspace::open(&path).unwrap();
                 workspace
                     .refresh_sources(&engine, &RefreshOptions::default())
@@ -2534,7 +2534,7 @@ fn an_in_flight_refresh_does_not_apply_discovery_from_a_replaced_configuration()
     let fake = f.fake.clone();
     let refresh = std::thread::spawn(move || {
         let mut engine = Engine::new();
-        engine.register(Box::new(fake)).unwrap();
+        engine.register_source(Box::new(fake)).unwrap();
         let mut workspace = Workspace::open(path).unwrap();
         workspace
             .refresh_sources(
@@ -2660,7 +2660,7 @@ fn closed_at_uses_only_fresh_latest_closures_and_never_an_observed_time() {
     assert_eq!(f.ticket(1).source.unwrap().closed_at, None);
     let mut legacy = serde_json::to_value(f.ticket(1).source.unwrap()).unwrap();
     legacy.as_object_mut().unwrap().remove("closed_at");
-    let source: ticketd_core::source::TicketSource = serde_json::from_value(legacy).unwrap();
+    let source: ticketd_core::source::ExternalSource = serde_json::from_value(legacy).unwrap();
     assert_eq!(source.closed_at, None);
     f.remote(|remote| {
         let issue = remote.issues.get_mut(&1).unwrap();

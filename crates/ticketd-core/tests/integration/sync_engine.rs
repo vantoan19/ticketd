@@ -3542,6 +3542,181 @@ fn changes_arriving_through_sync_are_logged_as_workspace_events_by_sync() {
 }
 
 #[test]
+fn synced_connector_requests_need_local_consent_and_removals_revoke_it() {
+    use ticketd_core::{
+        AutomationAgentSettings,
+        connector_calls::{DEVELOPMENT_CONNECTOR, ReviewedConnectorTool},
+        connector_setup::ToolKind,
+    };
+
+    let mut desks = Devices::new(&["First computer", "Second computer"]);
+    let agent = desks.workspaces[0]
+        .create_automation_agent(AutomationAgentSettings::default())
+        .unwrap();
+    let connector = DEVELOPMENT_CONNECTOR;
+    let description = "Synthetic change";
+    let inventory = [ReviewedConnectorTool::new(
+        connector,
+        "change_note",
+        description,
+        ToolKind::Change,
+        &serde_json::json!({}),
+    )];
+    let local_key = |workspace: &mut Workspace| {
+        workspace
+            .review_connector_tools(connector, &inventory)
+            .unwrap()
+            .remove(0)
+            .key
+    };
+    let first = &mut desks.workspaces[0];
+    let first_key = local_key(first);
+    first
+        .set_automation_connector(&agent.id, connector, true)
+        .unwrap();
+    desks.sync(0);
+    desks.sync(1);
+
+    let (kind, id) = (RemoteKind::AutomationAgent, agent.id.as_str());
+    let (_, remote) = desks.remote_text(kind, id);
+    assert!(remote.contains("\nformat: 24\n"), "{remote}");
+    assert!(remote.contains("connector_requests:\n"), "{remote}");
+    assert!(remote.contains(connector));
+    assert!(!remote.contains(description));
+    // Preview builds used both numbers before Workspace statuses and Today landed.
+    for format in [21, 22] {
+        let preview = remote.replacen("format: 24", &format!("format: {format}"), 1);
+        assert_eq!(
+            SyncRecord::parse(&preview).unwrap().to_markdown(),
+            SyncRecord::parse(&remote).unwrap().to_markdown(),
+        );
+    }
+    assert!(SyncRecord::parse(&remote.replacen("format: 24", "format: 20", 1)).is_err());
+    assert!(
+        desks.workspaces[1]
+            .automation_connector_choices(id)
+            .unwrap()
+            .is_empty()
+    );
+    desks.workspaces[1]
+        .allow_automation_connector_here(id, connector)
+        .unwrap();
+    assert_eq!(
+        desks.workspaces[1]
+            .automation_connector_choices(id)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(desks.sync(1).uploaded, 0, "local consent does not travel");
+
+    desks.workspaces[0]
+        .set_automation_connector_tool(id, &first_key, true)
+        .unwrap();
+    desks.sync(0);
+    desks.sync(1);
+    let (_, remote) = desks.remote_text(kind, id);
+    assert!(remote.contains("development/change_note"));
+    assert!(!remote.contains(&first_key.revision));
+    assert_eq!(
+        desks.workspaces[1]
+            .automation_connector_choices(id)
+            .unwrap()
+            .len(),
+        1
+    );
+    let second_key = local_key(&mut desks.workspaces[1]);
+    desks.workspaces[1]
+        .allow_automation_connector_tool_here(id, &second_key)
+        .unwrap();
+    assert_eq!(
+        desks.workspaces[1]
+            .automation_connector_choices(id)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(desks.sync(1).uploaded, 0);
+
+    desks.workspaces[0]
+        .set_automation_connector_tool(id, &first_key, false)
+        .unwrap();
+    desks.sync(0);
+    desks.sync(1);
+    assert_eq!(
+        desks.workspaces[1]
+            .automation_connector_choices(id)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        desks.workspaces[1]
+            .allow_automation_connector_tool_here(id, &second_key)
+            .is_err()
+    );
+
+    desks.workspaces[0]
+        .set_automation_connector_tool(id, &first_key, true)
+        .unwrap();
+    desks.sync(0);
+    desks.sync(1);
+    assert_eq!(
+        desks.workspaces[1]
+            .automation_connector_choices(id)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    desks.workspaces[0]
+        .set_automation_connector(id, connector, false)
+        .unwrap();
+    desks.sync(0);
+    desks.sync(1);
+    assert!(
+        desks.workspaces[1]
+            .automation_connector_choices(id)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        desks.workspaces[1]
+            .allow_automation_connector_here(id, connector)
+            .is_err()
+    );
+
+    desks.workspaces[0]
+        .set_automation_connector(id, connector, true)
+        .unwrap();
+    desks.sync(0);
+    desks.sync(1);
+    assert!(
+        desks.workspaces[1]
+            .automation_connector_choices(id)
+            .unwrap()
+            .is_empty()
+    );
+
+    // An older reader must hold its local edit and leave the remote bytes untouched.
+    let (_, remote) = desks.remote_text(kind, id);
+    let newer = remote.replacen("format: 24", "format: 999", 1);
+    desks.hand_edit(kind, id, &newer);
+    assert_eq!(desks.sync(1).skipped, 1);
+    desks.workspaces[1]
+        .update_automation_agent(
+            id,
+            AutomationAgentSettings {
+                name: "Changed here".into(),
+                ..AutomationAgentSettings::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(desks.sync(1).uploaded, 0);
+    assert_eq!(desks.remote_text(kind, id).1, newer);
+}
+
+#[test]
 fn a_tag_arriving_through_workspace_sync_starts_no_run_and_one_added_here_does() {
     use ticketd_core::{
         AutomationAgentSettings, AutomationDefinition, Step, StepAction, Trigger, WorkspaceActor,

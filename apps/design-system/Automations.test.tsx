@@ -73,9 +73,13 @@ it(
     const rerun = within(run).getByRole("button", { name: "Run again" });
     rerun.focus();
     await user.keyboard("{Enter}");
+    const failure = within(await within(run).findByRole("alert"));
     expect(
-      await within(run).findByText(/Only run inspection is available/),
+      failure.getByText("Couldn't run this Automation again."),
     ).toBeDefined();
+    failure.getByRole("button", { name: "Details" }).focus();
+    await user.keyboard("{Enter}");
+    expect(failure.getByText(/Only run inspection is available/)).toBeDefined();
     const back = within(run).getByRole("button", { name: "Back to runs" });
     back.focus();
     await user.keyboard("{Enter}");

@@ -2,7 +2,7 @@ use crate::command_dispatch::blocking;
 use crate::{BridgeFailure, open_workspace, wake};
 use ticketd_core::{
     Project, Ticket, TicketFilter, WriteRequest, WriteResult,
-    source::{ExtensionRegistry, RefreshControl, RefreshProgress},
+    source::{ExtensionRegistry, RefreshControl, RefreshProgress, SourceError},
 };
 
 #[tauri::command]
@@ -95,8 +95,8 @@ fn take_ownership(reference: String, request_id: String) -> Result<Ticket, Bridg
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(rename = "DesktopSourceFailure"))]
-/// A source operation that failed. `code` is the core's stable kind, and
-/// `fields` carries per-field validation problems when the settings were invalid.
+/// A source operation that failed. The desktop distinguishes host lifecycle
+/// outcomes from other source errors and passes through per-field validation.
 #[derive(Debug, serde::Serialize)]
 pub(super) struct SourceFailure {
     code: &'static str,
@@ -117,11 +117,7 @@ impl SourceFailure {
 impl From<ticketd_core::Error> for SourceFailure {
     fn from(error: ticketd_core::Error) -> Self {
         match error {
-            ticketd_core::Error::Source(source) => Self {
-                code: source.code(),
-                fields: source.issues().to_vec(),
-                message: source.message_for(ticketd_core::source::Surface::Desktop),
-            },
+            ticketd_core::Error::Source(source) => source.into(),
             ticketd_core::Error::Publication(publication) => Self {
                 code: publication.code(),
                 fields: Vec::new(),
@@ -155,9 +151,13 @@ impl From<ticketd_core::source::AddError> for SourceFailure {
     }
 }
 
-impl From<ticketd_core::source::SourceError> for SourceFailure {
-    fn from(error: ticketd_core::source::SourceError) -> Self {
-        ticketd_core::Error::from(error).into()
+impl From<SourceError> for SourceFailure {
+    fn from(error: SourceError) -> Self {
+        Self {
+            code: error.desktop_code(),
+            fields: error.issues().to_vec(),
+            message: error.message_for(ticketd_core::source::Surface::Desktop),
+        }
     }
 }
 
@@ -170,11 +170,15 @@ pub(super) struct SourceEntry {
     #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     unavailable: bool,
-    connector: ticketd_core::source::SourceDescription,
+    #[serde(rename = "connector")]
+    source: ticketd_core::source::SourceDescription,
     saved: Option<ticketd_core::source::SavedSource>,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     integration_revision: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    connection_revision: Option<String>,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     connection_presentation: Option<ticketd_core::source::SourceConnectionPresentation>,
@@ -185,6 +189,12 @@ pub(super) struct SourceEntry {
     /// The program behind a source a person added: what it runs and where from.
     #[serde(skip_serializing_if = "Option::is_none")]
     extension: Option<ticketd_core::source::ExtensionState>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plugin_name: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plugin_approval_revision: Option<String>,
 }
 
 pub(super) type SourceRegistry = std::sync::Arc<ExtensionRegistry>;
@@ -196,39 +206,34 @@ pub(crate) fn cached_engine(
     registry.cached_engine()
 }
 
-fn cached_states(
-    registry: &ExtensionRegistry,
-) -> Result<Vec<ticketd_core::source::ExtensionState>, ticketd_core::source::SourceError> {
-    crate::ensure_bundled_sources_installed();
-    registry.cached_states()
-}
-
 pub(super) async fn source_task<T: Send + 'static>(
     sources: tauri::State<'_, SourceRegistry>,
     operation: impl FnOnce(&ExtensionRegistry) -> Result<T, SourceFailure> + Send + 'static,
 ) -> Result<T, SourceFailure> {
     let registry = sources.inner().clone();
-    blocking(move || operation(&registry))
-        .await
-        .map_err(|error| SourceFailure {
-            code: "failed",
-            message: error.to_string(),
-            fields: Vec::new(),
-        })?
+    blocking(move || {
+        crate::ensure_bundled_sources_installed();
+        operation(&registry)
+    })
+    .await
+    .map_err(|error| SourceFailure {
+        code: "failed",
+        message: error.to_string(),
+        fields: Vec::new(),
+    })?
 }
 
-/// The available connectors and each of their device-local connections.
+/// The available ticket sources and each of their device-local connections.
 #[tauri::command]
 fn list_sources(
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<Vec<SourceEntry>, SourceFailure> {
     let engine = cached_engine(&sources)?;
-    let extensions = cached_states(&sources)?;
     let workspace = open_workspace()?;
     let saved = workspace.source_connections_with_presentation(&engine)?;
     let mut entries = Vec::new();
-    for connector in engine.descriptions() {
-        let provider = &connector.descriptor.provider;
+    for description in engine.descriptions() {
+        let provider = &description.descriptor.provider;
         let builtin = provider == ticketd_core::source::GITHUB_INTEGRATION;
         let next_id = (!builtin)
             .then(|| workspace.next_source_connection_id(provider))
@@ -238,53 +243,65 @@ fn list_sources(
         } else {
             None
         };
-        let development = sources.is_development(provider);
         // A source whose files changed stays listed, stopped, until it is added again.
-        let extension = extensions
-            .iter()
-            .find(|state| &state.extension.id == provider && !state.bundled)
-            .cloned();
+        let extension = engine
+            .extension_state(provider)?
+            .filter(|state| !state.bundled);
+        let development = extension
+            .as_ref()
+            .is_some_and(|state| state.extension.development);
         let unavailable = extension.as_ref().is_some_and(|state| state.stopped);
+        let plugin_name = engine.plugin_source_name(provider).map(str::to_owned);
+        let plugin_approval_revision = engine.plugin_source_revision(provider).map(str::to_owned);
         let first = entries.len();
-        entries.extend(
-            saved
-                .iter()
-                .filter(|(source, _)| &source.provider == provider)
-                .map(|(source, presentation)| SourceEntry {
-                    development,
-                    unavailable,
-                    connector: connector.clone(),
-                    saved: Some(source.clone()),
-                    connection_presentation: Some(presentation.clone()),
-                    next_id: next_id.clone(),
-                    integration_revision: None,
-                    extension: extension.clone(),
-                }),
-        );
+        for (source, presentation, revision) in saved
+            .iter()
+            .filter(|(source, _, _)| &source.provider == provider)
+        {
+            entries.push(SourceEntry {
+                development,
+                unavailable,
+                source: engine.saved_description(source)?,
+                saved: Some(source.clone()),
+                connection_revision: Some(revision.clone()),
+                connection_presentation: Some(presentation.clone()),
+                next_id: next_id.clone(),
+                integration_revision: None,
+                extension: extension.clone(),
+                plugin_name: plugin_name.clone(),
+                plugin_approval_revision: plugin_approval_revision.clone(),
+            });
+        }
         if entries.len() == first {
             entries.push(SourceEntry {
                 development,
                 unavailable,
-                connector,
+                source: description,
                 saved: None,
+                connection_revision: None,
                 connection_presentation: None,
                 next_id,
                 integration_revision,
                 extension,
+                plugin_name,
+                plugin_approval_revision,
             });
         }
     }
-    for (source, presentation) in saved {
+    for (source, presentation, revision) in saved {
         if engine.description(&source.provider).is_err() {
             entries.push(SourceEntry {
                 development: false,
                 unavailable: true,
-                connector: workspace.unavailable_source_description(&source.provider)?,
+                source: workspace.unavailable_source_description(&source.provider)?,
                 connection_presentation: Some(presentation),
+                connection_revision: Some(revision),
                 saved: Some(source),
                 next_id: None,
                 integration_revision: None,
                 extension: None,
+                plugin_name: None,
+                plugin_approval_revision: None,
             });
         }
     }
@@ -300,12 +317,20 @@ fn source_extension_prepare(
     pending: tauri::State<'_, std::sync::Arc<ticketd_core::source::PendingExtensions>>,
 ) -> Result<ticketd_core::source::PendingConsent, SourceFailure> {
     crate::ensure_bundled_sources_installed();
+    let saved = open_workspace()?.saved_sources_with_revisions()?;
     pending
-        .prepare(&sources, std::path::Path::new(&path))
+        .prepare(&sources, std::path::Path::new(&path), &saved)
         .map_err(SourceFailure::from)
 }
 
-/// Approves what `source_extension_prepare` showed, as `ticketd source extension add` does.
+#[tauri::command]
+fn source_extension_pending(
+    pending: tauri::State<'_, std::sync::Arc<ticketd_core::source::PendingExtensions>>,
+) -> Option<ticketd_core::source::PendingConsent> {
+    pending.command()
+}
+
+/// Only the main window can approve the held folder.
 #[tauri::command]
 fn source_extension_add(
     token: String,
@@ -313,8 +338,9 @@ fn source_extension_add(
     pending: tauri::State<'_, std::sync::Arc<ticketd_core::source::PendingExtensions>>,
 ) -> Result<ticketd_core::source::RegisteredExtension, SourceFailure> {
     crate::ensure_bundled_sources_installed();
+    let saved = open_workspace()?.saved_sources_with_revisions()?;
     let registered = pending
-        .approve(&sources, &token)
+        .approve(&sources, &token, &saved)
         .map_err(SourceFailure::from)?;
     wake::CHANGED.notify();
     Ok(registered)
@@ -333,10 +359,13 @@ fn source_extension_cancel(
 #[tauri::command]
 fn source_extension_remove(
     id: String,
+    approval_revision: String,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<(), SourceFailure> {
     crate::ensure_bundled_sources_installed();
-    sources.remove(&id).map_err(SourceFailure::from)?;
+    sources
+        .remove_if_current(&id, &approval_revision)
+        .map_err(SourceFailure::from)?;
     wake::CHANGED.notify();
     Ok(())
 }
@@ -387,12 +416,28 @@ fn create_source_repository_project(
 #[tauri::command]
 async fn source_check_connection(
     provider: String,
+    approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
+    shared_sign_in: Option<uuid::Uuid>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::ConnectionInfo, SourceFailure> {
     source_task(sources, move |registry| {
-        let engine = cached_engine(registry)?;
+        if let Some(revision) = shared_sign_in {
+            if connection.is_some() {
+                return Err(SourceError::Rejected(
+                    "Choose a new ticket source connection to share a sign-in.".into(),
+                )
+                .into());
+            }
+            let approval = approval_revision
+                .as_deref()
+                .ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
+            return Ok(open_workspace()?.check_plugin_source_with_sign_in(
+                registry, &provider, approval, revision, &config,
+            )?);
+        }
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let mut workspace = open_workspace()?;
         Ok(
             workspace.check_source_connection(
@@ -407,16 +452,51 @@ async fn source_check_connection(
 }
 
 #[tauri::command]
+fn plugin_source_connector_sign_in(
+    provider: String,
+    approval_revision: String,
+    sources: tauri::State<'_, SourceRegistry>,
+) -> Result<Option<ticketd_core::source::PluginSignInChoice>, SourceFailure> {
+    Ok(
+        open_workspace()?.plugin_source_connector_choice(
+            &sources,
+            &provider,
+            &approval_revision,
+        )?,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri decodes the named bridge arguments separately"
+)]
+#[tauri::command]
 async fn source_options(
     provider: String,
+    approval_revision: Option<String>,
     field: String,
     query: String,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
+    shared_sign_in: Option<uuid::Uuid>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<Vec<ticketd_core::source::ChoiceOption>, SourceFailure> {
     source_task(sources, move |registry| {
-        let engine = cached_engine(registry)?;
+        if let Some(revision) = shared_sign_in {
+            if connection.is_some() {
+                return Err(SourceError::Rejected(
+                    "Choose a new ticket source connection to share a sign-in.".into(),
+                )
+                .into());
+            }
+            let approval = approval_revision
+                .as_deref()
+                .ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
+            return Ok(open_workspace()?.plugin_source_options_with_sign_in(
+                registry, &provider, approval, revision, &field, &query, &config,
+            )?);
+        }
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let workspace = open_workspace()?;
         Ok(workspace.source_options(
             &engine,
@@ -433,21 +513,41 @@ async fn source_options(
 #[tauri::command]
 fn source_configuration_summary(
     provider: String,
+    approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<Vec<ticketd_core::source::SummaryPart>, SourceFailure> {
-    Ok(cached_engine(&sources)?.configuration_summary(&provider, &config)?)
+    crate::ensure_bundled_sources_installed();
+    Ok(sources
+        .engine_for_approval(&provider, approval_revision.as_deref())?
+        .configuration_summary(&provider, &config)?)
 }
 
 #[tauri::command]
 async fn source_preview(
     provider: String,
+    approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
+    shared_sign_in: Option<uuid::Uuid>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::DiscoveryPreview, SourceFailure> {
     source_task(sources, move |registry| {
-        let engine = cached_engine(registry)?;
+        if let Some(revision) = shared_sign_in {
+            if connection.is_some() {
+                return Err(SourceError::Rejected(
+                    "Choose a new ticket source connection to share a sign-in.".into(),
+                )
+                .into());
+            }
+            let approval = approval_revision
+                .as_deref()
+                .ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
+            return Ok(open_workspace()?.preview_plugin_source_with_sign_in(
+                registry, &provider, approval, revision, &config,
+            )?);
+        }
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let workspace = open_workspace()?;
         Ok(workspace.preview_source(&engine, &provider, connection.as_deref(), &config)?)
     })
@@ -457,6 +557,7 @@ async fn source_preview(
 #[tauri::command]
 async fn save_source(
     provider: String,
+    approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
     sources: tauri::State<'_, SourceRegistry>,
@@ -472,7 +573,7 @@ async fn save_source(
         );
     }
     source_task(sources, move |registry| {
-        let engine = cached_engine(registry)?;
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let mut workspace = open_workspace()?;
         let outcome = match connection {
             Some(id) => {
@@ -489,9 +590,11 @@ async fn save_source(
 #[tauri::command]
 async fn add_source_connection(
     provider: String,
+    approval_revision: Option<String>,
     connection: String,
     name: String,
     config: ticketd_core::source::ConfigValues,
+    shared_sign_in: Option<uuid::Uuid>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::SaveOutcome, SourceFailure> {
     if provider == ticketd_core::source::GITHUB_INTEGRATION {
@@ -505,7 +608,23 @@ async fn add_source_connection(
         );
     }
     source_task(sources, move |registry| {
-        let engine = cached_engine(registry)?;
+        if let Some(revision) = shared_sign_in {
+            let approval = approval_revision
+                .as_deref()
+                .ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
+            let outcome = open_workspace()?.add_plugin_source_with_sign_in(
+                registry,
+                &provider,
+                approval,
+                revision,
+                Some(&connection),
+                Some(&name),
+                &config,
+            )?;
+            wake::CHANGED.notify();
+            return Ok(outcome);
+        }
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let outcome = open_workspace()?.add_source_connection(
             &engine,
             &provider,
@@ -521,14 +640,22 @@ async fn add_source_connection(
 
 #[tauri::command]
 async fn update_source_credentials(
+    provider: String,
+    approval_revision: Option<String>,
     connection: String,
+    connection_revision: String,
     credentials: ticketd_core::source::ConfigValues,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::SavedSource, SourceFailure> {
     source_task(sources, move |registry| {
-        let engine = cached_engine(registry)?;
-        let saved =
-            open_workspace()?.update_source_credentials(&engine, &connection, &credentials)?;
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
+        let saved = open_workspace()?.update_source_credentials_for_revision(
+            &engine,
+            &provider,
+            &connection,
+            &connection_revision,
+            &credentials,
+        )?;
         wake::CHANGED.notify();
         Ok(saved)
     })
@@ -548,8 +675,8 @@ async fn remove_source_connection(
     connection: String,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<(), SourceFailure> {
-    source_task(sources, move |_| {
-        open_workspace()?.remove_source_connection(&connection)?;
+    source_task(sources, move |registry| {
+        open_workspace()?.remove_source_connection_with_registry(registry, &connection)?;
         wake::CHANGED.notify();
         Ok(())
     })
@@ -644,18 +771,7 @@ async fn refresh_sources(
     let control = registration.as_ref().map(|run| run.control.clone());
     let progress = control.as_ref().map(RefreshControl::progress);
     let operation = source_task(webview.state(), move |registry| {
-        if retry.unwrap_or(false) {
-            let id = match (&connection, &ticket) {
-                (Some(id), _) => Some(id.clone()),
-                (None, Some(ticket)) => open_workspace()?.ticket_source_connection(ticket)?,
-                (None, None) => None,
-            };
-            if let Some(id) = id {
-                crate::ensure_bundled_sources_installed();
-                registry.retry(&id);
-            }
-        }
-        let engine = cached_engine(registry)?;
+        let engine = registry.engine()?;
         let engine = if let Some(control) = control {
             engine.with_refresh_control(control)
         } else {
@@ -663,7 +779,20 @@ async fn refresh_sources(
         };
         Ok(coordinator.refresh_connection_now(
             &engine,
-            &open_workspace,
+            &|| {
+                let workspace = open_workspace()?;
+                if retry.unwrap_or(false) {
+                    let id = match (&connection, &ticket) {
+                        (Some(id), _) => Some(id.clone()),
+                        (None, Some(ticket)) => workspace.ticket_source_connection(ticket)?,
+                        (None, None) => None,
+                    };
+                    if let Some(id) = id {
+                        registry.retry(&workspace, &engine, &id)?;
+                    }
+                }
+                Ok(workspace)
+            },
             connection.as_deref(),
             ticket.as_deref(),
         )?)
@@ -792,6 +921,8 @@ pub(super) struct SourceHealth {
     /// A refresh is running now (startup, periodic or explicit).
     refreshing: bool,
     sources: Vec<ticketd_core::source::SourceStatus>,
+    /// Saved ticket sources whose plugin programs are paused until Try again.
+    paused_program_connections: Vec<String>,
     /// How often the periodic refresh runs while the app is open, in seconds.
     interval_secs: u64,
 }
@@ -799,11 +930,25 @@ pub(super) struct SourceHealth {
 /// What the interface needs to say how fresh each source is: persisted status plus
 /// whether a refresh is running. It does no network I/O.
 #[tauri::command]
-fn source_health(refresher: tauri::State<'_, Refresher>) -> Result<SourceHealth, SourceFailure> {
+fn source_health(
+    refresher: tauri::State<'_, Refresher>,
+    registry: tauri::State<'_, SourceRegistry>,
+) -> Result<SourceHealth, SourceFailure> {
     let sources = open_workspace()?.source_statuses()?;
+    let engine = cached_engine(&registry)?;
+    let paused_program_connections = sources
+        .iter()
+        .filter_map(|status| {
+            let id = status.connection_id.as_ref()?;
+            engine
+                .plugin_source_program_stopped(&status.provider, id)
+                .then(|| id.clone())
+        })
+        .collect();
     Ok(SourceHealth {
         refreshing: refresher.0.is_refreshing(),
         sources,
+        paused_program_connections,
         interval_secs: ticketd_core::source::RefreshPolicy::default().interval_secs,
     })
 }
@@ -828,6 +973,83 @@ pub(super) fn publish_source_refresh_activity(
     });
 }
 
+const SOURCE_SHUTDOWN_EVENT: &str = "source-extension-shutdown-unconfirmed";
+const SOURCE_SHUTDOWN_LISTENING: &str = "source-extension-shutdown-listening";
+
+pub(super) fn publish_source_shutdown_notices(app: tauri::AppHandle, sources: SourceRegistry) {
+    use tauri::Listener;
+
+    let (ready, mut subscriptions) = tokio::sync::watch::channel(());
+    app.listen(SOURCE_SHUTDOWN_LISTENING, move |_| {
+        let _ = ready.send(());
+    });
+    tauri::async_runtime::spawn(async move {
+        let mut publisher = SourceShutdownNotices::new(app);
+        loop {
+            tokio::select! {
+                ready = subscriptions.changed() => {
+                    if ready.is_err() {
+                        break;
+                    }
+                    publisher.replay();
+                }
+                notices = sources.next_shutdown_notices() => {
+                    let Some(notices) = notices else { break };
+                    for notice in notices {
+                        publisher.record(notice);
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[derive(serde::Serialize)]
+struct SourceShutdownNotice {
+    id: usize,
+    message: String,
+}
+
+struct SourceShutdownNotices<R: tauri::Runtime> {
+    app: tauri::AppHandle<R>,
+    notices: Vec<SourceShutdownNotice>,
+    listening: bool,
+}
+
+impl<R: tauri::Runtime> SourceShutdownNotices<R> {
+    fn new(app: tauri::AppHandle<R>) -> Self {
+        Self {
+            app,
+            notices: Vec::new(),
+            listening: false,
+        }
+    }
+
+    fn record(&mut self, notice: SourceError) {
+        use tauri::Emitter;
+
+        let notice = SourceShutdownNotice {
+            id: self.notices.len() + 1,
+            message: notice.message_for(ticketd_core::source::Surface::Desktop),
+        };
+        if self.listening {
+            let _ = self.app.emit(SOURCE_SHUTDOWN_EVENT, &notice);
+        }
+        self.notices.push(notice);
+    }
+
+    fn replay(&mut self) {
+        use tauri::Emitter;
+
+        // The Host reports each approval once. Keep its notices for the first
+        // listener and any later WebView subscription within this app session.
+        self.listening = true;
+        for notice in &self.notices {
+            let _ = self.app.emit(SOURCE_SHUTDOWN_EVENT, notice);
+        }
+    }
+}
+
 /// Starts the periodic refresh while the desktop runs. It sleeps until the next
 /// refresh is due or a workspace/source change wakes it; nothing outlives the app.
 pub(super) fn start_periodic_refresh(
@@ -835,6 +1057,8 @@ pub(super) fn start_periodic_refresh(
     sources: SourceRegistry,
     startup: crate::StartupGate,
 ) {
+    use ticketd_core::source::{Run, Skip};
+
     const WORKSPACE_WAKE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(200);
     let spawned = std::thread::Builder::new()
         .name("source-refresh".into())
@@ -845,17 +1069,17 @@ pub(super) fn start_periodic_refresh(
             loop {
                 // A source that fails is recorded per source by the refresh itself,
                 // and the coordinator spaces the next attempt. What it cannot record
-                // (the workspace would not open, the hold could not be read) is said
-                // once on stderr, and again only if it changes or comes back.
+                // (the workspace would not open, the hold could not be read) is logged
+                // only when the failure changes or comes back.
                 let tick = cached_engine(&sources)
                     .map_err(ticketd_core::Error::from)
                     .and_then(|engine| coordinator.tick(&engine, &open_workspace));
                 // Sleep until the next refresh is due (waking reactively on workspace or
                 // source changes); a refresh that ran or failed tries again after ten seconds.
                 let wait = match &tick {
-                    Ok(ticketd_core::source::Run::Skipped(
-                        ticketd_core::source::Skip::NotDue { in_secs },
-                    )) => std::time::Duration::from_secs((*in_secs).max(1)),
+                    Ok(Run::Skipped(Skip::NotDue { in_secs })) => {
+                        std::time::Duration::from_secs((*in_secs).max(1)).min(wake::IDLE)
+                    }
                     _ => std::time::Duration::from_secs(10),
                 };
                 match tick {
@@ -882,6 +1106,7 @@ pub(super) fn start_periodic_refresh(
 command_family![
     list_sources: blocking,
     source_extension_prepare: blocking,
+    source_extension_pending: blocking,
     source_extension_add: blocking,
     source_extension_cancel: blocking,
     source_extension_remove: blocking,
@@ -899,6 +1124,7 @@ command_family![
     resolve_publication,
     count_by_source: blocking,
     source_check_connection,
+    plugin_source_connector_sign_in: blocking,
     source_options,
     source_configuration_summary: blocking,
     source_preview,
@@ -917,11 +1143,10 @@ command_family![
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ticketd_core::source::ExtensionLifecycleFailure;
 
     #[test]
     fn a_source_failure_crosses_the_bridge_with_the_public_message() {
-        use ticketd_core::source::SourceError;
-
         let error = SourceError::Unavailable("GitHub could not be reached".into())
             .with_detail("synthetic transport diagnostic");
         let failure = serde_json::to_value(SourceFailure::from(error)).expect("serializable");
@@ -932,6 +1157,71 @@ mod tests {
                 "message": "GitHub could not be reached",
                 "fields": [],
             })
+        );
+    }
+
+    #[test]
+    fn desktop_source_failures_distinguish_approval_and_shutdown_from_transport() {
+        for (failure, code) in [
+            (
+                ExtensionLifecycleFailure::ApprovalRetired,
+                "extension_approval_retired",
+            ),
+            (
+                ExtensionLifecycleFailure::ShutdownUnconfirmed,
+                "extension_shutdown_unconfirmed",
+            ),
+            (
+                ExtensionLifecycleFailure::RegistrationChanged,
+                "extension_registration_changed",
+            ),
+        ] {
+            let error = SourceError::ExtensionLifecycle {
+                failure,
+                message: "synthetic host outcome".into(),
+                source: None,
+            };
+            assert_eq!(error.code(), "unavailable");
+            assert_eq!(SourceFailure::from(error).code, code);
+        }
+    }
+
+    #[test]
+    fn shutdown_notices_reach_the_bridge_before_and_after_subscribing() {
+        use tauri::Listener;
+
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let mut publisher = SourceShutdownNotices::new(app.handle().clone());
+        let message = "host could not confirm shutdown";
+        let notice = || SourceError::ExtensionLifecycle {
+            failure: ExtensionLifecycleFailure::ShutdownUnconfirmed,
+            message: message.into(),
+            source: None,
+        };
+        publisher.record(notice());
+
+        let (sent, received) = std::sync::mpsc::channel();
+        app.listen(SOURCE_SHUTDOWN_EVENT, move |event| {
+            let notice = serde_json::from_str::<serde_json::Value>(event.payload())
+                .expect("shutdown notice payload");
+            sent.send(notice).expect("listener is active");
+        });
+        let early = serde_json::json!({ "id": 1, "message": message });
+        let live = serde_json::json!({ "id": 2, "message": message });
+        publisher.replay();
+        assert_eq!(received.try_recv().expect("early shutdown event"), early);
+
+        publisher.record(notice());
+        assert_eq!(received.try_recv().expect("live shutdown event"), live);
+
+        publisher.replay();
+        assert_eq!(received.try_recv().expect("replayed early notice"), early);
+        assert_eq!(received.try_recv().expect("replayed live notice"), live);
+        assert_eq!(
+            received.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
         );
     }
 }

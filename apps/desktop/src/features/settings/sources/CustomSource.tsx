@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { EmptyState } from "@/components/ui/empty-state";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -13,6 +14,7 @@ import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { ProgramFacts } from "@/features/settings/sources/custom-source";
 import { useAddCustomSource } from "@/features/settings/sources/use-add-custom-source";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
+import { MissingSourceRecovery } from "@/features/settings/sources/MissingSourceRecovery";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import {
   plural,
@@ -20,7 +22,7 @@ import {
   withArticle,
 } from "@/features/settings/sources/source-rows";
 import { useSourceActivity } from "@/features/tickets/source-activity";
-import { describeFailure } from "@/lib/api/describe-failure";
+import { recoverRegistrationChange } from "./registration-recovery";
 import {
   sourcesClient,
   type SavedSource,
@@ -46,28 +48,44 @@ export function ProgramSection({
   onRemoved: () => void;
 }) {
   const { readCatalog } = useSourceActivity();
+  const statusLine = useStatusLine();
   const { extension } = entry;
-  const id = extension?.id ?? entry.connector.provider;
-  const name = entry.connector.name;
+  const id = extension?.id ?? entry.source.provider;
+  const name = entry.source.name;
   // Its files changed, or the program is gone altogether.
   const stopped = extension ? extension.stopped : entry.unavailable === true;
   const again = useAddCustomSource({
     expectId: id,
     onAdded: () => void readCatalog?.(),
   });
-  const [removing, setRemoving] = useState(false);
-  const [removed, setRemoved] = useState<"busy" | string | null>(null);
+  // A catalog update can replace the program while its confirmation is open.
+  const [confirmation, setConfirmation] = useState<{
+    id: string;
+    name: string;
+    revision: string;
+  } | null>(null);
+  const [removalResult, setRemovalResult] = useState<"busy" | string | null>(
+    null,
+  );
   async function remove() {
-    setRemoved("busy");
+    if (!confirmation) return;
+    setRemovalResult("busy");
     try {
-      await sourcesClient.removeExtension(id);
-      readCatalog?.();
-      setRemoving(false);
-      setRemoved(null);
-      onRemoved();
+      await sourcesClient.removeExtension(
+        confirmation.id,
+        confirmation.revision,
+      );
     } catch (reason) {
-      setRemoved(describeFailure(reason, "remove this source").sentence);
+      const error = recoverRegistrationChange(reason, "remove", statusLine);
+      if (error) {
+        setRemovalResult(error);
+        return;
+      }
     }
+    readCatalog?.();
+    setConfirmation(null);
+    setRemovalResult(null);
+    onRemoved();
   }
   return (
     <SettingsSection title="Program">
@@ -91,9 +109,15 @@ export function ProgramSection({
               <Button
                 variant="ghost"
                 size="sm"
+                disabled={!extension}
                 onClick={() => {
-                  setRemoved(null);
-                  setRemoving(true);
+                  if (!extension) return;
+                  setRemovalResult(null);
+                  setConfirmation({
+                    id,
+                    name,
+                    revision: extension.approval_revision,
+                  });
                 }}
               >
                 Remove source…
@@ -108,32 +132,39 @@ export function ProgramSection({
               : "ticketd can’t find this program. It stays stopped until you add it again."}
           {again.refusal && (
             <span role="alert" className="program-refusal">
+              {" "}
               {again.refusal}
             </span>
           )}
         </SettingsListFooter>
       </SettingsList>
       {again.dialog}
-      {removing && (
+      {confirmation && (
         <DialogShell
           open
           size="sm"
           onOpenChange={(open) => {
-            if (!open && removed !== "busy") setRemoving(false);
+            if (!open && removalResult !== "busy") setConfirmation(null);
           }}
-          title={`Remove ${name}?`}
+          title={`Remove ${confirmation.name}?`}
           description="ticketd stops running it. Its connections stay saved and can’t sync until you add it again."
-          primaryLabel={removed === "busy" ? "Removing…" : "Remove source"}
+          primaryLabel={
+            removalResult === "busy" ? "Removing…" : "Remove source"
+          }
           primaryIcon={<Trash2 />}
           primaryVariant="destructive"
-          blockedReason={removed === "busy" ? "Removing…" : null}
-          busy={removed === "busy"}
-          error={removed !== null && removed !== "busy" ? removed : null}
+          blockedReason={removalResult === "busy" ? "Removing…" : null}
+          busy={removalResult === "busy"}
+          error={
+            removalResult !== null && removalResult !== "busy"
+              ? removalResult
+              : null
+          }
           onSubmit={() => void remove()}
         >
-          <p className="text-sm text-muted-foreground">
-            The copy ticketd keeps of {name} is deleted. Tickets it brought in
-            stay.
+          <p className="text-muted-foreground">
+            The copy ticketd keeps of {confirmation.name} is deleted. Tickets it
+            brought in stay.
           </p>
         </DialogShell>
       )}
@@ -147,12 +178,14 @@ export function ProgramSection({
  */
 export function CustomSourceEmpty({
   entry,
+  catalogMissing = false,
   hidden,
   onBack,
   onRemoved,
   onConnected,
 }: {
   entry: SourceEntry;
+  catalogMissing?: boolean;
   hidden: boolean;
   onBack: () => void;
   onRemoved: () => void;
@@ -160,15 +193,18 @@ export function CustomSourceEmpty({
   onConnected: (source: SavedSource) => void;
 }) {
   const [adding, setAdding] = useState(false);
-  const { connector } = entry;
+  const { source } = entry;
   if (adding && entry.next_id)
     return (
       <SourceCard
         entry={entry}
         hidden={hidden}
+        {...(catalogMissing && {
+          missingProgramRecovery: <MissingSourceRecovery entry={entry} />,
+        })}
         adding={{
           id: entry.next_id,
-          onCancel: () => setAdding(false),
+          onCancel: catalogMissing ? onBack : () => setAdding(false),
           onAdded: (source) => {
             setAdding(false);
             onConnected(source);
@@ -176,12 +212,24 @@ export function CustomSourceEmpty({
         }}
       />
     );
-  const target = connector.presentation?.target;
+  if (catalogMissing)
+    return (
+      <SettingsDrillIn
+        parent="ticket-sources"
+        onBack={onBack}
+        hidden={hidden}
+        label={source.name}
+        icon={CircleDot}
+        lede="This source was removed. Go back to Ticket sources to add it again."
+        children={null}
+      />
+    );
+  const target = source.presentation?.target;
   const signs = signsInWith(entry);
   // "An API token" reads "a Jira API token" here: this page is about one source.
   const phrase = signs.replace(/^An? /, "");
   const named = /^(API )?(key|token)$/i.test(phrase)
-    ? withArticle(`${connector.name} ${phrase}`)
+    ? withArticle(`${source.name} ${phrase}`)
     : signs;
   const lowered = named.charAt(0).toLowerCase() + named.slice(1);
   const sentence = [
@@ -197,13 +245,11 @@ export function CustomSourceEmpty({
       parent="ticket-sources"
       onBack={onBack}
       hidden={hidden}
-      label={connector.name}
+      label={source.name}
       icon={CircleDot}
-      iconContent={
-        <SourceIcon svg={connector.presentation?.icon_svg} size={20} />
-      }
+      iconContent={<SourceIcon svg={source.presentation?.icon_svg} size={20} />}
       titleAccessory={<CustomTag />}
-      lede={`Your ${connector.name} issues arrive as tickets. Edit them in ${connector.name}.`}
+      lede={`Your ${source.name} issues arrive as tickets. Edit them in ${source.name}.`}
     >
       <SettingsSection title="Connections">
         <SettingsList>

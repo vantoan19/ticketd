@@ -117,6 +117,7 @@ export function SettingsNav({
     setQuery,
     navOpen = false,
     setNavOpen = () => {},
+    reopenPage,
     setup,
     setupRow,
     browserSupported: contextBrowserSupported,
@@ -152,9 +153,10 @@ export function SettingsNav({
   useEffect(() => {
     if (!mobile && navOpen) setNavOpen(false);
   }, [mobile, navOpen, setNavOpen]);
-  const open = (page: SettingsPageId) => {
+  const open = (next: SettingsPageId) => {
     setNavOpen(false);
-    onSelect?.(page);
+    if (next === page) reopenPage?.();
+    onSelect?.(next);
   };
   const changeQuery = (value: string) => {
     setQuery(value);

@@ -16,9 +16,9 @@ export function useSourcesConfigured(): boolean {
 }
 
 /**
- * The source a local ticket can be published to: the first connector that
+ * The source a local ticket can be published to: the first source that
  * declares the publish capability and has a saved configuration, and when it
- * was saved, so changing it in Settings makes the answer change. A connector
+ * was saved, so changing it in Settings makes the answer change. A source
  * that is not set up offers nothing to publish to.
  */
 export function usePublishTarget(ticket?: Pick<Ticket, "project_id">): {
@@ -31,13 +31,13 @@ export function usePublishTarget(ticket?: Pick<Ticket, "project_id">): {
     (item) =>
       (item.saved !== null ||
         item.integration_revision !== undefined ||
-        (item.connector.provider === "github" && ticket?.project_id)) &&
-      item.connector.capabilities.includes("publish"),
+        (item.source.provider === "github" && ticket?.project_id)) &&
+      item.source.capabilities.includes("publish"),
   );
   return entry
     ? {
-        provider: entry.saved?.id ?? entry.connector.provider,
-        name: entry.saved?.name ?? entry.connector.name,
+        provider: entry.saved?.id ?? entry.source.provider,
+        name: entry.saved?.name ?? entry.source.name,
         saved: entry.saved?.saved_at ?? entry.integration_revision ?? "",
       }
     : null;
