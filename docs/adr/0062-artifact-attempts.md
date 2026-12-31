@@ -40,3 +40,17 @@ while the attempt is unfinished, without changing its state, so a stop keeps the
 and grants nothing. What ticketd last saw saved is noted beside the folder, not in
 the Workspace: losing it can only make ticketd report a difference instead of taking
 a file.
+
+## Amendment, 1 January 2027: combining with a newer version
+
+A Design whose save met a newer version is combined with it part by part (ADR 0058
+stays: nothing is applied by itself). One pure function takes the starting version,
+the work and current: files that one side changed are taken, text is combined by
+lines, and the list of screens entry by entry and field by field, keeping every byte
+neither side changed. What both changed differently is a choice.
+
+The result is written as a candidate of the attempt, rows of
+`artifact_attempt_files` whose name starts with U+001F, so it is held, backed up and
+dropped like the rest of the attempt and needs no table. A save names the candidate
+the person saw and their choices, makes it again under the write, and saves nothing
+when the work or current moved since.

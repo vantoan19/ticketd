@@ -28,8 +28,9 @@ import { useDesignPreview } from "../design/use-design";
 import { useAttemptPreview } from "./use-attempt-preview";
 
 /** How wide the two pictures of a choice are. */
-const PICTURE_WIDTH = 126;
-const PICTURE_HEIGHT = 168;
+const PICTURE_WIDTH = 112;
+/** A phone screen is shown whole, so what differs at its foot can be seen. */
+const PICTURE_HEIGHT = 244;
 
 export function NewerDesign({
   detail,
@@ -121,7 +122,11 @@ export function NewerDesign({
       title={`${view.title} changed`}
       sentence={`${combined.current_agent ?? "You"} saved v${current} while ${who} worked from v${combined.starting_number}. Both versions are safe.`}
       actions={[
-        { label: "Apply to current", run: () => setCombining(true) },
+        {
+          label: "Apply to current",
+          run: () => setCombining(true),
+          primary: true,
+        },
         {
           label: "Make a separate alternative",
           run: () =>

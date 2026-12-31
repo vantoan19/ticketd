@@ -16,7 +16,7 @@ use std::{
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
-use super::{ArtifactHtmlSession, reject_link};
+use super::{ArtifactAttemptHtmlSession, ArtifactHtmlSession, reject_link};
 use crate::{Error, Workspace, artifacts, attachments::attachment_directory};
 
 /// What the store may hold. The pictures used longest ago go first.
@@ -166,11 +166,7 @@ impl ArtifactHtmlSession {
             }
             let folder = version_folder(&workspace.connection, self.version_id())?;
             fs::create_dir_all(&folder)?;
-            let mut partial = tempfile::NamedTempFile::new_in(&folder)?;
-            std::io::Write::write_all(&mut partial, png)?;
-            partial
-                .persist(folder.join(file_name(key)))
-                .map_err(|error| Error::from(error.error))?;
+            write_whole(&folder.join(file_name(key)), png)?;
             folder
         };
         if let Some(root) = folder.parent() {
@@ -178,6 +174,52 @@ impl ArtifactHtmlSession {
         }
         Ok(true)
     }
+
+    /// Writes a picture drawn from this session's pages where an Agent asked for it,
+    /// outside the store. `false`, with nothing written, as [`Self::keep_picture`].
+    pub fn hand_over_picture(
+        &self,
+        workspace: &Workspace,
+        path: &Path,
+        png: &[u8],
+    ) -> Result<bool, Error> {
+        let _guard = crate::write_scope::begin_immediate(&workspace.connection)?;
+        if self.ensure_unchanged(workspace).is_err() {
+            return Ok(false);
+        }
+        write_whole(path, png)?;
+        Ok(true)
+    }
+}
+
+impl ArtifactAttemptHtmlSession {
+    /// The same for unfinished work, whose pictures are never kept in the store.
+    pub fn hand_over_picture(
+        &self,
+        workspace: &Workspace,
+        path: &Path,
+        png: &[u8],
+    ) -> Result<bool, Error> {
+        let _guard = crate::write_scope::begin_immediate(&workspace.connection)?;
+        if self.ensure_unchanged(workspace).is_err() {
+            return Ok(false);
+        }
+        write_whole(path, png)?;
+        Ok(true)
+    }
+}
+
+/// Puts the whole picture at `path` or nothing.
+fn write_whole(path: &Path, png: &[u8]) -> Result<(), Error> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| Error::Artifact("a picture needs a folder".into()))?;
+    let mut partial = tempfile::NamedTempFile::new_in(folder)?;
+    std::io::Write::write_all(&mut partial, png)?;
+    partial
+        .persist(path)
+        .map_err(|error| Error::from(error.error))?;
+    Ok(())
 }
 
 /// Deletes the pictures used longest ago until the store is within `limit`.

@@ -511,7 +511,6 @@ fn states(conn: &Connection, sent: &[Sent]) -> Result<Vec<Option<AgentRequestSta
         .collect())
 }
 
-/// Whether a comment of this request is in a Send that nothing has settled yet.
 /// The Send of `request_id` while it has not settled either way, so that its comments
 /// cannot be changed.
 pub(crate) fn on_its_way(
@@ -533,6 +532,7 @@ pub(crate) fn on_its_way(
     Ok(None)
 }
 
+/// Whether a comment of this request is in a Send that nothing has settled yet.
 fn refuse_if_on_its_way(
     conn: &Connection,
     request_id: &str,

@@ -12,8 +12,8 @@ use serde::Serialize;
 use tauri::http::StatusCode;
 use tauri_plugin_opener::OpenerExt;
 use ticketd_core::{
-    ArtifactDesignStatus, ArtifactHtmlSession, DesignVersionChanges, AttachmentHtmlBundle, AttachmentHtmlEntry,
-    AttachmentHtmlPreview, Error, Workspace,
+    ArtifactAttemptHtmlSession, ArtifactDesignStatus, ArtifactHtmlSession, AttachmentHtmlBundle,
+    AttachmentHtmlEntry, AttachmentHtmlPreview, DesignVersionChanges, Error, Workspace,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -89,7 +89,7 @@ enum Network {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PreviewSession {
     pub(crate) url: String,
-    origin: String,
+    pub(crate) origin: String,
     pub(crate) token: String,
     nonce: String,
     link_nonce: String,
@@ -128,6 +128,9 @@ pub(crate) struct PreviewHost {
     /// pictures. In the app itself a preview is only ever an iframe.
     top_level: bool,
 }
+
+/// How many files a page asked for in vain are remembered for one preview.
+const MISSING: usize = 20;
 
 impl Default for PreviewHost {
     fn default() -> Self {
@@ -168,6 +171,33 @@ impl PreviewHost {
             }
             Ok(version_source(pages, session, open))
         };
+        self.opened_for_pictures(authorize, slot).await
+    }
+
+    /// The same of an unfinished Design, over the version it started from.
+    pub(crate) async fn open_attempt_for_pictures<W: std::ops::Deref<Target = Workspace>>(
+        &self,
+        open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+        attempt: String,
+    ) -> Result<(PreviewSession, Arc<ArtifactAttemptHtmlSession>), BridgeFailure> {
+        let slot = Arc::new(Mutex::new(None));
+        let kept = Arc::clone(&slot);
+        let authorize = move || -> Result<PreviewAuthorization, Error> {
+            let (pages, session) = open()?.open_design_look_preview(&attempt)?;
+            let session = Arc::new(session);
+            if let Ok(mut kept) = kept.lock() {
+                *kept = Some(Arc::clone(&session));
+            }
+            Ok(attempt_source(pages, session, open))
+        };
+        self.opened_for_pictures(authorize, slot).await
+    }
+
+    async fn opened_for_pictures<S>(
+        &self,
+        authorize: impl FnOnce() -> Result<PreviewAuthorization, Error> + Send + 'static,
+        slot: Arc<Mutex<Option<Arc<S>>>>,
+    ) -> Result<(PreviewSession, Arc<S>), BridgeFailure> {
         let preview = self
             .open_with_network(authorize, "tauri://localhost".to_owned(), Network::None)
             .await?;
@@ -281,6 +311,7 @@ impl PreviewHost {
             connections: Arc::clone(&self.connections),
             reads: Arc::clone(&self.reads),
             top_level: self.top_level,
+            missing: Mutex::default(),
         });
 
         let mut registry = self
@@ -349,6 +380,27 @@ impl PreviewHost {
                 .lease
                 .send_if_modified(|activity| activity.take().is_some());
         }
+    }
+
+    /// The files the preview's pages asked for and it does not have, since last
+    /// asked. Only the window that takes pictures remembers them.
+    pub(crate) fn take_missing(&self, token: &str) -> Vec<String> {
+        let server = self.registry.lock().ok().and_then(|registry| {
+            registry
+                .listeners
+                .iter()
+                .find(|entry| entry.token == token)
+                .and_then(|entry| entry.server.upgrade())
+        });
+        server
+            .and_then(|server| {
+                server
+                    .missing
+                    .lock()
+                    .ok()
+                    .map(|mut missing| std::mem::take(&mut *missing))
+            })
+            .unwrap_or_default()
     }
 
     /// Keep the preview a viewer still shows, unless it has ended or what it shows was
@@ -493,6 +545,7 @@ struct Server {
     connections: Arc<Semaphore>,
     reads: Arc<Semaphore>,
     top_level: bool,
+    missing: Mutex<Vec<String>>,
 }
 
 impl Server {
@@ -601,6 +654,7 @@ impl Server {
                 return Ok(());
             };
             let known_page = self.pages.contains(&request.path);
+            let asked = self.top_level.then(|| request.path.clone());
             let result = blocking(move || (read(&request.path), permit)).await;
             if let Ok((Ok(checked), _permit)) = result {
                 if let Some(delivery) = checked.delivery {
@@ -639,6 +693,13 @@ impl Server {
                 )
                 .await
             } else {
+                if let Some(asked) = asked.filter(|_| !known_page)
+                    && let Ok(mut missing) = self.missing.lock()
+                    && missing.len() < MISSING
+                    && !missing.contains(&asked)
+                {
+                    missing.push(asked);
+                }
                 response(
                     &mut stream,
                     StatusCode::NOT_FOUND,
@@ -1221,7 +1282,14 @@ fn authorize_artifact_attempt<W: std::ops::Deref<Target = Workspace>>(
     } else {
         open()?.open_artifact_attempt_html_preview(attempt)?
     };
-    let session = Arc::new(session);
+    Ok(attempt_source(pages, Arc::new(session), open))
+}
+
+fn attempt_source<W: std::ops::Deref<Target = Workspace>>(
+    pages: AttachmentHtmlBundle,
+    session: Arc<ArtifactAttemptHtmlSession>,
+    open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+) -> PreviewAuthorization {
     let open = Arc::new(open);
     let available: Availability = {
         let session = Arc::clone(&session);
@@ -1245,14 +1313,14 @@ fn authorize_artifact_attempt<W: std::ops::Deref<Target = Workspace>>(
             reusable: false,
         })
     });
-    Ok(AttachmentHtmlPreview::Session((
+    AttachmentHtmlPreview::Session((
         pages,
         PreviewSource {
             read,
             available,
             ended: Arc::new(|| false),
         },
-    )))
+    ))
 }
 
 fn parent_origin(webview: &tauri::WebviewWindow) -> Result<String, BridgeFailure> {

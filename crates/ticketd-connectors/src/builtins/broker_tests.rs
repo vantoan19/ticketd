@@ -14,7 +14,7 @@ use ticketd_core::{
     Workspace, WorkspaceSession,
     app_channel::{AppCommand, AppReply},
     connector_calls::{
-        CHANGE_STEP_RECORD, CallPage, CallState, CallStep, ConnectorAction,
+        CHANGE_STEP_RECORD, CallPage, CallState, CallStep, ConnectorAction, ConnectorApproval,
         ConnectorApprovalPreview, ConnectorChangePassage, ReadRecovery, STEP_RECORD, ToolChoice,
     },
     connector_setup::{
@@ -29,7 +29,7 @@ use tokio::{
     sync::Notify,
 };
 
-use super::linear::calls::{CONNECTOR, LinearTools, UPDATE};
+use super::linear::calls::{CONNECTOR, LinearTools, tests::current_tools};
 use crate::{
     ToolKind, ToolShape,
     reads::{
@@ -93,6 +93,10 @@ const NOTION_LEGACY_INVENTORY: usize = 31;
 const NOTION_MIXED_INVENTORY: usize = 32;
 const NOTION_COMPARISON_WRITES: usize = 33;
 const LINEAR_COMPARISON_REQUIRES_ISSUE_ID: usize = 34;
+const LINEAR_CURRENT: usize = 35;
+const LINEAR_CURRENT_EDITED: usize = 36;
+const UPDATE: &str = "update_issue";
+const ISSUE_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const PAGE_ID: &str = "c3667537-ef48-490f-9e0a-2765ccd6f796";
 const SITE: &str = "https://mori.atlassian.net";
 
@@ -978,6 +982,18 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                 })),
             )
         }
+        "tools/list" if matches!(mode, LINEAR_CURRENT | LINEAR_CURRENT_EDITED) => {
+            let tools: Vec<_> = current_tools()
+                .into_iter()
+                .map(|shape| json!({"name": shape.name, "inputSchema": shape.input}))
+                .collect();
+            ("200 OK", "", rpc(json!({"tools": tools})))
+        }
+        "tools/call" if matches!(mode, LINEAR_CURRENT | LINEAR_CURRENT_EDITED) => (
+            "200 OK",
+            "",
+            rpc(current_linear_reply(&service, mode, &request["params"])),
+        ),
         "tools/list" if matches!(mode, NOTION_LEGACY_INVENTORY | NOTION_MIXED_INVENTORY) => {
             let tools: Vec<_> = notion_inventory(mode)
                 .into_iter()
@@ -1771,6 +1787,204 @@ fn linear_save_shape() -> ToolShape {
         }}),
         output: None,
     }
+}
+
+/// Replies as Linear's current service gives them: JSON beside a text form that
+/// is not JSON. An edited issue has a new title from its second read.
+fn current_linear_reply(service: &Service, mode: usize, params: &Value) -> Value {
+    let args = &params["arguments"];
+    let body = match params["name"].as_str().unwrap() {
+        "RetrieveEntities" => {
+            let reads = service.called.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(args["entities"], json!([{"type": "Issue", "id": ISSUE_ID}]));
+            let title = if mode == LINEAR_CURRENT_EDITED && reads > 0 {
+                "Edited by someone else"
+            } else {
+                "Old title"
+            };
+            json!({"entities": [{
+                "type": "Issue", "id": ISSUE_ID, "identifier": "PROJ-12", "title": title,
+                "description": null, "status": "Backlog",
+                "url": "https://linear.app/sample/issue/PROJ-12/old-title",
+            }]})
+        }
+        "UpdateIssue" => {
+            service.writes.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(
+                args,
+                &json!({"issue": {"id": ISSUE_ID}, "title": "New title"})
+            );
+            json!({"issue": {"id": ISSUE_ID, "identifier": "PROJ-12", "title": "New title"}})
+        }
+        "PostComment" => {
+            service.writes.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(
+                args,
+                &json!({"target": {"type": "Issue", "id": ISSUE_ID}, "body": "Looks **good**."})
+            );
+            json!({"comment": {"id": PAGE_ID, "type": "Comment",
+                "parent": {"type": "Issue", "id": ISSUE_ID}}})
+        }
+        name => panic!("unexpected Linear tool: {name}"),
+    };
+    json!({
+        "content": [{"type": "text", "text": "entities:\n -\n  type: Issue"}],
+        "structuredContent": body,
+    })
+}
+
+/// Answer one approval as the Chat does: the card's text is saved before the
+/// answer arrives. Returns the approval the person saw.
+async fn answer_change(
+    fixture: &mut Fixture,
+    command: AppCommand,
+    allow: bool,
+) -> (Value, ConnectorApproval) {
+    let (asked, mut approvals) = tokio::sync::mpsc::unbounded_channel();
+    fixture.caller.change_approval = Some(ChangeApproval {
+        while_current: fixture.caller.while_current.clone(),
+        ask: Arc::new(move |approval| {
+            let (answer, answered) = tokio::sync::oneshot::channel();
+            asked.send((approval, answer)).unwrap();
+            Box::pin(async move { Ok(answered.await.ok()) })
+        }),
+    });
+    let fixture = &*fixture;
+    let decide = async {
+        let (approval, answer) = approvals.recv().await.unwrap();
+        fixture
+            .session
+            .write(|workspace| {
+                let interaction_id = approval.interaction_id();
+                workspace.record_chat_observations(
+                    &fixture.caller.caller.chat_id,
+                    vec![
+                        ChatObservation::InteractionRequested {
+                            interaction_id: interaction_id.clone(),
+                            turn_id: None,
+                            owner: ChatOwner::Main,
+                            kind: ChatInteractionKind::ConnectorApproval,
+                            native_request_id: None,
+                            prompt: "Change the fixture issue".into(),
+                            reason: Some(serde_json::to_string(&approval).unwrap()),
+                            tool_id: None,
+                        },
+                        ChatObservation::InteractionResolved {
+                            interaction_id,
+                            state: ChatInteractionState::Answered,
+                            response: Some(if allow { "allow" } else { "deny" }.into()),
+                        },
+                    ],
+                )
+            })
+            .unwrap();
+        answer.send(allow).unwrap();
+        approval
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(fixture.answer(command), decide)
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn renamed_linear_changes_send_only_what_a_person_approved() {
+    let call = |tool: &str, set: &[&str]| {
+        ConnectorAction::Call {
+            connector: CONNECTOR.into(),
+            tool: tool.into(),
+            input: Input::new(),
+            set: set.iter().map(|value| (*value).to_owned()).collect(),
+            again: true,
+        }
+        .command()
+        .unwrap()
+    };
+    let edit = || {
+        call(
+            "UpdateIssue",
+            &[&format!("id={ISSUE_ID}"), "title=New title"],
+        )
+    };
+    let comment = || {
+        call(
+            "PostComment",
+            &[&format!("issueId={ISSUE_ID}"), "body=Looks **good**."],
+        )
+    };
+
+    let mut fixture = Fixture::new().await;
+    fixture.connect_browser_with_tools(current_tools());
+    fixture.service.mode.store(LINEAR_CURRENT, Ordering::SeqCst);
+    let mut names: Vec<_> = fixture
+        .broker
+        .tool_settings(CONNECTOR)
+        .unwrap()
+        .into_iter()
+        .map(|setting| setting.key.tool)
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "CreateIssue",
+            "PostComment",
+            "ReadIssue",
+            "ReadIssueComments",
+            "UpdateIssue"
+        ]
+    );
+    // The general read stays unknown to agents, with the inputs it would take.
+    let listing = fixture.tools().await.to_string();
+    assert!(listing.contains("ReadIssueComments"));
+    assert!(!listing.contains("RetrieveEntities") && !listing.contains("selectByType"));
+
+    let read = fixture
+        .answer(call("ReadIssue", &[&format!("id={ISSUE_ID}")]))
+        .await;
+    assert_eq!(read["state"], "made");
+    assert!(read["answer"].as_str().unwrap().contains("Old title"));
+
+    let (declined, _) = answer_change(&mut fixture, edit(), false).await;
+    assert_ne!(declined["state"], "made");
+    let (declined, _) = answer_change(&mut fixture, comment(), false).await;
+    assert_ne!(declined["state"], "made");
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
+
+    // Linear confirms a change without a link, so the check's link opens the issue.
+    let link = "https://linear.app/sample/issue/PROJ-12/old-title";
+    let (made, approval) = answer_change(&mut fixture, edit(), true).await;
+    assert_eq!(made["state"], "made");
+    assert_eq!(made["link"], link);
+    assert_eq!(approval.place, "PROJ-12");
+    assert_eq!(approval.place_title.as_deref(), Some("Old title"));
+    let Some(ConnectorApprovalPreview::Comparison { passages }) = approval.preview else {
+        panic!("expected the current title beside the new one");
+    };
+    assert_eq!(passages[0].before, "Old title");
+    assert_eq!(passages[0].after, "New title");
+    assert!(approval.exact.contains(ISSUE_ID));
+
+    let (made, approval) = answer_change(&mut fixture, comment(), true).await;
+    assert_eq!(made["state"], "made");
+    assert_eq!(made["link"], link);
+    assert_eq!(approval.place, "PROJ-12");
+    assert_eq!(approval.place_title.as_deref(), Some("Old title"));
+    assert!(matches!(
+        approval.preview,
+        Some(ConnectorApprovalPreview::Comment { markdown }) if markdown == "Looks **good**."
+    ));
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 2);
+    // Someone changes the title after the card appeared.
+    fixture.service.called.store(0, Ordering::SeqCst);
+    fixture
+        .service
+        .mode
+        .store(LINEAR_CURRENT_EDITED, Ordering::SeqCst);
+    let (stale, _) = answer_change(&mut fixture, edit(), true).await;
+    assert_eq!(stale["state"], "not_made");
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 2);
 }
 
 fn linear_comparison_requires_issue_id() -> ToolShape {
