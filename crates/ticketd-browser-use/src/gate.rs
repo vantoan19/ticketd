@@ -41,26 +41,18 @@ const ALLOWED: &[&str] = &[
     "Browser.getVersion",
     "DOM.describeNode",
     "DOM.enable",
-    "DOM.focus",
-    "DOM.getBoxModel",
     "DOM.getContentQuads",
-    "DOM.getDocument",
     "DOM.getNodeForLocation",
-    "DOM.querySelector",
     "DOM.resolveNode",
-    "DOM.scrollIntoViewIfNeeded",
-    "Emulation.setFocusEmulationEnabled",
     "Input.dispatchKeyEvent",
     "Input.dispatchMouseEvent",
     "Input.insertText",
     "Network.enable",
-    "Page.addScriptToEvaluateOnNewDocument",
     "Page.createIsolatedWorld",
     "Page.enable",
     "Page.getFrameTree",
     "Page.getLayoutMetrics",
     "Page.navigate",
-    "Page.setLifecycleEventsEnabled",
     "Runtime.callFunctionOn",
     "Runtime.enable",
     "Runtime.evaluate",
@@ -68,7 +60,6 @@ const ALLOWED: &[&str] = &[
     "Runtime.releaseObjectGroup",
     "Runtime.runIfWaitingForDebugger",
     "Target.attachToTarget",
-    "Target.createTarget",
     "Target.getTargets",
     "Target.setAutoAttach",
     "Target.setDiscoverTargets",
@@ -320,7 +311,7 @@ impl Shared {
             return Err("this command is not allowed");
         }
         // An address can name a file of this computer.
-        if matches!(method, "Page.navigate" | "Target.createTarget") {
+        if method == "Page.navigate" {
             let url = params["url"].as_str().unwrap_or_default();
             let web = url == "about:blank"
                 || url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));

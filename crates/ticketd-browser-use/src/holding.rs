@@ -12,7 +12,11 @@ const IDLE: Duration = Duration::from_secs(2 * 60);
 /// A page that a person holds closes this long after they last touched it.
 const HELD: Duration = Duration::from_secs(15 * 60);
 
-#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "desktop-bindings",
+    derive(ts_rs::TS),
+    ts(rename = "AgentBrowserHolder")
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Holder {

@@ -184,7 +184,11 @@ impl From<Told> for Answer {
 }
 
 /// Why a browser is gone.
-#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "desktop-bindings",
+    derive(ts_rs::TS),
+    ts(rename = "AgentBrowserEnded")
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ended {
@@ -259,7 +263,11 @@ impl Ended {
 }
 
 /// How far a browser is.
-#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "desktop-bindings",
+    derive(ts_rs::TS),
+    ts(rename = "AgentBrowserStage")
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
@@ -271,7 +279,11 @@ pub enum Stage {
 }
 
 /// What the person sees around the picture.
-#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "desktop-bindings",
+    derive(ts_rs::TS),
+    ts(rename = "AgentBrowser")
+)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct BrowserView {
     pub id: Uuid,
@@ -300,7 +312,11 @@ pub struct BrowserView {
     pub live: bool,
 }
 
-#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "desktop-bindings",
+    derive(ts_rs::TS),
+    ts(rename = "AgentBrowserQuestion")
+)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PageQuestion {
     pub kind: String,
@@ -530,7 +546,11 @@ impl Drop for Pictures {
 
 /// What a person can do with a browser they see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "desktop-bindings",
+    derive(ts_rs::TS),
+    ts(rename = "AgentBrowserControl")
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Control {
     Pause,

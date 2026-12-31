@@ -92,7 +92,15 @@ impl OwnedGroup {
     /// End every program that any of them started, and return when none is left.
     #[cfg(windows)]
     pub async fn end(self) -> io::Result<()> {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
         let Self { inner, outer } = self;
+        let ending: Vec<Pid> = outer
+            .query_process_id_list()
+            .map_err(io::Error::other)?
+            .into_iter()
+            .map(Pid::from)
+            .collect();
         drop(inner);
         crate::owned::wait_for_empty_job(|| {
             outer
@@ -100,7 +108,21 @@ impl OwnedGroup {
                 .map(|accounting| accounting.active_processes)
                 .map_err(io::Error::other)
         })
-        .await
+        .await?;
+        // A job stops counting a program as soon as it is told to end. Until Windows has taken it
+        // apart, which can be seconds later, it still holds its files.
+        let mut system = System::new().map_err(io::Error::other)?;
+        loop {
+            system.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&ending),
+                true,
+                ProcessRefreshKind::nothing(),
+            );
+            if ending.iter().all(|pid| system.process(*pid).is_none()) {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
 }
 
