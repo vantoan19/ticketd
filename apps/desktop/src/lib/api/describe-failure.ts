@@ -217,6 +217,9 @@ function plainCause(
       return "There is no unresolved publication to review. Reload the ticket.";
     case "publication_still_running":
       return "Publication is still running. Wait and check again.";
+    // The host words this one for people, and says what counts now.
+    case "not_saved":
+      return sentence(message);
     default:
       // A caller whose host messages are worded for people (the S3 setup says
       // what to fix: a bad bucket name, a missing bucket) shows its own text.

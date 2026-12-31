@@ -13,7 +13,9 @@ import {
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { LinkPicture } from "@/features/settings/pictures";
+import { AgentBrowserSection } from "@/features/settings/pages/AgentBrowserSection";
 import { sectionMeta } from "@/features/settings/settings-sections";
+import { agentBrowserSettingsClient } from "@/lib/api/agent-browser-settings";
 import {
   browserClient,
   type BrowserClient,
@@ -56,7 +58,9 @@ function decisionHost(origin: string): string {
 export function BrowserPage({
   client = browserClient,
   isWindows = isWindowsPlatform(),
+  agents = agentBrowserSettingsClient,
 }: {
+  agents?: typeof agentBrowserSettingsClient;
   client?: Pick<
     BrowserClient,
     "clearBrowsingData" | "listSiteDecisions" | "removeSiteDecision"
@@ -266,6 +270,7 @@ export function BrowserPage({
           ))
         )}
       </SettingsSection>
+      <AgentBrowserSection client={agents} />
     </SettingsPage>
   );
 }

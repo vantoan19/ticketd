@@ -16,7 +16,9 @@ import { SettingsNav } from "@/features/settings/SettingsNav";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
 import { SettingsView } from "@/features/settings/SettingsView";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
+import type { AgentBrowserSettings } from "@/lib/api/agent-browser-settings";
 import { agentSkillsClient } from "@/lib/api/agent-skills";
+import { BridgeFailure } from "@/lib/api/bridge-failure";
 import { browserClient } from "@/lib/api/browser";
 import { browserSupportClient } from "@/lib/api/browser-support";
 import { cliClient } from "@/lib/api/cli";
@@ -429,4 +431,92 @@ test("Site permissions: decisions are grouped by site and remove calls the comma
   await waitFor(() =>
     expect(screen.queryByText("Camera · Allowed")).toBeNull(),
   );
+});
+
+function agentsWith(start: AgentBrowserSettings) {
+  let now = start;
+  let tell: (settings: AgentBrowserSettings) => void = () => {};
+  return {
+    read: vi.fn(async () => now),
+    turn: vi.fn(async (on: boolean) => (now = { ...now, on })),
+    forget: vi.fn(async (origin: string) => {
+      now = { ...now, sites: now.sites.filter((s) => s.origin !== origin) };
+      return now;
+    }),
+    listen: vi.fn(async (handler: typeof tell) => {
+      tell = handler;
+      return () => {};
+    }),
+    change: (next: AgentBrowserSettings) => act(() => tell((now = next))),
+  };
+}
+
+const site = (port: number) => ({
+  origin: `http://localhost:${port}`,
+  may: "look" as const,
+});
+const agentsSwitch = () =>
+  screen.findByRole("switch", { name: "Let agents use a browser" });
+
+test("Agents is absent where ticketd has no browser for them", async () => {
+  const agents = agentsWith({ available: false, on: true, sites: [site(1)] });
+  render(<BrowserPage client={clientWith()} agents={agents} />);
+
+  await waitFor(() => expect(agents.read).toHaveBeenCalled());
+  await act(async () => {});
+  expect(screen.queryByRole("heading", { name: "Agents" })).toBeNull();
+});
+
+test("Agents follows a yes from a Chat, and Remove hands the focus on", async () => {
+  const agents = agentsWith({ available: true, on: false, sites: [site(1)] });
+  render(<BrowserPage client={clientWith()} agents={agents} />);
+
+  const toggle = await agentsSwitch();
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(screen.queryByText("localhost:1")).toBeNull();
+  fireEvent.click(toggle);
+  expect(await screen.findByText("localhost:1")).toBeTruthy();
+
+  agents.change({ available: true, on: true, sites: [site(1), site(2)] });
+  expect(screen.getAllByText("Look only")).toHaveLength(2);
+
+  const remove = (port: number) => {
+    const button = screen.getByRole("button", {
+      name: `Remove localhost:${port}`,
+    });
+    button.focus();
+    fireEvent.click(button);
+  };
+  remove(1);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Remove localhost:2" }),
+    ),
+  );
+  remove(2);
+  await waitFor(() => expect(document.activeElement).toBe(toggle));
+  expect(screen.queryByText("Look only")).toBeNull();
+  expect(agents.forget.mock.calls).toEqual([
+    ["http://localhost:1"],
+    ["http://localhost:2"],
+  ]);
+});
+
+test("a change of Agents that fails shows what counts now and says why", async () => {
+  const agents = agentsWith({ available: true, on: false, sites: [] });
+  agents.turn.mockRejectedValueOnce(
+    new BridgeFailure(
+      "not_saved",
+      "Browser Use stays off, because ticketd could not save that.",
+    ),
+  );
+  render(<BrowserPage client={clientWith()} agents={agents} />);
+
+  const toggle = await agentsSwitch();
+  fireEvent.click(toggle);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Browser Use stays off, because ticketd could not save that.",
+  );
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(agents.read).toHaveBeenCalledTimes(2);
 });

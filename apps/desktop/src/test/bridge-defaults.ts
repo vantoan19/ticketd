@@ -291,6 +291,8 @@ export function bridgeDefault(
       return 0;
     case "agent_browsers":
       return [];
+    case "agent_browser_settings":
+      return { available: false, on: false, sites: [] };
     case "browser_is_supported":
       return true;
     case "preview_chat_workflow_guide":

@@ -1084,6 +1084,8 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     /** A command that only calls ticketd, said after the title ("wants to"). */
     ticketd: z.array(ticketdCallSchema).nullish(),
     connector_approval: connectorApprovalSchema.optional(),
+    /** Set when an agent asks to use a site in a browser. */
+    browser_site: z.object({ origin: z.string() }).optional(),
   }),
   z.object({
     ...item,

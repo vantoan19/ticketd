@@ -23,7 +23,7 @@ import {
   type ChatSummary,
   type TranscriptItem,
 } from "@/features/chats/client";
-import { stepWords } from "@/features/chats/model";
+import { asksForAccess, stepWords } from "@/features/chats/model";
 import { agentName, type TicketAgent } from "@/features/chats/ticket-agents";
 import { useChat, useChatRequests } from "@/features/chats/use-chats";
 import type { LatestUpdate } from "@/lib/api/progress";
@@ -631,7 +631,7 @@ function AgentRequest({
     (item): item is PendingRequest =>
       item.kind === "request" &&
       item.state === "pending" &&
-      !item.connector_approval &&
+      !asksForAccess(item) &&
       item.request === state.request &&
       (!requestId || item.id === requestId) &&
       (!state.agent ||

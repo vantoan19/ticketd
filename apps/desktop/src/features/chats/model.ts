@@ -1887,6 +1887,14 @@ export function splitApprovalOptions(options: IndexedOption[]) {
 }
 
 /**
+ * A question about access, to a connector or to a site in a browser. It is answered only where all
+ * of it shows, and never by a second click that was meant for another card.
+ */
+export function asksForAccess(request: PendingRequest) {
+  return Boolean(request.connector_approval ?? request.browser_site);
+}
+
+/**
  * An approval a few buttons can answer. A question, a ticketd change, a sub-agent's
  * request and choices that carry a note or a warning need the Chat's own view of them.
  */
@@ -1894,7 +1902,7 @@ export function isPlainApproval(request: PendingRequest) {
   return (
     request.request === "approval" &&
     !request.ticketd?.length &&
-    !request.connector_approval &&
+    !asksForAccess(request) &&
     !request.owner &&
     request.options.length <= 3 &&
     splitApprovalOptions(

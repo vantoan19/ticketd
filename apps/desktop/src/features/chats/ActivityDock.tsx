@@ -79,6 +79,7 @@ import { QuestionParts } from "@/features/chats/QuestionParts";
 import { openPart } from "@/features/chats/question-parts";
 import {
   approvalTitleParts,
+  asksForAccess,
   askerOf,
   cutTitle,
   isDenyOption,
@@ -242,7 +243,7 @@ function CommandWell({
   );
 }
 
-function isConnectorDenyOption(option: IndexedOption["option"]): boolean {
+function isAccessDenyOption(option: IndexedOption["option"]): boolean {
   return option.approval_scope
     ? isDenyOption(option)
     : option.id === "deny" ||
@@ -388,19 +389,16 @@ function Request({
     (option, index) => ({ option, index }),
   );
   const connectorApproval = request.connector_approval;
+  const access = asksForAccess(request);
   const split =
-    question || connectorApproval ? null : splitApprovalOptions(indexedOptions);
+    question || access ? null : splitApprovalOptions(indexedOptions);
   const leading = {
     slot: "leading",
-    options: indexedOptions.filter(({ option }) =>
-      isConnectorDenyOption(option),
-    ),
+    options: indexedOptions.filter(({ option }) => isAccessDenyOption(option)),
   };
   const trailing = {
     slot: "trailing",
-    options: indexedOptions.filter(
-      ({ option }) => !isConnectorDenyOption(option),
-    ),
+    options: indexedOptions.filter(({ option }) => !isAccessDenyOption(option)),
   };
   const footerGroups =
     leading.options[0]?.index === 0 ? [leading, trailing] : [trailing, leading];
@@ -441,7 +439,7 @@ function Request({
         aria-describedby={deleteChoice ? warningId : undefined}
         aria-keyshortcuts={String(index + 1)}
         onClick={(event) => {
-          if (!request.connector_approval || event.detail < 2) pick(option.id);
+          if (!access || event.detail < 2) pick(option.id);
         }}
       >
         {role === "deny" ? (
@@ -482,8 +480,7 @@ function Request({
             aria-describedby={described ? descriptionId : undefined}
             aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
             onClick={(event) => {
-              if (!request.connector_approval || event.detail < 2)
-                pick(option.id);
+              if (!access || event.detail < 2) pick(option.id);
             }}
           >
             <span>{option.label}</span>
@@ -536,10 +533,10 @@ function Request({
     event: MouseEvent<HTMLButtonElement>,
   ) => {
     const active = document.activeElement;
-    // A connector request replaces its card on paging. Keep a way back to the
+    // An access request replaces its card on paging. Keep a way back to the
     // composer by keyboard when the person came from the card or a heading.
     const restoreAfterPointer =
-      request.connector_approval &&
+      access &&
       (active === null ||
         active === document.body ||
         (active instanceof HTMLHeadingElement && !active.isContentEditable) ||
@@ -589,7 +586,7 @@ function Request({
       titleRef={title}
       titleTabIndex={-1}
       titleDescribedBy={command ? commandId : undefined}
-      maxTitleLines={request.connector_approval ? 2 : undefined}
+      maxTitleLines={access ? 2 : undefined}
       meta={
         questionAsker ? (
           <span className="chat-question-asker" id={askerId}>
@@ -616,7 +613,13 @@ function Request({
     />
   );
   const approvalBody = (
-    <div className="chat-approval-content">
+    // The room that a connector keeps for its details is not for a site.
+    <div
+      className={cn(
+        "chat-approval-content",
+        request.browser_site && "min-h-0!",
+      )}
+    >
       {header}
       <div className="chat-request-body">
         {subject && (
@@ -628,6 +631,16 @@ function Request({
           <p id={reasonId} className="chat-request-reason">
             <CodeSpans text={request.reason} />
           </p>
+        )}
+        {request.browser_site && (
+          <div className="chat-request-command">
+            <Disclosure label="What it can do" variant="caption">
+              <ul className="flex flex-col gap-2 text-ui">
+                <li>Look only. It can’t click, type or save.</li>
+                <li>Everything this Chat’s agent runs shares it.</li>
+              </ul>
+            </Disclosure>
+          </div>
         )}
         {error && (
           <div className="chat-approval-feedback">
@@ -663,7 +676,7 @@ function Request({
             <code className="chat-mono">{request.folder}</code>
           </p>
         )}
-        {(connectorApproval ? useChoiceRows : !split) && choiceRows}
+        {(access ? useChoiceRows : !split) && choiceRows}
       </div>
     </div>
   );
@@ -672,7 +685,7 @@ function Request({
       role="group"
       tabIndex={-1}
       data-request={request.request}
-      data-connector-request={request.connector_approval ? "" : undefined}
+      data-connector-request={access ? "" : undefined}
       data-wait-card={request.request}
       data-parts={parts ? "" : undefined}
       aria-labelledby={
@@ -810,11 +823,11 @@ function Request({
           ) : (
             approvalBody
           )}
-          {connectorApproval && indexedOptions.length > 0 && !useChoiceRows && (
+          {access && indexedOptions.length > 0 && !useChoiceRows && (
             <div
               className="chat-request-footer"
               data-slot="approval-footer"
-              data-connector-choices={connectorApproval ? "" : undefined}
+              data-connector-choices=""
             >
               {footerGroups.map(
                 ({ slot, options }) =>
@@ -1148,22 +1161,22 @@ export function ActivityDock({
   const lastChoice = useRef<{
     id: string;
     at: number;
-    connector: boolean;
+    access: boolean;
   } | null>(null);
   const canChoose = () => {
     if (!request) return false;
-    const connector = Boolean(request.connector_approval);
+    const access = asksForAccess(request);
     const now = performance.now();
     const previous = lastChoice.current;
     if (
       previous &&
       previous.id !== request.id &&
-      (connector || previous.connector) &&
+      (access || previous.access) &&
       now - previous.at < 350
     ) {
       return false;
     }
-    lastChoice.current = { id: request.id, at: now, connector };
+    lastChoice.current = { id: request.id, at: now, access };
     return true;
   };
   const clearPagerFocus = useCallback((id: string) => {
