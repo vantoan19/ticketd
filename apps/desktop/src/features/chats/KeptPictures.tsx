@@ -33,7 +33,7 @@ export function KeptPictures({ request }: { request: string }) {
       </p>
     );
   return (
-    <ul className="flex flex-wrap gap-2">
+    <ul className="mt-2 flex flex-wrap gap-2">
       {pictures.map((png, index) => (
         <li key={index}>
           <img
