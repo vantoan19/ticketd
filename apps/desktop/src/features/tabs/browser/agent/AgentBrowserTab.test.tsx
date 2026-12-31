@@ -252,3 +252,26 @@ describe("two browsers side by side", () => {
     expect(tab.client.control).toHaveBeenCalledWith("b2", "stop");
   });
 });
+
+describe("a step that used the browser", () => {
+  it("shows this Chat’s browser, and offers none once it has ended", async () => {
+    const other = browser({ id: "b2", chat: "c2" });
+    const desktop = fakeClient([other, rename]);
+    const onOpen = vi.fn();
+    render(
+      <AgentBrowserClientContext value={desktop.client}>
+        <StepBrowserLink chatId="c1" harness="Codex" onOpen={onOpen} />
+      </AgentBrowserClientContext>,
+    );
+    const link = await screen.findByRole("button", { name: "Show browser" });
+    await userEvent.click(link);
+    expect(onOpen).toHaveBeenCalledWith(
+      agentBrowserTarget(rename, { id: "", name: "Codex" }),
+      link,
+    );
+    await act(async () =>
+      desktop.change(other, { ...rename, stage: { ended: "closed" } }),
+    );
+    expect(screen.queryByRole("button", { name: "Show browser" })).toBeNull();
+  });
+});

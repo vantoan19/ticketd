@@ -64,6 +64,7 @@ describe("taking over", () => {
     const pane = await open(browser());
     fireEvent.mouseDown(screen.getByRole("img"));
     fireEvent.keyDown(screen.getByRole("img"), { key: "a", code: "KeyA" });
+    fireEvent.wheel(screen.getByRole("img"), { deltaY: 100 });
     expect(page()).toBeNull();
     expect(pane.client.input).not.toHaveBeenCalled();
   });

@@ -559,32 +559,48 @@ async fn agent_browser_control(
     let Some(waits_for) = browsers.jobs.control(id, control).await? else {
         return Ok(());
     };
-    // The agent's Turn is over, so a message has to start the next one.
-    let mut handed_back = browsers.handed_back.lock().await;
+    let send = async {
+        let view = browsers
+            .jobs
+            .browsers()
+            .borrow()
+            .iter()
+            .find(|view| view.id == id)
+            .cloned();
+        let view = view.ok_or_else(|| BridgeFailure::not_found("This browser is closed."))?;
+        chats
+            .chats()
+            .send_for_click(&view.chat, view.agent.as_deref(), HANDED_BACK)
+            .await
+            .map_err(|failure| BridgeFailure::coded(failure.code, failure.message))
+    };
+    let pause = async {
+        let _ = browsers.jobs.control(id, Control::Pause).await;
+    };
+    start_the_next_turn(&browsers.handed_back, waits_for, send, pause).await
+}
+
+/// A hand back after the agent's Turn: a message has to start the next one. `send` sends it and returns
+/// its ID. Neither runs until it is needed.
+async fn start_the_next_turn(
+    handed_back: &tokio::sync::Mutex<HashMap<String, Uuid>>,
+    waits_for: Uuid,
+    send: impl Future<Output = Result<String, BridgeFailure>>,
+    pause: impl Future<Output = ()>,
+) -> Result<(), BridgeFailure> {
+    let mut handed_back = handed_back.lock().await;
     if handed_back.values().any(|known| *known == waits_for) {
         return Ok(());
     }
-    let view = browsers
-        .jobs
-        .browsers()
-        .borrow()
-        .iter()
-        .find(|view| view.id == id)
-        .cloned();
-    let view = view.ok_or_else(|| BridgeFailure::not_found("This browser is closed."))?;
-    let sent = chats
-        .chats()
-        .send_for_click(&view.chat, view.agent.as_deref(), HANDED_BACK)
-        .await;
-    match sent {
+    match send.await {
         Ok(message) => {
             handed_back.insert(message, waits_for);
             Ok(())
         }
         Err(failure) => {
             // No Turn will come for it, so the page is the person's to decide on again.
-            let _ = browsers.jobs.control(id, Control::Pause).await;
-            Err(BridgeFailure::coded(failure.code, failure.message))
+            pause.await;
+            Err(failure)
         }
     }
 }
@@ -635,6 +651,37 @@ mod tests {
     use ticketd_core::{ChatObservation, ChatOwner, ChatToolState, NewChat};
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_hand_back_after_the_turn_sends_one_message_or_pauses_and_says_why() {
+        let handed_back = tokio::sync::Mutex::default();
+        let waits_for = Uuid::new_v4();
+        let sent = std::cell::Cell::new(0);
+        let paused = std::cell::Cell::new(0);
+        let click = async |outcome: Result<&str, &str>| {
+            let send = async {
+                sent.set(sent.get() + 1);
+                match outcome {
+                    Ok(message) => Ok(message.to_owned()),
+                    Err(why) => Err(BridgeFailure::coded("not_sent", why.to_owned())),
+                }
+            };
+            let pause = async { paused.set(paused.get() + 1) };
+            start_the_next_turn(&handed_back, waits_for, send, pause).await
+        };
+
+        let failure = click(Err("The Chat is busy.")).await.unwrap_err();
+        assert_eq!(failure.message, "The Chat is busy.");
+        assert_eq!((sent.get(), paused.get()), (1, 1));
+        assert!(handed_back.lock().await.is_empty());
+
+        // The next click tries again, and a second one sends nothing more.
+        for _ in 0..2 {
+            assert!(click(Ok("message")).await.is_ok());
+        }
+        assert_eq!((sent.get(), paused.get()), (2, 1));
+        assert_eq!(handed_back.lock().await.get("message"), Some(&waits_for));
+    }
 
     #[test]
     fn a_question_names_the_chats_agent_also_when_a_sub_agent_asks() {
