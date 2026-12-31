@@ -480,9 +480,17 @@ impl BrowserJobs {
                     let inner = Arc::clone(&self.inner);
                     let answer = pending.clone();
                     let permit = permit.clone();
+                    let owner = owner.clone();
                     // A task of its own: the answer is kept even when the command stops waiting.
                     tokio::spawn(async move {
-                        let told = inner.perform(permit, action, &answer.asking).await;
+                        let performing = Arc::clone(&inner);
+                        let mut told = performing.perform(permit, action, &answer.asking).await;
+                        // Under the lock that a browser's end also takes: the page's text isn't kept
+                        // when it comes just after that.
+                        let registry = inner.registry();
+                        if registry.jobs.get(&owner).is_none_or(|job| job.is_over()) {
+                            told.page = None;
+                        }
                         answer.told.send_replace(Some(told));
                     });
                 }

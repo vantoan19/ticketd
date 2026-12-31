@@ -472,13 +472,14 @@ impl Job {
         view.question = None;
         view.closes_at = None;
         view.live = false;
-        self.inner.show(view.clone());
         let mut who = state.permit.who.clone();
         // A Stop is also meant for the Turn that asked for the page meanwhile: it gets no other browser.
         if why == Ended::Stopped {
             who.turn = state.kept_out.map_or(who.turn, |turn| turn.max(who.turn));
         }
+        // Whoever sees the end finds the page's text gone.
         self.inner.ended(&who, why);
+        self.inner.show(state.view.clone());
     }
 
     /// Returns when the programs and files are gone, and whether all of them are.
