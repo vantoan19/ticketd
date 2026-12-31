@@ -18,6 +18,9 @@ const SCRIPT: &str = include_str!("picture.js");
 /// How long a page may take to draw before its picture is refused.
 const DRAW_TIMEOUT: Duration = Duration::from_secs(8);
 const DRAW_POLL: Duration = Duration::from_millis(20);
+/// How long one question to the page may go unanswered before it is asked again: a
+/// question put while the document is being replaced may never be answered.
+const ANSWER_TIMEOUT: Duration = Duration::from_millis(500);
 const BLANK: &str = "about:blank";
 
 /// One picture to take.
@@ -34,15 +37,17 @@ pub struct Shot {
 /// Why there is no picture. Nothing is kept in either case.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Missed {
-    /// The page did not finish drawing in time.
-    NotDrawn,
+    /// The page did not finish drawing in time, and how far it had got.
+    NotDrawn(&'static str),
     Failed(String),
 }
 
 impl std::fmt::Display for Missed {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotDrawn => formatter.write_str("The page did not draw in time."),
+            Self::NotDrawn(stage) => {
+                write!(formatter, "The page did not draw in time ({stage}).")
+            }
             Self::Failed(reason) => formatter.write_str(reason),
         }
     }
@@ -138,7 +143,7 @@ impl<R: Runtime> PictureWindow<R> {
         platform::snapshot(&self.window, shot, reply).map_err(Missed::Failed)?;
         match tokio::time::timeout(SNAPSHOT_TIMEOUT, receiver).await {
             Ok(Ok(result)) => result.map_err(Missed::Failed),
-            Ok(Err(_)) | Err(_) => Err(Missed::NotDrawn),
+            Ok(Err(_)) | Err(_) => Err(Missed::NotDrawn("no snapshot")),
         }
     }
 
@@ -154,6 +159,7 @@ impl<R: Runtime> PictureWindow<R> {
     /// Asks the page until it answers `wanted`, or the time is up.
     async fn wait_for(&self, script: &str, wanted: &str, started: Instant) -> Result<(), Missed> {
         let wanted = format!("\"{wanted}\"");
+        let mut stage = "no answer";
         loop {
             let (sender, receiver) = tokio::sync::oneshot::channel();
             let sender = Mutex::new(Some(sender));
@@ -168,17 +174,27 @@ impl<R: Runtime> PictureWindow<R> {
                 .map_err(|error| Missed::Failed(error.to_string()))?;
             // A page that hangs its own thread never answers.
             let left = DRAW_TIMEOUT.saturating_sub(started.elapsed());
-            if tokio::time::timeout(left, receiver)
-                .await
-                .is_ok_and(|answer| answer.is_ok_and(|answer| answer == wanted))
-            {
-                return Ok(());
+            if let Ok(Ok(answer)) = tokio::time::timeout(left.min(ANSWER_TIMEOUT), receiver).await {
+                if answer == wanted {
+                    return Ok(());
+                }
+                stage = stage_named(&answer);
             }
             if started.elapsed() >= DRAW_TIMEOUT {
-                return Err(Missed::NotDrawn);
+                return Err(Missed::NotDrawn(stage));
             }
             tokio::time::sleep(DRAW_POLL).await;
         }
+    }
+}
+
+/// A page's answer as one of the known stages: what a page says is never passed on.
+fn stage_named(answer: &str) -> &'static str {
+    match answer.trim_matches('"') {
+        "loading" => "loading",
+        "drawing" => "drawing",
+        "hidden" => "hidden",
+        _ => "blank",
     }
 }
 

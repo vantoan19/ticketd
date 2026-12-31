@@ -37,8 +37,10 @@ fn main() {
 
 fn run() -> i32 {
     let base = serve();
-    let built = tauri::Builder::default()
-        .activate_ignoring_other_apps(false)
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(false);
+    let built = builder
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -99,18 +101,18 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
         }
     }
     let started = Instant::now();
-    for _ in 0..TIMED {
+    for number in 1..=TIMED {
         window
             .picture(&shot("page", false)?)
             .await
-            .map_err(|missed| missed.to_string())?;
+            .map_err(|missed| format!("picture {number} of {TIMED}: {missed}"))?;
     }
     println!(
         "{TIMED} pictures at {:.1} a second in one view",
         f64::from(TIMED) / started.elapsed().as_secs_f64()
     );
     match window.picture(&shot("unfinished", false)?).await {
-        Err(Missed::NotDrawn) => {}
+        Err(Missed::NotDrawn(_)) => {}
         other => {
             return Err(format!(
                 "an unfinished page gave {:?}",

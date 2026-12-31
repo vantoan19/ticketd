@@ -49,7 +49,7 @@
   max-width: 385px;
   padding: 9px 12px 9px 9px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   color: var(--foreground);
   background: var(--background);
   text-align: start;

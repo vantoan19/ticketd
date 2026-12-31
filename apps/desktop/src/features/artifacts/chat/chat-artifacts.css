@@ -1,5 +1,3 @@
-@import "../../../components/ui/surface-roles/artifacts-chat.css";
-
 .chat-artifact-card {
   display: block;
   width: 100%;
@@ -43,14 +41,10 @@
   height: 40px;
 }
 
-/* A Design has a card of its own, spaced like the others. */
-.chat-turn-unit > .design-card {
+/* A Design has a card of its own. Under a link in a message it is spaced as
+   the other cards are. */
+.markdown-document .design-card {
   margin-bottom: 16px;
-}
-
-/* Under a saved Agent's answer it starts where the answer's words do. */
-.chat-turn-unit[data-agent] > .design-card {
-  margin-inline-start: 32px;
 }
 
 .chat-artifact-line {
