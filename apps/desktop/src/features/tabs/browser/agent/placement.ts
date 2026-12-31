@@ -53,7 +53,8 @@ export function placeAgentBrowsers(
       if (browser.title) store.update(key, retitled(browser.title));
       continue;
     }
-    if (isEnded(browser)) continue;
+    // One that only waits for a free browser has no tab: the Chat says that it waits.
+    if (isEnded(browser) || browser.stage === "queued") continue;
     seen.add(browser.id);
     if (tabs.some((tab) => tab.key === key)) continue;
     const ended = tabs.find(

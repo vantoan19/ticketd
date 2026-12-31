@@ -55,6 +55,17 @@ describe("the tab of an agent's browser", () => {
     expect(openPanel).toHaveBeenCalledTimes(1);
   });
 
+  it("opens nothing for a browser that only waits, until it opens", () => {
+    const { openPanel, place, ids } = setup();
+    place([browser({ stage: "queued" })]);
+    expect(ids()).toEqual([]);
+    expect(openPanel).not.toHaveBeenCalled();
+
+    place([browser({ stage: "opening" })]);
+    expect(ids()).toEqual(["b1"]);
+    expect(openPanel).toHaveBeenCalledTimes(1);
+  });
+
   it("waits behind where the panel would cover the Chat", () => {
     const { store, openPanel, place, ids } = setup();
     place([browser()], { mayOpen: false });

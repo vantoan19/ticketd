@@ -186,6 +186,7 @@ import {
 } from "@/features/chats/model";
 import { FileName, PathCode } from "@/features/chats/FileName";
 import { StepBrowserLink } from "@/features/tabs/browser/agent/AgentBrowserLinks";
+import { BrowserWaitLines } from "@/features/tabs/browser/agent/BrowserWaitLine";
 import { ranBrowserCommand } from "@/features/tabs/browser/agent/placement";
 import {
   ChatFilesContext,
@@ -3829,6 +3830,7 @@ export const Transcript = memo(function Transcript({
                       );
                     })()}
                     {trail}
+                    {!readOnly && <BrowserWaitLines chatId={chatId} />}
                     {chat.catching_up && (
                       <>
                         <div
