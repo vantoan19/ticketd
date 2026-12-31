@@ -297,6 +297,7 @@ export type BridgeCommand =
   | "dependency_graph"
   | "detach_child"
   | "detect_project_remote"
+  | "design_picture"
   | "diagnostics_cancel_report"
   | "diagnostics_export_file_name"
   | "diagnostics_issue_details"

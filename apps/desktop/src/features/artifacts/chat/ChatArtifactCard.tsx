@@ -4,9 +4,9 @@ import { useRead } from "@/lib/workspace-reads";
 import { ArtifactThumb } from "../ArtifactThumb";
 import { artifactVersionsRead } from "../artifact-reads";
 import { kindLabel, typeIcons } from "../artifact-words";
+import { DesignCard } from "../design-picture/DesignCard";
 import { tellApart } from "../history/history-words";
 import { useOpenArtifact } from "./artifact-open";
-import { DesignCardCover } from "./DesignCardCover";
 import "../artifacts.css";
 import "./chat-artifacts.css";
 
@@ -29,52 +29,54 @@ export function ChatArtifactCard({
     card.released && "Contents removed",
     card.incomplete && "Incomplete",
   ].filter(Boolean);
+  const label = [
+    card.released
+      ? `Open current version of ${card.title}`
+      : `Open ${card.title}`,
+    ...facts,
+  ].join(", ");
+  const show = () =>
+    open({
+      id: card.artifact_id,
+      // Removed contents have nothing to show; current does.
+      version: card.released ? null : card.version_id,
+      title: card.title,
+    });
+  if (card.artifact_type === "design" && showCover && !card.released)
+    return (
+      <DesignCard
+        artifactId={card.artifact_id}
+        versionId={card.version_id}
+        title={card.title}
+        facts={[`v${card.number}`, apart, card.incomplete && "Incomplete"]}
+        label={label}
+        onOpen={show}
+      />
+    );
   const picture = (
     <ArtifactThumb
       type={card.artifact_type}
       thumbnail={card.released ? null : card.thumbnail}
       primary={card.primary_filename}
-      deck={{
-        artifactId: card.artifact_id,
-        versionId: card.version_id,
-        member: card.primary,
-      }}
+      version={
+        card.released
+          ? undefined
+          : {
+              artifactId: card.artifact_id,
+              versionId: card.version_id,
+              member: card.primary,
+            }
+      }
     />
   );
   return (
     <button
       type="button"
       className="chat-artifact-card"
-      aria-label={[
-        card.released
-          ? `Open current version of ${card.title}`
-          : `Open ${card.title}`,
-        ...facts,
-      ].join(", ")}
-      onClick={() =>
-        open({
-          id: card.artifact_id,
-          // Removed contents have nothing to show; current does.
-          version: card.released ? null : card.version_id,
-          title: card.title,
-        })
-      }
+      aria-label={label}
+      onClick={show}
     >
-      {showCover &&
-        (card.artifact_type === "design" && !card.released ? (
-          <DesignCardCover
-            artifactId={card.artifact_id}
-            versionId={card.version_id}
-            fallback={picture}
-          />
-        ) : (
-          <span
-            className="chat-artifact-cover"
-            data-design={card.artifact_type === "design" || undefined}
-          >
-            {picture}
-          </span>
-        ))}
+      {showCover && <span className="chat-artifact-cover">{picture}</span>}
       <span className="chat-artifact-line">
         <DesktopIcon name={typeIcons[card.artifact_type]} />
         <span className="chat-artifact-name truncate">{card.title}</span>

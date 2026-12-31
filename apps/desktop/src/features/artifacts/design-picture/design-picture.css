@@ -1,0 +1,97 @@
+/* A Design's picture from its top, and the frame that stands until it is there. */
+.design-picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--background);
+}
+
+.design-picture > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.design-picture-waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8%;
+  width: 100%;
+  height: 100%;
+}
+
+.design-picture-waiting > i {
+  width: 54%;
+  height: max(2px, 4%);
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+}
+
+.design-picture-waiting > i:nth-child(2) {
+  width: 66%;
+}
+
+.design-picture-waiting > i:nth-child(3) {
+  width: 38%;
+}
+
+/* The card of a Design in a conversation or on a record. */
+.design-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 385px;
+  padding: 9px 12px 9px 9px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--foreground);
+  background: var(--background);
+  text-align: start;
+  cursor: pointer;
+}
+
+.design-card:hover {
+  background: var(--muted);
+}
+
+.design-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.design-card-thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 74px;
+  height: 54px;
+  overflow: hidden;
+  border-radius: var(--radius-segment);
+  color: var(--muted-foreground);
+}
+
+.design-card-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.design-card-text > strong {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.design-card-text > small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}

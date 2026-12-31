@@ -317,8 +317,8 @@ impl ArtifactHtmlSession {
     /// caller holds the writer lock that File removal takes.
     pub(super) fn ensure_unchanged(&self, workspace: &Workspace) -> Result<(), Error> {
         self.check(workspace)?;
-        let gate = authorization::delivery_lock(&workspace.connection)?
-            .ok_or_else(|| self.changed())?;
+        let gate =
+            authorization::delivery_lock(&workspace.connection)?.ok_or_else(|| self.changed())?;
         for (member, generation) in &self.members {
             let current =
                 authorization::current(&workspace.connection, &gate, &member.file_id, true)?;

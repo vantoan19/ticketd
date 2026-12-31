@@ -43,33 +43,14 @@
   height: 40px;
 }
 
-/* A Design fills a taller cover with its screens, or with its own picture. */
-.chat-artifact-cover:is(.is-screens, [data-design]):not(:has(> .design-frame)) {
-  height: 166px;
+/* A Design has a card of its own, spaced like the others. */
+.chat-turn-unit > .design-card {
+  margin-bottom: 16px;
 }
 
-.chat-artifact-cover:is(.is-screens, [data-design]) > .artifact-thumb {
-  width: 100%;
-  height: 100%;
-  background: transparent;
-  box-shadow: none;
-}
-
-.chat-artifact-cover:is(.is-screens, [data-design]) .file-thumb {
-  background: transparent;
-  box-shadow: none;
-}
-
-.chat-artifact-cover:is(.is-screens, [data-design]) .file-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.chat-artifact-cover.is-screens > .design-frame {
-  flex: none;
-  align-self: center;
-  overflow: hidden;
+/* Under a saved Agent's answer it starts where the answer's words do. */
+.chat-turn-unit[data-agent] > .design-card {
+  margin-inline-start: 32px;
 }
 
 .chat-artifact-line {

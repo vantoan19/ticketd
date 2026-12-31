@@ -114,7 +114,7 @@ function Newer({
     <ArtifactThumb
       type={view.artifact_type}
       primary={view.files.find((file) => file.primary)?.filename}
-      deck={{
+      version={{
         artifactId: view.id,
         versionId: view.version_id,
         member: view.files.find((file) => file.primary)?.name ?? "",

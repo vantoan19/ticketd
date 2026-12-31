@@ -95,7 +95,10 @@ pub(crate) fn forget_versions<'a>(
         match version_folder(connection, version) {
             Ok(folder) => discard(&folder),
             Err(error) => {
-                tracing::warn!(error_kind = error.kind().code(), "could not reach Design pictures");
+                tracing::warn!(
+                    error_kind = error.kind().code(),
+                    "could not reach Design pictures"
+                );
             }
         }
     }

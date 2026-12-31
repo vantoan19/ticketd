@@ -81,7 +81,10 @@ impl<R: Runtime> PictureWindow<R> {
                     || url
                         .as_str()
                         .starts_with(gate.lock().unwrap_or_else(PoisonError::into_inner).as_str())
-                        && !gate.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
+                        && !gate
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .is_empty()
             })
             .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
             .on_download(|_, _| false);
@@ -323,8 +326,8 @@ mod platform {
     /// picture, zoomed so that the page is still laid out in its viewport.
     pub(super) fn frame<R: Runtime>(window: &WebviewWindow<R>, shot: &Shot) -> Result<(), String> {
         let (viewport_width, viewport_height) = shot.viewport;
-        let height = u64::from(shot.width) * u64::from(viewport_height)
-            / u64::from(viewport_width.max(1));
+        let height =
+            u64::from(shot.width) * u64::from(viewport_height) / u64::from(viewport_width.max(1));
         window
             .set_size(tauri::PhysicalSize::new(
                 shot.width,
@@ -366,7 +369,8 @@ mod platform {
         reply: Reply,
     ) -> Result<(), String> {
         let failed = std::sync::Arc::clone(&reply);
-        crate::request(window.as_ref(), reply).inspect_err(|error| send(&failed, Err(error.clone())))
+        crate::request(window.as_ref(), reply)
+            .inspect_err(|error| send(&failed, Err(error.clone())))
     }
 }
 
@@ -383,7 +387,10 @@ mod platform {
         Err(UNAVAILABLE.to_owned())
     }
 
-    pub(super) fn frame<R: Runtime>(_window: &WebviewWindow<R>, _shot: &Shot) -> Result<(), String> {
+    pub(super) fn frame<R: Runtime>(
+        _window: &WebviewWindow<R>,
+        _shot: &Shot,
+    ) -> Result<(), String> {
         Err(UNAVAILABLE.to_owned())
     }
 

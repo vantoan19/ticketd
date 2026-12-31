@@ -123,6 +123,8 @@ export function bridgeDefault(
       return { files: 0, grouped: 0 };
     case "artifact_card":
       return null;
+    case "design_picture":
+      return { status: "unavailable" };
     case "retry_workspace_open":
       return null;
     case "workspace_upgrade_state":

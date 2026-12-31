@@ -32,6 +32,7 @@ mod cli_status;
 mod codex_install_commands;
 mod codex_sign_in_commands;
 mod connector_ipc;
+mod design_pictures;
 #[cfg(test)]
 mod desktop_bindings;
 mod diagnostics_commands;
@@ -852,6 +853,7 @@ pub fn run() -> Result<(), tauri::Error> {
         )
         .manage(browser::BrowserManager::default())
         .manage(html_preview::PreviewHost::default())
+        .manage(design_pictures::Pictures::default())
         .manage::<OpenWorkspace>(Box::new(open_workspace))
         .manage(drive_commands::DrivePickerOperations::default())
         .manage(std::sync::Arc::new(
@@ -1085,6 +1087,9 @@ pub fn run() -> Result<(), tauri::Error> {
             use tauri::Manager;
 
             browser::on_window_event(window.app_handle(), window.label(), event);
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<design_pictures::Pictures>().close();
+            }
             chat_drop::notify(window, event);
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)) {
                 pull_request_refresh::clear_foreground(window.app_handle());

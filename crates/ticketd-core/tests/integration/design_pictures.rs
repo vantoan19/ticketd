@@ -102,7 +102,9 @@ fn releasing_a_version_deletes_its_pictures_at_once_and_refuses_a_late_one() {
             },
         )
         .unwrap();
-    let store = dir.path().join("workspace.sqlite3.attachments.design-pictures");
+    let store = dir
+        .path()
+        .join("workspace.sqlite3.attachments.design-pictures");
     assert_eq!(fs::read_dir(&store).unwrap().count(), 1);
 
     workspace
