@@ -59,10 +59,7 @@ pub(super) fn omissions(root: &Path) -> io::Result<Vec<String>> {
         for entry in fs::read_dir(root.join(&parent))? {
             let entry = entry?;
             let relative = parent.join(entry.file_name());
-            let ignored = relative == Path::new("skills") || relative == Path::new("hooks.json");
-            if ignored {
-                warnings.push(format!("Skipped {relative:?}. ticketd does not use it."));
-            }
+            let ignored = unused(root, &relative, &mut warnings);
             let meta = entry.metadata()?;
             if link(&meta) {
                 if let Err(reason) = inside(root, &relative) {
@@ -75,6 +72,34 @@ pub(super) fn omissions(root: &Path) -> io::Result<Vec<String>> {
     }
     warnings.sort();
     Ok(warnings)
+}
+
+/// Skills and hooks belong to other hosts. Name each skill, so a person can
+/// tell what this plugin offers elsewhere.
+fn unused(root: &Path, relative: &Path, warnings: &mut Vec<String>) -> bool {
+    let skills = relative == Path::new("skills");
+    if !skills && relative != Path::new("hooks.json") {
+        return false;
+    }
+    let named = warnings.len();
+    if skills
+        && let Ok(folder) = inside(root, relative)
+        && let Ok(entries) = fs::read_dir(folder)
+    {
+        warnings.extend(
+            entries
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| {
+                    let name = entry.file_name();
+                    format!("Skipped skill {name:?}. ticketd does not use it.")
+                }),
+        );
+    }
+    if warnings.len() == named {
+        warnings.push(format!("Skipped {relative:?}. ticketd does not use it."));
+    }
+    true
 }
 
 fn relative(path: &str) -> bool {
@@ -121,12 +146,8 @@ pub(super) fn ignored_addition(path: &Path) -> bool {
 pub(super) const MAX_ENTRIES: usize = 20_000;
 pub(super) const MAX_BYTES: u64 = 500_000_000;
 
-pub(super) fn skip_install_entry(path: &Path, warnings: &mut Vec<String>) -> bool {
-    if path == Path::new("skills") || path == Path::new("hooks.json") {
-        warnings.push(format!("Skipped {path:?}. ticketd does not use it."));
-        return true;
-    }
-    path == Path::new(".git")
+pub(super) fn skip_install_entry(root: &Path, path: &Path, warnings: &mut Vec<String>) -> bool {
+    unused(root, path, warnings) || path == Path::new(".git")
 }
 
 pub(super) fn copy_plugin(
@@ -189,7 +210,7 @@ pub(super) fn copy_plugin(
             for entry in fs::read_dir(source)? {
                 let entry = entry?;
                 let child = relative.join(entry.file_name());
-                if skip_install_entry(&child, warnings) {
+                if skip_install_entry(root, &child, warnings) {
                     continue;
                 }
                 copy(

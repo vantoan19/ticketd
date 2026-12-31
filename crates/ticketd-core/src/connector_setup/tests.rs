@@ -238,6 +238,8 @@ async fn change_dispatch_distinguishes_unavailable_binding_from_revoked_tool_cho
         service: "Linear".into(),
         action: "Save an issue".into(),
         tool_label: None,
+        account: None,
+        place_title: None,
         place: call.place.clone(),
         before: None,
         preview: None,
@@ -944,6 +946,60 @@ async fn cancelling_before_the_binding_switch_preserves_the_saved_sign_in() {
     let entries = keychain.entries.lock().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries.values().next().unwrap(), PLANTED.as_bytes());
+}
+
+fn instant(text: &str) -> chrono::DateTime<chrono::FixedOffset> {
+    chrono::DateTime::parse_from_rfc3339(text).unwrap()
+}
+
+#[tokio::test]
+async fn a_sign_in_dates_connecting_and_the_service_ending_it_until_the_person_signs_in_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&directory.path().join("workspace.ticketd"), &keychain);
+    let disconnected = workspace.linear_connector().unwrap();
+    assert!(disconnected.signed_in_at.is_none() && disconnected.sign_in_ended_at.is_none());
+
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Casey").await)
+        .unwrap();
+    let connected = workspace.linear_connector().unwrap();
+    let connected_at = instant(connected.signed_in_at.as_deref().unwrap());
+    assert!(connected.sign_in_ended_at.is_none());
+
+    let saved = workspace.linear_credentials(ADDRESS).unwrap();
+    let key = saved.read().unwrap();
+    assert!(matches!(
+        saved.refused(&key),
+        Err(ConnectorCredentialError::SignInAgain)
+    ));
+    let ended = workspace.linear_connector().unwrap();
+    assert_eq!(ended.status, PluginConnectorStatus::SignInAgain);
+    assert_eq!(ended.signed_in_at, connected.signed_in_at);
+    assert!(instant(ended.sign_in_ended_at.as_deref().unwrap()) >= connected_at);
+
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, REPLACEMENT), "Casey").await)
+        .unwrap();
+    let again = workspace.linear_connector().unwrap();
+    assert_eq!(again.status, PluginConnectorStatus::Connected);
+    assert!(instant(again.signed_in_at.as_deref().unwrap()) >= connected_at);
+    assert!(again.sign_in_ended_at.is_none());
+}
+
+#[tokio::test]
+async fn a_call_shows_the_account_of_the_saved_sign_in() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = open(&directory.path().join("workspace.ticketd"), &Arc::default());
+    assert_eq!(workspace.connector_account("linear"), None);
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Casey").await)
+        .unwrap();
+    assert_eq!(
+        workspace.connector_account("linear").as_deref(),
+        Some("Casey")
+    );
+    assert_eq!(workspace.connector_account("notion"), None);
 }
 
 #[tokio::test]

@@ -15,6 +15,10 @@ use super::*;
 pub struct AutomationConnector {
     id: String,
     name: String,
+    /// The plugin a connector came with, when this computer has neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    plugin: Option<String>,
     status: PluginConnectorStatus,
     selected: bool,
     allowed_here: bool,
@@ -63,10 +67,16 @@ impl ReadBroker {
                 let selected = requests
                     .iter()
                     .any(|request| request.connector == id && request.tool.is_empty());
-                let (name, status) = statuses
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_else(|| (id.to_owned(), PluginConnectorStatus::Unavailable));
+                // Only a plugin's own id says where a connector we do not have came from.
+                let missing = if self.server(id).is_none() {
+                    id.strip_prefix("plugin:").and_then(|id| id.split_once(':'))
+                } else {
+                    None
+                };
+                let (name, status) = statuses.get(id).cloned().unwrap_or_else(|| {
+                    let name = missing.map_or(id, |(_, server)| server);
+                    (name.to_owned(), PluginConnectorStatus::Unavailable)
+                });
                 if !selected && status == PluginConnectorStatus::Unavailable {
                     continue;
                 }
@@ -101,6 +111,7 @@ impl ReadBroker {
                     .map(|request| request.tool.clone())
                     .collect();
                 connectors.push(AutomationConnector {
+                    plugin: missing.map(|(plugin, _)| plugin.to_owned()),
                     id: id.to_owned(),
                     name,
                     status,
@@ -242,6 +253,40 @@ mod tests {
                 (connector.name.to_owned(), connector.status),
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_connector_requested_elsewhere_names_its_plugin_only_when_its_id_says_so()
+    -> Result<(), Error> {
+        use ticketd_core::{AutomationAgentSettings, SyncKind, SyncValue};
+
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path)?;
+        let agent = workspace.create_automation_agent(AutomationAgentSettings::default())?;
+        let mut arrived = workspace.export_sync_record(SyncKind::AutomationAgent, &agent.id)?;
+        arrived.fields.insert(
+            "connector_requests".into(),
+            SyncValue::Set(["plugin:acme-docs:search".to_owned(), "elsewhere".to_owned()].into()),
+        );
+        workspace.apply_sync_record(&arrived)?;
+        drop(workspace);
+
+        let session = WorkspaceSession::for_file_with_memory_keys(path)?;
+        let broker = ReadBroker::new(Arc::new(move || session.workspace()), HashMap::new());
+        let connectors = broker.automation_connectors(&agent.id)?;
+        let connector = |id: &str| connectors.iter().find(|connector| connector.id == id);
+
+        let plugin = connector("plugin:acme-docs:search").expect("a requested connector is listed");
+        assert_eq!(plugin.plugin.as_deref(), Some("acme-docs"));
+        assert_eq!(plugin.name, "search");
+        assert_eq!(plugin.status, PluginConnectorStatus::Unavailable);
+        assert!(plugin.selected);
+
+        let other = connector("elsewhere").expect("a requested connector is listed");
+        assert_eq!(other.plugin, None);
+        assert_eq!(other.name, "elsewhere");
         Ok(())
     }
 

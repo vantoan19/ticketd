@@ -21,9 +21,40 @@ pub struct PreparedChange {
     pub action: String,
     pub comparison: Option<ComparisonSource>,
     pub preview: Option<ConnectorApprovalPreview>,
+    /// The exact item or destination, as the approval shows it.
     pub place: String,
+    /// The link of the item or destination, when the service has one. An
+    /// earlier read of this link in the Chat supplies the item's title.
+    pub link: Option<String>,
+    /// How the Step reads until the item is named, as in [`super::PreparedRead`].
     pub target: String,
     pub input: Input,
+}
+
+/// What the service calls the item a change affects.
+pub struct ItemName {
+    pub title: String,
+    /// Replaces the Step's target when the request identified the item by link.
+    pub target: Option<String>,
+}
+
+impl ItemName {
+    /// An item people know by its title.
+    pub(crate) fn titled(title: &str) -> Option<Self> {
+        let title = title.trim();
+        (!title.is_empty()).then(|| Self {
+            title: title.to_owned(),
+            target: Some(super::named(title)),
+        })
+    }
+
+    /// An item people know by its key, such as `MOR-128`.
+    pub(crate) fn keyed(title: &str) -> Option<Self> {
+        Some(Self {
+            target: None,
+            ..Self::titled(title)?
+        })
+    }
 }
 
 /// Narrowed input for an independently reviewed read of the affected item.
@@ -56,6 +87,11 @@ pub trait DevelopmentChanges: Send + Sync {
         _current: ReadAnswer,
     ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
         Err(comparison_missing())
+    }
+
+    /// Name the item a fresh comparison read describes.
+    fn compared_item(&self, _change: &PreparedChange, _current: &ReadAnswer) -> Option<ItemName> {
+        None
     }
 
     /// A synchronous error proves that the first effect did not occur.
@@ -240,6 +276,13 @@ impl ChangeServer {
             Self::Remote(adapter) => adapter.adapter.compare(change, current),
         }
     }
+
+    fn compared_item(&self, change: &PreparedChange, current: &ReadAnswer) -> Option<ItemName> {
+        match self {
+            Self::Development(adapter) => adapter.compared_item(change, current),
+            Self::Remote(adapter) => adapter.adapter.compared_item(change, current),
+        }
+    }
 }
 
 struct ChangeBody {
@@ -264,6 +307,29 @@ struct ChangeComparison {
     read: PreparedRead,
     policy: ReadPolicy,
     passages: Vec<ConnectorChangePassage>,
+    item: Option<ItemName>,
+}
+
+impl ChangeComparison {
+    /// A better name for the Step than the one its input allowed. A change that
+    /// only sets a status says which: "MOR-121 to Done".
+    fn target(&self, known: &str) -> Option<String> {
+        let named = self.item.as_ref().and_then(|item| item.target.clone());
+        match self.passages.as_slice() {
+            // A status can arrive as the service's own identifier.
+            [only]
+                if only.label.as_deref() == Some("Status")
+                    && Uuid::parse_str(&only.after).is_err() =>
+            {
+                Some(format!(
+                    "{} to {}",
+                    named.as_deref().unwrap_or(known),
+                    only.after
+                ))
+            }
+            _ => named,
+        }
+    }
 }
 
 const READ_AGAIN: &str = "Read the item again before asking for another change.";
@@ -541,6 +607,7 @@ impl ReadBroker {
             let caller = worker_admission.caller.clone();
             let permit_admission = worker_admission.clone();
             let shutdown = broker.shutdown.clone();
+            let service = lane.server.name().to_owned();
             let fingerprint = fingerprint(&shape.connector, &shape.tool, &prepared.input);
             let pin = match &lane.server {
                 ChangeServer::Development(_) => Ok(None),
@@ -553,7 +620,10 @@ impl ReadBroker {
                 && error.code != "connection_unavailable"
             {
                 if error.denies_automation() {
-                    worker_admission.refuse(&shape.connector, &shape.tool, &error.why);
+                    worker_admission.refuse(
+                        &format!("{} in {service}", prepared.action),
+                        &error.why.to_string(),
+                    );
                 }
                 return Err(app_error(error.clone()));
             }
@@ -578,91 +648,119 @@ impl ReadBroker {
                 ChangeServer::Remote(server) => server.adapter.kind(&tool),
             };
             let early_refusal = pin.as_ref().err().map(|error| ChangeSignInRefusal {
-                why: error.why.clone(),
+                why: error.why.clone().into(),
                 next: error.next,
                 recovery: error.recovery(),
             });
 
-            let (start, call, asker, tool_label) = tokio::task::spawn_blocking(move || {
-                let mut workspace = store()?;
-                let chat = workspace.chat(&caller.chat_id)?;
-                if chat.trashed {
-                    return Ok::<_, ticketd_core::Error>(None);
-                }
-                let asker = workspace.connector_asker(&caller, step_hint.as_deref())?;
-                let (review, tool_label, shape_changed) =
-                    match selection.review_selection(&mut workspace, &connector, &tool)? {
-                        Some((setting, reviewed)) => {
-                            let label = super::policy::approval_tool_label(&setting);
-                            let changed = prepared_shape
-                                .is_some_and(|prepared| prepared != reviewed)
-                                || setting.review.is_some();
-                            (setting.key, label, changed)
+            let link = prepared.link.clone();
+            let (start, call, asker, tool_label, account, place_title) =
+                tokio::task::spawn_blocking(move || {
+                    let mut workspace = store()?;
+                    let chat = workspace.chat(&caller.chat_id)?;
+                    if chat.trashed {
+                        return Ok::<_, ticketd_core::Error>(None);
+                    }
+                    let asker = workspace.connector_asker(&caller, step_hint.as_deref())?;
+                    let (review, tool_label, shape_changed) =
+                        match selection.review_selection(&mut workspace, &connector, &tool)? {
+                            Some((setting, reviewed)) => {
+                                let label = super::policy::approval_tool_label(&setting);
+                                let changed = prepared_shape
+                                    .is_some_and(|prepared| prepared != reviewed)
+                                    || setting.review.is_some();
+                                (setting.key, label, changed)
+                            }
+                            None if early_refusal.is_some() => (
+                                ConnectorToolKey {
+                                    connector: connector.clone(),
+                                    tool: tool.to_string(),
+                                    kind,
+                                    revision: String::new(),
+                                },
+                                None,
+                                false,
+                            ),
+                            None => return Ok(None),
+                        };
+                    let account = workspace.connector_account(&connector);
+                    let place_title = match &link {
+                        Some(link) => {
+                            workspace.connector_item_title(&caller.chat_id, &connector, link)?
                         }
-                        None if early_refusal.is_some() => (
-                            ConnectorToolKey {
-                                connector: connector.clone(),
-                                tool: tool.to_string(),
-                                kind,
-                                revision: String::new(),
-                            },
-                            None,
-                            false,
-                        ),
-                        None => return Ok(None),
+                        None => None,
                     };
-                let call = NewChange {
-                    id,
-                    owner: owner(&caller, workspace.chat_change_cursor()?.0),
-                    turn_id,
-                    participant_id: caller.participant_id,
-                    agent_id: caller.agent_id,
-                    advice_lead_chat_id: caller.advice_lead_chat_id,
-                    connector,
-                    tool: tool.into_owned(),
-                    review,
-                    fingerprint,
-                    place,
-                    target,
-                    again,
-                };
-                let start = workspace.open_connector_change_with_refusal(
-                    &call,
-                    shape_changed,
-                    early_refusal,
-                    || {
-                        ReadPermit {
-                            admission: permit_admission,
-                            shutdown,
-                            policy: None,
+                    // Commenting on a page names that page. Creating one names the
+                    // new page, and its parent only says where it goes.
+                    let target = match &place_title {
+                        Some(title) if link.as_deref() == Some(place.as_str()) => {
+                            super::named(title)
                         }
-                        .check()
-                        .is_ok()
-                    },
-                )?;
-                Ok(Some((start, call, asker, tool_label)))
-            })
-            .await
-            .map_err(|_| workspace_error())?
-            .map_err(|_| workspace_error())?
-            .ok_or_else(|| {
-                AppReply::error(
-                    "no_active_chat",
-                    "An active Chat turn is required to make a connector change.",
-                )
-            })?;
+                        _ => target,
+                    };
+                    let call = NewChange {
+                        id,
+                        owner: owner(&caller, workspace.chat_change_cursor()?.0),
+                        turn_id,
+                        participant_id: caller.participant_id,
+                        agent_id: caller.agent_id,
+                        advice_lead_chat_id: caller.advice_lead_chat_id,
+                        connector,
+                        tool: tool.into_owned(),
+                        review,
+                        fingerprint,
+                        place,
+                        target,
+                        again,
+                    };
+                    let start = workspace.open_connector_change_with_refusal(
+                        &call,
+                        shape_changed,
+                        early_refusal,
+                        || {
+                            ReadPermit {
+                                admission: permit_admission,
+                                shutdown,
+                                policy: None,
+                            }
+                            .check()
+                            .is_ok()
+                        },
+                    )?;
+                    Ok(Some((start, call, asker, tool_label, account, place_title)))
+                })
+                .await
+                .map_err(|_| workspace_error())?
+                .map_err(|_| workspace_error())?
+                .ok_or_else(|| {
+                    AppReply::error(
+                        "no_active_chat",
+                        "An active Chat turn is required to make a connector change.",
+                    )
+                })?;
             let generation = call.owner.generation.clone();
             let reused = match start {
                 ChangeStart::Unavailable => return Err(unavailable()),
                 ChangeStart::Reused => true,
                 ChangeStart::Refused => {
                     if let Err(error) = &pin {
-                        worker_admission.refuse(&shape.connector, &shape.tool, &error.why);
+                        worker_admission.refuse(
+                            &format!("{} in {service}", prepared.action),
+                            &error.why.to_string(),
+                        );
                     }
                     false
                 }
                 ChangeStart::Blocked { why } => {
-                    worker_admission.refuse(&shape.connector, &shape.tool, why);
+                    let why = broker
+                        .refusal_reason(
+                            &worker_admission.caller,
+                            &shape.connector,
+                            &service,
+                            why.into(),
+                        )
+                        .await;
+                    worker_admission.refuse(&format!("{} in {service}", prepared.action), &why);
                     false
                 }
                 ChangeStart::Opened {
@@ -677,11 +775,9 @@ impl ReadBroker {
                         service: lane.server.name().into(),
                         action: prepared.action.clone(),
                         tool_label,
-                        place: if prepared.target == prepared.place {
-                            prepared.place.clone()
-                        } else {
-                            format!("{} ({})", prepared.target, prepared.place)
-                        },
+                        account,
+                        place: prepared.place.clone(),
+                        place_title,
                         before: None,
                         preview: prepared.preview.clone(),
                         exact: serde_json::to_string_pretty(&prepared.input)
@@ -742,7 +838,8 @@ impl ReadBroker {
     ) {
         let id = call.id;
         let automation = admission.clone();
-        let (connector, tool) = (shape.connector.clone(), shape.tool.clone());
+        let connector = shape.connector.clone();
+        let (action, service) = (approval.action.clone(), approval.service.clone());
         let owner = call.owner.clone();
         let store = self.open_workspace.clone();
         let shutdown = self.shutdown.clone();
@@ -757,6 +854,12 @@ impl ReadBroker {
                     approval.preview = Some(ConnectorApprovalPreview::Comparison {
                         passages: comparison.passages.clone(),
                     });
+                    if let Some(item) = &comparison.item {
+                        approval.place_title = Some(item.title.clone());
+                    }
+                    if let Some(target) = comparison.target(&call.target) {
+                        self.name_change(&call, target).await;
+                    }
                 }
                 if asked_person {
                     let retirement = match &lane.server {
@@ -958,7 +1061,10 @@ impl ReadBroker {
             self.cache_change_reply(id, owner, Err(()));
         }
         if let Some(why) = refusal {
-            automation.refuse(&connector, &tool, &why);
+            let why = self
+                .refusal_reason(&automation.caller, &connector, &service, why)
+                .await;
+            automation.refuse(&format!("{action} in {service}"), &why);
         }
         drop(lane_permit);
         self.changes.completed.send_replace(());
@@ -1019,12 +1125,28 @@ impl ReadBroker {
         let current = self
             .read_comparison(&tool, &read, policy.clone(), &permit, &mut quitting)
             .await?;
+        let item = adapter.compared_item(prepared, &current);
         Ok(Some(ChangeComparison {
             tool,
             read,
             policy,
             passages: affected_passages(adapter, prepared, current)?,
+            item,
         }))
+    }
+
+    /// The title only helps a person recognize the Step, so a failure to save
+    /// it leaves the earlier wording.
+    async fn name_change(&self, call: &NewChange, target: String) {
+        let store = self.open_workspace.clone();
+        let (owner, id) = (call.owner.clone(), call.id);
+        let named = tokio::task::spawn_blocking(move || {
+            store()?.name_connector_change(&owner, id, &target)
+        })
+        .await;
+        if !matches!(named, Ok(Ok(()))) {
+            tracing::warn!("could not name a connector change");
+        }
     }
 
     async fn verify_comparison(
@@ -1230,18 +1352,18 @@ fn claim_error() -> ReadError {
 fn unsent(error: ReadError) -> ChangeEnd {
     if error.code == "blocked" {
         ChangeEnd::Blocked {
-            why: error.why,
+            why: error.why.into(),
             next: error.next,
         }
     } else if let Some(recovery) = error.recovery() {
         ChangeEnd::SignInRequired {
-            why: error.why,
+            why: error.why.into(),
             next: error.next,
             recovery,
         }
     } else {
         ChangeEnd::NotMade {
-            why: error.why,
+            why: error.why.into(),
             next: error.next,
         }
     }
@@ -1294,4 +1416,101 @@ fn workspace_error() -> AppReply {
         "workspace_error",
         "Open the Workspace to retrieve this connector change by its command ID.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reads::development::Development;
+    use serde_json::json;
+
+    fn comparison(passages: Vec<(&str, &str)>, item: Option<ItemName>) -> ChangeComparison {
+        let store: Arc<OpenWorkspace> =
+            Arc::new(|| Err(ticketd_core::Error::Chat("not opened here".into())));
+        let shape =
+            ReviewedConnectorTool::new("fixture", "read", "Read", ToolKind::Read, &json!({}));
+        ChangeComparison {
+            tool: ReadTool {
+                connector: "fixture".into(),
+                tool: "read".into(),
+                description: "Read".into(),
+                input: json!({}),
+            },
+            read: PreparedRead {
+                tool: "read".into(),
+                place: "place".into(),
+                target: "target".into(),
+                input: Input::new(),
+            },
+            policy: ReadPolicy {
+                store,
+                server: Arc::new(Development::default()),
+                shape,
+                key: ConnectorToolKey {
+                    connector: "fixture".into(),
+                    tool: "read".into(),
+                    kind: ToolKind::Read,
+                    revision: String::new(),
+                },
+                approval: None,
+                generation: String::new(),
+                for_comparison: true,
+            },
+            passages: passages
+                .into_iter()
+                .map(|(label, after)| ConnectorChangePassage {
+                    label: Some(label.into()),
+                    before: "Before".into(),
+                    after: after.into(),
+                })
+                .collect(),
+            item,
+        }
+    }
+
+    fn item(target: Option<&str>) -> Option<ItemName> {
+        Some(ItemName {
+            title: "Checkout brief".into(),
+            target: target.map(str::to_owned),
+        })
+    }
+
+    #[test]
+    fn a_change_that_only_sets_a_status_says_which() {
+        let status = || vec![("Status", "Done")];
+        let target = |comparison: ChangeComparison| comparison.target("MOR-121");
+        assert_eq!(
+            target(comparison(status(), item(Some("MOR-128")))).as_deref(),
+            Some("MOR-128 to Done")
+        );
+        // Without a better name the one the request gave is kept.
+        assert_eq!(
+            target(comparison(status(), None)).as_deref(),
+            Some("MOR-121 to Done")
+        );
+        assert_eq!(
+            target(comparison(status(), item(None))).as_deref(),
+            Some("MOR-121 to Done")
+        );
+    }
+
+    #[test]
+    fn any_other_change_takes_the_name_the_read_gave_or_leaves_the_step_alone() {
+        let target = |comparison: ChangeComparison| comparison.target("MOR-121");
+        let uuid = "d28a49a7-acdd-49f3-924f-2a8a49644403";
+        for (passages, expected) in [
+            // The service's own identifier is no status for a person to read.
+            (vec![("Status", uuid)], Some("“Checkout brief”")),
+            (vec![("Title", "New title")], Some("“Checkout brief”")),
+            (
+                vec![("Status", "Done"), ("Title", "New title")],
+                Some("“Checkout brief”"),
+            ),
+            (Vec::new(), Some("“Checkout brief”")),
+        ] {
+            let named = comparison(passages.clone(), item(Some("“Checkout brief”")));
+            assert_eq!(target(named).as_deref(), expected, "{passages:?}");
+            assert_eq!(target(comparison(passages, None)), None);
+        }
+    }
 }

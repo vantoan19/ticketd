@@ -2,4 +2,8 @@
 import type { PluginConnectorName } from "./PluginConnectorName";
 import type { PluginFolder } from "./PluginFolder";
 
-export type InstalledPluginView = { approval_id: string, connectors: { [key in string]: PluginConnectorName }, folder: PluginFolder, origin: string, bundle?: boolean, revision: string, development: boolean, changes_pending: boolean, name_reserved?: boolean, removal_pending: boolean, };
+export type InstalledPluginView = { approval_id: string, connectors: { [key in string]: PluginConnectorName }, folder: PluginFolder, origin: string, bundle?: boolean, revision: string, development: boolean, changes_pending: boolean,
+/**
+ * When ticketd stopped the plugin because its files had changed.
+ */
+changed_at?: string, name_reserved?: boolean, removal_pending: boolean, };

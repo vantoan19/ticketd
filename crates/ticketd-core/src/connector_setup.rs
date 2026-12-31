@@ -125,6 +125,12 @@ pub struct PluginConnector {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_in_at: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sign_in_ended_at: Option<String>,
 }
 
 impl PluginConnector {
@@ -141,6 +147,8 @@ impl PluginConnector {
             sign_in: PluginConnectorId::Development.sign_in(),
             uses_browser: false,
             last_used_at: None,
+            signed_in_at: None,
+            sign_in_ended_at: None,
             status: PluginConnectorStatus::Connected,
             account: None,
         }
@@ -435,6 +443,15 @@ struct Binding {
     folder: Option<Vec<FolderTool>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     folder_state: Option<folder::FolderBindingState>,
+    // Shown to the person. Neither date decides whether a sign-in works.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    signed_in_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ended_at: Option<String>,
+}
+
+fn now() -> Option<String> {
+    Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -574,6 +591,8 @@ impl PendingBrowserSignIn {
                 key_refused: false,
                 folder: None,
                 folder_state: None,
+                signed_in_at: now(),
+                ended_at: None,
             },
             key: Key::new(key),
         })
@@ -590,6 +609,8 @@ impl Binding {
             key_refused: false,
             folder: None,
             folder_state: None,
+            signed_in_at: now(),
+            ended_at: None,
         }
     }
 }
@@ -641,6 +662,12 @@ impl Workspace {
             saved.verified().unwrap_or(&Snapshot::default()),
         )?;
         setup.last_used_at = last_used_at;
+        if let Some(binding) = saved.verified().and_then(|saved| saved.binding.as_ref()) {
+            setup.signed_in_at.clone_from(&binding.signed_in_at);
+            if status == PluginConnectorStatus::SignInAgain {
+                setup.sign_in_ended_at.clone_from(&binding.ended_at);
+            }
+        }
         Ok(setup)
     }
 
@@ -821,6 +848,8 @@ impl Workspace {
                     key_refused: false,
                     folder: None,
                     folder_state: None,
+                    signed_in_at: None,
+                    ended_at: None,
                 },
                 None,
             )?;

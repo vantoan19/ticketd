@@ -323,6 +323,8 @@ impl Workspace {
             key_refused: false,
             folder: Some(tools),
             folder_state: Some(super::folder::FolderBindingState::checked(&pending.plugin)),
+            signed_in_at: super::now(),
+            ended_at: None,
         };
         let program = ProgramBinding {
             generation: pending.plugin.generation,

@@ -314,7 +314,15 @@ pub struct ConnectorApprovalView {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
+    /// The signed-in account the call uses.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// The exact item or destination; `place_title` names it when it is known.
     pub place: String,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place_title: Option<String>,
     pub before: Option<String>,
     pub exact: String,
     #[cfg_attr(test, ts(optional))]
@@ -333,7 +341,9 @@ impl From<ticketd_core::connector_calls::ConnectorApproval> for ConnectorApprova
                 .as_ref()
                 .map(|key| key.connector.clone()),
             service: Some(approval.service),
+            account: approval.account,
             place: approval.place,
+            place_title: approval.place_title,
             before: approval.before,
             exact: approval.exact,
             preview: approval.preview.map(Into::into),
@@ -368,6 +378,10 @@ pub enum ConnectorApprovalPreviewView {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConnectorChangePassageView {
+    /// The field, or the heading above a passage of a page.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub before: String,
     pub after: String,
 }
@@ -385,6 +399,7 @@ impl From<ticketd_core::connector_calls::ConnectorApprovalPreview>
                 passages: passages
                     .into_iter()
                     .map(|passage| ConnectorChangePassageView {
+                        label: passage.label,
                         before: passage.before,
                         after: passage.after,
                     })
@@ -5176,13 +5191,16 @@ mod tests {
             call_id: uuid::Uuid::nil(),
             asker: "An agent".into(),
             service: "Fixture Service".into(),
-            action: "Delete a page".into(),
+            action: "delete a page".into(),
             tool_label: None,
+            account: None,
             place: "Fixture page".into(),
+            place_title: None,
             before: None,
             exact: r#"{"id":"page-1"}"#.into(),
             preview: Some(ConnectorApprovalPreview::Comparison {
                 passages: vec![ConnectorChangePassage {
+                    label: None,
                     before: "Existing page".into(),
                     after: String::new(),
                 }],
@@ -5203,6 +5221,51 @@ mod tests {
         assert_eq!(view["irreversible"], true);
         assert_eq!(view["preview"]["kind"], "comparison");
         assert_eq!(view["preview"]["passages"][0]["before"], "Existing page");
+    }
+
+    #[test]
+    fn an_approval_view_carries_the_account_the_item_title_and_each_passages_label() {
+        use ticketd_core::connector_calls::{
+            ConnectorApproval, ConnectorApprovalPreview, ConnectorChangePassage,
+        };
+
+        let approval = |known: bool| ConnectorApproval {
+            call_id: uuid::Uuid::nil(),
+            asker: "An agent".into(),
+            service: "Linear".into(),
+            action: "change an issue’s status".into(),
+            tool_label: None,
+            account: known.then(|| "Casey Rivera".to_owned()),
+            place: "MOR-121".into(),
+            place_title: known.then(|| "Checkout brief".to_owned()),
+            before: None,
+            exact: r#"{"id":"MOR-121"}"#.into(),
+            preview: Some(ConnectorApprovalPreview::Comparison {
+                passages: vec![ConnectorChangePassage {
+                    label: known.then(|| "Status".to_owned()),
+                    before: "In progress".into(),
+                    after: "Done".into(),
+                }],
+            }),
+            prior_uncertain: false,
+            prior_uncertain_call: None,
+            tool_review: None,
+            always_allow: false,
+        };
+
+        let known =
+            serde_json::to_value(super::ConnectorApprovalView::from(approval(true))).unwrap();
+        assert_eq!(known["account"], "Casey Rivera");
+        assert_eq!(known["place"], "MOR-121");
+        assert_eq!(known["place_title"], "Checkout brief");
+        assert_eq!(known["preview"]["passages"][0]["label"], "Status");
+
+        let unknown =
+            serde_json::to_value(super::ConnectorApprovalView::from(approval(false))).unwrap();
+        assert_eq!(unknown["place"], "MOR-121");
+        assert!(unknown.get("account").is_none());
+        assert!(unknown.get("place_title").is_none());
+        assert!(unknown["preview"]["passages"][0].get("label").is_none());
     }
 
     /// U16, U21: work before the session's first turn runs is the session opening.
@@ -5625,9 +5688,10 @@ mod tests {
             blocked: false,
             connector: DEVELOPMENT_CONNECTOR.into(),
             tool: "read_note".into(),
-            target: "Launch checklist".into(),
+            target: "“Launch checklist”".into(),
             why: None,
             recovery: None,
+            limit: None,
         })
         .expect("the call record serializes");
         let mut observed = tool(STEP_RECORD, &input, ChatToolState::Completed, None);
@@ -5641,7 +5705,7 @@ mod tests {
                 panic!("expected one connector step for {harness}");
             };
             assert_eq!(step.state, "done");
-            assert_eq!(step.target, "Launch checklist");
+            assert_eq!(step.target, "“Launch checklist”");
             assert!(step.command.is_none() && step.output.is_none());
             let call = &step.ticketd.as_ref().expect("connector sentence")[0];
             assert_eq!(call.verb, "read");
@@ -5651,7 +5715,7 @@ mod tests {
                     .iter()
                     .map(|word| word.text.as_str())
                     .collect::<Vec<_>>(),
-                ["Launch checklist", "in", "Development"],
+                ["“Launch checklist”", "in", "Development"],
             );
         }
     }

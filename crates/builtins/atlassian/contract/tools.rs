@@ -27,67 +27,67 @@ impl AtlassianTool {
 pub const ATLASSIAN_TOOLS: &[AtlassianTool] = &[
     AtlassianTool {
         name: "searchJiraIssuesUsingJql",
-        description: "Search Jira issues",
+        description: "Search issues",
         kind: ToolKind::Read,
     },
     AtlassianTool {
         name: "getJiraIssue",
-        description: "Read a Jira issue",
+        description: "Read an issue",
         kind: ToolKind::Read,
     },
     AtlassianTool {
         name: "listJiraIssueComments",
-        description: "Read Jira issue comments",
+        description: "Read issue comments",
         kind: ToolKind::Read,
     },
     AtlassianTool {
         name: "searchConfluence",
-        description: "Search Confluence pages",
+        description: "Search pages",
         kind: ToolKind::Read,
     },
     AtlassianTool {
         name: "getConfluenceContent",
-        description: "Read a Confluence page",
+        description: "Read a page",
         kind: ToolKind::Read,
     },
     AtlassianTool {
         name: "listConfluenceComments",
-        description: "Read Confluence page comments",
+        description: "Read page comments",
         kind: ToolKind::Read,
     },
     AtlassianTool {
         name: "createJiraIssue",
-        description: "Create a Jira issue",
+        description: "Create an issue",
         kind: ToolKind::Change,
     },
     AtlassianTool {
         name: "editJiraIssue",
-        description: "Change a Jira issue",
+        description: "Change an issue",
         kind: ToolKind::Change,
     },
     AtlassianTool {
         name: "transitionJiraIssue",
-        description: "Change a Jira issue’s status",
+        description: "Change an issue’s status",
         kind: ToolKind::Change,
     },
     AtlassianTool {
         name: "createConfluenceContent",
-        description: "Create a Confluence page",
+        description: "Create a page",
         kind: ToolKind::Change,
     },
     AtlassianTool {
         name: "updateConfluenceContent",
-        description: "Change Confluence page passages",
+        description: "Change a page",
         kind: ToolKind::Change,
     },
     AtlassianTool {
         name: "addOrEditJiraIssueComment",
-        description: "Add a Jira issue comment",
+        description: "Add an issue comment",
         kind: ToolKind::Send,
     },
     AtlassianTool {
         name: "createConfluenceComment",
-        description: "Add a Confluence page comment",
+        description: "Add a page comment",
         kind: ToolKind::Send,
     },
 ];

@@ -153,7 +153,8 @@ impl Launch {
             .cwd
             .as_deref()
             .map_or_else(|| root.to_path_buf(), |cwd| root.join(expand(cwd)));
-        let cwd = cwd.canonicalize()?;
+        // Only a missing command is reported as not found.
+        let cwd = cwd.canonicalize().map_err(io::Error::other)?;
         if !cwd.is_dir() || (!cwd.starts_with(root) && !cwd.starts_with(data)) {
             return Err(io::Error::other(
                 "the working folder must be inside the plugin or its data folder",
@@ -211,7 +212,7 @@ impl Launch {
             .envs(&self.env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         OwnedChild::spawn(command)
     }
 }

@@ -24,6 +24,10 @@ pub struct Call {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery: Option<ConnectorRecovery>,
+    /// The service's own limit, and when it ends if the service said so.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<ticketd_core::connector_calls::CallLimit>,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receipt: Option<ConnectorChangeReceiptView>,
@@ -113,6 +117,7 @@ fn call(verb: &'static str, words: Vec<Word>) -> Option<Call> {
         connector: None,
         connector_tool: None,
         recovery: None,
+        limit: None,
         receipt: None,
     })
 }
@@ -127,21 +132,41 @@ pub fn connector_call(step: ticketd_core::connector_calls::CallStep, change: boo
         "atlassian" => "Jira and Confluence",
         other => other,
     };
+    let target = || text(&step.target);
+    let within = |mut subject: Vec<Word>| {
+        subject.extend([text("in"), text(name)]);
+        subject
+    };
+    let (verb, words) = match step.tool.as_str() {
+        // A plugin's tool can do anything, so only its name is told.
+        tool if step.connector.starts_with("plugin:") => {
+            ("run", within(vec![text(&tool.replace('_', " "))]))
+        }
+        "notion-create-pages" | "create_issue" | "createJiraIssue" | "createConfluenceContent" => {
+            ("create", within(vec![target()]))
+        }
+        "notion-create-comment"
+        | "create_comment"
+        | "addOrEditJiraIssueComment"
+        | "createConfluenceComment" => ("comment", within(vec![text("on"), target()])),
+        "notion-search" | "search_notes" | "search_issues" if step.target.starts_with('“') => {
+            ("search", vec![text(name), text("for"), target()])
+        }
+        "search_notes"
+        | "list_issues"
+        | "search_issues"
+        | "searchJiraIssuesUsingJql"
+        | "searchConfluence" => ("search", within(vec![target()])),
+        _ if change => ("change", within(vec![target()])),
+        _ => ("read", within(vec![target()])),
+    };
     Call {
-        verb: if change {
-            "change"
-        } else if matches!(
-            step.tool.as_str(),
-            "search_notes" | "list_issues" | "search_issues"
-        ) {
-            "search"
-        } else {
-            "read"
-        },
-        words: vec![text(&step.target), text("in"), text(name)],
+        verb,
+        words,
         connector: Some(step.connector),
         connector_tool: change.then_some(step.tool),
         receipt: None,
+        limit: step.limit,
         recovery: step.recovery.map(|recovery| match recovery {
             ticketd_core::connector_calls::ReadRecovery::Connect => ConnectorRecovery::Connect,
             ticketd_core::connector_calls::ReadRecovery::SignInAgain => {
@@ -361,6 +386,7 @@ pub fn sentences_with_output(calls: &[Vec<String>], output: Option<&str>) -> Opt
                     connector: None,
                     connector_tool: None,
                     recovery: None,
+                    limit: None,
                     receipt: None,
                     words: vec![code(&ticketd_chat_host::step_kind::ticketd_command(args))],
                 })
@@ -371,7 +397,102 @@ pub fn sentences_with_output(calls: &[Vec<String>], output: Option<&str>) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, sentences, sentences_with_output};
+    use super::{Call, connector_call, sentences, sentences_with_output};
+    use ticketd_core::connector_calls::{CallLimit, CallStep};
+
+    fn connector_step(connector: &str, tool: &str, target: &str) -> CallStep {
+        CallStep {
+            blocked: false,
+            connector: connector.into(),
+            tool: tool.into(),
+            target: target.into(),
+            why: None,
+            recovery: None,
+            limit: None,
+        }
+    }
+
+    #[test]
+    fn a_connector_step_reads_as_what_the_agent_did_in_the_service() {
+        let cases = [
+            (
+                "linear",
+                "get_issue",
+                "MOR-128",
+                false,
+                "read MOR-128 in Linear",
+            ),
+            (
+                "linear",
+                "create_issue",
+                "“Checkout brief”",
+                true,
+                "create “Checkout brief” in Linear",
+            ),
+            (
+                "atlassian",
+                "addOrEditJiraIssueComment",
+                "MOR-1",
+                true,
+                "comment on MOR-1 in Jira and Confluence",
+            ),
+            (
+                "notion",
+                "notion-search",
+                "“launch plan”",
+                false,
+                "search Notion for “launch plan”",
+            ),
+            (
+                "linear",
+                "search_issues",
+                "issues",
+                false,
+                "search issues in Linear",
+            ),
+            (
+                "linear",
+                "save_issue",
+                "MOR-121 to Done",
+                true,
+                "change MOR-121 to Done in Linear",
+            ),
+        ];
+        for (connector, tool, target, change, expected) in cases {
+            let call = connector_call(connector_step(connector, tool, target), change);
+            let words: Vec<&str> = call.words.iter().map(|word| word.text.as_str()).collect();
+            assert_eq!(format!("{} {}", call.verb, words.join(" ")), expected);
+        }
+    }
+
+    #[test]
+    fn a_plugin_tool_is_only_named_because_it_can_do_anything() {
+        let call = connector_call(
+            connector_step("plugin:acme:docs", "count_queue", "Everything in the queue"),
+            false,
+        );
+        assert_eq!(call.verb, "run");
+        assert_eq!(call.words[0].text, "count queue");
+        assert!(
+            call.words
+                .iter()
+                .all(|word| !word.text.contains("Everything"))
+        );
+    }
+
+    #[test]
+    fn a_limited_step_passes_the_reset_time_on() {
+        let mut step = connector_step("linear", "get_issue", "MOR-128");
+        assert!(connector_call(step.clone(), false).limit.is_none());
+        step.limit = Some(CallLimit {
+            retry_at: Some("2026-12-31T10:00:00Z".into()),
+        });
+        let call = connector_call(step, false);
+        assert_eq!(
+            call.limit.unwrap().retry_at.as_deref(),
+            Some("2026-12-31T10:00:00Z")
+        );
+    }
 
     /// The words as the view joins them, with the verb in its plain form.
     fn said(command: &[&str]) -> Option<String> {

@@ -241,7 +241,7 @@ pub(super) fn blocked_tool() -> ReadError {
 pub(super) fn automation_blocked() -> ReadError {
     ReadError {
         code: "blocked",
-        why: "This tool is not allowed for this Automation agent on this computer.".into(),
+        why: super::Reason::fixed(ticketd_core::connector_calls::AUTOMATION_TOOL_BLOCKED),
         next: "Review the agent’s connector choices in Automations.",
     }
 }
@@ -257,13 +257,13 @@ pub(crate) fn changed_tool() -> ReadError {
 impl ReadError {
     pub const APPROVAL_NOT_SAVED: Self = Self {
         code: "approval_not_saved",
-        why: std::borrow::Cow::Borrowed("Could not save the approval prompt in the Workspace."),
+        why: super::Reason::fixed("Could not save the approval prompt in the Workspace."),
         next: "Check the Workspace before asking again.",
     };
 
     pub const APPROVAL_UNAVAILABLE: Self = Self {
         code: "approval_unavailable",
-        why: std::borrow::Cow::Borrowed("The Chat could not request approval."),
+        why: super::Reason::fixed("The Chat could not request approval."),
         next: "Resume the Chat in ticketd before asking again.",
     };
 }

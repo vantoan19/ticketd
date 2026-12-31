@@ -17,7 +17,10 @@ use super::{
     RemoteRead, ResultOfRead, changed_tool, check_input, connection_changed, credential_error,
     unavailable, unexpected, verified_tool, watch_binding, withheld,
 };
-use crate::{FolderRemote, reads::READ_DEADLINE};
+use crate::{
+    FolderRemote,
+    reads::{READ_DEADLINE, Reason},
+};
 
 pub(super) fn start_error(error: StartError) -> ReadError {
     let (code, why) = match error {
@@ -38,6 +41,10 @@ pub(super) fn start_error(error: StartError) -> ReadError {
             "The plugin program did not finish starting before the deadline.",
         ),
         StartError::NotStarted(_) => ("program_unavailable", "The plugin program could not start."),
+        StartError::CommandNotFound(_) => (
+            "program_unavailable",
+            "ticketd can’t find the program this plugin runs.",
+        ),
     };
     ReadError {
         code,
@@ -129,7 +136,7 @@ pub(super) fn service_read_fault(fault: ReadFault) -> ReadError {
             "rate_limited",
             seconds.map_or_else(
                 || "The plugin asked ticketd to wait.".into(),
-                |seconds| format!("The plugin asked ticketd to wait {seconds} seconds.").into(),
+                |seconds| Reason::wait("The plugin asked ticketd to wait.", seconds),
             ),
             "Try the read again later.",
         ),

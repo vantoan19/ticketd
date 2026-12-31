@@ -12,7 +12,7 @@ use ticketd_core::{
     connector_setup::{ConnectorId, ToolKind},
 };
 
-use super::{Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool};
+use super::{Input, ItemName, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool};
 
 /// Describes the visible tools and normalizes requests without invoking the service.
 /// The broker owns credentials, the live tool check, approvals and all requests
@@ -144,6 +144,12 @@ pub trait RemoteConnector: Send + Sync {
     }
 
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError>;
+
+    /// Name the item a fresh comparison read describes.
+    fn compared_item(&self, _change: &PreparedChange, _current: &ReadAnswer) -> Option<ItemName> {
+        None
+    }
+
     fn compare(
         &self,
         change: &PreparedChange,
@@ -781,7 +787,7 @@ impl RemoteRead {
             Ok(answer) if safe && safe_answer(&answer, &pin.secret, Some(&previous)) => {
                 Delivery::Confirmed(answer)
             }
-            Ok(_) => Delivery::Withheld(withheld().why),
+            Ok(_) => Delivery::Withheld(withheld().why.into()),
             Err(_) => Delivery::Unconfirmed,
         }
     }
@@ -975,6 +981,7 @@ fn change_preview(call: &PreparedChange) -> impl serde::Serialize + '_ {
     (
         &call.input,
         &call.place,
+        &call.link,
         &call.target,
         &call.action,
         &call.preview,

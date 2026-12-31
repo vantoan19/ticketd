@@ -119,6 +119,11 @@ pub enum TurnEnd {
     ToolDenied {
         detail: String,
     },
+    /// ticketd refused a connector call. The detail follows the agent's name:
+    /// "tried to create an issue in Linear. This agent can only read Linear, …".
+    ConnectorRefused {
+        detail: String,
+    },
     /// The harness could not start the agent's commands, so none ran. A command
     /// that ran and failed is not this: the agent saw its result.
     CommandsUnavailable {
@@ -174,7 +179,7 @@ impl ChatHost {
         Ok(Some(UnattendedConnector(current.connector_work.clone())))
     }
 
-    /// A connector refusal is a tool denial even when a Harness treats a failed
+    /// A connector refusal ends the step even when a Harness treats a failed
     /// ticketd command as an ordinary command result.
     pub fn refuse_unattended_connector(&self, admission: &crate::CallerAdmission, detail: String) {
         let identity = admission.identity();
@@ -297,7 +302,7 @@ impl ChatHost {
                     return Ok(TurnEnd::TakenOver);
                 }
                 if let Some(detail) = connector_denial.borrow().clone() {
-                    return Ok(TurnEnd::ToolDenied { detail });
+                    return Ok(TurnEnd::ConnectorRefused { detail });
                 }
                 let observed = unattended.ending.get();
                 let mut settling_connectors = false;
@@ -320,7 +325,7 @@ impl ChatHost {
                         let work = connector_work.borrow_and_update();
                         if work.active == 0 {
                             if let Some(detail) = connector_denial.borrow().clone() {
-                                return Ok(TurnEnd::ToolDenied { detail });
+                                return Ok(TurnEnd::ConnectorRefused { detail });
                             }
                             return Ok(if work.last_finished.is_some_and(|at| at > deadline) {
                                 TurnEnd::TimeLimitReached

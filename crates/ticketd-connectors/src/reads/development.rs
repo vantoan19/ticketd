@@ -9,8 +9,8 @@ use ticketd_core::connector_calls::{
 };
 
 use super::{
-    ChangeReply, ComparisonSource, DevelopmentChanges, Input, PreparedChange, PreparedRead,
-    ReadAnswer, ReadError, ReadPermit, ReadServer, ReadTool,
+    ChangeReply, ComparisonSource, DevelopmentChanges, Input, ItemName, PreparedChange,
+    PreparedRead, ReadAnswer, ReadError, ReadPermit, ReadServer, ReadTool, named,
 };
 
 #[derive(Debug, Default)]
@@ -94,7 +94,8 @@ impl ReadServer for Development {
                 }
                 Ok(PreparedRead {
                     tool: "read_note".into(),
-                    target: TITLE.into(),
+                    place: NOTE_ID.into(),
+                    target: named(TITLE),
                     input: Input::from_iter([
                         ("id".into(), json!(NOTE_ID)),
                         ("delay_ms".into(), json!(note.delay_ms)),
@@ -111,7 +112,8 @@ impl ReadServer for Development {
                 }
                 Ok(PreparedRead {
                     tool: "search_notes".into(),
-                    target: "notes".into(),
+                    place: query.into(),
+                    target: named(query),
                     input: Input::from_iter([("query".into(), json!(query.to_ascii_lowercase()))]),
                 })
             }
@@ -239,7 +241,8 @@ impl DevelopmentChanges for Development {
                 replacement: update.text,
             }),
             place: NOTE_ID.into(),
-            target: TITLE.into(),
+            link: None,
+            target: named(TITLE),
             input,
         })
     }
@@ -253,9 +256,14 @@ impl DevelopmentChanges for Development {
             .as_str()
             .ok_or_else(|| ReadError::invalid("The synthetic note needs replacement text."))?;
         Ok(vec![ConnectorChangePassage {
+            label: None,
             before: current.text,
             after: after.to_owned(),
         }])
+    }
+
+    fn compared_item(&self, _: &PreparedChange, _: &ReadAnswer) -> Option<ItemName> {
+        ItemName::titled(TITLE)
     }
 
     fn send_once(&self, mut call: PreparedChange) -> Result<ChangeReply, ReadError> {

@@ -12,7 +12,8 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::reads::{
-    ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
+    ComparisonSource, Input, ItemName, PreparedChange, PreparedRead, ReadAnswer, ReadError,
+    ReadTool, named,
     remote::{
         RemoteConnector,
         mcp::{changed, contradictory_change, unexpected},
@@ -36,57 +37,57 @@ struct KnownRead {
 const READS: &[KnownRead] = &[
     KnownRead {
         name: "search_issues",
-        description: "Search for Linear issues",
+        description: "Search issues",
         target: "issues",
     },
     KnownRead {
         name: "list_issues",
-        description: "List Linear issues",
+        description: "List issues",
         target: "issues",
     },
     KnownRead {
         name: ISSUE,
-        description: "Read a Linear issue",
+        description: "Read an issue",
         target: "an issue",
     },
     KnownRead {
         name: "list_comments",
-        description: "Read comments on a Linear issue",
+        description: "Read comments",
         target: "issue comments",
     },
     KnownRead {
         name: "list_projects",
-        description: "Find Linear projects",
+        description: "List projects",
         target: "projects",
     },
     KnownRead {
         name: "get_project",
-        description: "Read a Linear project",
+        description: "Read a project",
         target: "a project",
     },
     KnownRead {
         name: "list_teams",
-        description: "Find Linear teams",
+        description: "List teams",
         target: "teams",
     },
     KnownRead {
         name: "get_team",
-        description: "Read a Linear team",
+        description: "Read a team",
         target: "a team",
     },
     KnownRead {
         name: LIST_ISSUES,
-        description: "List Linear issues",
+        description: "List issues",
         target: "issues",
     },
     KnownRead {
         name: LIST_PROJECTS,
-        description: "Find Linear projects",
+        description: "List projects",
         target: "projects",
     },
     KnownRead {
         name: LIST_TEAMS,
-        description: "Find Linear teams",
+        description: "List teams",
         target: "teams",
     },
 ];
@@ -237,11 +238,21 @@ impl RemoteConnector for LinearTools {
             .iter()
             .find(|entry| entry.name == tool)
             .ok_or_else(changed)?;
-        Ok(PreparedRead {
+        let mut call = PreparedRead {
             tool: tool.name.into(),
+            place: tool.target.into(),
             target: tool.target.into(),
             input,
-        })
+        };
+        if let Some(issue) = issue_reference(&call) {
+            call.target = issue;
+        } else if tool.name == "search_issues"
+            && let Some(query) = call.input.get("query").and_then(Value::as_str)
+            && !query.trim().is_empty()
+        {
+            call.target = named(query);
+        }
+        Ok(call)
     }
 
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
@@ -264,7 +275,7 @@ impl RemoteConnector for LinearTools {
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 (
-                    team.into(),
+                    named(title),
                     team.into(),
                     None,
                     Some(ConnectorApprovalPreview::Page {
@@ -288,7 +299,7 @@ impl RemoteConnector for LinearTools {
                     required(&input, "state")?;
                 }
                 (
-                    id.into(),
+                    issue_name(id),
                     id.into(),
                     Some(ComparisonSource {
                         snapshot_fields: Vec::new(),
@@ -303,7 +314,7 @@ impl RemoteConnector for LinearTools {
                 let issue = issue_id(&input, "issueId")?;
                 let body = required(&input, "body")?;
                 (
-                    issue.into(),
+                    issue_name(issue),
                     issue.into(),
                     None,
                     Some(ConnectorApprovalPreview::Comment {
@@ -314,12 +325,32 @@ impl RemoteConnector for LinearTools {
             _ => return Err(changed()),
         };
         Ok(PreparedChange {
-            action: tool.description.into(),
+            action: match tool.name {
+                LINEAR_CREATE_ISSUE => "create an issue",
+                COMMENT => "comment on an issue",
+                _ => "change an issue",
+            }
+            .into(),
             comparison,
             preview,
             place,
+            link: None,
             target,
             input,
+        })
+    }
+
+    fn compared_item(&self, _: &PreparedChange, current: &ReadAnswer) -> Option<ItemName> {
+        let observations: Vec<Value> = serde_json::from_str(&current.text).ok()?;
+        let issue = observations.first()?;
+        Some(ItemName {
+            // A request can name the issue by its UUID.
+            target: issue
+                .get("identifier")
+                .and_then(Value::as_str)
+                .filter(|id| reference(id))
+                .map(str::to_owned),
+            ..ItemName::keyed(issue.get("title")?.as_str()?)?
         })
     }
 
@@ -506,6 +537,14 @@ fn comparison_passages(
             Some(
                 before
                     .map(|before| ConnectorChangePassage {
+                        label: Some(
+                            match field {
+                                "title" => "Title",
+                                "description" => "Description",
+                                _ => "Status",
+                            }
+                            .into(),
+                        ),
                         before: before.into(),
                         after: after.into(),
                     })
@@ -616,6 +655,10 @@ fn issue_reference(call: &PreparedRead) -> Option<String> {
             id.into()
         }
     })
+}
+
+fn issue_name(id: &str) -> String {
+    if reference(id) { id } else { "an issue" }.into()
 }
 
 fn reference(id: &str) -> bool {

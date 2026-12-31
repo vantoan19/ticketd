@@ -12,7 +12,8 @@ use uuid::Uuid;
 
 use super::Notion;
 use crate::reads::{
-    ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
+    ComparisonSource, Input, ItemName, PreparedChange, PreparedRead, ReadAnswer, ReadError,
+    ReadTool, Reason, heading_above, named,
     remote::{ChangePoll, RemoteConnector},
 };
 
@@ -23,9 +24,9 @@ const COMMENTS: &str = "notion-get-comments";
 const CREATE: &str = "notion-create-pages";
 const UPDATE: &str = "notion-update-page";
 const COMMENT: &str = "notion-create-comment";
-const CREATE_ACTION: &str = "Create a page";
-const UPDATE_ACTION: &str = "Change page passages";
-const COMMENT_ACTION: &str = "Add a comment";
+const CREATE_ACTION: &str = "create a page";
+const UPDATE_ACTION: &str = "change a page";
+const COMMENT_ACTION: &str = "comment on a page";
 const MAX_PASSAGES: usize = 32;
 
 impl RemoteConnector for Notion {
@@ -143,26 +144,29 @@ impl RemoteConnector for Notion {
         match tool {
             SEARCH => {
                 only(&input, &["query"])?;
+                let query = required(&input, "query")?;
                 Ok(PreparedRead {
                     tool: SEARCH.into(),
-                    target: "Notion pages".into(),
+                    place: query.into(),
+                    target: named(query),
                     input: object(json!({
-                        "query": required(&input, "query")?,
+                        "query": query,
                         "query_type": "internal"
                     })),
                 })
             }
             FETCH | COMMENTS => {
-                let (tool, field) = if tool == FETCH {
-                    (FETCH, "id")
+                let (tool, field, target) = if tool == FETCH {
+                    (FETCH, "id", "a page")
                 } else {
-                    (COMMENTS, "page_id")
+                    (COMMENTS, "page_id", "comments on a page")
                 };
                 only(&input, &[field])?;
                 let id = required_page(&input, field)?;
                 Ok(PreparedRead {
                     tool: tool.into(),
-                    target: page_link(id),
+                    place: page_link(id),
+                    target: target.into(),
                     input: object(json!({(field): id})),
                 })
             }
@@ -201,6 +205,11 @@ impl RemoteConnector for Notion {
             COMMENT => comment(input),
             _ => Err(unknown_tool()),
         }
+    }
+
+    fn compared_item(&self, _: &PreparedChange, current: &ReadAnswer) -> Option<ItemName> {
+        let page: Value = serde_json::from_str(&current.text).ok()?;
+        ItemName::titled(page.get("title")?.as_str()?)
     }
 
     fn compare(
@@ -247,6 +256,7 @@ impl RemoteConnector for Notion {
                 let start = one_whole_passage(markdown, before).ok_or_else(comparison_missing)?;
                 affected.push(start..start + before.len());
                 Ok(ConnectorChangePassage {
+                    label: heading_above(markdown, start),
                     before: before.into(),
                     after: after.into(),
                 })
@@ -402,7 +412,7 @@ impl RemoteConnector for Notion {
             }
             COMMENT_ACTION => {
                 let id = comment_id(body).ok_or_else(uncertain)?;
-                let link = call.target.clone();
+                let link = call.place.clone();
                 Ok(answer(
                     json!({"comment_id":id,"url":link}),
                     Some(link),
@@ -420,8 +430,8 @@ impl RemoteConnector for Notion {
             return None;
         }
         let why = error.get("retry_after_seconds").and_then(Value::as_u64).map_or_else(
-            || "Notion's shared hourly database query allowance has been used. Notion did not provide a reset time.".into(),
-            |seconds| format!("Notion's shared hourly database query allowance has been used. Try again in {seconds} seconds.").into(),
+            || "Your Notion workspace has used up its shared database searches for this hour. Notion didn’t say when it will reset.".into(),
+            |seconds| Reason::wait("Your Notion workspace has used up its shared database searches for this hour.", seconds),
         );
         Some(ReadError {
             code: "notion_database_limit",
@@ -675,7 +685,8 @@ fn database(input: Input) -> Result<PreparedRead, ReadError> {
     let id = scoped_id(raw.trim(), scheme).ok_or_else(invalid_database)?;
     Ok(PreparedRead {
         tool: DATABASE.into(),
-        target: format!("Notion database ({mode})"),
+        place: format!("{scheme}://{id}"),
+        target: "a database".into(),
         input: object(json!({"mode":mode, (field):format!("{scheme}://{id}")})),
     })
 }
@@ -696,15 +707,17 @@ fn create(input: Input) -> Result<PreparedChange, ReadError> {
     let data_source = optional(&input, "data_source")?;
     let title_property = optional(&input, "title_property")?;
     let mut properties = Input::new();
-    let (place, mut wire) = match (optional(&input, "parent_page")?, data_source) {
+    let (place, link, mut wire) = match (optional(&input, "parent_page")?, data_source) {
         (None, None) => (
             "Private in Notion".into(),
+            None,
             object(json!({"creation_mode":"draft"})),
         ),
         (Some(page), None) => {
             let id = page_uuid(page.trim()).ok_or_else(invalid_page)?;
             (
                 format!("Under Notion page {}", page_link(id)),
+                Some(page_link(id)),
                 object(json!({"parent":{"page_id":id}})),
             )
         }
@@ -714,6 +727,7 @@ fn create(input: Input) -> Result<PreparedChange, ReadError> {
             })?;
             (
                 format!("In Notion data source {id}"),
+                None,
                 object(json!({"parent":{"data_source_id":id}})),
             )
         }
@@ -744,8 +758,9 @@ fn create(input: Input) -> Result<PreparedChange, ReadError> {
             title: title.into(),
             markdown: markdown.into(),
         }),
-        place: place.clone(),
-        target: place,
+        place,
+        link,
+        target: named(title),
         input: wire,
     })
 }
@@ -788,7 +803,7 @@ fn update(input: Input) -> Result<PreparedChange, ReadError> {
         }
     }
 
-    let target = page_link(id);
+    let place = page_link(id);
     let updates: Vec<_> = passages
         .into_iter()
         .map(|(old, new)| json!({"old_str":old,"new_str":new}))
@@ -803,8 +818,9 @@ fn update(input: Input) -> Result<PreparedChange, ReadError> {
             input: object(json!({"id":id})),
         }),
         preview: None,
-        place: target.clone(),
-        target,
+        link: Some(place.clone()),
+        place,
+        target: "a page".into(),
         input: object(json!({
             "page_id":id,
             "command":"update_content",
@@ -835,15 +851,16 @@ fn comment(input: Input) -> Result<PreparedChange, ReadError> {
     only(&input, &["page_id", "markdown"])?;
     let id = required_page(&input, "page_id")?;
     let markdown = required(&input, "markdown")?;
-    let target = page_link(id);
+    let place = page_link(id);
     Ok(PreparedChange {
         action: COMMENT_ACTION.into(),
         comparison: None,
         preview: Some(ConnectorApprovalPreview::Comment {
             markdown: markdown.into(),
         }),
-        place: target.clone(),
-        target,
+        link: Some(place.clone()),
+        place,
+        target: "a page".into(),
         input: object(json!({"page_id":id,"markdown":markdown})),
     })
 }
@@ -1004,7 +1021,7 @@ fn project_page(call: &PreparedRead, body: &Value) -> Result<ReadAnswer, ReadErr
     }
     let id = returned_page(body, "url").ok_or_else(unexpected_read)?;
     let link = page_link(id);
-    if link != call.target {
+    if link != call.place {
         return Err(unexpected_read());
     }
     let markdown = body
@@ -1022,7 +1039,7 @@ fn project_page(call: &PreparedRead, body: &Value) -> Result<ReadAnswer, ReadErr
     Ok(answer(
         json!({"title": title, "url": link, "markdown":markdown, "truncated":truncated}),
         Some(link),
-        Some(title.into()),
+        (!title.trim().is_empty()).then(|| named(title)),
     ))
 }
 
@@ -1069,7 +1086,7 @@ fn project_comments(call: &PreparedRead, body: &Value) -> Result<ReadAnswer, Rea
                 .collect()
         })
         .collect::<Result<_, _>>()?;
-    let link = call.target.clone();
+    let link = call.place.clone();
     Ok(answer(
         json!({"comments":comments, "url":link}),
         Some(link),

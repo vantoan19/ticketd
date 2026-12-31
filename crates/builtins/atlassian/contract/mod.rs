@@ -21,6 +21,8 @@ impl PluginConnector {
             status,
             account: account.map(Account::display),
             last_used_at: None,
+            signed_in_at: None,
+            sign_in_ended_at: None,
         }
     }
 }

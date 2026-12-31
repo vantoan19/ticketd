@@ -322,6 +322,92 @@ fn reports_ignored_content_and_rejects_commands_or_working_directories_outside_t
     }
 }
 
+fn set_manifest_field(folder: &Path, field: &str, value: serde_json::Value) {
+    let file = folder.join("plugin.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    manifest[field] = value;
+    fs::write(&file, manifest.to_string()).unwrap();
+}
+
+#[test]
+fn the_description_comes_from_the_manifest_and_a_blank_one_is_none() {
+    let folder = folder("sample", r#""ok":{"type":"stdio","command":"node"}"#);
+    let registry = ExtensionRegistry::new(folder.path().join("extensions"));
+    assert_eq!(read(folder.path(), &registry).unwrap().description, None);
+    for (written, expected) in [
+        ("  Keeps issues in step.  ", Some("Keeps issues in step.")),
+        ("   ", None),
+        ("", None),
+    ] {
+        set_manifest_field(folder.path(), "description", written.into());
+        assert_eq!(
+            read(folder.path(), &registry)
+                .unwrap()
+                .description
+                .as_deref(),
+            expected,
+            "{written:?}"
+        );
+    }
+}
+
+#[test]
+fn a_description_stands_for_a_service_that_comes_alone_and_not_for_one_of_several() {
+    let alone = folder("sample", r#""ok":{"type":"stdio","command":"node"}"#);
+    let registry = ExtensionRegistry::new(alone.path().join("extensions"));
+    assert_eq!(
+        read(alone.path(), &registry).unwrap().service_description(),
+        "From sample"
+    );
+    set_manifest_field(alone.path(), "description", "Keeps issues in step.".into());
+    assert_eq!(
+        read(alone.path(), &registry).unwrap().service_description(),
+        "Keeps issues in step."
+    );
+
+    let several = folder(
+        "sample",
+        r#""first":{"type":"stdio","command":"node"},"second":{"type":"stdio","command":"node"}"#,
+    );
+    set_manifest_field(
+        several.path(),
+        "description",
+        "Keeps issues in step.".into(),
+    );
+    let registry = ExtensionRegistry::new(several.path().join("extensions"));
+    let report = read(several.path(), &registry).unwrap();
+    assert_eq!(report.servers.len(), 2);
+    assert_eq!(report.service_description(), "From sample");
+}
+
+#[test]
+fn each_skipped_skill_is_named_and_an_empty_skills_folder_is_skipped_as_a_whole() {
+    let folder = folder("sample", r#""ok":{"type":"stdio","command":"node"}"#);
+    let path = folder.path();
+    let registry = ExtensionRegistry::new(path.join("extensions"));
+    fs::create_dir_all(path.join("skills/review")).unwrap();
+    fs::write(path.join("skills/review/SKILL.md"), "review").unwrap();
+    fs::create_dir(path.join("skills/triage")).unwrap();
+    fs::write(path.join("skills/README.md"), "not a skill").unwrap();
+    let mut warnings = read(path, &registry).unwrap().warnings;
+    warnings.sort();
+    assert_eq!(
+        warnings,
+        [
+            r#"Skipped skill "review". ticketd does not use it."#,
+            r#"Skipped skill "triage". ticketd does not use it."#,
+        ]
+    );
+
+    fs::remove_dir_all(path.join("skills")).unwrap();
+    fs::create_dir(path.join("skills")).unwrap();
+    assert_eq!(
+        read(path, &registry).unwrap().warnings,
+        [r#"Skipped "skills". ticketd does not use it."#]
+    );
+}
+
 #[test]
 fn protects_builtin_and_registered_names_and_only_offers_valid_ticket_ids() {
     let dir = tempfile::tempdir().unwrap();
@@ -794,6 +880,41 @@ fn editing_an_installed_bundle_pauses_its_program_until_a_new_review() {
 }
 
 #[test]
+fn a_plugin_stopped_for_changed_files_says_when_the_change_was_first_seen() {
+    let device = tempfile::tempdir().unwrap();
+    let workspace = approval_workspace(device.path());
+    let plugins = ExtensionRegistry::new(device.path().join("extensions")).plugins();
+    let source = folder("acme.docs", r#""local":{"type":"stdio","command":"./run"}"#);
+    fs::write(source.path().join("run"), "approved").unwrap();
+    let download = device.path().join("docs.zip");
+    super::bundle::pack(source.path(), &download).unwrap();
+    let (prepared, _) = plugins.prepare_import(&download).unwrap();
+    let approved = plugins.add(prepared, &workspace).unwrap();
+    assert!(approved.changed_at.is_none());
+    assert!(plugins.look().unwrap()[0].changed_at.is_none());
+
+    let before = chrono::Utc::now() - chrono::TimeDelta::seconds(5);
+    fs::write(approved.installed.join("run"), "tampered").unwrap();
+    let stopped = plugins.look().unwrap().pop().unwrap();
+    assert!(stopped.changes_pending);
+    let seen = stopped.changed_at.unwrap();
+    let seen_at = chrono::DateTime::parse_from_rfc3339(&seen).unwrap();
+    assert!(seen_at >= before && seen_at <= chrono::Utc::now() + chrono::TimeDelta::seconds(5));
+
+    // Looking again, or putting the files back, does not move the first sighting.
+    fs::write(approved.installed.join("run"), "approved").unwrap();
+    let restored = plugins.look().unwrap().pop().unwrap();
+    assert!(restored.changes_pending);
+    assert_eq!(restored.changed_at.as_deref(), Some(seen.as_str()));
+
+    fs::write(approved.installed.join("run"), "tampered again").unwrap();
+    let (replacement, _) = plugins.prepare_import(&download).unwrap();
+    let reviewed = plugins.add(replacement, &workspace).unwrap();
+    assert!(!reviewed.changes_pending);
+    assert!(reviewed.changed_at.is_none());
+}
+
+#[test]
 fn only_an_approved_copy_can_supply_an_online_connector() {
     let folder = folder(
         "acme.docs",
@@ -1056,6 +1177,10 @@ while IFS= read -r request; do
         tools/call)
             case "$MODE" in
                 crash) exit 1;;
+                crash-loud)
+                    printf 'starting up\n' >&2
+                    printf 'Cannot open %s\n' "$TEST_KEY" >&2
+                    exit 1;;
                 hang) continue;;
                 hold)
                     while [ ! -f "$PLUGIN_DATA/release-call" ]; do /bin/sleep 0.02; done
@@ -1573,6 +1698,110 @@ fi
             Ok(Answer::Result(_))
         ));
         fixture.registry.end_all().await;
+    }
+
+    #[tokio::test]
+    async fn a_paused_program_shows_its_last_line_without_secrets_until_try_again() {
+        const KEY: &str = "planted-key-384";
+        let fixture = Fixture::new();
+        let said = |purpose| {
+            fixture
+                .registry
+                .program_last_message("local.program", "server", purpose)
+        };
+        for crashes in 1..=5 {
+            let program = fixture
+                .start(Purpose::Tools, "crash-loud", KEY)
+                .await
+                .unwrap();
+            assert!(matches!(
+                program
+                    .call("first", Map::new(), Duration::from_secs(2))
+                    .await,
+                Err(Fault::NoAnswer)
+            ));
+            if crashes < 5 {
+                assert_eq!(said(Purpose::Tools), None, "still running after {crashes}");
+            }
+        }
+        assert!(matches!(
+            fixture.start(Purpose::Tools, "crash-loud", KEY).await,
+            Err(StartError::Crashed)
+        ));
+        assert!(
+            fixture
+                .registry
+                .program_stopped("local.program", "server", Purpose::Tools)
+        );
+        let message = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(message) = said(Purpose::Tools) {
+                    break message;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(message, "Cannot open [redacted]");
+        assert_eq!(said(Purpose::Tickets), None);
+
+        fixture
+            .registry
+            .end("local.program", "server", Purpose::Tools)
+            .await;
+        assert!(
+            !fixture
+                .registry
+                .program_stopped("local.program", "server", Purpose::Tools)
+        );
+        assert_eq!(said(Purpose::Tools), None);
+        fixture.registry.end_all().await;
+    }
+
+    async fn start_declared(entry: &str) -> Result<crate::plugins::Program, StartError> {
+        let origin = folder("local.declared", entry);
+        let root = tempfile::tempdir().unwrap();
+        let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
+        let approved = registry
+            .add(
+                registry.prepare(origin.path()).unwrap(),
+                &approval_workspace(root.path()),
+            )
+            .unwrap();
+        let none = BTreeMap::new();
+        let started = registry
+            .program(
+                "local.declared",
+                "server",
+                &approved.revision,
+                Purpose::Tools,
+                Given {
+                    settings: &none,
+                    secrets: &none,
+                },
+            )
+            .await;
+        registry.end_all().await;
+        started
+    }
+
+    #[tokio::test]
+    async fn a_command_that_is_not_on_this_computer_is_not_found_and_any_other_failure_is_not_started()
+     {
+        assert!(matches!(
+            start_declared(r#""server":{"type":"stdio","command":"ticketd-test-no-such-program"}"#)
+                .await,
+            Err(StartError::CommandNotFound(_))
+        ));
+        // The command exists. Its working folder does not.
+        assert!(matches!(
+            start_declared(
+                r#""server":{"type":"stdio","command":"sh","cwd":"${PLUGIN_DATA}/missing"}"#
+            )
+            .await,
+            Err(StartError::NotStarted(_))
+        ));
     }
 
     #[tokio::test]

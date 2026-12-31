@@ -52,6 +52,7 @@ pub struct RecentConnectorCall {
     pub chat_id: String,
     pub chat_title: String,
     pub archived: bool,
+    pub harness: String,
     pub summary: ConnectorCallSummary,
 }
 
@@ -129,7 +130,8 @@ impl Workspace {
     ) -> Result<Vec<RecentConnectorCall>, Error> {
         let mut query = self.connection.prepare_cached(&format!(
             "SELECT {SUMMARY}, calls.id, calls.tool, calls.started_at,
-                chat.id, coalesce(chat.title, 'Untitled Chat'), chat.archived, calls.kind
+                chat.id, coalesce(chat.title, 'Untitled Chat'), chat.archived, calls.kind,
+                chat.harness
              FROM connector_calls AS calls {APPROVAL}
              JOIN chats AS chat ON chat.id = calls.chat_id
              WHERE calls.connector = ?1 AND calls.ended_at IS NOT NULL AND NOT chat.trashed
@@ -152,6 +154,7 @@ impl Workspace {
                     chat_id: row.get(9)?,
                     chat_title: row.get(10)?,
                     archived: row.get(11)?,
+                    harness: row.get(13)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)

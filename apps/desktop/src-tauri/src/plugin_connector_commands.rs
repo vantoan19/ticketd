@@ -36,7 +36,7 @@ use crate::{
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(crate) enum ConnectorView {
-    BuiltIn(PluginConnector),
+    BuiltIn(Box<PluginConnector>),
     Folder(Box<FolderConnectorStatus>),
 }
 
@@ -77,7 +77,7 @@ fn list_plugin_connectors(
             } else {
                 Vec::new()
             },
-            connector: ConnectorView::BuiltIn(connector),
+            connector: ConnectorView::BuiltIn(Box::new(connector)),
         })
         .collect();
     connectors.extend(
@@ -426,7 +426,7 @@ fn disconnect_plugin_connector(
     let (connector, revoke) =
         open_workspace()?.disconnect_plugin_connector_with_grant(connector_id)?;
     revoke_browser_grant(revoke);
-    Ok(ConnectorView::BuiltIn(connector))
+    Ok(ConnectorView::BuiltIn(Box::new(connector)))
 }
 
 fn revoke_browser_grant(revoke: Option<BrowserRevocation>) {
@@ -701,7 +701,7 @@ async fn finish_plugin_connector_browser(
             CheckedBrowserConnection::BuiltIn(checked) => {
                 let connector = open_workspace()?
                     .complete_plugin_connector_sign_in_if(*checked, || operation.begin_commit())?;
-                Ok(ConnectorView::BuiltIn(connector))
+                Ok(ConnectorView::BuiltIn(Box::new(connector)))
             }
             CheckedBrowserConnection::Hosted {
                 checked,

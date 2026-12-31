@@ -501,7 +501,7 @@ async fn invited_agents_and_advisers_can_only_use_current_reviewed_reads() {
     assert_eq!(
         fixture.tools().await,
         json!([{
-            "connector": "linear", "tool": "get_issue", "description": "Read a Linear issue", "input": shape().input,
+            "connector": "linear", "tool": "get_issue", "description": "Read an issue", "input": shape().input,
         }])
     );
     let read = fixture.call().await;
@@ -745,13 +745,18 @@ async fn the_step_has_rate_limit_timing_and_never_saves_an_echoed_credential() {
     let read = fixture.call().await;
     assert_eq!(read.state, CallState::NotMade);
     assert!(read.why.unwrap().contains("Try again in 18 seconds"));
-    assert!(
-        fixture.steps()[0]
-            .why
-            .as_deref()
-            .unwrap()
-            .contains("Try again in 18 seconds")
+    // The Step keeps a time, so a saved Chat stays true when it is read later.
+    let step = fixture.steps().remove(0);
+    assert_eq!(
+        step.why.as_deref(),
+        Some("The service’s rate limit was reached.")
     );
+    let retry_at = chrono::DateTime::parse_from_rfc3339(
+        step.limit.as_ref().unwrap().retry_at.as_deref().unwrap(),
+    )
+    .unwrap();
+    let window = chrono::TimeDelta::seconds(20);
+    assert!(retry_at > chrono::Utc::now() && retry_at < chrono::Utc::now() + window);
     fixture.service.mode.store(ECHO, Ordering::SeqCst);
     let read = fixture.call().await;
     assert_eq!(read.state, CallState::NotMade);
@@ -1373,6 +1378,7 @@ impl RemoteConnector for RemoteFixture {
             comparison: None,
             preview: None,
             place: input["page_id"].as_str().unwrap().into(),
+            link: None,
             target: "a page".into(),
             input,
         })
@@ -2431,7 +2437,7 @@ async fn valid_built_in_page_changes_send_the_provider_arguments() {
                 })
                 .unwrap()
                 .unwrap();
-            assert_eq!(receipt.summary.target, "Private in Notion");
+            assert_eq!(receipt.summary.target, "“Plan”");
             let approved = receipt.approved_input.unwrap();
             assert_eq!(approved.place, "Private in Notion");
             assert!(matches!(

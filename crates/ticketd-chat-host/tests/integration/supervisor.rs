@@ -3222,14 +3222,14 @@ async fn a_connector_refusal_ends_a_claude_or_codex_automation_without_asking() 
                 },
             )
             .unwrap();
-        let detail = "Linear · read issue. The sign-in ended.";
+        let detail = "tried to read an issue in Linear. The sign-in ended.";
         fixture
             .host
             .refuse_unattended_connector(&caller, detail.into());
         settle(&fixture.host).await;
         assert_eq!(
             run.await.unwrap().unwrap(),
-            TurnEnd::ToolDenied {
+            TurnEnd::ConnectorRefused {
                 detail: detail.into()
             }
         );

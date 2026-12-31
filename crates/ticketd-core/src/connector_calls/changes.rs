@@ -136,6 +136,9 @@ pub(super) const LATER_NOTES_MIGRATION: Migration = Migration {
 /// An affected value in an edit, read from the same target that will be changed.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ConnectorChangePassage {
+    /// The field, or the heading above a passage of a page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub before: String,
     pub after: String,
 }
@@ -151,7 +154,13 @@ pub struct ConnectorApproval {
     /// Display name from the reviewed inventory, when ticketd defines one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_label: Option<String>,
+    /// The signed-in account the call uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// The exact item or destination. `place_title` only helps to recognize it.
     pub place: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place_title: Option<String>,
     pub before: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<ConnectorApprovalPreview>,
@@ -360,7 +369,7 @@ impl Workspace {
             } else if choice == ToolChoice::Block {
                 Some("This tool is blocked in Settings → Plugins.")
             } else if automation && !automation_allowed(db, call, &call.review)? {
-                Some("This tool is not allowed for this Automation agent on this computer.")
+                Some(AUTOMATION_TOOL_BLOCKED)
             } else if automation && prior_uncertain.is_some() {
                 Some(AUTOMATION_UNCERTAIN)
             } else {
@@ -380,6 +389,48 @@ impl Workspace {
             }
             let choice = if automation { ToolChoice::Allow } else { choice };
             Ok(ChangeStart::Opened { prior_uncertain, choice })
+        })
+    }
+
+    /// The title an earlier read in this Chat gave the item behind a link.
+    pub fn connector_item_title(
+        &self,
+        chat_id: &str,
+        connector: &str,
+        link: &str,
+    ) -> Result<Option<String>, Error> {
+        let target: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT target FROM connector_calls
+                 WHERE chat_id = ?1 AND connector = ?2 AND link = ?3 AND kind = 'read'
+                   AND state = 'made' AND target LIKE '“%”'
+                 ORDER BY rowid DESC LIMIT 1",
+                params![chat_id, connector, link],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(target.and_then(|target| {
+            let title = target.strip_prefix('“')?.strip_suffix('”')?;
+            Some(title.to_owned())
+        }))
+    }
+
+    /// Say what an open change affects, once a fresh read has named it.
+    pub fn name_connector_change(
+        &mut self,
+        owner: &ChangeOwner,
+        id: Uuid,
+        target: &str,
+    ) -> Result<(), Error> {
+        self.chat_write(|db| {
+            ensure_generation(db, owner)?;
+            db.execute(
+                "UPDATE connector_calls SET target = ?3
+                 WHERE id = ?1 AND chat_id = ?2 AND state = 'waiting' AND kind <> 'read'",
+                params![id.to_string(), owner.chat_id, target],
+            )?;
+            Ok(())
         })
     }
 
@@ -691,6 +742,9 @@ fn ensure_generation(db: &Connection, owner: &ChangeOwner) -> Result<(), Error> 
     Ok(())
 }
 
+/// Why an Automation agent's call stopped at its own connector choices.
+pub const AUTOMATION_TOOL_BLOCKED: &str =
+    "This tool is not allowed for this Automation agent on this computer.";
 const AUTOMATION_UNCERTAIN: &str =
     "An earlier change at this place was not confirmed. This Automation cannot change it again.";
 
@@ -1074,6 +1128,7 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
         target,
         why: end.why.as_ref().map(ToString::to_string),
         recovery: end.recovery,
+        limit: None,
     };
     crate::chats::observe(
         db,

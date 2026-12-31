@@ -448,7 +448,7 @@ fn plugin_wire_fixtures() -> Result<serde_json::Value, serde_json::Error> {
     use plugin_connector_commands::{ConnectorDirectoryEntry, ConnectorView};
 
     let built_in = ConnectorDirectoryEntry {
-        connector: ConnectorView::BuiltIn(PluginConnector {
+        connector: ConnectorView::BuiltIn(Box::new(PluginConnector {
             id: PluginConnectorId::Linear,
             name: "Linear",
             description: "Project work",
@@ -461,7 +461,9 @@ fn plugin_wire_fixtures() -> Result<serde_json::Value, serde_json::Error> {
             status: PluginConnectorStatus::Disconnected,
             account: None,
             last_used_at: None,
-        }),
+            signed_in_at: None,
+            sign_in_ended_at: None,
+        })),
         linear_sources: vec![LinearSourceChoice {
             id: "linear-source".into(),
             name: "Linear team".into(),
@@ -491,6 +493,7 @@ fn plugin_wire_fixtures() -> Result<serde_json::Value, serde_json::Error> {
                     downloads_code: false,
                 }),
                 program_stopped: false,
+                program_last_message: None,
                 refresh_pending: false,
                 binding_revision: None,
                 plugin_changes_pending: false,
@@ -498,6 +501,8 @@ fn plugin_wire_fixtures() -> Result<serde_json::Value, serde_json::Error> {
                 status: PluginConnectorStatus::Connected,
                 account: None,
                 last_used_at: None,
+                signed_in_at: None,
+                sign_in_ended_at: None,
             }),
         )),
         linear_sources: Vec::new(),

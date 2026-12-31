@@ -76,6 +76,7 @@ impl DevelopmentChanges for Service {
             comparison: None,
             preview: None,
             place: input["id"].as_str().unwrap().to_ascii_lowercase(),
+            link: None,
             target: "Fixture note".into(),
             input,
         })
@@ -1081,6 +1082,7 @@ async fn a_change_shows_the_live_passage_and_refuses_to_overwrite_a_new_edit() {
         approval.preview,
         Some(ConnectorApprovalPreview::Comparison {
             passages: vec![ConnectorChangePassage {
+                label: None,
                 before: "Current launch plan".into(),
                 after: "Approved replacement".into(),
             }],
@@ -1487,6 +1489,8 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         service: "Development Connector".into(),
         action: "update a note".into(),
         tool_label: None,
+        account: None,
+        place_title: None,
         place: sending.place.clone(),
         before: None,
         preview: None,
@@ -2008,6 +2012,8 @@ fn approving_an_earlier_uncertain_result_does_not_cover_a_newer_one() {
         service: "Development Connector".into(),
         action: "change the note".into(),
         tool_label: None,
+        account: None,
+        place_title: None,
         place: waiting.place.clone(),
         before: None,
         preview: None,
@@ -2137,6 +2143,175 @@ async fn receipt_and_recent_activity_reopen_from_saved_calls() {
 }
 
 #[tokio::test]
+async fn recent_activity_says_which_chat_app_made_the_call() {
+    let fixture = Fixture::new();
+    let made = page(
+        fixture
+            .broker()
+            .answers(
+                fixture.caller(&fixture.chat),
+                request(DEVELOPMENT_CONNECTOR, "one", "a note", false),
+            )
+            .await,
+    );
+    assert_eq!(made.state, CallState::Made);
+    let recent = fixture
+        .workspace()
+        .recent_connector_calls(DEVELOPMENT_CONNECTOR)
+        .unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].harness, "codex");
+}
+
+fn save_read(fixture: &Fixture, workspace: &mut Workspace, target: &str, link: &str) {
+    use ticketd_core::connector_calls::{CallStep, FinishedRead};
+
+    let turn_id = workspace
+        .chat(&fixture.chat)
+        .unwrap()
+        .active_turn
+        .unwrap()
+        .id;
+    workspace
+        .finish_connector_read(FinishedRead {
+            id: Uuid::new_v4(),
+            chat_id: fixture.chat.clone(),
+            turn_id,
+            generation: fixture.owner(&fixture.chat).generation,
+            participant_id: None,
+            run_id: None,
+            agent_id: None,
+            advice_lead_chat_id: None,
+            link: Some(link.into()),
+            state: CallState::Made,
+            started_at: "2026-01-01T00:00:00.000Z".into(),
+            step: CallStep {
+                blocked: false,
+                connector: DEVELOPMENT_CONNECTOR.into(),
+                tool: "read_note".into(),
+                target: target.into(),
+                why: None,
+                recovery: None,
+                limit: None,
+            },
+        })
+        .unwrap();
+}
+
+#[test]
+fn an_earlier_read_in_the_chat_gives_the_title_behind_a_link() {
+    let fixture = Fixture::new();
+    let mut workspace = fixture.workspace();
+    let title = |workspace: &Workspace, chat: &str, link: &str| {
+        workspace
+            .connector_item_title(chat, DEVELOPMENT_CONNECTOR, link)
+            .unwrap()
+    };
+    assert_eq!(
+        title(&workspace, &fixture.chat, "https://note.test/1"),
+        None
+    );
+
+    save_read(
+        &fixture,
+        &mut workspace,
+        "“Launch plan”",
+        "https://note.test/1",
+    );
+    save_read(&fixture, &mut workspace, "a page", "https://note.test/2");
+    assert_eq!(
+        title(&workspace, &fixture.chat, "https://note.test/1").as_deref(),
+        Some("Launch plan")
+    );
+    // A read that never named its item has no title to offer.
+    assert_eq!(
+        title(&workspace, &fixture.chat, "https://note.test/2"),
+        None
+    );
+    assert_eq!(
+        title(&workspace, "another-chat", "https://note.test/1"),
+        None
+    );
+
+    save_read(
+        &fixture,
+        &mut workspace,
+        "“Launch plan, revised”",
+        "https://note.test/1",
+    );
+    assert_eq!(
+        title(&workspace, &fixture.chat, "https://note.test/1").as_deref(),
+        Some("Launch plan, revised")
+    );
+}
+
+#[test]
+fn a_waiting_change_can_be_named_once_a_fresh_read_has_named_its_item() {
+    let fixture = Fixture::new();
+    let review = fixture
+        .broker()
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.key.tool == "update_note")
+        .unwrap()
+        .key;
+    let mut workspace = fixture.workspace();
+    let turn = workspace
+        .chat(&fixture.chat)
+        .unwrap()
+        .active_turn
+        .unwrap()
+        .id;
+    let owner = fixture.owner(&fixture.chat);
+    let change = |target: &str| NewChange {
+        id: Uuid::new_v4(),
+        owner: owner.clone(),
+        turn_id: turn.clone(),
+        participant_id: None,
+        agent_id: None,
+        advice_lead_chat_id: None,
+        connector: DEVELOPMENT_CONNECTOR.into(),
+        tool: "update_note".into(),
+        review: review.clone(),
+        fingerprint: [if target == "a note" { 6 } else { 8 }; 32],
+        place: format!("place of {target}"),
+        target: target.into(),
+        again: true,
+    };
+    let (waiting, ended) = (change("an issue"), change("a note"));
+    for call in [&waiting, &ended] {
+        workspace
+            .open_connector_change(call, false, || true)
+            .unwrap();
+    }
+    workspace
+        .finish_connector_change(ended.id, &owner, ChangeEnd::Made { link: None })
+        .unwrap();
+
+    workspace
+        .name_connector_change(&owner, waiting.id, "MOR-121 to Done")
+        .unwrap();
+    // An answer that already came keeps the words it was given.
+    workspace
+        .name_connector_change(&owner, ended.id, "MOR-121 to Done")
+        .unwrap();
+    workspace
+        .finish_connector_change(waiting.id, &owner, ChangeEnd::Made { link: None })
+        .unwrap();
+    let target = |id| {
+        workspace
+            .connector_change_receipt(&fixture.chat, &turn, id)
+            .unwrap()
+            .unwrap()
+            .summary
+            .target
+    };
+    assert_eq!(target(waiting.id), "MOR-121 to Done");
+    assert_eq!(target(ended.id), "a note");
+}
+
+#[tokio::test]
 async fn automation_changes_use_only_the_step_agents_choices_and_review_reruns() {
     use ticketd_core::{
         AgentHarness, AutomationAgentSettings, AutomationDefinition, AutomationRunAgain, RunAction,
@@ -2236,6 +2411,14 @@ async fn automation_changes_use_only_the_step_agents_choices_and_review_reruns()
             CallState::Blocked
         );
         assert_eq!(fixture.sends(), 0);
+        let told = refusals.lock().unwrap().clone();
+        for reason in [
+            "This agent can’t use Development Connector on this computer, so nothing was sent.",
+            "This agent can only read Development Connector, so nothing was sent.",
+        ] {
+            let sentence = format!("tried to update a note in Development Connector. {reason}");
+            assert!(told.contains(&sentence), "{told:?}");
+        }
         workspace
             .allow_automation_connector_tool_here(&agent.id, &tool.key)
             .unwrap();

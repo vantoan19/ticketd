@@ -486,6 +486,8 @@ impl Workspace {
             service: preview.provider_name,
             action: format!("publish {} as an issue", preview.reference),
             tool_label: None,
+            account: None,
+            place_title: None,
             place: target,
             before: None,
             preview: Some(ConnectorApprovalPreview::Page {

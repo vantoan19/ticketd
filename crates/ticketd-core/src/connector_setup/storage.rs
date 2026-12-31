@@ -11,6 +11,25 @@ pub(super) fn read(db: &Connection, id: &ConnectorId) -> Result<Snapshot, Error>
     read_saved(db, id.as_str())
 }
 
+/// Who a call signs in as, for display. No keychain access.
+fn account_name(db: &Connection, connector: &str) -> Option<String> {
+    let saved = read_saved(db, connector).ok()?;
+    if let Some(program) = saved.program {
+        return program.account.map(|account| account.name);
+    }
+    let binding = saved.binding?;
+    let account = binding
+        .browser_account
+        .or_else(|| binding.sign_in.map(|sign_in| sign_in.account))?;
+    Some(account.name)
+}
+
+impl crate::Workspace {
+    pub fn connector_account(&self, connector: &str) -> Option<String> {
+        account_name(&self.connection, connector)
+    }
+}
+
 pub(crate) fn validate_saved(db: &Connection) -> Result<(), Error> {
     let mut statement = db.prepare("SELECT DISTINCT connector FROM connector_sign_ins")?;
     let mut rows = statement.query([])?;
@@ -192,6 +211,14 @@ pub(super) fn record_refusal(
     binding: &Binding,
 ) -> Result<(), Error> {
     crate::dispatch::before_authority_change(db)?;
+    update_binding(db, id, binding)
+}
+
+pub(super) fn update_binding(
+    db: &Connection,
+    id: &ConnectorId,
+    binding: &Binding,
+) -> Result<(), Error> {
     db.execute(
         "UPDATE connector_sign_ins SET plain = ?1 WHERE connector = ?2 AND field = 'binding'",
         params![serde_json::to_string(binding)?, id.as_str()],

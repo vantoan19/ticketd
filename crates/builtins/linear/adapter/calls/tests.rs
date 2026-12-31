@@ -129,3 +129,37 @@ fn linear_confirmation_rejects_the_wrong_team_and_conflicting_issue_ids() {
             .is_err()
     );
 }
+
+#[test]
+fn a_linear_change_is_named_by_the_issue_key_even_when_the_request_used_the_id() {
+    let id = "d28a49a7-acdd-49f3-924f-2a8a49644403";
+    let linear = LinearTools::default();
+    let comment = |issue: &str| {
+        linear
+            .prepare_change(
+                COMMENT,
+                Input::from_iter([
+                    ("issueId".into(), json!(issue)),
+                    ("body".into(), json!("Approved text")),
+                ]),
+            )
+            .unwrap()
+    };
+    assert_eq!(comment("APP-21").target, "APP-21");
+    let by_id = comment(id);
+    assert_eq!(by_id.target, "an issue");
+
+    let read_back = |identifier: &str| ReadAnswer {
+        text: json!([{"identifier": identifier, "title": "Old title"}]).to_string(),
+        link: None,
+        target: None,
+    };
+    let named = linear.compared_item(&by_id, &read_back("APP-21")).unwrap();
+    assert_eq!(named.title, "Old title");
+    assert_eq!(named.target.as_deref(), Some("APP-21"));
+    let unnamed = linear
+        .compared_item(&by_id, &read_back("not a key"))
+        .unwrap();
+    assert_eq!(unnamed.title, "Old title");
+    assert_eq!(unnamed.target, None);
+}

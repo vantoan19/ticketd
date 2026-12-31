@@ -1059,9 +1059,10 @@ pub(super) fn start_error(error: StartError) -> SourceError {
             source: None,
         },
         StartError::Crashed => SourceError::ExtensionCrashLimit,
-        StartError::Timeout | StartError::NotStarted(_) | StartError::MissingServer => {
-            SourceError::NotSent(error.to_string())
-        }
+        StartError::Timeout
+        | StartError::NotStarted(_)
+        | StartError::CommandNotFound(_)
+        | StartError::MissingServer => SourceError::NotSent(error.to_string()),
     }
 }
 

@@ -711,8 +711,10 @@ async fn a_connector_refusal_after_the_harness_finishes_runs_the_failure_path() 
     assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
     assert!(f.notifications.lock().unwrap().is_empty());
 
-    f.host
-        .refuse_unattended_connector(&admission, "Connector sign-in ended.".into());
+    f.host.refuse_unattended_connector(
+        &admission,
+        "tried to read an issue in Linear. The sign-in ended".into(),
+    );
     drop(outstanding);
     eventually(|| {
         f.runs()[0]
@@ -723,12 +725,9 @@ async fn a_connector_refusal_after_the_harness_finishes_runs_the_failure_path() 
     .await;
     let run = &f.runs()[0];
     assert_eq!(run.steps[0].status, AutomationStepStatus::Failed);
-    assert!(
-        run.steps[0]
-            .reason
-            .as_deref()
-            .unwrap()
-            .contains("Connector sign-in ended.")
+    assert_eq!(
+        run.steps[0].reason.as_deref(),
+        Some("Triage tried to read an issue in Linear. The sign-in ended.")
     );
     assert_eq!(f.notifications.lock().unwrap().len(), 1);
 }

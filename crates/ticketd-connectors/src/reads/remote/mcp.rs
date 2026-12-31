@@ -25,7 +25,7 @@ use ticketd_core::connector_setup::{
 };
 
 use super::{
-    super::{ReadError, ReadPermit},
+    super::{ReadError, ReadPermit, Reason},
     transport::{RequestPermit, WriteDispatch},
 };
 use crate::setup_mcp::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT};
@@ -356,9 +356,7 @@ fn limited(retry_after: Option<&str>) -> ReadError {
         })
     });
     let why = match retry {
-        Some(seconds) => {
-            format!("The service’s rate limit was reached. Try again in {seconds} seconds.").into()
-        }
+        Some(seconds) => Reason::wait("The service’s rate limit was reached.", seconds),
         None => "The service’s rate limit was reached. The service didn’t say when it will reset."
             .into(),
     };

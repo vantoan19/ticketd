@@ -46,6 +46,8 @@ export const connectorSchema = lazySchema(() =>
       plugin_name: z.string().optional(),
       program: pluginProgramSchema.nullish(),
       program_stopped: z.boolean().optional(),
+      /** The last line a stopped program printed before it exited. */
+      program_last_message: z.string().optional(),
       server_name: z.string().optional(),
       refresh_pending: z.boolean().optional(),
       refresh_checking: z.boolean().optional(),
@@ -70,6 +72,8 @@ export const connectorSchema = lazySchema(() =>
       ]),
       uses_browser: z.boolean(),
       last_used_at: z.string().nullish(),
+      signed_in_at: z.string().optional(),
+      sign_in_ended_at: z.string().optional(),
       linear_sources: linearSourcesSchema.optional(),
       status: z.enum([
         "disconnected",
@@ -162,6 +166,7 @@ const recentConnectorCallsSchema = z.array(
     chat_id: z.string(),
     chat_title: z.string(),
     archived: z.boolean(),
+    harness: z.string(),
     summary: connectorCallSummarySchema,
   }),
 );

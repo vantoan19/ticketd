@@ -99,6 +99,10 @@ pub struct ApprovedPlugin {
     pub revision: String,
     pub development: bool,
     pub changes_pending: bool,
+    /// When ticketd stopped the plugin because its files had changed.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<String>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub name_reserved: bool,
@@ -153,6 +157,13 @@ impl ApprovedPlugin {
     pub fn approval_id(&self) -> String {
         approval_id(&self.revision, self.generation)
     }
+}
+
+/// The pause marker is written once, when the change is first seen.
+fn changed_at(registry: &Path, generation: Uuid) -> Option<String> {
+    let marker = fs::metadata(plugin_pause_marker(registry, generation)).ok()?;
+    let seen = chrono::DateTime::<chrono::Utc>::from(marker.modified().ok()?);
+    Some(seen.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 
 fn approval_id(revision: &str, generation: Uuid) -> String {
@@ -222,6 +233,7 @@ impl Removal {
             Self::Name(name) => Folder {
                 name: name.clone(),
                 display_name: name.clone(),
+                description: None,
                 publisher: None,
                 version: None,
                 servers: Vec::new(),
@@ -675,6 +687,7 @@ impl PluginRegistry {
             revision: record.revision,
             development: record.development,
             changes_pending,
+            changed_at: changed_at(&registry, record.package),
             name_reserved: false,
             connection_fingerprints: record.connection_fingerprints,
             removal_pending: false,
@@ -1487,6 +1500,7 @@ impl PluginRegistry {
             revision: record.revision,
             development: record.development,
             changes_pending,
+            changed_at: changed_at(registry, record.package),
             name_reserved,
             connection_fingerprints: record.connection_fingerprints,
             removal_pending: record.removing.is_some(),

@@ -96,6 +96,7 @@ export const failureCodes = [
   "sign_in_again",
   "connector_changed",
   "connector_damaged",
+  "program_not_found",
   "program_unavailable",
   "linear_source_changed",
   "linear_source_account_changed",

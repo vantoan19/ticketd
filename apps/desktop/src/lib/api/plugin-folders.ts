@@ -45,6 +45,7 @@ export type PluginIdentity = z.output<typeof identitySchema>;
 const folderSchema = lazySchema(() =>
   identitySchema.extend({
     name: z.string(),
+    description: z.string().optional(),
     warnings: z.array(z.string()),
     servers: z.array(
       z.object({
@@ -83,6 +84,8 @@ const installedSchema = lazySchema(() =>
     bundle: z.boolean().optional(),
     development: z.boolean().default(false),
     changes_pending: z.boolean().default(false),
+    /** When ticketd stopped the plugin because its files had changed. */
+    changed_at: z.string().optional(),
     removal_pending: z.boolean().default(false),
     name_reserved: z.boolean().optional(),
   }),

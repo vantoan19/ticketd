@@ -15,6 +15,8 @@ use rmcp::{
     service::{Peer, RoleClient, ServiceError},
 };
 use tokio::{
+    io::AsyncReadExt,
+    process::ChildStderr,
     runtime::{Builder, Runtime},
     sync::{Mutex as AsyncMutex, Notify, watch},
 };
@@ -72,6 +74,8 @@ pub enum StartError {
     Timeout,
     #[error("The program could not start: {0}")]
     NotStarted(String),
+    #[error("The program could not start: {0}")]
+    CommandNotFound(String),
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -334,6 +338,7 @@ enum TrialCrashes {
 struct CrashHistory {
     crashes: VecDeque<Instant>,
     paused: bool,
+    last_message: Option<String>,
 }
 
 #[derive(Default)]
@@ -363,6 +368,100 @@ impl Crashes {
     fn clear(&self) {
         *self.0.lock().unwrap_or_else(|error| error.into_inner()) = CrashHistory::default();
     }
+
+    fn note(&self, message: Option<String>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .last_message = message;
+    }
+
+    /// Why a paused program gave up, in its own words.
+    fn last_message(&self) -> Option<String> {
+        let history = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        history
+            .paused
+            .then(|| history.last_message.clone())
+            .flatten()
+    }
+}
+
+/// Reading to the end keeps a full pipe from blocking the program. Only its
+/// last line is kept, redacted and in memory.
+fn keep_last_message(mut stderr: ChildStderr, redactions: &Redactions, crashes: Arc<Crashes>) {
+    let mut stream = redactions.stream();
+    crashes.note(None);
+    tokio::spawn(async move {
+        let mut last = LastLine::default();
+        let mut buffer = [0; 4096];
+        loop {
+            let (bytes, ended) = match stderr.read(&mut buffer).await {
+                Ok(length @ 1..) => (stream.push(&buffer[..length]), false),
+                _ => (stream.finish(), true),
+            };
+            if last.push(&bytes, ended) {
+                crashes.note(last.line.clone());
+            }
+            if ended {
+                break;
+            }
+        }
+    });
+}
+
+#[derive(Default)]
+struct LastLine {
+    pending: Vec<u8>,
+    line: Option<String>,
+}
+
+impl LastLine {
+    const LIMIT: usize = 240;
+
+    fn push(&mut self, bytes: &[u8], ended: bool) -> bool {
+        let mut changed = false;
+        for byte in bytes {
+            if matches!(byte, b'\n' | b'\r') {
+                changed |= self.keep();
+            } else if self.pending.len() < 4 * Self::LIMIT {
+                self.pending.push(*byte);
+            }
+        }
+        if ended {
+            changed |= self.keep();
+        }
+        changed
+    }
+
+    fn keep(&mut self) -> bool {
+        let pending = std::mem::take(&mut self.pending);
+        let text = String::from_utf8_lossy(&pending);
+        // Drop terminal colours and anything else that is not visible text.
+        let mut line = String::new();
+        let mut characters = text.chars();
+        while let Some(character) = characters.next() {
+            if character == '\u{1b}' {
+                if characters.as_str().starts_with('[') {
+                    let _ = characters.find(|end| ('@'..='~').contains(end) && *end != '[');
+                }
+            } else if character == '\t' {
+                line.push(' ');
+            } else if !character.is_control() && !invisible(character) {
+                line.push(character);
+            }
+        }
+        let line = line.trim();
+        if line.is_empty() {
+            return false;
+        }
+        self.line = Some(line.chars().take(Self::LIMIT).collect());
+        true
+    }
+}
+
+/// Marks that reorder or hide the text around them.
+fn invisible(character: char) -> bool {
+    matches!(character, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
 }
 
 struct Running {
@@ -877,6 +976,19 @@ impl PluginRegistry {
         slot.crashes.paused()
     }
 
+    /// The last line a program wrote before ticketd stopped restarting it.
+    pub fn program_last_message(
+        &self,
+        name: &str,
+        server: &str,
+        purpose: Purpose,
+    ) -> Option<String> {
+        self.program_key(name, server, purpose)
+            .existing_slot()?
+            .crashes
+            .last_message()
+    }
+
     pub fn end_wait(&self, name: &str, server: &str, purpose: Purpose) -> io::Result<()> {
         let key = self.program_key(name, server, purpose);
         wait(async move { end_matching(|candidate| candidate == &key, false).await })?
@@ -1381,7 +1493,7 @@ async fn connect(
     let revision = binding.approval.revision.clone();
     let generation = binding.approval.generation;
     let values = binding.values.clone();
-    let redactions = redactions.clone();
+    let launch_redactions = redactions.clone();
     let binding_current = binding.approval.binding_current.clone();
     let connection_id = key.connection_gate();
     let watch_connection = connection_id.clone();
@@ -1409,9 +1521,16 @@ async fn connect(
                 &data,
                 &path,
                 &values,
-                &redactions,
+                &launch_redactions,
             )
-            .map_err(|error| StartError::NotStarted(redactions.text(&error.to_string())))?;
+            .map_err(|error| {
+                let reason = launch_redactions.text(&error.to_string());
+                if error.kind() == io::ErrorKind::NotFound {
+                    StartError::CommandNotFound(reason)
+                } else {
+                    StartError::NotStarted(reason)
+                }
+            })?;
             let _gate = connection_id
                 .as_deref()
                 .map(|id| registry.approved.connection_program_gate(id, false))
@@ -1444,13 +1563,15 @@ async fn connect(
     .map_err(|_| AttemptError::Start(StartError::Timeout))?
     .map_err(|_| AttemptError::Start(StartError::NotApproved))?
     .map_err(AttemptError::Start)?;
-    let Some((Some(stdout), Some(stdin))) =
-        running.child().map(|child| (child.stdout(), child.stdin()))
+    let Some((Some(stdout), Some(stdin), Some(stderr))) = running
+        .child()
+        .map(|child| (child.stdout(), child.stdin(), child.stderr()))
     else {
         return Err(AttemptError::Start(StartError::NotStarted(
             "The program's pipes are unavailable.".into(),
         )));
     };
+    keep_last_message(stderr, redactions, Arc::clone(crashes));
     let wire = Arc::new(
         Wire::new(
             running,

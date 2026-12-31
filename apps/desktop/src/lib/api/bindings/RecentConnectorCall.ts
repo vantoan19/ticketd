@@ -2,4 +2,4 @@
 import type { ConnectorCallSummary } from "./ConnectorCallSummary";
 import type { ToolKind } from "./ToolKind";
 
-export type RecentConnectorCall = { id: string, tool: string, kind: ToolKind, started_at: string, chat_id: string, chat_title: string, archived: boolean, summary: ConnectorCallSummary, };
+export type RecentConnectorCall = { id: string, tool: string, kind: ToolKind, started_at: string, chat_id: string, chat_title: string, archived: boolean, harness: string, summary: ConnectorCallSummary, };

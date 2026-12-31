@@ -511,6 +511,7 @@ impl RemoteConnector for FolderRemote {
         }
         Ok(PreparedRead {
             tool: tool.to_owned().into(),
+            place: self.service().to_owned(),
             target: self.service().to_owned(),
             input,
         })
@@ -538,6 +539,7 @@ impl RemoteConnector for FolderRemote {
         Ok(PreparedChange {
             action,
             place,
+            link: None,
             target,
             input,
             comparison,
@@ -580,6 +582,7 @@ impl RemoteConnector for FolderRemote {
             }
         }
         Ok(vec![ConnectorChangePassage {
+            label: None,
             before: current.text,
             after: Value::Object(change.input.clone()).to_string(),
         }])

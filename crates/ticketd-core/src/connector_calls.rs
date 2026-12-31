@@ -8,8 +8,9 @@ pub use automation::{
 };
 pub(crate) mod policy;
 pub use changes::{
-    ChangeEnd, ChangeOwner, ChangeRecord, ChangeSignInRefusal, ChangeStart, ConnectorApproval,
-    ConnectorApprovalPreview, ConnectorChangePassage, NewChange, save_change_outcome,
+    AUTOMATION_TOOL_BLOCKED, ChangeEnd, ChangeOwner, ChangeRecord, ChangeSignInRefusal,
+    ChangeStart, ConnectorApproval, ConnectorApprovalPreview, ConnectorChangePassage, NewChange,
+    save_change_outcome,
 };
 pub(crate) use changes::{attach_later_notes, read_later_notes, settle_later_notes};
 pub use policy::{ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice};
@@ -155,6 +156,17 @@ pub struct CallStep {
     pub why: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<ReadRecovery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<CallLimit>,
+}
+
+/// The service refused more calls for now.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallLimit {
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<String>,
 }
 
 pub struct FinishedRead {

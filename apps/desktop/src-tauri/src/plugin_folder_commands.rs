@@ -91,13 +91,23 @@ pub(crate) fn connector_views(
                     view.refresh_pending,
                 )?
             };
-            view.program_stopped = entry.program.is_some()
+            if entry.program.is_some()
                 && !plugin.changes_pending
-                && [Purpose::Tools, Purpose::Tickets]
-                    .into_iter()
-                    .any(|purpose| {
-                        registry.program_stopped(&plugin.folder.name, &entry.name, purpose)
-                    });
+                && let Some(stopped) =
+                    [Purpose::Tools, Purpose::Tickets]
+                        .into_iter()
+                        .find(|purpose| {
+                            registry.program_stopped(
+                                &plugin.folder.name,
+                                &entry.name,
+                                purpose.clone(),
+                            )
+                        })
+            {
+                view.program_stopped = true;
+                view.program_last_message =
+                    registry.program_last_message(&plugin.folder.name, &entry.name, stopped);
+            }
             views.push(FolderConnectorStatus {
                 view,
                 refresh_failure,
@@ -822,6 +832,12 @@ fn program_restart_failure(error: StartError) -> BridgeFailure {
                 "The plugin program could not start.".into(),
             );
         }
+        StartError::CommandNotFound(_) => {
+            return BridgeFailure::coded(
+                "program_not_found",
+                "ticketd can’t find the program this plugin runs.".into(),
+            );
+        }
         StartError::NotApproved | StartError::MissingServer => "connector_changed",
     };
     BridgeFailure::coded(code, error.to_string())
@@ -991,6 +1007,25 @@ mod tests {
 
         assert_eq!(reported["code"], "program_unavailable");
         assert_eq!(reported["message"], "The plugin program could not start.");
+    }
+
+    #[test]
+    fn program_restart_failure_tells_a_missing_program_from_one_that_cannot_start() {
+        let missing = serde_json::to_value(program_restart_failure(StartError::CommandNotFound(
+            "could not find the plugin command".into(),
+        )))
+        .unwrap();
+        let broken = serde_json::to_value(program_restart_failure(StartError::NotStarted(
+            "The program did not establish an MCP connection.".into(),
+        )))
+        .unwrap();
+
+        assert_eq!(missing["code"], "program_not_found");
+        assert_eq!(
+            missing["message"],
+            "ticketd can’t find the program this plugin runs."
+        );
+        assert_ne!(missing["code"], broken["code"]);
     }
 
     #[tokio::test]

@@ -272,7 +272,7 @@ impl ConnectorCredentials {
         let reference = self
             .reference
             .ok_or(ConnectorCredentialError::SignInAgain)?;
-        let _entry = keys::lock_entry(&self.workspace, reference, keys::BROWSER_ENTRY_WAIT)
+        let entry = keys::lock_entry(&self.workspace, reference, keys::BROWSER_ENTRY_WAIT)
             .map_err(|_| RETRY_LATER)?;
         self.check_current()?;
         let mut stored = self.stored_browser(reference)?;
@@ -280,7 +280,40 @@ impl ConnectorCredentials {
             return Err(RETRY_LATER);
         }
         stored.ended = true;
-        self.store(reference, &stored)
+        self.store(reference, &stored)?;
+        drop(entry);
+        self.note_ended();
+        Ok(())
+    }
+
+    /// Settings shows when a browser sign-in ended. A failed write only leaves
+    /// the date out, because the saved grant already requires a new sign-in.
+    fn note_ended(&self) {
+        let noted = workspace_storage::try_open_current(
+            &self.workspace,
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+            Duration::from_millis(100),
+        )
+        .and_then(|current| {
+            crate::write_scope::run(current.connection(), |tx| {
+                let saved = storage::read(tx, &self.connector)?;
+                if !self.matches(&saved) {
+                    return Ok(());
+                }
+                let Some(mut binding) = saved.binding.filter(|binding| binding.ended_at.is_none())
+                else {
+                    return Ok(());
+                };
+                binding.ended_at = super::now();
+                storage::update_binding(tx, &self.connector, &binding)
+            })
+        });
+        if let Err(error) = noted {
+            tracing::debug!(
+                error_kind = error.kind().code(),
+                "could not note the end of a sign-in"
+            );
+        }
     }
 
     pub fn revision(&self) -> Uuid {
@@ -449,6 +482,7 @@ impl ConnectorCredentials {
             }
             let mut binding = current.binding.ok_or(super::ConnectorFailure::Damaged)?;
             binding.key_refused = true;
+            binding.ended_at = super::now();
             binding.revision = Uuid::new_v4();
             // Ticket sources may own the same references. The connector's
             // refusal changes only its binding and keeps every owner intact.
@@ -487,6 +521,9 @@ impl ConnectorCredentials {
         // Catch Disconnect or replacement while waiting on the keychain or
         // provider, including when the old keychain reference disappeared.
         self.check_current()?;
+        if self.browser && matches!(result, Err(ConnectorCredentialError::SignInAgain)) {
+            self.note_ended();
+        }
         result.map(|value| ConnectorCredential {
             reference: self.reference,
             value,

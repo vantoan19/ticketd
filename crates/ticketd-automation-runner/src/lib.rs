@@ -314,6 +314,7 @@ impl Runner {
                 end @ (TurnEnd::TurnLimitReached
                 | TurnEnd::TimeLimitReached
                 | TurnEnd::ToolDenied { .. }
+                | TurnEnd::ConnectorRefused { .. }
                 | TurnEnd::CommandsUnavailable { .. }
                 | TurnEnd::Crashed { .. }
                 | TurnEnd::Failed { .. }),
@@ -489,6 +490,9 @@ fn failure_reason(end: &TurnEnd, agent: &AutomationAgent) -> String {
                 detail,
             )
         ),
+        TurnEnd::ConnectorRefused { detail } => {
+            format!("{} {}", settings.name, sentence(detail))
+        }
         TurnEnd::CommandsUnavailable { detail } => {
             with("The agent could not run commands.", detail)
         }

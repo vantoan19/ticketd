@@ -73,7 +73,7 @@ fn failed_prompt_storage_does_not_send_the_caller_to_an_empty_chat() -> Result<(
         };
         assert_eq!(error.code, "approval_not_saved");
         assert_eq!(
-            error.why,
+            error.why.to_string(),
             "Could not save the approval prompt in the Workspace."
         );
         assert_eq!(error.next, "Check the Workspace before asking again.");

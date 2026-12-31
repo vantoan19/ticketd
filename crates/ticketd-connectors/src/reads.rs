@@ -9,7 +9,7 @@ pub use checks::ConnectionCheck;
 mod policy;
 #[cfg(debug_assertions)]
 pub use changes::{ChangeReply, DevelopmentChanges};
-pub use changes::{ComparisonSource, PreparedChange};
+pub use changes::{ComparisonSource, ItemName, PreparedChange};
 pub(crate) use policy::changed_tool;
 use policy::{ReadPolicy, automation_blocked, blocked_tool, unanswered};
 
@@ -31,8 +31,8 @@ use ticketd_core::WorkspaceGuard;
 use ticketd_core::app_channel::{AppCommand, AppReply};
 pub use ticketd_core::connector_calls::CallState;
 use ticketd_core::connector_calls::{
-    CallPage, CallStep, ConnectorAction, ConnectorApproval, ConnectorToolKey, FinishedRead,
-    ReadRecovery, ReviewedConnectorTool, ToolChoice,
+    CallLimit, CallPage, CallStep, ConnectorAction, ConnectorApproval, ConnectorToolKey,
+    FinishedRead, ReadRecovery, ReviewedConnectorTool, ToolChoice,
 };
 use ticketd_core::connector_setup::ToolKind;
 use tokio::sync::{Semaphore, watch};
@@ -86,11 +86,12 @@ type AskChange =
 pub type ApprovalReply = Pin<Box<dyn Future<Output = Result<Option<bool>, ReadError>> + Send>>;
 
 impl ReadAdmission {
-    fn refuse(&self, connector: &str, tool: &str, why: &str) {
+    /// Ends an Automation step. `tried` completes "<agent> tried to …".
+    fn refuse(&self, tried: &str, why: &str) {
         if self.caller.run_id.is_some()
             && let Some(refuse) = &self.unattended_refusal
         {
-            refuse(format!("{connector} · {}. {why}", tool.replace('_', " ")));
+            refuse(format!("tried to {tried}. {why}"));
         }
     }
 
@@ -213,6 +214,18 @@ pub struct ReadTool {
     pub input: Value,
 }
 
+/// A read as the end of "<agent> tried to …": "read an issue", "run count queue".
+fn read_action(tool: &ReadTool) -> String {
+    if tool.connector.starts_with("plugin:") {
+        return format!("run {}", tool.tool.replace('_', " "));
+    }
+    let mut words = tool.description.trim_end_matches('.').chars();
+    words.next().map_or_else(
+        || "read".into(),
+        |first| first.to_lowercase().chain(words).collect(),
+    )
+}
+
 impl ReadTool {
     fn reviewed(&self, kind: ToolKind) -> ReviewedConnectorTool {
         ReviewedConnectorTool::new(
@@ -320,8 +333,32 @@ pub trait ReadServer: Send + Sync {
 
 pub struct PreparedRead {
     pub tool: Cow<'static, str>,
+    /// The exact item or search, as an approval shows it.
+    pub place: String,
+    /// How the Step reads until the service names the item: `“Checkout brief”`,
+    /// `MOR-128` or `a page`.
     pub target: String,
     pub input: Input,
+}
+
+/// A title or a search as it reads in a sentence.
+pub(crate) fn named(name: &str) -> String {
+    const LIMIT: usize = 200;
+    let name = name.trim();
+    match name.char_indices().nth(LIMIT) {
+        Some((end, _)) => format!("“{}…”", &name[..end]),
+        None => format!("“{name}”"),
+    }
+}
+
+/// The heading a passage of Markdown stands under.
+pub(crate) fn heading_above(markdown: &str, passage: usize) -> Option<String> {
+    markdown.get(..passage)?.lines().rev().find_map(|line| {
+        let heading = line.trim_start_matches('#');
+        let level = line.len() - heading.len();
+        let text = heading.strip_prefix(' ')?.trim();
+        ((1..=6).contains(&level) && !text.is_empty()).then(|| text.to_owned())
+    })
 }
 
 pub struct ReadAnswer {
@@ -335,8 +372,69 @@ pub struct ReadAnswer {
 #[error("{why}")]
 pub struct ReadError {
     pub code: &'static str,
-    pub why: Cow<'static, str>,
+    pub why: Reason,
     pub next: &'static str,
+}
+
+/// Why a call failed, and how long the service asked ticketd to wait.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reason {
+    text: Cow<'static, str>,
+    wait: Option<u64>,
+}
+
+impl Reason {
+    const fn fixed(text: &'static str) -> Self {
+        Self {
+            text: Cow::Borrowed(text),
+            wait: None,
+        }
+    }
+
+    pub(crate) fn wait(text: &'static str, seconds: u64) -> Self {
+        Self {
+            text: text.into(),
+            wait: Some(seconds),
+        }
+    }
+}
+
+impl From<&'static str> for Reason {
+    fn from(text: &'static str) -> Self {
+        Self::fixed(text)
+    }
+}
+
+impl From<String> for Reason {
+    fn from(text: String) -> Self {
+        Cow::<'static, str>::Owned(text).into()
+    }
+}
+
+impl From<Cow<'static, str>> for Reason {
+    fn from(text: Cow<'static, str>) -> Self {
+        Self { text, wait: None }
+    }
+}
+
+impl From<Reason> for Cow<'static, str> {
+    fn from(reason: Reason) -> Self {
+        if reason.wait.is_some() {
+            Self::Owned(reason.to_string())
+        } else {
+            reason.text
+        }
+    }
+}
+
+impl std::fmt::Display for Reason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.text)?;
+        match self.wait {
+            Some(seconds) => write!(formatter, " Try again in {seconds} seconds."),
+            None => Ok(()),
+        }
+    }
 }
 
 impl ReadError {
@@ -346,6 +444,17 @@ impl ReadError {
             "sign_in_again" => Some(ReadRecovery::SignInAgain),
             _ => None,
         }
+    }
+
+    /// The Step shows when to try again as a time, so a saved Chat stays true.
+    fn limit(&self) -> Option<CallLimit> {
+        matches!(self.code, "rate_limited" | "notion_database_limit").then(|| CallLimit {
+            retry_at: self.why.wait.and_then(|seconds| {
+                let wait = chrono::TimeDelta::try_seconds(i64::try_from(seconds).ok()?)?;
+                let at = chrono::Utc::now().checked_add_signed(wait)?;
+                Some(at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            }),
+        })
     }
 
     fn denies_automation(&self) -> bool {
@@ -562,6 +671,48 @@ impl ReadBroker {
             .unwrap_or_else(PoisonError::into_inner)
             .servers
             .clone()
+    }
+
+    /// The name people know a connector by.
+    fn service_name(&self, connector: &str) -> String {
+        self.server(connector)
+            .and_then(|server| server.display_name().map(str::to_owned))
+            .unwrap_or_else(|| connector.to_owned())
+    }
+
+    /// The agent reads the policy's own words. The person reading the run also
+    /// needs to know what the agent may do with the service.
+    async fn refusal_reason(
+        &self,
+        caller: &ReadCaller,
+        connector: &str,
+        service: &str,
+        why: String,
+    ) -> String {
+        if why != ticketd_core::connector_calls::AUTOMATION_TOOL_BLOCKED {
+            return why;
+        }
+        let Some(agent) = caller.agent_id.clone() else {
+            return why;
+        };
+        let store = self.open_workspace.clone();
+        let choices =
+            tokio::task::spawn_blocking(move || store()?.automation_connector_choices(&agent))
+                .await;
+        let Ok(Ok(choices)) = choices else {
+            return why;
+        };
+        let mine: Vec<_> = choices
+            .iter()
+            .filter(|choice| choice.connector == connector)
+            .collect();
+        if mine.is_empty() {
+            format!("This agent can’t use {service} on this computer, so nothing was sent.")
+        } else if mine.iter().all(|choice| choice.tool.is_empty()) {
+            format!("This agent can only read {service}, so nothing was sent.")
+        } else {
+            "This agent isn’t allowed to do that, so nothing was sent.".into()
+        }
     }
 
     fn canonical(&self, requested: &str) -> String {
@@ -867,11 +1018,7 @@ impl ReadBroker {
             ..
         } = request;
         let Some(server) = self.server(&canonical) else {
-            admission.refuse(
-                "Connector",
-                "call",
-                "The requested connector is unavailable.",
-            );
+            admission.refuse("use a connector", "The requested connector is unavailable.");
             return AppReply::error(
                 "unknown_connector",
                 "This connector is unavailable. Run ticketd connector tools to find an available tool.",
@@ -885,8 +1032,7 @@ impl ReadBroker {
             .find(|entry| entry.connector == connector && entry.tool == tool)
         else {
             admission.refuse(
-                connector,
-                "call",
+                &format!("use {}", self.service_name(connector)),
                 "This connector has no reviewed tool with that name.",
             );
             return reply(
@@ -1141,8 +1287,12 @@ impl ReadBroker {
                 connector: shape.connector.to_string(),
                 tool: prepared.tool.into(),
                 target,
-                why: outcome.error.as_ref().map(|error| error.why.to_string()),
+                why: outcome
+                    .error
+                    .as_ref()
+                    .map(|error| error.why.text.clone().into_owned()),
                 recovery: outcome.error.as_ref().and_then(ReadError::recovery),
+                limit: outcome.error.as_ref().and_then(ReadError::limit),
             },
         };
         let saved =
@@ -1164,7 +1314,17 @@ impl ReadBroker {
             .as_ref()
             .filter(|error| error.denies_automation())
         {
-            admission.refuse(&shape.connector, &shape.tool, &error.why);
+            let service = self.service_name(&shape.connector);
+            let tried = format!("{} in {service}", read_action(&shape));
+            let why = self
+                .refusal_reason(
+                    &admission.caller,
+                    &shape.connector,
+                    &service,
+                    error.why.to_string(),
+                )
+                .await;
+            admission.refuse(&tried, &why);
         }
         let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(entry) = calls.entries.get_mut(&id) {
@@ -1239,7 +1399,9 @@ impl ReadBroker {
                     },
                     action: format!("read with {}", name.replace('_', " ")),
                     tool_label: policy::approval_tool_label(&setting),
-                    place: prepared.target.clone(),
+                    account: None,
+                    place: prepared.place.clone(),
+                    place_title: None,
                     before: None,
                     preview: None,
                     exact: Value::Object(prepared.input.clone()).to_string(),
@@ -1538,4 +1700,98 @@ fn bound_answer(mut answer: String) -> (String, bool) {
     }
     answer.shrink_to_fit();
     (answer, truncated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_reads_in_curly_quotes_and_a_long_one_is_cut_on_a_character() {
+        assert_eq!(named("  Checkout brief "), "“Checkout brief”");
+        let longest = "y".repeat(200);
+        assert_eq!(named(&longest), format!("“{longest}”"));
+        let wide = "é".repeat(201);
+        assert_eq!(named(&wide), format!("“{}…”", "é".repeat(200)));
+    }
+
+    #[test]
+    fn a_passage_is_labelled_by_the_nearest_heading_above_it() {
+        let page = "# Plan\n\nIntro.\n\n## Release\nShip it.\n\n#hashtag\nMore.";
+        let above = |needle: &str| heading_above(page, page.find(needle).unwrap());
+        assert_eq!(above("Intro").as_deref(), Some("Plan"));
+        assert_eq!(above("Ship").as_deref(), Some("Release"));
+        // A hashtag is not a heading.
+        assert_eq!(above("More").as_deref(), Some("Release"));
+        assert_eq!(above("# Plan"), None);
+        assert_eq!(heading_above("No headings.\nHere.", 14), None);
+        assert_eq!(heading_above("####### Too deep\nText", 17), None);
+        assert_eq!(heading_above("# Plan\nText", 1000), None);
+    }
+
+    #[test]
+    fn a_read_ends_the_sentence_an_agent_tried_to() {
+        let tool =
+            |connector: &'static str, tool: &'static str, description: &'static str| ReadTool {
+                connector: connector.into(),
+                tool: tool.into(),
+                description: description.into(),
+                input: Value::Null,
+            };
+        assert_eq!(
+            read_action(&tool("linear", "get_issue", "Read an issue")),
+            "read an issue"
+        );
+        assert_eq!(
+            read_action(&tool("linear", "search_issues", "Search issues.")),
+            "search issues"
+        );
+        assert_eq!(
+            read_action(&tool("plugin:acme:docs", "count_queue", "Counts the queue")),
+            "run count queue"
+        );
+        assert_eq!(read_action(&tool("linear", "get_issue", "")), "read");
+    }
+
+    #[test]
+    fn a_rate_limit_keeps_the_time_the_service_gave_and_no_other_refusal_does() {
+        let refused = |why: Reason, code| ReadError {
+            code,
+            why,
+            next: "Try again later.",
+        };
+        let before = chrono::Utc::now();
+        let waited = refused(Reason::wait("Slow down.", 90), "rate_limited")
+            .limit()
+            .unwrap();
+        let retry_at =
+            chrono::DateTime::parse_from_rfc3339(waited.retry_at.as_deref().unwrap()).unwrap();
+        let seconds = chrono::TimeDelta::seconds;
+        assert!(retry_at >= before + seconds(89));
+        assert!(retry_at <= chrono::Utc::now() + seconds(90));
+
+        let silent = refused("Slow down. No time was given.".into(), "rate_limited");
+        assert_eq!(silent.limit(), Some(CallLimit { retry_at: None }));
+        let database = refused(Reason::wait("Slow down.", 5), "notion_database_limit");
+        assert!(database.limit().unwrap().retry_at.is_some());
+        assert_eq!(
+            refused(Reason::wait("Gone.", 5), "disconnected").limit(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_wait_is_told_to_the_agent_but_the_saved_reason_keeps_only_the_words() {
+        let reason = Reason::wait("The service’s rate limit was reached.", 18);
+        assert_eq!(
+            reason.to_string(),
+            "The service’s rate limit was reached. Try again in 18 seconds."
+        );
+        assert_eq!(reason.text, "The service’s rate limit was reached.");
+        assert_eq!(Reason::from("Plain.").to_string(), "Plain.");
+        assert_eq!(
+            Cow::from(reason),
+            "The service’s rate limit was reached. Try again in 18 seconds."
+        );
+    }
 }

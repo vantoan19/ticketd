@@ -43,6 +43,7 @@ impl ReadServer for SlowService {
         assert_eq!(input["id"], "/notes/42");
         Ok(PreparedRead {
             tool: "read_note".into(),
+            place: "Release note".into(),
             target: "Release note".into(),
             input,
         })
@@ -229,6 +230,7 @@ async fn an_interrupted_command_leaves_one_paged_read_and_one_record_in_its_own_
             target: "Release note".into(),
             why: None,
             recovery: None,
+            limit: None,
         },
     );
 }

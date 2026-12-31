@@ -112,7 +112,7 @@ fn a_page_edit_compares_exact_passages_and_withholds_partial_success() {
         .unwrap();
     let snapshot = |markdown: &str| {
         connector.project_read(&page, mcp(json!({
-            "metadata":{"type":"page"}, "url": page.target, "title":"Keyboard launch", "text":markdown
+            "metadata":{"type":"page"}, "url": page.place, "title":"Keyboard launch", "text":markdown
         }))).unwrap()
     };
     let markdown = format!(
@@ -123,10 +123,12 @@ fn a_page_edit_compares_exact_passages_and_withholds_partial_success() {
         passages,
         vec![
             ConnectorChangePassage {
+                label: Some("Keyboard launch".into()),
                 before: "Ship focus shortcuts first.\nKeep current toolbar labels.".into(),
                 after: "Ship focus and escape shortcuts first.\nKeep toolbar labels.".into()
             },
             ConnectorChangePassage {
+                label: Some("Keyboard launch".into()),
                 before: "Target release: June.".into(),
                 after: "Target release: July.".into()
             }
@@ -151,7 +153,7 @@ fn a_page_edit_compares_exact_passages_and_withholds_partial_success() {
     );
     let error = warned.err().unwrap();
     assert_eq!(error.code, "notion_change_uncertain");
-    assert!(!error.why.contains("private provider details"));
+    assert!(!error.why.to_string().contains("private provider details"));
     assert!(
         connector
             .project_change(
@@ -310,9 +312,11 @@ fn database_quota_uses_the_server_delay_without_echoing_its_message() {
         "error":{"code":"usage_limit_reached","retry_after_seconds":91,"message":"private provider details"}
     }});
     let guidance = connector.read_error(&fault).unwrap();
-    assert!(guidance.why.contains("hourly"));
-    assert!(guidance.why.contains("91 seconds"));
-    assert!(!guidance.why.contains("private provider details"));
+    assert_eq!(
+        guidance.why.to_string(),
+        "Your Notion workspace has used up its shared database searches for this hour. \
+         Try again in 91 seconds."
+    );
 }
 
 #[test]
@@ -595,7 +599,9 @@ fn database_reads_accept_checked_direct_and_nested_schemas() {
                         args(json!({(field):format!("{scheme}://{BRIEF}")})),
                     )
                     .unwrap();
-                assert_eq!(call.target, format!("Notion database ({mode})"));
+                assert_eq!(call.target, "a database");
+                assert_eq!(call.place, format!("{scheme}://{BRIEF}"));
+                assert_eq!(call.input["mode"], mode);
                 server
                     .validate_policy_input(workspace, &call.input, DATABASE)
                     .unwrap();
@@ -713,4 +719,58 @@ fn with_checked_database_schema(
         .with_remote_connector(Arc::new(Notion), false);
     let server = broker.server(PluginConnectorId::Notion.as_str()).unwrap();
     verify(server.as_ref(), &workspace);
+}
+
+#[test]
+fn a_new_page_is_named_by_its_title_and_an_edit_by_the_page_read_back() {
+    let connector = Notion;
+    let private = connector
+        .prepare_change(
+            CREATE,
+            args(json!({"title":"Keyboard launch result","markdown":"Ship it."})),
+        )
+        .unwrap();
+    assert_eq!(private.target, "“Keyboard launch result”");
+    assert_eq!(private.place, "Private in Notion");
+    assert_eq!(private.link, None);
+
+    let parent = page_link(Uuid::parse_str(BRIEF).unwrap());
+    let under = connector
+        .prepare_change(
+            CREATE,
+            args(json!({
+                "title":"Keyboard launch result","markdown":"Ship it.","parent_page":parent
+            })),
+        )
+        .unwrap();
+    assert_eq!(under.target, "“Keyboard launch result”");
+    assert_eq!(under.link.as_deref(), Some(parent.as_str()));
+    assert_ne!(under.link.as_deref(), Some(under.place.as_str()));
+
+    let edit = connector
+        .prepare_change(
+            UPDATE,
+            args(json!({
+                "page_id":BRIEF,
+                "passages":[{"old":"Target release: June.","new":"Target release: July."}]
+            })),
+        )
+        .unwrap();
+    assert_eq!(edit.target, "a page");
+    assert_eq!(edit.link.as_deref(), Some(edit.place.as_str()));
+    let page = connector
+        .prepare_read(FETCH, args(json!({"id":BRIEF})))
+        .unwrap();
+    let now = connector
+        .project_read(
+            &page,
+            mcp(json!({
+                "metadata":{"type":"page"}, "url": page.place,
+                "title":"Keyboard launch", "text":"Target release: June."
+            })),
+        )
+        .unwrap();
+    let named = connector.compared_item(&edit, &now).unwrap();
+    assert_eq!(named.title, "Keyboard launch");
+    assert_eq!(named.target.as_deref(), Some("“Keyboard launch”"));
 }

@@ -40,14 +40,14 @@ Calls appear as Steps in the Chat. Open the Connector to see recent calls. If a 
 
 For a bundle, use **Add plugin** with the new file or open the installed Plugin and select **Choose bundle…**. ticketd recognizes an update by the `name` in `plugin.json`. The current copy stays installed until you approve the replacement. If ticketd pauses a Plugin because its installed files changed, choose a trusted bundle to restore it.
 
-For a linked folder, open the Plugin and choose **Look for updates**. If the folder changed, ticketd pauses the Plugin. Select **Review changes…**. A bundle cannot replace a linked folder.
+For a linked folder, open the Plugin. If the folder changed, ticketd pauses the Plugin and its page says when. Select **Review changes…**. A bundle cannot replace a linked folder.
 
 Check the changed tools, commands and destinations before choosing **Approve changes**. New and changed tools start blocked. An endpoint or sign-in change can require you to reconnect.
 
 ## Take access back
 
 - To stop one tool, set it to **Block** in the Connector's permissions. Remove the Connector from any Automation that uses it.
-- To remove one sign-in, open the Connector and choose **Disconnect**. A separate Ticket source connection keeps its own access until you remove it under **Ticket sources**. A key shared between a Connector and Ticket source is kept until its last connection is removed.
+- To remove one sign-in, open the Connector and choose **Disconnect…**. A separate Ticket source connection keeps its own access until you remove it under **Ticket sources**. A key shared between a Connector and Ticket source is kept until its last connection is removed.
 - To remove the whole Plugin, open its details in **Settings › Plugins** and choose **Remove plugin…**. Review the affected Connectors, sources and Automations before confirming. This clears the Plugin’s local data and sign-ins. The original bundle or folder, imported tickets and prior calls remain. If cleanup needs another try, use **Finish removal…**. Use **Take ownership** on a ticket marked **Source unavailable** if you want to edit it locally.
 - To revoke a token or browser grant at the service, use the service's account settings. Do this if you want the same credential to stop working elsewhere too.
 

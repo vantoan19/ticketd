@@ -14,7 +14,8 @@ use super::{
     Atlassian, RESOURCES, administrator_denied, grant_expired, site_binding, site_origin, sites,
 };
 use crate::reads::{
-    ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
+    ComparisonSource, Input, ItemName, PreparedChange, PreparedRead, ReadAnswer, ReadError,
+    ReadTool, heading_above, named,
     remote::{RemoteConnector, SessionProbeError},
 };
 
@@ -117,36 +118,56 @@ impl RemoteConnector for Atlassian {
         validate(entry.name, &input)?;
         let mut input = input;
         let site = canonical_site(&mut input)?;
-        let target = match entry.name {
-            JIRA_ISSUE | JIRA_COMMENTS => issue_link(&site, required_issue(&input)?),
-            CONFLUENCE_PAGE | CONFLUENCE_COMMENTS => {
-                page_link(&site, required_id(&input, "pageId")?)
+        let page = || Ok::<_, ReadError>(page_link(&site, required_id(&input, "pageId")?));
+        let (place, target) = match entry.name {
+            JIRA_ISSUE => {
+                let key = required_issue(&input)?;
+                (issue_link(&site, key), key.to_owned())
             }
-            JIRA_SEARCH | CONFLUENCE_SEARCH => site,
+            JIRA_COMMENTS => {
+                let key = required_issue(&input)?;
+                (issue_link(&site, key), format!("comments on {key}"))
+            }
+            CONFLUENCE_PAGE => (page()?, "a page".to_owned()),
+            CONFLUENCE_COMMENTS => (page()?, "comments on a page".to_owned()),
+            JIRA_SEARCH => (site, "issues".to_owned()),
+            CONFLUENCE_SEARCH => (site, "pages".to_owned()),
             _ => return Err(invalid()),
         };
         Ok(PreparedRead {
             tool: entry.name.into(),
+            place,
             target,
             input,
         })
     }
 
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
-        let entry = atlassian_tool(tool)
-            .filter(|entry| entry.kind != ToolKind::Read)
-            .ok_or_else(invalid)?;
+        if atlassian_tool(tool).is_none_or(|entry| entry.kind == ToolKind::Read) {
+            return Err(invalid());
+        }
         validate(tool, &input)?;
         let mut input = input;
         let site = canonical_site(&mut input)?;
         let related_read = comparison_read(tool);
-        let target = match tool {
-            JIRA_EDIT | JIRA_STATUS | JIRA_COMMENT => issue_link(&site, required_issue(&input)?),
-            CONFLUENCE_EDIT | CONFLUENCE_COMMENT => {
-                page_link(&site, required_id(&input, "pageId")?)
+        let title = |field| named(value_text(input.get(field)).unwrap_or_default());
+        let (place, target) = match tool {
+            JIRA_EDIT | JIRA_STATUS | JIRA_COMMENT => {
+                let key = required_issue(&input)?;
+                (issue_link(&site, key), key.to_owned())
             }
-            JIRA_CREATE => format!("{site}/browse/{}", required_project(&input)?),
-            CONFLUENCE_CREATE => format!("{site}/wiki/spaces/{}", required_id(&input, "spaceId")?),
+            CONFLUENCE_EDIT | CONFLUENCE_COMMENT => (
+                page_link(&site, required_id(&input, "pageId")?),
+                "a page".to_owned(),
+            ),
+            JIRA_CREATE => (
+                format!("{site}/browse/{}", required_project(&input)?),
+                title("summary"),
+            ),
+            CONFLUENCE_CREATE => (
+                format!("{site}/wiki/spaces/{}", required_id(&input, "spaceId")?),
+                title("title"),
+            ),
             _ => return Err(invalid()),
         };
         let comparison = related_read
@@ -173,13 +194,32 @@ impl RemoteConnector for Atlassian {
             None
         };
         Ok(PreparedChange {
-            action: entry.description.into(),
+            action: match tool {
+                JIRA_CREATE => "create an issue",
+                JIRA_EDIT => "change an issue",
+                JIRA_STATUS => "change an issue’s status",
+                JIRA_COMMENT => "comment on an issue",
+                CONFLUENCE_CREATE => "create a page",
+                CONFLUENCE_EDIT => "change a page",
+                _ => "comment on a page",
+            }
+            .into(),
             comparison,
             preview,
-            place: target.clone(),
+            link: (tool == CONFLUENCE_COMMENT).then(|| place.clone()),
+            place,
             target,
             input,
         })
+    }
+
+    fn compared_item(&self, change: &PreparedChange, current: &ReadAnswer) -> Option<ItemName> {
+        let item: Value = serde_json::from_str(&current.text).ok()?;
+        if change.input.contains_key("contentUpdates") {
+            ItemName::titled(value_text(item.get("title"))?)
+        } else {
+            ItemName::keyed(value_text(item.get("summary"))?)
+        }
     }
 
     fn compare(
@@ -187,7 +227,7 @@ impl RemoteConnector for Atlassian {
         change: &PreparedChange,
         current: ReadAnswer,
     ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
-        if current.link.as_deref() != Some(change.target.as_str()) {
+        if current.link.as_deref() != Some(change.place.as_str()) {
             return Err(incomplete());
         }
         let current: Value = serde_json::from_str(&current.text).map_err(|_| incomplete())?;
@@ -487,6 +527,7 @@ fn compare_page(
             }
             touched.push((start, end));
             Ok(ConnectorChangePassage {
+                label: heading_above(markdown, start),
                 before: old.into(),
                 after: new.into(),
             })
@@ -504,18 +545,21 @@ fn compare_issue(
             .map(|(field, proposed)| {
                 let old = issue.get(field).ok_or_else(incomplete)?;
                 let display = |value: &Value| -> Result<String, ReadError> {
-                    if field == "description" {
-                        // The line break separates description text from the absence label.
-                        return match value {
-                            Value::Null => Ok(format!("{field}: Empty")),
-                            Value::String(text) => Ok(format!("{field}:\n{text}")),
-                            _ => Err(incomplete()),
-                        };
+                    match value {
+                        Value::Null if field == "description" => Ok(String::new()),
+                        Value::String(text) => Ok(text.clone()),
+                        _ => Err(incomplete()),
                     }
-                    let text = value.as_str().ok_or_else(incomplete)?;
-                    Ok(format!("{field}: {text}"))
                 };
                 Ok(ConnectorChangePassage {
+                    label: Some(
+                        if field == "description" {
+                            "Description"
+                        } else {
+                            "Summary"
+                        }
+                        .into(),
+                    ),
                     before: display(old)?,
                     after: display(proposed)?,
                 })
@@ -540,6 +584,7 @@ fn compare_issue(
         .and_then(|transitions| value_text(transitions.get(after)))
         .ok_or_else(incomplete)?;
     Ok(vec![ConnectorChangePassage {
+        label: Some("Status".into()),
         before: current.into(),
         after: label.into(),
     }])

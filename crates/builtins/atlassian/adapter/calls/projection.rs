@@ -16,23 +16,20 @@ pub(super) fn read(call: &PreparedRead, result: Value) -> Result<ReadAnswer, Rea
         JIRA_ISSUE => {
             let key = required_issue(&call.input)?;
             let issue = jira_issue(&payload, key)?;
-            let target = value_text(issue.get("summary")).map(str::to_owned);
-            (issue, target)
+            (issue, None)
         }
         CONFLUENCE_PAGE => {
             let page = page(&payload, required_id(&call.input, "pageId")?)?;
-            let target = value_text(page.get("title")).map(str::to_owned);
+            let target = value_text(page.get("title")).map(named);
             (page, target)
         }
         JIRA_COMMENTS => (
-            comments(&payload, "comments", |item| {
-                jira_comment(item, &call.target)
-            })?,
+            comments(&payload, "comments", |item| jira_comment(item, &call.place))?,
             None,
         ),
         CONFLUENCE_COMMENTS => (
             comments(&payload, "results", |item| {
-                confluence_comment(item, &call.target)
+                confluence_comment(item, &call.place)
             })?,
             None,
         ),
@@ -40,7 +37,7 @@ pub(super) fn read(call: &PreparedRead, result: Value) -> Result<ReadAnswer, Rea
     };
     let link = match call.tool.as_ref() {
         JIRA_SEARCH | CONFLUENCE_SEARCH => None,
-        _ => Some(call.target.clone()),
+        _ => Some(call.place.clone()),
     };
     Ok(ReadAnswer {
         text: serde_json::to_string_pretty(&value).map_err(|_| unexpected())?,
@@ -77,7 +74,7 @@ pub(super) fn change(
         }
         (
             json!({"id":id,"version":next_version,"passagesChanged":edits.len()}),
-            call.target.clone(),
+            call.place.clone(),
         )
     } else if let Some(fields) = call.input.get("fields").and_then(Value::as_object) {
         let key = required_issue(&call.input)?;
@@ -88,7 +85,7 @@ pub(super) fn change(
         {
             return Err(unexpected());
         }
-        (result, call.target.clone())
+        (result, call.place.clone())
     } else if let Some(status) = call.input.get("transition") {
         let key = required_issue(&call.input)?;
         let result = jira_issue(&payload, key)?;
@@ -100,15 +97,15 @@ pub(super) fn change(
         {
             return Err(unexpected());
         }
-        (result, call.target.clone())
+        (result, call.place.clone())
     } else if call.input.contains_key("commentBody") {
         let result = if let Some(page) = call.input.get("pageId") {
             require_matching_value(&payload, "/pageId", page)?;
-            confluence_comment(&payload, &call.target)?
+            confluence_comment(&payload, &call.place)?
         } else {
             let issue = call.input.get("issueIdOrKey").ok_or_else(unexpected)?;
             require_matching_value(&payload, "/issueKey", issue)?;
-            jira_comment(&payload, &call.target)?
+            jira_comment(&payload, &call.place)?
         };
         if value_text(result.get("body")) != value_text(call.input.get("commentBody")) {
             return Err(unexpected());

@@ -103,6 +103,9 @@ pub struct FolderConnectorView {
     pub sign_in_fields: Vec<SignInField>,
     pub program: Option<ProgramPreview>,
     pub program_stopped: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program_last_message: Option<String>,
     pub refresh_pending: bool,
     /// Device-local binding identity for matching a background refresh outcome.
     #[serde(skip)]
@@ -112,6 +115,12 @@ pub struct FolderConnectorView {
     pub status: PluginConnectorStatus,
     pub account: Option<PluginConnectorAccount>,
     pub last_used_at: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_in_at: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sign_in_ended_at: Option<String>,
 }
 
 pub struct PendingFolderSignIn {
@@ -289,10 +298,17 @@ impl Workspace {
         }
         let host = server.hosts.first().cloned();
         let name = plugin.folder.service_name(server).to_owned();
+        let (signed_in_at, ended_at) = saved
+            .binding
+            .as_ref()
+            .filter(|_| current || rebind.is_some())
+            .map_or((None, None), |binding| {
+                (binding.signed_in_at.clone(), binding.ended_at.clone())
+            });
         Ok(FolderConnectorView {
             id: id.as_str().into(),
             name,
-            description: format!("From {}", plugin.folder.display_name),
+            description: plugin.folder.service_description(),
             plugin_name: plugin.folder.name.clone(),
             server_name: server.name.clone(),
             plugin_display_name: plugin.folder.display_name.clone(),
@@ -308,6 +324,7 @@ impl Workspace {
             sign_in_fields: server.sign_in_fields.clone(),
             program: server.program.clone(),
             program_stopped: false,
+            program_last_message: None,
             refresh_pending,
             binding_revision: saved.folder_binding_revision(plugin).or(rebind),
             plugin_changes_pending: false,
@@ -328,6 +345,8 @@ impl Workspace {
                     details: server.address.clone(),
                 }),
             last_used_at,
+            signed_in_at,
+            sign_in_ended_at: ended_at.filter(|_| status == PluginConnectorStatus::SignInAgain),
         })
     }
 
@@ -497,6 +516,8 @@ impl Workspace {
             key_refused: false,
             folder: Some(tools),
             folder_state: Some(FolderBindingState::checked(&pending.plugin)),
+            signed_in_at: super::now(),
+            ended_at: None,
         };
         let _writer = registry
             .with_current(&pending.plugin, || {
@@ -860,6 +881,8 @@ impl Workspace {
                 key_refused: false,
                 folder: None,
                 folder_state: None,
+                signed_in_at: None,
+                ended_at: None,
             };
             storage::replace(tx, &id, &plugin.revision, &binding, None)?;
             policy::forget(tx, id.as_str())?;

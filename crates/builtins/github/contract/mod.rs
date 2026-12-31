@@ -24,6 +24,8 @@ impl PluginConnector {
                 NotInstalled | Unavailable => PluginConnectorStatus::Unavailable,
             },
             last_used_at: None,
+            signed_in_at: None,
+            sign_in_ended_at: None,
             account: readiness.login.map(|name| PluginConnectorAccount {
                 name,
                 details: Some(readiness.host),

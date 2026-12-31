@@ -2,4 +2,8 @@
 import type { AutomationConnectorTool } from "./AutomationConnectorTool";
 import type { PluginConnectorStatus } from "./PluginConnectorStatus";
 
-export type AutomationConnector = { id: string, name: string, status: PluginConnectorStatus, selected: boolean, allowed_here: boolean, unavailable_tools: Array<string>, tools: Array<AutomationConnectorTool>, };
+export type AutomationConnector = { id: string, name: string,
+/**
+ * The plugin a connector came with, when this computer has neither.
+ */
+plugin?: string, status: PluginConnectorStatus, selected: boolean, allowed_here: boolean, unavailable_tools: Array<string>, tools: Array<AutomationConnectorTool>, };

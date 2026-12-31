@@ -10,6 +10,9 @@ use serde_json::Value;
 pub struct Folder {
     pub name: String,
     pub display_name: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub publisher: Option<String>,
     pub version: Option<String>,
     pub servers: Vec<ServerEntry>,
@@ -23,6 +26,16 @@ impl Folder {
         } else {
             &server.name
         }
+    }
+
+    /// A description covers the whole plugin, so it only stands for a service
+    /// that comes alone.
+    pub fn service_description(&self) -> String {
+        self.description
+            .as_ref()
+            .filter(|_| self.servers.len() == 1)
+            .cloned()
+            .unwrap_or_else(|| format!("From {}", self.display_name))
     }
 
     /// All changes to this service share the same uncertainty checks, including
@@ -121,10 +134,11 @@ pub(super) fn inspect_bundle(path: &Path) -> Result<Folder, FolderError> {
     let extracted = unpack_bundle(path)?;
     // Match the approved copy in private scratch space, without writing a
     // second copy of the whole bundle or touching the local registry.
+    let root = extracted.path().canonicalize()?;
     let mut warnings = Vec::new();
-    for entry in fs::read_dir(extracted.path())? {
+    for entry in fs::read_dir(&root)? {
         let entry = entry?;
-        if super::paths::skip_install_entry(Path::new(&entry.file_name()), &mut warnings) {
+        if super::paths::skip_install_entry(&root, Path::new(&entry.file_name()), &mut warnings) {
             if entry.file_type()?.is_dir() {
                 fs::remove_dir_all(entry.path())?;
             } else {
@@ -202,6 +216,11 @@ fn inspect_with_name_check(
             .filter(|s| !builtin(&s.trim().to_ascii_lowercase()))
             .unwrap_or(name)
             .into(),
+        description: plugin["description"]
+            .as_str()
+            .map(str::trim)
+            .filter(|description| !description.is_empty())
+            .map(str::to_owned),
         publisher: plugin["author"]["name"].as_str().map(str::to_owned),
         version: plugin["version"].as_str().map(str::to_owned),
         servers: Vec::new(),

@@ -98,10 +98,12 @@ fn confluence_compares_unique_passages_and_requires_the_fresh_version() {
         connector.compare(&change, snapshot(4, markdown)).unwrap(),
         vec![
             ConnectorChangePassage {
+                label: Some("Plan".into()),
                 before: "Ship focus first.".into(),
                 after: "Ship focus and shortcuts first.".into()
             },
             ConnectorChangePassage {
+                label: Some("Plan".into()),
                 before: "Release: June.".into(),
                 after: "Release: July.".into()
             },
@@ -209,8 +211,9 @@ fn jira_shows_old_and_new_values_from_the_same_site_and_issue() {
     assert_eq!(
         connector.compare(&edit, snapshot).unwrap(),
         vec![ConnectorChangePassage {
-            before: "summary: Keyboard draft".into(),
-            after: "summary: New keyboard shortcuts".into()
+            label: Some("Summary".into()),
+            before: "Keyboard draft".into(),
+            after: "New keyboard shortcuts".into()
         }]
     );
     assert!(
@@ -323,4 +326,63 @@ fn atlassian_rechecks_product_access_without_depending_on_product_order() {
     ] {
         assert!(matches!(check(invalid), Err(SessionProbeError::Refused(_))));
     }
+}
+
+#[test]
+fn a_change_names_the_page_by_its_title_and_the_issue_by_the_key_it_was_asked_with() {
+    let connector = Atlassian;
+    let page_edit = connector
+        .prepare_change(
+            "updateConfluenceContent",
+            args(json!({
+                "cloudId": SITE,"pageId":"718","version":4,
+                "passages":[{"old":"Ship focus first.","new":"Ship focus and shortcuts first."}]
+            })),
+        )
+        .unwrap();
+    let page = connector
+        .prepare_read(
+            "getConfluenceContent",
+            args(json!({"cloudId": SITE, "pageId": "718"})),
+        )
+        .unwrap();
+    let page_now = connector
+        .project_read(
+            &page,
+            mcp(json!({
+                "id":"718","title":"Keyboard launch","version":{"number":4},
+                "body":{"markdown":{"value":"# Plan\n\nShip focus first."}}
+            })),
+        )
+        .unwrap();
+    let named = connector.compared_item(&page_edit, &page_now).unwrap();
+    assert_eq!(named.title, "Keyboard launch");
+    assert_eq!(named.target.as_deref(), Some("“Keyboard launch”"));
+
+    let issue_edit = connector
+        .prepare_change(
+            "editJiraIssue",
+            args(json!({
+                "cloudId":SITE,"issueIdOrKey":"APP-21","fields":{"summary":"New keyboard shortcuts"}
+            })),
+        )
+        .unwrap();
+    assert_eq!(issue_edit.target, "APP-21");
+    let issue = connector
+        .prepare_read(
+            "getJiraIssue",
+            args(json!({"cloudId":SITE,"issueIdOrKey":"APP-21"})),
+        )
+        .unwrap();
+    let issue_now = connector
+        .project_read(
+            &issue,
+            mcp(json!({
+                "key":"APP-21","fields":{"summary":"Keyboard draft","status":{"name":"Open"}}
+            })),
+        )
+        .unwrap();
+    let named = connector.compared_item(&issue_edit, &issue_now).unwrap();
+    assert_eq!(named.title, "Keyboard draft");
+    assert_eq!(named.target, None);
 }

@@ -211,10 +211,7 @@ fn refuse_automation(chats: &Chats, admission: &CallerAdmission, error: &Error) 
         )
         && let Some(host) = chats.started_host()
     {
-        host.refuse_unattended_connector(
-            admission,
-            format!("Publish ticket · create issue. {error}"),
-        );
+        host.refuse_unattended_connector(admission, format!("tried to publish a ticket. {error}"));
     }
 }
 

@@ -4,4 +4,4 @@ import type { PluginConnectorId } from "./PluginConnectorId";
 import type { PluginConnectorSignIn } from "./PluginConnectorSignIn";
 import type { PluginConnectorStatus } from "./PluginConnectorStatus";
 
-export type PluginConnector = { id: PluginConnectorId, name: string, description: string, host: string | null, opens: string, reads: string, asks: string, sign_in: PluginConnectorSignIn, uses_browser: boolean, status: PluginConnectorStatus, account: PluginConnectorAccount | null, last_used_at?: string, };
+export type PluginConnector = { id: PluginConnectorId, name: string, description: string, host: string | null, opens: string, reads: string, asks: string, sign_in: PluginConnectorSignIn, uses_browser: boolean, status: PluginConnectorStatus, account: PluginConnectorAccount | null, last_used_at?: string, signed_in_at?: string, sign_in_ended_at?: string, };
