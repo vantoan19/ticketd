@@ -2857,6 +2857,10 @@ impl Supervisor {
         let ready = async {
             self.recover_storage().await?;
             self.confirm_permission_restart_cleanup().await?;
+            // A start that just failed may still be saving its pause.
+            if self.saving() {
+                self.wait_for_save_bounded().await?;
+            }
             self.chat_for_resume().await
         }
         .await;
@@ -7413,6 +7417,36 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[tokio::test]
+    async fn a_start_asked_while_a_failed_one_is_still_saving_waits_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AdmissionGate::default();
+        let stall = store.stall.clone();
+        let (mut supervisor, _) = supervisor_with_store(
+            dir.path().join("workspace.sqlite3"),
+            FakeAdapter::codex(),
+            Box::new(store),
+        );
+        let (entered, waiting) = oneshot::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        *stall.lock().unwrap() = Some((entered, resume));
+        supervisor.require_codex_reopen();
+        waiting.await.unwrap();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            release.send(()).unwrap();
+        });
+
+        let (reply, answer) = oneshot::channel();
+        supervisor
+            .prepare_first_send(StartSettings::default(), reply)
+            .await;
+        let opened = supervisor.finished_open.recv().await.unwrap();
+        supervisor.on_opened(opened).await;
+
+        answer.await.unwrap().unwrap();
     }
 
     #[tokio::test]
