@@ -9,6 +9,10 @@
 // It has the test site contract: the file under /.well-known, the record at /api/issues/{id}, and the
 // limit that the headers Ticketd-Record and Ticketd-Record-Version put on a save. A request without
 // those headers works as for any person.
+//
+// /look has faults that only a picture shows: a patch of a color that differs with every start (the
+// state on the control port tells which), a label cut off by its own button and a dialog over Save.
+import { randomInt } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
@@ -185,6 +189,16 @@ const layout = (build, heading, color, main) => `<!doctype html>
 <style>body{margin:0;font:16px sans-serif}header{padding:8px 16px;color:#fff;background:${color}}main,footer{padding:8px 16px}</style>
 </head><body><header><h1>${heading}</h1></header><main>${main}</main><footer>Build ${build}</footer></body></html>`;
 
+// Nothing of its words may tell what a picture shows.
+const lookPage = (
+  color,
+) => `<style>main{position:relative;height:420px}main *{position:absolute;margin:0}
+dialog{left:16px;top:230px;width:280px;height:110px}dialog *{position:static}</style>
+<div style="left:16px;top:16px;width:120px;height:120px;background:${color}"></div>
+<button style="left:16px;top:160px;width:84px;overflow:hidden;white-space:nowrap">Send the weekly report</button>
+<button style="left:40px;top:262px;width:120px;height:36px">Save</button>
+<dialog open aria-label="News"><p>The list has a new order.</p><button>Close</button></dialog>`;
+
 async function readJson(req) {
   let text = "";
   for await (const chunk of req) text += chunk;
@@ -212,6 +226,9 @@ export async function startPracticeSite({ build = "82", port = 0 } = {}) {
     throw new Error(`build must be one of ${BUILDS.join(", ")}`);
   // "held" fires when a save's reply or its storing waits for /release.
   const events = new EventEmitter();
+  // Strong enough to stand out on white.
+  const channel = () => randomInt(32, 208).toString(16).padStart(2, "0");
+  const color = `#${channel()}${channel()}${channel()}`;
   let issues;
   let seq = 0;
 
@@ -327,6 +344,13 @@ export async function startPracticeSite({ build = "82", port = 0 } = {}) {
       const { title, version, saves } = issues[recordId];
       return send(res, 200, { id: Number(recordId), title, version, saves });
     }
+    if (route === "GET /look")
+      return send(
+        res,
+        200,
+        layout(build, "Look", "#444", lookPage(color)),
+        "text/html",
+      );
     if (route === "GET /issues") {
       const items = Object.entries(issues).map(
         ([n, i]) =>
@@ -379,6 +403,7 @@ export async function startPracticeSite({ build = "82", port = 0 } = {}) {
   const state = () => ({
     build,
     secret: SECRET,
+    color,
     issues: Object.fromEntries(
       Object.entries(issues).map(
         ([id, { title, version, saves, received, fault }]) => [

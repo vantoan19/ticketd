@@ -404,3 +404,28 @@ test("two copies started from the command line do not collide", async (t) => {
   const urls = (await Promise.all(starts)).flat();
   assert.equal(new Set(urls).size, 4);
 });
+
+test("the look page shows its faults only in how it looks", async () => {
+  const { color } = await get("/state");
+  const other = await startPracticeSite();
+  const second = await (await fetch(other.controlUrl + "/state")).json();
+  await other.close();
+  assert.match(color, /^#[0-9a-f]{6}$/);
+  assert.notEqual(second.color, color);
+
+  const html = await (await fetch(site.url + "/look")).text();
+  const { window } = new JSDOM(html);
+  pages.push(window);
+  const { document } = window;
+  const patch = document.querySelector("main div");
+  assert.ok(patch.getAttribute("style").includes(color));
+  assert.equal(patch.textContent, "");
+  const words = document.body.textContent;
+  for (const telling of [color.slice(1), "color", "cut", "cover"])
+    assert.ok(!words.includes(telling), telling);
+  assert.ok(document.querySelector("dialog").open);
+  assert.deepEqual(
+    [...document.querySelectorAll("button")].map((it) => it.textContent),
+    ["Send the weekly report", "Save", "Close"],
+  );
+});
