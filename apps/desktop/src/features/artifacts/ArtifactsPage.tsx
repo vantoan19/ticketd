@@ -11,6 +11,7 @@ import { flushSync } from "react-dom";
 import type { Places } from "@/app/navigation";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { useContainerWidth } from "@/features/tabs/use-container-width";
+import { LAYER, useBackLayer } from "@/lib/back-layers";
 import type {
   ArtifactAttempt,
   ArtifactLibraryAttempt,
@@ -39,6 +40,8 @@ import { SaveArtifactDialog } from "./SaveArtifactDialog";
 import { useArtifactWrite } from "./use-artifact-write";
 import { MissingFilesContext, useMissingFiles } from "./use-missing-files";
 import { useShownPlace } from "./use-shown-place";
+import { useResumeVersion } from "./use-resume-version";
+import type { ViewerPlace } from "./viewer-place";
 import { AttemptStage, type AttemptActions } from "./writing/AttemptStage";
 import { NewAttemptViewer } from "./writing/NewAttemptViewer";
 import {
@@ -54,6 +57,8 @@ const ONE_PANE = 810;
 /** Narrower than these, an open panel covers the Artifact instead of standing beside it. */
 const DISCUSSION_BESIDE = 744;
 const PANEL_BESIDE = 670;
+/** A Design's canvas is covered sooner than it is squeezed. */
+const DESIGN_BESIDE = 800;
 const EMPTY_ATTEMPTS: ArtifactLibraryAttempt[] = [];
 const EMPTY_WRITING_ATTEMPTS: ArtifactAttempt[] = [];
 
@@ -115,8 +120,6 @@ export function ArtifactsPage({
 
   const { connect, width } = useContainerWidth();
   const narrow = width > 0 && width < ONE_PANE;
-  const discussionCovers = width > 0 && width < DISCUSSION_BESIDE;
-  const panelCovers = width > 0 && width < PANEL_BESIDE;
   const byProject = place.byProject ?? false;
   const [dialog, setDialog] = useState<HistoryDialog | null>(null);
   const [saving, setSaving] = useState<ArtifactSource | null>(null);
@@ -174,6 +177,11 @@ export function ArtifactsPage({
   // The shown version stays until another one of the same Artifact is read, so
   // choosing one from the history keeps the history, and the focus in it.
   const opened = view.value?.id === openId ? view.value : undefined;
+  const design = opened?.artifact_type === "design";
+  const discussionCovers =
+    width > 0 && width < (design ? DESIGN_BESIDE : DISCUSSION_BESIDE);
+  const panelCovers =
+    width > 0 && width < (design ? DESIGN_BESIDE : PANEL_BESIDE);
   const missingFiles = useMissingFiles(opened);
   const shown = useShownPlace(opened);
   const { member } = shown;
@@ -183,7 +191,46 @@ export function ArtifactsPage({
     setLinked(target?.key);
     shown.leavePlace();
   }
-  const at = shown.entry ?? entry;
+  // What was clicked in the picture beside the list, while the window shows it.
+  const [picked, setPicked] = useState<{ id: string; entry: ViewerPlace }>();
+  const chosen = picked && picked.id === openId ? picked.entry : undefined;
+  const at = shown.entry ?? (place.expanded ? chosen : undefined) ?? entry;
+  // A Design that opens without naming a version or place opens where it was.
+  useResumeVersion(
+    (place.expanded || narrow) && !place.open?.version && !at
+      ? openId
+      : undefined,
+    opened,
+    (version) => show(openId!, version),
+  );
+  const listScroll = useRef(0);
+  const focusChosen = () =>
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLElement>(
+          '.artifacts-library .artifact-entry[aria-current="true"]',
+        )
+        ?.focus({ preventScroll: true }),
+    );
+  const openDesign = (screen: string | null) => {
+    if (!opened) return;
+    setPicked({
+      id: opened.id,
+      entry: screen ? { kind: "screen", id: screen } : { kind: "all" },
+    });
+    change({ expanded: true, details: false, history: false });
+  };
+  const toList = () => {
+    setPicked(undefined);
+    change({
+      expanded: false,
+      details: false,
+      history: false,
+      ...(openId && { open: { id: openId, version: null } }),
+    });
+    focusChosen();
+  };
+  useBackLayer(!!chosen && place.expanded && !narrow, toList, LAYER.leave);
 
   const show = (
     id: string | null,
@@ -300,6 +347,24 @@ export function ArtifactsPage({
     [writing, opened, attemptActions, place.expanded, at],
   );
 
+  const closeColumn = () => {
+    const button = place.history
+      ? ".artifact-bar-button.is-version"
+      : place.details
+        ? '[aria-label="Artifact details"], [aria-label="More"]'
+        : "[data-artifact-discussion]";
+    if (place.discussion) discussion.hide();
+    else change({ details: false, history: false });
+    requestAnimationFrame(() =>
+      main.current?.querySelector<HTMLElement>(button)?.focus(),
+    );
+  };
+  useBackLayer(
+    design && !!(place.details || place.history || place.discussion),
+    closeColumn,
+    LAYER.column,
+  );
+
   async function add() {
     const path = await chooseFile({ multiple: false, directory: false });
     if (typeof path === "string") setSaving({ kind: "path", path });
@@ -330,6 +395,17 @@ export function ArtifactsPage({
       data-narrow={narrow || undefined}
       data-panel-covers={panelCovers || undefined}
       data-discussion-covers={discussionCovers || undefined}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          !design ||
+          !(event.target as Element).closest(".artifacts-details")
+        )
+          return;
+        event.preventDefault();
+        closeColumn();
+      }}
     >
       {stale && <RefreshFailed onRetry={stale} />}
       {showLibrary && (
@@ -349,6 +425,7 @@ export function ArtifactsPage({
           onGallery={handleGallery}
           onAdd={handleAdd}
           onOpen={handleOpen}
+          scroll={listScroll}
         />
       )}
       {showViewer && (
@@ -387,6 +464,7 @@ export function ArtifactsPage({
                     change({ history: !place.history, details: false });
                   }}
                   onDialog={setDialog}
+                  onOpenDesign={openDesign}
                   onBack={() => show(null)}
                   onVersion={(version) => show(opened.id, version)}
                   onMember={shown.openMember}
@@ -405,13 +483,14 @@ export function ArtifactsPage({
                     discussion.hide();
                     change({ details: !place.details, history: false });
                   }}
-                  onExpanded={() =>
+                  onExpanded={() => {
+                    if (place.expanded && design) return toList();
                     change({
                       expanded: !place.expanded,
                       ...(place.expanded && { details: false, history: false }),
                       ...(openId && { open: { id: openId, version: null } }),
-                    })
-                  }
+                    });
+                  }}
                 />
               </PreviewDiscussionContext.Provider>
             </MissingFilesContext>
