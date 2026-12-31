@@ -48,7 +48,9 @@ const UNFINISHED: &str =
 /// Its one button shows a person something private.
 const PRIVATE: &str = r#"<!doctype html><title>Private</title><style>button { position: fixed; inset: 0;
 width: 100vw; height: 100vh }</style><button onclick="alert('Your recovery code is 4471'); new Image().src =
-'http://private.example/seen'">Show</button>"#;
+'http://private.example/seen'; window.open('http://private.example/window'); Object.assign(
+document.createElement('a'), {href: 'data:,x', download: 'recovery-4471.txt'}).click();
+location = 'ticketd-private:x'">Show</button>"#;
 
 /// Without a title, so that Chromium makes one of the address.
 const UNTITLED: &str = r#"<!doctype html><h1>Reset</h1>"#;
@@ -899,6 +901,8 @@ async fn what_the_page_told_a_person_is_not_told_to_the_agent() {
     assert!(after.text.contains("button \"Show\""));
     assert!(!after.text.contains("4471"));
     assert!(!after.text.contains("private.example"));
+    assert!(!after.text.contains("downloads nothing"));
+    assert!(!after.text.contains("ticketd-private"));
     desk.jobs.end(Which::All, Ended::Quitting).await;
 }
 

@@ -26,7 +26,7 @@ use crate::{
     jobs::{Allowed, BrowserView, Ended, Inner, PageQuestion, Permit, Refused, Stage, Told, Who},
     line::{Line, LineError},
     outline::{Changes, Named, Numbers, Outline, hide_secrets},
-    page::{Answers, Input, Page, Picture, Seen},
+    page::{Answers, Input, Page, Picture, Seen, Unmet},
     picture::{Area, LONGEST_SIDE, finish},
     programs::Programs,
     proxy::{Blocked, Proxy, Writes},
@@ -203,9 +203,11 @@ struct Room {
     secrets: BTreeSet<String>,
     /// How many blocked requests the agent has heard of.
     blocked: usize,
-    /// ticketd held back something while the page wasn't the agent's.
+    /// The same for what Chromium refused.
+    unmet: usize,
+    /// Something was held back or refused while the page wasn't the agent's.
     meanwhile: bool,
-    /// The number of the holding that `blocked` and the page's questions are counted for.
+    /// The number of the holding that these and the page's questions are counted for.
     counted: u64,
     _place: OwnedSemaphorePermit,
 }
@@ -738,6 +740,7 @@ impl Job {
             numbers: Numbers::default(),
             secrets: BTreeSet::new(),
             blocked: 0,
+            unmet: 0,
             meanwhile: false,
             counted: 0,
             _place: place,
@@ -1209,7 +1212,8 @@ impl Room {
             if self.counted != number {
                 self.counted = number;
                 self.page.answered();
-                self.meanwhile |= self.proxy.report().borrow().refused.len() > self.blocked;
+                self.meanwhile |= self.proxy.report().borrow().refused.len() > self.blocked
+                    || !self.page.unmet(self.unmet).is_empty();
                 self.forget_blocked();
             }
             let gate = Gate::new(self.browser.line())
@@ -1281,6 +1285,7 @@ impl Room {
             .answer_with(if confirm { Answers::Yes } else { Answers::No });
         // What a page misses is told anew each time it loads.
         self.forget_blocked();
+        let downloads = self.page.downloads();
         let step = vec!["open".to_owned(), address.to_owned()];
         let replies = self.drive(job, permit, &[step], LOADING).await;
         // A lost answer says nothing about the page. ticketd's own line knows what became of it.
@@ -1297,6 +1302,15 @@ impl Room {
         let slow =
             !reply.success && (error.starts_with("Timed out after ") || (lost && landed.is_none()));
         if !reply.success && !slow && landed != Some(true) {
+            // Nothing is wrong with such a page: there is none, and the one before stays.
+            if self.page.downloads() > downloads {
+                let look = self.look(job, permit).await?;
+                let shown = self.look.show(SHORT);
+                let said = "That address is a download, not a page, and ticketd downloads nothing. This is what is open now.";
+                let mut told = self.tell(said.to_owned(), &look, shown);
+                told.code.get_or_insert("download");
+                return Ok(told);
+            }
             let mut told = Told::from(Refused::new(
                 "not_loaded",
                 "The page did not load. Its error is below.",
@@ -1728,6 +1742,11 @@ impl Room {
         part: Option<Reference>,
         find: Option<&str>,
     ) -> Result<Told, Refused> {
+        let mut said = "This is the page now.".to_owned();
+        // A page that is held back has no references, which says nothing about the one that was asked for.
+        if look.held_back {
+            return Ok(held_back(said));
+        }
         let mut shown = match part {
             None => self.look.clone(),
             Some(part) => self.look.around(part).ok_or_else(|| {
@@ -1737,7 +1756,6 @@ impl Room {
                 )
             })?,
         };
-        let mut said = "This is the page now.".to_owned();
         if let Some(words) = find {
             shown = shown.find(words);
             said = format!("These lines hold {:?}.", echoed(words));
@@ -1808,7 +1826,8 @@ impl Room {
 
     fn forget_blocked(&mut self) {
         self.proxy.forget_refused();
-        self.blocked = 0;
+        self.page.forget_unmet();
+        (self.blocked, self.unmet) = (0, 0);
     }
 
     /// What the page asked and what ticketd kept from it since the last answer.
@@ -1873,6 +1892,21 @@ impl Room {
                 Blocked::NoSocket => format!("The site refused a live connection (WebSocket) of the page: {what}. What comes over it is missing. If the development server itself uses it, the page's scripts may not run: open the address that the server prints when it starts."),
                 Blocked::ServiceWorker => format!("ticketd runs no service workers, and blocked the one of {what}."),
             });
+        }
+        let unmet = self.page.unmet(self.unmet);
+        self.unmet += unmet.len();
+        for (kind, told) in [
+            (Unmet::Download, "ticketd downloads nothing"),
+            (Unmet::Window, "ticketd opens no second window"),
+            (Unmet::App, "ticketd opens no other app"),
+        ] {
+            let what: Vec<String> = (unmet.iter())
+                .filter(|(it, _)| *it == kind)
+                .map(|(_, what)| format!("{:?}", short(&self.hidden(what), 200)))
+                .collect();
+            if !what.is_empty() {
+                said.push_str(&format!("\n{told}: {}.", what.join(", ")));
+            }
         }
     }
 }

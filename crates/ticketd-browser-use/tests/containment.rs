@@ -1037,3 +1037,100 @@ async fn a_page_hears_its_site_over_a_socket_and_the_site_hears_nothing() {
     desk.quit().await;
     assert_eq!(*heard.lock().unwrap(), Vec::<String>::new());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_download_a_window_and_another_app_are_named_each_time_the_page_loads() {
+    let programs = programs();
+    let site = listener().await;
+    let origin = format!("http://{}", site.local_addr().unwrap());
+    serve(site, Heard::default(), |path| {
+        match path {
+        "/plain" => page("<title>Plain</title><h1>Plain</h1>"),
+        "/file" => (
+            "200 OK",
+            "content-type: text/csv\r\ncontent-disposition: attachment; filename=\"report.csv\"\r\n".to_owned(),
+            "made-up".to_owned(),
+        ),
+        "/bytes" => reply("200 OK", "application/octet-stream", "made-up"),
+        "/link" => page("<a href='/plain' download='named.txt'>a</a><script>document.links[0].click()</script>"),
+        "/window" => page("<script>window.open('/popup?script'); window.open('/popup?script')</script>"),
+        "/blank" => page("<a href='/popup?link' target=_blank>a</a><script>document.links[0].click()</script>"),
+        "/app" => page("<script>location = 'ticketd-script:private-words'</script>"),
+        "/frame" => page("<iframe src='ticketd-frame:private-words'></iframe>"),
+        _ => missing(),
+    }
+    });
+    let desk = Desk::new(programs, origin.clone(), None);
+    assert_eq!(desk.open("/plain").await.code, None);
+    // An address that is a file: said so, with what is open instead.
+    for (path, name) in [("/file", "report.csv"), ("/bytes", "bytes")] {
+        let told = desk.open(path).await;
+        assert_eq!(told.code, Some("download"), "{path}: {}", told.text);
+        assert!(
+            told.text.contains("is a download, not a page"),
+            "{}",
+            told.text
+        );
+        let named = format!("\nticketd downloads nothing: {name:?}.\n");
+        assert!(told.text.contains(&named), "{}", told.text);
+        assert!(told.text.contains("heading \"Plain\""), "{}", told.text);
+    }
+    for (path, line) in [
+        ("/link", "downloads nothing: \"named.txt\"".to_owned()),
+        (
+            "/window",
+            format!("opens no second window: \"{origin}/popup?script\""),
+        ),
+        (
+            "/window",
+            format!("opens no second window: \"{origin}/popup?script\""),
+        ),
+        (
+            "/blank",
+            format!("opens no second window: \"{origin}/popup?link\""),
+        ),
+        ("/app", "opens no other app: \"ticketd-script:\"".to_owned()),
+        (
+            "/frame",
+            "opens no other app: \"ticketd-frame:\"".to_owned(),
+        ),
+    ] {
+        let line = format!("ticketd {line}.");
+        let mut said = desk.open(path).await.text;
+        // A page may try only after it has loaded.
+        for _ in 0..20 {
+            if said.contains(&line) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            said = desk.look().await.text;
+        }
+        assert!(said.lines().any(|it| it == line), "{path}: {said}");
+        assert!(!said.contains("private-words"), "{said}");
+    }
+    desk.quit().await;
+}
+
+/// Its password fields are replaced all the time, so one is gone before ticketd can ask what it is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the pinned programs in TICKETD_BROWSER_USE_PROGRAMS; run explicitly with --include-ignored"]
+async fn a_part_of_a_page_that_is_held_back_is_held_back_too() {
+    let programs = programs();
+    let site = listener().await;
+    let origin = format!("http://{}", site.local_addr().unwrap());
+    serve(site, Heard::default(), |path| match path {
+        "/busy" => page(
+            "<h1>Busy</h1><p></p><script>const again = () => { document.querySelector('p').innerHTML = '<input type=password value=made-up-word>'.repeat(100); setTimeout(again, 5); }; again()</script>",
+        ),
+        _ => missing(),
+    });
+    let desk = Desk::new(programs, origin, None);
+    assert_eq!(desk.open("/busy").await.code, Some("held_back"));
+    let part = BrowserAction::Snapshot {
+        part: Some("e1".parse().unwrap()),
+        find: None,
+    };
+    assert_eq!(desk.ask(part).await.code, Some("held_back"));
+    desk.quit().await;
+}

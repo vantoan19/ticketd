@@ -48,6 +48,7 @@ These cost time to find out. Check them again with each new pair.
 
 - While a page's next address hasn't answered, Chromium holds back every command to that page. Commands to the browser itself still work.
 - The headless shell has a clipboard of its own, ignores links that open another app, cancels file dialogs and never grants a permission.
+- Chromium tells of a refused download (`Browser.downloadWillBegin`, also with `deny`), a new window (`Page.windowOpen`) and a link, script or frame to another app (`Page.frameRequestedNavigation`). It tells nothing of a redirect to another app: opening such an address only fails with `net::ERR_ABORTED`.
 - Chromium sends a request again by itself when a kept-open connection closes without an answer. The proxy answers the page instead.
 - Chromium asks the proxy for a tunnel (`CONNECT`) for every socket, also an unencrypted one. The proxy speaks HTTP and WebSocket inside that tunnel, so it sees the handshake and each message.
 - Development servers need that socket. A page of Next.js doesn't start without it, and `next dev` refuses it when the page was opened at `127.0.0.1` and the server was started without that name.

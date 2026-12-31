@@ -100,13 +100,13 @@ impl Browser {
             folder,
         };
         let ready = async {
-            // ticketd reads no file that a page sends.
+            // ticketd reads no file that a page sends. The events say which ones it refused.
             browser
                 .line
                 .call(
                     None,
                     "Browser.setDownloadBehavior",
-                    json!({"behavior": "deny"}),
+                    json!({"behavior": "deny", "eventsEnabled": true}),
                 )
                 .await
         };

@@ -18,7 +18,7 @@ use crate::{
     secrets::names_a_secret,
 };
 
-/// Dialogs that an answer tells one by one.
+/// Dialogs that an answer tells one by one, and refusals of each kind that are told at all.
 const LISTED: usize = 20;
 
 /// A page counts as settled when nothing on it changed for this long, or after the longer time.
@@ -143,6 +143,14 @@ pub(crate) struct Seen {
     pub crashed: bool,
 }
 
+/// What Chromium refuses a page without telling it to anybody else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unmet {
+    Download,
+    Window,
+    App,
+}
+
 /// Who answers when the page asks something.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Answers {
@@ -184,6 +192,10 @@ struct State {
     answered: Vec<(Question, bool)>,
     /// Answered beyond [`LISTED`]. A page can ask without end.
     unlisted: usize,
+    /// Each once, in the order they came.
+    unmet: Vec<(Unmet, String)>,
+    /// Counts every download, so that an address that is one can be told apart.
+    downloads: u64,
     watched: bool,
     number: u64,
 }
@@ -268,6 +280,20 @@ impl Page {
         let mut state = self.shared.state();
         let answered = std::mem::take(&mut state.answered);
         (answered, std::mem::take(&mut state.unlisted))
+    }
+
+    /// What was refused after the first `heard` entries.
+    pub(crate) fn unmet(&self, heard: usize) -> Vec<(Unmet, String)> {
+        let state = self.shared.state();
+        state.unmet.iter().skip(heard).cloned().collect()
+    }
+
+    pub(crate) fn forget_unmet(&self) {
+        self.shared.state().unmet.clear();
+    }
+
+    pub(crate) fn downloads(&self) -> u64 {
+        self.shared.state().downloads
     }
 
     /// A page that loads its next address, or whose script is busy, holds every question back.
@@ -437,6 +463,23 @@ impl State {
     fn session(&self) -> Option<&str> {
         self.pages.get(self.current.as_deref()?).map(String::as_str)
     }
+
+    /// Whether this is a page or a frame that ticketd attached itself, and not the driver.
+    fn ours(&self, session: &str) -> bool {
+        self.frames.contains_key(session) || self.pages.values().any(|it| it == session)
+    }
+
+    /// What happens while a person holds the page is theirs, and isn't even kept.
+    fn refused(&mut self, kind: Unmet, what: &str) {
+        let mut of_this_kind = self.unmet.iter().filter(|(it, _)| *it == kind);
+        if self.answers != Answers::Person
+            && !what.is_empty()
+            && of_this_kind.clone().count() < LISTED
+            && of_this_kind.all(|(_, known)| known != what)
+        {
+            self.unmet.push((kind, what.to_owned()));
+        }
+    }
 }
 
 impl Shared {
@@ -550,6 +593,22 @@ impl Shared {
                     self.seen.send_modify(|seen| seen.crashed = true);
                 } else {
                     self.name(info);
+                }
+            }
+            ("Browser.downloadWillBegin", None) => {
+                state.downloads += 1;
+                let name = params["suggestedFilename"].as_str().unwrap_or_default();
+                state.refused(Unmet::Download, name);
+            }
+            ("Page.windowOpen" | "Page.frameRequestedNavigation", Some(session))
+                if state.ours(session) =>
+            {
+                let address = params["url"].as_str().unwrap_or_default();
+                if let Some(scheme) = other_app(address) {
+                    // Only the scheme: the rest can hold private words.
+                    state.refused(Unmet::App, &format!("{scheme}:"));
+                } else if method == "Page.windowOpen" {
+                    state.refused(Unmet::Window, address);
                 }
             }
             (_, Some(session)) if state.session() == Some(session) => match method {
@@ -676,6 +735,28 @@ impl Input {
             Self::Text { text } => ("Input.insertText", json!({"text": text})),
         })
     }
+}
+
+/// The scheme of an address that Chromium would hand to another program.
+fn other_app(address: &str) -> Option<String> {
+    let scheme = url::Url::parse(address).ok()?.scheme().to_owned();
+    let browsers = [
+        "about",
+        "blob",
+        "chrome",
+        "chrome-error",
+        "data",
+        "devtools",
+        "file",
+        "filesystem",
+        "http",
+        "https",
+        "javascript",
+        "view-source",
+        "ws",
+        "wss",
+    ];
+    (!browsers.contains(&scheme.as_str())).then_some(scheme)
 }
 
 /// Width and height of a JPEG in base64, from its header.
