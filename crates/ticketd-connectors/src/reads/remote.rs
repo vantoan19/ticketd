@@ -378,8 +378,9 @@ pub(crate) fn comparison_read_available(
     available: impl Fn(&ToolShape) -> bool,
 ) -> bool {
     adapter.required_comparison_read(tool).is_none_or(|name| {
+        let wire = adapter.wire_tool(name);
         checked.iter().any(|shape| {
-            shape.name == name
+            shape.name == wire
                 && shape.kind == ToolKind::Read
                 && adapter.supports_comparison_read(tool, name, &shape.input)
                 && available(shape)
@@ -1204,9 +1205,10 @@ impl ReadServer for RemoteRead {
             .connector_tool_inventory(self.adapter.id(), self.adapter.binding_address())
             .map_err(|_| unavailable())?
             .unwrap_or_default();
+        let wire = self.adapter.wire_tool(tool);
         let entry = inventory
             .iter()
-            .find(|schema| schema.kind == ToolKind::Read && schema.name == tool)
+            .find(|schema| schema.kind == ToolKind::Read && schema.name == wire)
             .ok_or_else(changed_tool)?;
         let input = self
             .adapter

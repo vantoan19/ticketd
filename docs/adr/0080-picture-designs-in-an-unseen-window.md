@@ -39,3 +39,17 @@ shows the Design's mark.
   from the one that shows the Design.
 - A private WebKit switch that lets an off-screen window draw: it worked in a trial and
   was not taken, since public functions are enough.
+
+## Amendment, 1 January 2027: an Agent looks through the same window
+
+`ticketd design look` asks for pictures of chosen screens, of a version or of unfinished
+work. They are drawn by the same windows, behind everything a person waits for and by
+never more than one of the two, so that many screens of an Agent keep no canvas
+waiting. A picture for an Agent goes into its scratchpad and never into the store. It
+is written under the same lock and after the same check as a kept one, so a File removed
+while it is drawn leaves none.
+
+The drawn page is also asked what is wrong with it: blank, a script error, a file it
+did not get, text or width cut off. That answer comes from a page nobody trusts, so it
+has a fixed shape, is cut to length and is passed on as plain text. The preview server
+of this window adds the files it was asked for and does not have.

@@ -13,6 +13,7 @@ import type { Send } from "./use-send";
 
 export function CommentBox({
   ref,
+  inSheet,
   name,
   draft,
   pulling,
@@ -27,6 +28,7 @@ export function CommentBox({
   onClose,
 }: {
   ref: Ref<HTMLDivElement>;
+  inSheet: boolean;
   /** What the part is called, such as "Pay button". */
   name: string;
   draft: Draft;
@@ -72,7 +74,8 @@ export function CommentBox({
       className="design-box"
       data-float=""
       data-box-part=""
-      data-keep-size=""
+      // A sheet is not on the canvas, so it has no size to keep.
+      data-keep-size={inSheet ? undefined : ""}
       data-pulling={pulling || undefined}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;

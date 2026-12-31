@@ -6,6 +6,10 @@ const LABELS: Record<string, string> = {
   new_str: "New text",
   "parent page_id": "Inside",
   "parent data_source_id": "Inside",
+  "issue id": "Issue ID",
+  "state name": "Status",
+  "team id": "Team ID",
+  "team key": "Team",
 };
 
 /** "allow_deleting_content" and "issueId" as "Allow deleting content" and "Issue ID". */

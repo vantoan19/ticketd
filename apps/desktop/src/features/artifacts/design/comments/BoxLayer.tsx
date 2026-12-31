@@ -118,6 +118,7 @@ function Box({
   const box = open.thread ? (
     <ThreadBox
       ref={setElement}
+      inSheet={inSheet}
       id={open.thread}
       name={place.words || place.title}
       draft={draft}
@@ -136,6 +137,7 @@ function Box({
   ) : (
     <CommentBox
       ref={setElement}
+      inSheet={inSheet}
       name={place.words || place.title}
       draft={draft}
       pulling={pulling}

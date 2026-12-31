@@ -81,6 +81,53 @@ async fn recognizes_only_the_reviewed_linear_list_names() {
 }
 
 #[tokio::test]
+async fn keeps_the_renamed_linear_tools_that_match_their_reviewed_shapes() {
+    let current = calls::tests::current_tools();
+    for narrow_reads in [true, false] {
+        let mut listed: Vec<_> = current
+            .iter()
+            .map(|tool| {
+                json!({"name": tool.name, "inputSchema": tool.input,
+                    "annotations": {"readOnlyHint": tool.kind == ToolKind::Read}})
+            })
+            .collect();
+        if !narrow_reads {
+            listed[0]["inputSchema"] = json!({"type": "object"});
+        }
+        let (result, _) = fixture(&[
+            Response::Initialize,
+            Response::Initialized,
+            Response::LinearLists(json!(listed)),
+            Response::Viewer,
+        ])
+        .await;
+        let tools: Vec<_> = result
+            .unwrap()
+            .tools
+            .into_iter()
+            .map(|tool| (tool.name, tool.kind))
+            .collect();
+        let expected: &[(&str, ToolKind)] = if narrow_reads {
+            &[
+                ("CreateIssue", ToolKind::Change),
+                ("PostComment", ToolKind::Send),
+                (LINEAR_RETRIEVE, ToolKind::Read),
+                ("UpdateIssue", ToolKind::Change),
+            ]
+        } else {
+            &[("CreateIssue", ToolKind::Change)]
+        };
+        assert_eq!(
+            tools,
+            expected
+                .iter()
+                .map(|(name, kind)| ((*name).to_owned(), *kind))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_refused_key_is_not_replayed_and_the_refusal_omits_the_echoed_key() {
     let (result, requests) = fixture(&[Response::Status("401 Unauthorized", KEY)]).await;
     assert_eq!(requests, [INITIALIZE]);
