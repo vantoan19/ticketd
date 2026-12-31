@@ -2945,6 +2945,7 @@ async fn streamed_text_is_coalesced_checkpointed_and_flushed_before_a_request() 
     assert_eq!(assistant(&f), None);
 
     tokio::time::sleep(TEXT_CHECKPOINT_INTERVAL).await;
+    eventually(|| assistant(&f).is_some()).await;
     let saved = assistant(&f).unwrap();
     assert_eq!(
         (saved.text.as_str(), saved.complete),
