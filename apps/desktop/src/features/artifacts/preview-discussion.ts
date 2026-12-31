@@ -20,9 +20,14 @@ export type PlaceMark = {
   waits?: boolean;
 };
 
+/** An open comment made on an earlier version of the member on screen. */
+export type OlderPin = PlaceMark & { versionNumber: number };
+
 /** Comments on exact places, for a Design, a deck or a workbook. */
 export type PlaceMarks = {
   pins: PlaceMark[];
+  /** Comments of earlier versions, which may be at home on this one too. */
+  older?: OlderPin[] | undefined;
   /** Reads the comments at a pin. */
   open: (id: string) => void;
   /** Comments on a picked place, or moves the waiting comment there. */

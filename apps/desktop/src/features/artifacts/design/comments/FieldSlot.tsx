@@ -1,5 +1,6 @@
 /** The field's place at the bottom of the canvas, and the sheet above it. */
 import { useContext, useEffect } from "react";
+import { useChangesLine } from "../changes/ChangesLine";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
@@ -36,6 +37,7 @@ export function FieldSlot() {
     // an Agent works, asks or was stopped (T-UB1206, T-AX747)
     useOnTheWayLine(),
     // what the last request brought (T-UB1201, T-UB1205)
+    useChangesLine(),
   ];
   if (!comments) return null;
   return (

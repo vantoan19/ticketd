@@ -4,11 +4,16 @@ import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { PreviewDiscussionContext } from "../preview-discussion";
 import { DesignBoard } from "./canvas/DesignBoard";
 import { CommentsContext } from "./comments/context";
-import { COMMENT_SLOTS } from "./comments/slots";
+import { ChangesContext } from "./changes/context";
+import { PinProbe } from "./changes/PinProbe";
+import { SLOTS } from "./changes/slots";
+import { useChanges } from "./changes/use-changes";
+import { useMovedPins } from "./changes/pin-moves";
 import { useCanvasComments } from "./comments/use-canvas-comments";
 import { useDesignPreview } from "./use-design";
 import "./canvas/canvas.css";
 import "./comments/comments.css";
+import "./changes/changes.css";
 
 export type DesignViewerProps = {
   artifactId: string;
@@ -61,17 +66,25 @@ export function DesignViewer({
     () => ({ artifactId, versionId }),
     [artifactId, versionId],
   );
+  const design =
+    preview.state === "open" && preview.status.status === "ready"
+      ? preview.status.design
+      : null;
+  const session = preview.state === "open" ? preview.session : null;
+  const changes = useChanges({
+    artifactId,
+    versionId,
+    design,
+    session,
+    old,
+  });
+  const moved = useMovedPins(versionId, discussion?.marks);
   const comments = useCanvasComments({
     artifactId,
     versionId,
     member,
-    design:
-      preview.state === "loading" || preview.state === "failed"
-        ? null
-        : preview.status.status === "ready"
-          ? preview.status.design
-          : null,
-    marks: discussion?.marks,
+    design,
+    marks: moved,
     old,
   });
   useEffect(() => {
@@ -90,7 +103,7 @@ export function DesignViewer({
         <FailureState failure={preview.failure} onRetry={retry} />
       </div>
     );
-  const { status, session } = preview;
+  const { status } = preview;
   if (status.status !== "ready" || !status.design.screens.length)
     return <>{fallback}</>;
   const board = (
@@ -107,12 +120,22 @@ export function DesignViewer({
       page={page}
       onPage={onPage}
       marks={comments.marks}
-      slots={comments.marks ? COMMENT_SLOTS : undefined}
+      slots={comments.marks ? SLOTS : undefined}
     />
   );
   return (
     <CommentsContext.Provider value={comments.marks ? comments.context : null}>
-      {board}
+      <ChangesContext.Provider value={comments.marks ? changes : null}>
+        {board}
+        {session && (
+          <PinProbe
+            versionId={versionId}
+            design={status.design}
+            session={session}
+            pins={discussion?.marks?.older}
+          />
+        )}
+      </ChangesContext.Provider>
     </CommentsContext.Provider>
   );
 }
