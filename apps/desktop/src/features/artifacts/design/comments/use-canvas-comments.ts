@@ -243,7 +243,17 @@ export function useCanvasComments({
     return sent;
   };
 
-  const current = open?.start.discussion_id ?? null;
+  // A new comment has its pin once its first words are kept, and it is this box's.
+  const current = !open
+    ? null
+    : (open.start.discussion_id ??
+      waiting.findLast(
+        (each) =>
+          !each.reply &&
+          isDesignPlace(each.locator) &&
+          partKey(each.locator) === partKey(open.place),
+      )?.discussion_id ??
+      null);
   const merged: PlaceMarks | undefined = marks && {
     ...marks,
     pins: pinsWith(marks.pins, waiting, current).map((pin) => ({

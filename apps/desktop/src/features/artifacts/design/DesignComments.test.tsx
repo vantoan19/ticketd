@@ -329,6 +329,20 @@ describe("comments on a Design", () => {
     ).toEqual(["elements-request"]);
   });
 
+  it("marks the pin of the comment being written, once its words are kept", async () => {
+    backend();
+    mocked = true;
+    open(marks());
+    const { words } = await boxOnPay();
+
+    fireEvent.change(words, { target: { value: "Make it wider" } });
+
+    const pin = await screen.findByRole("button", {
+      name: "Comment 1 on Pay $54.00 button. Waits for Send",
+    });
+    await waitFor(() => expect(pin).toHaveAttribute("aria-current", "true"));
+  });
+
   it("keeps the words however the box closes, and undoes the bin", async () => {
     const at = backend();
     mocked = true;
