@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DesignBoard } from "./canvas/DesignBoard";
 import { DesignViewer } from "./DesignViewer";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -202,6 +203,55 @@ describe("a Design on its canvas", () => {
     const name = canvas().querySelector<HTMLElement>(".design-screen-name")!;
     expect(canvas().dataset.moving).toBe("");
     expect((Number(name.style.scale) * zoom()) / 100).toBeCloseTo(1, 1);
+  });
+
+  it("moves the view without drawing the canvas or a screen again", async () => {
+    // Asked for again each time the canvas, or a screen's name, is drawn.
+    const between = vi.fn(() => null);
+    const besideName = vi.fn(() => null);
+    render(
+      <TestReads>
+        <DesignBoard
+          design={{
+            flows: [],
+            screens: design.screens.map((each) => ({
+              ...each,
+              page: "",
+              position: null,
+            })),
+            states: design.states.map((each) => ({
+              ...each,
+              page: "",
+              position: null,
+            })),
+            pages: [],
+            sections: [],
+            notes: [],
+            omitted: [],
+          }}
+          session={null}
+          pictures={null}
+          incomplete={false}
+          slots={{ between, besideName }}
+        />
+      </TestReads>,
+    );
+    await screen.findByRole("button", { name: "Bag" });
+    const viewport = () =>
+      document.querySelector<HTMLElement>(".react-flow__viewport")!.style
+        .transform;
+    const before = { zoom: zoom(), transform: viewport() };
+    between.mockClear();
+    besideName.mockClear();
+
+    fireEvent.wheel(canvas(), { deltaX: 40, deltaY: 30 });
+    fireEvent.wheel(canvas(), { deltaY: 100, ctrlKey: true });
+
+    expect(zoom()).toBeLessThan(before.zoom);
+    expect(viewport()).not.toBe(before.transform);
+    screen.getByText(`${zoom()}%`);
+    expect(between).not.toHaveBeenCalled();
+    expect(besideName).not.toHaveBeenCalled();
   });
 
   it("opens at the screen a link names", async () => {
