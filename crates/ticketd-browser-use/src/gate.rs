@@ -19,7 +19,7 @@ use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::{
     net::TcpListener,
-    sync::mpsc,
+    sync::{mpsc, watch},
     task::{AbortHandle, JoinSet},
 };
 use tokio_tungstenite::{
@@ -82,11 +82,15 @@ struct Shared {
     /// does mixes with what ticketd does.
     root: String,
     state: Mutex<State>,
+    /// The driver's connection ended although ticketd had not closed the gate.
+    lost: watch::Sender<bool>,
 }
 
 #[derive(Default)]
 struct State {
     open: bool,
+    /// ticketd closed the gate to take the driver's access away, so its end is nothing to tell.
+    closed: bool,
     /// The latest page load that was passed on and not yet answered: its number and its session.
     navigating: Option<(u64, String)>,
     /// How many page loads were passed on.
@@ -137,6 +141,7 @@ impl Gate {
                 ..State::default()
             }),
             root,
+            lost: watch::Sender::new(false),
         });
         let events = shared.clone();
         let listener = line.listen(move |event| events.event(event));
@@ -165,6 +170,15 @@ impl Gate {
         Open(self.shared.clone())
     }
 
+    /// Finishes when the driver's background program is gone and ticketd didn't end it.
+    pub(crate) async fn lost(&self) {
+        let _ = self.shared.lost.subscribe().wait_for(|lost| *lost).await;
+    }
+
+    pub(crate) fn is_lost(&self) -> bool {
+        *self.shared.lost.borrow()
+    }
+
     /// Whether a page load is still on its way.
     pub(crate) fn navigating(&self) -> bool {
         self.shared.state().navigating.is_some()
@@ -179,6 +193,7 @@ impl Gate {
     pub fn close(&self) {
         let mut state = self.shared.state();
         state.open = false;
+        state.closed = true;
         // A page that is still on its way would land under whoever holds it next. One that has begun to
         // show is answered already, and loads on.
         if let Some((_, session)) = state.navigating.take() {
@@ -503,5 +518,9 @@ where
         () = read => {}
         () = shared.line.gone() => {}
     }
-    shared.state().driver = None;
+    let mut state = shared.state();
+    state.driver = None;
+    if !state.closed {
+        shared.lost.send_replace(true);
+    }
 }

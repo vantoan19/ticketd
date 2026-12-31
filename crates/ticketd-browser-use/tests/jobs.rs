@@ -9,9 +9,10 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+use sysinfo::{Pid, ProcessesToUpdate, System};
 use ticketd_browser_use::{
     Allowed, AllowedSite, Answer, Asker, BrowserJobs, BrowserView, Control, Ended, Holder, Input,
     Install, InstallState, May, MouseAction, MouseButton, Refused, Setup, Source, Stage, Verdict,
@@ -552,6 +553,36 @@ async fn a_lost_answer_of_the_driver_hides_nothing_that_ticketd_can_see() {
     assert_eq!(slow, 1);
     desk.jobs.end(Which::All, Ended::Quitting).await;
     assert_eq!(desk.left(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_driver_that_dies_ends_its_browser_without_a_step() {
+    let Some(programs) = programs() else { return };
+    let desk = Desk::new(Some(programs)).await;
+    let agent = Agent::new("chat", 1);
+    desk.ask(&agent, desk.open("/issues/42")).await;
+    // Its background program, by the number it wrote down. No other process is touched.
+    let written = std::fs::read_to_string(&driver_files(&desk, "pid")[0]).unwrap();
+    let pid = Pid::from_u32(written.trim().parse().unwrap());
+    let mut system = System::new().unwrap();
+    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+    // This takes a while on Windows, where it starts a program. The other one is gone when it returns.
+    assert!(system.process(pid).unwrap().kill());
+    let started = Instant::now();
+    desk.see(|view| view.stage == Stage::Ended(Ended::Failed))
+        .await;
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    // Its programs end after that, and then its folder goes.
+    while desk.left() > 0 {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let told = desk.ask(&agent, snapshot(None)).await;
+    assert_eq!(told.code, Some("browser_failed"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

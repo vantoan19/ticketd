@@ -43,6 +43,9 @@ const NO_ANSWER: Duration = Duration::from_secs(4);
 /// How often ticketd looks whether Windows is locked.
 pub(crate) const LOCK_AGAIN: Duration = Duration::from_secs(1);
 
+/// How long the end of a program that just died may take to reach the gate.
+const DYING: Duration = Duration::from_millis(200);
+
 /// A pane that is only drawn anew is back sooner than this.
 const PANE_GONE: Duration = Duration::from_secs(2);
 
@@ -793,8 +796,14 @@ impl Job {
             }
             self.end_old_driver(room, number).await;
             let closes_at = self.state().holding.closes_at().into();
+            let gate = room.driver.as_ref().map(|it| Arc::clone(&it.0));
             let request = tokio::select! {
                 biased;
+                // Nothing of the driver outlives it unseen: a second one of its kind is refused.
+                () = died(gate.as_deref()) => {
+                    self.cut(Ended::Failed);
+                    return;
+                }
                 _ = now.changed() => continue,
                 () = room.browser.line().gone() => {
                     self.cut(Ended::Failed);
@@ -887,6 +896,14 @@ impl Job {
             room.numbers.forget();
             room.look = Outline::default();
         }
+    }
+}
+
+/// Finishes when the driver died by itself. Never without a driver.
+async fn died(gate: Option<&Gate>) {
+    match gate {
+        Some(gate) => gate.lost().await,
+        None => std::future::pending().await,
     }
 }
 
@@ -1182,14 +1199,25 @@ impl Room {
     async fn landed(&mut self, job: &Job) -> Option<bool> {
         let gate = Arc::clone(&self.driver.as_ref()?.0);
         let until = Instant::now() + LOADED_WITHIN;
-        while gate.navigating() {
+        while gate.navigating() && !gate.is_lost() {
             if Instant::now() >= until {
                 return None;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        job.end_driver(self).await;
+        self.replace_driver(job).await;
         Some(gate.arrived())
+    }
+
+    /// Ends a driver that lost its way, for a new one. One whose background program died gets none:
+    /// the browser ends, as when that happens between two steps.
+    async fn replace_driver(&mut self, job: &Job) {
+        if let Some((gate, ..)) = &self.driver
+            && tokio::time::timeout(DYING, gate.lost()).await.is_ok()
+        {
+            job.cut(Ended::Failed);
+        }
+        job.end_driver(self).await;
     }
 
     async fn wait(
@@ -1246,7 +1274,7 @@ impl Room {
         // Reading changes nothing, so a driver that lost its answer or its way is replaced, once.
         let read_nothing = !replies.first().is_some_and(|reply| reply.success);
         if read_nothing && !self.driver.as_ref().is_some_and(|it| it.0.navigating()) {
-            job.end_driver(self).await;
+            self.replace_driver(job).await;
             replies = self.drive(job, permit, &[step], STEP).await?;
         }
         let later = self.page.protected().await;
