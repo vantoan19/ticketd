@@ -7,14 +7,17 @@
 //! message fills in the message's ID in the same transaction. Chats are device-local,
 //! and so is this.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{HashMap, HashSet};
+
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-use crate::chats::addressing::{ParticipantKey, SettledStatus, settled_statuses};
+use crate::chats::addressing::{ParticipantKey, SettledStatus, settled_statuses, turns_answering};
 use crate::chats::journal::workspace_generation;
 use crate::discussions::revisions;
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
+use crate::participation::answered_by;
 use crate::{
     AgentRequestState, ArtifactOriginChat, ArtifactType, ChatSettledResult, ChatTurnState,
     DiscussionEntry, DiscussionThread, Error, FileLocator, Workspace, artifact_links, write_scope,
@@ -218,20 +221,22 @@ fn read_sent(
 }
 
 /// The Sends for `artifact_id` that this turn answers: by its first message or one that
-/// joined it.
+/// joined it, and by those of the turns it goes on with.
 pub(crate) fn sends_of_turn(
     conn: &Connection,
     chat_id: &str,
     turn_id: &str,
     artifact_id: &str,
 ) -> Result<Vec<Sent>, Error> {
+    let turns = serde_json::to_string(&turns_answering(conn, chat_id, turn_id)?)?;
     read_sent(
         conn,
         "artifact_id = ?1 AND chat_id = ?2 AND EXISTS (
              SELECT 1 FROM chat_submission_attempts a
-             WHERE a.message_id = design_messages.message_id AND a.turn_id = ?3
+             WHERE a.message_id = design_messages.message_id
+               AND a.turn_id IN (SELECT value FROM json_each(?3))
                AND a.delivery NOT IN ('not_delivered', 'rejected'))",
-        &[&artifact_id, &chat_id, &turn_id],
+        &[&artifact_id, &chat_id, &turns],
     )
 }
 
@@ -683,62 +688,67 @@ impl Workspace {
         Ok(text)
     }
 
-    /// The Sends of a Design and where each stands.
+    /// The Sends of a Design and where each stands, in a fixed number of reads.
     pub fn design_requests(&self, artifact_id: &str) -> Result<DesignRequests, Error> {
         self.read(|workspace| {
             let conn = &workspace.connection;
             let artifact = workspace.artifact(artifact_id, None)?;
             let sent = read_sent(conn, "artifact_id = ?1", &[&artifact_id])?;
+            let numbers = |table: &str| -> Result<HashMap<String, u32>, Error> {
+                Ok(conn
+                    .prepare_cached(&format!(
+                        "SELECT id, number FROM {table} WHERE artifact_id = ?1"
+                    ))?
+                    .query_map([artifact_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<Result<_, _>>()?)
+            };
+            let versions = numbers("artifact_versions")?;
+            let attempts = numbers("artifact_attempts")?;
+            let paused: HashSet<String> = conn
+                .prepare_cached(
+                    "SELECT id FROM chats WHERE queue_paused AND id IN
+                     (SELECT chat_id FROM design_messages WHERE artifact_id = ?1)",
+                )?
+                .query_map([artifact_id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            let mut comments: HashMap<String, Vec<DesignRequestComment>> = HashMap::new();
+            let mut statement = conn.prepare_cached(
+                "SELECT request_id, discussion_id, reply_entry_id, general
+                 FROM design_message_comments WHERE request_id IN
+                 (SELECT request_id FROM design_messages WHERE artifact_id = ?1)
+                 ORDER BY position",
+            )?;
+            let mut rows = statement.query([artifact_id])?;
+            while let Some(row) = rows.next()? {
+                comments
+                    .entry(row.get(0)?)
+                    .or_default()
+                    .push(DesignRequestComment {
+                        discussion_id: row.get(1)?,
+                        reply_entry_id: row.get(2)?,
+                        general: row.get(3)?,
+                    });
+            }
             let mut requests = Vec::with_capacity(sent.len());
             for (sent, state) in sent.iter().zip(states(conn, &sent)?) {
                 let Some(state) = state else { continue };
-                let paused: bool = conn
-                    .query_row(
-                        "SELECT queue_paused FROM chats WHERE id = ?1",
-                        [&sent.chat_id],
-                        |row| row.get(0),
-                    )
-                    .optional()?
-                    .unwrap_or(false);
-                let number = |id: &str| -> Result<Option<u32>, Error> {
-                    Ok(conn
-                        .query_row(
-                            "SELECT number FROM artifact_versions WHERE id = ?1",
-                            [id],
-                            |row| row.get(0),
-                        )
-                        .optional()?)
-                };
-                let waiting_version = match (&sent.waiting_attempt_id, sent.awaits_person(conn)?) {
-                    (Some(attempt), true) => conn
-                        .query_row(
-                            "SELECT number FROM artifact_attempts WHERE id = ?1",
-                            [attempt],
-                            |row| row.get(0),
-                        )
-                        .optional()?,
-                    _ => None,
-                };
                 requests.push(DesignRequest {
                     request_id: sent.request_id.clone(),
                     chat_id: sent.chat_id.clone(),
                     message_id: sent.message_id.clone(),
                     version_id: sent.version_id.clone(),
-                    paused: paused && state == AgentRequestState::Waiting,
+                    paused: state == AgentRequestState::Waiting && paused.contains(&sent.chat_id),
                     state,
-                    result: match sent.result() {
-                        None => None,
-                        Some(version) => Some(DesignRequestResult {
-                            version_id: version.map(str::to_owned),
-                            number: version.map(number).transpose()?.flatten(),
-                        }),
-                    },
-                    waiting_version,
-                    comments: sent
-                        .comments(conn)?
-                        .into_iter()
-                        .map(|(comment, _)| comment)
-                        .collect(),
+                    result: sent.result().map(|version| DesignRequestResult {
+                        version_id: version.map(str::to_owned),
+                        number: version.and_then(|id| versions.get(id).copied()),
+                    }),
+                    waiting_version: sent
+                        .waiting_attempt_id
+                        .as_ref()
+                        .filter(|_| !sent.has_result)
+                        .and_then(|id| attempts.get(id).copied()),
+                    comments: comments.remove(&sent.request_id).unwrap_or_default(),
                 });
             }
             Ok(DesignRequests {
@@ -850,15 +860,7 @@ impl Workspace {
         };
         let name = match &sent.sent_to {
             Some(agent) => {
-                // Only the invited Agent's own session can answer for it.
-                let answered_by_it: bool = self.connection.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM chat_context_receipts r
-                     JOIN chat_submission_attempts a ON a.id = r.attempt_id
-                     WHERE a.turn_id = ?1 AND r.participant = ?2)",
-                    [&turn_id, agent],
-                    |row| row.get(0),
-                )?;
-                if !answered_by_it {
+                if !answered_by(&self.connection, &sent.chat_id, &turn_id, agent)? {
                     return Ok(());
                 }
                 self.agent(ParticipantKey::parse(agent).agent_id)?.name

@@ -16,8 +16,9 @@ A request from a Design is an ordinary Chat message that carries the Design. It 
 - A message with a `ticketd://artifact/…` link to a Design records the Design and version (`mention`) as it is saved, because older messages cannot be completed afterwards.
 - One function decides who may change a Design (`who_may_change`); it reads this record and the older change request. A comment already in a request that is waiting or being worked on cannot be sent again.
 - `design save` writes one outcome for each comment (`<request>:<discussion>`), which travels with the Discussion. `design reply` writes the Agent's entry into the comment's Discussion. When the turn ends, a comment without its own reply gets the turn's last words, and is remembered as not answered by itself.
+- A turn that no message started goes on with the request before it. Continue (on an interrupted turn, or at a time after a limit) always does, also after Stop, because the person asked for it. A turn the harness or ticketd woke does only if the turn before was not interrupted. The same back to the last turn a message started; the stopped turn itself stays refused. After Continue, the outcome of the message is the continued turn's, for every kind of request. A comment that got the general answer may still take one reply of its own.
 - After a restore from a backup, a record shows its history and gives no right to save.
 
 ## Consequences
 
-Designs move to this record for requests from comments; other Artifact types, Documents and folders keep `agent_requests`, and a Design request made before the update still settles there. A turn that ticketd's "Continue" started answers no message, so it has no right to save; the person sends the request again.
+Designs move to this record for requests from comments; other Artifact types, Documents and folders keep `agent_requests`, and a Design request made before the update still settles there.

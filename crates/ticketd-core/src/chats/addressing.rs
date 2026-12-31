@@ -13,8 +13,8 @@ use sha2::{Digest, Sha256};
 
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::{
-    ChatDelivery, ChatDeliveryDecision, ChatInputStanding, ChatRole, ChatTurnState, Error,
-    Workspace,
+    ChatDelivery, ChatDeliveryDecision, ChatInputStanding, ChatRole, ChatTurnStarter,
+    ChatTurnState, Error, Workspace,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -490,6 +490,97 @@ pub(super) fn participant(connection: &Connection, chat_id: &str) -> Result<Opti
         .optional()?)
 }
 
+/// A turn that no message started goes on with the one right before it: the request the
+/// person pressed Continue on, or the work a helper or background task woke the Agent
+/// for. After Stop nothing starts again without the person.
+fn goes_on_with(origin: Option<ChatTurnStarter>, before: ChatTurnState) -> bool {
+    match origin {
+        None => false,
+        Some(ChatTurnStarter::TicketdContinue) => true,
+        Some(ChatTurnStarter::Harness | ChatTurnStarter::Ticketd) => {
+            before != ChatTurnState::Interrupted
+        }
+    }
+}
+
+struct TurnLink {
+    id: String,
+    origin: Option<ChatTurnStarter>,
+    state: ChatTurnState,
+}
+
+/// The turns whose messages the newest of these turns answers, the newest first.
+fn chain(
+    newest_first: impl Iterator<Item = Result<TurnLink, Error>>,
+) -> Result<Vec<String>, Error> {
+    let mut chain = Vec::new();
+    let mut origin = None;
+    for turn in newest_first {
+        let turn = turn?;
+        if !chain.is_empty() && !goes_on_with(origin, turn.state) {
+            break;
+        }
+        origin = turn.origin;
+        chain.push(turn.id);
+        if origin.is_none() {
+            break;
+        }
+    }
+    Ok(chain)
+}
+
+/// The turns whose messages `turn_id` answers: itself and those it goes on with.
+pub(crate) fn turns_answering(
+    connection: &Connection,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<Vec<String>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT id, origin_by, state FROM chat_turns
+         WHERE chat_id = ?1 AND position <=
+             (SELECT position FROM chat_turns WHERE id = ?2 AND chat_id = ?1)
+         ORDER BY position DESC",
+    )?;
+    let turns = statement.query_map([chat_id, turn_id], |row| {
+        Ok(TurnLink {
+            id: row.get(0)?,
+            origin: row
+                .get::<_, Option<String>>(1)?
+                .map(|_| super::named(row, 1))
+                .transpose()?,
+            state: super::named(row, 2)?,
+        })
+    })?;
+    chain(turns.map(|turn| turn.map_err(Error::from)))
+}
+
+/// Where a turn was cut off or failed and the person went on with Continue, the outcome
+/// of its messages is the later turn's: the turns for which that is so, with that turn.
+fn continued_turns(
+    connection: &Connection,
+    turns: &[String],
+) -> Result<HashMap<String, String>, Error> {
+    let mut statement = connection.prepare_cached(
+        "WITH RECURSIVE later(start, id, position) AS (
+             SELECT t.id, t.id, t.position FROM chat_turns t
+             WHERE t.id IN (SELECT value FROM json_each(?1))
+             UNION ALL
+             SELECT later.start, n.id, n.position FROM later
+             JOIN chat_turns t ON t.id = later.id AND t.state IN ('interrupted', 'failed')
+             JOIN chat_turns n ON n.chat_id = t.chat_id AND n.position =
+                 (SELECT MIN(position) FROM chat_turns
+                  WHERE chat_id = t.chat_id AND position > t.position)
+             WHERE n.origin_by = 'ticketd_continue' AND NOT EXISTS
+                 (SELECT 1 FROM chat_submission_attempts a WHERE a.turn_id = n.id)
+         )
+         SELECT start, id FROM later WHERE start <> id ORDER BY position",
+    )?;
+    let rows = statement.query_map([serde_json::to_string(turns)?], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Slim settled status of one saved user input, without reading assistant reply text
 /// payloads or the Turn's full input list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -713,6 +804,20 @@ pub(crate) fn settled_statuses(
         });
     }
 
+    let continued = continued_turns(connection, &unique_turns)?;
+    if !continued.is_empty() {
+        for resolved in &mut resolved_msgs {
+            if let Some(later) = resolved.turn_id.as_ref().and_then(|id| continued.get(id)) {
+                resolved.turn_id = Some(later.clone());
+            }
+        }
+        for later in continued.values() {
+            if seen_turns.insert(later.clone()) {
+                unique_turns.push(later.clone());
+            }
+        }
+    }
+
     // 3. Load turn states + correlated completion check without reading text payloads.
     let mut turn_info: HashMap<String, (String, ChatTurnState, bool)> =
         HashMap::with_capacity(unique_turns.len());
@@ -871,6 +976,11 @@ fn settled(
             Standing::AwaitsDecision => ChatSettledResult::Unconfirmed,
         });
     };
+    // Whose messages these were is the first turn's; what came of them may be a later one's.
+    let asked_in = turn_id;
+    let turn_id = continued_turns(connection, std::slice::from_ref(&asked_in))?
+        .remove(&asked_in)
+        .unwrap_or_else(|| asked_in.clone());
     let state: ChatTurnState = connection
         .prepare_cached("SELECT state FROM chat_turns WHERE id = ?1 AND chat_id = ?2")?
         .query_row([&turn_id, chat_id], |row| super::named(row, 0))?;
@@ -925,7 +1035,7 @@ fn settled(
     )?;
     let mut seen = BTreeSet::new();
     let inputs = statement
-        .query_map([chat_id, &turn_id], |row| row.get::<_, String>(0))?
+        .query_map([chat_id, &asked_in], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .filter(|id| seen.insert(id.clone()))
@@ -936,4 +1046,77 @@ fn settled(
         text,
         inputs,
     })
+}
+
+#[cfg(test)]
+mod turn_chain_tests {
+    #![allow(clippy::unwrap_used)] // Assertions that fail fail the test.
+
+    use super::*;
+
+    #[test]
+    fn a_turn_that_no_message_started_goes_on_with_the_one_before() {
+        use ChatTurnStarter::{Harness, Ticketd, TicketdContinue};
+        use ChatTurnState::{Completed, Failed, Interrupted};
+
+        type Turn = (&'static str, Option<ChatTurnStarter>, ChatTurnState);
+        let cases: [(&str, &[Turn], &[&str]); 7] = [
+            (
+                "a message started it",
+                &[("2", None, Completed), ("1", None, Completed)],
+                &["2"],
+            ),
+            (
+                "Continue after Stop",
+                &[
+                    ("2", Some(TicketdContinue), Completed),
+                    ("1", None, Interrupted),
+                ],
+                &["2", "1"],
+            ),
+            (
+                "Continue twice, after a limit",
+                &[
+                    ("3", Some(TicketdContinue), Completed),
+                    ("2", Some(TicketdContinue), Failed),
+                    ("1", None, Failed),
+                ],
+                &["3", "2", "1"],
+            ),
+            (
+                "woken after a helper",
+                &[("2", Some(Harness), Completed), ("1", None, Completed)],
+                &["2", "1"],
+            ),
+            (
+                "woken by ticketd after a failure",
+                &[("2", Some(Ticketd), Completed), ("1", None, Failed)],
+                &["2", "1"],
+            ),
+            (
+                "nothing starts again after Stop",
+                &[("2", Some(Harness), Completed), ("1", None, Interrupted)],
+                &["2"],
+            ),
+            (
+                "back to the last turn a message started, no further",
+                &[
+                    ("3", Some(Harness), Completed),
+                    ("2", None, Completed),
+                    ("1", None, Completed),
+                ],
+                &["3", "2"],
+            ),
+        ];
+        for (name, turns, expected) in cases {
+            let turns = turns.iter().map(|&(id, origin, state)| {
+                Ok(TurnLink {
+                    id: id.to_owned(),
+                    origin,
+                    state,
+                })
+            });
+            assert_eq!(chain(turns).unwrap(), expected, "{name}");
+        }
+    }
 }

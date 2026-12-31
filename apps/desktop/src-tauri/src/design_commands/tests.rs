@@ -995,3 +995,48 @@ async fn a_send_that_meets_a_newer_version_waits_for_the_person() {
     );
     assert_eq!(desk.result_at(desk.second.as_ref().unwrap()), [version]);
 }
+
+#[tokio::test]
+async fn continue_after_stop_lets_the_send_be_saved() {
+    let desk = Desk::sending(Sends::Comments).await;
+    let opened = desk.open().await;
+    let turn = desk
+        .workspace()
+        .chat(&desk.chat)
+        .unwrap()
+        .active_turn
+        .unwrap();
+    desk.host.stop(&desk.chat).await.unwrap();
+    assert!(
+        desk.harness
+            .emit(EventKind::TurnEnded {
+                turn: NativeTurnId::new("turn-1"),
+                outcome: TurnOutcome::Interrupted,
+                submissions: Vec::new(),
+            })
+            .await
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while desk
+            .workspace()
+            .chat(&desk.chat)
+            .unwrap()
+            .active_turn
+            .is_some()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    desk.host
+        .continue_interrupted(&desk.chat, &turn.id)
+        .await
+        .unwrap();
+    desk.running().await;
+
+    fs::write(opened.folder.join("bag.html"), "<p>after all</p>").unwrap();
+    assert!(desk.open().await.may_save);
+    assert_eq!(desk.save("s1").await.unwrap().outcome, DesignOutcome::Saved);
+}

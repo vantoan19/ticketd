@@ -822,7 +822,7 @@ impl Workspace {
                     let id = held.discussion_id.clone();
                     if id == comment {
                         found = Some((sent, held));
-                    } else if held.reply_entry_id.is_none() {
+                    } else if held.reply_entry_id.is_none() || held.general {
                         unreplied.push(id);
                     }
                 }
@@ -834,7 +834,8 @@ impl Workspace {
                      say at the end of your turn",
                 ));
             };
-            match &held.reply_entry_id {
+            // The general answer a turn gave makes room for the comment's own, once.
+            match held.reply_entry_id.as_ref().filter(|_| !held.general) {
                 None => {
                     workspace.design_comment_reply(sent, comment, text, &name, false)?;
                 }
@@ -868,7 +869,7 @@ impl Workspace {
         for asking in requests {
             if let Asking::Send(sent) = asking {
                 for (comment, _) in sent.comments(&self.connection)? {
-                    if comment.reply_entry_id.is_none() {
+                    if comment.reply_entry_id.is_none() || comment.general {
                         found.push(comment.discussion_id);
                     }
                 }
@@ -1141,7 +1142,7 @@ impl Workspace {
             for &at in &at {
                 if let Asking::Send(sent) = &now.requests[at] {
                     for (comment, _) in sent.comments(tx)? {
-                        if comment.reply_entry_id.is_none() {
+                        if comment.reply_entry_id.is_none() || comment.general {
                             unreplied.push(comment.discussion_id);
                         }
                     }

@@ -16,7 +16,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ArtifactPin;
-use crate::chats::addressing::{SettledStatus, quoted, settled_statuses};
+use crate::chats::addressing::{SettledStatus, quoted, settled_statuses, turns_answering};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
@@ -269,6 +269,25 @@ fn stored(connection: &Connection, filter: &str, value: &str) -> Result<Vec<Stor
 
 fn one(connection: &Connection, id: &str) -> Result<Option<Stored>, Error> {
     Ok(stored(connection, "id = ?1", id)?.pop())
+}
+
+/// Whether the invited Agent's own session answered in this turn, or in one it goes on
+/// with: only it can answer for the Agent.
+pub(crate) fn answered_by(
+    connection: &Connection,
+    chat_id: &str,
+    turn_id: &str,
+    agent_id: &str,
+) -> Result<bool, Error> {
+    let turns = serde_json::to_string(&turns_answering(connection, chat_id, turn_id)?)?;
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM chat_context_receipts r
+             JOIN chat_submission_attempts a ON a.id = r.attempt_id
+             WHERE a.turn_id IN (SELECT value FROM json_each(?1))
+               AND (r.participant = ?2 OR r.participant LIKE ?2 || '/%'))",
+        )?
+        .query_row([turns.as_str(), agent_id], |row| row.get(0))?)
 }
 
 /// The saved Chat input of a request: the host records it under the request's ID, or
@@ -2242,7 +2261,7 @@ impl Workspace {
             settled_statuses(&workspace.connection, &pairs)
         })?;
         let mut published = Vec::new();
-        for ((id, _, agent_id, _), status) in candidates.into_iter().zip(statuses) {
+        for ((id, chat_id, agent_id, _), status) in candidates.into_iter().zip(statuses) {
             // Most still wait. Only a settled one is worth the write lock.
             let turn_id = match status {
                 SettledStatus::Answered { turn_id } => turn_id,
@@ -2251,15 +2270,7 @@ impl Workspace {
                 }
                 _ => continue,
             };
-            let answered_by_it: bool = self
-                .connection
-                .prepare_cached(
-                    "SELECT EXISTS(SELECT 1 FROM chat_context_receipts r
-                     JOIN chat_submission_attempts a ON a.id = r.attempt_id
-                     WHERE a.turn_id = ?1 AND r.participant = ?2)",
-                )?
-                .query_row([&turn_id, &agent_id], |row| row.get(0))?;
-            if !answered_by_it {
+            if !answered_by(&self.connection, &chat_id, &turn_id, &agent_id)? {
                 continue;
             }
             match self.publish_answer(&id) {
@@ -2303,12 +2314,11 @@ impl Workspace {
             return Ok(None);
         };
         // Only the invited Agent's own session can answer for it.
-        let answered_by_it: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM chat_context_receipts r
-             JOIN chat_submission_attempts a ON a.id = r.attempt_id
-             WHERE a.turn_id = ?1 AND r.participant = ?2)",
-            [&turn_id, &request.agent_id],
-            |row| row.get(0),
+        let answered_by_it = answered_by(
+            &self.connection,
+            &request.chat_id,
+            &turn_id,
+            &request.agent_id,
         )?;
         Ok(answered_by_it.then_some((request, turn_id, text)))
     }

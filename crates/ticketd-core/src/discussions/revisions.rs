@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::outcomes::{self, DiscussionOutcomeKind};
 use super::{find, touch};
 use crate::artifacts::{VersionKey, read_artifact, read_version, version_key};
+use crate::chats::addressing::turns_answering;
 use crate::chats::artifacts::writing_turn;
 use crate::participation::input_of;
 use crate::{
@@ -125,20 +126,21 @@ fn requests(conn: &Connection, chat: &str, artifact_id: &str) -> Result<Vec<Requ
 }
 
 /// The requests for `artifact_id` that this turn answers: its first input and every one
-/// that joined it. Who may answer them is the caller's question.
+/// that joined it, and those of the turns it goes on with. Who may answer them is the caller's question.
 pub(crate) fn requests_of_turn(
     conn: &Connection,
     chat: &str,
     turn: &str,
     artifact_id: &str,
 ) -> Result<Vec<Request>, Error> {
+    let turns = serde_json::to_string(&turns_answering(conn, chat, turn)?)?;
     let mut found = Vec::new();
     for request in requests(conn, chat, artifact_id)? {
         let answered_here: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM chat_submission_attempts
-             WHERE message_id = ?1 AND turn_id = ?2
+             WHERE message_id = ?1 AND turn_id IN (SELECT value FROM json_each(?2))
                AND delivery NOT IN ('not_delivered', 'rejected'))",
-            params![request.message, turn],
+            params![request.message, turns],
             |row| row.get(0),
         )?;
         if answered_here {
