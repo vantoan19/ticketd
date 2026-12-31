@@ -37,7 +37,7 @@ pub use attempts::{
     ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
     DesignAnswer, DesignCommand, DesignComment, DesignCopy, DesignCopySkip, DesignOpened,
-    DesignOutcome, DesignSaved, DesignScreenFile, DesignVersion, NewArtifactAttempt,
+    DesignOutcome, DesignReplied, DesignSaved, DesignScreenFile, DesignVersion, NewArtifactAttempt,
     has_design_copy,
 };
 pub use design::{

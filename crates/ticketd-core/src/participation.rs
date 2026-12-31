@@ -2198,6 +2198,8 @@ impl Workspace {
     /// restart or missed notification; it never runs a Harness. Returns the requests
     /// it answered.
     pub fn publish_agent_answers(&mut self) -> Result<Vec<AgentRequest>, Error> {
+        // Comments sent together from a Design settle in the same pass.
+        self.publish_design_answers()?;
         let generation = crate::chats::journal::workspace_generation(&self.connection)?;
         let open: Vec<(String, String, String, String)> = {
             let mut statement = self.connection.prepare_cached(

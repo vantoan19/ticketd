@@ -4353,6 +4353,11 @@ impl Supervisor {
                     attachments.extend(pictures);
                     text
                 });
+                // A message sent from a Design says which comments it carries.
+                let shared = [shared, core.design_message_context(chat, message_id)?]
+                    .into_iter()
+                    .flatten()
+                    .reduce(|told, more| format!("{told}\n\n{more}"));
                 if !starts_turn
                     && !allows_images
                     && attachments.iter().any(ChatAttachmentContent::is_image)

@@ -19,8 +19,8 @@ use uuid::Uuid;
 mod design_commands;
 mod working_copy;
 pub use design_commands::{
-    DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignSaved,
-    DesignScreenFile, DesignVersion,
+    DesignAnswer, DesignCommand, DesignComment, DesignOpened, DesignOutcome, DesignReplied,
+    DesignSaved, DesignScreenFile, DesignVersion,
 };
 pub use working_copy::{DesignCopy, DesignCopySkip, has_design_copy};
 

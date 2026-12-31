@@ -11,6 +11,7 @@ use super::working_copy::copy_folder;
 use super::*;
 use crate::app_channel::AppCaller;
 use crate::chats::addressing::ParticipantKey;
+use crate::design_messages::{self, Sent};
 use crate::discussions::revisions::{self, Request};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::{FileLocator, artifacts};
@@ -29,6 +30,13 @@ pub enum DesignCommand {
     Save {
         design: String,
         note: Option<String>,
+        request_id: String,
+    },
+    /// Answer one comment of the request.
+    Reply {
+        design: String,
+        comment: String,
+        text: String,
         request_id: String,
     },
 }
@@ -61,6 +69,15 @@ impl DesignCommand {
 pub enum DesignAnswer {
     Open(Box<DesignOpened>),
     Save(DesignSaved),
+    Reply(DesignReplied),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignReplied {
+    pub artifact_id: String,
+    pub comment: String,
+    /// Comments of the request that still have no reply.
+    pub unreplied: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +106,12 @@ pub struct DesignComment {
     pub screen: Option<String>,
     /// The part of the screen it points at, in that part's own words.
     pub part: Option<String>,
+    /// Where on the screen it points: x, y, width and height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<[u32; 4]>,
+    /// What was said in the comment after its first words, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +154,9 @@ pub struct DesignSaved {
     /// The request's version; none while the person decides.
     pub version: Option<DesignVersion>,
     pub note: String,
+    /// Comments of the request that still have no reply.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreplied: Vec<String>,
 }
 
 // Who may change a Design.
@@ -275,9 +301,85 @@ fn who_may_change(facts: &Facts<'_>) -> Result<MaySave, Refused> {
     })
 }
 
+/// What a message of this turn asked from the Design: the older request with one comment,
+/// or a Send with several.
+enum Asking {
+    Request(Request),
+    Send(Sent),
+}
+
+impl Asking {
+    fn key(&self) -> &str {
+        match self {
+            Self::Request(request) => request.asked.request_id(),
+            Self::Send(sent) => &sent.request_id,
+        }
+    }
+
+    /// The saved Agent it was sent to; none for the Chat's own Harness.
+    fn sent_to(&self) -> Option<&str> {
+        match self {
+            Self::Request(request) => Some(&request.agent_id),
+            Self::Send(sent) => sent.sent_to.as_deref(),
+        }
+    }
+
+    /// The version the person asked to start from.
+    fn base(&self) -> &str {
+        match self {
+            Self::Request(request) => request.asked.base(),
+            Self::Send(sent) => &sent.version_id,
+        }
+    }
+
+    fn withdrawn(&self, conn: &Connection) -> Result<bool, Error> {
+        match self {
+            Self::Request(request) => Ok(request.asked.withdrawn()),
+            Self::Send(sent) => sent.withdrawn(conn),
+        }
+    }
+
+    fn result(&self, conn: &Connection) -> Result<Option<Option<String>>, Error> {
+        match self {
+            Self::Request(request) => request.asked.result(conn),
+            Self::Send(sent) => Ok(sent.result().map(|version| version.map(str::to_owned))),
+        }
+    }
+
+    fn awaits_person(&self, conn: &Connection) -> Result<bool, Error> {
+        match self {
+            Self::Request(request) => request.asked.awaits_person(conn),
+            Self::Send(sent) => sent.awaits_person(conn),
+        }
+    }
+
+    fn waits_on_attempt(&self, conn: &Connection, attempt_id: &str) -> Result<(), Error> {
+        match self {
+            Self::Request(request) => request.asked.waits_on_attempt(conn, attempt_id),
+            Self::Send(sent) => sent.waits_on_attempt(conn, attempt_id),
+        }
+    }
+
+    /// The request's result: the version, or none where nothing was added.
+    fn settle(
+        &self,
+        conn: &Connection,
+        version_id: Option<&str>,
+        writer: &str,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Request(request) => match version_id {
+                Some(version) => request.asked.saved(conn, version),
+                None => request.asked.unchanged(conn),
+            },
+            Self::Send(sent) => sent.settle(conn, version_id, Some(writer)),
+        }
+    }
+}
+
 /// The rule applied to what the Workspace holds now.
 struct Verdict {
-    requests: Vec<Request>,
+    requests: Vec<Asking>,
     may: Result<MaySave, Refused>,
 }
 
@@ -306,7 +408,15 @@ fn judge(tx: &Connection, caller: &AppCaller, artifact_id: &str) -> Result<Verdi
                 } else {
                     TurnNow::Over
                 },
-                revisions::requests_of_turn(tx, &caller.chat_id, turn, artifact_id)?,
+                revisions::requests_of_turn(tx, &caller.chat_id, turn, artifact_id)?
+                    .into_iter()
+                    .map(Asking::Request)
+                    .chain(
+                        design_messages::sends_of_turn(tx, &caller.chat_id, turn, artifact_id)?
+                            .into_iter()
+                            .map(Asking::Send),
+                    )
+                    .collect::<Vec<_>>(),
             )
         }
     };
@@ -314,10 +424,10 @@ fn judge(tx: &Connection, caller: &AppCaller, artifact_id: &str) -> Result<Verdi
         .iter()
         .map(|request| {
             Ok(FromDesign {
-                sent_to: Some(request.agent_id.clone()),
-                stopped: request.asked.withdrawn(),
-                answered: request.asked.result(tx)?.is_some(),
-                waiting: request.asked.awaits_person(tx)?,
+                sent_to: request.sent_to().map(str::to_owned),
+                stopped: request.withdrawn(tx)?,
+                answered: request.result(tx)?.is_some(),
+                waiting: request.awaits_person(tx)?,
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
@@ -335,8 +445,12 @@ fn judge(tx: &Connection, caller: &AppCaller, artifact_id: &str) -> Result<Verdi
 /// An Artifact's ID out of what names it: the ID or a link.
 fn design_id(design: &str) -> &str {
     let design = design.trim();
-    let design = design.strip_prefix(LINK).unwrap_or(design);
-    design.split(['/', '?', '#', '~']).next().unwrap_or(design)
+    let Some(target) = design.strip_prefix(LINK) else {
+        return design;
+    };
+    // `<workspace>/<artifact>~<version>`, or the ID alone.
+    let target = target.split(['?', '#', '~']).next().unwrap_or(target);
+    target.rsplit('/').next().unwrap_or(target)
 }
 
 fn version_of(
@@ -347,7 +461,10 @@ fn version_of(
     Ok(DesignVersion {
         version_id: version_id.to_owned(),
         number: artifacts::read_version(tx, artifact_id, version_id)?.number,
-        link: format!("{LINK}{artifact_id}/{version_id}"),
+        link: format!(
+            "{}{artifact_id}~{version_id}",
+            crate::artifact_links::uri_prefix(tx)?
+        ),
     })
 }
 
@@ -395,6 +512,19 @@ impl Workspace {
                 &request_id,
                 caller,
                 scratchpad,
+                check,
+            )?)),
+            DesignCommand::Reply {
+                design,
+                comment,
+                text,
+                request_id,
+            } => Ok(DesignAnswer::Reply(self.reply_to_comment(
+                design_id(&design),
+                &comment,
+                &text,
+                &request_id,
+                caller,
                 check,
             )?)),
         }
@@ -454,7 +584,7 @@ impl Workspace {
             Err(_) => &[],
         };
         let result = match mine.first() {
-            Some(&at) => match requests[at].asked.result(&self.connection)? {
+            Some(&at) => match requests[at].result(&self.connection)? {
                 Some(Some(version)) => Some(version_of(&self.connection, artifact_id, &version)?),
                 _ => None,
             },
@@ -462,7 +592,7 @@ impl Workspace {
         };
         // Work starts from the version the person asked about.
         let asked_base = match &may {
-            Ok(MaySave::Save(at)) => at.first().map(|&at| requests[at].asked.base().to_owned()),
+            Ok(MaySave::Save(at)) => at.first().map(|&at| requests[at].base().to_owned()),
             _ => None,
         };
         // Only a caller that may save starts an unfinished version or takes one up. Any
@@ -538,10 +668,24 @@ impl Workspace {
                 )
             }
         };
-        let asked = mine
-            .iter()
-            .map(|&at| self.design_comment(&requests[at], &design))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut asked = Vec::new();
+        for &at in mine {
+            match &requests[at] {
+                Asking::Request(request) => asked.push(self.design_comment(
+                    request.asked.discussion_id(),
+                    request.question.clone(),
+                    &design,
+                )?),
+                Asking::Send(sent) => {
+                    for (comment, words) in sent.comments(&self.connection)? {
+                        let id = &comment.discussion_id;
+                        if crate::discussions::exists(&self.connection, id)? {
+                            asked.push(self.design_comment(id, words, &design)?);
+                        }
+                    }
+                }
+            }
+        }
         let why_not = match &may {
             Ok(MaySave::Save(_)) => None,
             Ok(MaySave::Waiting(_)) => Some(
@@ -581,15 +725,12 @@ impl Workspace {
 
     fn design_comment(
         &self,
-        request: &Request,
+        id: &str,
+        words: String,
         design: &ArtifactDesign,
     ) -> Result<DesignComment, Error> {
-        let id = request.asked.discussion_id().to_owned();
-        let pinned = self
-            .discussion(&id, 1, 0)?
-            .discussion
-            .file
-            .map(|file| file.pinned);
+        let thread = self.discussion(id, 20, 0)?;
+        let pinned = thread.discussion.file.map(|file| file.pinned);
         let on_page = |page: &str| {
             design
                 .screens
@@ -597,28 +738,143 @@ impl Workspace {
                 .find(|screen| screen.destination.file == page)
                 .map(|screen| screen.id.clone())
         };
-        let (screen, part) = match pinned {
-            None => (None, None),
+        let (screen, part, place) = match pinned {
+            None => (None, None, None),
             Some(pinned) => match pinned.locator {
                 FileLocator::Design {
                     screen,
                     title,
                     words,
+                    x,
+                    y,
+                    width,
+                    height,
                     ..
                 } => (
                     Some(screen),
                     Some(if words.is_empty() { title } else { words }),
+                    Some([x, y, width, height]),
                 ),
-                FileLocator::HtmlPassage { page, quote, .. } => (on_page(&page), Some(quote)),
-                _ => (pinned.artifact.and_then(|spot| on_page(&spot.member)), None),
+                FileLocator::HtmlPassage { page, quote, .. } => (on_page(&page), Some(quote), None),
+                _ => (
+                    pinned.artifact.and_then(|spot| on_page(&spot.member)),
+                    None,
+                    None,
+                ),
             },
         };
         Ok(DesignComment {
-            id,
-            words: request.question.clone(),
+            id: id.to_owned(),
+            words,
             screen,
             part,
+            place,
+            earlier: thread
+                .entries
+                .into_iter()
+                .skip(1)
+                .map(|entry| entry.body)
+                .collect(),
         })
+    }
+
+    /// One short answer to one comment of the request this turn answers.
+    fn reply_to_comment(
+        &mut self,
+        artifact_id: &str,
+        comment: &str,
+        text: &str,
+        request_id: &str,
+        caller: &AppCaller,
+        check: &dyn Fn() -> Result<(), Error>,
+    ) -> Result<DesignReplied, Error> {
+        if request_id.trim().is_empty() {
+            return Err(Error::EmptyRequestId);
+        }
+        check()?;
+        let input =
+            serde_json::to_string(&("design_reply", &caller.chat_id, artifact_id, comment, text))?;
+        // Read before the rule, so a lost answer is looked up after the turn too.
+        if let Some(known) = write_scope::replay_outcome(&self.connection, request_id, &input)? {
+            return Ok(known);
+        }
+        let name = self.writer_name(caller)?;
+        self.in_immediate_write(|workspace| {
+            check()?;
+            let verdict = judge(&workspace.connection, caller, artifact_id)?;
+            if let Err(refused) = verdict.may {
+                return Err(invalid(refused.words(false)));
+            }
+            let caller_agent = caller
+                .participant_id
+                .as_deref()
+                .map(|participant| ParticipantKey::parse(participant).agent_id);
+            let mut found = None;
+            let mut unreplied = Vec::new();
+            for asking in &verdict.requests {
+                let Asking::Send(sent) = asking else { continue };
+                if sent.sent_to.as_deref() != caller_agent
+                    || sent.withdrawn(&workspace.connection)?
+                {
+                    continue;
+                }
+                for (held, _) in sent.comments(&workspace.connection)? {
+                    let id = held.discussion_id.clone();
+                    if id == comment {
+                        found = Some((sent, held));
+                    } else if held.reply_entry_id.is_none() {
+                        unreplied.push(id);
+                    }
+                }
+            }
+            let Some((sent, held)) = found else {
+                return Err(invalid(
+                    "that comment is not one of the request this turn answers; `ticketd design \
+                     open` lists them. A request made from one comment is answered by what you \
+                     say at the end of your turn",
+                ));
+            };
+            match &held.reply_entry_id {
+                None => {
+                    workspace.design_comment_reply(sent, comment, text, &name, false)?;
+                }
+                Some(entry) => {
+                    let same: bool = workspace.connection.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM discussion_entries
+                         WHERE id = ?1 AND body = ?2)",
+                        params![entry, text.trim()],
+                        |row| row.get(0),
+                    )?;
+                    if !same {
+                        return Err(invalid(
+                            "this comment already has its reply; each comment takes one",
+                        ));
+                    }
+                }
+            }
+            let replied = DesignReplied {
+                artifact_id: artifact_id.to_owned(),
+                comment: comment.to_owned(),
+                unreplied,
+            };
+            write_scope::save_outcome(&workspace.connection, request_id, &input, &replied)?;
+            Ok(replied)
+        })
+    }
+
+    /// The comments of these requests that have no reply.
+    fn unreplied(&self, requests: &[Asking]) -> Result<Vec<String>, Error> {
+        let mut found = Vec::new();
+        for asking in requests {
+            if let Asking::Send(sent) = asking {
+                for (comment, _) in sent.comments(&self.connection)? {
+                    if comment.reply_entry_id.is_none() {
+                        found.push(comment.discussion_id);
+                    }
+                }
+            }
+        }
+        Ok(found)
     }
 
     /// Save the folder into the unfinished version whole, or say why not.
@@ -746,7 +1002,6 @@ impl Workspace {
             MaySave::Waiting(_) => return Ok(person_decides(artifact_id)),
             MaySave::Answered(at) => {
                 let version = verdict.requests[at]
-                    .asked
                     .result(&self.connection)?
                     .flatten()
                     .map(|version| version_of(&self.connection, artifact_id, &version))
@@ -755,6 +1010,7 @@ impl Workspace {
                     artifact_id: artifact_id.to_owned(),
                     outcome: DesignOutcome::AlreadySaved,
                     version,
+                    unreplied: self.unreplied(&verdict.requests)?,
                     note: "This request already has its result, so nothing more was saved. \
                            What you changed since stays in your folder; ask the person to send \
                            another request."
@@ -762,12 +1018,15 @@ impl Workspace {
                 });
             }
         };
-        let first = &verdict.requests[to_save[0]].asked;
+        let first = &verdict.requests[to_save[0]];
         let base_id = first.base().to_owned();
-        let writer = first.agent().to_owned();
+        let writer = match first {
+            Asking::Request(request) => request.asked.agent().to_owned(),
+            Asking::Send(_) => self.writer_name(caller)?,
+        };
         let answers: Vec<String> = to_save
             .iter()
-            .map(|&at| verdict.requests[at].asked.request_id().to_owned())
+            .map(|&at| verdict.requests[at].key().to_owned())
             .collect();
         let attempt = self
             .working_attempt(artifact_id, &caller.chat_id, Some(&base_id))?
@@ -826,7 +1085,7 @@ impl Workspace {
         }
         let finish = ArtifactAttemptFinish {
             primary: Some(primary.clone()),
-            agent: Some(writer),
+            agent: Some(writer.clone()),
             ..ArtifactAttemptFinish::default()
         };
         let root = self.attachment_directory()?;
@@ -838,7 +1097,7 @@ impl Workspace {
                 MaySave::Save(at)
                     if at
                         .iter()
-                        .map(|&at| now.requests[at].asked.request_id())
+                        .map(|&at| now.requests[at].key())
                         .eq(answers.iter().map(String::as_str)) =>
                 {
                     at
@@ -849,7 +1108,7 @@ impl Workspace {
                     ));
                 }
             };
-            let asked = at.iter().map(|&at| &now.requests[at].asked);
+            let asked = at.iter().map(|&at| &now.requests[at]);
             let attempt_now = read_record(tx, &attempt.id)?;
             require_open(&attempt_now.attempt)?;
             if files(tx, &attempt.id)? != held || attempt_now.design.as_ref() != Some(&design) {
@@ -878,6 +1137,16 @@ impl Workspace {
                 }
                 return Ok(person_decides(artifact_id));
             }
+            let mut unreplied = Vec::new();
+            for &at in &at {
+                if let Asking::Send(sent) = &now.requests[at] {
+                    for (comment, _) in sent.comments(tx)? {
+                        if comment.reply_entry_id.is_none() {
+                            unreplied.push(comment.discussion_id);
+                        }
+                    }
+                }
+            }
             let submitted = artifacts::handoff_key(
                 &primary,
                 held.iter()
@@ -886,12 +1155,13 @@ impl Workspace {
             if version_key(&current.version) == submitted {
                 finished(tx, &attempt.id, &current.version)?;
                 for asked in asked {
-                    asked.unchanged(tx)?;
+                    asked.settle(tx, None, &writer)?;
                 }
                 return Ok(DesignSaved {
                     artifact_id: artifact_id.to_owned(),
                     outcome: DesignOutcome::Unchanged,
                     version: Some(version_of(tx, artifact_id, &base_id)?),
+                    unreplied,
                     note: "The folder holds what is saved already, so no version was added.".into(),
                 });
             }
@@ -916,17 +1186,25 @@ impl Workspace {
                 caller.turn_id.as_deref(),
             )?;
             for asked in asked {
-                asked.saved(tx, &version.id)?;
+                asked.settle(tx, Some(&version.id), &writer)?;
             }
             finished(tx, &attempt.id, &version)?;
             Ok(DesignSaved {
                 artifact_id: artifact_id.to_owned(),
                 outcome: DesignOutcome::Saved,
                 version: Some(version_of(tx, artifact_id, &version.id)?),
-                note: format!(
-                    "Saved v{}. Say in a few words what you changed.",
-                    version.number
-                ),
+                note: if unreplied.is_empty() {
+                    format!(
+                        "Saved v{}. Say in a few words what you changed.",
+                        version.number
+                    )
+                } else {
+                    format!(
+                        "Saved v{}. Now answer each comment with `ticketd design reply`.",
+                        version.number
+                    )
+                },
+                unreplied,
             })
         })?;
         if matches!(
@@ -959,6 +1237,7 @@ fn person_decides(artifact_id: &str) -> DesignSaved {
                an unfinished version, and the person decides what becomes of it. Tell them, and \
                do not save it another way."
             .into(),
+        unreplied: Vec::new(),
     }
 }
 

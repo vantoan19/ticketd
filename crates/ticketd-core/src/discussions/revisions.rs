@@ -192,6 +192,7 @@ pub(crate) fn decided_attempt(
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
+    crate::design_messages::decided_attempt(conn, attempt_id, version_id)?;
     for (request_id, discussion_id) in waiting {
         record(
             conn,
@@ -207,6 +208,9 @@ pub(crate) fn decided_attempt(
 
 /// Whether a request waits for the person to decide about this unfinished version.
 pub(crate) fn waits_on(conn: &Connection, attempt_id: &str) -> Result<bool, Error> {
+    if crate::design_messages::waits_on(conn, attempt_id)? {
+        return Ok(true);
+    }
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM discussion_change_requests c
          WHERE c.draft_attempt_id = ?1
@@ -408,7 +412,7 @@ impl Asked {
     }
 }
 
-fn record(
+pub(crate) fn record(
     conn: &Connection,
     request_id: &str,
     discussion_id: &str,
