@@ -45,6 +45,44 @@ describe("the camera over a Design", () => {
     expect(located(fitAll(screens, titles, size), screens, size)).toBeNull();
   });
 
+  it.each([
+    ["a desktop screen alone", [0], 0, 65, []],
+    ["the first of a row", [0, 1, 2], 0, 63, ["s1"]],
+    ["the middle of a row", [0, 1, 2], 1, 61, ["s0", "s2"]],
+  ])(
+    "opens %s leaving the edge of what stands beside it",
+    (_, cols, at, percent, beside) => {
+      const window = { width: 1020, height: 750 };
+      const row = cols.map((col) => ({
+        id: `s${col}`,
+        x: col * 1520,
+        y: 0,
+        width: 1440,
+        height: 900,
+      }));
+      const view = openView(row[at]!, window, row);
+      expect(Math.round(view.z * 100)).toBe(percent);
+      expect([...visible(view, row, window, 0)]).toEqual(
+        [...beside, `s${at}`].sort(),
+      );
+      for (const id of beside) {
+        const other = row.find((each) => each.id === id)!;
+        const left = view.x + other.x * view.z;
+        const seen =
+          Math.min(window.width, left + other.width * view.z) -
+          Math.max(0, left);
+        expect(seen).toBeGreaterThanOrEqual(23.9);
+      }
+      expect(located(view, row, window)).toBe(`s${at}`);
+    },
+  );
+
+  it("opens a phone screen in a row as it would alone", () => {
+    expect(openView(screens[1]!, size, screens)).toEqual(
+      openView(screens[1]!, size),
+    );
+  });
+
   it("keeps the point under the pointer where it is while zooming", () => {
     const view = { x: 40, y: 60, z: 0.5 };
     const point = { x: 200, y: 260 };

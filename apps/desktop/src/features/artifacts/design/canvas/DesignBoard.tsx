@@ -148,7 +148,9 @@ export function DesignBoard({
   const large = laid.screens.length > SEARCHED;
   // A large Design opens with its search where there is room for both.
   const [searching, setSearching] = useState<boolean | null>(null);
-  const searchOpen = searching ?? (large && size.width >= ROOMY && !start);
+  // At one screen it would lie over the one beside it.
+  const searchOpen =
+    searching ?? (large && size.width >= ROOMY && !start && !here);
   const closeSearch = useCallback(() => setSearching(false), []);
 
   const at = play?.selected ?? here;
@@ -295,7 +297,10 @@ export function DesignBoard({
   }));
 
   // Pictures that take long are counted, so an empty frame is not a mystery.
-  const counted = laid.screens.filter((each) => ready(each.id));
+  // Only the screens in sight: far ones are not asked for.
+  const counted = laid.screens.filter(
+    (each) => shown?.has(each.id) && ready(each.id),
+  );
   const pictured = counted.filter(
     (each) => arrived[each.id] === "ready",
   ).length;
@@ -305,7 +310,10 @@ export function DesignBoard({
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => setSlow(true), SLOW_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
   }, [waiting]);
 
   const goAll = () => {
@@ -486,7 +494,11 @@ export function DesignBoard({
         {slow && waiting && !quiet && !play && (
           <CanvasNotice
             sentence={`${pictured} of ${counted.length} pictures ready`}
-            actions={[{ label: "Show all", run: () => camera.fit() }]}
+            actions={
+              shown!.size < laid.screens.length
+                ? [{ label: "Show all", run: () => camera.fit() }]
+                : []
+            }
             onClose={() => setQuiet(true)}
           />
         )}

@@ -1,4 +1,4 @@
-import { useContext, useEffect, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, type ReactNode } from "react";
 import { FailureState } from "@/components/ui/failure-alert";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { PreviewDiscussionContext } from "../preview-discussion";
@@ -44,6 +44,11 @@ export function DesignViewer({
     preview.state !== "failed" &&
     preview.status.status === "ready";
   const onFacts = discussion?.onFacts;
+  // One object for one version: every screen draws again when it changes.
+  const pictures = useMemo(
+    () => ({ artifactId, versionId }),
+    [artifactId, versionId],
+  );
   useEffect(() => {
     if (ready && member)
       onFacts?.({ member, picture: false, places: null, exact: "design" });
@@ -68,7 +73,7 @@ export function DesignViewer({
       key={`${artifactId}/${versionId}`}
       design={status.design}
       session={session}
-      pictures={{ artifactId, versionId }}
+      pictures={pictures}
       incomplete={incomplete}
       playHint={playHint}
       screen={screen}

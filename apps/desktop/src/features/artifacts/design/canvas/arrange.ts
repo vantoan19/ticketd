@@ -11,8 +11,6 @@ const GAP = 80;
 const ROW_GAP = 230;
 const SECTION_GAP = 280;
 const PER_ROW = 12;
-/** And no row runs wider than six desktop screens. */
-const ROW_WIDTH = 9_400;
 /** A title's place above its first row. */
 const TITLE_RISE = 20;
 
@@ -49,7 +47,7 @@ export function arrange(design: ArtifactDesign) {
     let inRow = 0;
     for (const id of own) {
       const { width, height } = destinations.get(id)!.screen;
-      if (inRow && (inRow === PER_ROW || x + width > ROW_WIDTH)) {
+      if (inRow === PER_ROW) {
         y += tallest + ROW_GAP;
         x = tallest = inRow = 0;
       }

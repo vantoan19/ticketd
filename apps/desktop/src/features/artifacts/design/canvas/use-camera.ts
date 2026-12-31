@@ -111,7 +111,7 @@ export function useCamera(
       if (now && now.z < openZoom(screens, size))
         from.current = fitted.current ? null : now;
       fitted.current = false;
-      fly(openView(target, size), id, glide);
+      fly(openView(target, size, screens), id, glide);
     },
     [fly],
   );

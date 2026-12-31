@@ -106,7 +106,10 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
       data-screen={item.id}
       data-here={here || undefined}
     >
-      <div className="design-screen-name">
+      <div
+        className="design-screen-name"
+        data-numbered={data.number ? "" : undefined}
+      >
         {data.number && (
           <span className="design-screen-number" aria-hidden="true">
             {data.number}

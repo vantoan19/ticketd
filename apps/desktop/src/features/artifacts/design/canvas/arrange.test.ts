@@ -43,18 +43,6 @@ describe("the arrangement of a Design's screens", () => {
     ]);
   });
 
-  it("starts a new row before wide screens run too far", () => {
-    const laid = arrange({
-      screens: Array.from({ length: 8 }, (_, at) =>
-        screen(`s${at}`, 1440, 900),
-      ),
-      states: [],
-      flows: [],
-    });
-    expect(places(laid)[5]).toEqual(["s5", 7600, 0]);
-    expect(places(laid)[6]).toEqual(["s6", 0, 1130]);
-  });
-
   it("keeps mixed sizes apart and wraps a long list after twelve", () => {
     const laid = arrange({
       screens: [
