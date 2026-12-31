@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter as _, State};
 use ticketd_core::{
     AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
-    DesignDraft, DesignRequests, DesignWaiting, Discussion, DiscussionHistory, DiscussionOutcome,
+    DesignDraft, DesignRequests, DesignWaiting, DesignWork, Discussion, DiscussionHistory, DiscussionOutcome,
     DiscussionSource, MessageReferences, NewSelection, Ticket,
 };
 
@@ -222,6 +222,14 @@ fn design_requests(artifact_id: String) -> Result<DesignRequests, BridgeFailure>
         .map_err(BridgeFailure::from)
 }
 
+/// Who works on a Design, what waits after that and how the last request ended.
+#[tauri::command]
+fn design_work(artifact_id: String) -> Result<DesignWork, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_work(&artifact_id))
+        .map_err(BridgeFailure::from)
+}
+
 /// Told to every window when what waits on a Design changed.
 const WAITING_CHANGED: &str = "design-waiting-changed";
 
@@ -354,6 +362,7 @@ command_family![
     design_send,
     design_waiting: blocking,
     design_waiting_keep: blocking,
+    design_work: blocking,
     design_waiting_delete: blocking,
     design_note_keep: blocking,
     discussion_record_change: blocking,

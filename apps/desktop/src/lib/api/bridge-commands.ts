@@ -303,6 +303,7 @@ export type BridgeCommand =
   | "design_waiting"
   | "design_waiting_delete"
   | "design_waiting_keep"
+  | "design_work"
   | "detach_child"
   | "detect_project_remote"
   | "diagnostics_cancel_report"

@@ -11,7 +11,7 @@ use ticketd_core::{
     Addressing, AgentChanges, AgentHarness, AgentRequestState, Artifact, ArtifactPin,
     ArtifactSource, ArtifactType, ChatObservation, ChatOwner, ChatSubmissionIntent, ChatTurnOrigin,
     ChatTurnStarter, ChatTurnState, DesignAnswer, DesignChanges, DesignCommand, DesignOpened,
-    DesignRequest, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat, RunsWith,
+    DesignRequest, DesignWorkJob, Error, FileLocator, NewArtifact, NewArtifactMember, NewChat, RunsWith,
     Workspace,
 };
 
@@ -555,4 +555,110 @@ fn a_woken_turn_saves_and_gives_the_comment_its_own_reply() {
         ["My helpers are on it.", "The total is bigger"]
     );
     assert!(!sent.request().comments[0].general);
+}
+
+impl Sent {
+    fn work(&self) -> Vec<DesignWorkJob> {
+        self.desk
+            .workspace
+            .design_work(&self.design.id)
+            .unwrap()
+            .jobs
+    }
+}
+
+#[test]
+fn work_on_a_design_names_its_chat_words_and_screens_as_they_are_handed_over() {
+    let mut sent = sent();
+
+    let jobs = sent.work();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].chat_id, sent.desk.chat);
+    assert_eq!(jobs[0].state, AgentRequestState::Working);
+    assert_eq!(jobs[0].turn_id.as_deref(), Some("1"));
+    assert!(jobs[0].since.is_some());
+    assert_eq!(jobs[0].words, ["Make the total bigger"]);
+    // The comment is on the whole Design, so no screen is guessed.
+    assert_eq!(jobs[0].screens, Vec::<String>::new());
+
+    let opened = sent.open("1");
+    fs::write(opened.folder.join("bag.html"), "<p>bigger</p>").unwrap();
+    sent.desk
+        .workspace
+        .take_over_design_copies(&sent.scratchpad);
+
+    let job = sent.work().remove(0);
+    assert_eq!(job.handed, ["bag"]);
+    assert_eq!(job.screens, ["bag"]);
+    assert!(job.attempt_id.is_some());
+
+    sent.say_and_end("1", "Stopping", ChatTurnState::Interrupted);
+    let stopped = sent.work().remove(0);
+    assert_eq!(stopped.state, AgentRequestState::Stopped);
+    // What was made is still shown.
+    assert_eq!(stopped.handed, ["bag"]);
+}
+
+#[test]
+fn a_request_that_changed_nothing_says_so_with_the_agents_words() {
+    let mut sent = sent();
+    sent.open("1");
+    sent.save("1").unwrap();
+    sent.say_and_end("1", "The total is already big.", ChatTurnState::Completed);
+
+    let job = sent.work().remove(0);
+    assert_eq!(job.state, AgentRequestState::Answered);
+    assert!(job.unchanged);
+    assert_eq!(job.answer.as_deref(), Some("The total is already big."));
+    assert!(job.handed.is_empty());
+}
+
+#[test]
+fn a_request_made_during_the_work_waits_behind_it() {
+    let mut sent = sent();
+    let next = sent
+        .desk
+        .workspace
+        .start_artifact_discussion(
+            &sent.design.id,
+            &sent.design.version.id,
+            "bag.html",
+            &FileLocator::Whole,
+            "Let people pay later",
+            None,
+        )
+        .unwrap()
+        .id;
+    sent.desk
+        .workspace
+        .prepare_design_changes(
+            "next",
+            &sent.desk.chat,
+            &DesignChanges {
+                artifact_id: sent.design.id.clone(),
+                version_id: sent.design.version.id.clone(),
+                discussion_ids: vec![next],
+                agent_id: None,
+            },
+        )
+        .unwrap();
+    let queued = sent
+        .desk
+        .workspace
+        .save_chat_input(Some("next"), &sent.desk.chat, "Then this")
+        .unwrap();
+
+    let jobs = sent.work();
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(jobs[1].state, AgentRequestState::Waiting);
+    assert_eq!(jobs[1].message_id.as_deref(), Some(queued.id.as_str()));
+    assert_eq!(jobs[1].words, ["Let people pay later"]);
+    assert_eq!(jobs[1].turn_id, None);
+
+    // Taken back, it is gone.
+    sent.desk
+        .workspace
+        .withdraw_chat_input(&sent.desk.chat, &queued.id)
+        .unwrap();
+    assert_eq!(sent.work().len(), 1);
 }

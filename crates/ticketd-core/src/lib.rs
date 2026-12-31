@@ -144,7 +144,7 @@ mod whiteboard_trash;
 mod whiteboards;
 pub use design_messages::{
     DesignChanges, DesignMention, DesignPurpose, DesignRequest, DesignRequestComment,
-    DesignRequestResult, DesignRequests,
+    DesignRequestResult, DesignRequests, DesignWork, DesignWorkJob,
 };
 pub use design_waiting::{DesignDraft, DesignSending, DesignSpot, DesignWaiting};
 pub use documents::{
