@@ -333,6 +333,7 @@ mod versions;
 pub use attachment_previews::{
     ArtifactAttemptHtmlSession, ArtifactHtmlSession, AttachmentHtmlBundle, AttachmentHtmlEntry,
     AttachmentHtmlPreview, AttachmentHtmlSession, AttachmentMedia, AttachmentPreview,
+    DesignPictureKey,
     HTML_PREVIEW_BYTES, HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES, PictureSize, PreviewStatus,
     PreviewUsage, PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, TextExcerpt,
     TextScope,

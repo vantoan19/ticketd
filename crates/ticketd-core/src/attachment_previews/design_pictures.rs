@@ -1,0 +1,239 @@
+//! The pictures of a Design's screens on this computer (ADR 0080).
+//!
+//! A picture is a cache: it can always be taken again, and it is never synced, backed
+//! up or exported. The store stands beside the managed File folder, one folder per
+//! version, so whichever process removes a File also removes the pictures that could
+//! show it. A picture is kept only through the preview session that drew it, under the
+//! writer lock that File removal holds, so one that finishes late is refused.
+
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+use rusqlite::Connection;
+use sha2::{Digest, Sha256};
+
+use super::{ArtifactHtmlSession, reject_link};
+use crate::{Error, Workspace, artifacts, attachments::attachment_directory};
+
+/// What the store may hold. The pictures used longest ago go first.
+const DESIGN_PICTURE_STORE_BYTES: u64 = 500 * 1024 * 1024;
+const SUFFIX: &str = ".design-pictures";
+
+/// Which picture of a version: a screen or state, how large and in which theme.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DesignPictureKey {
+    /// The screen's or state's ID in the version's list of screens.
+    pub screen: String,
+    /// The size the page is laid out in, in CSS pixels.
+    pub viewport: (u32, u32),
+    /// The width of the picture in pixels.
+    pub width: u32,
+    pub dark: bool,
+}
+
+fn root_of(attachments: PathBuf) -> PathBuf {
+    let mut path = attachments.into_os_string();
+    path.push(SUFFIX);
+    PathBuf::from(path)
+}
+
+fn digest(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+fn version_folder(connection: &Connection, version_id: &str) -> Result<PathBuf, Error> {
+    Ok(root_of(attachment_directory(connection)?).join(digest(version_id)))
+}
+
+fn file_name(key: &DesignPictureKey) -> String {
+    let (width, height) = key.viewport;
+    let theme = if key.dark { "dark" } else { "light" };
+    format!(
+        "{}-{width}x{height}-{}-{theme}.png",
+        digest(&key.screen),
+        key.width
+    )
+}
+
+fn discard(folder: &Path) {
+    // Never follow a link out of the store.
+    if reject_link(folder).is_err() {
+        return;
+    }
+    if let Err(error) = fs::remove_dir_all(folder)
+        && error.kind() != ErrorKind::NotFound
+    {
+        tracing::warn!(error_kind = ?error.kind(), "could not delete Design pictures");
+    }
+}
+
+/// Deletes the pictures of every version that holds the File.
+pub(crate) fn forget_file(connection: &Connection, file_id: &str) -> Result<(), Error> {
+    let root = root_of(attachment_directory(connection)?);
+    if !root.exists() {
+        return Ok(());
+    }
+    let mut statement =
+        connection.prepare("SELECT version_id FROM artifact_members WHERE attachment_id = ?1")?;
+    let versions = statement.query_map([file_id], |row| row.get::<_, String>(0))?;
+    for version in versions {
+        discard(&root.join(digest(&version?)));
+    }
+    Ok(())
+}
+
+/// Deletes the pictures of these versions, as when their contents are released.
+pub(crate) fn forget_versions<'a>(
+    connection: &Connection,
+    versions: impl IntoIterator<Item = &'a String>,
+) {
+    for version in versions {
+        match version_folder(connection, version) {
+            Ok(folder) => discard(&folder),
+            Err(error) => {
+                tracing::warn!(error_kind = error.kind().code(), "could not reach Design pictures");
+            }
+        }
+    }
+}
+
+/// A replaced Workspace keeps none of the pictures of the one before it.
+pub(crate) fn clear_after_restore(workspace: &Path) {
+    discard(&root_of(crate::backup_archive::attachment_root(workspace)));
+}
+
+impl Workspace {
+    /// The kept picture, if there is one and every File it could show is still here.
+    pub fn design_picture(
+        &self,
+        artifact_id: &str,
+        version_id: &str,
+        key: &DesignPictureKey,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let version = self.artifact(artifact_id, Some(version_id))?.version;
+        let folder = version_folder(&self.connection, &version.id)?;
+        let path = folder.join(file_name(key));
+        if !path.exists() {
+            return Ok(None);
+        }
+        // A removal this computer only heard of is caught here.
+        let removed = artifacts::release::ensure_retained(&self.connection, &version.id)
+            .and_then(|()| {
+                version
+                    .members
+                    .iter()
+                    .try_for_each(|member| self.member_target(member).map(drop))
+            })
+            .is_err();
+        if removed {
+            discard(&folder);
+            return Ok(None);
+        }
+        reject_link(&path).map_err(|failure| Error::Attachment(failure.message))?;
+        let picture = match fs::read(&path) {
+            Ok(picture) => picture,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        // The time of the last use decides what goes first.
+        if let Ok(file) = fs::File::options().write(true).open(&path) {
+            let _ = file.set_modified(SystemTime::now());
+        }
+        Ok(Some(picture))
+    }
+}
+
+impl ArtifactHtmlSession {
+    /// Keeps a picture drawn from this session's pages. `false` when a File the
+    /// session reads was removed or its version released since it was opened.
+    pub fn keep_picture(
+        &self,
+        workspace: &Workspace,
+        key: &DesignPictureKey,
+        png: &[u8],
+    ) -> Result<bool, Error> {
+        let folder = {
+            let _guard = crate::write_scope::begin_immediate(&workspace.connection)?;
+            if self.ensure_unchanged(workspace).is_err() {
+                return Ok(false);
+            }
+            let folder = version_folder(&workspace.connection, self.version_id())?;
+            fs::create_dir_all(&folder)?;
+            let mut partial = tempfile::NamedTempFile::new_in(&folder)?;
+            std::io::Write::write_all(&mut partial, png)?;
+            partial
+                .persist(folder.join(file_name(key)))
+                .map_err(|error| Error::from(error.error))?;
+            folder
+        };
+        if let Some(root) = folder.parent() {
+            prune(root, DESIGN_PICTURE_STORE_BYTES);
+        }
+        Ok(true)
+    }
+}
+
+/// Deletes the pictures used longest ago until the store is within `limit`.
+fn prune(root: &Path, limit: u64) {
+    let entries = |folder: &Path| {
+        fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+    };
+    let mut pictures: Vec<(SystemTime, u64, PathBuf)> = entries(root)
+        .flat_map(|folder| entries(&folder.path()).collect::<Vec<_>>())
+        .filter_map(|entry| {
+            let data = entry.metadata().ok().filter(fs::Metadata::is_file)?;
+            Some((data.modified().ok()?, data.len(), entry.path()))
+        })
+        .collect();
+    let mut total: u64 = pictures.iter().map(|(_, size, _)| size).sum();
+    if total <= limit {
+        return;
+    }
+    pictures.sort();
+    for (_, size, path) in pictures {
+        // Some room is left, so the next picture does not prune again.
+        if total <= limit / 10 * 9 {
+            break;
+        }
+        if fs::remove_file(path).is_ok() {
+            total -= size;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::{fs, time::Duration, time::SystemTime};
+
+    use super::prune;
+
+    #[test]
+    fn a_full_store_drops_what_was_used_longest_ago() {
+        let root = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        for (version, name, age) in [("a", "old", 300), ("b", "used", 10), ("a", "new", 1)] {
+            let folder = root.path().join(version);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(name), [0; 40]).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(folder.join(name))
+                .unwrap()
+                .set_modified(now - Duration::from_secs(age))
+                .unwrap();
+        }
+        prune(root.path(), 100);
+        assert!(!root.path().join("a/old").exists());
+        assert!(root.path().join("b/used").exists());
+        assert!(root.path().join("a/new").exists());
+    }
+}

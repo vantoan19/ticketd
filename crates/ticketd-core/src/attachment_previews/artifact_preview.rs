@@ -48,7 +48,7 @@ fn primary_archive(version: &ArtifactVersion) -> Option<&ArtifactMember> {
 
 impl Workspace {
     /// The File record that opens exactly a member's payload, whatever the File holds now.
-    fn member_target(&self, member: &ArtifactMember) -> Result<Attachment, Error> {
+    pub(super) fn member_target(&self, member: &ArtifactMember) -> Result<Attachment, Error> {
         let mut file = crate::attachments::read_attachment(&self.connection, &member.file_id)?;
         if file.quarantined || file.purge_state != AttachmentPurgeState::Retained {
             return Err(Error::Artifact(format!(
@@ -307,6 +307,27 @@ impl ArtifactHtmlSession {
         let written = write_ready();
         drop(gate);
         Ok(written)
+    }
+
+    pub(super) fn version_id(&self) -> &str {
+        &self.version_id
+    }
+
+    /// Whether every File this session reads is still as it was when it opened. The
+    /// caller holds the writer lock that File removal takes.
+    pub(super) fn ensure_unchanged(&self, workspace: &Workspace) -> Result<(), Error> {
+        self.check(workspace)?;
+        let gate = authorization::delivery_lock(&workspace.connection)?
+            .ok_or_else(|| self.changed())?;
+        for (member, generation) in &self.members {
+            let current =
+                authorization::current(&workspace.connection, &gate, &member.file_id, true)?;
+            if current != Some(*generation) {
+                return Err(self.changed());
+            }
+            workspace.member_target(member)?;
+        }
+        Ok(())
     }
 
     fn member(&self, path: &str) -> Result<&(ArtifactMember, authorization::Generation), Error> {
