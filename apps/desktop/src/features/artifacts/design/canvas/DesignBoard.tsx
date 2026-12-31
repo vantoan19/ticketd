@@ -504,9 +504,9 @@ export function DesignBoard({
       target === event.currentTarget
     ) {
       // A clicked screen holds no focus in WebKit: the menu is the open one's.
-      const pick = root!.querySelector<HTMLElement>(
-        `[data-screen="${CSS.escape(here)}"] .design-screen-pick`,
-      );
+      const pick = [...root!.querySelectorAll<HTMLElement>("[data-screen]")]
+        .find((each) => each.dataset.screen === here)
+        ?.querySelector<HTMLElement>(".design-screen-pick");
       pick?.focus({ preventScroll: true });
       pick?.dispatchEvent(
         new KeyboardEvent("keydown", { key: "ContextMenu", bubbles: true }),
