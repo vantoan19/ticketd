@@ -188,7 +188,8 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         data-frame={ready ? undefined : state}
       >
         {url && <img src={url} alt="" draggable={false} />}
-        {!url && (
+        {/* A live page stands on the paper by itself. */}
+        {!url && !(outdated && data.live) && (
           <span className="design-screen-blank">
             {outdated && !data.live ? (
               <span className="design-screen-words" data-keep-size="">
@@ -240,6 +241,8 @@ function ScreenNodeView({ data }: NodeProps<ScreenNodeType>) {
         )}
         {data.commenting && here && session && frame && (
           <CommentSurface
+            // New words on the page: its parts are asked for again.
+            key={data.texts.map((text) => text.to).join("\n")}
             session={session}
             destination={item}
             frame={frameRef}
