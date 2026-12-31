@@ -232,6 +232,18 @@ export function DesignBoard({
     if (at) report.current?.(at);
   }, [at]);
 
+  // A part of the canvas that names a screen, such as the line above the field.
+  const openNamed = useRef<(id: string) => void>(undefined);
+  useEffect(() => {
+    openNamed.current = openAnywhere;
+  });
+  useEffect(() => {
+    if (!root) return;
+    const named = (event: Event) =>
+      openNamed.current?.((event as CustomEvent<string>).detail);
+    root.addEventListener("design-open-screen", named);
+    return () => root.removeEventListener("design-open-screen", named);
+  }, [root]);
   useBackLayer(!!here, camera.allScreens);
   useBackLayer(!!play, stop);
   useBackLayer(picking, leaveComment);
@@ -511,6 +523,9 @@ export function DesignBoard({
     <div
       ref={setRoot}
       className="design-viewer"
+      // What an Ask names as selected.
+      data-here={here ?? undefined}
+      data-page={page}
       // WebKit gives a clicked button no focus: this holds it, so the keys work.
       tabIndex={-1}
       onKeyDown={onKeyDown}

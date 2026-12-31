@@ -12,8 +12,8 @@ use serde::Serialize;
 use tauri::http::StatusCode;
 use tauri_plugin_opener::OpenerExt;
 use ticketd_core::{
-    ArtifactDesignStatus, ArtifactHtmlSession, DesignVersionChanges, AttachmentHtmlBundle, AttachmentHtmlEntry,
-    AttachmentHtmlPreview, Error, Workspace,
+    ArtifactDesignStatus, ArtifactHtmlSession, AttachmentHtmlBundle, AttachmentHtmlEntry,
+    AttachmentHtmlPreview, DesignVersionChanges, Error, Workspace,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

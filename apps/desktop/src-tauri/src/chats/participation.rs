@@ -97,7 +97,7 @@ pub(super) enum Follows {
     },
     /// A new Chat for words or comments sent from a Design.
     Design {
-        changes: DesignChanges,
+        changes: Box<DesignChanges>,
         continues: Option<String>,
     },
 }
@@ -276,6 +276,7 @@ impl Chats {
                         effort: input.effort,
                         permission: input.permission,
                     };
+                    let changes = Box::new(changes);
                     Ok((new, Follows::Design { changes, continues }))
                 })
                 .await

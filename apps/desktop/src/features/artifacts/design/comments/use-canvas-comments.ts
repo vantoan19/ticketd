@@ -157,9 +157,12 @@ export function useCanvasComments({
     reload();
   };
   // Read afresh: what was typed a moment ago goes along.
-  const sendAll = async () => {
+  const sendAll = async (words?: string) => {
     const now = await designWaiting.list(artifactId);
-    const sent = await send.send(toSend(now).map((each) => each.discussion_id));
+    const sent = await send.send(
+      toSend(now).map((each) => each.discussion_id),
+      words,
+    );
     reload();
     return sent;
   };
@@ -216,6 +219,8 @@ export function useCanvasComments({
 
   const context: CanvasComments = {
     artifactId,
+    design,
+    writable: !!marks && !old,
     waiting,
     open,
     send,

@@ -108,17 +108,18 @@ impl Chats {
             };
             let mut list = Vec::new();
             for chat in &found.chats {
-                let agent = workspace.started_chat_agent_name(&chat.chat_id)?;
                 list.push(Answerer {
                     value: format!("chat:{}", chat.chat_id),
                     kind: AnswererKind::Chat,
-                    name: agent.unwrap_or_else(|| name_of(&chat.harness)),
+                    name: chat
+                        .agent_name
+                        .clone()
+                        .unwrap_or_else(|| name_of(&chat.harness)),
                     about: chat.title.clone().unwrap_or_else(|| "Chat".into()),
                     harness: chat.harness.clone(),
                     agent_id: None,
                     uses: None,
-                    off: chat_off(chat)
-                        .or_else(|| harness_off(&statuses, &limited, &chat.harness)),
+                    off: chat_off(chat).or_else(|| harness_off(&statuses, &limited, &chat.harness)),
                 });
             }
             // A harness with a Chat that can answer is offered through that Chat.

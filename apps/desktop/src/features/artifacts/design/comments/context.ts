@@ -1,5 +1,6 @@
 /** What the box and the field share. It changes with comments, never with a move. */
 import { createContext } from "react";
+import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
 import type { DesignWaiting } from "@/lib/api/design-waiting";
 import type { Destination } from "../design-model";
 import type { BoxSide } from "./CommentBox";
@@ -18,6 +19,10 @@ export type OpenBox = {
 
 export type CanvasComments = {
   artifactId: string;
+  /** The list of screens on the canvas. */
+  design: ArtifactDesign | null;
+  /** Null where nothing can be sent: an older or unfinished version. */
+  writable: boolean;
   waiting: DesignWaiting[];
   open: OpenBox | null;
   send: Send;
@@ -31,8 +36,8 @@ export type CanvasComments = {
   close: () => void;
   remove: (discussionId: string) => Promise<void>;
   undo: () => Promise<void>;
-  /** Sends everything that waits. */
-  sendAll: () => Promise<boolean>;
+  /** Sends everything that waits, with what was typed in the field. */
+  sendAll: (words?: string) => Promise<boolean>;
 };
 
 export const CommentsContext = createContext<CanvasComments | null>(null);

@@ -95,6 +95,12 @@ const request = (
   result: null,
   waiting_version: null,
   comments,
+  ask: false,
+  answered_by: "Codex",
+  harness: "codex",
+  agent_id: null,
+  note: null,
+  changed: [],
   ...patch,
 });
 

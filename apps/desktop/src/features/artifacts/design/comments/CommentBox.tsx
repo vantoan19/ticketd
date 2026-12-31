@@ -6,18 +6,10 @@ import { useEffect, useRef, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import type { Draft } from "./use-draft";
 import type { Send } from "./use-send";
 import { sendingWords } from "./part";
-
-const NOTE = "note";
+import { WhoAnswers } from "./WhoAnswers";
 
 /** Which way the box grows from its anchor, so that it stays on the canvas. */
 export type BoxSide = {
@@ -132,25 +124,13 @@ export function CommentBox({
         </p>
       ) : (
         <div className="design-box-foot">
-          <Select
-            value={draft.note ? NOTE : (send.chosen ?? "")}
-            onValueChange={(value) => {
-              draft.change({ note: value === NOTE });
-              if (value !== NOTE) send.choose(value);
+          <WhoAnswers
+            send={send}
+            note={{
+              checked: draft.note,
+              choose: (note) => draft.change({ note }),
             }}
-          >
-            <SelectTrigger size="sm" aria-label="Who answers">
-              <SelectValue placeholder="Who answers" />
-            </SelectTrigger>
-            <SelectContent data-box-part="">
-              {send.recipients.map((each) => (
-                <SelectItem key={each.value} value={each.value}>
-                  {each.label}
-                </SelectItem>
-              ))}
-              <SelectItem value={NOTE}>Only a note</SelectItem>
-            </SelectContent>
-          </Select>
+          />
           <span />
           <Button
             type="button"

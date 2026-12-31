@@ -7,15 +7,15 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter as _, State};
 use ticketd_core::{
     AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
-    DesignDraft, DesignRequests, DesignWaiting, Discussion, DiscussionHistory, DiscussionOutcome,
-    DiscussionSource, MessageReferences, NewSelection, Ticket,
+    DesignDraft, DesignRequests, DesignSentLine, DesignWaiting, Discussion, DiscussionHistory,
+    DiscussionOutcome, DiscussionSource, MessageReferences, NewSelection, Ticket,
 };
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
-    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, DesignSendInput, FileAsk,
-    LinkRef, StartTicketInput, asked_on,
+    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, DesignAnswerersView,
+    DesignSendInput, FileAsk, LinkRef, StartTicketInput, asked_on,
 };
 
 /// Enough recent questions to fill every list; older ones are found in their discussion.
