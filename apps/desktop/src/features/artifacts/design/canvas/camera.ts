@@ -8,7 +8,7 @@ export type View = { x: number; y: number; z: number };
 export type Size = { width: number; height: number };
 type Point = { x: number; y: number };
 
-export const MIN_ZOOM = 0.05;
+export const MIN_ZOOM = 0.02;
 export const MAX_ZOOM = 4;
 /** Below this width the field at the bottom takes two lines. */
 const TIGHT = 760;

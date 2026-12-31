@@ -11,6 +11,8 @@ const GAP = 80;
 const ROW_GAP = 230;
 const SECTION_GAP = 280;
 const PER_ROW = 12;
+/** And no row runs wider than six desktop screens. */
+const ROW_WIDTH = 9_400;
 /** A title's place above its first row. */
 const TITLE_RISE = 20;
 
@@ -42,18 +44,21 @@ export function arrange(design: ArtifactDesign) {
         x: 0,
         y: y - TITLE_RISE,
       });
-    for (let start = 0; start < own.length; start += PER_ROW) {
-      if (start) y = bottom! + ROW_GAP;
-      let x = 0;
-      let tallest = 0;
-      for (const id of own.slice(start, start + PER_ROW)) {
-        const { width, height } = destinations.get(id)!.screen;
-        screens.push({ id, x, y, width, height });
-        x += width + GAP;
-        tallest = Math.max(tallest, height);
+    let x = 0;
+    let tallest = 0;
+    let inRow = 0;
+    for (const id of own) {
+      const { width, height } = destinations.get(id)!.screen;
+      if (inRow && (inRow === PER_ROW || x + width > ROW_WIDTH)) {
+        y += tallest + ROW_GAP;
+        x = tallest = inRow = 0;
       }
-      bottom = y + tallest;
+      screens.push({ id, x, y, width, height });
+      x += width + GAP;
+      tallest = Math.max(tallest, height);
+      inRow += 1;
     }
+    bottom = y + tallest;
   }
   return { screens, titles, sections: listed };
 }

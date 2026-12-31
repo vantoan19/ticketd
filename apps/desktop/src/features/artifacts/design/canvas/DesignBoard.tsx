@@ -160,6 +160,12 @@ export function DesignBoard({
     if (at) report.current?.(at);
   }, [at]);
 
+  // The keys work at once when nothing else holds them.
+  useEffect(() => {
+    if (document.activeElement === document.body)
+      root?.focus({ preventScroll: true });
+  }, [root]);
+
   useBackLayer(!!here, camera.allScreens);
   useBackLayer(!!play, stop);
   useBackLayer(commenting, leaveComment);
@@ -168,7 +174,9 @@ export function DesignBoard({
   const [arrived, setArrived] = useState<Record<string, PictureReport>>({});
   const reportPicture = useCallback((id: string, picture: PictureReport) => {
     setArrived((now) =>
-      now[id] === picture || (picture === "none" && !(id in now))
+      // A picture let go off screen has still arrived once.
+      now[id] === picture ||
+      (picture === "none" && (now[id] === "ready" || !(id in now)))
         ? now
         : { ...now, [id]: picture },
     );
@@ -403,6 +411,8 @@ export function DesignBoard({
     <div
       ref={setRoot}
       className="design-viewer"
+      // WebKit gives a clicked button no focus: this holds it, so the keys work.
+      tabIndex={-1}
       onKeyDown={onKeyDown}
       onKeyUp={(event) => {
         if (event.key !== " " || !space) return;

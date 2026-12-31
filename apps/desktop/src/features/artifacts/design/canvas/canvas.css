@@ -3,6 +3,7 @@
  * keep its size on screen (names, edges, pins) multiplies by it.
  */
 .design-viewer {
+  outline: none;
   position: relative;
   display: flex;
   flex: 1;
@@ -91,7 +92,6 @@
   overflow: visible;
 }
 .design-canvas .react-flow__node {
-  pointer-events: all;
   cursor: inherit;
 }
 
@@ -294,6 +294,12 @@
   line-height: calc(16px * var(--k));
   letter-spacing: 0;
 }
+.design-canvas[data-tiny] .design-section-title {
+  visibility: hidden;
+}
+.design-canvas[data-small] .design-screen-name {
+  overflow: hidden;
+}
 /* A large Design shows numbers from far away, and names once you are at one. */
 .design-canvas[data-small]:not([data-open]) .design-screen-number {
   display: inline;
@@ -448,7 +454,9 @@
 [data-path-list] > span {
   max-width: 22ch;
 }
+/* The heading pulls a control left by a button's inset: this is that inset. */
 .design-title {
+  padding-inline: 8px;
   color: inherit;
   font: inherit;
 }

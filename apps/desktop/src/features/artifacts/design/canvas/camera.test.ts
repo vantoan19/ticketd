@@ -53,7 +53,7 @@ describe("the camera over a Design", () => {
     expect((point.x - zoomed.x) / zoomed.z).toBe((point.x - view.x) / view.z);
     expect((point.y - zoomed.y) / zoomed.z).toBe((point.y - view.y) / view.z);
     expect(zoomTo(view, point, 1000, screens, size).z).toBe(4);
-    expect(zoomTo(view, point, 0.0001, screens, size).z).toBe(0.05);
+    expect(zoomTo(view, point, 0.0001, screens, size).z).toBe(0.02);
   });
 
   it("never lets every screen leave the window", () => {

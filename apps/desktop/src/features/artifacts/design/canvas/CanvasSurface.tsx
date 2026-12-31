@@ -37,6 +37,7 @@ import "@/features/whiteboards/whiteboards.css";
 const DRAG = 5;
 /** A screen narrower than this on the glass is small: titles step back. */
 const SMALL = 110;
+const TINY = 0.064;
 
 type TitleData = { title: string };
 type TitleNodeType = Node<TitleData, "title">;
@@ -45,6 +46,7 @@ function TitleNode({ data }: NodeProps<TitleNodeType>) {
   return <h3 className="design-section-title">{data.title}</h3>;
 }
 
+const SEEN = { pointerEvents: "all" } as const;
 const NODE_TYPES = { screen: ScreenNode, title: TitleNode };
 
 export function CanvasSurface({
@@ -206,6 +208,8 @@ export function CanvasSurface({
           width: screen.width,
           height: screen.height,
           data: dataOf(screen.id),
+          // Nodes that neither drag nor select would let the pointer through.
+          style: SEEN,
         })),
       ]
     : [];
@@ -216,6 +220,8 @@ export function CanvasSurface({
       className="design-canvas"
       data-open={here ? "" : undefined}
       data-small={small ? "" : undefined}
+      // So far out that section titles would lie over the screens.
+      data-tiny={z < TINY ? "" : undefined}
       data-space={onSpace ? "" : undefined}
       data-panning={panning ? "" : undefined}
       data-zoom={view ? Math.round(view.z * 100) : undefined}

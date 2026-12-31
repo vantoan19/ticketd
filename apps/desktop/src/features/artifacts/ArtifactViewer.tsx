@@ -93,7 +93,7 @@ export function ArtifactViewer({
       <PaneHeader
         title={view.title}
         titleLevel={2}
-        {...(design &&
+        {...(full &&
           canvas.all && {
             titleControl: (title: string) => (
               <button
