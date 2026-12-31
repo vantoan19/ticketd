@@ -17,6 +17,14 @@ import { drafted, edited } from "./model";
 /** How long "Saved as v4." stands. */
 const SAID_MS = 4_000;
 
+/** The save made last: its line is said by the viewer of the new version. */
+let lastSaved: { versionId: string; number: number; until: number } | undefined;
+
+const justSaved = (versionId: string): HandLineState | null =>
+  lastSaved?.versionId === versionId && Date.now() < lastSaved.until
+    ? { kind: "saved", number: lastSaved.number }
+    : null;
+
 export function useHand({
   artifactId,
   versionId,
@@ -40,7 +48,14 @@ export function useHand({
   const [pending, setPending] = useState<DesignEdit[][]>([]);
   /** A new title or note that is still being written. */
   const [proposed, propose] = useState<DesignEdit[] | null>(null);
-  const [said, setSaid] = useState<HandLineState | null>(null);
+  const [said, setSaid] = useState<HandLineState | null>(() =>
+    justSaved(versionId),
+  );
+  // Saved from this version: its draft stays on screen until the new version
+  // opens, so that nothing jumps back.
+  const [savedFrom, setSavedFrom] = useState<string>();
+  const saved = useRef<string>(undefined);
+  const spent = savedFrom === versionId;
   const [saving, setSaving] = useState(false);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const known = read?.artifactId === artifactId;
@@ -54,13 +69,14 @@ export function useHand({
   useEffect(() => {
     if (!listed) return;
     let current = true;
-    queue.current = queue.current.then(() =>
-      designHand.get(artifactId).then(
+    queue.current = queue.current.then(() => {
+      if (saved.current === versionId) return;
+      return designHand.get(artifactId).then(
         (hand) => current && take(hand),
         // The Design reads without its draft, and cannot be edited.
         () => {},
-      ),
-    );
+      );
+    });
     return () => {
       current = false;
     };
@@ -108,7 +124,7 @@ export function useHand({
   );
   const several = !!design && design.screens.length + design.states.length > 1;
   /** A screen may be moved and a note added. */
-  const editable = known && !old && several && !stale;
+  const editable = known && !old && several && !stale && !spent;
 
   const keep = useCallback(
     (edits: DesignEdit[]) => {
@@ -123,13 +139,14 @@ export function useHand({
   );
   const step = useCallback(
     (back: boolean) => {
+      if (saved.current === versionId) return;
       setSaid(null);
       run(
         async () => take(await designHand.step(artifactId, back)),
         back ? "undo" : "redo",
       );
     },
-    [artifactId, run, take],
+    [artifactId, versionId, run, take],
   );
   const words = design && steps.length ? drafted(kept!, steps) : "";
   const note = useRef(words);
@@ -143,7 +160,7 @@ export function useHand({
           ? said
           : stale
             ? { kind: "stale", number: stale.version_number }
-            : words
+            : words && !spent
               ? { kind: "draft", words }
               : said,
       saving,
@@ -152,14 +169,21 @@ export function useHand({
       save: () => {
         setSaving(true);
         run(async () => {
-          const saved = await designHand.save(
+          const made = await designHand.save(
             crypto.randomUUID(),
             artifactId,
             note.current,
           );
-          if (saved.status === "saved")
-            setSaid({ kind: "saved", number: saved.number });
-          take(await designHand.get(artifactId));
+          if (made.status !== "saved")
+            return take(await designHand.get(artifactId));
+          lastSaved = {
+            versionId: made.version_id,
+            number: made.number,
+            until: Date.now() + SAID_MS,
+          };
+          saved.current = versionId;
+          setSavedFrom(versionId);
+          setSaid({ kind: "saved", number: made.number });
         }, "save this version");
         queue.current = queue.current.then(() => setSaving(false));
       },
@@ -169,7 +193,7 @@ export function useHand({
           take(null);
         }, "discard these changes"),
     }),
-    [said, stale, words, saving, step, run, take, artifactId],
+    [said, stale, words, spent, saving, step, run, take, artifactId, versionId],
   );
   return { design: shown, editable, keep, propose, actions };
 }
