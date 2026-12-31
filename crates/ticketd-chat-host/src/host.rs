@@ -320,6 +320,8 @@ pub struct ChatLive {
     /// Held, with no work left that this Chat's program reports: the moment to ask for
     /// its release.
     pub held_idle: bool,
+    /// What the pending handover still waits for, as last asked. Empty without one.
+    pub outstanding: Vec<crate::OutstandingWork>,
     pub problem: Option<ChatProblem>,
     /// The live session's last context report; a new session starts without one.
     pub context: Option<ContextReport>,
@@ -337,6 +339,7 @@ impl ChatLive {
             activity: Activity::Idle,
             running: false,
             held_idle: false,
+            outstanding: Vec::new(),
             sub_agents: 0,
             background_tasks: 0,
             sub_agent_starting: false,

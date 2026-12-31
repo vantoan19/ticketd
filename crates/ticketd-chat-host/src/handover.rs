@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ticketd_core::{BeginHandover, ChatHandover, Error, Workspace};
+use ticketd_core::{BeginHandover, ChatHandover, ContinueHandover, Error, Workspace};
 
 use crate::host::HostLifecycle;
 use crate::supervisor::Command;
@@ -110,6 +110,22 @@ impl ChatHost {
         self.serving()?;
         let _turn = self.handover_turns().take(chat_id).await;
         self.ask(chat_id, Command::Release).await
+    }
+
+    /// Continues a reviewed handover: the destination becomes the Chat's program and
+    /// gets the instruction as its first message. Answers once that is saved; what
+    /// follows arrives as Chat changes. Repeating a request never sends twice.
+    pub async fn continue_handover(
+        &self,
+        _request: ContinueHandover,
+    ) -> Result<ChatHandover, HostError> {
+        Err(Error::Chat("A handoff cannot be continued yet.".into()).into())
+    }
+
+    /// Looks again at what the Chat's handover waits for and takes the next step once
+    /// nothing is left. Safe to repeat at any time.
+    pub async fn check_handover(&self, chat_id: &str) -> Result<Release, HostError> {
+        self.release(chat_id).await
     }
 
     /// Releases the hold. The Queue stays paused.

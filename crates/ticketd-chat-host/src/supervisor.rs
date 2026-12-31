@@ -6272,6 +6272,7 @@ impl Supervisor {
             can_retry_stop,
             held: self.held(),
             held_idle: self.held_idle(),
+            outstanding: Vec::new(),
             // A failed drain blocks every Chat behind it, including one with
             // nothing of its own waiting to be saved.
             problem: match self.journal.failure().or(shared_failure.as_ref()) {
