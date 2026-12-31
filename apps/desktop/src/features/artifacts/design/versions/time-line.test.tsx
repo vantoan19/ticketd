@@ -249,6 +249,21 @@ describe("the time line of a Design", () => {
     expect(await offered()).not.toContain("Comment");
   });
 
+  it("says in the Discussion which version you see, and leads back", async () => {
+    backend();
+    page();
+    await openLine();
+    press("ArrowLeft");
+    await arrived("Restore v2");
+    fireEvent.click(screen.getByRole("button", { name: /^Discussion/ }));
+    await screen.findByText("You are looking at v2.");
+    fireEvent.click(screen.getByRole("button", { name: "Back to v3" }));
+    await screen.findByRole("button", { name: "Version 3" });
+    await waitFor(() =>
+      expect(screen.queryByText("You are looking at v2.")).toBeNull(),
+    );
+  });
+
   it("shows all screens where a version lacks the open one, and opens it again", async () => {
     backend();
     page();

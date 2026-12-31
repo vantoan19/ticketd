@@ -619,7 +619,27 @@ export function useArtifactDiscussions({
             }}
           />
         ),
-        footer: found.composer(null),
+        // An earlier version of a Design takes no words.
+        footer:
+          view.artifact_type === "design" &&
+          !view.unresolved &&
+          view.version_id !== view.current_version_id ? (
+            <div className="artifact-discussion-old">
+              <span>You are looking at v{view.number}.</span>
+              <Button
+                type="button"
+                variant="edge"
+                size="compact"
+                onClick={() =>
+                  onOpenVersion(view.id, view.current_version_id)
+                }
+              >
+                Back to v{view.current_number}
+              </Button>
+            </div>
+          ) : (
+            found.composer(null)
+          ),
       }}
       thread={(item, chrome) => (
         <ArtifactThread

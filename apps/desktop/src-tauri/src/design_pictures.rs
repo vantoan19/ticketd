@@ -223,6 +223,7 @@ fn address(session: &PreviewSession, at: &DesignDestination) -> Option<Url> {
 /// The picture of one screen of one exact version: now when it is kept, otherwise
 /// when it has been drawn.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Named IPC fields and the injected handles.
 pub(crate) async fn design_picture(
     app: AppHandle,
     pictures: tauri::State<'_, Pictures>,

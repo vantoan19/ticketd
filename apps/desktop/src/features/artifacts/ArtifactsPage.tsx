@@ -21,6 +21,7 @@ import { skip, usePagedRead, useRead } from "@/lib/workspace-reads";
 import { ArtifactDetails, type ArtifactLinkTargets } from "./ArtifactDetails";
 import { ArtifactLibrary } from "./ArtifactLibrary";
 import { artifactLibraryRead, artifactRead } from "./artifact-reads";
+import { followsCurrent } from "./artifact-words";
 import { ArtifactStage } from "./ArtifactStage";
 import {
   ARTIFACTS_PLACE_KEY,
@@ -231,7 +232,12 @@ export function ArtifactsPage({
       // Uncovered at once, so the button under the panel can take focus back.
       else flushSync(() => change({ discussion: false }));
     },
-    onOpenVersion: (id, version) => show(id, version),
+    onOpenVersion: (id, version) =>
+      // The current version is followed, not held.
+      show(
+        id,
+        opened?.id === id && followsCurrent(opened, version) ? null : version,
+      ),
     onReviewDraft: (draftId) =>
       setDialog({ kind: "newer", draftId, reopened: true }),
     onShowPlace: (spot) => {
