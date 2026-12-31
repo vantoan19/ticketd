@@ -130,6 +130,14 @@
   object-fit: cover;
   object-position: top;
 }
+/*
+ * WebKit resamples every picture anew at each scale of a zoom. Doing that well
+ * holds frames for over 50 ms with a hundred screens, so while the view moves it
+ * is done roughly.
+ */
+.design-canvas[data-moving] .design-screen-page > img {
+  image-rendering: -webkit-optimize-contrast;
+}
 .design-page {
   display: block;
   border: 0;
