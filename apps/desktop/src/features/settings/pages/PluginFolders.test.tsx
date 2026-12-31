@@ -1346,7 +1346,8 @@ test.each([
     const dialog = within(
       await screen.findByRole("dialog", { name: "Add a plugin" }),
     );
-    expect(await dialog.findByText(title)).toBeTruthy();
+    // The compact alert ends its title with a full stop.
+    expect(await dialog.findByText(`${title}.`)).toBeTruthy();
     expect(dialog.getByText(sentence)).toBeTruthy();
     expect(dialog.queryByText(/result couldn't be confirmed/i)).toBeNull();
     fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
