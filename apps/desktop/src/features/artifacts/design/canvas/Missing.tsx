@@ -10,15 +10,11 @@ import { CanvasNotice, CanvasPanel } from "./floats";
 const WORDS = ["Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
 
 function counted(count: number, one: string, many: string) {
-  return count === 1
-    ? `One ${one}`
-    : `${WORDS[count - 2] ?? count} ${many}`;
+  return count === 1 ? `One ${one}` : `${WORDS[count - 2] ?? count} ${many}`;
 }
 
 function listed(names: string[]) {
-  return names.length === 2
-    ? `${names[0]} and ${names[1]}`
-    : (names[0] ?? "");
+  return names.length === 2 ? `${names[0]} and ${names[1]}` : (names[0] ?? "");
 }
 
 /** Every file or component that is missing, with the screens that ask for it. */

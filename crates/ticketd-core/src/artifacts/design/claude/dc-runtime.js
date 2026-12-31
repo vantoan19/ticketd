@@ -273,7 +273,8 @@
       }
       update(node, made, refs);
     });
-    while (parent.childNodes.length > children.length) parent.lastChild.remove();
+    while (parent.childNodes.length > children.length)
+      parent.lastChild.remove();
   }
 
   function defaults(source) {
