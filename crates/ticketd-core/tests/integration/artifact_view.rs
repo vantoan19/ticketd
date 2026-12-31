@@ -167,7 +167,7 @@ fn a_note_without_a_title_is_listed_by_its_heading_or_first_words() {
             .collect();
         assert_eq!(shown.len(), 2, "{shown:?}");
         assert!(shown.contains(&(words, false)) && shown.contains(&(words, true)));
-        let read = workspace.document(&note).unwrap();
+        let read = workspace.show_document(&note).unwrap();
         assert_eq!((read.title.as_deref(), read.body.as_str()), (None, body));
     }
 }
