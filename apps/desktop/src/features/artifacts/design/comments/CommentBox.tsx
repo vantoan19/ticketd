@@ -68,7 +68,7 @@ export function CommentBox({
     element?.setSelectionRange(element.value.length, element.value.length);
   }, []);
   const locked = !!sending || gone;
-  const empty = !draft.words.trim();
+  const { empty } = draft;
   const count = waiting + 1;
   const keys = (event: KeyboardEvent) => {
     // Enter that only ends a composition belongs to the input method.

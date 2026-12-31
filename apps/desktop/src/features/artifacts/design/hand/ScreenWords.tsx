@@ -110,7 +110,7 @@ export function ScreenWords({
 
     const rest = () => {
       written = null;
-      delete page.dataset.writing;
+      page.removeAttribute("data-writing");
       frame.setAttribute("inert", "");
       frame.setAttribute("aria-hidden", "true");
     };
@@ -121,7 +121,7 @@ export function ScreenWords({
       answered: Extract<DesignWords, { status: "editable" }>,
     ) => {
       latest.current.comments?.close();
-      page.dataset.writing = "";
+      page.setAttribute("data-writing", "");
       frame.removeAttribute("inert");
       frame.removeAttribute("aria-hidden");
       written = (to) => {
@@ -186,13 +186,13 @@ export function ScreenWords({
       start(x, y);
     };
     // Says that a double-click here writes.
-    page.dataset.words = "";
+    page.setAttribute("data-words", "");
     window.addEventListener("message", listen);
     page.addEventListener("pointerdown", pressed, true);
     page.addEventListener("dblclick", doubled);
     page.addEventListener("design-write", keyed);
     return () => {
-      delete page.dataset.words;
+      page.removeAttribute("data-words");
       window.removeEventListener("message", listen);
       page.removeEventListener("pointerdown", pressed, true);
       page.removeEventListener("dblclick", doubled);

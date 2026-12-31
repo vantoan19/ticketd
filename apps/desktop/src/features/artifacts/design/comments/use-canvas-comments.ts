@@ -141,7 +141,9 @@ export function useCanvasComments({
           key,
           why,
           // Words that already wait there stay as they are.
-          start: { ...now.start, words: now.start.words || words },
+          start: now.start.words
+            ? now.start
+            : { ...now.start, words, offered: words },
         },
     );
   }, []);

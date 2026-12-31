@@ -252,6 +252,12 @@ describe("fixing a word by hand", () => {
         .value,
     ).toBe("Change “Pay” to ");
     expect(desk.sent("design_hand_keep")).toEqual([]);
+    // What was only offered does not wait when the box closes.
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Comment" }), {
+      key: "Escape",
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(desk.sent("design_waiting_keep")).toEqual([]);
   });
 
   it("asks about a change a newer version made too", async () => {
