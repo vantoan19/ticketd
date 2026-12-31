@@ -1,0 +1,38 @@
+/** What the box and the field share. It changes with comments, never with a move. */
+import { createContext } from "react";
+import type { DesignWaiting } from "@/lib/api/design-waiting";
+import type { Destination } from "../design-model";
+import type { BoxSide } from "./CommentBox";
+import type { DraftStart } from "./use-draft";
+import type { DesignPlace } from "../design-comments";
+import type { Send } from "./use-send";
+
+export type OpenBox = {
+  /** A new box for each opening. */
+  key: number;
+  destination: Destination;
+  place: DesignPlace;
+  side: BoxSide;
+  start: DraftStart;
+};
+
+export type CanvasComments = {
+  artifactId: string;
+  waiting: DesignWaiting[];
+  open: OpenBox | null;
+  send: Send;
+  removed: DesignWaiting | null;
+  /** Reads what waits again. */
+  reload: () => void;
+  /** Where the box goes as a sheet in a small window. */
+  sheet: HTMLElement | null;
+  setSheet: (element: HTMLElement | null) => void;
+  show: (waiting: DesignWaiting) => void;
+  close: () => void;
+  remove: (discussionId: string) => Promise<void>;
+  undo: () => Promise<void>;
+  /** Sends everything that waits. */
+  sendAll: () => Promise<boolean>;
+};
+
+export const CommentsContext = createContext<CanvasComments | null>(null);

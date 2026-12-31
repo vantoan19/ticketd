@@ -1,0 +1,238 @@
+/* Comments on the canvas: the outline, the box beside a part and the field. */
+
+/* Point at a part. A drag still moves you around; with Shift it marks an area. */
+.design-point {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  cursor: crosshair;
+  touch-action: none;
+}
+.design-point:focus-visible {
+  outline: calc(2px * var(--k)) solid var(--ring);
+  outline-offset: calc(2px * var(--k));
+}
+.design-comment-target > b,
+.design-outline > b {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: calc(6px * var(--k));
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--tooltip);
+  color: var(--tooltip-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  white-space: nowrap;
+  scale: var(--k);
+  transform-origin: 0 0;
+}
+
+.design-outline-at {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+}
+.design-outline {
+  position: absolute;
+  outline: calc(2px * var(--k)) solid var(--tag-purple-solid);
+  outline-offset: calc(2px * var(--k));
+}
+.design-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px;
+  border: 1.5px solid var(--tag-purple-solid);
+  border-radius: 50%;
+  background: var(--tag-solid-foreground);
+  pointer-events: all;
+  scale: var(--k);
+}
+.design-handle[data-edge^="n"] {
+  top: 0;
+}
+.design-handle[data-edge^="s"] {
+  top: 100%;
+}
+.design-handle:is([data-edge="e"], [data-edge="w"]) {
+  top: 50%;
+}
+.design-handle[data-edge$="w"] {
+  left: 0;
+}
+.design-handle[data-edge$="e"] {
+  left: 100%;
+}
+.design-handle:is([data-edge="n"], [data-edge="s"]) {
+  left: 50%;
+  cursor: ns-resize;
+}
+.design-handle:is([data-edge="e"], [data-edge="w"]) {
+  cursor: ew-resize;
+}
+.design-handle:is([data-edge="nw"], [data-edge="se"]) {
+  cursor: nwse-resize;
+}
+.design-handle:is([data-edge="ne"], [data-edge="sw"]) {
+  cursor: nesw-resize;
+}
+
+/* A pin that waits is outlined; a sent one is filled. */
+.design-anchor[data-waits]:not([aria-current]) {
+  background: var(--popover);
+  color: var(--tag-purple-solid);
+  box-shadow:
+    0 0 0 2px var(--tag-purple-solid),
+    var(--shadow-large);
+}
+
+.design-box {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  gap: 8px;
+  width: 320px;
+  padding: 8px;
+  border-radius: var(--radius-tray);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-large);
+  pointer-events: all;
+  cursor: default;
+  scale: var(--k);
+  transform-origin: 0 0;
+  /* The distance from the part, on the glass. */
+  translate: 16px 0;
+}
+.design-box[data-side-x="left"] {
+  transform-origin: 100% 0;
+  translate: calc(-100% - 16px) 0;
+}
+.design-box[data-side-y="up"] {
+  transform-origin: 0 100%;
+  translate: 16px -100%;
+}
+.design-box[data-side-x="left"][data-side-y="up"] {
+  transform-origin: 100% 100%;
+  translate: calc(-100% - 16px) -100%;
+}
+.design-box-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.design-box-text textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 160px;
+  field-sizing: content;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  padding: 4px;
+}
+.design-box:focus-within {
+  outline: 1px solid var(--ring);
+}
+.design-box-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.design-box-foot > span:empty {
+  flex: 1;
+}
+.design-box-state,
+.design-field-line {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.design-foot {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  z-index: 5;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  translate: -50% 0;
+  pointer-events: none;
+}
+.design-field {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border-radius: var(--radius-tray);
+  background: var(--popover);
+  box-shadow: var(--shadow-large);
+  pointer-events: all;
+}
+.design-field-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+}
+.design-field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.design-tray {
+  display: grid;
+  max-height: 220px;
+  overflow-y: auto;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-tray li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+}
+.design-tray li > button:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-tray li span {
+  color: var(--muted-foreground);
+}
+
+/* A small window: the box is a sheet above the field. */
+.design-sheet:empty {
+  display: none;
+}
+.design-sheet > .design-box {
+  position: static;
+  width: min(420px, calc(100vw - 24px));
+  scale: none;
+  translate: none;
+}
+@media (max-width: 640px) {
+  .design-foot {
+    width: calc(100% - 24px);
+    justify-items: stretch;
+  }
+  .design-field-row {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .design-field-row > :first-child {
+    margin-right: auto;
+  }
+}

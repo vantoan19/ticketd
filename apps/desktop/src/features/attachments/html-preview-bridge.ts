@@ -40,6 +40,10 @@ export type HtmlPlace = {
 export type HtmlPreviewElement = {
   selector: string;
   words: string;
+  /** What a person would call it, such as "Pay button". */
+  name?: string | undefined;
+  /** A picture: it can be asked to have another size. */
+  picture?: boolean | undefined;
   control: boolean;
   x: number;
   y: number;
@@ -207,6 +211,8 @@ const previewMessage = z.discriminatedUnion("type", [
           selector: z.string().min(1).max(2000),
           // The limit is the core's, counted in characters.
           words: z.string().max(600),
+          name: z.string().max(100).optional(),
+          picture: z.boolean().optional(),
           control: z.boolean(),
           x: coordinate,
           y: coordinate,

@@ -201,15 +201,14 @@ export function DesignBoard({
     if (pages.length > 1) reportPage.current?.(page);
   }, [page, pages]);
 
-  // Comment mode picks an element of the screen you are at and presses nothing.
-  const [chosenComment, setChosenComment] = useState(false);
-  const commenting = !!marks && !play && (chosenComment || marks.relocating);
+  // At one screen a press picks the part under it and presses nothing on the page.
+  const picking = !!marks && !play && marks.relocating;
+  const commenting = !!marks && !play && (picking || !!here);
   const cancel = useRef(marks?.cancel);
   useEffect(() => {
     cancel.current = marks?.cancel;
   });
   const leaveComment = useCallback(() => {
-    setChosenComment(false);
     cancel.current?.();
   }, []);
   const startPlay = (from: string | null) => {
@@ -232,7 +231,7 @@ export function DesignBoard({
 
   useBackLayer(!!here, camera.allScreens);
   useBackLayer(!!play, stop);
-  useBackLayer(commenting, leaveComment);
+  useBackLayer(picking, leaveComment);
 
   // Which pictures have arrived, for the notice about those that have not.
   const [arrived, setArrived] = useState<Record<string, PictureReport>>({});
@@ -314,12 +313,8 @@ export function DesignBoard({
     play: playable ? startPlay : undefined,
     comment: marks
       ? {
-          start: (id) => {
-            setChosenComment(true);
-            open(id);
-          },
+          start: (id) => open(id),
           pick: (destination, target) => {
-            setChosenComment(false);
             open(destination.id);
             marks.pick(
               designPlace(
@@ -330,7 +325,7 @@ export function DesignBoard({
               ),
             );
           },
-          leave: leaveComment,
+          leave: () => (picking ? leaveComment() : goAll()),
         }
       : undefined,
   };
@@ -486,7 +481,7 @@ export function DesignBoard({
       return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "Escape") {
-      if (commenting) leaveComment();
+      if (picking) leaveComment();
       else if (play) stop();
       else if (entriesOpen) setEntries(false);
       else if (searchOpen) closeSearch();
@@ -610,7 +605,7 @@ export function DesignBoard({
           />
         )}
       </div>
-      {commenting && (
+      {picking && (
         <p className="design-hint" role="status">
           {marks?.relocating
             ? "Choose a new location"
