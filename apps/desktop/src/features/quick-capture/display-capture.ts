@@ -4,13 +4,6 @@
  * not choose there.
  */
 
-declare global {
-  /** In the MediaRecorder standard, and not yet in TypeScript's DOM types. */
-  interface MediaRecorderOptions {
-    videoKeyFrameIntervalDuration?: number;
-  }
-}
-
 export type DisplayRecording = {
   stop: () => void;
   /** Settles once recording has stopped, for whatever reason. */
@@ -21,22 +14,12 @@ export type DisplayRecording = {
 const MAX_RECORDING_BYTES = 100 * 1024 * 1024;
 const BITS_PER_SECOND = 2_500_000;
 /**
- * WebView2 hands over MP4 data only at a key frame, by default up to ten seconds
- * and several megabytes apart, which would lose that much at a limit.
+ * VP9 in WebM, for a window and a whole screen alike. Each frame carries its own
+ * size, so a resized window still plays. MP4 does not do here: macOS cannot open
+ * its resizable kind (avc3) and skips the moments when nothing on screen moved,
+ * and the H.264 encoder refuses screens above 4096 by 2304.
  */
-const KEY_FRAME_MS = 1000;
-/**
- * A window can be resized while it is recorded. VP9 in WebM keeps the frame size
- * beside the frames, so it still plays; MP4's avc1 writes it once, and macOS
- * cannot open avc3, MP4's kind that does not. A whole screen keeps its size, so
- * it takes avc1, which more players know.
- */
-const RECORDING_TYPES = [
-  "video/webm;codecs=vp9",
-  "video/mp4;codecs=avc1",
-  "video/mp4",
-  "video/webm",
-];
+const RECORDING_TYPE = "video/webm;codecs=vp9";
 /** Lets the picker leave the screen before the picture is taken. */
 const PICKER_LEAVES_MS = 300;
 /** A window that closes, or never draws, would otherwise be waited for forever. */
@@ -77,17 +60,11 @@ async function withWebmLength(recording: Blob, milliseconds: number) {
   ]);
 }
 
-async function recordingFile(
-  parts: Blob[],
-  type: string,
-  milliseconds: number,
-) {
-  const webm = type === "video/webm";
-  const data = new Blob(parts);
+async function recordingFile(parts: Blob[], milliseconds: number) {
   return new File(
-    [webm ? await withWebmLength(data, milliseconds) : data],
-    `recording-${Date.now()}.${webm ? "webm" : "mp4"}`,
-    { type },
+    [await withWebmLength(new Blob(parts), milliseconds)],
+    `recording-${Date.now()}.webm`,
+    { type: "video/webm" },
   );
 }
 
@@ -147,15 +124,9 @@ export async function startDisplayRecording(
   const stream = await pickDisplay();
   if (!stream) return null;
   try {
-    const wholeScreen =
-      stream.getVideoTracks()[0]?.getSettings().displaySurface === "monitor";
-    const mimeType = RECORDING_TYPES.slice(wholeScreen ? 1 : 0).find((type) =>
-      MediaRecorder.isTypeSupported(type),
-    );
     const recorder = new MediaRecorder(stream, {
-      ...(mimeType && { mimeType }),
+      mimeType: RECORDING_TYPE,
       videoBitsPerSecond: BITS_PER_SECOND,
-      videoKeyFrameIntervalDuration: KEY_FRAME_MS,
     });
     // Room is kept for the length a WebM recording is given afterwards.
     const limit = Math.min(uploadLimit, MAX_RECORDING_BYTES) - LENGTH_BYTES;
@@ -187,9 +158,8 @@ export async function startDisplayRecording(
               new Error("The upload limit is too small for this recording."),
             );
           if (!size) return fail(new Error("Nothing was recorded."));
-          const type = recorder.mimeType.split(";")[0] || "video/webm";
           done(
-            recordingFile(parts, type, keptAt - startedAt).then((file) => ({
+            recordingFile(parts, keptAt - startedAt).then((file) => ({
               file,
               reachedLimit,
             })),

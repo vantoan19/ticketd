@@ -15,7 +15,6 @@ const MB = 1024 * 1024;
 
 class FakeRecorder {
   static last: FakeRecorder;
-  static isTypeSupported = (type: string) => type.startsWith("video/");
   state: RecordingState = "inactive";
   mimeType: string;
   ondataavailable: (event: { data: Blob }) => void = () => {};
@@ -26,13 +25,7 @@ class FakeRecorder {
     this.onerror();
     this.stop();
   }
-  constructor(
-    _: MediaStream,
-    readonly options: {
-      mimeType?: string;
-      videoKeyFrameIntervalDuration?: number;
-    },
-  ) {
+  constructor(_: MediaStream, options: MediaRecorderOptions) {
     this.mimeType = options.mimeType ?? "";
     FakeRecorder.last = this;
   }
@@ -53,11 +46,7 @@ class FakeRecorder {
   }
 }
 
-let displaySurface: string;
-const track = Object.assign(new EventTarget(), {
-  stop: vi.fn(),
-  getSettings: () => ({ displaySurface }),
-});
+const track = Object.assign(new EventTarget(), { stop: vi.fn() });
 const getDisplayMedia = vi.fn();
 
 /** As Chromium begins a WebM: an Info element that states no length. */
@@ -66,7 +55,6 @@ const WEBM_START = new Uint8Array([
 ]);
 
 beforeEach(() => {
-  displaySurface = "monitor";
   stages.length = 0;
   track.stop.mockClear();
   getDisplayMedia.mockReset().mockResolvedValue({
@@ -105,24 +93,19 @@ test.each([
   expect(track.stop).not.toHaveBeenCalled();
   end(recording!.stop);
   const { file, reachedLimit } = await recording!.finished;
-  expect(file.name).toMatch(/^recording-\d+\.mp4$/);
-  expect(file.type).toBe("video/mp4");
+  expect(file.name).toMatch(/^recording-\d+\.webm$/);
+  expect(file.type).toBe("video/webm");
   expect(file.size).toBe(14);
   expect(reachedLimit).toBe(false);
   expect(track.stop).toHaveBeenCalled();
 });
 
-test.each([
-  ["window", "video/webm;codecs=vp9"],
-  ["monitor", "video/mp4;codecs=avc1"],
-])("a recorded %s is written as %s", async (surface, type) => {
-  displaySurface = surface;
+test("a recording is VP9, which keeps still moments and any screen size", async () => {
   await startDisplayRecording(MB);
-  expect(FakeRecorder.last.mimeType).toBe(type);
+  expect(FakeRecorder.last.mimeType).toBe("video/webm;codecs=vp9");
 });
 
-test("a WebM recording says how long it is", async () => {
-  displaySurface = "window";
+test("a recording says how long it is", async () => {
   const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
   const recording = await startDisplayRecording(MB);
   clock.mockReturnValue(3500);
@@ -130,7 +113,6 @@ test("a WebM recording says how long it is", async () => {
   recording!.stop();
   const { file } = await recording!.finished;
   const bytes = new Uint8Array(await file.arrayBuffer());
-  expect(file.name).toMatch(/\.webm$/);
   // Info is 11 bytes longer and ends with the Duration, in milliseconds.
   expect(bytes[4]).toBe(0x92);
   expect([...bytes.slice(12, 15)]).toEqual([0x44, 0x89, 0x88]);
@@ -138,8 +120,7 @@ test("a WebM recording says how long it is", async () => {
   expect(new TextDecoder().decode(bytes.slice(23))).toBe("tail");
 });
 
-test("the length added to a WebM recording stays within the limit", async () => {
-  displaySurface = "window";
+test("the length added to a recording stays within the limit", async () => {
   const recording = await startDisplayRecording(MB);
   FakeRecorder.last.write(WEBM_START);
   FakeRecorder.last.write(100);
@@ -152,8 +133,6 @@ test("the length added to a WebM recording stays within the limit", async () => 
 
 test("a recording ends with the last piece that fits the upload limit", async () => {
   const recording = await startDisplayRecording(5 * MB);
-  // Pieces of MP4 come only as often as key frames do.
-  expect(FakeRecorder.last.options.videoKeyFrameIntervalDuration).toBe(1000);
   FakeRecorder.last.write(2 * MB);
   FakeRecorder.last.write(2 * MB);
   expect(FakeRecorder.last.state).toBe("recording");
