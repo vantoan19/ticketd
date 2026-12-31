@@ -11,7 +11,7 @@ import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Switch } from "@/components/ui/switch";
-import { Plug } from "@/features/settings/icons";
+import { Package } from "@/features/settings/icons";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -252,7 +252,7 @@ export function InstalledPluginDetails({
     <SettingsDrillIn
       parent="plugins"
       label={plugin.folder.display_name}
-      icon={Plug}
+      icon={Package}
       titleAccessory={
         (plugin.changes_pending || firstStopped) && (
           <StatusLabel tone="attention">

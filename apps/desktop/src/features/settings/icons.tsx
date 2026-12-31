@@ -65,6 +65,7 @@ export const ListChecks = glyph("ListChecks");
 export const LogIn = glyph("LogIn");
 export const Menu = glyph("Menu");
 export const Monitor = glyph("Monitor");
+export const Package = glyph("Package");
 export const Palette = glyph("Palette");
 export const Pencil = glyph("Pencil");
 export const Plug = glyph("Plug");

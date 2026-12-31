@@ -69,7 +69,7 @@ export function PluginFolderReview({
       <div className="plugin-folder-summary">
         <div className="plugin-folder-identity">
           <IconTile>
-            <DesktopIcon name="Plug" size={20} />
+            <DesktopIcon name="Package" size={20} />
           </IconTile>
           <div className="min-w-0 wrap-anywhere">
             <p className="font-medium">{folder.display_name}</p>
