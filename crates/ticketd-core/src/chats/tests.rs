@@ -3,6 +3,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+use super::handover::{BeginHandover, HandoverTiming, HandoverTo};
 use super::*;
 
 // Retention takes the SQLite writer before ordering deletion with Connector dispatch.
