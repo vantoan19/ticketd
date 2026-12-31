@@ -483,3 +483,54 @@ async fn a_stop_while_the_first_byte_waits_for_capacity_keeps_the_question_unsen
         ))
     ));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_hold_refuses_input_before_it_is_prepared_and_lets_a_prepared_one_out() {
+    use crate::{PromptAdmission, RuntimeGeneration, connection::Connection};
+
+    let lifecycle = Arc::new(HostLifecycle::default());
+    let admission = || {
+        ChatPromptAdmission::register(&lifecycle, "chat", None, false, None, None)
+            .map(PromptAdmission::Chat)
+    };
+    let (mut peer, io) = crate::scripted::pipes_with_input_capacity(64);
+    let (connection, _) =
+        Connection::new(io, RuntimeGeneration(1), &ticketd_core::harnesses::CODEX);
+    let hold = |mark: Option<&str>| {
+        lifecycle
+            .advice_stops()
+            .set_hold("chat", mark.map(str::to_owned));
+    };
+
+    hold(Some("handover"));
+    let mut prepared = false;
+    let outcome = connection
+        .write_checked(
+            || {
+                prepared = true;
+                Ok(([b"1\n".to_vec()], ()))
+            },
+            admission(),
+        )
+        .await;
+    assert!(matches!(
+        outcome,
+        Err(crate::connection::WriteFailure::Refused(
+            crate::Refusal::Held
+        ))
+    ));
+    assert!(!prepared);
+
+    hold(None);
+    let outcome = connection
+        .write_checked(
+            || {
+                hold(Some("handover"));
+                Ok(([b"2\n".to_vec()], ()))
+            },
+            admission(),
+        )
+        .await;
+    assert!(outcome.is_ok());
+    assert_eq!(peer.try_written().await.unwrap(), Some(serde_json::json!(2)));
+}
