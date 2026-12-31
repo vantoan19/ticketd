@@ -209,12 +209,13 @@ export function ThreadBox({
         {!old && read && !resolved && (
           <IconButton
             label="Resolve discussion"
+            size="icon-compact"
             onClick={() => void resolve(true)}
           >
             <DesktopIcon name="CircleCheck" />
           </IconButton>
         )}
-        <IconButton label="Close" onClick={onClose}>
+        <IconButton label="Close" size="icon-compact" onClick={onClose}>
           <DesktopIcon name="X" />
         </IconButton>
       </header>
