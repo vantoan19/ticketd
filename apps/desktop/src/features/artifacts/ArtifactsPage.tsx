@@ -287,12 +287,7 @@ export function ArtifactsPage({
                 ? writing.number
                 : undefined,
             stage: (
-              <AttemptStage
-                attempt={writing}
-                view={opened}
-                outline={false}
-                {...attemptActions}
-              >
+              <AttemptStage attempt={writing} view={opened} {...attemptActions}>
                 <ArtifactStage
                   view={opened}
                   expanded={place.expanded}
@@ -458,7 +453,9 @@ export function ArtifactsPage({
             // The panel covered its own button when the page is one pane wide.
             requestAnimationFrame(() =>
               main.current
-                ?.querySelector<HTMLElement>('[aria-label="Artifact details"]')
+                ?.querySelector<HTMLElement>(
+                  '[aria-label="Artifact details"], [aria-label="More"]',
+                )
                 ?.focus(),
             );
           }}

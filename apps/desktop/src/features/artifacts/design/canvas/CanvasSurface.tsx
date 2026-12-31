@@ -1,0 +1,297 @@
+/**
+ * The canvas itself: the screens, their section titles and the zoom button, and
+ * what the wheel and the pointer do. Where the camera is belongs to `useCamera`.
+ * The screens never take the pointer's events for themselves, so Ctrl and wheel
+ * zooms and a drag moves you wherever it starts.
+ */
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
+import {
+  ReactFlow,
+  ViewportPortal,
+  type Node,
+  type NodeProps,
+} from "@xyflow/react";
+import "@xyflow/react/dist/base.css";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { MAX_ZOOM, MIN_ZOOM } from "./camera";
+import type { PlacedScreen, PlacedTitle } from "./arrange";
+import type { CanvasSlots } from "./canvas-context";
+import { ScreenNode, type ScreenData } from "./ScreenNode";
+import type { Camera } from "./use-camera";
+import "@/features/whiteboards/whiteboards.css";
+
+/** A press that moves this far is a drag. */
+const DRAG = 5;
+/** A screen narrower than this on the glass is small: titles step back. */
+const SMALL = 110;
+
+type TitleData = { title: string };
+type TitleNodeType = Node<TitleData, "title">;
+
+function TitleNode({ data }: NodeProps<TitleNodeType>) {
+  return <h3 className="design-section-title">{data.title}</h3>;
+}
+
+const NODE_TYPES = { screen: ScreenNode, title: TitleNode };
+
+export function CanvasSurface({
+  camera,
+  screens,
+  titles,
+  dataOf,
+  slots,
+  onSpace,
+}: {
+  camera: Camera;
+  screens: PlacedScreen[];
+  titles: PlacedTitle[];
+  dataOf: (id: string) => ScreenData;
+  slots: CanvasSlots;
+  /** Space is held, so a drag moves even over a surface that would take it. */
+  onSpace: boolean;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const [panning, setPanning] = useState(false);
+  const dragged = useRef(false);
+  const pointer = useRef({ x: -1, y: -1 });
+  const { view, here } = camera;
+  const latest = useRef(camera);
+  useEffect(() => {
+    latest.current = camera;
+  });
+
+  // The wheel moves, and with Ctrl or a pinch it zooms to the pointer. React's
+  // own wheel listener cannot stop the browser from scrolling or zooming.
+  useEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    const wheel = (event: WheelEvent) => {
+      const target = event.target as Element;
+      // A panel over the canvas scrolls its own list.
+      if (target.closest(".canvas-panel")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.ctrlKey || event.metaKey) {
+        const box = element.getBoundingClientRect();
+        latest.current.zoomAt(
+          { x: event.clientX - box.left, y: event.clientY - box.top },
+          Math.exp(
+            -event.deltaY * (Math.abs(event.deltaY) < 50 ? 0.01 : 0.002),
+          ),
+        );
+      } else
+        latest.current.panBy(
+          -(event.shiftKey ? event.deltaY : event.deltaX),
+          event.shiftKey ? 0 : -event.deltaY,
+        );
+    };
+    element.addEventListener("wheel", wheel, {
+      passive: false,
+      capture: true,
+    });
+    return () => element.removeEventListener("wheel", wheel, { capture: true });
+  }, []);
+
+  const press = (event: PointerEvent<HTMLDivElement>) => {
+    dragged.current = false;
+    const target = event.target as Element;
+    const middle = event.button === 1;
+    if (!middle) {
+      if (event.button !== 0) return;
+      if (!onSpace && target.closest("[data-float], .design-comment")) return;
+    }
+    if (middle) event.preventDefault();
+    const element = event.currentTarget;
+    let last = { x: event.clientX, y: event.clientY };
+    const start = last;
+    let moving = false;
+    const move = (to: globalThis.PointerEvent) => {
+      if (
+        !moving &&
+        Math.hypot(to.clientX - start.x, to.clientY - start.y) < DRAG
+      )
+        return;
+      if (!moving) {
+        moving = true;
+        dragged.current = true;
+        setPanning(true);
+        element.setPointerCapture?.(to.pointerId);
+      }
+      latest.current.panBy(to.clientX - last.x, to.clientY - last.y);
+      last = { x: to.clientX, y: to.clientY };
+    };
+    const end = () => {
+      element.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      setPanning(false);
+    };
+    element.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  };
+
+  const click = (event: MouseEvent) => {
+    // A drag ends in a click, which means nothing.
+    if (dragged.current) {
+      dragged.current = false;
+      return;
+    }
+    const target = event.target as Element;
+    if (target.closest("[data-float], .design-comment")) return;
+    const id = target.closest("[data-screen]")?.getAttribute("data-screen");
+    if (id) {
+      if (id !== here) camera.openScreen(id);
+    } else if (here) camera.allScreens();
+  };
+
+  /** A screen lights up when the pointer moves onto it, never otherwise. */
+  const light = (screen: Element | null) => {
+    for (const lit of root.current?.querySelectorAll("[data-hover]") ?? [])
+      if (lit !== screen) lit.removeAttribute("data-hover");
+    screen?.setAttribute("data-hover", "");
+  };
+  const hover = (event: PointerEvent) => {
+    const { clientX: x, clientY: y } = event;
+    // Content that moved under a resting pointer reports the same place.
+    if (x === pointer.current.x && y === pointer.current.y) return;
+    pointer.current = { x, y };
+    if (event.buttons) return;
+    const target = event.target as Element;
+    const screen = target.closest("[data-screen]");
+    light(screen);
+    const element = root.current!;
+    element.dataset.at = screen
+      ? screen.getAttribute("data-screen") === here
+        ? ""
+        : "screen"
+      : here && !target.closest("[data-float]")
+        ? "out"
+        : "";
+  };
+
+  const z = view?.z ?? 1;
+  let dot = 24 * z;
+  while (dot < 16) dot *= 2;
+  while (dot > 34) dot /= 2;
+  const small = z * (screens[0]?.width ?? 390) < SMALL;
+
+  const nodes: (Node<ScreenData, "screen"> | TitleNodeType)[] = view
+    ? [
+        ...titles.map((title) => ({
+          id: `title:${title.id}`,
+          type: "title" as const,
+          position: { x: title.x, y: title.y },
+          width: 1,
+          height: 1,
+          data: { title: title.title },
+        })),
+        ...screens.map((screen) => ({
+          id: screen.id,
+          type: "screen" as const,
+          position: { x: screen.x, y: screen.y },
+          width: screen.width,
+          height: screen.height,
+          data: dataOf(screen.id),
+        })),
+      ]
+    : [];
+
+  return (
+    <div
+      ref={root}
+      className="design-canvas"
+      data-open={here ? "" : undefined}
+      data-small={small ? "" : undefined}
+      data-space={onSpace ? "" : undefined}
+      data-panning={panning ? "" : undefined}
+      data-zoom={view ? Math.round(view.z * 100) : undefined}
+      style={
+        view
+          ? ({
+              "--k": 1 / view.z,
+              backgroundSize: `${dot}px ${dot}px`,
+              backgroundPosition: `${view.x}px ${view.y}px`,
+            } as CSSProperties)
+          : undefined
+      }
+      onPointerDown={press}
+      onPointerMove={hover}
+      onPointerLeave={() => light(null)}
+      onClick={click}
+    >
+      {view && (
+        <ReactFlow
+          nodes={nodes}
+          edges={[]}
+          nodeTypes={NODE_TYPES}
+          viewport={{ x: view.x, y: view.y, zoom: view.z }}
+          minZoom={MIN_ZOOM}
+          maxZoom={MAX_ZOOM}
+          panOnDrag={false}
+          panOnScroll={false}
+          zoomOnScroll={false}
+          zoomOnPinch={false}
+          zoomOnDoubleClick={false}
+          preventScrolling={false}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          nodesFocusable={false}
+          elementsSelectable={false}
+          selectionKeyCode={null}
+          deleteKeyCode={null}
+          panActivationKeyCode={null}
+          zoomActivationKeyCode={null}
+          disableKeyboardA11y
+          proOptions={{ hideAttribution: true }}
+        >
+          {slots.between && (
+            <ViewportPortal>{slots.between(screens)}</ViewportPortal>
+          )}
+        </ReactFlow>
+      )}
+      {view && (
+        <div className="wb-float wb-zoom design-zoom" data-float="">
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className="wb-percent" aria-label="Zoom">
+                {Math.round(view.z * 100)}%
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top" align="start">
+              <DropdownMenuItem onSelect={() => camera.zoomBy(1.25)}>
+                Zoom in
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => camera.zoomBy(0.8)}>
+                Zoom out
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => camera.zoomBy(1 / view.z)}>
+                Real size
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => camera.fit()}>
+                All screens
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
+      {slots.bottomLeft}
+      {slots.bottomCenter}
+      {slots.overRight}
+    </div>
+  );
+}

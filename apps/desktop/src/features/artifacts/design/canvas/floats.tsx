@@ -1,0 +1,77 @@
+/** The two parts that float over the canvas, shared by everything that needs one. */
+import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
+
+export type NoticeAction = { label: string; run: () => void };
+
+/** A notice at the top center: what is happening and what to do about it. */
+export function CanvasNotice({
+  title,
+  sentence,
+  actions = [],
+  onClose,
+}: {
+  title?: string | undefined;
+  sentence: string;
+  actions?: NoticeAction[];
+  onClose: () => void;
+}) {
+  return (
+    <div className="canvas-notice" role="status" data-float="">
+      <div>
+        {title && <strong>{title}</strong>}
+        <p>{sentence}</p>
+      </div>
+      <span>
+        {actions.map((action) => (
+          <Button
+            key={action.label}
+            variant="outline"
+            size="compact"
+            onClick={action.run}
+          >
+            {action.label}
+          </Button>
+        ))}
+        <IconButton label="Dismiss" onClick={onClose}>
+          <DesktopIcon name="X" />
+        </IconButton>
+      </span>
+    </div>
+  );
+}
+
+/** A panel over the canvas at the right. */
+export function CanvasPanel({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      className="canvas-panel"
+      aria-label={title}
+      data-float=""
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <header>
+        <strong>{title}</strong>
+        <IconButton label={`Close ${title}`} onClick={onClose}>
+          <DesktopIcon name="X" />
+        </IconButton>
+      </header>
+      {children}
+    </section>
+  );
+}

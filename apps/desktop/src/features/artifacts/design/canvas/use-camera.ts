@@ -1,0 +1,221 @@
+/**
+ * The one owner of where the camera is and which screen the person is at.
+ * Everything else asks it to open a screen, show all of them or fly somewhere.
+ */
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { PlacedScreen, PlacedTitle, Rect } from "./arrange";
+import {
+  between,
+  fitAll,
+  keepInSight,
+  located,
+  openView,
+  openZoom,
+  showRect,
+  zoomTo,
+  type Size,
+  type View,
+} from "./camera";
+
+/** How long a long move takes, on the app's own spring. */
+const FLIGHT_MS = 562;
+/** Longer without a move, and the view counts as at rest. */
+const REST_MS = 120;
+
+export type Camera = ReturnType<typeof useCamera>;
+
+type Spot = { view: View; here: string | null };
+
+const calm = () =>
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+  typeof requestAnimationFrame !== "function";
+
+function springEase() {
+  const points = (
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--spring-travel")
+      .match(/[\d.]+/g) ?? ["0", "1"]
+  ).map(Number);
+  return (t: number) => {
+    const at = Math.min(1, Math.max(0, t)) * (points.length - 1);
+    const i = Math.floor(at);
+    const from = points[i] ?? 1;
+    return from + ((points[i + 1] ?? 1) - from) * (at - i);
+  };
+}
+
+export function useCamera(
+  screens: PlacedScreen[],
+  titles: PlacedTitle[],
+  size: Size,
+  /** The screen a link names, which the canvas opens at. */
+  start: string | null,
+) {
+  const measured = size.width > 0 && size.height > 0;
+  const [spot, setSpot] = useState<Spot | null>(null);
+  const [rest, setRest] = useState<View | null>(null);
+  const current = useRef<Spot | null>(null);
+  /** Where "all screens" returns to; null fits everything. */
+  const from = useRef<View | null>(null);
+  const fitted = useRef(true);
+  const flight = useRef(0);
+  const scene = useRef({ screens, titles, size });
+  useLayoutEffect(() => {
+    scene.current = { screens, titles, size };
+  });
+
+  const put = useCallback((view: View, here: string | null) => {
+    current.current = { view, here };
+    setSpot(current.current);
+  }, []);
+  /** A move by hand: what you are at follows what you see. */
+  const move = useCallback(
+    (view: View) => {
+      flight.current += 1;
+      const { screens, size } = scene.current;
+      put(view, located(view, screens, size));
+    },
+    [put],
+  );
+  /** A move the app makes: you are at its end from the first frame. */
+  const fly = useCallback(
+    (to: View, here: string | null, glide = true) => {
+      const run = ++flight.current;
+      const begin = current.current?.view;
+      if (!glide || !begin || calm()) return put(to, here);
+      const ease = springEase();
+      const since = performance.now();
+      const step = () => {
+        if (flight.current !== run) return;
+        const t = (performance.now() - since) / FLIGHT_MS;
+        put(t >= 1 ? to : between(begin, to, ease(t)), here);
+        if (t < 1) requestAnimationFrame(step);
+      };
+      step();
+    },
+    [put],
+  );
+
+  const openScreen = useCallback(
+    (id: string, glide = true) => {
+      const { screens, size } = scene.current;
+      const target = screens.find((each) => each.id === id);
+      if (!target) return;
+      const now = current.current?.view;
+      if (now && now.z < openZoom(screens, size))
+        from.current = fitted.current ? null : now;
+      fitted.current = false;
+      fly(openView(target, size), id, glide);
+    },
+    [fly],
+  );
+  const fit = useCallback(
+    (glide = true) => {
+      const { screens, titles, size } = scene.current;
+      from.current = null;
+      fitted.current = true;
+      fly(fitAll(screens, titles, size), null, glide);
+    },
+    [fly],
+  );
+  const allScreens = useCallback(() => {
+    if (!from.current) return fit();
+    fly(from.current, null);
+  }, [fit, fly]);
+  const flyTo = useCallback(
+    (rect: Rect) => {
+      const { size } = scene.current;
+      fitted.current = false;
+      fly(showRect(rect, size), null);
+    },
+    [fly],
+  );
+  const panBy = useCallback(
+    (dx: number, dy: number) => {
+      const now = current.current?.view;
+      if (!now) return;
+      const { screens, size } = scene.current;
+      fitted.current = false;
+      move(
+        keepInSight({ x: now.x + dx, y: now.y + dy, z: now.z }, screens, size),
+      );
+    },
+    [move],
+  );
+  const zoomed = (factor: number, point?: { x: number; y: number }) => {
+    const now = current.current?.view;
+    if (!now) return null;
+    const { screens, size } = scene.current;
+    // Zooming into a screen remembers nothing: going back shows everything.
+    const bar = openZoom(screens, size);
+    const to = zoomTo(
+      now,
+      point ?? { x: size.width / 2, y: size.height / 2 },
+      factor,
+      screens,
+      size,
+    );
+    if (now.z < bar && to.z >= bar) from.current = null;
+    fitted.current = false;
+    return to;
+  };
+  const zoomAt = (point: { x: number; y: number }, factor: number) => {
+    const to = zoomed(factor, point);
+    if (to) move(to);
+  };
+  const zoomBy = (factor: number) => {
+    const to = zoomed(factor);
+    if (to) fly(to, located(to, scene.current.screens, scene.current.size));
+  };
+
+  // The first view, and what you look at staying in sight when the room changes.
+  const sized = useRef("");
+  const laid = screens.map((each) => each.id).join("\n");
+  useLayoutEffect(() => {
+    if (!measured) return;
+    const key = `${size.width}x${size.height}`;
+    const now = current.current;
+    if (!now) {
+      sized.current = key;
+      const known = start && scene.current.screens.some((s) => s.id === start);
+      if (known) openScreen(start, false);
+      else fit(false);
+    } else if (sized.current !== key) {
+      sized.current = key;
+      if (now.here) openScreen(now.here, false);
+      else if (fitted.current) fit(false);
+      else move(now.view);
+    } else if (fitted.current && !now.here) fit(false);
+  }, [measured, size.width, size.height, laid, start, openScreen, fit, move]);
+
+  const view = spot?.view ?? null;
+  useEffect(() => {
+    if (!view) return;
+    const timer = setTimeout(() => setRest(view), rest ? REST_MS : 0);
+    return () => clearTimeout(timer);
+    // The first view counts as at rest at once.
+  }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => void (flight.current += 1), []);
+
+  return {
+    view,
+    /** The view once it has stopped moving, for what is costly to change. */
+    rest: rest ?? view,
+    here: spot?.here ?? null,
+    openScreen,
+    allScreens,
+    fit,
+    flyTo,
+    panBy,
+    zoomAt,
+    zoomBy,
+    /** Back to all screens has somewhere to go. */
+    canShowAll: () => !!current.current?.here || !fitted.current,
+  };
+}

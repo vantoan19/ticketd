@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import {
+  between,
+  fitAll,
+  keepInSight,
+  located,
+  openView,
+  visible,
+  zoomTo,
+} from "./camera";
+
+/** The canvas of v9's window: 1440 by 900 less the sidebar and header. */
+const size = { width: 1181, height: 820 };
+const col = (at: number) => at * 470;
+const screens = [
+  ...[0, 1, 2, 3, 4, 5].map((at) => ({
+    id: `top${at}`,
+    x: col(at),
+    y: 0,
+    width: 390,
+    height: 720,
+  })),
+  ...[0, 1, 2].map((at) => ({
+    id: `low${at}`,
+    x: col(at),
+    y: 1000,
+    width: 390,
+    height: 720,
+  })),
+];
+const titles = [{ id: "buy", title: "Buy", x: 0, y: -20 }];
+
+describe("the camera over a Design", () => {
+  it("fits everything and its titles as v9 does, at 36%", () => {
+    const view = fitAll(screens, titles, size);
+    expect(Math.round(view.z * 100)).toBe(36);
+    // Centered in the room the field leaves free.
+    expect(view.x + (2740 / 2) * view.z).toBeCloseTo(590.5);
+  });
+
+  it("opens a screen whole, at 93% here, and calls it the one you are at", () => {
+    const view = openView(screens[4]!, size);
+    expect(Math.round(view.z * 100)).toBe(93);
+    expect(located(view, screens, size)).toBe("top4");
+    expect(located(fitAll(screens, titles, size), screens, size)).toBeNull();
+  });
+
+  it("keeps the point under the pointer where it is while zooming", () => {
+    const view = { x: 40, y: 60, z: 0.5 };
+    const point = { x: 200, y: 260 };
+    const zoomed = zoomTo(view, point, 2, screens, size);
+    expect(zoomed.z).toBe(1);
+    expect((point.x - zoomed.x) / zoomed.z).toBe((point.x - view.x) / view.z);
+    expect((point.y - zoomed.y) / zoomed.z).toBe((point.y - view.y) / view.z);
+    expect(zoomTo(view, point, 1000, screens, size).z).toBe(4);
+    expect(zoomTo(view, point, 0.0001, screens, size).z).toBe(0.05);
+  });
+
+  it("never lets every screen leave the window", () => {
+    const lost = keepInSight({ x: 90_000, y: -90_000, z: 1 }, screens, size);
+    const shown = visible(lost, screens, size, 0);
+    expect(shown.size).toBeGreaterThan(0);
+  });
+
+  it("names the screens within a margin of the window", () => {
+    const view = openView(screens[0]!, size);
+    expect([...visible(view, screens, size, 0)]).toEqual(["top0", "top1"]);
+  });
+
+  it("flies from one view to the other without swinging past them", () => {
+    const from = { x: 0, y: 0, z: 0.25 };
+    const to = { x: -300, y: -200, z: 1 };
+    expect(between(from, to, 0)).toEqual(from);
+    expect(between(from, to, 1)).toEqual(to);
+    const half = between(from, to, 0.5);
+    expect(half.z).toBeCloseTo(0.5);
+    expect(half.x).toBeCloseTo(-100);
+  });
+});

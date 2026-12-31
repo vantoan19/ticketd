@@ -1,0 +1,498 @@
+/**
+ * One open Design: every screen on one canvas, the path to the screen you are at,
+ * Play, and the comments on this version.
+ */
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import type { HtmlPreviewSession } from "@/lib/api/attachments";
+import type { ArtifactDesign } from "@/lib/api/bindings/ArtifactDesign";
+import { useBackLayer } from "@/lib/back-layers";
+import type { PlaceMarks } from "../../preview-discussion";
+import { commentsOn, designPlace } from "../design-comments";
+import {
+  destinationsOf,
+  flowFor,
+  matchDestination,
+  playReducer,
+  previousStep,
+  type FrameState,
+} from "../design-model";
+import { useElementSize } from "../use-design";
+import { arrange } from "./arrange";
+import { visible } from "./camera";
+import {
+  CanvasContext,
+  type CanvasActions,
+  type CanvasSlots,
+  type PictureReport,
+} from "./canvas-context";
+import { CanvasSurface } from "./CanvasSurface";
+import { CanvasNotice } from "./floats";
+import { CanvasHeaderContext } from "./header";
+import { PlayStage } from "./PlayStage";
+import {
+  ScreenMenu,
+  ScreenSearch,
+  SEARCHED,
+  type ListSection,
+} from "./ScreenList";
+import type { ScreenData } from "./ScreenNode";
+import { useCamera } from "./use-camera";
+import type { PictureSource } from "./use-screen-picture";
+import "./canvas.css";
+
+/** Pictures come in these widths, so zooming does not ask for new ones all the time. */
+const WIDTHS = [200, 400, 800] as const;
+/** Live pages where there are no pictures to show instead. */
+const MOST_LIVE = 4;
+/** Missing pictures are worth a word only after this long. */
+const SLOW_MS = 1_500;
+/** A screen you only pass over does not start its page. */
+const SETTLE_MS = 120;
+/** Below this width the search panel would cover the canvas. */
+const ROOMY = 780;
+
+const allReady = (): FrameState => "ready";
+
+export type DesignBoardProps = {
+  design: ArtifactDesign;
+  /** Absent while no screen has arrived to preview. */
+  session: HtmlPreviewSession | null;
+  /** Where the pictures come from; null for work that has none yet. */
+  pictures: PictureSource | null;
+  frameStateOf?: ((id: string) => FrameState) | undefined;
+  /** Names the contents a live page draws; it stays loaded while this holds. */
+  frameKeyOf?: ((id: string) => string) | undefined;
+  incomplete: boolean;
+  /** Why Play is off, when the reason is not a missing File. */
+  playHint?: string | undefined;
+  /** What is said about this version, over the canvas. */
+  strip?: ReactNode;
+  /** The screen to open at; absent to see everything. */
+  screen?: string | undefined;
+  flow?: string | undefined;
+  /** The screen the person is at now. */
+  onScreen?: ((id: string) => void) | undefined;
+  /** Comments on this version; absent where none are read. */
+  marks?: PlaceMarks | undefined;
+  slots?: CanvasSlots | undefined;
+};
+
+const NO_SLOTS: CanvasSlots = {};
+
+function useSettled<T>(value: T) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [value]);
+  return settled;
+}
+
+export function DesignBoard({
+  design,
+  session,
+  pictures,
+  frameStateOf = allReady,
+  frameKeyOf,
+  incomplete,
+  playHint,
+  strip,
+  screen,
+  flow,
+  onScreen,
+  marks,
+  slots = NO_SLOTS,
+}: DesignBoardProps) {
+  const destinations = useMemo(() => destinationsOf(design), [design]);
+  const laid = useMemo(() => arrange(design), [design]);
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const size = useElementSize(root);
+  const start = screen && destinations.has(screen) ? screen : null;
+  const camera = useCamera(laid.screens, laid.titles, size, start);
+  const { here } = camera;
+
+  const reducer = useMemo(() => playReducer(design), [design]);
+  const [play, dispatch] = useReducer(reducer, null);
+  const stop = useCallback(() => dispatch({ type: "stop" }), []);
+  const startPlay = (from: string | null) => {
+    leaveComment();
+    dispatch({ type: "play", from, flow: flow ?? null });
+  };
+
+  // Comment mode picks an element of the screen you are at and presses nothing.
+  const [chosenComment, setChosenComment] = useState(false);
+  const commenting = !!marks && !play && (chosenComment || marks.relocating);
+  const cancel = useRef(marks?.cancel);
+  useEffect(() => {
+    cancel.current = marks?.cancel;
+  });
+  const leaveComment = useCallback(() => {
+    setChosenComment(false);
+    cancel.current?.();
+  }, []);
+
+  const large = laid.screens.length > SEARCHED;
+  // A large Design opens with its search where there is room for both.
+  const [searching, setSearching] = useState<boolean | null>(null);
+  const searchOpen = searching ?? (large && size.width >= ROOMY && !start);
+  const closeSearch = useCallback(() => setSearching(false), []);
+
+  const at = play?.selected ?? here;
+  const report = useRef(onScreen);
+  useEffect(() => {
+    report.current = onScreen;
+  });
+  useEffect(() => {
+    if (at) report.current?.(at);
+  }, [at]);
+
+  useBackLayer(!!here, camera.allScreens);
+  useBackLayer(!!play, stop);
+  useBackLayer(commenting, leaveComment);
+
+  // Which pictures have arrived, for the notice about those that have not.
+  const [arrived, setArrived] = useState<Record<string, PictureReport>>({});
+  const reportPicture = useCallback((id: string, picture: PictureReport) => {
+    setArrived((now) =>
+      now[id] === picture || (picture === "none" && !(id in now))
+        ? now
+        : { ...now, [id]: picture },
+    );
+  }, []);
+  const unpictured =
+    !pictures || Object.values(arrived).includes("unavailable");
+
+  const rest = camera.rest;
+  const liveHere = useSettled(here);
+  const near = rest ? visible(rest, laid.screens, size, 0.5) : null;
+  const kept = rest ? visible(rest, laid.screens, size, 1) : null;
+  const shown = rest ? visible(rest, laid.screens, size, 0) : null;
+  const ready = (id: string) => frameStateOf(id) === "ready";
+  const live = new Set<string>(liveHere && ready(liveHere) ? [liveHere] : []);
+  if (unpictured && rest) {
+    const middle = (size.width / 2 - rest.x) / rest.z;
+    const candidates = laid.screens
+      .filter((each) => shown!.has(each.id) && ready(each.id))
+      .sort(
+        (a, b) =>
+          Math.abs(a.x + a.width / 2 - middle) -
+          Math.abs(b.x + b.width / 2 - middle),
+      );
+    for (const each of candidates) {
+      // Work still being written has nothing else to show.
+      if (pictures && live.size >= MOST_LIVE) break;
+      live.add(each.id);
+    }
+  }
+
+  const widthOf = (id: string, width: number) => {
+    if (!rest || !kept!.has(id)) return null;
+    if (!near!.has(id)) return WIDTHS[0];
+    const needed = width * rest.z * (window.devicePixelRatio || 1);
+    return WIDTHS.find((each) => each >= needed) ?? WIDTHS[2];
+  };
+  const order = new Map(laid.screens.map((each, index) => [each.id, index]));
+  const dataOf = (id: string): ScreenData => {
+    const item = destinations.get(id)!;
+    return {
+      item,
+      here: id === here,
+      number: large ? String(order.get(id)! + 1).padStart(3, "0") : null,
+      width: widthOf(id, item.screen.width),
+      live: live.has(id),
+      liveKey: frameKeyOf?.(id) ?? session?.token ?? "",
+      session,
+      state: frameStateOf(id),
+      comments: commentsOn(marks?.pins, id),
+      commenting,
+      marks,
+    };
+  };
+
+  const open = camera.openScreen;
+  const playable = !incomplete && !!session;
+  const actions: CanvasActions = {
+    pictures,
+    slots,
+    report: reportPicture,
+    open: (id) => open(id),
+    play: playable ? startPlay : undefined,
+    comment: marks
+      ? {
+          start: (id) => {
+            setChosenComment(true);
+            open(id);
+          },
+          pick: (destination, target) => {
+            setChosenComment(false);
+            open(destination.id);
+            marks.pick(
+              designPlace(
+                design,
+                destination,
+                flowFor(design, destination.id, flow ?? null),
+                target,
+              ),
+            );
+          },
+          leave: leaveComment,
+        }
+      : undefined,
+  };
+  // Screens read this through context, so it may only change when what it says does.
+  const latest = useRef(actions);
+  useLayoutEffect(() => {
+    latest.current = actions;
+  });
+  const can = { play: playable, comment: !!marks };
+  const context = useMemo<CanvasActions>(
+    () => ({
+      pictures,
+      slots,
+      report: reportPicture,
+      open: (id) => latest.current.open(id),
+      play: can.play ? (id) => latest.current.play?.(id) : undefined,
+      comment: can.comment
+        ? {
+            start: (id) => latest.current.comment?.start(id),
+            pick: (d, target) => latest.current.comment?.pick(d, target),
+            leave: () => latest.current.comment?.leave(),
+          }
+        : undefined,
+    }),
+    [pictures, slots, reportPicture, can.play, can.comment],
+  );
+
+  const sections: ListSection[] = laid.sections.map((section) => ({
+    title: section.title,
+    screens: section.ids.map((id) => ({
+      id,
+      title: destinations.get(id)!.title,
+      comments: commentsOn(marks?.pins, id),
+    })),
+  }));
+
+  // Pictures that take long are counted, so an empty frame is not a mystery.
+  const counted = laid.screens.filter((each) => ready(each.id));
+  const pictured = counted.filter(
+    (each) => arrived[each.id] === "ready",
+  ).length;
+  const waiting = !!pictures && !unpictured && pictured < counted.length;
+  const [slow, setSlow] = useState(false);
+  const [quiet, setQuiet] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+
+  const goAll = () => {
+    stop();
+    if (here) camera.allScreens();
+    else camera.fit();
+  };
+  const header = useContext(CanvasHeaderContext);
+  const all = useRef(goAll);
+  useLayoutEffect(() => {
+    all.current = goAll;
+  });
+  const bindAll = header?.bindAll;
+  useEffect(() => {
+    bindAll?.(() => all.current());
+    return () => bindAll?.(null);
+  }, [bindAll]);
+
+  const name = (at && destinations.get(at)?.title) ?? "All screens";
+  const trigger = (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="design-path-list"
+      aria-label={`Screens: ${name}`}
+      {...(large && {
+        "aria-expanded": searchOpen,
+        onClick: () => setSearching(!searchOpen),
+      })}
+    >
+      <span className="truncate">{name}</span>
+      <DesktopIcon name="ChevronDown" size={12} />
+    </Button>
+  );
+  const path = (
+    <>
+      <span aria-hidden="true" className="design-slash">
+        /
+      </span>
+      {large ? (
+        trigger
+      ) : (
+        <ScreenMenu
+          trigger={trigger}
+          sections={sections}
+          here={at}
+          pictures={pictures}
+          onOpen={(id) => {
+            stop();
+            open(id);
+          }}
+          onAll={goAll}
+        />
+      )}
+    </>
+  );
+  const playButton = (
+    <Button
+      variant="outline"
+      size="compact"
+      className="design-play-button"
+      disabled={!play && !playable}
+      title={incomplete ? playHint : undefined}
+      onClick={() => (play ? stop() : startPlay(here))}
+    >
+      <DesktopIcon name={play ? "Square" : "Play"} />
+      {play ? "Stop" : "Play"}
+    </Button>
+  );
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    const target = event.target as Element;
+    if (
+      event.defaultPrevented ||
+      target.closest("input, textarea, [role=menu], [contenteditable]")
+    )
+      return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "Escape") {
+      if (commenting) leaveComment();
+      else if (play) stop();
+      else if (searchOpen) closeSearch();
+      else if (camera.canShowAll()) goAll();
+      else return;
+    } else if (play) return;
+    else if (event.key === "0") camera.fit();
+    else if (event.key === "+" || event.key === "=") camera.zoomBy(1.25);
+    else if (event.key === "-") camera.zoomBy(0.8);
+    else if (
+      event.key === " " &&
+      // A screen's own button opens with Enter; Space is for moving.
+      (!target.closest("button") || target.closest("[data-screen]"))
+    )
+      setSpace(true);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const [space, setSpace] = useState(false);
+
+  const playing = play && destinations.get(play.selected);
+  return (
+    <div
+      ref={setRoot}
+      className="design-viewer"
+      onKeyDown={onKeyDown}
+      onKeyUp={(event) => {
+        if (event.key !== " " || !space) return;
+        event.preventDefault();
+        setSpace(false);
+      }}
+      onBlur={() => setSpace(false)}
+    >
+      {header ? (
+        <>
+          {header.path && createPortal(path, header.path)}
+          {header.actions && createPortal(playButton, header.actions)}
+        </>
+      ) : (
+        <div className="design-own-head">
+          {path}
+          <span />
+          {playButton}
+        </div>
+      )}
+      {strip}
+      <div className="design-body">
+        <CanvasContext.Provider value={context}>
+          <div className="design-under" inert={!!play}>
+            <CanvasSurface
+              camera={camera}
+              screens={laid.screens}
+              titles={laid.titles}
+              dataOf={dataOf}
+              onSpace={space}
+              slots={{
+                ...slots,
+                overRight: (
+                  <>
+                    {slots.overRight}
+                    {searchOpen && (
+                      <ScreenSearch
+                        sections={sections}
+                        onOpen={(id) => {
+                          open(id);
+                          closeSearch();
+                        }}
+                        onClose={closeSearch}
+                      />
+                    )}
+                  </>
+                ),
+              }}
+            />
+          </div>
+        </CanvasContext.Provider>
+        {play && playing && session && (
+          <PlayStage
+            design={design}
+            session={session}
+            destination={playing}
+            flow={play.flow}
+            command={play.command}
+            run={play.run}
+            canGoBack={previousStep(design, play) !== undefined}
+            onBack={() => dispatch({ type: "back" })}
+            onRestart={() => dispatch({ type: "restart" })}
+            onFlow={(id) => dispatch({ type: "flow", id })}
+            onReached={(reached) => {
+              const id = matchDestination(destinations, reached);
+              if (id) dispatch({ type: "reached", id });
+            }}
+            onStop={stop}
+          />
+        )}
+        {slow && waiting && !quiet && !play && (
+          <CanvasNotice
+            sentence={`${pictured} of ${counted.length} pictures ready`}
+            actions={[{ label: "Show all", run: () => camera.fit() }]}
+            onClose={() => setQuiet(true)}
+          />
+        )}
+      </div>
+      {commenting && (
+        <p className="design-hint" role="status">
+          {marks?.relocating
+            ? "Choose a new location"
+            : "Select a spot to comment"}{" "}
+          · Esc to cancel
+        </p>
+      )}
+      <span className="sr-only" role="status">
+        {play ? `Playing: ${playing?.title}` : ""}
+        {!play && here ? destinations.get(here)?.title : ""}
+      </span>
+    </div>
+  );
+}

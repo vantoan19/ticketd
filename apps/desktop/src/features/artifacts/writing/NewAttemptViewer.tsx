@@ -41,12 +41,7 @@ export function NewAttemptViewer({
               icon: <DesktopIcon name={typeIcons[attempt.artifact_type]} />,
             })}
       />
-      <AttemptStage
-        attempt={attempt}
-        view={null}
-        outline={false}
-        {...actions}
-      />
+      <AttemptStage attempt={attempt} view={null} {...actions} />
     </section>
   );
 }
