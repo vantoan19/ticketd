@@ -61,7 +61,7 @@ export function ScreenWords({
   useEffect(() => {
     latest.current = { here, texts, board, comments };
   });
-  const post = useRef((_message: object) => {});
+  const post = useRef<(message: object) => void>(() => {});
   useEffect(() => {
     post.current = (message) =>
       frame.contentWindow?.postMessage(
@@ -185,11 +185,14 @@ export function ScreenWords({
       const { x, y } = (event as CustomEvent<{ x: number; y: number }>).detail;
       start(x, y);
     };
+    // Says that a double-click here writes.
+    page.dataset.words = "";
     window.addEventListener("message", listen);
     page.addEventListener("pointerdown", pressed, true);
     page.addEventListener("dblclick", doubled);
     page.addEventListener("design-write", keyed);
     return () => {
+      delete page.dataset.words;
       window.removeEventListener("message", listen);
       page.removeEventListener("pointerdown", pressed, true);
       page.removeEventListener("dblclick", doubled);

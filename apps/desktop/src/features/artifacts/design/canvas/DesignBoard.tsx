@@ -362,9 +362,10 @@ export function DesignBoard({
   const can = { play: playable, comment: !!marks, move: arranging.editable };
   const ask = hand?.ask;
   const keep = hand?.keep;
+  const writable = !!hand?.writable;
   const words = useMemo(
-    () => (arranging.editable && ask && keep ? { ask, keep } : undefined),
-    [arranging.editable, ask, keep],
+    () => (writable && ask && keep ? { ask, keep } : undefined),
+    [writable, ask, keep],
   );
   const context = useMemo<CanvasActions>(
     () => ({

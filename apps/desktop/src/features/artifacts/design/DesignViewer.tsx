@@ -76,12 +76,20 @@ export function DesignViewer({
   const board = useMemo(
     () => ({
       editable: hand.editable,
+      writable: hand.writable,
       keep: hand.keep,
       propose: hand.propose,
       texts: hand.texts,
       ask: hand.ask,
     }),
-    [hand.editable, hand.keep, hand.propose, hand.texts, hand.ask],
+    [
+      hand.editable,
+      hand.writable,
+      hand.keep,
+      hand.propose,
+      hand.texts,
+      hand.ask,
+    ],
   );
   const comments = useCanvasComments({
     artifactId,

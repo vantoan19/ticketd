@@ -174,11 +174,7 @@ async function doubleClick(
   shown: Awaited<ReturnType<typeof atScreen>>,
   words: string,
 ) {
-  await waitFor(() =>
-    expect(
-      document.querySelector<HTMLElement>(".design-canvas")!.dataset.hand,
-    ).toBeDefined(),
-  );
+  await waitFor(() => expect(shown.page.dataset.words).toBeDefined());
   fireEvent.pointerDown(shown.page);
   fireEvent.doubleClick(shown.page, { clientX: 10, clientY: 10 });
   const at = await shown.got("words-at");

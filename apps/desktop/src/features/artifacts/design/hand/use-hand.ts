@@ -116,6 +116,8 @@ export function useHand({
   const several = !!design && design.screens.length + design.states.length > 1;
   /** A screen may be moved and a note added. */
   const editable = known && !old && several;
+  /** Words may be changed on a Design of one screen too. */
+  const writable = known && !old;
   const texts = useMemo(
     () =>
       steps
@@ -213,5 +215,14 @@ export function useHand({
       question,
     ],
   );
-  return { design: shown, editable, keep, propose, actions, texts, ask };
+  return {
+    design: shown,
+    editable,
+    writable,
+    keep,
+    propose,
+    actions,
+    texts,
+    ask,
+  };
 }
