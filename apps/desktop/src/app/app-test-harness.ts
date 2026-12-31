@@ -8,8 +8,16 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { App } from "@/app/App";
+import * as navigation from "@/app/navigation";
 import { preloadAllLazyViews } from "@/app/lazy-view";
 import { clearWorkspaceFailure } from "@/lib/workspace-state";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
@@ -223,7 +231,8 @@ export async function renderBulk(handlers: Record<string, unknown>) {
   bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
     const handler = handlers[command];
     if (typeof handler === "function") return handler(args);
-    if (command === "count_tickets") return handler ?? bridgeDefault(command);
+    if (command === "count_tickets" || command === "attachment_workspace_id")
+      return handler ?? bridgeDefault(command);
     return handler ?? [];
   });
   render(createElement(App));
@@ -399,7 +408,22 @@ export async function openLinkedTicketFromHeader(
   return trigger;
 }
 
-/** Files has no sidebar row: a person opens it from the command palette. */
+/** The unscoped graph no longer has a sidebar entry. Exercise its existing navigation route. */
+export function setupWorkspaceGraph() {
+  graphAvailability.workspaceGraphEnabled = true;
+  const routes = vi.spyOn(navigation, "useNavigation");
+  onTestFinished(() => routes.mockRestore());
+  return async () => {
+    if (!routes.mock.calls.length)
+      await screen.findByRole("link", { name: "Skip to content" });
+    const last = routes.mock.results.at(-1);
+    if (last?.type !== "return")
+      throw new Error("Render App before opening the graph");
+    act(() => last.value.openGraph(navigation.WORKSPACE_GRAPH));
+  };
+}
+
+/** Open Files from the command palette. */
 export async function openFiles() {
   // Wait for WorkspaceReads to finish the initial token check before opening the palette.
   // Skip findByRole when already mounted: RTL's asyncWrapper awaits setTimeout(0),

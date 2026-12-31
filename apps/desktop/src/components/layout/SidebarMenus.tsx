@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, type ReactNode } from "react";
+import { cloneElement, isValidElement, useRef, type ReactNode } from "react";
 import {
   DesktopIcon,
   type DesktopIconName,
@@ -16,6 +16,7 @@ import {
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { Tooltip } from "@/components/ui/tooltip";
+import type { SidebarListRead } from "./use-sidebar-lists";
 
 export type SidebarNavAction = {
   label: string;
@@ -26,8 +27,8 @@ export type SidebarNavAction = {
 };
 
 export type CollapsedGroupEntry = {
-  key: string;
-  label: string;
+  id: string;
+  name: string;
   icon: ReactNode;
   active: boolean;
   onSelect: () => void;
@@ -74,15 +75,18 @@ export function CollapsedGroupMenu({
   label,
   icon,
   entries,
+  read,
   manage,
 }: {
   label: string;
   icon: DesktopIconName;
   entries: CollapsedGroupEntry[];
+  read: SidebarListRead;
   manage: { label: string; current: boolean; onSelect: () => void };
 }) {
+  const directory = useRef<HTMLDivElement>(null);
   const current = entries.find((entry) => entry.active);
-  const name = current ? `${label}, ${current.label}` : label;
+  const name = current ? `${label}, ${current.name}` : label;
   return (
     <SidebarMenuItem>
       <DropdownMenu>
@@ -102,11 +106,38 @@ export function CollapsedGroupMenu({
           data-menu="sidebar-group"
         >
           <DropdownMenuLabel>{label}</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={current?.key ?? ""}>
+          {read.failure ? (
+            <>
+              <DropdownMenuLabel role="status">
+                {read.failure.title}
+              </DropdownMenuLabel>
+              {read.failure.action === "retry" && (
+                <DropdownMenuItem
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    directory.current?.focus({ preventScroll: true });
+                    void read.retry();
+                  }}
+                >
+                  <DesktopIcon name="RotateCw" size={14} />
+                  Retry
+                </DropdownMenuItem>
+              )}
+            </>
+          ) : (
+            entries.length === 0 && (
+              <DropdownMenuLabel role="status">
+                {read.known
+                  ? `No ${label.toLowerCase()} yet`
+                  : `Loading ${label}`}
+              </DropdownMenuLabel>
+            )
+          )}
+          <DropdownMenuRadioGroup value={current?.id ?? ""}>
             {entries.map((entry) => (
               <DropdownMenuRadioItem
-                key={entry.key}
-                value={entry.key}
+                key={entry.id}
+                value={entry.id}
                 onSelect={entry.onSelect}
               >
                 {/* A menu row draws its icon at 14px; the row's is 16px. */}
@@ -114,12 +145,12 @@ export function CollapsedGroupMenu({
                 entry.icon.type === DesktopIcon
                   ? cloneElement(entry.icon, { size: 14 })
                   : entry.icon}
-                {entry.label}
+                {entry.name}
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={manage.onSelect}>
+          <DropdownMenuItem ref={directory} onSelect={manage.onSelect}>
             <DesktopIcon name="Rows3" size={14} />
             {manage.label}
           </DropdownMenuItem>

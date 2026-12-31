@@ -16,6 +16,22 @@ const view = (result: Hook) => result.current.place.view;
 const READY = "ready:all:";
 const TRASH = "trash:all:";
 
+test("a direct Ticket link wins over a late Today launch without a duplicate step", () => {
+  const { result } = setup();
+  act(() =>
+    result.current.openRecord("tickets", { key: ALL_TICKETS, record: "T-1" }),
+  );
+  act(() => result.current.startToday());
+  expect(result.current.place).toMatchObject({
+    view: "tickets",
+    record: "T-1",
+  });
+  act(() => result.current.back());
+  expect(result.current.place).toMatchObject({ view: "tickets", record: null });
+  act(() => result.current.forward());
+  expect(result.current.place.record).toBe("T-1");
+});
+
 test("a sidebar move adds a step that Back and Forward retrace", () => {
   const { result } = setup();
   act(() => result.current.goTo("chats"));
@@ -47,6 +63,197 @@ test("a scope of the same view is a step of its own, and Back names its key", ()
   act(() => result.current.back());
   expect(result.current.place.key).toBe(ALL_TICKETS);
 });
+
+test("discarding unavailable scopes skips duplicate visits and keeps distinct records", () => {
+  const { result } = setup();
+  const projectA = "all:project-a:";
+  const projectB = "all:project-b:";
+  const nav = result.current;
+  act(() => {
+    nav.goTo("inbox");
+    nav.goTo("tickets", { key: projectA });
+    nav.goTo("inbox");
+    nav.goTo("today");
+    nav.goTo("tickets", { key: projectB });
+    nav.openRecord("documents", { record: "doc-a" });
+    nav.goTo("tickets", { key: projectA });
+    nav.openRecord("documents", { record: "doc-a" });
+    nav.openRecord("documents", { record: "doc-b" });
+    for (let step = 0; step < 4; step++) nav.back();
+    nav.replaceUnavailable(
+      "tickets",
+      ALL_TICKETS,
+      (key) => key === projectA || key === projectB,
+    );
+  });
+  expect(result.current.place).toMatchObject({
+    view: "tickets",
+    key: ALL_TICKETS,
+  });
+  for (const prior of ["today", "inbox", "tickets"]) {
+    act(nav.back);
+    expect(view(result)).toBe(prior);
+  }
+  for (const next of ["inbox", "today", "tickets", "documents"]) {
+    act(nav.forward);
+    expect(view(result)).toBe(next);
+  }
+  expect(result.current.place.record).toBe("doc-a");
+  act(nav.forward);
+  expect(result.current.place.record).toBe("doc-b");
+});
+
+test.each([
+  { mode: "Workspace Plan", same: false },
+  { mode: "local Dependencies", same: false },
+  { mode: "Workspace Plan", same: true },
+])(
+  "pruning scopes preserves $mode visits in both directions (equivalent = $same)",
+  ({ mode, same }) => {
+    const { result } = setup();
+    const nav = result.current;
+    const gone = "all:gone:";
+    const current = "all:current:";
+    const workspace = mode === "Workspace Plan";
+    const openGraph = (first: boolean) => {
+      if (workspace)
+        nav.openGraph(WORKSPACE_GRAPH, {
+          workspacePlan: first ? "plan-a" : "plan-b",
+        });
+      else nav.openGraph("T-1", { dependencies: first });
+    };
+    const option = () =>
+      workspace
+        ? result.current.graph.workspacePlan
+        : result.current.graph.localDependencies;
+    const first = workspace ? "plan-a" : true;
+    const second = same ? first : workspace ? "plan-b" : false;
+    act(() => {
+      nav.goTo("tickets", { key: READY });
+      openGraph(true);
+      nav.goTo("tickets", { key: gone });
+      nav.goTo("tickets", { key: READY });
+      openGraph(same);
+      nav.goTo("tickets", { key: current });
+      nav.goTo("inbox");
+      openGraph(true);
+      nav.goTo("tickets", { key: gone });
+      nav.goTo("inbox");
+      openGraph(same);
+      nav.back();
+      nav.back();
+      nav.back();
+      nav.replaceUnavailable(
+        "tickets",
+        ALL_TICKETS,
+        (key) => key === gone || key === current,
+      );
+    });
+    expect(result.current.place.key).toBe(ALL_TICKETS);
+    act(nav.back);
+    expect(result.current.place.key).toBe(READY);
+    expect(option()).toBe(second);
+    act(nav.back);
+    expect(result.current.place.key).toBe(same ? ALL_TICKETS : READY);
+    expect(option()).toBe(same ? (workspace ? null : false) : first);
+    act(nav.forward);
+    expect(option()).toBe(second);
+    act(nav.forward);
+    expect(result.current.place).toMatchObject({
+      key: ALL_TICKETS,
+      graphOrigin: null,
+    });
+    act(nav.forward);
+    expect(view(result)).toBe("inbox");
+    expect(option()).toBe(first);
+    act(nav.forward);
+    expect(view(result)).toBe("inbox");
+    expect(option()).toBe(second);
+    act(nav.back);
+    expect(view(result)).toBe(same ? "tickets" : "inbox");
+  },
+);
+
+test("a clean fallback preserves the preceding hidden graph on the same scope", () => {
+  const { result } = setup();
+  const nav = result.current;
+  act(() => {
+    nav.openGraph(WORKSPACE_GRAPH, { workspacePlan: "plan-a" });
+    nav.keepGraph(() => {
+      nav.showGraph(null);
+      nav.goTo("tickets");
+    });
+    nav.goTo("tickets", { key: READY });
+    nav.replaceUnavailable("tickets", ALL_TICKETS, (key) => key === READY);
+  });
+  expect(result.current.graph.workspaceOpen).toBe(false);
+  act(nav.back);
+  expect(result.current.place.graphOrigin).toBeNull();
+  expect(result.current.graph).toMatchObject({
+    workspaceOpen: true,
+    workspacePlan: "plan-a",
+  });
+  act(nav.forward);
+  expect(result.current.graph.workspaceOpen).toBe(false);
+});
+
+test.each([
+  {
+    field: "label",
+    first: { origin: { label: "Back to Plan", preferReturnCrumb: true } },
+    second: { origin: { label: "Back to Files", preferReturnCrumb: true } },
+  },
+  {
+    field: "preferred control",
+    first: { origin: { label: null, preferReturnCrumb: false } },
+    second: { origin: { label: null, preferReturnCrumb: true } },
+  },
+  {
+    field: "name",
+    first: { from: "First scope" },
+    second: { from: "Second scope" },
+  },
+  {
+    field: "same label",
+    first: { origin: { label: "Back to Plans", preferReturnCrumb: true } },
+    second: { origin: { label: "Back to Plans", preferReturnCrumb: true } },
+    same: true,
+  },
+])(
+  "pruning scopes preserves Way back $field on the same record",
+  ({ first, second, same }) => {
+    const { result } = setup();
+    const nav = result.current;
+    const gone = "all:gone:";
+    act(() => {
+      nav.goTo("inbox");
+      nav.openRecord("documents", { record: "doc-a", ...first });
+      nav.goTo("tickets", { key: gone });
+      nav.openRecord("documents", { record: "doc-a", ...second });
+      nav.goTo("tickets", { key: gone });
+      nav.replaceUnavailable("tickets", ALL_TICKETS, (key) => key === gone);
+    });
+    act(nav.back);
+    expect(result.current.place.record).toBe("doc-a");
+    expect(result.current.wayBack).toMatchObject(
+      second.origin ?? { name: second.from },
+    );
+    act(nav.back);
+    if (!same) {
+      expect(result.current.place.record).toBe("doc-a");
+      expect(result.current.wayBack).toMatchObject(
+        first.origin ?? { name: first.from },
+      );
+      act(nav.back);
+    }
+    expect(view(result)).toBe("inbox");
+    act(nav.forward);
+    if (!same) act(nav.forward);
+    expect(result.current.wayBack).toMatchObject(
+      second.origin ?? { name: second.from },
+    );
+  },
+);
 
 test("a move that names no key keeps the scope on screen", () => {
   const { result } = setup();

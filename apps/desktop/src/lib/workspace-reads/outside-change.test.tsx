@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Kept } from "@/components/layout/Kept";
 import { WorkspaceSidebar } from "@/components/layout/WorkspaceSidebar";
+import { useSidebarLists } from "@/components/layout/use-sidebar-lists";
 import { rowTokens } from "@/components/ui/row-motion";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { StatusLineRegion } from "@/components/ui/status-line";
@@ -41,6 +42,9 @@ import { WorkspaceReads } from "./WorkspaceReads";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("@/lib/api/workspace-id", () => ({
+  readWorkspaceId: async () => "workspace",
+}));
 
 vi.mock("@/components/ui/row-motion", async (original) => {
   const actual = await original<typeof import("@/components/ui/row-motion")>();
@@ -370,8 +374,10 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
     "chats",
   ];
 
+  const sidebarRead = { known: true, failure: null, retry: async () => {} };
   function Shell() {
     const [active, setActive] = useState<PageKey>("files");
+    const lists = useSidebarLists();
     return (
       <StatusLineRegion>
         <SidebarProvider>
@@ -399,7 +405,9 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
                 onOpenPalette={onOpenPalette}
                 createDisabledReason={null}
                 counts={null}
-                hasTickets
+                lists={lists}
+                projectRead={sidebarRead}
+                planRead={sidebarRead}
                 setView={vi.fn() as never}
                 projects={projects}
                 plans={plans}

@@ -106,6 +106,7 @@ function Sidebar({
   closeOnAction = false,
   mobileSheetTitle,
   mobileSheetDescription,
+  resolveReturnFocus,
   ...props
 }: React.ComponentProps<"div"> & {
   closeOnAction?: boolean;
@@ -113,6 +114,7 @@ function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none";
   mobileSheetTitle?: string;
   mobileSheetDescription?: string;
+  resolveReturnFocus?: (() => HTMLElement | null) | undefined;
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
   // Labels in the sidebar and the rail open to the right, beside the row.
@@ -143,6 +145,7 @@ function Sidebar({
           closeOnAction={closeOnAction}
           mobileSheetTitle={mobileSheetTitle}
           mobileSheetDescription={mobileSheetDescription}
+          resolveReturnFocus={resolveReturnFocus}
           className={className}
           {...props}
         >

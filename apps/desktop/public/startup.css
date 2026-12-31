@@ -547,7 +547,7 @@ html[data-sidebar-collapsed="true"] .startup-footer-slot.is-sync {
   }
 }
 
-@media (max-width: 767px) {
+@media (width < 768px) {
   .startup-sidebar {
     display: none;
   }

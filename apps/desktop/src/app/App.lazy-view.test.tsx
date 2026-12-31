@@ -100,7 +100,7 @@ import { bridgeDefault } from "@/test/bridge-defaults";
 import {
   bridge,
   bulkTicket,
-  graphAvailability,
+  setupWorkspaceGraph,
   setupAppTestLifecycle,
 } from "./app-test-harness";
 
@@ -219,7 +219,7 @@ test("Artifacts load failure shows LoadFailure without retrying or blanking the 
 });
 
 test("leaving ContextGraph for an unloaded lazy view keeps ContextGraph mounted until the destination loads", async () => {
-  graphAvailability.workspaceGraphEnabled = true;
+  const openWorkspaceGraph = setupWorkspaceGraph();
   const ticket = bulkTicket(1, { title: "Graph seed" });
   const node = {
     id: "1",
@@ -265,9 +265,7 @@ test("leaving ContextGraph for an unloaded lazy view keeps ContextGraph mounted 
   render(<App />);
   expect(await screen.findByText("Graph seed")).toBeTruthy();
 
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Workspace graph" }),
-  );
+  await openWorkspaceGraph();
   expect(
     await screen.findByRole("region", { name: "Workspace graph" }),
   ).toBeTruthy();

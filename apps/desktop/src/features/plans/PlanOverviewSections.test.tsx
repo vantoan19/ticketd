@@ -268,7 +268,8 @@ test("puts a mid-Chat request before a review and opens the chosen sub-agent que
   expect(
     await screen.findByRole("button", { name: "Allow once" }),
   ).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Launch" }));
+  await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
+  await user.click(await screen.findByRole("button", { name: "Launch" }));
   const current = await screen.findByRole("region", { name: "In review" });
   const remaining = within(current).getByRole("button", {
     name: "Open request for T-22",
