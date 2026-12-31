@@ -89,7 +89,9 @@ export function ScreenWords({
   }, [frame, texts]);
 
   useEffect(() => {
-    const page = frame.parentElement!;
+    // A frame that was replaced is no longer anywhere.
+    const page = frame.parentElement;
+    if (!page) return;
     let request = 0;
     /** The screen was open when the double-click started. */
     let wasHere = false;

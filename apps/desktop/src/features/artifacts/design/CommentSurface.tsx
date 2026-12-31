@@ -112,6 +112,8 @@ export function CommentSurface({
   const keys = (event: KeyboardEvent<HTMLElement>) => {
     // F2 writes the words of the part, as a double-click on them does.
     if (event.key === "F2" && hover) {
+      // The box is there for words that cannot be written in place.
+      pickByKey();
       event.currentTarget.dispatchEvent(
         new CustomEvent("design-write", {
           bubbles: true,

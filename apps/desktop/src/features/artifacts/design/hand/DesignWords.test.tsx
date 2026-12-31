@@ -173,9 +173,12 @@ async function atScreen() {
 async function doubleClick(
   shown: Awaited<ReturnType<typeof atScreen>>,
   words: string,
+  /** What the clicks before it do, after their press. */
+  clicked?: () => void,
 ) {
   await waitFor(() => expect(shown.page.dataset.words).toBeDefined());
   fireEvent.pointerDown(shown.page);
+  clicked?.();
   fireEvent.doubleClick(shown.page, { clientX: 10, clientY: 10 });
   const at = await shown.got("words-at");
   shown.says({
@@ -244,7 +247,10 @@ describe("fixing a word by hand", () => {
     });
     fireEvent.keyDown(surface, { key: "Enter" });
     await screen.findByRole("dialog");
-    await doubleClick(shown, "Pay");
+    // The press closes the box, and the click that follows opens it again.
+    await doubleClick(shown, "Pay", () =>
+      fireEvent.keyDown(surface, { key: "Enter" }),
+    );
 
     await screen.findByText(/stand more than once in the page/);
     expect(
