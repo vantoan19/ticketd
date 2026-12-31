@@ -778,6 +778,8 @@ async fn many_screens_come_in_parts() {
 
     assert_eq!(ids(&looked), ["bag"]);
     assert_eq!(looked.next, ["pay"]);
+    // Nothing was opened, so there is no folder that could differ.
+    assert_eq!(looked.note, None);
 }
 
 #[tokio::test]

@@ -241,6 +241,14 @@ impl Workspace {
                     }
                 };
                 look.list = sentences(&design);
+                // A folder that is in no unfinished version is not drawn from.
+                if version.is_none() && copy_folder(scratchpad, &artifact_id).is_dir() {
+                    look.note = Some(format!(
+                        "These are pictures of v{} as saved: what you changed in your folder \
+                         is not in them.",
+                        artifact.version.number
+                    ));
+                }
                 let pages = self.version_pages(&artifact.version)?;
                 look.pages = Some(DesignLookPages::Version(artifact.version.id.clone()));
                 (design, pages, None)
