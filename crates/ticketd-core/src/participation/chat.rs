@@ -232,12 +232,18 @@ impl Workspace {
                     return Ok(Vec::new());
                 }
                 let (participant, project) = workspace.guest_scope(chat_id, &agent, adding)?;
+                let mut excluded = excluded.to_vec();
+                excluded.extend(crate::chats::handover::not_passed_on(
+                    &workspace.connection,
+                    chat_id,
+                    &agent.id,
+                )?);
                 let sections = workspace.guest_sections(
                     &agent,
                     project.as_deref(),
                     &chat.harness,
                     text,
-                    excluded,
+                    &excluded,
                 )?;
                 return workspace.as_sent(chat_id, participant, sections);
             }
@@ -578,7 +584,12 @@ impl Workspace {
             return Ok(held(&other_app(&chat.harness, &agent.name, harness)));
         }
         let (participant, project) = self.guest_scope(chat_id, &agent, &[])?;
-        let excluded = self.left_out(chat_id, message_id)?;
+        let mut excluded = self.left_out(chat_id, message_id)?;
+        excluded.extend(crate::chats::handover::not_passed_on(
+            &self.connection,
+            chat_id,
+            &agent.id,
+        )?);
         let mut sections = self.guest_sections(
             &agent,
             project.as_deref(),

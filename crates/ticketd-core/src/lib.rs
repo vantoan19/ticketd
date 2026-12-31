@@ -414,7 +414,8 @@ pub use chats::handover::{
     ChatHandover, ChatReleaseRecords, ChatResponsible, ContinueHandover, HandoverAccess,
     HandoverBlocker, HandoverBlockerCode, HandoverBrief, HandoverDivider, HandoverFolder,
     HandoverPhase, HandoverReview, HandoverSection, HandoverService, HandoverSide, HandoverSource,
-    HandoverTarget, HandoverTiming, HandoverTo, HandoverWorktree, LeftOut, ResponsibleAgent,
+    HandoverTarget, HandoverTiming, HandoverTo, HandoverWorktree, LeftOut, PartVersion,
+    ResponsibleAgent,
 };
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
@@ -547,8 +548,9 @@ pub enum Error {
     /// Carries the pending handover, so a caller can name it.
     #[error("A handoff is waiting in this Chat. Finish or cancel it first.")]
     ChatHandoverPending(String),
+    /// `changed` names the parts of the review that differ from what was read.
     #[error("What would be sent has changed. Review the handoff again.")]
-    HandoverChanged,
+    HandoverChanged { changed: Vec<String> },
     #[error(
         "input '{0}' already has a submission that may have been delivered; it is not submitted again"
     )]

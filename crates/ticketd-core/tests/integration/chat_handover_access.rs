@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)] // Setup and assertions that fail fail the test.
+#![allow(clippy::unwrap_used, clippy::panic)] // Setup and assertions that fail fail the test.
 
 //! What the next Agent can still open on its own, apart from what is sent to it, and
 //! how a change to it stops Continue.
@@ -7,7 +7,7 @@ use rusqlite::{Connection, params};
 use serde_json::json;
 use ticketd_core::{
     AgentChanges, AgentHarness, BeginHandover, ChatLink, ChatLinkKind, ContinueHandover, Error,
-    HandoverPhase, HandoverTiming, HandoverTo, NewChat, RunsWith, Workspace,
+    HandoverPhase, HandoverTiming, HandoverTo, NewChat, RunsWith, TicketPatch, Workspace,
     connector_calls::{KindChoice, ReviewedConnectorTool, ToolChoice, ToolKindChoices},
     connector_setup::ToolKind,
 };
@@ -123,11 +123,11 @@ impl Fixture {
             handover_id: self.handover.clone(),
             request_id: "continue".into(),
             text: "Check duplicate charges.".into(),
-            version: self
+            seen: self
                 .workspace
                 .chat_handover_review(&self.handover)
                 .unwrap()
-                .version,
+                .parts,
             ..ContinueHandover::default()
         }
     }
@@ -141,7 +141,7 @@ impl Fixture {
         assert_ne!(self.version(), before);
         assert!(matches!(
             self.workspace.claim_chat_handover(&request),
-            Err(Error::HandoverChanged)
+            Err(Error::HandoverChanged { .. })
         ));
         assert_eq!(self.workspace.chat_binding(&self.chat).unwrap(), binding);
         assert_eq!(
@@ -392,4 +392,123 @@ fn a_record_left_out_is_not_sent_and_stays_linked_and_open_to_the_next_agent() {
         .map(|record| record.id)
         .collect();
     assert_eq!(linked, [f.plan.clone(), f.ticket.clone()]);
+}
+
+/// The parts Continue names after `change` made to what was on the screen.
+fn named_after(change: impl FnOnce(&mut Fixture)) -> Vec<String> {
+    let mut f = fixture();
+    f.choose("read_note", ToolChoice::Allow);
+    let request = f.request();
+    change(&mut f);
+    match f.workspace.claim_chat_handover(&request) {
+        Ok(_) => Vec::new(),
+        Err(Error::HandoverChanged { mut changed }) => {
+            changed.sort();
+            changed
+        }
+        Err(other) => panic!("{other}"),
+    }
+}
+
+fn database(f: &Fixture) -> Connection {
+    Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap()
+}
+
+fn agent_of(f: &Fixture) -> String {
+    f.workspace
+        .chat_handover(&f.handover)
+        .unwrap()
+        .to
+        .agent_id
+        .unwrap()
+}
+
+fn instruct(f: &mut Fixture) {
+    let agent = agent_of(f);
+    f.workspace
+        .update_agent(
+            &agent,
+            AgentChanges {
+                instructions: Some("Report and fix.".into()),
+                ..AgentChanges::default()
+            },
+        )
+        .unwrap();
+}
+
+fn move_folder(f: &mut Fixture) {
+    database(f)
+        .execute("UPDATE chats SET execution_folder = '/elsewhere'", [])
+        .unwrap();
+}
+
+#[test]
+fn continue_names_each_part_that_changed_since_it_was_read() {
+    let defaults = |f: &Fixture| format!("agent:{}:defaults", agent_of(f));
+    let mut role = String::new();
+    let changed = named_after(|f| {
+        role = defaults(f);
+        instruct(f);
+    });
+    assert_eq!(changed, [role]);
+
+    assert_eq!(
+        named_after(|f| {
+            database(f)
+                .execute("UPDATE chat_handovers SET to_model = 'another'", [])
+                .unwrap();
+        }),
+        ["destination"]
+    );
+    assert_eq!(
+        named_after(|f| {
+            database(f)
+                .execute("UPDATE chat_handovers SET to_account = 'another'", [])
+                .unwrap();
+        }),
+        ["account"]
+    );
+    assert_eq!(named_after(move_folder), ["folder"]);
+    assert_eq!(
+        named_after(|f| f.choose("read_note", ToolChoice::Block)),
+        [format!("service:{SERVICE}")]
+    );
+
+    let mut expected = Vec::new();
+    let changed = named_after(|f| {
+        f.workspace
+            .change_ticket(
+                &f.reference,
+                TicketPatch {
+                    title: Some("Renamed".into()),
+                    ..TicketPatch::default()
+                },
+            )
+            .unwrap();
+        expected = vec![
+            format!("chat:{}:record:ticket:{}", f.chat, f.ticket),
+            format!("record:ticket:{}", f.ticket),
+        ];
+    });
+    assert_eq!(changed, expected);
+}
+
+#[test]
+fn two_changes_are_both_named_and_an_unrelated_one_is_not_a_change() {
+    let mut role = String::new();
+    let changed = named_after(|f| {
+        role = format!("agent:{}:defaults", agent_of(f));
+        instruct(f);
+        move_folder(f);
+    });
+    assert_eq!(changed, [role, "folder".to_owned()]);
+
+    assert_eq!(
+        named_after(|f| {
+            f.workspace
+                .create_document(Some("Not linked here"), "Body")
+                .unwrap();
+        }),
+        Vec::<String>::new()
+    );
 }

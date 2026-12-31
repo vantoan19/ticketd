@@ -20,11 +20,14 @@ const TURNS_READ: usize = 200;
 const LISTED_LEFT_OUT: usize = 50;
 /// Recorded results and open effects offered, newest first.
 const RECORDS: usize = 10;
+/// The longest words one edit may hold, so that nothing unbounded is saved.
+const EDIT_CHARS: usize = 8 * THREAD_CHARS;
 /// Steps searched for commands, and how much of one command is shown.
 const STEPS_READ: i64 = 500;
 const COMMAND_CHARS: usize = 120;
 
 /// What an excerpt is.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BriefKind {
@@ -46,6 +49,7 @@ pub enum BriefKind {
 }
 
 /// Where an excerpt came from, for the person to open.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BriefSource {
@@ -53,6 +57,7 @@ pub enum BriefSource {
     Turn(String),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BriefSection {
     pub id: String,
@@ -76,6 +81,7 @@ pub struct BriefSection {
     pub version: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BriefOmission {
@@ -91,14 +97,15 @@ pub enum BriefOmission {
     Gone,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftOut {
-    #[serde(flatten)]
     pub section: BriefSection,
     pub why: BriefOmission,
 }
 
 /// Characters of the excerpts, against what one brief may carry.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BriefRoom {
     pub limit: usize,
@@ -107,6 +114,7 @@ pub struct BriefRoom {
     pub over: usize,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoverBrief {
     pub handover_id: String,
@@ -159,6 +167,7 @@ impl HandoverBrief {
 }
 
 /// One change the person makes to the brief.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum BriefEdit {
@@ -335,15 +344,19 @@ fn command_of(input: &str) -> Option<(String, Option<i64>)> {
 struct Chat<'a> {
     connection: &'a Connection,
     id: &'a str,
-    /// Nothing before the person's last fresh session is offered.
+    /// The person's last fresh session: nothing before it is offered.
+    fresh: i64,
+    /// Where the conversation that is still offered begins: after a handoff, with the
+    /// message that opened it. The destination already has the reviewed story of
+    /// what came before.
     floor: i64,
     /// Everything in an adviser's Chat is private.
     private: bool,
     harness: String,
     owner_name: Option<String>,
     owners: HashSet<String>,
-    /// Accepted handoffs, oldest first: where each began its part, and who took over.
-    handovers: Vec<(String, i64, Option<String>)>,
+    /// Accepted handoffs, oldest first, and where the part of each began.
+    handovers: Vec<(String, i64)>,
     addressed: HashMap<String, (String, String)>,
 }
 
@@ -401,17 +414,9 @@ impl Chat<'_> {
             Some(BriefSource::Message(id)) => self.addressed.get(id),
             _ => None,
         });
-        let handed = self
-            .handovers
-            .iter()
-            .rev()
-            .find(|(_, from, _)| *from <= position);
         let name = asked
             .map(|(_, name)| name.clone())
-            .or_else(|| match handed {
-                Some((_, _, name)) => name.clone(),
-                None => self.owner_name.clone(),
-            })
+            .or_else(|| self.owner_name.clone())
             .unwrap_or_else(|| {
                 let harness = if harness.is_empty() {
                     &self.harness
@@ -467,8 +472,9 @@ impl Chat<'_> {
             .collect()
     }
 
-    /// The delivered message with this ID, if it may be offered.
-    fn message(&self, id: &str) -> Result<Option<(Excerpt, Option<String>)>, Error> {
+    /// The delivered message with this ID, if it may be offered and stands after
+    /// `after`.
+    fn message(&self, id: &str, after: i64) -> Result<Option<(Excerpt, Option<String>)>, Error> {
         if self.private {
             return Ok(None);
         }
@@ -478,7 +484,7 @@ impl Chat<'_> {
                 "SELECT m.position, m.created_at, m.text, {TAKEN_BY} FROM chat_messages m
                  WHERE m.id = ?2 AND m.chat_id = ?1 AND m.position > ?3 AND {RECEIVED}"
             ))?
-            .query_row(params![self.id, id, self.floor], |row| {
+            .query_row(params![self.id, id, after], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             })
             .optional()?;
@@ -564,7 +570,9 @@ impl Chat<'_> {
         Ok((exchanges, turns.len() > TURNS_READ))
     }
 
-    /// Recorded test results and effects that may or may not have happened, oldest first.
+    /// Recorded test results and effects that may or may not have happened, oldest
+    /// first. They stay true after a handoff, but one the person removed or reworded
+    /// then is not offered again.
     fn records(&self) -> Result<Vec<Excerpt>, Error> {
         if self.private {
             return Ok(Vec::new());
@@ -575,7 +583,7 @@ impl Chat<'_> {
              WHERE chat_id = ?1 AND position > ?2 AND sub_agent_id IS NULL
              ORDER BY position DESC LIMIT ?3",
         )?;
-        let mut rows = statement.query(params![self.id, self.floor, STEPS_READ])?;
+        let mut rows = statement.query(params![self.id, self.fresh, STEPS_READ])?;
         // A command run again replaces what it did before.
         let mut seen = HashSet::new();
         while let Some(row) = rows.next()? {
@@ -668,6 +676,14 @@ impl Chat<'_> {
         for question in questions {
             records.push(question?);
         }
+        for (handover, _) in &self.handovers {
+            let edits = saved_edits(self.connection, handover)?;
+            records.retain(|record| {
+                edits
+                    .get(&record.section.id)
+                    .is_none_or(|edit| edit.text.is_none() && edit.included != Some(false))
+            });
+        }
         records.sort_by(|a, b| a.section.at.cmp(&b.section.at));
         Ok(records)
     }
@@ -691,6 +707,44 @@ fn saved_edits(connection: &Connection, handover_id: &str) -> Result<Edits, Erro
         .optional()?;
     Ok(saved
         .map(|edits| serde_json::from_str(&edits))
+        .transpose()?
+        .unwrap_or_default())
+}
+
+/// Where the conversation since the last accepted handoff begins; 0 without one.
+/// Earlier conversation is never offered again from before it.
+pub(crate) fn since_handover(connection: &Connection, chat_id: &str) -> Result<i64, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT COALESCE(h.position,
+                 (SELECT position FROM chat_messages WHERE id = h.message_id), 0)
+             FROM chat_handovers h WHERE h.chat_id = ?1 AND h.phase = 'accepted'
+             ORDER BY h.rowid DESC LIMIT 1",
+        )?
+        .query_row([chat_id], |row| row.get(0))
+        .optional()?
+        .unwrap_or(0))
+}
+
+/// What the person left out when this Agent took the Chat over, which no later
+/// message gives it either.
+pub(crate) fn not_passed_on(
+    connection: &Connection,
+    chat_id: &str,
+    agent_id: &str,
+) -> Result<Vec<String>, Error> {
+    let left_out: Option<String> = connection
+        .prepare_cached(
+            "SELECT left_out FROM (
+                 SELECT to_agent_id, left_out FROM chat_handovers
+                 WHERE chat_id = ?1 AND phase = 'accepted' ORDER BY rowid DESC LIMIT 1
+             ) WHERE to_agent_id = ?2",
+        )?
+        .query_row([chat_id, agent_id], |row| row.get(0))
+        .optional()?
+        .flatten();
+    Ok(left_out
+        .map(|left_out| serde_json::from_str(&left_out))
         .transpose()?
         .unwrap_or_default())
 }
@@ -829,6 +883,9 @@ impl Workspace {
                     }
                     match change {
                         BriefEdit::Text { text, .. } => {
+                            if chars(text) > EDIT_CHARS {
+                                return Err(invalid("That excerpt is too long."));
+                            }
                             if text.trim().is_empty() {
                                 return Err(invalid("Remove the excerpt instead of emptying it."));
                             }
@@ -856,17 +913,19 @@ impl Workspace {
     fn brief_chat<'a>(&'a self, handover: &'a ChatHandover) -> Result<Chat<'a>, Error> {
         let connection = &self.connection;
         let id = handover.chat_id.as_str();
-        let floor = connection
+        let fresh: i64 = connection
             .prepare_cached(
                 "SELECT COALESCE(MAX(position), 0) FROM chat_sessions
                  WHERE chat_id = ?1 AND origin = 'fresh_session'",
             )?
             .query_row([id], |row| row.get(0))?;
+        let floor = fresh.max(since_handover(connection, id)? - 1);
         // A handoff's part of the Chat begins with the message that opened it.
         let mut statement = connection.prepare_cached(
             "SELECT h.id,
-                COALESCE((SELECT position FROM chat_messages WHERE id = h.message_id), h.position, 0),
-                h.to_agent_id, h.to_agent_name
+                COALESCE(h.position,
+                    (SELECT position FROM chat_messages WHERE id = h.message_id), 0),
+                h.to_agent_id
              FROM chat_handovers h WHERE h.chat_id = ?1 AND h.phase = 'accepted' ORDER BY h.rowid",
         )?;
         let accepted = statement
@@ -875,23 +934,16 @@ impl Workspace {
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
                     row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        let owner = match self.chat_started_for(id)? {
-            Some(to) => Some((to.agent_id, to.agent_name)),
-            None => crate::agent_home::home_agent_of(connection, id)?
-                .map(|agent| {
-                    let name = crate::agents::read_agent(connection, &agent)?.name;
-                    Ok::<_, Error>((agent, name))
-                })
-                .transpose()?,
-        };
-        let owners = owner
+        // Words to the Agent responsible now, or once, are no guest's.
+        let owner = self.chat_owner(id)?.agent;
+        let owners = accepted
             .iter()
-            .map(|(agent, _)| agent.clone())
-            .chain(accepted.iter().filter_map(|(_, _, agent, _)| agent.clone()))
+            .filter_map(|(_, _, agent)| agent.clone())
+            .chain(self.first_owner(id)?)
+            .chain(owner.iter().map(|agent| agent.id.clone()))
             .collect();
         let addressed = self
             .chat_agent_inputs(id)?
@@ -901,14 +953,15 @@ impl Workspace {
         Ok(Chat {
             connection,
             id,
+            fresh,
             floor,
             private: self.advice_lead_chat(id)?.is_some(),
             harness: handover.from.harness.clone(),
-            owner_name: owner.map(|(_, name)| name),
+            owner_name: owner.map(|agent| agent.name),
             owners,
             handovers: accepted
                 .into_iter()
-                .map(|(id, from, _, name)| (id, from, name))
+                .map(|(id, from, _)| (id, from))
                 .collect(),
             addressed,
         })
@@ -916,7 +969,7 @@ impl Workspace {
 
     /// The requests reviewed at the last handoff, as the person left them.
     fn earlier_requests(&self, chat: &Chat<'_>) -> Result<Vec<Excerpt>, Error> {
-        let Some((id, through, _)) = chat.handovers.last() else {
+        let Some((id, through)) = chat.handovers.last() else {
             return Ok(Vec::new());
         };
         let after = chat
@@ -924,13 +977,13 @@ impl Workspace {
             .iter()
             .rev()
             .nth(1)
-            .map_or(chat.floor, |(_, from, _)| (from - 1).max(chat.floor));
+            .map_or(chat.fresh, |(_, from)| (from - 1).max(chat.fresh));
         let edits = saved_edits(chat.connection, id)?;
         let mut requests = Vec::new();
         for (key, edit) in &edits {
             if edit.included == Some(true)
                 && let Some(message) = key.strip_prefix("previous:")
-                && let Some((excerpt, _)) = chat.message(message)?
+                && let Some((excerpt, _)) = chat.message(message, chat.fresh)?
             {
                 requests.push((excerpt, edit.clone()));
             }
@@ -958,15 +1011,11 @@ impl Workspace {
             .collect())
     }
 
-    fn brief(&self, handover_id: &str) -> Result<HandoverBrief, Error> {
+    pub(super) fn brief(&self, handover_id: &str) -> Result<HandoverBrief, Error> {
         let handover = current_handover(&self.connection, handover_id)?;
         let chat = self.brief_chat(&handover)?;
         let edits = saved_edits(&self.connection, handover_id)?;
-        let since = chat
-            .handovers
-            .last()
-            .map_or(chat.floor, |(_, from, _)| (from - 1).max(chat.floor));
-        let request = chat.request(since, i64::MAX)?;
+        let request = chat.request(chat.floor, i64::MAX)?;
         let (mut exchanges, older) = chat.exchanges()?;
 
         // The request, the latest message and the latest answer are named as such.
@@ -1064,7 +1113,8 @@ impl Workspace {
                 continue;
             }
             let found = if let Some(message) = id.strip_prefix("msg:") {
-                chat.message(message)?.map(|(excerpt, _)| excerpt)
+                chat.message(message, chat.floor)?
+                    .map(|(excerpt, _)| excerpt)
             } else if let Some(turn) = id.strip_prefix("answer:") {
                 chat.answer(turn, &[])?
             } else {
@@ -1106,7 +1156,7 @@ impl Workspace {
             }
         }
         for shared in self.chat_shared_notes(chat.id)? {
-            let Some((message, _)) = chat.message(&shared.message_id)? else {
+            let Some((message, _)) = chat.message(&shared.message_id, chat.floor)? else {
                 continue;
             };
             for note in shared.notes {

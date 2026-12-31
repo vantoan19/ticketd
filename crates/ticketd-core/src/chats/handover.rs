@@ -28,10 +28,11 @@ pub use brief::{
     BriefEdit, BriefKind, BriefOmission, BriefRoom, BriefSection, BriefSource, HandoverBrief,
     LeftOut,
 };
+pub(crate) use brief::{not_passed_on, since_handover};
 pub use claim::ContinueHandover;
 pub(crate) use owner::accepted_owner;
 pub use owner::{ChatResponsible, HandoverBlocker, HandoverBlockerCode, ResponsibleAgent};
-pub use review::{HandoverReview, HandoverSection};
+pub use review::{HandoverReview, HandoverSection, PartVersion};
 pub(crate) use settle::{Evidence, settle_opening};
 
 pub(crate) const STORAGE: Storage = Storage {

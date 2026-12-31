@@ -275,6 +275,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
     );
 
     export!(crate::handover_access::HandoverAccessView);
+    export!(core::HandoverBrief, core::BriefEdit);
 
     // Chat snapshots, list, transcript items, and the typed Chat inputs.
     export!(

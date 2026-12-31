@@ -30,6 +30,8 @@ pub struct HandoverFolder {
 pub struct HandoverService {
     pub connector: String,
     pub choices: ToolKindChoices,
+    /// Changes when any of its tools' choice or revision does.
+    pub version: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,17 +70,19 @@ impl Workspace {
             .filter(|record| !record.trashed)
             .collect();
         let tools: Vec<(ConnectorToolKey, ToolChoice)> = policy::active_choices(&self.connection)?;
-        let services = tools
-            .chunk_by(|(a, _), (b, _)| a.connector == b.connector)
-            .filter_map(|service| {
-                Some(HandoverService {
-                    connector: service.first()?.0.connector.clone(),
-                    choices: ToolKindChoices::of(
-                        service.iter().map(|(key, choice)| (key.kind, *choice)),
-                    ),
-                })
-            })
-            .collect();
+        let mut services = Vec::new();
+        for service in tools.chunk_by(|(a, _), (b, _)| a.connector == b.connector) {
+            let Some((first, _)) = service.first() else {
+                continue;
+            };
+            services.push(HandoverService {
+                connector: first.connector.clone(),
+                choices: ToolKindChoices::of(
+                    service.iter().map(|(key, choice)| (key.kind, *choice)),
+                ),
+                version: fingerprint(&service)?,
+            });
+        }
         let version = fingerprint(&(
             (&folder.path, &folder.worktree, folder.available),
             &records,

@@ -3,7 +3,10 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{ChatHandover, HandoverPhase, read_one, review::pending};
+use super::{
+    ChatHandover, HandoverPhase, read_one,
+    review::{PartVersion, pending},
+};
 use crate::chats::{
     CodexAccount, addressing::set_participant, delete_user_input, log, name, owns_running_chat,
     read_chat, trim,
@@ -22,8 +25,23 @@ pub struct ContinueHandover {
     pub account: Option<CodexAccount>,
     /// Sections of the review to leave out.
     pub left_out: Vec<String>,
-    /// [`super::HandoverReview::version`] as the person read it.
-    pub version: String,
+    /// [`super::HandoverReview::parts`] as the person read them.
+    pub seen: Vec<PartVersion>,
+}
+
+/// The parts that changed, appeared or went away since the person read them.
+fn differences(seen: &[PartVersion], now: &[PartVersion]) -> Vec<String> {
+    let version = |parts: &[PartVersion], id: &str| {
+        parts
+            .iter()
+            .find(|part| part.id == id)
+            .map(|part| part.version.clone())
+    };
+    let changed = now
+        .iter()
+        .filter(|part| version(seen, &part.id).as_ref() != Some(&part.version));
+    let gone = seen.iter().filter(|part| version(now, &part.id).is_none());
+    changed.chain(gone).map(|part| part.id.clone()).collect()
 }
 
 /// Which program a Chat may run.
@@ -183,11 +201,22 @@ impl Workspace {
             }
 
             let review = workspace.review_of(&handover, &request.text)?;
-            if review.version != request.version {
-                return Err(Error::HandoverChanged);
+            let changed = differences(&request.seen, &review.parts);
+            if !changed.is_empty() {
+                return Err(Error::HandoverChanged { changed });
+            }
+            if review.over > 0 {
+                return refused(&format!(
+                    "The excerpts are {} characters over what a handoff can carry. Edit or \
+                     remove some.",
+                    review.over
+                ));
             }
             let mut sections: Vec<ContextSection> = Vec::new();
             for section in &review.sections {
+                if request.left_out.contains(&section.id) && section.id.starts_with("handover:") {
+                    return refused("Remove that excerpt from the brief instead.");
+                }
                 if !request.left_out.contains(&section.id) {
                     sections.push(section.clone().sent());
                 } else if !section.removable {

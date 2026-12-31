@@ -200,14 +200,17 @@ impl Workspace {
         if excluded.contains(&id) {
             return Ok(None);
         }
+        // What came before a handoff was reviewed then and is not carried again.
+        let since = crate::chats::handover::since_handover(&self.connection, chat_id)?;
         let mut statement = self.connection.prepare_cached(&format!(
             "SELECT m.id, m.role = 'user', m.text, m.position FROM chat_messages m
-             WHERE m.chat_id = ?1 AND m.position <= ?2 AND m.sub_agent_id IS NULL
+             WHERE m.chat_id = ?1 AND m.position <= ?2 AND m.position >= ?3
+               AND m.sub_agent_id IS NULL
                AND m.complete = 1 AND trim(m.text) <> '' AND NOT ({QUEUED_CHAT_INPUT})
                AND NOT {PENDING_OPENING}
              ORDER BY m.position DESC"
         ))?;
-        let mut rows = statement.query(params![chat_id, through])?;
+        let mut rows = statement.query(params![chat_id, through, since])?;
         let mut room = THREAD_CHARS;
         let mut tail: Vec<(String, bool, String, i64)> = Vec::new();
         while let Some(row) = rows.next()? {

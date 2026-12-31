@@ -6,7 +6,8 @@ use rusqlite::{Connection, params};
 use ticketd_core::{
     AgentChanges, AgentHarness, BeginHandover, BriefEdit, BriefKind, BriefOmission,
     ChatObservation, ChatOwner, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState,
-    ChatTurnState, HandoverBrief, HandoverTiming, HandoverTo, NewChat, RunsWith, Workspace,
+    ChatTurnState, ContinueHandover, HandoverBrief, HandoverTiming, HandoverTo, MemoryScope,
+    NewAgentMemory, NewChat, RunsWith, Workspace,
 };
 
 struct Fixture {
@@ -163,15 +164,88 @@ impl Fixture {
             .id
     }
 
-    /// Settles a handoff as accepted, opened by `message`.
-    fn accept(&self, handover: &str, message: &str) {
+    /// Hands the Chat to `agent` as the host would: released, continued with
+    /// `instruction` and acknowledged.
+    fn hand_over(&mut self, handover: &str, instruction: &str, left_out: &[String]) {
+        // The source's program being gone is the host's to find out.
         self.database()
             .execute(
-                "UPDATE chat_handovers SET phase = 'accepted', message_id = ?2,
-                   settled_at = started_at WHERE id = ?1",
-                params![handover, message],
+                "UPDATE chat_handovers SET released_at = '2027-01-01T00:00:00Z',
+                     phase = 'review' WHERE id = ?1",
+                params![handover],
             )
             .unwrap();
+        self.workspace
+            .save_chat_handover_draft(handover, instruction)
+            .unwrap();
+        let seen = self.workspace.chat_handover_review(handover).unwrap().parts;
+        let message = self
+            .workspace
+            .claim_chat_handover(&ContinueHandover {
+                handover_id: handover.to_owned(),
+                request_id: format!("continue-{handover}"),
+                text: instruction.to_owned(),
+                seen,
+                left_out: left_out.to_vec(),
+                ..ContinueHandover::default()
+            })
+            .unwrap()
+            .message_id
+            .unwrap();
+        self.said += 1;
+        self.submit(&message, "Taken over.", Sent::Answered);
+    }
+
+    fn agent(&mut self, name: &str) -> String {
+        self.workspace
+            .create_agent(AgentChanges {
+                name: Some(name.into()),
+                runs_with: Some(RunsWith {
+                    harness: AgentHarness::ClaudeCode,
+                    model: None,
+                }),
+                ..AgentChanges::default()
+            })
+            .unwrap()
+            .agent
+            .id
+    }
+
+    fn handover_to(&mut self, agent: &str) -> String {
+        self.handovers += 1;
+        self.workspace
+            .begin_chat_handover(&BeginHandover {
+                request_id: format!("to-{}", self.handovers),
+                chat_id: self.chat.clone(),
+                to: HandoverTo {
+                    agent_id: Some(agent.to_owned()),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::Now,
+            })
+            .unwrap()
+            .id
+    }
+
+    /// Everything the Agent in the Chat is given with one more message, as sent and
+    /// as the composer shows it.
+    fn next_context(&mut self, text: &str) -> String {
+        self.said += 1;
+        let command = format!("next-{}", self.said);
+        let chat = self.chat.clone();
+        let preview = self
+            .workspace
+            .preview_chat_input_context(&chat, None, text, &[], &[])
+            .unwrap();
+        let message = self
+            .workspace
+            .save_chat_input(Some(&command), &chat, text)
+            .unwrap();
+        let addressed = self
+            .workspace
+            .address_chat_input(&chat, &message.id)
+            .unwrap();
+        format!("{preview:?}{addressed:?}")
     }
 
     fn brief(&self, handover: &str) -> HandoverBrief {
@@ -717,7 +791,8 @@ fn an_edit_of_words_that_changed_since_is_reported_and_not_sent() {
 fn the_request_reviewed_at_the_last_handoff_is_offered_again_and_not_added_by_itself() {
     let mut f = fixture();
     f.said("The first goal", "Done.");
-    let first = f.handover();
+    let reviewer = f.agent("Reviewer");
+    let first = f.handover_to(&reviewer);
     let goal = id_of(&f.brief(&first), "The first goal");
     f.edit(
         &first,
@@ -726,12 +801,7 @@ fn the_request_reviewed_at_the_last_handoff_is_offered_again_and_not_added_by_it
             text: "The first goal, without publishing".into(),
         },
     );
-    f.workspace.cancel_chat_handover(&first).unwrap();
-    f.workspace
-        .resume_chat_queue_if(&f.chat.clone(), || true)
-        .unwrap();
-    let instruction = f.said("Review the retry path", "Reviewed.");
-    f.accept(&first, &instruction);
+    f.hand_over(&first, "Review the retry path", &[]);
     let second = f.handover();
 
     let brief = f.brief(&second);
@@ -787,4 +857,72 @@ fn a_long_chat_lists_only_the_newest_exchanges_that_did_not_fit() {
     assert!(brief.more_left_out);
     assert!(brief.left_out.len() <= 50);
     assert!(brief.room.used <= 8_000);
+}
+
+#[test]
+fn what_was_left_out_or_reworded_at_a_handoff_never_comes_back() {
+    let mut f = fixture();
+    let reviewer = f.agent("Reviewer");
+    let memory = f
+        .workspace
+        .save_agent_memory(
+            &reviewer,
+            NewAgentMemory {
+                text: "MEMORY-MARKER about the retry path".into(),
+                scope: MemoryScope::AllProjects,
+                source: None,
+            },
+        )
+        .unwrap()
+        .id;
+    f.said("ORIGINAL-MARKER about the retry path", "Fine.");
+    f.said("Check the retry path", "REMOVED-MARKER");
+    let first = f.handover_to(&reviewer);
+    let brief = f.brief(&first);
+    let goal = id_of(&brief, "ORIGINAL-MARKER about the retry path");
+    let answer = id_of(&brief, "REMOVED-MARKER");
+    f.edit(
+        &first,
+        BriefEdit::Text {
+            id: goal,
+            text: "Reworded goal about the retry path".into(),
+        },
+    );
+    f.edit(&first, BriefEdit::Remove { id: answer });
+    let memory_section = format!("memory:{memory}");
+    f.workspace
+        .save_chat_handover_draft(&first, "Take the retry path")
+        .unwrap();
+    let review = f.workspace.chat_handover_review(&first).unwrap();
+    assert!(format!("{review:?}").contains("MEMORY-MARKER"));
+
+    f.hand_over(&first, "Take the retry path", &[memory_section]);
+
+    let next = f.next_context("What about the retry path?");
+    let follow_up = f.agent("Writer");
+    let carried = format!(
+        "{:?}",
+        f.workspace
+            .preview_chat_follow_up(&f.chat, &follow_up, "retry", &[], &[])
+            .unwrap()
+    );
+    let security = f.agent("Security");
+    let second = f.handover_to(&security);
+    let again = format!(
+        "{:?}{:?}",
+        f.workspace.chat_handover_review(&second).unwrap(),
+        f.brief(&second)
+    );
+    for marker in ["ORIGINAL-MARKER", "REMOVED-MARKER", "MEMORY-MARKER"] {
+        for (place, text) in [("next", &next), ("follow-up", &carried), ("again", &again)] {
+            assert!(
+                !text.contains(marker),
+                "{marker} came back in {place}: {text}"
+            );
+        }
+    }
+    assert!(
+        carried.contains("Take the retry path"),
+        "later words are carried"
+    );
 }

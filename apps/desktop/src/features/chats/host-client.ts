@@ -300,6 +300,8 @@ const LAZY_ASYNC_METHODS = [
   "send",
   "agents",
   "handoverAccess",
+  "handoverBrief",
+  "editHandoverBrief",
   "continueChat",
   "startTicketAgent",
   "previewContext",

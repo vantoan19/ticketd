@@ -5,7 +5,7 @@
 
 use rusqlite::{Connection, params};
 use ticketd_core::{
-    AddressedInput, Addressing, AgentChanges, AgentHarness, BeginHandover, ChatDispatch,
+    AddressedInput, Addressing, AgentChanges, AgentHarness, BeginHandover, BriefEdit, ChatDispatch,
     ChatObservation, ChatOwner, ChatSessionOrigin, ChatSubmissionIntent, ChatTurnState,
     ContinueHandover, Error, HandoverBlockerCode, HandoverPhase, HandoverTiming, HandoverTo,
     NewChat, RunsWith, Workspace,
@@ -157,11 +157,7 @@ impl Fixture {
             handover_id: handover.to_owned(),
             request_id: request.to_owned(),
             text: text.to_owned(),
-            version: self
-                .workspace
-                .chat_handover_review(handover)
-                .unwrap()
-                .version,
+            seen: self.workspace.chat_handover_review(handover).unwrap().parts,
             ..ContinueHandover::default()
         }
     }
@@ -309,11 +305,29 @@ fn the_message_carries_exactly_the_reviewed_sections_and_is_sent_once() {
     let titles: Vec<&str> = review.sections.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(
         titles,
-        ["Reviewer's role and instructions", "Earlier in this Chat"]
+        [
+            "Reviewer's role and instructions",
+            "Your request",
+            "Claude Code's answer"
+        ]
     );
     assert!(review.sections[1].body.contains("Fix the retry"));
-    request.left_out = vec![review.sections[1].id.clone()];
-
+    // An excerpt is left out through the brief, never beside it.
+    request.left_out = vec![review.sections[2].id.clone()];
+    assert!(matches!(
+        f.workspace.claim_chat_handover(&request),
+        Err(Error::Chat(_))
+    ));
+    let answer = review.sections[2]
+        .id
+        .strip_prefix(&format!("handover:{id}:"))
+        .unwrap()
+        .to_owned();
+    f.workspace
+        .edit_chat_handover_brief(&id, &[BriefEdit::Remove { id: answer }])
+        .unwrap();
+    let request = f.request(&id, "continue", "Check duplicate charges.");
+    let review = f.workspace.chat_handover_review(&id).unwrap();
     let claimed = f.workspace.claim_chat_handover(&request).unwrap();
     let message = claimed.message_id.clone().unwrap();
     let Addressing::Addressed(input) = f.workspace.address_chat_input(&f.chat, &message).unwrap()
@@ -321,8 +335,18 @@ fn the_message_carries_exactly_the_reviewed_sections_and_is_sent_once() {
         panic!("the opening is addressed to the destination");
     };
     assert_eq!(input.participant, f.reviewer);
-    assert_eq!(input.sections.len(), 1);
-    assert_eq!(input.sections[0].version, review.sections[0].version);
+    let sent: Vec<(&str, &str)> = input
+        .sections
+        .iter()
+        .map(|section| (section.id.as_str(), section.body.as_str()))
+        .collect();
+    let read: Vec<(&str, &str)> = review
+        .sections
+        .iter()
+        .map(|section| (section.id.as_str(), section.body.as_str()))
+        .collect();
+    assert_eq!(sent, read);
+    assert_eq!(sent.len(), 2);
 
     // Another window's Continue with the same request changes nothing.
     assert_eq!(
@@ -391,7 +415,7 @@ fn continue_is_refused_with_nothing_written() {
         .unwrap();
     assert!(matches!(
         f.workspace.claim_chat_handover(&stale),
-        Err(Error::HandoverChanged)
+        Err(Error::HandoverChanged { .. })
     ));
 
     assert_eq!(f.phase(&id), HandoverPhase::Review);

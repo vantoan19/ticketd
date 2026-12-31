@@ -7,6 +7,7 @@ import { sectionSchema } from "@/lib/api/agent-requests";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import { handoverAccessSchema } from "@/features/chats/handover/access";
+import { handoverBriefSchema } from "@/features/chats/handover/brief";
 import {
   ChatError,
   attentionChatsSchema,
@@ -476,6 +477,14 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
     handoverAccess: async (handoverId) =>
       handoverAccessSchema.parse(
         await call("chat_handover_access", { handoverId }),
+      ),
+    handoverBrief: async (handoverId) =>
+      handoverBriefSchema.parse(
+        await call("chat_handover_brief", { handoverId }),
+      ),
+    editHandoverBrief: async (handoverId, edits) =>
+      handoverBriefSchema.parse(
+        await call("edit_chat_handover_brief", { handoverId, edits }),
       ),
     agents: async (chatId) =>
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),

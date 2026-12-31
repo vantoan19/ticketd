@@ -4,6 +4,7 @@ import {
   retentionZodSchema,
 } from "@/lib/api/zod-shared";
 import type { HandoverAccess } from "@/features/chats/handover/access";
+import type { BriefEdit, HandoverBrief } from "@/features/chats/handover/brief";
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
 import type { ChatAgents, ContextAsk } from "@/features/chats/recipient";
@@ -1903,6 +1904,13 @@ export interface ChatClient {
   sharedNotes?(id: string): Promise<ChatSharedNotes[]>;
   /** What a pending handoff's destination can still open. Reads only. */
   handoverAccess?(handoverId: string): Promise<HandoverAccess>;
+  /** What a pending handoff tells the next Agent. Reads only. */
+  handoverBrief?(handoverId: string): Promise<HandoverBrief>;
+  /** Saves changes to its excerpts as they are made, and answers the whole brief. */
+  editHandoverBrief?(
+    handoverId: string,
+    edits: readonly BriefEdit[],
+  ): Promise<HandoverBrief>;
   /** Who this Chat can address and which of its inputs were addressed. */
   agents?(id: string): Promise<ChatAgents>;
   /** Exactly what a message typed now would be given, in order. Reads only. */

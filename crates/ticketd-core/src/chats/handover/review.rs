@@ -52,9 +52,29 @@ pub struct HandoverReview {
     pub folder: String,
     /// In the order they are sent.
     pub sections: Vec<HandoverSection>,
-    /// Changes when anything above does: the destination, the folder, the account or a
-    /// section. Continue names the one that was read.
+    /// Characters the excerpts are over what one handoff can carry.
+    pub over: usize,
+    /// Everything that can change, each with its own version: `destination`,
+    /// `account`, `folder`, each section, each linked record and each connected
+    /// service. Continue names the ones that were read.
+    pub parts: Vec<PartVersion>,
+    /// Changes when any part does.
     pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartVersion {
+    pub id: String,
+    pub version: String,
+}
+
+impl PartVersion {
+    fn of(id: impl Into<String>, value: &impl Serialize) -> Result<Self, Error> {
+        Ok(Self {
+            id: id.into(),
+            version: fingerprint(value)?,
+        })
+    }
 }
 
 /// The pending handover, if it still has authority.
@@ -165,8 +185,10 @@ impl Workspace {
                 kept,
             ));
         }
-        if let Some(earlier) = self.earlier_conversation(chat_id)? {
-            sections.push(HandoverSection::new(earlier, "Earlier in this Chat", true));
+        // The excerpts the person reads, edits and removes in the brief.
+        let brief = self.brief(&handover.id)?;
+        for (context, excerpt) in brief.as_context().into_iter().zip(&brief.sections) {
+            sections.push(HandoverSection::new(context, excerpt.title.clone(), true));
         }
 
         // What ticketd adds to any input for this Agent: who it may ask, and advice
@@ -191,23 +213,49 @@ impl Workspace {
         destination.participant = Some(participant);
         destination.model = destination.model.or_else(|| agent.runs_with.model.clone());
         destination.account_id = self.destination_account(handover)?;
-        let version = fingerprint(&(
-            &destination,
-            &chat.execution_folder,
-            chat.folder_managed,
-            self.chat_worktree_id(chat_id)?,
-            self.access_of(&chat)?.version,
-            sections
-                .iter()
-                .map(|section| (&section.id, &section.version))
-                .collect::<Vec<_>>(),
-        ))?;
+        let access = self.access_of(&chat)?;
+        let without_account = HandoverTarget {
+            account_id: None,
+            ..destination.clone()
+        };
+        let mut parts = vec![
+            PartVersion::of("destination", &without_account)?,
+            PartVersion::of("account", &destination.account_id)?,
+            PartVersion::of(
+                "folder",
+                &(
+                    &chat.execution_folder,
+                    chat.folder_managed,
+                    self.chat_worktree_id(chat_id)?,
+                    &access.folder,
+                ),
+            )?,
+        ];
+        parts.extend(sections.iter().map(|section| PartVersion {
+            id: section.id.clone(),
+            version: section.version.clone(),
+        }));
+        for record in &access.records {
+            let id = format!(
+                "record:{}:{}",
+                kind_word(record.kind).to_ascii_lowercase(),
+                record.id
+            );
+            parts.push(PartVersion::of(id, record)?);
+        }
+        parts.extend(access.services.iter().map(|service| PartVersion {
+            id: format!("service:{}", service.connector),
+            version: service.version.clone(),
+        }));
+        let version = fingerprint(&parts)?;
         Ok(HandoverReview {
             handover_id: handover.id.clone(),
             chat_id: chat_id.to_owned(),
             destination,
             folder: chat.execution_folder,
             sections,
+            over: brief.room.over,
+            parts,
             version,
         })
     }
@@ -250,23 +298,6 @@ impl Workspace {
         Ok(read_chat(&self.connection, &handover.chat_id)?
             .codex_account
             .map(|account| account.id.to_string()))
-    }
-
-    /// The conversation so far, quoted for someone who was not in it.
-    fn earlier_conversation(&self, chat_id: &str) -> Result<Option<ContextSection>, Error> {
-        let through = self.last_chat_position(chat_id)?;
-        let Some(section) = self.earlier_chat(chat_id, through, &[])? else {
-            return Ok(None);
-        };
-        let said = section
-            .body
-            .split_once("\n\n")
-            .map_or(section.body.as_str(), |(_, said)| said);
-        Ok(Some(ContextSection::new(
-            format!("handover:{chat_id}:earlier"),
-            ContextSectionKind::TaskContext,
-            format!("What was said in this Chat before you took it over:\n\n{said}"),
-        )))
     }
 }
 

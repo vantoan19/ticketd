@@ -42,6 +42,7 @@ import {
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
 import { handoverAccessSchema } from "@/features/chats/handover/access";
+import { mockHandoverBriefs } from "@/features/chats/handover/mock-brief";
 import {
   canSteer,
   changeLine,
@@ -658,6 +659,7 @@ export function createMockChatClient(
     gitStatus?: Record<string, Partial<ChatGitStatus>>;
   } = {},
 ): MockChatClient {
+  const briefs = mockHandoverBriefs();
   const now = seed.now ?? "2026-11-10T10:00:00Z";
   const logLimit = seed.logLimit ?? 1000;
   let harnesses = (seed.harnesses ?? READY).map(harnessStatus);
@@ -1679,6 +1681,9 @@ export function createMockChatClient(
       });
       return { chat_id: id };
     },
+    handoverBrief: async (handoverId) => briefs.read(handoverId),
+    editHandoverBrief: async (handoverId, changes) =>
+      briefs.edit(handoverId, changes),
     // Invented, like everything here: the mock holds no handoff to read.
     handoverAccess: async () =>
       handoverAccessSchema.parse({
