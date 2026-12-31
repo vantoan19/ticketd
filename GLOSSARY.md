@@ -276,6 +276,8 @@ A **tick** records completion of a to-do on a particular day.
 
 **Lead** is the Agent that asked for **Advice**, and stays responsible for the published reply. It is a role in that exchange, not the Harness's **Main agent**.
 
+**Waiting comment** is a comment on a Design that was typed and not yet sent or added as a note. It belongs to this computer and this person; it has the ID its **Discussion** will have.
+
 **Discussion** is a thread attached to a source record or a location in it. It can contain comments alone. After an invitation, one visible Chat can show replies from several Agents running in separate sessions.
 
 **Main agent / Sub-agent**: The primary agent receiving Main Chat messages (`Main agent` — _Avoid_: parent, lead) vs. a sub-agent spawned by the harness under the same session/billing (`Sub-agent` — _Avoid_: subagent, helper, child, task, thread, worker), with its own transcript and direct input where confirmed.

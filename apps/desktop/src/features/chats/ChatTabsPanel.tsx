@@ -43,6 +43,7 @@ import {
   useDiffReviewComments,
 } from "@/features/chats/diff-review-drafts";
 import { draftOf } from "@/features/chats/drafts";
+import { BesideChatContext } from "@/features/artifacts/design/comments/beside";
 import { DocumentTabStage } from "@/features/tabs/DocumentTabStage";
 import {
   TicketListName,
@@ -199,6 +200,10 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   const mainTabs = useOptionalMainObjectTabs();
   const recordContext = mainTabs?.extensions.recordContext;
   const { chat } = snapshot;
+  const besideChat = useMemo(
+    () => ({ chatId: chat.id, box: draftOf(client, chat.id) }),
+    [client, chat.id],
+  );
   const owner = useMemo<MainObjectOwner>(
     () => ({ kind: "chat", id: chat.id }),
     [chat.id],
@@ -606,34 +611,36 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                       onClose={() => store.close(tab.key)}
                     />
                   ) : tab.kind === "record" ? (
-                    <Suspense fallback={null}>
-                      <RecordTabStage
-                        recordKind={tab.recordKind}
-                        id={tab.id}
-                        reference={tab.reference}
-                        title={tab.title}
-                        active={isTabActive}
-                        preview={tab.preview}
-                        projects={recordContext?.projects ?? []}
-                        plans={recordContext?.plans ?? []}
-                        onKeepPreview={() => store.keep(tab.key)}
-                        onOpenRecordTab={(target, options) =>
-                          store.open(
-                            toChatRecordTarget(target),
-                            options?.keep ? { keep: true } : undefined,
-                          )
-                        }
-                        onPromoteRecord={recordContext?.onPromoteRecord}
-                        onUpdateTitle={(title) =>
-                          store.update(tab.key, retitled(title))
-                        }
-                        onCloseTab={() => store.close(tab.key)}
-                        version={tab.version}
-                        onVersion={(version) =>
-                          store.update(tab.key, pinned(version))
-                        }
-                      />
-                    </Suspense>
+                    <BesideChatContext value={besideChat}>
+                      <Suspense fallback={null}>
+                        <RecordTabStage
+                          recordKind={tab.recordKind}
+                          id={tab.id}
+                          reference={tab.reference}
+                          title={tab.title}
+                          active={isTabActive}
+                          preview={tab.preview}
+                          projects={recordContext?.projects ?? []}
+                          plans={recordContext?.plans ?? []}
+                          onKeepPreview={() => store.keep(tab.key)}
+                          onOpenRecordTab={(target, options) =>
+                            store.open(
+                              toChatRecordTarget(target),
+                              options?.keep ? { keep: true } : undefined,
+                            )
+                          }
+                          onPromoteRecord={recordContext?.onPromoteRecord}
+                          onUpdateTitle={(title) =>
+                            store.update(tab.key, retitled(title))
+                          }
+                          onCloseTab={() => store.close(tab.key)}
+                          version={tab.version}
+                          onVersion={(version) =>
+                            store.update(tab.key, pinned(version))
+                          }
+                        />
+                      </Suspense>
+                    </BesideChatContext>
                   ) : (
                     <ChatFileStage
                       chatId={chat.id}

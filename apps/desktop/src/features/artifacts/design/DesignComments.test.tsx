@@ -7,13 +7,17 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   PreviewDiscussionContext,
   type PlaceMarks,
 } from "../preview-discussion";
+import { NO_ATTACHMENTS } from "@/features/chats/composer-attachments";
+import { ComposerDraft } from "@/features/chats/drafts";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { ComposerDesignComments } from "./comments/ComposerDesignComments";
 import { DesignViewer } from "./DesignViewer";
 
 window.ResizeObserver = class {
@@ -35,7 +39,11 @@ beforeAll(() => {
   });
 });
 
+/** A test that reads the calls sets up the backend itself. */
+let mocked = false;
+
 afterEach(() => {
+  mocked = false;
   cleanup();
   clearMocks();
 });
@@ -66,6 +74,7 @@ const design = {
 const pay = {
   selector: "#app > button:nth-of-type(1)",
   words: "Pay $54.00",
+  name: "Pay $54.00 button",
   control: true,
   x: 20,
   y: 560,
@@ -84,19 +93,96 @@ function marks(patch: Partial<PlaceMarks> = {}): PlaceMarks {
   };
 }
 
-function open(given: PlaceMarks) {
-  mockIPC((command) =>
-    command === "artifact_design"
-      ? { status: "ready", design }
-      : command === "open_artifact_preview"
-        ? session
-        : null,
-  );
+/** A pretend backend that keeps what waits and records what is sent. */
+function backend(waiting: Record<string, unknown>[] = []) {
+  const kept = [...waiting];
+  const calls: [string, Record<string, unknown>][] = [];
+  mockIPC((command, payload) => {
+    const args = (payload ?? {}) as Record<string, unknown>;
+    calls.push([command, args]);
+    if (command === "artifact_design") return { status: "ready", design };
+    if (command === "open_artifact_preview") return session;
+    if (command === "design_waiting") return [...kept];
+    if (command === "design_requests")
+      return { requests: [], maker: { chat_id: "maker", title: null } };
+    if (command === "agent_list") return [];
+    if (command === "design_send") return { chat_id: "maker" };
+    if (command === "design_waiting_keep") {
+      const draft = args.draft as Record<string, unknown>;
+      const spot = draft.spot as { member: string; locator: unknown };
+      const row = waits({
+        discussion_id: draft.discussion_id ?? "new",
+        words: draft.words,
+        locator: spot.locator,
+        revision: Number(draft.revision) + 1,
+      });
+      const at = kept.findIndex(
+        (one) => one.discussion_id === row.discussion_id,
+      );
+      kept.splice(at < 0 ? kept.length : at, 1, row);
+      return row;
+    }
+    if (command === "design_waiting_delete") {
+      const at = kept.findIndex(
+        (one) => one.discussion_id === args.discussionId,
+      );
+      return kept.splice(at, 1)[0] ?? null;
+    }
+    return null;
+  });
+  return {
+    calls,
+    sent: (command: string) =>
+      calls.filter(([name]) => name === command).map(([, args]) => args),
+  };
+}
+
+const place = {
+  kind: "design",
+  screen: "payment",
+  state: null,
+  flow: "checkout",
+  step: 1,
+  title: "Payment",
+  selector: pay.selector,
+  words: pay.name,
+  control: true,
+  x: 588,
+  y: 8642,
+  width: 8824,
+  height: 741,
+};
+
+function waits(patch: Record<string, unknown>): Record<string, unknown> {
+  return {
+    discussion_id: "w1",
+    artifact_id: "a",
+    version_id: "v",
+    version_number: 1,
+    member: "index.html",
+    locator: place,
+    words: "Make it wider",
+    note: false,
+    reply: false,
+    revision: 1,
+    sending: null,
+    gone: false,
+    ...patch,
+  };
+}
+
+function open(given: PlaceMarks, old = false) {
+  if (!mocked) backend();
   const onFacts = vi.fn();
   render(
     <TestReads>
       <PreviewDiscussionContext.Provider value={{ onFacts, marks: given }}>
-        <DesignViewer artifactId="a" versionId="v" member="index.html" />
+        <DesignViewer
+          artifactId="a"
+          versionId="v"
+          member="index.html"
+          old={old}
+        />
       </PreviewDiscussionContext.Provider>
     </TestReads>,
   );
@@ -141,43 +227,150 @@ async function comment() {
   fireEvent.click(await screen.findByRole("menuitem", { name: "Comment" }));
 }
 
+/** At the screen, choose the Pay button with the keys and open its box. */
+async function boxOnPay() {
+  await comment();
+  const { surface, post } = await answer();
+  fireEvent.keyDown(surface, { key: "Tab" });
+  fireEvent.keyDown(surface, { key: "Enter" });
+  const box = await screen.findByRole("dialog", {
+    name: "Comment on Pay $54.00 button",
+  });
+  return {
+    box,
+    post,
+    words: within(box).getByRole("textbox", { name: "Comment" }),
+  };
+}
+
 describe("comments on a Design", () => {
-  it("pins Pay without pressing it, and asks the page only what stands there", async () => {
+  it("lets a comment wait beside the part it names, without pressing it", async () => {
+    const at = backend();
+    mocked = true;
     const given = marks();
     open(given);
-    await comment();
-    const { surface, post } = await answer();
+    const { post, words } = await boxOnPay();
 
-    fireEvent.keyDown(surface, { key: "ArrowDown" });
-    fireEvent.keyDown(surface, { key: "Enter" });
+    fireEvent.change(words, { target: { value: "Make it wider" } });
+    fireEvent.keyDown(words, { key: "Enter" });
 
-    expect(given.pick).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: "design",
-        screen: "payment",
-        flow: "checkout",
-        step: 1,
-        selector: pay.selector,
-        words: "Pay $54.00",
-      }),
-    );
-    // Nothing moved, submitted or played: the page was only asked for its elements.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(at.sent("design_waiting_keep").at(-1)).toEqual({
+      draft: {
+        artifact_id: "a",
+        version_id: "v",
+        discussion_id: null,
+        spot: { member: "index.html", locator: place },
+        words: "Make it wider",
+        note: false,
+        revision: 0,
+      },
+    });
+    // The pin stands once what waits is read again.
+    await screen.findByRole("button", {
+      name: "Comment 1 on Pay $54.00 button. Waits for Send",
+    });
+    expect(at.sent("design_send")).toEqual([]);
+    expect(given.pick).not.toHaveBeenCalled();
+    // The page was only asked what stands where.
     expect(
       post.mock.calls.map(([message]) => (message as { type: string }).type),
     ).toEqual(["elements-request"]);
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
 
-  it("leaves comment mode with Escape", async () => {
+  it("keeps the words however the box closes, and undoes the bin", async () => {
+    const at = backend();
+    mocked = true;
+    open(marks());
+    const { words } = await boxOnPay();
+
+    fireEvent.change(words, { target: { value: "Make it wider" } });
+    fireEvent.keyDown(words, { key: "Escape" });
+    await waitFor(() => expect(at.sent("design_waiting_keep")).toHaveLength(1));
+
+    fireEvent.click(await screen.findByRole("button", { name: "1 comment" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete comment" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+
+    await screen.findByRole("button", { name: "1 comment" });
+    expect(at.sent("design_waiting_keep")).toHaveLength(2);
+  });
+
+  it("sends every waiting comment together, but no note", async () => {
+    const at = backend([
+      waits({ discussion_id: "w1" }),
+      waits({ discussion_id: "w2", words: "Say the total" }),
+      waits({ discussion_id: "n", note: true }),
+    ]);
+    mocked = true;
+    open(marks());
+
+    const send = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "Send 2",
+    });
+    // Who answers is read first.
+    await waitFor(() => expect(send.disabled).toBe(false));
+    fireEvent.click(send);
+
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toEqual({
+      send: expect.objectContaining({
+        artifact_id: "a",
+        version_id: "v",
+        discussion_ids: ["w1", "w2"],
+        chat_id: "maker",
+        agent_id: null,
+      }),
+    });
+  });
+
+  it("sends what waits from the box of the Chat beside the Design", async () => {
+    const at = backend([waits({})]);
+    mocked = true;
+    render(
+      <TestReads>
+        <ComposerDesignComments
+          box={new ComposerDraft(NO_ATTACHMENTS)}
+          design={{
+            chatId: "beside",
+            artifactId: "a",
+            versionId: "v",
+            title: "Checkout",
+          }}
+        />
+      </TestReads>,
+    );
+    const tray = await screen.findByRole("group", {
+      name: "Comments on Checkout",
+    });
+    expect(tray.textContent).toContain("Make it wider");
+    const send = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Send comment",
+    });
+    await waitFor(() => expect(send.disabled).toBe(false));
+    fireEvent.click(send);
+
+    await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
+    expect(at.sent("design_send")[0]).toEqual({
+      send: expect.objectContaining({
+        discussion_ids: ["w1"],
+        chat_id: "beside",
+      }),
+    });
+  });
+
+  it("goes back to all screens with Escape", async () => {
     open(marks());
     await comment();
     fireEvent.keyDown(
       await screen.findByRole("application", { name: /^Comment on/ }),
       { key: "Escape" },
     );
-    expect(
-      screen.queryByRole("application", { name: /^Comment on/ }),
-    ).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("application", { name: /^Comment on/ }),
+      ).toBeNull(),
+    );
   });
 
   it("names each pin for a screen reader and marks its screen", async () => {

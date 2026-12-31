@@ -49,7 +49,13 @@ export function CommentSurface({
   const [elements, setElements] = useState<HtmlPreviewElement[]>([]);
   const [hover, setHover] = useState<HtmlPreviewElement | null>(null);
   const [drag, setDrag] = useState<Box | null>(null);
-  const from = useRef<{ x: number; y: number } | null>(null);
+  const from = useRef<{
+    x: number;
+    y: number;
+    /** On the glass: the surface itself moves under a drag that pans. */
+    client: [number, number];
+    area: boolean;
+  } | null>(null);
   const bridge = useHtmlPreviewBridge(session, frame, {
     onElements: setElements,
   });
@@ -90,6 +96,14 @@ export function CommentSurface({
   const pickByKey = () =>
     hover &&
     pick(hover, hover.x + hover.width * 0.82, hover.y + hover.height * 0.6);
+  const whole = () =>
+    onPick({
+      element: null,
+      x: 0,
+      y: 0,
+      width: destination.screen.width,
+      height: destination.screen.height,
+    });
   const step = (by: number) => {
     if (!elements.length) return;
     const current = hover ? elements.indexOf(hover) : by > 0 ? -1 : 0;
@@ -98,8 +112,20 @@ export function CommentSurface({
   const keys = (event: KeyboardEvent) => {
     if (event.key === "ArrowDown" || event.key === "ArrowRight") step(1);
     else if (event.key === "ArrowUp" || event.key === "ArrowLeft") step(-1);
-    else if (event.key === "Enter") pickByKey();
-    else if (event.key === "Escape") onLeave();
+    else if (event.key === "Enter") {
+      if (hover) pickByKey();
+      else whole();
+    } else if (event.key === "Tab") {
+      // Tab walks through the parts in reading order and leaves at either end.
+      const next =
+        (hover
+          ? elements.indexOf(hover)
+          : event.shiftKey
+            ? elements.length
+            : -1) + (event.shiftKey ? -1 : 1);
+      if (next < 0 || next >= elements.length) return;
+      setHover(elements[next]!);
+    } else if (event.key === "Escape") onLeave();
     else return;
     event.preventDefault();
     event.stopPropagation();
@@ -108,32 +134,53 @@ export function CommentSurface({
 
   return (
     <div
-      className="design-comment"
+      className="design-point"
       role="application"
-      aria-label={`Comment on ${destination.title}. Arrows choose an element, Enter comments, Escape leaves comment mode.`}
+      aria-label={`Comment on ${destination.title}. Tab chooses a part, Enter comments. Hold Shift and drag to mark an area.`}
       tabIndex={0}
       onKeyDown={keys}
       onFocus={() => bridge.listElements()}
       onPointerEnter={() => elements.length || bridge.listElements()}
       onPointerDown={(event) => {
-        from.current = at(event);
+        if (event.button !== 0) return;
+        // With Shift the drag is an area; without, the canvas moves you around.
+        from.current = {
+          ...at(event),
+          client: [event.clientX, event.clientY],
+          area: event.shiftKey,
+        };
+        if (!event.shiftKey) return;
+        event.stopPropagation();
         event.currentTarget.setPointerCapture?.(event.pointerId);
       }}
       onPointerMove={(event) => {
         const to = at(event);
         const box = from.current && between(from.current, to);
-        if (box && (box.width > DRAG || box.height > DRAG)) setDrag(box);
-        else setHover(elementAt(elements, to.x, to.y));
+        if (
+          box &&
+          from.current!.area &&
+          (box.width > DRAG || box.height > DRAG)
+        )
+          setDrag(box);
+        else if (!from.current) setHover(elementAt(elements, to.x, to.y));
       }}
       onPointerUp={(event) => {
         if (!from.current) return;
+        const { area, client } = from.current;
         const to = at(event);
         const box = between(from.current, to);
         from.current = null;
         setDrag(null);
-        if (box.width > DRAG || box.height > DRAG)
-          onPick({ element: null, ...box });
-        else pick(elementAt(elements, to.x, to.y), to.x, to.y);
+        const dragged =
+          Math.hypot(event.clientX - client[0], event.clientY - client[1]) >
+          DRAG;
+        if (dragged) {
+          if (area) onPick({ element: null, ...box });
+          return;
+        }
+        const element = elementAt(elements, to.x, to.y);
+        if (element) pick(element, to.x, to.y);
+        else whole();
       }}
       onPointerCancel={() => {
         from.current = null;
@@ -149,10 +196,12 @@ export function CommentSurface({
             width: shown.width,
             height: shown.height,
           }}
-        />
+        >
+          {!drag && hover?.name && <b data-keep-size="">{hover.name}</b>}
+        </span>
       )}
       <span className="sr-only" role="status">
-        {hover ? hover.words || "Unnamed control" : ""}
+        {hover ? (hover.name ?? hover.words) || "Unnamed control" : ""}
       </span>
     </div>
   );

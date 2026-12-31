@@ -21,6 +21,7 @@ export function DesignArtifactViewer({
     <DesignViewer
       artifactId={view.id}
       versionId={view.version_id}
+      old={view.version_id !== view.current_version_id}
       screen={entry?.kind === "screen" ? entry.id : undefined}
       flow={entry?.kind === "screen" ? entry.flow : undefined}
       member={primary?.name}

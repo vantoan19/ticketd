@@ -1,0 +1,131 @@
+/** The comments on the Design beside a Chat, waiting in that Chat's box. */
+import { useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
+import type { ComposerDraft } from "@/features/chats/drafts";
+import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
+import "@/features/chats/shared-notes.css";
+import { BesideChatContext, type BesideDesign } from "./beside";
+import { sendingWords } from "./part";
+import { toSend, useSend } from "./use-send";
+import { useWaiting } from "./use-waiting";
+
+function Tray({ design }: { design: BesideDesign }) {
+  const { waiting, reload } = useWaiting(design.artifactId);
+  const send = useSend(design.artifactId, design.versionId);
+  const [removed, setRemoved] = useState<DesignWaiting | null>(null);
+  const count = toSend(waiting).length;
+
+  const remove = async (id: string) => {
+    setRemoved(await designWaiting.remove(id));
+    reload();
+  };
+  const undo = async () => {
+    if (!removed) return;
+    await designWaiting.keep({
+      artifact_id: design.artifactId,
+      version_id: removed.version_id,
+      discussion_id: removed.discussion_id,
+      spot: removed.reply
+        ? null
+        : { member: removed.member, locator: removed.locator },
+      words: removed.words,
+      note: removed.note,
+      revision: 0,
+    });
+    setRemoved(null);
+    reload();
+  };
+  const sendAll = async () => {
+    const now = await designWaiting.list(design.artifactId);
+    await send.send(toSend(now).map((each) => each.discussion_id));
+    reload();
+  };
+
+  if (!waiting.length && !removed) return null;
+  return (
+    <div
+      className="chat-notes-tray"
+      role="group"
+      aria-label={`Comments on ${design.title}`}
+    >
+      {waiting.map((each) => (
+        <div key={each.discussion_id} className="chat-notes-row">
+          <span className="chat-note-pin">
+            <DesktopIcon name="MessageSquare" size={14} />
+          </span>
+          <span className="chat-notes-text">
+            {each.locator.kind === "design" && `${each.locator.words}: `}
+            {each.words}
+            {each.note && " · note"}
+          </span>
+          {!each.sending && (
+            <IconButton
+              type="button"
+              size="icon-row-action"
+              label="Delete comment"
+              onClick={() => void remove(each.discussion_id)}
+            >
+              <DesktopIcon name="X" />
+            </IconButton>
+          )}
+        </div>
+      ))}
+      {removed && (
+        <p role="status" className="chat-notes-row">
+          Deleted a comment.
+          <Button
+            type="button"
+            variant="ghost"
+            size="control"
+            onClick={() => void undo()}
+          >
+            Undo
+          </Button>
+        </p>
+      )}
+      {waiting.some((each) => each.sending) && (
+        <p role="status" className="chat-notes-row">
+          {sendingWords(waiting.find((each) => each.sending)!.sending!)}
+        </p>
+      )}
+      {send.failed && (
+        <p role="alert" className="chat-notes-row">
+          Not sent. Your comments still wait.
+        </p>
+      )}
+      {count > 0 && (
+        <div className="chat-notes-row">
+          <span className="chat-notes-text">Comments on {design.title}</span>
+          <Button
+            type="button"
+            size="control"
+            disabled={!send.chosen || send.busy}
+            onClick={() => void sendAll()}
+          >
+            {count > 1 ? `Send ${count} comments` : "Send comment"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ComposerDesignComments({
+  design,
+  box,
+}: {
+  design: BesideDesign;
+  box: ComposerDraft;
+}) {
+  const beside = useMemo(
+    () => ({ chatId: design.chatId, box }),
+    [design.chatId, box],
+  );
+  return (
+    <BesideChatContext value={beside}>
+      <Tray key={design.artifactId} design={design} />
+    </BesideChatContext>
+  );
+}

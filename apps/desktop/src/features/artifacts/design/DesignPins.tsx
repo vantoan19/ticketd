@@ -13,7 +13,7 @@ export function DesignPins({
   destination: string;
   onOpen: (id: string) => void;
 }) {
-  return pins.map(({ id, number, locator, count, current }) =>
+  return pins.map(({ id, number, locator, count, current, waits }) =>
     locator.kind === "design" && placeDestination(locator) === destination ? (
       <button
         key={id}
@@ -21,10 +21,11 @@ export function DesignPins({
         className="design-anchor"
         data-keep-size=""
         data-many={count > 1 || undefined}
+        data-waits={waits || undefined}
         aria-current={current || undefined}
         aria-label={`Comment ${number} on ${locator.words || "a region"}${
           count > 1 ? `, ${count} open` : ""
-        }`}
+        }${waits ? ". Waits for Send" : ""}`}
         style={{
           left: `${(locator.x + locator.width) / PARTS}%`,
           top: `${locator.y / PARTS}%`,

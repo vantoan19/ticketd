@@ -3180,6 +3180,7 @@ fn observe_delivery(
     match delivery {
         ChatDelivery::Acknowledged => {
             crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, true)?;
+            crate::design_waiting::publish_confirmed(connection, Some(attempt_id))?;
         }
         ChatDelivery::NotDelivered | ChatDelivery::Rejected => {
             crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, false)?;
@@ -3365,6 +3366,7 @@ pub(crate) fn observe(
                 ))
             })?;
             crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, true)?;
+            crate::design_waiting::publish_confirmed(connection, Some(attempt_id))?;
             log(connection, chat_id, "message", &message_id)?;
             Ok(())
         }

@@ -3,8 +3,12 @@ import { FailureState } from "@/components/ui/failure-alert";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { PreviewDiscussionContext } from "../preview-discussion";
 import { DesignBoard } from "./canvas/DesignBoard";
+import { CommentsContext } from "./comments/context";
+import { COMMENT_SLOTS } from "./comments/slots";
+import { useCanvasComments } from "./comments/use-canvas-comments";
 import { useDesignPreview } from "./use-design";
 import "./canvas/canvas.css";
+import "./comments/comments.css";
 
 export type DesignViewerProps = {
   artifactId: string;
@@ -26,6 +30,8 @@ export type DesignViewerProps = {
   /** The page to open at; absent for the first. */
   page?: string | undefined;
   onPage?: ((id: string) => void) | undefined;
+  /** An older version: its comments are read, none are written. */
+  old?: boolean;
 };
 
 /** A Design's screens, states and flows over the preview of one version. */
@@ -41,6 +47,7 @@ export function DesignViewer({
   onScreen,
   page,
   onPage,
+  old = false,
 }: DesignViewerProps) {
   const discussion = useContext(PreviewDiscussionContext);
   const { preview, retry } = useDesignPreview(artifactId, versionId);
@@ -54,6 +61,19 @@ export function DesignViewer({
     () => ({ artifactId, versionId }),
     [artifactId, versionId],
   );
+  const comments = useCanvasComments({
+    artifactId,
+    versionId,
+    member,
+    design:
+      preview.state === "loading" || preview.state === "failed"
+        ? null
+        : preview.status.status === "ready"
+          ? preview.status.design
+          : null,
+    marks: discussion?.marks,
+    old,
+  });
   useEffect(() => {
     if (ready && member)
       onFacts?.({ member, picture: false, places: null, exact: "design" });
@@ -73,7 +93,7 @@ export function DesignViewer({
   const { status, session } = preview;
   if (status.status !== "ready" || !status.design.screens.length)
     return <>{fallback}</>;
-  return (
+  const board = (
     <DesignBoard
       key={`${artifactId}/${versionId}`}
       design={status.design}
@@ -86,7 +106,13 @@ export function DesignViewer({
       onScreen={onScreen}
       page={page}
       onPage={onPage}
-      marks={discussion?.marks}
+      marks={comments.marks}
+      slots={comments.marks ? COMMENT_SLOTS : undefined}
     />
+  );
+  return (
+    <CommentsContext.Provider value={comments.marks ? comments.context : null}>
+      {board}
+    </CommentsContext.Provider>
   );
 }

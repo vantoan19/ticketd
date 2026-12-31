@@ -19,7 +19,9 @@ use uuid::Uuid;
 mod files;
 pub use feedback::{ArtifactFeedback, ArtifactFeedbackComment};
 pub(crate) use files::pin as pin_file;
-pub use files::{ArtifactSpot, FileAnchor, FileLocator, FileRevisionRef, HtmlStep, REGION_SCALE};
+pub use files::{
+    ArtifactSpot, FileAnchor, FileLocator, FileRevisionRef, HtmlStep, REGION_SCALE, WishedSize,
+};
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Workspace, read_scope};
@@ -963,7 +965,7 @@ fn get(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     Ok(discussion)
 }
 
-fn comment_body(body: &str) -> Result<&str, Error> {
+pub(crate) fn comment_body(body: &str) -> Result<&str, Error> {
     let body = body.trim();
     if body.is_empty() {
         return Err(Error::EmptyComment);

@@ -1,4 +1,6 @@
 import { ComposerNotes } from "@/features/chats/shared-notes";
+import { useBesideDesign } from "@/features/artifacts/design/comments/beside";
+import { ComposerDesignComments } from "@/features/artifacts/design/comments/ComposerDesignComments";
 import { MidName } from "@/features/chats/MidName";
 import { createPortal } from "react-dom";
 import {
@@ -195,6 +197,7 @@ export function Composer({
       new ComposerDraft(initialAttachments, initialText, initialTokens),
   );
   const draft = sharedDraft ?? localDraft;
+  const design = useBesideDesign(draft);
   const { attachments } = draft;
   const {
     text: draftText,
@@ -375,6 +378,7 @@ export function Composer({
   };
   return (
     <>
+      {design && <ComposerDesignComments design={design} box={draft} />}
       <ComposerNotes ids={notes} held={held} onRemove={draft.removeNote} />
       <form
         className="chat-composer"
