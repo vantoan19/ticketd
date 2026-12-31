@@ -32,7 +32,11 @@ const design = {
   screens: ["Bag", "Payment", "Done", "Empty"].map(screenNamed),
   states: [],
   flows: [
-    { id: "buy", title: "Buy a print", steps: ["Bag", "Payment", "Bag", "Done"] },
+    {
+      id: "buy",
+      title: "Buy a print",
+      steps: ["Bag", "Payment", "Bag", "Done"],
+    },
   ],
 };
 const secret = "a".repeat(64);
@@ -106,8 +110,9 @@ const click = (name: string) =>
   fireEvent.click(screen.getByRole("button", { name }));
 /** What the bar at the bottom says: the screen and where it stands. */
 const bar = () =>
-  screen.getByRole("toolbar", { name: "Play" }).querySelector(".design-play-at")!
-    .textContent;
+  screen
+    .getByRole("toolbar", { name: "Play" })
+    .querySelector(".design-play-at")!.textContent;
 const openScreens = () =>
   [...document.querySelectorAll("[data-screen][data-here]")].map((each) =>
     each.getAttribute("data-screen"),
@@ -256,7 +261,10 @@ describe("the menu of a screen", () => {
       await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     };
     await shut();
-    for (const key of [{ key: "ContextMenu" }, { key: "F10", shiftKey: true }]) {
+    for (const key of [
+      { key: "ContextMenu" },
+      { key: "F10", shiftKey: true },
+    ]) {
       fireEvent.keyDown(screenOf("Payment"), key);
       expect(await rows()).toEqual(all);
       await shut();
@@ -294,7 +302,9 @@ describe("the menu of a screen", () => {
     await open();
     await pick("Payment", "Copy link");
     await waitFor(() =>
-      expect(said).toHaveBeenCalledWith({ message: "Copied a link to Payment" }),
+      expect(said).toHaveBeenCalledWith({
+        message: "Copied a link to Payment",
+      }),
     );
     expect(texts).toEqual(["<ticketd://artifact/space/a~v#screen=Payment>"]);
   });

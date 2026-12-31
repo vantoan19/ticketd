@@ -13,10 +13,18 @@ use crate::Error;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ArtifactPlace {
-    Range { sheet: String, range: String },
+    Range {
+        sheet: String,
+        range: String,
+    },
     /// A screen or state of a Design.
-    Screen { id: String },
-    Slide { number: u32, id: u32 },
+    Screen {
+        id: String,
+    },
+    Slide {
+        number: u32,
+        id: u32,
+    },
 }
 
 /// One cell such as `D2`.

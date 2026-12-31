@@ -39,10 +39,9 @@ async function picture(source: PictureSource, item: Destination) {
 
 function png(url: string) {
   const bytes = atob(url.slice(url.indexOf(",") + 1));
-  return new Blob(
-    [Uint8Array.from(bytes, (letter) => letter.charCodeAt(0))],
-    { type: "image/png" },
-  );
+  return new Blob([Uint8Array.from(bytes, (letter) => letter.charCodeAt(0))], {
+    type: "image/png",
+  });
 }
 
 /** Brackets and all that a link written in Markdown could not hold. */

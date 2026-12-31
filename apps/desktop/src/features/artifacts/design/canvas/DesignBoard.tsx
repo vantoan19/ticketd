@@ -497,7 +497,8 @@ export function DesignBoard({
       return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (
-      (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) &&
+      (event.key === "ContextMenu" ||
+        (event.shiftKey && event.key === "F10")) &&
       here &&
       !play &&
       target === event.currentTarget
@@ -524,8 +525,7 @@ export function DesignBoard({
       if (event.key === "ArrowRight") dispatch({ type: "next" });
       else if (event.key === "ArrowLeft") dispatch({ type: "back" });
       else return;
-    }
-    else if (event.key === "0") camera.fit();
+    } else if (event.key === "0") camera.fit();
     else if (event.key === "+" || event.key === "=") camera.zoomBy(1.25);
     else if (event.key === "-") camera.zoomBy(0.8);
     else if (

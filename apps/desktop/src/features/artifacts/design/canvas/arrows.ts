@@ -76,7 +76,8 @@ export function farFrom(found: Routes, id: string, zoom: number): Arrow[] {
     const side = to.x > from.x ? BEND : -BEND;
     const x1 = from.x + from.width / 2 + (lane - 0.5) * 60;
     const x2 = to.x + to.width * 0.76;
-    const mid = (up ? to.y + to.height : from.y + from.height) + 44 + lane * LANE;
+    const mid =
+      (up ? to.y + to.height : from.y + from.height) + 44 + lane * LANE;
     const y1 = up ? from.y - ROW : from.y + from.height + 14;
     const y2 = down ? to.y - 8 / zoom : to.y + to.height + 16;
     return {

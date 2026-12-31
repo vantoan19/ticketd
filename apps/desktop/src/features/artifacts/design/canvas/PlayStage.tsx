@@ -70,7 +70,11 @@ export function PlayStage({
           />
         )}
       </div>
-      <div className="wb-float design-play-bar" role="toolbar" aria-label="Play">
+      <div
+        className="wb-float design-play-bar"
+        role="toolbar"
+        aria-label="Play"
+      >
         <IconButton
           label="Screen before"
           size="icon-compact"
