@@ -265,9 +265,38 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
-    /// Only the app fetches the browser: the command has no way to, without this crate.
+    /// Only the app fetches the browser: the command has no way to, without that crate, also not
+    /// through another crate of ours.
     #[test]
     fn the_command_cannot_download_a_browser() {
-        assert!(!include_str!("../Cargo.toml").contains("ticketd-browser-use"));
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut ours = vec!["ticketd-cli".to_owned()];
+        let mut next = 0;
+        while let Some(name) = ours.get(next) {
+            let manifest = std::fs::read_to_string(crates.join(name).join("Cargo.toml")).unwrap();
+            next += 1;
+            // What is built into the command: not what only its tests use.
+            let mut built_in = false;
+            for line in manifest.lines() {
+                if line.starts_with('[') {
+                    built_in =
+                        line.ends_with("dependencies]") && !line.ends_with("dev-dependencies]");
+                } else if built_in && line.starts_with("ticketd-") {
+                    let dependency = line.split(['.', ' ', '=']).next().unwrap_or(line);
+                    if !ours.iter().any(|known| known == dependency) {
+                        ours.push(dependency.to_owned());
+                    }
+                }
+            }
+        }
+        // The walk goes past the command's own list.
+        assert!(
+            ours.iter().any(|name| name == "ticketd-remote-storage"),
+            "{ours:?}"
+        );
+        assert!(
+            !ours.iter().any(|name| name == "ticketd-browser-use"),
+            "{ours:?}"
+        );
     }
 }
