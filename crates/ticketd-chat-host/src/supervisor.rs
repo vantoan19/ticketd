@@ -5275,6 +5275,13 @@ impl Supervisor {
     // Runtime events
     // ------------------------------------------------------------------
 
+    /// The Harness of the runtime's adapter, which an observation keeps with it: it may
+    /// be saved long after the Chat moved to another.
+    fn harness_id(&self) -> Option<String> {
+        self.harness_target
+            .map(|target| target.harness_id.to_owned())
+    }
+
     /// The record ID of a native turn, starting the turn if this is its first sighting.
     /// `None` when the event names a turn that cannot be the active one.
     fn turn(
@@ -5317,6 +5324,7 @@ impl Supervisor {
                     })
             });
         runtime.turns.insert(native.0.clone());
+        let native_session_id = runtime.native_session.as_ref().map(|id| id.0.clone());
         if let Some(session) = &runtime.session {
             self.lifecycle
                 .sessions
@@ -5339,6 +5347,8 @@ impl Supervisor {
                 },
                 sub_agent: origin.sub_agent.as_ref().map(|agent| agent.0.clone()),
             }),
+            harness: self.harness_id(),
+            native_session_id,
         });
         // The main agent resumed: the grace for it to do so is over.
         self.sub_agents.clear_grace();
@@ -5406,9 +5416,19 @@ impl Supervisor {
         let mut observations = Vec::new();
         match event.kind {
             EventKind::SessionIdentified { native_session } => {
+                // A Turn that began before its session was known gets it now.
+                let turns = self.runtime.as_ref().map_or_else(Vec::new, |runtime| {
+                    runtime
+                        .turns
+                        .iter()
+                        .map(|native| format!("{run}:{native}"))
+                        .collect()
+                });
                 self.record(vec![ChatObservation::SessionIdentified {
                     native_session_id: native_session.0.clone(),
                     origin,
+                    harness: self.harness_id(),
+                    turns,
                 }]);
                 if let Some(runtime) = &mut self.runtime {
                     runtime.native_session = Some(native_session);
@@ -7591,6 +7611,8 @@ mod tests {
                         turn_id: turn_id.into(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     }],
                 )
             })
@@ -7703,6 +7725,8 @@ mod tests {
                                 by: ChatTurnStarter::Harness,
                                 sub_agent: Some("agent-1".into()),
                             }),
+                            harness: None,
+                            native_session_id: None,
                         }],
                     )
                 })
@@ -9903,6 +9927,8 @@ mod tests {
                         turn_id: "quit-turn".to_owned(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     },
                     ChatObservation::TurnEnded {
                         turn_id: "quit-turn".to_owned(),

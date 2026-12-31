@@ -9680,6 +9680,8 @@ async fn a_changed_file_report_uses_its_steps_patch_or_reports_a_missing_baselin
                 turn_id: turn.clone(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();
@@ -10115,6 +10117,8 @@ async fn list_attention_builds_one_row_per_chat_across_mixed_active_and_archived
                         turn_id: turn_id.clone(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     },
                     ChatObservation::AssistantText {
                         message_id: format!("active-msg-{i}"),
@@ -12456,4 +12460,139 @@ async fn today_second_agent_gets_its_own_git_worktree_or_a_warning_in_a_shared_f
             assert!(second.notice.unwrap().contains("sharing this folder"));
         }
     }
+}
+
+/// Editing a message goes back to where it was answered: that Harness and account, without
+/// the settings of the Harness the Chat moved to.
+#[tokio::test]
+async fn editing_a_message_from_before_the_chat_moved_branches_on_that_turns_harness_and_account() {
+    let claude = FakeAdapter::claude();
+    let f = Fixture::with_adapters(FakeAdapter::codex(), Some(claude.clone())).await;
+    let source_id = f
+        .chats
+        .create(f.input("First message"))
+        .await
+        .unwrap()
+        .chat_id;
+    let sql = |statement: &str| {
+        rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3"))
+            .unwrap()
+            .execute(statement, [&source_id])
+            .unwrap();
+    };
+    f.fake.wait_for_submissions(1).await;
+    f.wait_for_turn(&source_id, ChatTurnState::Active).await;
+    sql(
+        r#"UPDATE chats SET codex_account = '{"id":"0b0f5c2e-9d0a-4a47-9a43-2a6f0f3c7d11","name":"Work"}' WHERE id = ?1"#,
+    );
+    f.emit(EventKind::SessionIdentified {
+        native_session: ticketd_chat_host::NativeSessionId::new("thread-work"),
+    })
+    .await;
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-1"),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&source_id, ChatTurnState::Completed).await;
+    f.chats
+        .send_linking_to(
+            &source_id,
+            "Second message",
+            SendMode::Auto,
+            &[],
+            Vec::new(),
+            None,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+    f.fake.wait_for_submissions(2).await;
+    f.wait_for_turn(&source_id, ChatTurnState::Active).await;
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-2"),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&source_id, ChatTurnState::Completed).await;
+    let second = f
+        .core()
+        .chat_snapshot(&source_id, 20)
+        .unwrap()
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.text == "Second message" => Some(message),
+            _ => None,
+        })
+        .unwrap();
+
+    // The Chat moves to Claude Code and works there.
+    sql("UPDATE chats SET harness = 'claude-code', codex_account = NULL WHERE id = ?1");
+    f.core()
+        .set_chat_effective_settings(
+            &source_id,
+            r#"{"model":"opus","reasoningEffort":"high","reopen_with":{"permission":"bypassPermissions"}}"#,
+        )
+        .unwrap();
+    f.core()
+        .record_chat_observations(
+            &source_id,
+            vec![ticketd_core::ChatObservation::TurnStarted {
+                turn_id: "claude-turn".into(),
+                native_turn_id: None,
+                origin: None,
+                harness: Some("claude-code".into()),
+                native_session_id: Some("claude-session".into()),
+            }],
+        )
+        .unwrap();
+
+    let branched = f
+        .chats
+        .branch_from_message(BranchChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            source_chat_id: source_id.clone(),
+            message_id: second.id,
+            message: "Second message edited".into(),
+            links: Vec::new(),
+            source_attachment_ids: Vec::new(),
+            attachments: Vec::new(),
+            notes: Vec::new(),
+            model: None,
+            effort: None,
+            permission: None,
+        })
+        .await
+        .unwrap();
+
+    let fork = f
+        .fake
+        .opens()
+        .into_iter()
+        .find(|open| matches!(open.session, ticketd_chat_host::SessionStart::Branch { .. }))
+        .expect("Codex forked its own session");
+    assert!(matches!(
+        &fork.session,
+        ticketd_chat_host::SessionStart::Branch { session, up_to }
+            if session.0 == "thread-work" && up_to == "turn-1"
+    ));
+    assert_eq!(
+        fork.codex_account.map(|account| account.name),
+        Some("Work".to_owned())
+    );
+    assert_eq!(fork.settings.model, None);
+    assert_eq!(fork.settings.effort, None);
+    assert_eq!(fork.settings.permission.as_deref(), Some("own"));
+    assert_eq!(fork.recorded_settings, None);
+    assert!(claude.opens().is_empty());
+    let chat = f.core().chat(&branched.chat_id).unwrap();
+    assert_eq!(chat.harness, "codex");
+    assert_eq!(
+        chat.codex_account.map(|account| account.name),
+        Some("Work".to_owned())
+    );
 }

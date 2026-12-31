@@ -204,6 +204,8 @@ async fn change_dispatch_distinguishes_unavailable_binding_from_revoked_tool_cho
                 turn_id: turn_id.clone(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();
@@ -1542,6 +1544,8 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
                 turn_id: Uuid::new_v4().to_string(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();

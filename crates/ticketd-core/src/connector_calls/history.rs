@@ -131,7 +131,7 @@ impl Workspace {
         let mut query = self.connection.prepare_cached(&format!(
             "SELECT {SUMMARY}, calls.id, calls.tool, calls.started_at,
                 chat.id, coalesce(chat.title, 'Untitled Chat'), chat.archived, calls.kind,
-                chat.harness
+                coalesce((SELECT harness FROM chat_turns WHERE id = calls.turn_id), chat.harness)
              FROM connector_calls AS calls {APPROVAL}
              JOIN chats AS chat ON chat.id = calls.chat_id
              WHERE calls.connector = ?1 AND calls.ended_at IS NOT NULL AND NOT chat.trashed

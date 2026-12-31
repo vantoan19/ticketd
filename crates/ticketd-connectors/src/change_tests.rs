@@ -249,6 +249,8 @@ fn start_turn(workspace: &mut Workspace, chat: &str) {
                 turn_id: Uuid::new_v4().to_string(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();

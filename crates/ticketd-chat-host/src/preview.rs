@@ -233,8 +233,11 @@ impl Preview {
                 turn_id,
                 native_turn_id,
                 origin,
+                harness,
+                ..
             } => ChatItem::Turn(ChatTurn {
                 id: turn_id.clone(),
+                harness: harness.clone().unwrap_or_default(),
                 position,
                 native_turn_id: native_turn_id.clone(),
                 state: ChatTurnState::Active,

@@ -80,6 +80,8 @@ fn started(attempt: &str, turn: &str) -> Vec<ChatObservation> {
             turn_id: turn.into(),
             native_turn_id: None,
             origin: None,
+            harness: None,
+            native_session_id: None,
         },
         ChatObservation::SubmissionProcessing {
             attempt_id: attempt.into(),

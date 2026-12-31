@@ -409,13 +409,14 @@ pub use chats::artifacts::{
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
 };
+pub use chats::TurnHarnesses;
 pub use chats::{
     AGENT_CHANGES_RECORD_NAME, AppliedChatObservations, BACKGROUND_TASK_OUTPUT_LIMIT,
     BACKGROUND_TASK_TEXT_LIMIT, BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper,
     CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE,
     CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange,
     ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask,
-    ChatBackgroundTaskRuns, ChatBranchTarget, ChatCatchUp, ChatChange, ChatContextRecord,
+    ChatBackgroundTaskRuns, ChatBranchHome, ChatBranchTarget, ChatCatchUp, ChatChange, ChatContextRecord,
     ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine,
     ChatDiffLineKind, ChatDispatch, ChatDispatchReceipt, ChatFileDiff, ChatFileDiffKind,
     ChatFilePatch, ChatGuidePreview, ChatHistoryPage, ChatInputChange, ChatInputReceipt,

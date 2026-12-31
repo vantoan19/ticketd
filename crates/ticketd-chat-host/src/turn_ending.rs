@@ -339,6 +339,7 @@ pub(crate) fn recorded_turn(position: i64, ending: &TurnEnding) -> ChatTurn {
         panic!("an ending is recorded as a turn end");
     };
     ChatTurn {
+        harness: String::new(),
         id: format!("t{position}"),
         position,
         native_turn_id: None,
@@ -360,6 +361,7 @@ mod tests {
 
     fn turn(state: ChatTurnState) -> ChatTurn {
         ChatTurn {
+            harness: String::new(),
             state,
             ..recorded_turn(1, &TurnEnding::Completed)
         }
@@ -391,6 +393,7 @@ mod tests {
     #[test]
     fn an_active_turn_has_not_ended() {
         let active = ChatTurn {
+            harness: String::new(),
             ending: None,
             ..turn(ChatTurnState::Active)
         };
@@ -399,6 +402,7 @@ mod tests {
 
     fn legacy(state: ChatTurnState, detail: Option<&str>) -> ChatTurn {
         ChatTurn {
+            harness: String::new(),
             ending: None,
             detail: detail.map(str::to_owned),
             ..turn(state)
@@ -438,6 +442,7 @@ mod tests {
         );
         assert_eq!(
             TurnEnding::of(&ChatTurn {
+                harness: String::new(),
                 problem: Some("quota_exhausted".to_owned()),
                 problem_resets_at: Some(5),
                 ..legacy(ChatTurnState::Failed, Some("Out of quota"))

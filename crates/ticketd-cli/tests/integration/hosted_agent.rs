@@ -640,6 +640,8 @@ fn writes_made_with_a_chat_id_are_credited_to_that_chat() {
                         turn_id: turn.into(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     },
                     ChatObservation::SubmissionProcessing {
                         attempt_id: format!("attempt-{turn}"),

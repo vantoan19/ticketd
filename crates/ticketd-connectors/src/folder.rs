@@ -1125,6 +1125,8 @@ mod tests {
                     turn_id: "plugin-sign-in".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 }],
             )
             .unwrap();
@@ -1321,6 +1323,8 @@ mod tests {
                         turn_id: "browser-fixture".into(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     }],
                 )
                 .unwrap();
