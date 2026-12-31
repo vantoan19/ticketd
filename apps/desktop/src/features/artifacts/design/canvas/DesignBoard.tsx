@@ -54,6 +54,7 @@ import {
 import type { ScreenData } from "./ScreenNode";
 import { useCamera } from "./use-camera";
 import type { PictureSource } from "./use-screen-picture";
+import type { Unfinished } from "../work/use-unfinished";
 import "./canvas.css";
 
 /** Narrower than this on the glass, a screen's number would run into the next. */
@@ -99,6 +100,8 @@ export type DesignBoardProps = {
   /** Comments on this version; absent where none are read. */
   marks?: PlaceMarks | undefined;
   slots?: CanvasSlots | undefined;
+  /** Screens an Agent has written since this version, drawn live over it. */
+  handed?: Unfinished | undefined;
 };
 
 const NO_SLOTS: CanvasSlots = {};
@@ -129,6 +132,7 @@ export function DesignBoard({
   onPage,
   marks,
   slots = NO_SLOTS,
+  handed,
 }: DesignBoardProps) {
   const destinations = useMemo(() => destinationsOf(design), [design]);
   const pages = useMemo(
@@ -288,6 +292,7 @@ export function DesignBoard({
   const numberOf = (id: string) => String(order.get(id)! + 1).padStart(3, "0");
   const dataOf = (id: string): ScreenData => {
     const item = destinations.get(id)!;
+    const made = handed?.stateOf(id);
     return {
       item,
       here: id === here,
@@ -295,11 +300,14 @@ export function DesignBoard({
         large && item.screen.width * (rest?.z ?? 1) >= NUMBERED
           ? numberOf(id)
           : null,
-      width: widthOf(id, item.screen.width),
-      live: live.has(id),
-      liveKey: frameKeyOf?.(id) ?? session?.token ?? "",
-      session,
-      state: frameStateOf(id),
+      // What the work changed has no picture yet, so its page draws.
+      width: made ? null : widthOf(id, item.screen.width),
+      live: made ? !!near?.has(id) : live.has(id),
+      liveKey: made
+        ? handed!.keyOf(id)
+        : (frameKeyOf?.(id) ?? session?.token ?? ""),
+      session: made ? handed!.session : session,
+      state: made ?? frameStateOf(id),
       comments: commentsOn(marks?.pins, id),
       commenting,
       marks,

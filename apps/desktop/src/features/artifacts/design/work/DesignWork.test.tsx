@@ -1,0 +1,286 @@
+// @vitest-environment jsdom
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChatClientContext, type ChatClient } from "@/features/chats/client";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { PreviewDiscussionContext } from "../../preview-discussion";
+import { DesignViewer } from "../DesignViewer";
+
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView ??= () => {};
+
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
+
+const secret = "a".repeat(64);
+const design = {
+  screens: [
+    {
+      id: "payment",
+      title: "Payment",
+      width: 340,
+      height: 648,
+      destination: { file: "index.html", query: "", hash: "payment" },
+    },
+  ],
+  states: [],
+  flows: [],
+};
+const marks = {
+  pins: [],
+  open: vi.fn(),
+  pick: vi.fn(),
+  relocating: false,
+  cancel: vi.fn(),
+};
+
+const job = (patch: Record<string, unknown> = {}) => ({
+  chat_id: "chat",
+  request_id: "request",
+  message_id: "message",
+  agent_id: null,
+  state: "working",
+  turn_id: "turn",
+  turn_state: "active",
+  since: new Date(Date.now() - 6_000).toISOString(),
+  comments: ["c1", "c2"],
+  words: ["Make the total bigger", "Say what it costs"],
+  screens: ["payment"],
+  handed: [],
+  attempt_id: null,
+  unchanged: false,
+  answer: null,
+  ...patch,
+});
+
+/** Only what the canvas asks a Chat for. */
+function chats(
+  state: Record<string, unknown> = {},
+  items: Record<string, unknown>[] = [],
+) {
+  const calls = {
+    stop: vi.fn(async () => {}),
+    answer: vi.fn(async () => {}),
+    removeQueued: vi.fn(async () => {}),
+    continueInterrupted: vi.fn(async () => {}),
+  };
+  const client = new Proxy(
+    {
+      ...calls,
+      openChat: async () => ({
+        chat: {
+          id: "chat",
+          harness: { id: "codex", name: "Codex" },
+          activity: "working",
+          queue: [],
+          queue_paused: false,
+          links: [],
+          sub_agents: [],
+          problem: null,
+          ...state,
+        },
+        items,
+        cursor: 0,
+      }),
+      subscribe: () => () => {},
+      harnessCatalog: async () => [],
+    },
+    {
+      get: (target, key) =>
+        key in target
+          ? target[key as keyof typeof target]
+          : async () => undefined,
+    },
+  ) as unknown as ChatClient;
+  return { client, calls };
+}
+
+function backend(jobs: Record<string, unknown>[]) {
+  const sent: Record<string, unknown>[] = [];
+  mockIPC((command, payload) => {
+    if (command === "artifact_design") return { status: "ready", design };
+    if (command === "open_artifact_preview")
+      return {
+        url: `http://127.0.0.1:4000/p/${secret}/index.html`,
+        origin: "http://127.0.0.1:4000",
+        token: secret,
+        nonce: secret,
+        linkNonce: secret,
+        pages: ["index.html"],
+      };
+    if (command === "design_work") return { jobs };
+    if (command === "design_waiting") return [];
+    if (command === "design_requests")
+      return { requests: [], maker: { chat_id: "maker", title: null } };
+    if (command === "agent_list") return [];
+    if (command === "design_send") {
+      sent.push((payload as { send: Record<string, unknown> }).send);
+      return { chat_id: "chat" };
+    }
+    return null;
+  });
+  return { sent };
+}
+
+function open(client: ChatClient) {
+  render(
+    <TestReads>
+      <ChatClientContext value={client}>
+        <PreviewDiscussionContext.Provider value={{ onFacts: vi.fn(), marks }}>
+          <DesignViewer artifactId="a" versionId="v" member="index.html" />
+        </PreviewDiscussionContext.Provider>
+      </ChatClientContext>
+    </TestReads>,
+  );
+}
+
+describe("following an Agent on the canvas", () => {
+  it("says who works on which screen and stops it with the Chat's Stop", async () => {
+    backend([job()]);
+    const { client, calls } = chats();
+    open(client);
+
+    expect(
+      await screen.findByText("Codex is changing Payment"),
+    ).toBeDefined();
+    expect(
+      await screen.findByLabelText("Codex is working on this screen"),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(calls.stop).toHaveBeenCalledWith("chat");
+  });
+
+  it("answers an approval with the Chat's own card", async () => {
+    backend([job()]);
+    const { client, calls } = chats({ activity: "waiting" }, [
+      {
+        kind: "request",
+        id: "r1",
+        seq: 1,
+        turn_id: "turn",
+        request: "approval",
+        title: "Codex wants to run",
+        subject: "npm run tokens",
+        options: [
+          { id: "allow", label: "Allow once", approval_scope: "allow_once" },
+          { id: "deny", label: "Decline", approval_scope: "deny_once" },
+        ],
+        free_text: false,
+        state: "pending",
+      },
+    ]);
+    open(client);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Allow once/ }),
+    );
+    await waitFor(() =>
+      expect(calls.answer).toHaveBeenCalledWith("chat", "r1", {
+        option_id: "allow",
+      }),
+    );
+  });
+
+  it("keeps a later request as Next, which can be taken back", async () => {
+    backend([
+      job(),
+      job({
+        request_id: "later",
+        message_id: "queued",
+        state: "waiting",
+        turn_id: null,
+        comments: ["c3"],
+        words: ["Let people pay later"],
+      }),
+    ]);
+    const { client, calls } = chats();
+    open(client);
+
+    expect(await screen.findByText("Let people pay later")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Take back" }));
+    expect(calls.removeQueued).toHaveBeenCalledWith("chat", "queued");
+  });
+
+  it("offers Continue after a Stop", async () => {
+    backend([job({ state: "stopped", turn_state: "interrupted" })]);
+    const { client, calls } = chats({ activity: "interrupted" });
+    open(client);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    expect(calls.continueInterrupted).toHaveBeenCalledWith("chat", "turn");
+  });
+
+  it("says when a usage limit ends", async () => {
+    const resets = Math.floor(Date.now() / 1000) + 3600;
+    backend([job({ state: "unanswered", turn_state: "failed" })]);
+    const { client } = chats({
+      activity: "failed",
+      problem: {
+        kind: "usage_limit",
+        title: "Codex usage limit reached",
+        blocks_send: true,
+        resets_at: resets,
+      },
+    });
+    open(client);
+
+    expect(
+      await screen.findByText(/Codex reached your usage limit. It resets at/),
+    ).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Choose another" }),
+    ).toBeDefined();
+  });
+
+  it("sends the same comments again after a failure", async () => {
+    const { sent } = backend([
+      job({ state: "unanswered", turn_state: "failed" }),
+    ]);
+    const { client } = chats({ activity: "failed" });
+    open(client);
+
+    expect(await screen.findByText("Couldn’t finish Payment")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      chat_id: "chat",
+      discussion_ids: ["c1", "c2"],
+      version_id: "v",
+    });
+  });
+
+  it("says that nothing changed, with the Agent's words", async () => {
+    backend([
+      job({
+        state: "answered",
+        turn_state: "completed",
+        unchanged: true,
+        answer: "The card fields already have labels.",
+      }),
+    ]);
+    const { client } = chats({ activity: "idle" });
+    open(client);
+
+    expect(
+      await screen.findByText("The card fields already have labels."),
+    ).toBeDefined();
+    expect(screen.getByText(/No new version was saved/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/No new version was saved/)).toBeNull(),
+    );
+  });
+});

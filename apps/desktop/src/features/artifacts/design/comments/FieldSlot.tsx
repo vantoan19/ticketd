@@ -3,6 +3,7 @@ import { useContext, useEffect } from "react";
 import { BesideChatContext } from "./beside";
 import { CommentField } from "./CommentField";
 import { CommentsContext } from "./context";
+import { useWorkLine } from "../work/lines";
 import { useFailedLine, useOnTheWayLine, useRemovedLine } from "./lines";
 
 export function FieldSlot() {
@@ -34,15 +35,25 @@ export function FieldSlot() {
     useFailedLine(),
     // your own unsaved edits (T-AX750)
     // an Agent works, asks or was stopped (T-UB1206, T-AX747)
+    useWorkLine(),
     useOnTheWayLine(),
     // what the last request brought (T-UB1201, T-UB1205)
   ];
-  if (!comments) return null;
+  const line = lines.find(Boolean);
+  // Where nothing can be said, as on an older version, only the line stands.
+  if (!comments)
+    return line ? (
+      <div className="design-foot">
+        <div className="design-field" data-float="" data-box-part="">
+          {line}
+        </div>
+      </div>
+    ) : null;
   return (
     <div className="design-foot">
       <div className="design-sheet" ref={sheet} />
       <div className="design-field" data-float="" data-box-part="">
-        {lines.find(Boolean)}
+        {line}
         <CommentField
           inChat={inChat}
           waiting={comments.waiting}

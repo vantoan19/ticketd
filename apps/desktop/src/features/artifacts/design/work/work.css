@@ -1,0 +1,69 @@
+/* The mark of an Agent at work: it turns only where motion is allowed. */
+.design-agent {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  position: relative;
+}
+.design-agent::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 1.5px solid transparent;
+  border-top-color: var(--icon-foreground);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .design-agent::after {
+    animation: design-agent-turn 1.2s linear infinite;
+  }
+}
+@keyframes design-agent-turn {
+  to {
+    rotate: 1turn;
+  }
+}
+.design-since {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.design-queue {
+  list-style: none;
+  border-bottom: 1px solid var(--hairline);
+}
+.design-queue li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 6px 4px 14px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-queue p {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-queue p > span {
+  color: var(--muted-foreground);
+}
+.design-answer {
+  display: inline-block;
+  max-width: 28em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+.design-card {
+  border-bottom: 1px solid var(--hairline);
+}
+.design-card-stop {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 8px 8px;
+}

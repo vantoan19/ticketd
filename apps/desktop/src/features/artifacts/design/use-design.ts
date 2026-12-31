@@ -87,8 +87,12 @@ export function useDesignPreview(artifactId: string, versionId: string) {
       release();
     };
   }, [artifactId, versionId, key]);
+  // The screens of the version before stay up while the next one is read.
+  const stays = loaded?.key.startsWith(`${artifactId}/`);
   const preview: DesignPreview =
-    loaded?.key === key ? loaded.value : { state: "loading" };
+    loaded && (loaded.key === key || stays)
+      ? loaded.value
+      : { state: "loading" };
   return { preview, retry: () => setAttempt((count) => count + 1) };
 }
 
