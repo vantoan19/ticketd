@@ -93,14 +93,11 @@
 .design-canvas .react-flow__viewport-portal {
   overflow: visible;
 }
-/* While it moves, the canvas is one picture to the screen; it sharpens at rest. */
-.design-canvas[data-moving] .react-flow__viewport {
-  will-change: transform;
-}
-/* Each on its own layer, a new scale costs neither layout nor drawing. */
-.design-canvas[data-moving] [data-keep-size] {
-  will-change: scale;
-}
+/*
+ * No `will-change` while the view moves: making a layer for the world and for
+ * each name, at the moment a movement starts, holds that frame for 100 ms and
+ * more in WebKit.
+ */
 .design-canvas .react-flow__node {
   cursor: inherit;
 }
@@ -393,7 +390,7 @@
 .design-canvas[data-small] .design-screen-name[data-counted] {
   padding-right: 40px;
 }
-/* What shows nothing is not drawn at all: it would still cost a layer. */
+/* What shows nothing is not drawn at all. */
 .design-canvas[data-cramped] .design-screen-end,
 .design-canvas[data-packed]:not([data-open])
   .design-screen-name[data-numbered] {
