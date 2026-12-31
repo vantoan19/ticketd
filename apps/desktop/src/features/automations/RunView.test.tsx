@@ -26,6 +26,7 @@ import {
 } from "@/features/chats/use-chats";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { deferred } from "@/lib/workspace-reads/test-support";
+import { TestReads } from "@/lib/workspace-reads/testing";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
@@ -279,7 +280,7 @@ const page = (version: number) => (
 );
 /** Opens the Automation's newest run from its Runs list. */
 const openRun = async () => {
-  const view = render(page(0));
+  const view = render(page(0), { wrapper: TestReads });
   const rows = await screen.findByRole("list", { name: "Automations" });
   fireEvent.click(await within(rows).findByRole("button"));
   // The Automation's Steps/Runs control opens its history.

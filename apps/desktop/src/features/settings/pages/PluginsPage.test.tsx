@@ -1316,6 +1316,7 @@ test("recent connector activity shows the last use and opens the recorded Chat",
           chat_id: "synthetic-chat",
           chat_title: "Check the retry fix",
           archived: true,
+          harness: "claude-code",
           summary: {
             connector: "linear",
             target: "Fixture issue",
@@ -1342,12 +1343,12 @@ test("recent connector activity shows the last use and opens the recorded Chat",
   expect(await screen.findByText("No recent calls")).toBeTruthy();
   called = true;
   act(() => signal.change());
-  expect(await screen.findByText("Get issue · Fixture issue")).toBeTruthy();
+  expect(await screen.findByText("Read Fixture issue")).toBeTruthy();
   fails = true;
   act(() => signal.change());
   await screen.findAllByRole("alert");
   expect(screen.getByRole("heading", { name: "Linear" })).toBeTruthy();
-  expect(screen.getByText("Get issue · Fixture issue")).toBeTruthy();
+  expect(screen.getByText("Read Fixture issue")).toBeTruthy();
   fails = false;
   called = false;
   const activity = within(
@@ -1478,12 +1479,17 @@ const signedInNotion = {
 };
 
 /** The directory as the bridge lists it; a disconnect turns the row back into a plain Notion. */
-function serveDirectory(connectors: object[]) {
+function serveDirectory(
+  connectors: { id: string; [field: string]: unknown }[],
+) {
+  let listed = connectors;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === "list_plugin_connectors") return connectors;
+    if (command === "list_plugin_connectors") return listed;
     if (command === "disconnect_plugin_connector") {
-      if (args && "connectorId" in args && args.connectorId === "notion")
+      if (args && "connectorId" in args && args.connectorId === "notion") {
+        listed = listed.map((one) => (one.id === "notion" ? notion : one));
         return notion;
+      }
       throw new Error("Unexpected connector");
     }
     return undefined;

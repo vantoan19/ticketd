@@ -147,6 +147,11 @@ test("a wide Markdown table has its own keyboard-scrollable region in the previe
   const { rerender } = render(<Review approval={approval} />);
 
   screen.getByRole("radio", { name: "Preview" }).focus();
+  // The whole input scrolls first, then the table inside it.
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("region", { name: "Proposed input" }),
+  );
   await user.tab();
   const region = screen.getByRole("region", { name: "Scrollable table" });
   expect(document.activeElement).toBe(region);

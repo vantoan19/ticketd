@@ -160,17 +160,17 @@ function Settings({
 }) {
   const [selected, setSelected] = useState<SettingsPageId>(initial);
   return (
-    <WorkspaceChangeProvider value={revision}>
-      <SyncStatusContext.Provider
-        value={{
-          status: sync,
-          apply: () => {},
-          refresh: () => Promise.reject(new Error("unused")),
-          openSettings: () => {},
-          openReview: () => {},
-        }}
-      >
-        <TestReads>
+    <TestReads>
+      <WorkspaceChangeProvider value={revision}>
+        <SyncStatusContext.Provider
+          value={{
+            status: sync,
+            apply: () => {},
+            refresh: () => Promise.reject(new Error("unused")),
+            openSettings: () => {},
+            openReview: () => {},
+          }}
+        >
           <SettingsStateProvider onOpenPage={setSelected}>
             <SettingsNav
               selected={selected}
@@ -183,9 +183,9 @@ function Settings({
               onRestore={async () => {}}
             />
           </SettingsStateProvider>
-        </TestReads>
-      </SyncStatusContext.Provider>
-    </WorkspaceChangeProvider>
+        </SyncStatusContext.Provider>
+      </WorkspaceChangeProvider>
+    </TestReads>
   );
 }
 

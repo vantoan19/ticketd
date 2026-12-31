@@ -403,6 +403,7 @@ test("the Needs setup dot is read at startup, so Settings opens with it already 
   vi.mocked(cliClient.check).mockResolvedValue({ ...installed, found: false });
   const view = render(
     <SettingsStateProvider active={false}>{null}</SettingsStateProvider>,
+    { wrapper: TestReads },
   );
   await act(async () => {});
   expect(cliClient.check).toHaveBeenCalledTimes(1);
@@ -754,6 +755,7 @@ test("SettingsNav truncates a long Back to origin label on one line", () => {
     <SettingsStateProvider active>
       <SettingsNav origin={origin} onBack={() => {}} />
     </SettingsStateProvider>,
+    { wrapper: TestReads },
   );
   const back = screen.getByRole("button", { name: `Back to ${origin}` });
   const label = back.querySelector(".settings-nav-label");

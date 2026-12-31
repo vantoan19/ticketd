@@ -488,6 +488,11 @@ test.each(["Add plugin", "Open Harbor"])(
             ...replacement,
             id: "bundle-update",
             update: {
+              previous: {
+                display_name: "Harbor",
+                publisher: "Harbor Software",
+                version: "1.2.0",
+              },
               changed_files: 3,
               servers: [
                 {
@@ -795,7 +800,7 @@ test.each(["folder", "bundle"])(
     });
     render(<PluginsPage onOpenSourceControl={vi.fn()} />);
     const opener = await screen.findByRole("button", { name: "Open Harbor" });
-    expect(screen.getByText("Stopped · Reserved plugin name")).toBeTruthy();
+    expect(screen.getByText("Its name is reserved")).toBeTruthy();
     fireEvent.click(opener);
     expect(screen.getByText(/plugin name is now reserved/i)).toBeTruthy();
     expect(
@@ -1026,7 +1031,7 @@ test("choosing a folder discloses its publisher, address and tools before approv
   expect(await screen.findByText("Comes with")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Disconnect…" }));
   const disconnect = within(
-    screen.getByRole("dialog", { name: "Disconnect Harbor CRM?" }),
+    screen.getByRole("alertdialog", { name: "Disconnect Harbor CRM?" }),
   );
   fireEvent.click(disconnect.getByRole("button", { name: "Disconnect" }));
   await waitFor(() =>
@@ -2148,7 +2153,10 @@ test.each(["connected", "failed"] as const)(
         <Unrelated />
       </>,
     );
-    expect(await screen.findByText("Checking · From Harbor")).toBeTruthy();
+    // The connector's row and its plugin's row both say so.
+    await waitFor(() =>
+      expect(screen.getAllByText("Checking…")).toHaveLength(2),
+    );
     expect(await screen.findByText("ready")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open Harbor" }));
     expect(screen.getAllByText("Checking").length).toBeGreaterThan(0);
@@ -2188,7 +2196,6 @@ test.each(["connected", "failed"] as const)(
 
 test("a saved hosted connector can retry an incomplete refresh after relaunch", async () => {
   let pending = true;
-  const serverUrl = "https://mcp.harbor.test/team";
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
       case "list_plugin_connectors":
@@ -2199,7 +2206,10 @@ test("a saved hosted connector can retry an incomplete refresh after relaunch", 
             status: pending ? "unavailable" : "connected",
             account: pending
               ? null
-              : { name: connector.host, details: serverUrl },
+              : {
+                  name: connector.host,
+                  details: "https://mcp.harbor.test/team",
+                },
           },
         ];
       case "list_plugin_folders":
@@ -2215,13 +2225,14 @@ test("a saved hosted connector can retry an incomplete refresh after relaunch", 
     }
   });
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
-  expect(await screen.findByText("Needs a check · From Harbor")).toBeTruthy();
+  expect(await screen.findByText("Stopped with Harbor")).toBeTruthy();
+  expect(await screen.findByText("Its tools need a check")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Harbor CRM" }));
   expect(screen.getByText(/couldn’t check the plugin’s tools/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Connected")).toBeTruthy();
-  expect(screen.getByText("Server URL")).toBeTruthy();
-  expect(screen.getByText(serverUrl)).toBeTruthy();
+  expect(screen.getByText("Connects to")).toBeTruthy();
+  expect(screen.getByText(connector.host)).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("retry_program_connector", {
     connectorId,
   });
@@ -2342,15 +2353,14 @@ test("a package can retry only its paused program and recovers focus after succe
     }
   });
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
-  expect(await screen.findByText("Stopped · From Harbor")).toBeTruthy();
-  expect(screen.getByText("Look up customers · From Harbor")).toBeTruthy();
-  const packageRow = within(screen.getByRole("list", { name: "Your plugins" }));
+  expect(await screen.findByText("Stopped with Harbor")).toBeTruthy();
+  expect(screen.getByText("Look up customers")).toBeTruthy();
+  const packageRow = within(
+    await screen.findByRole("list", { name: "Your plugins" }),
+  );
   const openPackage = packageRow.getByRole("button", { name: "Open Harbor" });
   expect(within(openPackage).getByText(/program keeps crashing/)).toBeTruthy();
   expect(attempts).toBe(0);
-  expect(
-    packageRow.getByRole("button", { name: "More for Harbor" }),
-  ).toBeTruthy();
 
   const openConnector = screen.getByRole("button", { name: "Paused program" });
   fireEvent.click(openConnector);
@@ -2359,7 +2369,7 @@ test("a package can retry only its paused program and recovers focus after succe
   await waitFor(() => expect(document.activeElement).toBe(openConnector));
 
   const retry = packageRow.getByRole("button", {
-    name: "Try again for Paused program",
+    name: "Try again for Harbor",
   });
   retry.focus();
   fireEvent.click(retry);
@@ -2377,12 +2387,10 @@ test("a package can retry only its paused program and recovers focus after succe
   fireEvent.click(retry);
   await waitFor(() =>
     expect(
-      packageRow.queryByRole("button", {
-        name: "Try again for Paused program",
-      }),
+      packageRow.queryByRole("button", { name: "Try again for Harbor" }),
     ).toBeNull(),
   );
-  expect(screen.queryByText("Stopped · From Harbor")).toBeNull();
+  expect(screen.queryByText("Stopped with Harbor")).toBeNull();
   expect(packageRow.queryByRole("alert")).toBeNull();
   expect(document.activeElement).toBe(openPackage);
   expect(
@@ -2400,19 +2408,22 @@ test.each([
     "two paused programs",
     [pausedConnector, { ...healthyConnector, program_stopped: true }],
     programPackage,
-    /programs keep crashing/,
+    "Its programs keep crashing",
+    "Try again for Harbor",
   ],
   [
     "a changed package",
     [pausedConnector],
     { ...programPackage, changes_pending: true },
-    /Review changes/,
+    "Its files changed",
+    "Review changes to Harbor",
   ],
   [
     "a pending removal",
     [pausedConnector],
     { ...programPackage, removal_pending: true },
-    /Removal pending/,
+    "Removal pending",
+    "More for Harbor",
   ],
   [
     "an initial startup failure",
@@ -2427,11 +2438,12 @@ test.each([
       },
     ],
     programPackage,
-    /Doesn’t start/,
+    "Its program doesn’t start",
+    "Try again for Harbor",
   ],
 ])(
-  "the directory leaves recovery in details for %s",
-  async (_, connectors, plugin, status) => {
+  "a plugin’s row says why it waits and offers the next step for %s",
+  async (_, connectors, plugin, status, action) => {
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "list_plugin_connectors") return connectors;
       if (command === "list_plugin_folders") return [plugin];
@@ -2442,7 +2454,11 @@ test.each([
       await screen.findByRole("list", { name: "Your plugins" }),
     );
     expect(await packageRow.findByText(status)).toBeTruthy();
-    expect(packageRow.queryByRole("button", { name: /^Try again/ })).toBeNull();
+    expect(
+      packageRow
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Open Harbor", action]);
     expect(invoke).not.toHaveBeenCalledWith(
       "retry_program_connector",
       expect.anything(),
