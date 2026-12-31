@@ -33,7 +33,8 @@ function Failed({ work, job }: { work: Work; job: WorkJob }) {
   if (job.comments.length)
     for (const each of others.slice(0, 1))
       offered.push({
-        label: `Ask ${each.label}`,
+        // "The Chat that made it" reads on from "Ask"; an Agent's name stays.
+        label: `Ask ${each.label.replace(/^(The|This) /, (word) => word.toLowerCase())}`,
         run: () => void actions.sendAgain(job, each.value),
       });
   const why = lost
