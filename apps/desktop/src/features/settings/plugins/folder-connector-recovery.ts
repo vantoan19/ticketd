@@ -3,7 +3,7 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import type { PluginConnector } from "@/lib/api/plugins";
 
 /** What to install when a command isn't on this computer. */
-function missing(command: string) {
+export function missingProgram(command: string) {
   const program = command
     .split(/[\\/]/)
     .at(-1)!
@@ -69,7 +69,7 @@ export function folderConnectorRecovery(connector: PluginConnector) {
     return {
       action,
       status: "Doesn’t start",
-      message: missing(program.command),
+      message: missingProgram(program.command),
       failure: null,
       retry: true,
     };

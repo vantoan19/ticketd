@@ -263,7 +263,7 @@ pub(super) async fn complete_program_connector(
     let trial = registry
         .try_pending_connector_program(&pending, Purpose::Tools)
         .await
-        .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
+        .map_err(plugin_folder_commands::program_start_failure)?;
     let inventory = trial.program().tools();
     let adapter = FolderRemote::new(registry.clone(), plugin.clone(), entry.clone(), Vec::new())
         .ok_or("The plugin connector is unavailable.")?;

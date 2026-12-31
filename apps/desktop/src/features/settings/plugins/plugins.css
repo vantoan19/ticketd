@@ -295,6 +295,10 @@
   margin-top: 12px;
 }
 
+.plugins-access + [data-folder-notice] {
+  margin-top: 8px;
+}
+
 .dialog-shell-form:has(.plugins-connection-marks) .dialog-shell-note:empty {
   min-width: 0;
 }

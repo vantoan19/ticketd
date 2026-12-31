@@ -80,7 +80,6 @@ export function PluginFolderReview({
         </div>
         {programs.length > 0 ? (
           <PluginProgramWarning
-            review
             programs={programs}
             services={folder.servers.length}
             usesKey={folder.servers.some(
@@ -205,25 +204,21 @@ export function PluginProgramWarning({
   programs,
   services,
   usesKey,
-  review = false,
 }: {
   programs: PluginProgram[];
   /** How many connectors the plugin brings, when some of them run no program. */
   services?: number;
   /** True once the plugin says its program needs a sign-in. */
   usesKey?: boolean;
-  review?: boolean;
 }) {
   return (
     <Alert
       tone="attention"
       role="note"
-      {...(review && {
-        presentation: "callout",
-        "data-folder-notice": true,
-      })}
+      presentation="callout"
+      data-folder-notice
     >
-      {review && <DesktopIcon name="TriangleAlert" size={16} />}
+      <DesktopIcon name="TriangleAlert" size={16} />
       <AlertDescription>
         {programWarning(programs, {
           ...(services !== undefined && { services }),

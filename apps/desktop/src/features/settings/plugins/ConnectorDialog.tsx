@@ -30,6 +30,7 @@ import { skip, useRead } from "@/lib/workspace-reads";
 import { ConnectionDisclosure } from "./ConnectionDisclosure";
 import { keychainLocation, secretName } from "./connector-status";
 import { programSourceSignInsRead } from "./connector-reads";
+import { missingProgram } from "./folder-connector-recovery";
 import { PluginProgramWarning } from "./PluginFolderContents";
 import { ConnectorConnectionMarks } from "./PluginsPicture";
 
@@ -295,7 +296,11 @@ export function ConnectorDialog({
           return;
         }
         setBrowserStep(null);
-        setFailure({ ...described, details: described.sentence });
+        const sentence =
+          connector.program && described.code === "program_not_found"
+            ? missingProgram(connector.program.command)
+            : described.sentence;
+        setFailure({ ...described, sentence, details: sentence });
         return;
       }
       setFailure({

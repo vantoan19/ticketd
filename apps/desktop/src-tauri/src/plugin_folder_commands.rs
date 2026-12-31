@@ -822,7 +822,8 @@ pub(crate) async fn refresh_resumed_connector(
     result
 }
 
-fn program_restart_failure(error: StartError) -> BridgeFailure {
+/// Why a plugin program did not start, when connecting it or trying it again.
+pub(super) fn program_start_failure(error: StartError) -> BridgeFailure {
     let code = match &error {
         StartError::Crashed => "extension_crash_limit",
         StartError::Timeout => "program_unavailable",
@@ -850,7 +851,7 @@ pub(super) async fn check_program_account(
     if entry.tickets.is_none() {
         return Ok(None);
     }
-    let trial = start.await.map_err(program_restart_failure)?;
+    let trial = start.await.map_err(program_start_failure)?;
     let account = ProgramAccount::check(trial.program()).await;
     let closed = trial.end().await;
     let account = account.map_err(|error| BridgeFailure::rejected(error.to_string()))?;
@@ -886,7 +887,7 @@ async fn refresh_connector(
         let program = registry
             .signed_in_program_at_approval(&plugin, &entry.name, &sign_in)
             .await
-            .map_err(program_restart_failure)?;
+            .map_err(program_start_failure)?;
         let tools = adapter
             .review_inventory(&program.tools())
             .map_err(|error| {
@@ -999,8 +1000,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn program_restart_failure_reports_local_startup_at_the_bridge() {
-        let reported = serde_json::to_value(program_restart_failure(StartError::NotStarted(
+    fn program_start_failure_reports_local_startup_at_the_bridge() {
+        let reported = serde_json::to_value(program_start_failure(StartError::NotStarted(
             "The program did not establish an MCP connection.".into(),
         )))
         .unwrap();
@@ -1010,12 +1011,12 @@ mod tests {
     }
 
     #[test]
-    fn program_restart_failure_tells_a_missing_program_from_one_that_cannot_start() {
-        let missing = serde_json::to_value(program_restart_failure(StartError::CommandNotFound(
+    fn program_start_failure_tells_a_missing_program_from_one_that_cannot_start() {
+        let missing = serde_json::to_value(program_start_failure(StartError::CommandNotFound(
             "could not find the plugin command".into(),
         )))
         .unwrap();
-        let broken = serde_json::to_value(program_restart_failure(StartError::NotStarted(
+        let broken = serde_json::to_value(program_start_failure(StartError::NotStarted(
             "The program did not establish an MCP connection.".into(),
         )))
         .unwrap();
@@ -1111,7 +1112,7 @@ mod tests {
 
     #[test]
     fn program_restart_timeout_reports_local_startup_at_the_bridge() {
-        let reported = serde_json::to_value(program_restart_failure(StartError::Timeout)).unwrap();
+        let reported = serde_json::to_value(program_start_failure(StartError::Timeout)).unwrap();
 
         assert_eq!(reported["code"], "program_unavailable");
         assert_eq!(

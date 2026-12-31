@@ -224,6 +224,30 @@ test.each(["browser", "browser_or_api_key", "shared Linear sign-in"] as const)(
   },
 );
 
+test("connecting a plugin whose program is missing names what to install", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_program_source_sign_ins") return [];
+    throw { code: "program_not_found", message: "Fixture" };
+  });
+  renderConnectorDialog({
+    ...hostedConnector,
+    host: null,
+    program: {
+      command: "/opt/acme/label-maker",
+      args: [],
+      cwd: null,
+      downloads_code: false,
+    },
+  });
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Connect" }));
+
+  const alert = await dialog.findByRole("alert");
+  expect(alert.textContent).toContain(
+    "ticketd can’t find “label-maker”, which its program needs. Install it, then try again.",
+  );
+});
+
 test("a local program announces a pending connection and can retry after a failure", async () => {
   const connector = {
     ...hostedConnector,
