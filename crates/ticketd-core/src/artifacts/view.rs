@@ -214,7 +214,7 @@ pub(crate) fn member_targets(
 }
 
 impl Workspace {
-    fn file_removed(&self, file_id: &str) -> bool {
+    pub(crate) fn file_removed(&self, file_id: &str) -> bool {
         match crate::attachments::read_attachment(&self.connection, file_id) {
             Ok(file) => {
                 file.quarantined || file.purge_state != crate::AttachmentPurgeState::Retained

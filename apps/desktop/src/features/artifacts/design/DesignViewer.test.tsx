@@ -83,7 +83,13 @@ function backend(
   return asked;
 }
 
-const viewer = (props: { screen?: string } = {}) => (
+const viewer = (
+  props: {
+    screen?: string;
+    page?: string;
+    onPage?: (id: string) => void;
+  } = {},
+) => (
   <TestReads>
     <DesignViewer artifactId="a" versionId="v" {...props} />
   </TestReads>
@@ -256,6 +262,182 @@ describe("a Design on its canvas", () => {
     // The panel took the focused field with it; the keys still work.
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(openScreens()).toEqual([]);
+  });
+});
+
+const placed = (id: string, page: string) => ({
+  id,
+  title: id,
+  width: 340,
+  height: 648,
+  destination: at_(id),
+  page,
+});
+const paged = {
+  pages: [
+    { id: "shop", title: "Shop" },
+    { id: "trouble", title: "Trouble" },
+  ],
+  screens: [placed("Bag", "shop"), placed("Declined", "trouble")],
+  states: [],
+  flows: [{ id: "f", title: "Fail", steps: ["Bag", "Declined"] }],
+  notes: [
+    { id: "n", text: "Test with <b>five</b> shoppers.", page: "trouble" },
+  ],
+};
+const stood = () =>
+  [...document.querySelectorAll("[data-screen]")].map((each) =>
+    each.getAttribute("data-screen"),
+  );
+const choose = async (menu: string, item: RegExp) => {
+  fireEvent.keyDown(await screen.findByRole("button", { name: menu }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+};
+
+describe("a Design with pages", () => {
+  beforeEach(room);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("shows one page at a time, its notes as text only, and says where you are", async () => {
+    backend(paged);
+    const at: string[] = [];
+    render(viewer({ onPage: (id) => at.push(id) }));
+    await screen.findByRole("button", { name: "Page: Shop" });
+    expect(stood()).toEqual(["Bag"]);
+    expect(screen.queryByRole("note")).toBeNull();
+
+    await choose("Page: Shop", /Trouble/);
+    expect(stood()).toEqual(["Declined"]);
+    const note = screen.getByRole("note", {
+      name: "Note: Test with <b>five</b> shoppers.",
+    });
+    expect(note.textContent).toBe("Test with <b>five</b> shoppers.");
+    expect(note.querySelector("b")).toBeNull();
+    note.focus();
+    expect(document.activeElement).toBe(note);
+    expect(at).toEqual(["shop", "trouble"]);
+  });
+
+  it("opens the page of the screen a link names, else the page you left", async () => {
+    backend(paged);
+    render(viewer({ screen: "Declined", page: "shop" }));
+    await screen.findByRole("button", { name: "Page: Trouble" });
+    expect(openScreens()).toEqual(["Declined"]);
+    cleanup();
+    render(viewer({ page: "trouble" }));
+    await screen.findByRole("button", { name: "Page: Trouble" });
+    expect(openScreens()).toEqual([]);
+  });
+
+  it("lists every page's screens and goes to the one picked", async () => {
+    backend(paged);
+    render(viewer());
+    await choose("Screens: All screens", /Declined/);
+    await screen.findByRole("button", { name: "Page: Trouble" });
+    expect(openScreens()).toEqual(["Declined"]);
+  });
+
+  it("switches the page when Play leads to another one, and stays there", async () => {
+    backend(paged);
+    render(viewer({ screen: "Declined" }));
+    await waitFor(() => expect(pages()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    // The flow's step before lives on the first page.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    screen.getByRole("button", { name: "Page: Shop" });
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    screen.getByRole("button", { name: "Page: Shop" });
+    expect(stood()).toEqual(["Bag"]);
+  });
+
+  it("shows no page switcher for one page", async () => {
+    backend();
+    render(viewer());
+    await screen.findByRole("button", { name: "Card declined" });
+    expect(screen.queryByRole("button", { name: /^Page:/ })).toBeNull();
+  });
+
+  it("names what was left out of the list, with the line and the fix", async () => {
+    backend({
+      ...design,
+      omitted: [
+        {
+          list: "screens",
+          entry: "declined",
+          place: 7,
+          name: "Refused",
+          line: 12,
+          problem: "Refused points to '../x.html', which is not a page.",
+          fix: "Name an HTML file that is part of this Design.",
+          left_out: true,
+        },
+      ],
+    });
+    render(viewer());
+    await screen.findByText("One screen was left out");
+    screen.getByText(
+      "Refused points to '../x.html', which is not a page. The other 3 screens are ready.",
+    );
+    const show = screen.getByRole("button", { name: "Show entry" });
+    show.focus();
+    fireEvent.click(show);
+    screen.getByText("Screen 7 · ticketd-design.json, line 12");
+    screen.getByText("Name an HTML file that is part of this Design.");
+    // The keys stay with the canvas, and Esc closes the entries first.
+    expect(document.activeElement).not.toBe(document.body);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Refused" })).toBeNull();
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    dismiss.focus();
+    fireEvent.click(dismiss);
+    expect(screen.queryByText("One screen was left out")).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("opens the entries of what was left out in place of the search, and back", async () => {
+    const many = Array.from({ length: 31 }, (_, index) => ({
+      ...design.screens[0]!,
+      id: `s${index}`,
+      title: `Screen ${index}`,
+    }));
+    backend({
+      ...design,
+      screens: many,
+      states: [],
+      flows: [],
+      omitted: [
+        {
+          list: "screens",
+          entry: "declined",
+          place: 32,
+          name: "Refused",
+          line: 40,
+          problem: "Refused has no title.",
+          fix: "Add one.",
+          left_out: true,
+        },
+      ],
+    });
+    render(viewer());
+    await screen.findByRole("searchbox");
+    const view = () =>
+      document.querySelector<HTMLElement>(".react-flow__viewport")!.style
+        .transform;
+    const beside = view();
+    fireEvent.click(screen.getByRole("button", { name: "Show entry" }));
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    // The entries take the search's room too: nothing moves under them.
+    expect(view()).toBe(beside);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Screens: All screens" }),
+    );
+    screen.getByRole("searchbox");
+    expect(screen.queryByRole("region", { name: "Refused" })).toBeNull();
   });
 });
 

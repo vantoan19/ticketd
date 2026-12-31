@@ -23,6 +23,9 @@ export type DesignViewerProps = {
   member?: string | undefined;
   /** The screen the person is at now. */
   onScreen?: ((id: string) => void) | undefined;
+  /** The page to open at; absent for the first. */
+  page?: string | undefined;
+  onPage?: ((id: string) => void) | undefined;
 };
 
 /** A Design's screens, states and flows over the preview of one version. */
@@ -36,6 +39,8 @@ export function DesignViewer({
   flow,
   member,
   onScreen,
+  page,
+  onPage,
 }: DesignViewerProps) {
   const discussion = useContext(PreviewDiscussionContext);
   const { preview, retry } = useDesignPreview(artifactId, versionId);
@@ -79,6 +84,8 @@ export function DesignViewer({
       screen={screen}
       flow={flow}
       onScreen={onScreen}
+      page={page}
+      onPage={onPage}
       marks={discussion?.marks}
     />
   );

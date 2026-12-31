@@ -537,6 +537,29 @@ fn an_open_difference_counts_as_unsaved_and_shows_the_newest_saved_work() {
 }
 
 #[test]
+fn a_bad_screen_in_the_working_copys_list_drops_no_handed_over_screen() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    desk.add(&mut workspace, &id, 1).unwrap();
+    let scratchpad = desk.dir.path().join("scratch");
+    let folder = workspace.fill_design_copy(&id, &scratchpad).unwrap().folder;
+    let list = folder.join("ticketd-design.json");
+    let broken = fs::read_to_string(&list)
+        .unwrap()
+        .replace(r#""title":"Screen 1","#, "");
+    fs::write(&list, broken).unwrap();
+
+    let copy = workspace
+        .take_over_design_copy(&id, &scratchpad, &[])
+        .unwrap();
+
+    assert_eq!(copy.skipped.len(), 1, "{:?}", copy.skipped);
+    assert_eq!(copy.skipped[0].name, "ticketd-design.json");
+    let attempt = read(&workspace, &id);
+    assert_eq!((attempt.planned, attempt.done), (SCREENS as u32, 1));
+}
+
+#[test]
 fn the_library_lists_an_attempt_by_the_query_its_artifact_matches() {
     let (desk, mut workspace, artifact) = Desk::new();
     let id = desk.eight(&mut workspace, &artifact);

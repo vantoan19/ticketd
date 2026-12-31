@@ -73,3 +73,94 @@ response. Releasing a version deletes no bytes, so a preview open at that moment
 serves until its viewer next renews it, which it does as soon as the Workspace
 changes. The same renewal opens a new preview when a File that was missing
 arrives. A preview of an unfinished attempt is unchanged.
+
+## Amendment, 2026-12-31: pages, sections, notes, and one bad entry at a time
+
+A large Design needs more than a list. The names below are saved in every version,
+so they are settled here. Everything is optional, and a list without them means
+what it meant before.
+
+```json
+{
+  "pages": [
+    { "id": "shop", "title": "Shop" },
+    { "id": "trouble", "title": "When something goes wrong" }
+  ],
+  "sections": [
+    { "id": "buy", "title": "Buy a print", "screens": ["payment"] },
+    {
+      "id": "card",
+      "title": "Card problems",
+      "page": "trouble",
+      "position": { "x": 0, "y": -96 }
+    }
+  ],
+  "screens": [
+    {
+      "id": "payment",
+      "title": "Payment",
+      "size": { "width": 390, "height": 844 },
+      "file": "payment.html",
+      "page": "shop",
+      "position": { "x": 940, "y": 0 }
+    }
+  ],
+  "states": [
+    {
+      "id": "declined",
+      "title": "Card declined",
+      "screen": "payment",
+      "hash": "declined",
+      "page": "trouble"
+    }
+  ],
+  "flows": [
+    { "id": "failed", "title": "Failed card", "steps": ["payment", "declined"] }
+  ],
+  "notes": [
+    {
+      "id": "test",
+      "text": "Test these screens with five shoppers first.",
+      "section": "card"
+    }
+  ]
+}
+```
+
+| Field      | On                           | Meaning                                                                                            |
+| ---------- | ---------------------------- | -------------------------------------------------------------------------------------------------- |
+| `position` | screen, state, section, note | Top left corner in CSS pixels at 100 %, from its page's origin. Whole numbers, -100,000 to 100,000 |
+| `page`     | screen, state, section, note | A page's ID. Without it, see below                                                                 |
+| `pages`    | list                         | `id`, `title`. Without it there is one page and nothing shows its name                             |
+| `sections` | list                         | `id`, `title`, and `screens` (screen and state IDs in reading order) or a `position`, or both      |
+| `notes`    | list                         | `id`, `text` (plain, line breaks allowed), optional `width` (160 to 800), `position` or `section`  |
+| `controls` | list                         | Reserved for controls a person can change. Ignored until then                                      |
+
+Without a `page`, a thing stands on the page of the section that names it. A state
+that no section names stands on its screen's page. A section stands on the page of
+the first screen or state it lists that names one itself, so naming pages on the
+screens alone is enough. A note follows its `section`. Anything else stands on the
+first page.
+
+A thing with a position stands there, and nothing else moves or covers it. The rest
+is arranged around it. A note with neither position nor section is kept and stands
+last.
+
+This replaces the rule that one fault leaves the whole list unused. Each entry is
+read alone: a bad one is left out and named with its list, ID or place, line, what
+is wrong and how to fix it. What follows from it is not a second fault. A wrong
+`position`, `page`, `section` or `width` loses only that field. The whole list is
+unused only when it is not a JSON object with a `screens` list or when no screen is
+usable. Limits are 200 screens, 200 states, 50 flows of 100 steps, 50 pages, 100
+sections and 200 notes of 2,000 characters in 256 KiB; what is over is left out
+from the end and named once.
+
+A screen whose File was removed is named the same way, and the preview of a Design
+holds the Files that are left. A version that cleanup released has no preview at all,
+so its page says the File was removed. Cleanup removes no File that a kept version
+holds, so only a record from elsewhere leaves a kept Design with screens to name.
+
+An older ticketd ignores the fields it does not know and arranges the screens
+itself. Whoever writes a list later changes the text that is there and never writes
+it from ticketd's own types, so fields and entries it does not know stay in their
+order. IDs of pages, sections and notes each have their own set.

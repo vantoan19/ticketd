@@ -272,6 +272,56 @@
   pointer-events: none;
 }
 
+/*
+ * A note: paper in both themes. Its letters keep their size on screen, drawn at a
+ * step of the type scale and scaled, as titles are. Its width is in canvas units.
+ */
+.design-note {
+  --note-scale: var(--k);
+  width: calc(100% / var(--note-scale));
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--face-yellow);
+  box-shadow: var(--shadow-screen);
+  color: var(--paper-ink);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scale: var(--note-scale);
+  transform-origin: 0 0;
+  outline: none;
+  transition: opacity var(--dur-4) var(--ease-out);
+}
+.design-note:focus {
+  outline: calc(1.5px * var(--k) / var(--note-scale)) solid var(--foreground);
+  outline-offset: calc(4px * var(--k) / var(--note-scale));
+}
+.design-canvas[data-open] .design-note {
+  opacity: 0.35;
+}
+/* From far away a note is a small picture, like the screens. */
+.design-canvas[data-small] .design-note {
+  --note-scale: 2.77;
+}
+.design-left-out {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.design-left-out li + li {
+  margin-top: 12px;
+}
+.design-left-out small {
+  color: var(--muted-foreground);
+}
+.design-left-out p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
 /* Canvas text is drawn at a step of the type scale and scaled to size. */
 .design-section-title {
   --title-scale: max(1.834, calc(var(--k) * 0.75));
@@ -464,6 +514,7 @@
   color: var(--faint);
 }
 [data-path-list] {
+  flex-shrink: 1;
   gap: 6px;
   min-width: 0;
   color: var(--foreground);
